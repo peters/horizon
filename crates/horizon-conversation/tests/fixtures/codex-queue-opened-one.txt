@@ -1,0 +1,30 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mFirst call request_user_input_async once with one question: "Which fruit?" with the options Apple and Pear. Do not w…
+[2m[39m[49m• [0mContext compacted · 6s
+[2m    ▸ Ran seq 6001 8000
+[0m
+[2m• [0mContext compacted · 5s
+[2m    ▸ Ran seq 8001 10000
+[0m
+[2m• [0mContext compacted · 5s
+[2m    ▸ Ran seq 10001 12000
+[0m
+[2m• [0mContext compacted · 6s
+[2m    ▸ Ran seq 12001 14000
+[0m
+[2m• [0mContext compacted · 6s
+
+[2m    ▸ Running sleep 120
+[0m
+[1m[38;2;128;128;128m•[0m [2mWorking[0m [2m(2m 04s • [0;1mesc[0;2m to interrupt) · 1 background terminal running · /ps to view · /stop to close[0m
+
+[2m• [0mQueued follow-up inputs
+
+
+  [38;2;99;168;248mWhich fruit?[39m
+
+  [1;7m› 1. Apple                                                                                                          [0m
+    2. Pear
+    3. Other
+
+  [1menter[0m submit   [1m^][0m skip   [1mshift+→[0m main prompt
+

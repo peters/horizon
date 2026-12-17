@@ -3,7 +3,7 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, PermissionPromptKind};
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, PermissionPrompt, PermissionPromptKind};
 
 fn build_from_screen(kind: AgentKind, screen: &str) -> ConversationDocument {
     let lines: Vec<&str> = screen.split('\n').collect();
@@ -403,5 +403,62 @@ fn opening_switching_and_closing_a_queue_matches_a_full_read() {
         let doc = build(AgentKind::Codex, &lines, prev.as_ref());
         assert_eq!(incremental.build(&lines), &doc);
         prev = Some(doc);
+    }
+}
+
+/// A real Codex 0.178 screen after Shift+Left opened a single waiting question.
+const OPEN_ONE: &str = include_str!("fixtures/codex-queue-opened-one.txt");
+const FORM_QUESTION: &str = "  \x1b[38;2;99;168;248mWhich fruit?";
+
+#[test]
+fn an_opened_single_question_stays_in_the_fallback_card() {
+    let doc = build_from_screen(AgentKind::Codex, OPEN_ONE);
+    let prompt = doc.permission_prompt.as_ref().expect("fallback");
+    assert_eq!(prompt.title, "Question in Terminal");
+    assert!(prompt.is_terminal_question());
+    for part in ["Which fruit?", "1. Apple", "3. Other", "enter submit"] {
+        assert!(card_text(&doc).contains(part), "{doc:?}");
+    }
+    let reply = agent_text(&doc);
+    assert!(reply.contains("Context compacted"), "{reply}");
+    assert!(doc.status.is_none(), "{doc:?}");
+    for part in [
+        "Queued follow-up",
+        "Which fruit?",
+        "enter submit",
+        "Working (",
+        "background terminal",
+    ] {
+        assert!(!reply.contains(part), "{part:?} in {reply}");
+    }
+    // The question text can contain the word "of".
+    let of = OPEN_ONE.replace("Which fruit?", "Which of these?");
+    let doc = build_from_screen(AgentKind::Codex, &of);
+    assert!(
+        doc.permission_prompt
+            .as_ref()
+            .is_some_and(PermissionPrompt::is_terminal_question)
+    );
+    assert!(!agent_text(&doc).contains("Which of these?"), "{doc:?}");
+}
+
+#[test]
+fn an_opened_single_question_needs_its_own_layout() {
+    let full_footer = "main prompt\x1b[0m   \x1b[1mshift+←\x1b[0m next question";
+    for (from, to) in [
+        ("main prompt", full_footer),
+        ("main prompt", "main prompt   later"),
+        ("Queued follow-up inputs\n\n\n", "Queued follow-up inputs\n\n"),
+        ("Queued follow-up inputs\n\n\n", "Queued follow-up inputs\n\n\n\n"),
+        ("Queued follow-up inputs", "Queued messages"),
+        (FORM_QUESTION, "  1 of 1"),
+        ("    2. Pear", "    4. Pear"),
+    ] {
+        assert!(OPEN_ONE.contains(from), "{from:?}");
+        let doc = build_from_screen(AgentKind::Codex, &OPEN_ONE.replacen(from, to, 1));
+        assert!(
+            doc.permission_prompt.as_ref().is_none_or(|p| !p.is_terminal_question()),
+            "{from:?} → {to:?}: {doc:?}"
+        );
     }
 }

@@ -1,6 +1,7 @@
 //! CONV-127 and CONV-128. A waiting group owns a question card. An open
 //! group already has a read-only fallback, so it only ends the reply.
 
+use super::codex_activity::is_compaction_detail;
 use super::codex_tool_rows::is_program_bold;
 use crate::model::{AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptKind};
 use crate::reader::agent_common::TranscriptBuilder;
@@ -101,14 +102,24 @@ impl QuestionTail {
         if kind != AgentKind::Codex || prompt.kind != PermissionPromptKind::Unknown || code.truncated {
             return None;
         }
-        let queue = header.checked_sub(2)?;
-        if queue >= end || lines[queue] != "• Queued follow-up inputs" || !lines[header - 1].is_empty() {
-            return None;
-        }
-        let (position, count) = lines.get(header)?.strip_prefix("  ")?.split_once(" of ")?;
-        let position = usize::from(decimal(position)?).checked_sub(1)?;
-        let count = usize::from(decimal(count)?);
-        if count > DocumentLimits::MAX_QUESTION_TABS || position >= count {
+        // A group of several questions shows `N of M` above the question.
+        // A single question leaves that row empty and has no next hint.
+        let counted = lines
+            .get(header)?
+            .strip_prefix("  ")?
+            .split_once(" of ")
+            .and_then(|(position, count)| Some((usize::from(decimal(position)?), usize::from(decimal(count)?))));
+        let (position, count, question_row, footer) = match counted {
+            Some((position, count)) => (position.checked_sub(1)?, count, header + 1, SUBMIT_FOOTER),
+            None => (0, 1, header, SINGLE_SUBMIT_FOOTER),
+        };
+        let queue = question_row.checked_sub(3)?;
+        if queue >= end
+            || lines[queue] != "• Queued follow-up inputs"
+            || !lines[queue + 1..header].iter().all(String::is_empty)
+            || count > DocumentLimits::MAX_QUESTION_TABS
+            || position >= count
+        {
             return None;
         }
 
@@ -123,13 +134,13 @@ impl QuestionTail {
         {
             return None;
         }
-        let menu = lines.get(header + 1..last)?;
+        let menu = lines.get(question_row..last)?;
         let (question, options) = menu.split_at(menu.iter().position(String::is_empty)?);
         if question.is_empty()
             || question
                 .iter()
                 .any(|row| !row.starts_with("  ") || row.trim().is_empty())
-            || !is_submit_footer(&lines[last])
+            || lines[last] != footer
             || !has_choices(options)
         {
             return None;
@@ -161,7 +172,7 @@ impl QuestionTail {
         let mut rows = lines.get(base..queue)?;
         let mut preview = take_paragraph(&mut rows)?;
         let preview_start = base + rows.len();
-        if preview.len() == 1 && is_working(terminal, lines, preview_start, preview_start + 1, input_rule) {
+        if activity_rows(terminal, lines, preview_start, input_rule) == Some(preview.len()) {
             preview = take_paragraph(&mut rows)?;
         }
 
@@ -235,10 +246,12 @@ impl QuestionTail {
 // No preview to match. Keep the entire earlier paragraph, including
 // tool summaries, and remove only a single proved status and its gap.
 fn standalone_activity(terminal: &[TerminalLine], lines: &[String], queue: usize, end: usize) -> Option<usize> {
-    let start = queue.checked_sub(2)?;
-    let [status, gap] = terminal.get(start..queue)? else {
-        return None;
-    };
+    let gap = terminal.get(queue.checked_sub(1)?)?;
+    let start = [2, 3]
+        .into_iter()
+        .filter_map(|rows| queue.checked_sub(rows))
+        .find(|&start| activity_rows(terminal, lines, start, "") == Some(queue - 1 - start))?;
+    let status = &terminal[start];
     let esc = without_terminal_note(status.text.trim_end())
         .strip_suffix("esc to interrupt)")?
         .len();
@@ -251,12 +264,27 @@ fn standalone_activity(terminal: &[TerminalLine], lines: &[String], queue: usize
         || before
             .iter()
             .any(|line| line.starts_with("? ") || line.starts_with("  • "))
-        || !is_working(terminal, lines, start, start + 1, "")
         || !is_program_bold(status, esc, esc + "esc".len())
     {
         return None;
     }
     Some(start)
+}
+
+/// The live activity is one status row, or `• Compacting context (…)` with
+/// its dim detail row. Return the number of rows from `start`.
+fn activity_rows(terminal: &[TerminalLine], lines: &[String], start: usize, input_rule: &str) -> Option<usize> {
+    if !is_working(terminal, lines, start, start + 1, input_rule) {
+        return None;
+    }
+    let compacting = without_terminal_note(lines.get(start)?)
+        .get("• ".len()..)
+        .is_some_and(|label| label.starts_with("Compacting context ("));
+    if compacting && terminal.get(start + 1).is_some_and(is_compaction_detail) {
+        Some(2)
+    } else {
+        Some(1)
+    }
 }
 
 fn same_question(rows: &[String], preview: &str) -> bool {
@@ -267,9 +295,8 @@ fn same_question(rows: &[String], preview: &str) -> bool {
             .eq(preview.split_whitespace())
 }
 
-fn is_submit_footer(row: &str) -> bool {
-    row == "  enter submit   ^] skip   shift+→ main prompt   shift+← next question"
-}
+const SUBMIT_FOOTER: &str = "  enter submit   ^] skip   shift+→ main prompt   shift+← next question";
+const SINGLE_SUBMIT_FOOTER: &str = "  enter submit   ^] skip   shift+→ main prompt";
 
 fn has_choices(rows: &[String]) -> bool {
     let [gap, choices @ .., blank] = rows else { return false };
