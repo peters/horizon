@@ -8,6 +8,7 @@ use super::{
     TerminalEventProxy, TerminalSpawnOptions, TerminalSshTrust, WindowSize, drain_replay_events, mpsc,
     replay_live_bytes, replay_terminal_bytes, term, tty,
 };
+use crate::sync::SyncInputDispatch;
 
 /// The time that an attach waits for the hello of its holder.
 const HELLO_BOUND: Duration = crate::panel_holder::READ_BOUND;
@@ -396,7 +397,12 @@ impl Terminal {
     /// Write input from an agent, the conversation composer or another program path. On a Sync mirror the home
     /// classifies the bytes, so a composer paste keeps its guard.
     pub fn write_input(&self, bytes: &[u8]) {
-        self.write_input_as(bytes, super::MirrorInputKind::Classified);
+        self.write_input_with_receipt(bytes);
+    }
+
+    /// Write classified input once and report whether the Sync mirror queued the whole batch.
+    pub fn write_input_with_receipt(&self, bytes: &[u8]) -> SyncInputDispatch {
+        self.write_input_as(bytes, super::MirrorInputKind::Classified)
     }
 
     /// Write bytes that the user typed or pasted in the Terminal view. On a Sync mirror the home writes them as
@@ -405,7 +411,7 @@ impl Terminal {
         self.write_input_as(bytes, super::MirrorInputKind::DirectTerminal);
     }
 
-    fn write_input_as(&self, bytes: &[u8], kind: super::MirrorInputKind) {
+    fn write_input_as(&self, bytes: &[u8], kind: super::MirrorInputKind) -> SyncInputDispatch {
         if let Some(buffer) = &self.pending_start_input {
             if !bytes.is_empty() {
                 let mut pending = buffer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -414,17 +420,17 @@ impl Terminal {
                     pending.extend_from_slice(&bytes[..bytes.len().min(remaining)]);
                 }
             }
-            return;
+            return SyncInputDispatch::Untracked;
         }
         if let Some(mirror) = &self.sync_mirror {
-            mirror.forward_input(bytes, kind);
-            return;
+            return mirror.forward_input(bytes, kind);
         }
         self.work_continuation.note_input(bytes);
         if let Some(owner) = &self.work_owner {
             owner.note_input(bytes);
         }
         self.write_protocol(bytes);
+        SyncInputDispatch::Untracked
     }
 
     /// Forward pointer motion without treating a hover as a user decision.

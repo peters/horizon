@@ -9,6 +9,9 @@ mod dead_link;
 mod folder_list;
 mod home_settings;
 pub use self::home_settings::{HomeSettingsError, HomeSettingsPending};
+mod input_receipt;
+use self::input_receipt::enqueue_mem_raw_chunks;
+pub use self::input_receipt::{SyncInputDelivery, SyncInputDispatch, SyncInputReceipt};
 mod panel_files;
 mod queued_questions;
 mod repo_clone;
@@ -121,6 +124,7 @@ struct SubscriberMem {
     device_watches_dirty: bool,
     dirty: (bool, bool, bool),
     pages: (u64, VecDeque<ScrollbackPageRequest>),
+    input_generation: Arc<()>,
     outbox: (u64, VecDeque<StagedInput>, Vec<SyncInputRecord>, Option<String>),
     dismissed: HashSet<PanelKey>,
     dismissed_ops: VecDeque<DismissedOp>,
@@ -401,9 +405,10 @@ impl SyncSubscriber {
 
     pub fn attach_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncMirrorHandle) {
         let (sh, nid, pid) = (Arc::clone(&self.0), node_id.to_string(), panel_id.to_string());
-        handle.set_input_sink(Some(Arc::new(move |bytes, kind| {
-            let _ = enqueue_mem_raw_chunks(&sh, (&nid, &pid), bytes, DEFAULT_INPUT_TTL_MS, kind);
-        })));
+        handle.set_receipt_sink(Arc::new(move |bytes, kind| {
+            enqueue_mem_raw_chunks(&sh, (&nid, &pid), bytes, DEFAULT_INPUT_TTL_MS, kind)
+                .unwrap_or(SyncInputDispatch::Refused)
+        }));
         let mut st = self.0.lock();
         let key = (node_id.to_string(), panel_id.to_string());
         let exited = st.core.3.as_ref().is_some_and(|b| panel_state(b, node_id, panel_id).1);
@@ -584,44 +589,6 @@ fn enqueue_locked(
     sh.mark_input_pending();
     sh.wake(m);
     Ok(seq)
-}
-
-fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl: u32, kind: InputKind) -> PubResult<()> {
-    if bytes.is_empty() {
-        return Ok(());
-    }
-    let chunks: Vec<&[u8]> = bytes.chunks(horizon_sync_protocol::MAX_RAW_INPUT_BYTES).collect();
-    let now = now_ms();
-    let mut m = sh.lock();
-    expire_records(&mut m.outbox.2, now);
-    let pending = m.outbox.2.iter().filter(|r| r.outcome.is_none()).count();
-    if pending.saturating_add(chunks.len()) > MAX_PENDING_INPUTS_PER_DEVICE {
-        m.outbox.3 = Some(SyncError::OutboxFull.to_string());
-        return Err(SyncError::OutboxFull);
-    }
-    let base_seq = m.outbox.0.max(1);
-    let eff_role = m.granted_role.unwrap_or(sh.0.1);
-    let mut prepared = Vec::with_capacity(chunks.len());
-    for (idx, chunk) in chunks.into_iter().enumerate() {
-        let seq = base_seq.saturating_add(idx as u64);
-        let payload = ClientInputPayload::RawBytes(chunk.to_vec());
-        let mut clean = prepare_input((&sh.0.0, eff_role, seq, ttl, now), dst, payload)
-            .inspect_err(|e| m.outbox.3 = Some(e.to_string()))?;
-        clean.direct_terminal_input = kind == InputKind::DirectTerminal;
-        prepared.push(clean);
-    }
-    let next_seq = base_seq.saturating_add(prepared.len() as u64);
-    (m.outbox.0, m.outbox.3, m.dirty.1) = (next_seq, None, true);
-    let queued_ttl = prepared[0].ttl_ms;
-    m.input_latency
-        .record_typing_queued((dst.0.into(), dst.1.into()), base_seq, queued_ttl, Instant::now());
-    for clean in prepared {
-        m.outbox.2.push(record_from_input(&clean));
-        m.outbox.1.push_back(StagedInput::new(clean, None));
-    }
-    sh.mark_input_pending();
-    sh.wake(m);
-    Ok(())
 }
 
 fn flush_staged(cache: &mut SyncSubscriberCache, sh: &SharedSub, force_exp: bool) -> Result<Vec<StagedInput>, ()> {

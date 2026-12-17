@@ -231,6 +231,15 @@ go out. The poll timeout (`next_sub_poll_timeout`) includes the probe deadlines 
 without polling. On reconnect, the outbox replays unacknowledged inputs and the hub deduplicates by
 sequence number. The replay keeps unexpired inputs in order.
 
+A classified mirror write can return an in-memory receipt for the sequence range
+reserved under the subscriber lock. Each write, including a delayed Enter, has
+its own receipt. A caller can distinguish a local refusal from a pending write
+without keeping another copy of the input. Only final delivery outcomes for
+all chunks at the original destination confirm the write. A hub acknowledgement
+alone cannot confirm delivery to the home terminal. A missing record, expired
+wait or replaced store leaves the result uncertain. Reading a receipt never
+sends bytes, changes expiry or grants a role.
+
 For **Answer** on a waiting question (CONV-127), a delayed key could act on a different
 prompt. A desktop with Full access rechecks the current panel and conversation under the
 subscriber lock before it enqueues the fixed opening key. The key uses a 500 ms lifetime
@@ -1682,6 +1691,13 @@ opens after the window applies the reply, so it uses the new name list.
   cross-machine checks below are mandatory.
 
 ## Verification
+
+### Classified mirror input
+
+Follow [the input receipt and reconnect checks](../testing/procedures/sync-subscriber-v2.md#check-a-mirror-write-receipt).
+A multi-chunk paste waits for its last chunk. Its separate Enter can still be
+pending. A receipt survives a reconnect to the same store and cannot identify
+a reused sequence after a store change.
 
 ### A decision on the selected home
 

@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::Path;
 
-use horizon_core::sync::SyncSubscriberCache;
+use horizon_core::sync::{SyncInputDelivery, SyncInputDispatch, SyncSubscriberCache};
 use horizon_hub::{HubHandle, build_bearer_ws_request, unix_now_ms, ws_transport_config};
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, InputOutcome, RetentionPolicy, SyncEnvelope, decode_and_sanitize_envelope,
@@ -115,6 +115,23 @@ fn read(socket: &mut WebSocket<TcpStream>) -> Option<Message> {
     }
 }
 
+fn reconnect_subscriber(listener: &TcpListener, hub: &HubHandle) {
+    listener.set_nonblocking(true).expect("bounded reconnect wait");
+    wait_until("same subscriber reconnects", || {
+        let Ok((away, _)) = listener.accept() else { return false };
+        // On macOS an accepted socket inherits the non-blocking mode of the
+        // listener; the relay threads need blocking reads.
+        away.set_nonblocking(false).expect("blocking relay stream");
+        let upstream = TcpStream::connect(hub.local_addr()).expect("reconnect to same hub");
+        pipe(
+            away.try_clone().expect("away stream"),
+            upstream.try_clone().expect("hub stream"),
+        );
+        pipe(upstream, away);
+        true
+    });
+}
+
 #[test]
 fn sync_recovers_64_lost_results_and_accepts_write_65() {
     let tmp = tempfile::tempdir().expect("test directory");
@@ -137,7 +154,10 @@ fn sync_recovers_64_lost_results_and_accepts_write_65() {
     });
 
     let mirror = attach_new(&sub, "home", "shell");
-    for _ in 0..64 {
+    let SyncInputDispatch::Tracked(first) = mirror.write_input_with_receipt(b"x") else {
+        panic!("no receipt for the first write");
+    };
+    for _ in 1..64 {
         mirror.write_input(b"x");
     }
     wait_until("64 acknowledged writes before the publisher starts", || {
@@ -149,6 +169,7 @@ fn sync_recovers_64_lost_results_and_accepts_write_65() {
             == 64
     });
 
+    assert_eq!(sub.input_delivery(&first, "home", "shell"), SyncInputDelivery::Pending);
     let (mut publisher, mut home) = start_node_command(
         &hub,
         "home",
@@ -177,24 +198,14 @@ fn sync_recovers_64_lost_results_and_accepts_write_65() {
             .expect("age acknowledged inputs past TTL"),
         64
     );
-    mirror.write_input(b"!");
+    assert!(matches!(
+        mirror.write_input_with_receipt(b"!"),
+        SyncInputDispatch::Refused
+    ));
     assert_eq!(sub.last_input_error().as_deref(), Some("sync input outbox is full"));
     relay.cut();
 
-    listener.set_nonblocking(true).expect("bounded reconnect wait");
-    wait_until("same subscriber reconnects", || {
-        let Ok((away, _)) = listener.accept() else { return false };
-        // On macOS an accepted socket inherits the non-blocking mode of the
-        // listener; the relay threads need blocking reads.
-        away.set_nonblocking(false).expect("blocking relay stream");
-        let upstream = TcpStream::connect(hub.local_addr()).expect("reconnect to same hub");
-        pipe(
-            away.try_clone().expect("away stream"),
-            upstream.try_clone().expect("hub stream"),
-        );
-        pipe(upstream, away);
-        true
-    });
+    reconnect_subscriber(&listener, &hub);
     wait_until("all 64 results recovered after the cut", || {
         sub.input_records()
             .iter()
@@ -203,6 +214,10 @@ fn sync_recovers_64_lost_results_and_accepts_write_65() {
             == 64
     });
     assert_eq!(confirmed_before_cut, 0);
+    assert_eq!(
+        sub.input_delivery(&first, "home", "shell"),
+        SyncInputDelivery::Delivered
+    );
     mirror.write_input(b"z");
     assert_eq!(sub.last_input_error(), None);
     let mut expected = vec![b'x'; 64];

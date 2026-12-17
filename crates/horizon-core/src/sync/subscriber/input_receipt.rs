@@ -1,0 +1,258 @@
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::Instant;
+
+use horizon_sync_protocol::{ClientInputPayload, InputOutcome, MAX_PENDING_INPUTS_PER_DEVICE, is_input_expired};
+
+use super::{
+    InputKind, PubResult, SharedSub, StagedInput, SyncError, SyncSubscriber, expire_records, now_ms, prepare_input,
+    record_from_input,
+};
+
+/// Local result of one classified write. Only the subscriber can confirm delivery.
+pub enum SyncInputDispatch {
+    /// Local terminal or an input sink without delivery tracking.
+    Untracked,
+    /// The mirror did not queue any part of the write.
+    Refused,
+    /// All chunks entered the same outbox in one operation.
+    Tracked(SyncInputReceipt),
+}
+
+/// A handle to one batch. It contains neither the input bytes nor a reference to the subscriber.
+#[derive(Clone)]
+pub struct SyncInputReceipt {
+    generation: Arc<()>,
+    sequences: Range<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SyncInputDelivery {
+    Pending,
+    Delivered,
+    /// At least one chunk failed. Other chunks may have reached the terminal.
+    Failed,
+    /// The original outbox or a matching result is unavailable.
+    Unknown,
+}
+
+pub(super) fn enqueue_mem_raw_chunks(
+    sh: &SharedSub,
+    dst: (&str, &str),
+    bytes: &[u8],
+    ttl: u32,
+    kind: InputKind,
+) -> PubResult<SyncInputDispatch> {
+    if bytes.is_empty() {
+        return Ok(SyncInputDispatch::Untracked);
+    }
+    let chunks = bytes.chunks(horizon_sync_protocol::MAX_RAW_INPUT_BYTES);
+    let now = now_ms();
+    let mut m = sh.lock();
+    expire_records(&mut m.outbox.2, now);
+    let pending = m.outbox.2.iter().filter(|r| r.outcome.is_none()).count();
+    if pending.saturating_add(chunks.len()) > MAX_PENDING_INPUTS_PER_DEVICE {
+        m.outbox.3 = Some(SyncError::OutboxFull.to_string());
+        return Err(SyncError::OutboxFull);
+    }
+    let base_seq = m.outbox.0.max(1);
+    let eff_role = m.granted_role.unwrap_or(sh.0.1);
+    let mut prepared = Vec::with_capacity(chunks.len());
+    for (idx, chunk) in chunks.enumerate() {
+        let seq = base_seq.saturating_add(idx as u64);
+        let payload = ClientInputPayload::RawBytes(chunk.to_vec());
+        let mut clean = prepare_input((&sh.0.0, eff_role, seq, ttl, now), dst, payload)
+            .inspect_err(|e| m.outbox.3 = Some(e.to_string()))?;
+        clean.direct_terminal_input = kind == InputKind::DirectTerminal;
+        prepared.push(clean);
+    }
+    let next_seq = base_seq.saturating_add(prepared.len() as u64);
+    (m.outbox.0, m.outbox.3, m.dirty.1) = (next_seq, None, true);
+    let queued_ttl = prepared[0].ttl_ms;
+    m.input_latency
+        .record_typing_queued((dst.0.into(), dst.1.into()), base_seq, queued_ttl, Instant::now());
+    for clean in prepared {
+        m.outbox.2.push(record_from_input(&clean));
+        m.outbox.1.push_back(StagedInput::new(clean, None));
+    }
+    let receipt = SyncInputReceipt {
+        generation: Arc::clone(&m.input_generation),
+        sequences: base_seq..next_seq,
+    };
+    sh.mark_input_pending();
+    sh.wake(m);
+    Ok(SyncInputDispatch::Tracked(receipt))
+}
+
+impl SyncSubscriber {
+    /// Check only the original records. An acknowledgement from the hub is insufficient
+    /// and a timeout cannot tell the caller whether a delayed key was applied.
+    #[must_use]
+    pub fn input_delivery(&self, receipt: &SyncInputReceipt, node: &str, panel: &str) -> SyncInputDelivery {
+        use SyncInputDelivery::{Delivered, Failed, Pending, Unknown};
+
+        let mem = self.0.lock();
+        if !Arc::ptr_eq(&receipt.generation, &mem.input_generation) || receipt.sequences.is_empty() {
+            return Unknown;
+        }
+        let records = &mem.outbox.2;
+        let first = records.partition_point(|record| record.input_seq < receipt.sequences.start);
+        let mut results = records[first..].iter();
+        let now = now_ms();
+        let mut status = Delivered;
+        for seq in receipt.sequences.clone() {
+            let Some(record) = results.next() else {
+                return Unknown;
+            };
+            if record.input_seq != seq
+                || record.device_id != self.0.0.0
+                || record.target_node_id != node
+                || record.target_panel_id != panel
+            {
+                return Unknown;
+            }
+            match record.outcome {
+                Some(InputOutcome::Delivered) => {}
+                Some(InputOutcome::Unspecified) => return Unknown,
+                Some(_) => return Failed,
+                None if is_input_expired(record.created_at_ms, record.ttl_ms, now) => return Unknown,
+                None => status = Pending,
+            }
+        }
+        status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_sync_protocol::{DeviceRole, MAX_PENDING_INPUTS_PER_DEVICE, MAX_RAW_INPUT_BYTES, RetentionPolicy};
+
+    use super::super::{SharedSub, SubscriberMem};
+    use super::SyncInputDelivery::{Delivered, Failed, Pending, Unknown};
+    use super::{Arc, InputOutcome, SyncInputDispatch, SyncInputReceipt, SyncSubscriber};
+    use crate::Terminal;
+
+    fn attached() -> (SyncSubscriber, Terminal) {
+        let policy = ("away".to_string(), DeviceRole::Full, RetentionPolicy::default());
+        let subscriber = SyncSubscriber(Arc::new(SharedSub::new(policy, SubscriberMem::default())), None);
+        let (terminal, handle) = Terminal::spawn_synced_mirror(6, 40, 100);
+        subscriber.attach_mirror("home", "panel", &handle);
+        (subscriber, terminal)
+    }
+
+    fn send(terminal: &Terminal, bytes: &[u8]) -> SyncInputReceipt {
+        let SyncInputDispatch::Tracked(receipt) = terminal.write_input_with_receipt(bytes) else {
+            panic!("attached mirror must queue the classified input");
+        };
+        receipt
+    }
+
+    #[test]
+    fn wait_for_every_chunk_and_keep_enter_and_direct_input_separate() {
+        let (sub, terminal) = attached();
+        let text = send(&terminal, &vec![b'a'; MAX_RAW_INPUT_BYTES + 1]);
+        terminal.write_terminal_input(b"x");
+        let enter = send(&terminal, b"\r");
+        assert_eq!(text.sequences, 1..3);
+        assert_eq!(enter.sequences, 4..5);
+        let status = |r| sub.input_delivery(r, "home", "panel");
+        assert_eq!(status(&text), Pending);
+        {
+            let mut mem = sub.0.lock();
+            let direct: Vec<_> = mem.outbox.1.iter().map(|s| s.input.direct_terminal_input).collect();
+            assert_eq!(direct, [false, false, true, false]);
+            for record in &mut mem.outbox.2 {
+                record.acked = true;
+            }
+            mem.outbox.2[1].outcome = Some(InputOutcome::Delivered);
+        }
+        assert_eq!(status(&text), Pending);
+        assert_eq!(status(&enter), Pending);
+        sub.0.lock().outbox.2[0].outcome = Some(InputOutcome::Delivered);
+        assert_eq!(status(&text), Delivered);
+        assert_eq!(status(&enter), Pending);
+        sub.0.lock().outbox.2[3].outcome = Some(InputOutcome::Delivered);
+        assert_eq!(status(&enter), Delivered);
+        assert_eq!(sub.0.lock().outbox.1.len(), 4);
+    }
+
+    #[test]
+    fn equal_writes_and_failures_are_independent_even_when_a_record_is_pruned() {
+        let (sub, terminal) = attached();
+        let bytes = vec![b'q'; MAX_RAW_INPUT_BYTES + 1];
+        let first = send(&terminal, &bytes);
+        let second = send(&terminal, &bytes);
+        let status = |r| sub.input_delivery(r, "home", "panel");
+        {
+            let mut mem = sub.0.lock();
+            for record in &mut mem.outbox.2 {
+                record.outcome = Some(InputOutcome::Delivered);
+            }
+            mem.outbox.2[1].outcome = Some(InputOutcome::Refused);
+        }
+        assert_eq!(status(&first), Failed);
+        assert_eq!(status(&second), Delivered);
+        sub.0.lock().outbox.2.remove(1);
+        assert_eq!(status(&first), Unknown);
+        assert_eq!(status(&second), Delivered);
+        sub.0.lock().outbox.2.pop();
+        assert_eq!(status(&second), Unknown);
+    }
+
+    #[test]
+    fn a_new_store_or_subscriber_cannot_confirm_an_old_sequence() {
+        let (sub, terminal) = attached();
+        let (other, second) = attached();
+        let receipt = send(&terminal, b"one");
+        let second_receipt = send(&second, b"two");
+        assert_eq!(receipt.sequences, second_receipt.sequences);
+        for subscriber in [&sub, &other] {
+            subscriber.0.lock().outbox.2[0].outcome = Some(InputOutcome::Delivered);
+        }
+        assert_eq!(sub.input_delivery(&receipt, "home", "panel"), Delivered);
+        assert_eq!(sub.input_delivery(&receipt, "other", "panel"), Unknown);
+        assert_eq!(sub.input_delivery(&receipt, "home", "second"), Unknown);
+        assert_eq!(other.input_delivery(&receipt, "home", "panel"), Unknown);
+        sub.0.lock().input_generation = Arc::default();
+        assert_eq!(sub.input_delivery(&receipt, "home", "panel"), Unknown);
+    }
+
+    #[test]
+    fn timeout_or_unrecognized_outcome_does_not_confirm_or_repeat_input() {
+        let (sub, terminal) = attached();
+        let receipt = send(&terminal, b"q");
+        let status = || sub.input_delivery(&receipt, "home", "panel");
+        {
+            let mut mem = sub.0.lock();
+            let record = &mut mem.outbox.2[0];
+            record.acked = true;
+            record.created_at_ms = 1;
+        }
+        assert_eq!(status(), Unknown);
+        sub.0.lock().outbox.2[0].outcome = Some(InputOutcome::Unspecified);
+        assert_eq!(status(), Unknown);
+        sub.0.lock().outbox.2[0].outcome = Some(InputOutcome::Delivered);
+        assert_eq!(status(), Delivered);
+        assert_eq!(sub.0.lock().outbox.1.len(), 1);
+    }
+
+    #[test]
+    fn refusal_does_not_queue_a_prefix_or_allocate_a_sequence() {
+        let (sub, terminal) = attached();
+        let oversized = vec![b'o'; MAX_RAW_INPUT_BYTES * MAX_PENDING_INPUTS_PER_DEVICE + 1];
+        assert!(matches!(
+            terminal.write_input_with_receipt(&oversized),
+            SyncInputDispatch::Refused
+        ));
+        {
+            let mem = sub.0.lock();
+            assert_eq!((mem.outbox.1.len(), mem.outbox.2.len()), (0, 0));
+        }
+        assert_eq!(send(&terminal, b"ok").sequences, 1..2);
+        let (unattached, _) = Terminal::spawn_synced_mirror(6, 40, 100);
+        assert!(matches!(
+            unattached.write_input_with_receipt(b"x"),
+            SyncInputDispatch::Refused
+        ));
+    }
+}
