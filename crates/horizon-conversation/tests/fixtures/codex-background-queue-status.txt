@@ -1,0 +1,28 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mCall request_user_input_async once with two questions: 'Which fruit?' options Apple and Pear, and 'Which drink?' opt…
+[39m[49m
+[38;2;99;168;248m? Which fruit?[39m
+
+  [38;2;148;226;213m• [39mApple
+  [38;2;148;226;213m• [39mPear
+
+[38;2;99;168;248m? Which drink?[39m
+
+  [38;2;148;226;213m• [39mTea
+  [38;2;148;226;213m• [39mJuice
+[2m    ▸ 6 tool calls · Running sleep 150
+[0m
+[2m• [0mThe first five commands completed. The final [38;2;166;227;161msleep 150[39m is still running; I’m waiting for it to finish.
+[2m    ▸ Waited for terminal · sleep 150
+[0m
+[2m• [0mThe sleep has not finished yet. I’m continuing to wait for the requested 150 seconds to elapse.
+
+[1m[38;2;167;167;167m•[0m [2mWorking[0m [2m(2m 40s • [0;1mesc[0;2m to interrupt) · 1 background terminal running · /ps to view · /stop to close[0m
+
+[2m• [0mQueued follow-up inputs
+[2m  ? [0;1m[38;2;99;168;248m2 questions[0m
+    [1mshift+←[0;2m to answer[0m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m [2mAsk Codex to do anything[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1m←[0m for agents · [1m?[0m for shortcuts                                                              ⚠ [38;2;196;167;103m4 warnings[39m · [1mf2[0m to view

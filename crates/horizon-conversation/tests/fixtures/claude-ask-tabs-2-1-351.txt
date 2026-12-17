@@ -1,0 +1,14 @@
+[38;5;248m[48;5;236m❯ [38;5;231mUse the AskUserQuestion tool once with two questions: 'Which color?' (options Blue, Gold) and 'Which shape?' (options[39m
+  [38;5;231mStar, Moon). Nothing else.[39m
+[49m
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m [1;7m Color [0m  Shape   Submit
+
+  Which color?
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mBlue[39m
+       [38;5;248mBlue[39m
+    [38;5;248m2.[39m Gold
+       [38;5;248mGold[39m
+    [38;5;248m3.[39m [38;5;248mType[39m [38;5;248msomething[39m [38;5;248melse[39m
+
+  [38;5;248m↑/↓[39m [38;5;248mto[39m [38;5;248mnavigate[39m [38;5;248m·[39m [38;5;248m←/→[39m [38;5;248mto[39m [38;5;248mswitch[39m [38;5;248m·[39m [38;5;248menter[39m [38;5;248mto[39m [38;5;248mselect[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel[39m

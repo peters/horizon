@@ -2319,7 +2319,8 @@ open. A blocking choice card would take keys that belong to a new message.
   `  ? 2 questions` (or another positive count with the correct singular or
   plural) and `    shift+← to answer`. Only a suffix of the form ` · 20s`
   supplies a countdown. Use the seconds on the screen. No clock runs in
-  the view.
+  the view. Codex 0.178 puts one empty row between these rows and the
+  box. Accept only one row without text and without a link there.
 - Read the queue before the layout pass can mark its two indented,
   colored rows as code. Check the preceding turn and fence state in
   each pass before accepting the group.
@@ -2332,6 +2333,12 @@ open. A blocking choice card would take keys that belong to a new message.
   Check the final duration and the exact interrupt hint. For a cut
   hint, its ellipsis must reach the end of the input rule. Count
   display columns. Keep the earlier reply.
+  Codex 0.178 can add a note on its background terminals after the
+  hint, for example ` · 1 background terminal running · /ps to view ·
+  /stop to close`. Remove only this note before the checks. The count
+  must be a positive decimal number with the correct singular or
+  plural. A cut note must end in `…` and agree with the start of the
+  full note. Other text after the hint keeps the row from the group.
   Only a complete group can offer **Answer**.
 - A redraw can leave the counter without its previews. At the live box
   check for the same three controls below a full activity row. Require
@@ -3322,6 +3329,13 @@ opens the form and keeps the draft. Run
 `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- codex_queue`
 for the recorded bytes, a wrapped question and an incomplete group.
 The incomplete group must keep its text and give no action.
+The `codex_queue_background_note_*` tests read two Codex 0.178 screens
+with a note on a background terminal. The card and the divider must
+be the same as without the note. A note with a wrong count, a wrong
+plural or more text must give no card and no divider.
+`codex_queue_allows_one_empty_row_above_the_input_box` gives the same
+blocks with and without the empty row above the box. Two rows, text or
+a link in that row give no card and no divider.
 
 For CONV-137, follow [CV-142](../testing/procedures/conversation-view.md).
 Try the button while the status symbol moves. The two local redraw tests

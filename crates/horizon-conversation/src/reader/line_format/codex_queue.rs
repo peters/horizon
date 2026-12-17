@@ -38,14 +38,16 @@ impl QuestionTail {
         let [.., header, count, hint] = lines.get(..end)? else {
             return None;
         };
+        let box_start = locate_codex_composer_span(terminal, lines)?.box_start;
         if hint != "    shift+← to answer"
             || header != "• Queued follow-up inputs"
-            || locate_codex_composer_span(terminal, lines)?.box_start != end
+            || !box_follows(terminal, lines, end, box_start)
         {
             return None;
         }
         let (count, seconds_left) = parse_count(count)?;
-        let Some((start, questions)) = Self::previews(terminal, lines, end - 3, end, count, lines.get(end)?) else {
+        let Some((start, questions)) = Self::previews(terminal, lines, end - 3, end, count, lines.get(box_start)?)
+        else {
             return Self::terminal_only(terminal, lines, end);
         };
         Some(Self {
@@ -237,7 +239,9 @@ fn standalone_activity(terminal: &[TerminalLine], lines: &[String], queue: usize
     let [status, gap] = terminal.get(start..queue)? else {
         return None;
     };
-    let esc = status.text.trim_end().strip_suffix("esc to interrupt)")?.len();
+    let esc = without_terminal_note(status.text.trim_end())
+        .strip_suffix("esc to interrupt)")?
+        .len();
     let base = end.saturating_sub(TAIL_ROWS);
     let mut earlier = lines.get(base..start)?;
     let before = take_paragraph(&mut earlier)?;
@@ -320,7 +324,7 @@ pub(super) fn is_working(
     input_rule: &str,
 ) -> bool {
     const HINT: &str = "esc to interrupt)";
-    let row = &lines[index];
+    let row = without_terminal_note(&lines[index]);
     let Some(text) = row.strip_prefix(['•', '◦']).and_then(|s| s.strip_prefix(' ')) else {
         return false;
     };
@@ -349,6 +353,44 @@ pub(super) fn is_working(
                 && input_rule.chars().all(|ch| ch == '─')
                 && str_display_width(row) == input_rule.chars().count()
         })
+}
+
+/// Codex 0.178 leaves one empty row between the queue and the input box.
+/// The tail of the body ends above that row.
+fn box_follows(terminal: &[TerminalLine], lines: &[String], end: usize, box_start: usize) -> bool {
+    box_start == end
+        || (box_start == end + 1
+            && lines.get(end).is_some_and(|row| row.trim().is_empty())
+            && terminal
+                .get(end)
+                .is_some_and(|row| row.text.trim().is_empty() && !row.has_links()))
+}
+
+/// Codex 0.178 can add its background terminals after the interrupt hint:
+/// `(9s • esc to interrupt) · 1 background terminal running · /ps to view ·
+/// /stop to close`. A narrow box cuts the note and ends it in `…`. Return
+/// the status without a complete or cut note. Any other text stays.
+fn without_terminal_note(row: &str) -> &str {
+    const END: &str = "esc to interrupt)";
+    const ONE: &str = "background terminal running · /ps to view · /stop to close";
+    const MANY: &str = "background terminals running · /ps to view · /stop to close";
+    let Some(at) = row.rfind("esc to interrupt) · ") else {
+        return row;
+    };
+    let (status, note) = row.split_at(at + END.len());
+    let Some((count, text)) = note.strip_prefix(" · ").and_then(|note| note.split_once(' ')) else {
+        return row;
+    };
+    let full = match decimal(count) {
+        Some(1) => ONE,
+        Some(2..) => MANY,
+        _ => return row,
+    };
+    if text == full || text.strip_suffix('…').is_some_and(|cut| full.starts_with(cut)) {
+        status
+    } else {
+        row
+    }
 }
 
 /// Each preview, choice list and status line ends in a blank separator.
