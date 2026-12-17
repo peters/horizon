@@ -67,6 +67,11 @@ workstation. The receiver examines the block again.
   A long name can change the height of an open row. The desktop wraps
   the name and the argument for display only. This gives the text no
   permission to run a command or open a link.
+  To show a soft wrap, match the line number and the end of the
+  prefix. Add only text after command and image detection. Reserve
+  each existing result and argument. Limit the added bytes to the
+  space left in one text limit for the group. A cut has a notice.
+  The terminal can omit rows, so this cannot prove completeness.
 
 - **Punctuation changes layout only.** A semicolon in untrusted terminal
   text can separate clauses of a colored sentence under `CONV-134`. The

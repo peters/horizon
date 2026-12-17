@@ -10,6 +10,7 @@ mod prose;
 mod question;
 mod reply_memory;
 mod table;
+mod wrapped_tools;
 
 pub use incremental::IncrementalDocumentBuilder;
 pub use paged::{
@@ -42,7 +43,7 @@ pub(crate) type SentFilesByBlock = Vec<(BlockId, Vec<AssetRef>)>;
 #[must_use]
 pub fn build(kind: AgentKind, input: &TerminalLines, previous: Option<&ConversationDocument>) -> ConversationDocument {
     let raw = read(kind, input);
-    build_from_raw_with_kind(kind, &raw, previous).0
+    build_from_raw_with_kind(kind, &raw, Some(input), previous).0
 }
 
 /// Convert a reader [`RawDocument`] into a validated [`ConversationDocument`].
@@ -51,7 +52,7 @@ pub fn build(kind: AgentKind, input: &TerminalLines, previous: Option<&Conversat
 /// never fails and this function never panics.
 #[must_use]
 pub fn build_from_raw(raw: &RawDocument, previous: Option<&ConversationDocument>) -> ConversationDocument {
-    build_from_raw_with_kind(AgentKind::Claude, raw, previous).0
+    build_from_raw_with_kind(AgentKind::Claude, raw, None, previous).0
 }
 
 #[must_use]
@@ -59,23 +60,29 @@ pub(crate) fn collect_agent_sent_files(raw: &RawDocument) -> Vec<AssetRef> {
     if !raw.has_conversation_form {
         return Vec::new();
     }
-    convert_blocks_with_sent_files(AgentKind::Claude, raw).agent_sent_files
+    convert_blocks_with_sent_files(AgentKind::Claude, raw, None).agent_sent_files
 }
 
 fn build_from_raw_with_kind(
     kind: AgentKind,
     raw: &RawDocument,
+    source: Option<&TerminalLines>,
     previous: Option<&ConversationDocument>,
 ) -> (ConversationDocument, SentFilesByBlock) {
     let revision = previous.map_or(1, |prev| prev.revision);
-    let (mut doc, files) = convert_raw(kind, raw, revision);
+    let (mut doc, files) = convert_raw(kind, raw, source, revision);
     if previous.is_some_and(|prev| prev != &doc) {
         doc.revision = revision.saturating_add(1);
     }
     (doc, files)
 }
 
-fn convert_raw(kind: AgentKind, raw: &RawDocument, revision: u64) -> (ConversationDocument, SentFilesByBlock) {
+fn convert_raw(
+    kind: AgentKind,
+    raw: &RawDocument,
+    source: Option<&TerminalLines>,
+    revision: u64,
+) -> (ConversationDocument, SentFilesByBlock) {
     if !raw.has_conversation_form {
         return (
             ConversationDocumentBuilder::new(revision)
@@ -85,7 +92,7 @@ fn convert_raw(kind: AgentKind, raw: &RawDocument, revision: u64) -> (Conversati
         );
     }
 
-    let converted = convert_blocks_with_sent_files(kind, raw);
+    let converted = convert_blocks_with_sent_files(kind, raw, source);
     let blocks = converted.blocks;
     let agent_sent_files = converted.agent_sent_files;
     let sent_files_by_block = converted.sent_files_by_block;
@@ -210,7 +217,11 @@ impl BlockCollector {
     }
 }
 
-fn convert_blocks_with_sent_files(kind: AgentKind, raw: &RawDocument) -> ConvertedBlocks {
+fn convert_blocks_with_sent_files(
+    kind: AgentKind,
+    raw: &RawDocument,
+    source: Option<&TerminalLines>,
+) -> ConvertedBlocks {
     let mut out = BlockCollector::with_capacity(raw.blocks.len());
     let mut idx = 0usize;
 
@@ -244,7 +255,8 @@ fn convert_blocks_with_sent_files(kind: AgentKind, raw: &RawDocument) -> Convert
                         raw.blocks[idx - 1].content,
                         RawBlockContent::Tool { .. } | RawBlockContent::Result { .. }
                     );
-                let (calls, last_tool_id) = collect_tool_run(&raw.blocks, &mut idx);
+                let start = idx;
+                let (mut calls, last_tool_id) = collect_tool_run(&raw.blocks, &mut idx);
                 if !calls.is_empty() {
                     // A continuation carries text only. Splitting a run must not expand image discovery.
                     let tool_embeds = if continuation {
@@ -252,6 +264,9 @@ fn convert_blocks_with_sent_files(kind: AgentKind, raw: &RawDocument) -> Convert
                     } else {
                         collect_tool_run_embeds(kind, &calls, &mut out.remaining_doc_embeds)
                     };
+                    if let Some(lines) = source {
+                        wrapped_tools::restore(&raw.blocks[start..idx], &mut calls, lines);
+                    }
                     let _ = out.push_block(first_id, BlockBody::ToolRun(calls));
                     if !tool_embeds.is_empty() {
                         let embed_nodes = tool_embeds.into_iter().map(Node::Embed).collect();

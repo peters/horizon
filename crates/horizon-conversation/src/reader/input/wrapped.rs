@@ -1,6 +1,6 @@
-//! Terminal soft wraps join parts of one physical message line. Only the
-//! paragraph builder sees the full text. Marker, tool and control detection
-//! use the original prefix, including its original style runs.
+//! Terminal soft wraps join parts of one physical line. Paragraphs and
+//! tool details can show the full text. Detection of markers, tools,
+//! pictures in commands and controls still uses the original prefix.
 
 use std::sync::Arc;
 

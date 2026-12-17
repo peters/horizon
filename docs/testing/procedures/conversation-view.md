@@ -946,6 +946,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Use the same prompt style. Print `› Hi`, a blank line and
       `• Called mcp__demo__list_visible_trails(show-stock)` with no result.
       The same name and argument stay in view. No result appears.
+  15. Run `cargo test -p horizon-core --lib wrapped_command`.
+      The two readers must keep the same end of each argument and result.
+      The large group must pass through Sync with all calls and a cut notice.
+  16. Repeat step 11 with `Bash` as the name.
+      Use 4,100 letters and ` HARBOR-END` as the argument.
+      Print the argument on one line. Let Terminal wrap it.
+      Open the list. Scroll down to the last word.
+      Check for `HARBOR-END` before the result.
+      Repeat with the `›` prompt, `• Ran` and the `  └` result marker.
 - **CV-24** Watch the status line during a long turn. Result: the line stays
   in one place and the conversation does not move when its text changes.
 - **CV-25** Scroll up during a turn. Result: the view stays. **Jump to live**
