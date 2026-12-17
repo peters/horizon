@@ -1141,9 +1141,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   and `End` move the composer caret without scrolling the transcript, while
   `PageUp`, `PageDown`, and the `Ctrl` variants scroll the transcript through
   the scroll anchor (`PageUp` and `PageDown` move one viewport minus one body
-  line). When the composer is unfocused, all eight navigation keys scroll the
-  transcript. An open model picker, permission card, question card, or focused
-  search bar keeps its keys. Terminal view still forwards all eight keys to the
+  line). With focus on the messages, all eight keys scroll the transcript.
+  An open model picker, permission card, question card or focused toolbar
+  search bar keeps its keys. In Conversation Find, search for `ferry` in
+  an earlier reply. Press `Home`, then `Ctrl+End`. The list returns to live.
+  Type `X` and check for `Xferry`. Reset the query to `ferry`, press `End`
+  then `Ctrl+Home`. The list shows the first loaded message. Type `X` and
+  check for `ferryX`. Reset to `ferry` and press `End`, then `Shift+Home`
+  to select the word. Press `Ctrl+End` and type `Map`. The query is now `Map`.
+  Repeat with `Cmd` in place of `Ctrl` on macOS. Find keeps focus and
+  the terminal receives no input. Close Find and check the draft.
+  Terminal view still forwards all eight keys to the
   PTY unchanged, `StopGuard` handling of `Escape` stays unchanged, and every
   automated test passes with zero idle repaints.
 - **CV-71** Start a real agent (Claude Code and Codex) in Conversation view on

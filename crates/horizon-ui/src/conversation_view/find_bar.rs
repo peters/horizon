@@ -550,7 +550,7 @@ fn show_search_well(
                 .char_limit(FIND_QUERY_MAX_CHARS)
                 .desired_width(text_rect.width())
                 .interactive(input.interactive);
-            let output = edit.show(ui);
+            let output = super::nav_keys::with_find_field_keys(ui, |ui| edit.show(ui));
             output
                 .response
                 .widget_info(|| WidgetInfo::labeled(Role::TextInput, input.interactive, "Find in conversation"));

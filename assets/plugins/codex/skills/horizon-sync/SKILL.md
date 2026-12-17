@@ -239,6 +239,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   You can also scroll down or select **Jump to live**. In a short
   panel the button gives its space to the messages. Make the panel
   taller to bring the button back while reading an earlier reply.
+  In Conversation Find, **Home** and **End** move the caret. Use
+  **Ctrl+Home** for the first loaded message and **Ctrl+End** for live
+  output. Both keep your place and selection in the search field.
+  On macOS use **Cmd** in place of **Ctrl**.
 - **Reading in a local panel.** Change the panel width while you read
   an earlier reply. If the terminal keeps the same message at that
   position, the view keeps your relative place in it. Line breaks

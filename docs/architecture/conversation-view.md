@@ -1244,7 +1244,12 @@ variants in Conversation view:
   its caret, while `PageUp`, `PageDown`, `Ctrl+PageUp`, `Ctrl+PageDown`,
   `Ctrl+Home`, and `Ctrl+End` scroll the conversation. When neither field is
   focused and no overlay or other widget owns focus, all eight navigation keys
-  scroll the conversation.
+  scroll the conversation. The Find editor runs before the list measures
+  its viewport. Keep list navigation events out of that edit, then return
+  them in order so the panel can apply its usual focus and scroll rules.
+  Otherwise a jump can also move the caret or clear a selection, changing
+  where the next character goes. `Cmd` on macOS works like `Ctrl` here.
+  Leave plain `Home`, plain `End` and selection with `Shift` in the editor.
 - **Find bar shortcuts.** `Ctrl+F` (`Cmd+F` on macOS, without `Shift` or `Alt`)
   opens or re-focuses the docked find bar in Conversation view and writes zero
   bytes to the PTY (it no longer forwards `0x06` to the agent program in
@@ -3239,6 +3244,13 @@ and [CV-25e](../testing/procedures/conversation-view.md#63-drawing).
 At 52 points of message height, the entire label fits inside its clickable
 button even at 200 % text size. At 51 points the message gets all the space.
 The wheel can still return to the last reply.
+
+For `CONV-65`, run `cargo nextest run -p horizon-ui -- conversation_find_tests::caret`
+and [CV-67](../testing/procedures/conversation-view.md#63-drawing).
+With Find focused, `Ctrl+End` returns to live and `Ctrl+Home` reaches the
+first loaded message. Neither jump changes the caret or selection. Plain
+`Home` and `End` move the caret while the messages stay still. Navigation
+sends no input to the terminal.
 
 For `CONV-21`, run `cargo test -p horizon-conversation --test wrapped_reply_links`
 and [CV-27b](../testing/procedures/conversation-view.md#63-drawing).
