@@ -281,6 +281,7 @@ fn step_clamped_scroll(
         painted_y: override_y.unwrap_or(clamped_max),
         actual_content_height: content_h,
         viewport_height,
+        strip_height_on_scroll_down: None,
         content_pad_y,
         tail_threshold: metrics.tail_threshold,
         scrollbar_interacted: false,

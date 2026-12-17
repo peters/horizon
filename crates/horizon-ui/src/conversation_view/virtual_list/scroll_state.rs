@@ -10,6 +10,7 @@ pub struct ScrollFrameFinish {
     pub painted_y: f32,
     pub actual_content_height: f32,
     pub viewport_height: f32,
+    pub strip_height_on_scroll_down: Option<f32>,
     pub content_pad_y: f32,
     pub tail_threshold: f32,
     pub scrollbar_interacted: bool,
@@ -388,63 +389,46 @@ impl VirtualListState {
         None
     }
 
-    fn matches_stalled_clamp(
-        &self,
-        actual_scroll_y: f32,
-        actual_content_height: f32,
-        viewport_height: f32,
-        any_height_changed: bool,
-    ) -> bool {
-        if any_height_changed {
+    fn matches_stalled_clamp(&self, frame: &ScrollFrameFinish) -> bool {
+        if frame.any_height_changed {
             return false;
         }
         let Some(clamp) = self.stalled_scroll_clamp else {
             return false;
         };
-        (actual_scroll_y - clamp.actual_scroll_y).abs() <= 0.5
-            && (actual_content_height - clamp.actual_content_height).abs() <= 0.5
+        (frame.actual_scroll_y - clamp.actual_scroll_y).abs() <= 0.5
+            && (frame.actual_content_height - clamp.actual_content_height).abs() <= 0.5
             && (self.total_height() - clamp.total_height).abs() <= 0.5
-            && (viewport_height - clamp.viewport_height).abs() <= 0.5
+            && (frame.viewport_height - clamp.viewport_height).abs() <= 0.5
     }
 
-    fn settle_unreachable_scroll(
-        &mut self,
-        actual_scroll_y: f32,
-        actual_content_height: f32,
-        total_height: f32,
-        viewport_height: f32,
-    ) {
+    fn settle_unreachable_scroll(&mut self, frame: &ScrollFrameFinish, total_height: f32) {
         self.pending_scroll_to_bottom = false;
         self.pending_scroll_offset = None;
         self.active_pin = None;
         self.user_moved_scroll_this_frame = false;
         self.stalled_scroll_clamp = Some(StalledScrollClamp {
-            actual_scroll_y,
-            actual_content_height,
+            actual_scroll_y: frame.actual_scroll_y,
+            actual_content_height: frame.actual_content_height,
             total_height,
-            viewport_height,
+            viewport_height: frame.viewport_height,
         });
-        self.scroll_offset_y = actual_scroll_y;
+        self.scroll_offset_y = frame.actual_scroll_y;
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn finish_applied_scroll_to_bottom(
         &mut self,
-        actual_scroll_y: f32,
-        actual_content_height: f32,
+        frame: &ScrollFrameFinish,
         total_height: f32,
-        viewport_height: f32,
-        max_scroll: f32,
-        actual_max_scroll: f32,
         effective_max_scroll: f32,
-        tail_threshold: f32,
+        target_max: f32,
         user_scrolled_up: bool,
-        scrollbar_interacted: bool,
         target_unreachable: bool,
     ) {
         self.applied_scroll_to_bottom_this_frame = false;
-        let interrupted =
-            user_scrolled_up || (scrollbar_interacted && actual_scroll_y + tail_threshold < effective_max_scroll);
+        let actual_scroll_y = frame.actual_scroll_y;
+        let interrupted = user_scrolled_up
+            || (frame.scrollbar_interacted && actual_scroll_y + frame.tail_threshold < effective_max_scroll);
         self.user_moved_scroll_this_frame = interrupted;
         if interrupted {
             self.follow_tail = false;
@@ -453,10 +437,9 @@ impl VirtualListState {
         } else {
             self.follow_tail = true;
             if target_unreachable {
-                self.settle_unreachable_scroll(actual_scroll_y, actual_content_height, total_height, viewport_height);
+                self.settle_unreachable_scroll(frame, total_height);
                 return;
             }
-            let target_max = max_scroll.max(actual_max_scroll);
             if target_max > 1.0 && actual_scroll_y + 1.0 < target_max {
                 self.pending_scroll_to_bottom = true;
             }
@@ -474,6 +457,7 @@ impl VirtualListState {
             painted_y,
             actual_content_height,
             viewport_height,
+            strip_height_on_scroll_down,
             content_pad_y,
             tail_threshold,
             scrollbar_interacted,
@@ -486,6 +470,7 @@ impl VirtualListState {
         let max_scroll = (total_height + content_pad_y - viewport_height).max(0.0);
         let actual_max_scroll = (actual_content_height - viewport_height).max(0.0);
         let effective_max_scroll = max_scroll.min(actual_max_scroll);
+        let live_limit = strip_height_on_scroll_down.map(|height| (effective_max_scroll - height).max(0.0));
         let user_scrolled_up = std::mem::take(&mut self.user_scrolled_up_this_frame);
         let clamped_by_shrink =
             any_height_changed && actual_scroll_y + 1.0 >= actual_max_scroll && painted_y > actual_max_scroll;
@@ -517,32 +502,22 @@ impl VirtualListState {
 
         if self.applied_scroll_to_bottom_this_frame {
             self.finish_applied_scroll_to_bottom(
-                actual_scroll_y,
-                actual_content_height,
+                &finish,
                 total_height,
-                viewport_height,
-                max_scroll,
-                actual_max_scroll,
                 effective_max_scroll,
-                tail_threshold,
+                max_scroll.max(actual_max_scroll),
                 user_scrolled_up,
-                scrollbar_interacted,
                 target_unreachable,
             );
             return;
         }
 
         if target_unreachable {
-            self.settle_unreachable_scroll(actual_scroll_y, actual_content_height, total_height, viewport_height);
+            self.settle_unreachable_scroll(&finish, total_height);
             return;
         }
 
-        if !self.matches_stalled_clamp(
-            actual_scroll_y,
-            actual_content_height,
-            viewport_height,
-            any_height_changed,
-        ) {
+        if !self.matches_stalled_clamp(&finish) {
             self.stalled_scroll_clamp = None;
         }
 
@@ -560,6 +535,13 @@ impl VirtualListState {
         } else if user_scrolled_up || moved_up {
             self.follow_tail = false;
             self.pending_scroll_to_bottom = false;
+        } else if let Some(target) = live_limit.filter(|&y| actual_scroll_y + 1.0 >= y) {
+            // The scroll area applies input after paint. Stop at the bottom of the
+            // full viewport before the next paint, even if the next step is up.
+            self.follow_tail = true;
+            self.active_pin = None;
+            self.set_pending_scroll_offset(target);
+            return;
         } else if actual_scroll_y + tail_threshold >= effective_max_scroll && (self.follow_tail || moved_down) {
             self.follow_tail = true;
             self.active_pin = None;

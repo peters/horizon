@@ -19,6 +19,18 @@ pub(super) struct FrameRects {
     suppress_wheel_y: bool,
 }
 
+impl FrameRects {
+    pub(super) fn strip_height_on_scroll_down(&self, ui: &Ui, scroll_delta: f32) -> Option<f32> {
+        let strip = self.jump_strip_rect?;
+        // A taller panel can leave the list at its limit. In that case the
+        // wheel delta is still available unless a nested area took it.
+        let down_at_limit = self.scroll_intent == TranscriptScrollIntent::DownwardVertical
+            && ui.input(egui::InputState::smooth_scroll_delta).y < 0.0
+            && ui.rect_contains_pointer(self.scroll_rect);
+        (scroll_delta > 0.0 || down_at_limit).then(|| strip.height())
+    }
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct FrameChromeState {
@@ -178,19 +190,17 @@ impl ConversationView {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn paint_frame_chrome(
         &mut self,
         ui: &mut Ui,
-        jump_strip_rect: Option<Rect>,
-        status_rect: Rect,
+        rects: &FrameRects,
         atlas_epoch: u64,
         doc: &ConversationDocument,
         options: ConversationViewOptions,
         metrics: &ConversationMetrics,
     ) -> FrameChromeState {
         let mut jump_rect = None;
-        if let Some(strip_rect) = jump_strip_rect
+        if let Some(strip_rect) = rects.jump_strip_rect
             && !self.virtual_list.is_following_tail()
             && !self.virtual_list.is_animating_to_bottom()
         {
@@ -201,6 +211,7 @@ impl ConversationView {
             }
         }
 
+        let status_rect = rects.status_rect;
         let mut painted_status_rect = None;
         #[cfg(test)]
         let mut painted_status_inner_rect = None;
