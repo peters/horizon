@@ -2709,7 +2709,12 @@ An embed is a block with a kind, an asset reference, a size and a fallback
 text.
 
 1. The crate finds an embed: an attached file, a file path in a tool call or
-   an image in Markdown.
+   an image in Markdown. A path in a tool call must name one file that the
+   home can find (`CONV-144`): a glob pattern makes no embed, a relative path
+   after `cd <folder>` in the command gets that folder, and a bare file name
+   in a result line (for example from `ls`) makes an embed only after a known
+   output prefix such as `Wrote `. A card that names a pattern or a file in an
+   unknown folder can only fail with "not found" on every client.
 2. The block reserves its space from the size before the content is there.
 3. A surface gets the content only when the block is in view, through the
    panel file path. A visible `Missing` image is re-checked off the UI thread
@@ -3172,6 +3177,16 @@ without the state word give the same blocks. A clock with a missing or
 short part, or a task row with six leading spaces, stays in the reply. A
 `○` row without a tool is not a tool call. The incremental builder gives the
 same document as a full build.
+
+For `CONV-144`, run
+`cargo nextest run -p horizon-conversation -- tool_call_pictures finds_only_image_embeds`.
+`tool_call_pictures_follow_cd_in_the_command` checks that `cd /work/app && open bar.png`
+gives `/work/app/bar.png` and that two `cd` steps join. Failure and boundary cases:
+`tool_call_pictures_skip_patterns_and_bare_result_names` gives no card for
+`themepreview-*-inbox.png` or for the bare names of an `ls` result, and a `cd` to
+`"$OUT"`, `-`, `..` or `~other` gives no card for a relative path. The reviewed
+goldens (`all_fixtures_match_expected_json`) keep their cards, because their
+commands have no `cd` and their paths have no pattern.
 
 For `CONV-142`, run
 `cargo nextest run -p horizon-conversation --test program_notices`.
