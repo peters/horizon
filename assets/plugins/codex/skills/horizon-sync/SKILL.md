@@ -192,6 +192,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   If the message and its predecessor return within 90 seconds,
   the same part comes back into view. To choose a different position
   and stop the search, scroll in the panel.
+- **Find in a short panel.** Press `Ctrl+F` (`Cmd+F` on macOS) to search.
+  If space is tight, Find temporarily takes the place of the draft and
+  its buttons. Press `Escape` or click **Close** to return to the same
+  text and attachments. A question or approval keeps its space.
+  If the whole search bar cannot fit, make the panel taller and open
+  Find again.
 - **Find on a mirror panel.** Find searches the loaded conversation.
   Scroll up to load older messages. The bar can show **Older messages
   are not searched** or **Older not searched**. The notice stays if

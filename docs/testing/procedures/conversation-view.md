@@ -2977,6 +2977,23 @@ board for the run before and the run after.
   540 pt with three-digit counts), and nothing when neither fits, without
   pushing out or cutting any chip.
 
+  In a local panel with 120 numbered exchanges, type `Map` and attach
+  a picture. Leave the draft unsent. Set the panel to 320 by 220 points
+  and text size to 200 %. Press `Ctrl+F` and search for a word used
+  once in each user message and nowhere else. Check the whole field,
+  the counter, both arrows, Close and the five filters. Click each
+  filter. **You** shows 120 matches and **Agent** shows none.
+  Select **All**, click the field and use `Enter` and `Shift+Enter`
+  to move in both directions. Close with `Escape`. The same text and
+  picture return and the program receives no input.
+  Repeat with automatic text, ten pictures and the why strip on and off.
+  Try 380 by 260, 520 by 340 and 700 by 480 points. Scroll up, open an
+  empty search, change the panel size and return to the starting size.
+  Close Find and check the same message and offset. The bar needs
+  84 points of clear height below 620 points of view width and 48 at or
+  above that width. Add at least 18 for a closed summary. One point
+  below the limit, no invisible field may take focus.
+
   Check the search on a mirror panel at 1,180 pt width.
   Use a home and an away device that support older pages.
   Use 600 numbered turns of seven terminal lines each.
@@ -2997,6 +3014,12 @@ board for the run before and the run after.
   open closes the bar without stopping the agent, and the second `Escape`
   behaves as before; Terminal view hides the Find head tool and forwards
   `Ctrl+F` (`0x06`) to the program.
+  Shrink the panel with an open approval to 320 by 220 points. Repeat
+  with a question. If the whole bar no longer fits, the card keeps its
+  space and Find gives up focus. An `Enter` from Find on the resize frame
+  must leave the choice and draft alone. Enlarge the panel, open Find
+  again and check that search works above the card.
+
 - **CV-94** Open the find bar with a query on a panel with unloaded older
   history, then leave the window idle for 60 frames. Load older pages, search
   for a word in an older page, jump to the bottom, and then close the bar.

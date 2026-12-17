@@ -306,6 +306,7 @@ pub(super) fn show_conversation_body(
     conversation_pty_policy: ConversationPtyPolicy,
     keyboard: TerminalKeyboardContext<'_>,
 ) -> ConversationBodyOutcome {
+    const SUMMARY_LINE: f32 = 18.0;
     let is_remote = remote_sync.is_some();
     let remote_conversation_active = remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation());
     let remote_snap = remote_sync
@@ -523,13 +524,23 @@ pub(super) fn show_conversation_body(
         PanelAgentState::QuestionOpen(QuestionCardForm::Queued) => queued && permission_prompt.is_none(),
         _ => false,
     };
+    let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
+    let panel_active = is_focused && interactive && window_focused;
+    let find_escape = panel_active
+        && conversation_find::handle_find_shortcuts(ui, find_state, conversation_view, composer, panel.id, find_worker);
+    let editor_height = if find_state.is_open() && !card_open && question.is_none() && !reply_in_bar {
+        let summary_line = why_goal.resolved_summary.is_some().then_some(SUMMARY_LINE);
+        conversation_find::editor_height(body_rect, summary_line, field_text.line_height)
+    } else {
+        body_rect.height()
+    };
     let mut planned_layout = composer.plan_frame_layout(
         ui,
         ComposerLayoutInput {
             id_salt: &id_salt,
             active: composer_active,
             enabled: composer_enabled,
-            panel_height: body_rect.height(),
+            panel_height: editor_height,
             composer_width: composer_inner_x_max - composer_inner_x_min,
             file_drop_hovered,
             field_text,
@@ -553,6 +564,8 @@ pub(super) fn show_conversation_body(
             body_rect.height(),
         )
     };
+    let search_alone = reserved_h > editor_height;
+    let reserved_h = if search_alone { 0.0 } else { reserved_h };
     let sheet_was_open = conversation_view.why_strip().is_open();
     let mut split_y = (body_rect.max.y - reserved_h).max(body_rect.min.y);
     if message_field
@@ -564,7 +577,6 @@ pub(super) fn show_conversation_body(
         && why_goal.resolved_summary.is_some()
     {
         // Leave room for accents and descenders in the 13-point quote.
-        const SUMMARY_LINE: f32 = 18.0;
         let room = split_y - super::layout::panel_head_band_top(body_rect);
         if room < SUMMARY_LINE {
             let needed = (SUMMARY_LINE - room).min(COMPOSER_BOTTOM_MARGIN);
@@ -579,6 +591,11 @@ pub(super) fn show_conversation_body(
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
     let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
+    // A very short viewport can fall entirely inside the gap between messages.
+    let mut why_rect = conv_rect;
+    if search_alone && !sheet_was_open && editor_height < field_text.line_height {
+        why_rect.max.y = (super::layout::panel_head_band_top(body_rect) + SUMMARY_LINE).min(conv_rect.bottom());
+    }
     let why_frame = show_why_strip_row(
         ui,
         panel,
@@ -591,7 +608,7 @@ pub(super) fn show_conversation_body(
             resolved_summary: why_goal.resolved_summary,
             started_with,
             body_rect,
-            conv_rect,
+            conv_rect: why_rect,
             is_focused,
             interactive,
             pointer_interactive,
@@ -602,21 +619,19 @@ pub(super) fn show_conversation_body(
     if preserve_composer_focus {
         composer.request_focus();
     }
-    let clicked_composer = clicked_composer_body
+    let clicked_composer = (clicked_composer_body && !find_state.is_open())
         || (composer_active
             && pointer_interactive
             && !picker_open
             && !action_button_press_without_focus
             && primary_press_inside(ui, composer_outer_rect));
-    let clicked_composer = clicked_composer && !why_frame.press_in_ui();
+    let clicked_composer = clicked_composer && !why_frame.press_in_ui() && !search_alone;
     if clicked_composer && !composer.wants_focus() && !composer.has_focus(ui.ctx()) {
         composer.request_focus();
     }
 
     conv_options.pointer_interactive = pointer_interactive && !why_frame.pointer_in_sheet();
     let terminal_kbd_id = ui.make_persistent_id(("terminal", panel.id.0));
-    let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
-    let panel_active = is_focused && interactive && window_focused;
     let queued = pending::live_previews(
         &doc,
         process_life == AgentProcessLife::Alive && !alternate_screen,
@@ -625,22 +640,13 @@ pub(super) fn show_conversation_body(
         remote_stream_epoch,
     );
     let sending = notice.as_ref().filter(|_| composer_enabled && !card_open);
-    let list_rect = pending::show(
-        ui,
-        ui.scope_id()
-            .with(("pending_messages", panel.id.0, remote_stream_epoch)),
-        why_frame.list_rect,
-        &conv_columns,
-        queued,
-        conv_options.pointer_interactive,
-    );
     let find_in = FindPreShowInput::new(
         panel,
         &render_doc,
         history_generation,
         remote_stream_epoch,
         body_rect,
-        list_rect,
+        Rect::from_min_max(why_frame.list_rect.min, conv_rect.max),
         why_frame.strip_bottom_y(),
         panel_active,
         pointer_interactive,
@@ -651,9 +657,32 @@ pub(super) fn show_conversation_body(
     );
     // A close click can leave the search bar visible for this frame.
     let find_was_open = find_state.is_open();
-    let find_pre = conversation_find::run_find_pre_show(ui, find_state, conversation_view, composer, &find_in);
+    let mut find_pre = conversation_find::run_find_pre_show(ui, find_state, composer, &find_in, find_escape);
     if why_frame.strip_bottom_y().is_none() && !find_was_open && !find_state.is_open() {
         conv_options.status_top_padding = horizon_core::PANEL_BODY_PADDING;
+    }
+    if search_alone {
+        composer.yield_to_prompt(ui.ctx());
+        if panel_active && !find_state.is_open() {
+            composer.request_focus();
+        }
+    }
+    let list_rect = pending::show(
+        ui,
+        ui.scope_id()
+            .with(("pending_messages", panel.id.0, remote_stream_epoch)),
+        find_pre.list_rect,
+        &conv_columns,
+        queued,
+        conv_options.pointer_interactive,
+    );
+    find_pre.list_rect = list_rect;
+    if find_state.is_open() && render_doc.status.is_some() {
+        let metrics = crate::conversation_view::style::ConversationMetrics::for_columns(
+            &conv_columns,
+            crate::theme::current_theme(),
+        );
+        conv_options.show_status_line = list_rect.height() >= metrics.status_height + metrics.body_line_height;
     }
     let nav_ctx = conversation_find::build_nav_key_context(
         ui,
@@ -756,7 +785,7 @@ pub(super) fn show_conversation_body(
         repaint_hook,
         frame_index,
     );
-    let editor_active = composer_active && !keyboard.input_blocked;
+    let editor_active = composer_active && !keyboard.input_blocked && !search_alone;
     let draft_keys = editor_active && (!composer.wants_terminal_keys() || nav_ctx.composer_focused);
     let field_available = editor_active
         && message_field
@@ -781,38 +810,42 @@ pub(super) fn show_conversation_body(
         }
     });
     let composer_wanted_focus = composer.wants_focus();
-    let composer_output = show_conversation_composer(
-        ui,
-        panel,
-        composer,
-        &ComposerShowInput {
-            id_salt: &id_salt,
-            composer_kbd_id,
-            agent_state,
-            composer_active,
-            composer_enabled,
-            sending_hint: sending_hint.as_deref(),
-            remote_fallback: None,
-            model_catalog,
-            model_in_use,
-            model_change,
-            model_read_only,
-            question: question.as_ref(),
-            permission_prompt: permission_prompt.as_ref(),
-            file_drop_hovered,
-            now,
-            clip_rect: conversation_view.why_strip().uncovered_body(body_rect),
-            composer_outer_rect,
-            composer_inner_x_min,
-            composer_inner_x_max,
-            reserved_h,
-            field_text,
-            planned_layout,
-            clicked_composer,
-            preserve_composer_focus,
-            attachment_thumbs: &attachment_thumbs,
-        },
-    );
+    let composer_output = if search_alone {
+        conversation_composer::ComposerOutput::default()
+    } else {
+        show_conversation_composer(
+            ui,
+            panel,
+            composer,
+            &ComposerShowInput {
+                id_salt: &id_salt,
+                composer_kbd_id,
+                agent_state,
+                composer_active,
+                composer_enabled,
+                sending_hint: sending_hint.as_deref(),
+                remote_fallback: None,
+                model_catalog,
+                model_in_use,
+                model_change,
+                model_read_only,
+                question: question.as_ref(),
+                permission_prompt: permission_prompt.as_ref(),
+                file_drop_hovered,
+                now,
+                clip_rect: conversation_view.why_strip().uncovered_body(body_rect),
+                composer_outer_rect,
+                composer_inner_x_min,
+                composer_inner_x_max,
+                reserved_h,
+                field_text,
+                planned_layout,
+                clicked_composer,
+                preserve_composer_focus,
+                attachment_thumbs: &attachment_thumbs,
+            },
+        )
+    };
 
     if held_enter && composer.submit_error().is_none() {
         composer.explain_held_enter(agent_state);
@@ -822,6 +855,7 @@ pub(super) fn show_conversation_body(
     let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
     // Return focus after key dispatch so the key that closes the sheet cannot submit the draft.
     let restore_composer_focus = sheet_was_open
+        && !search_alone
         && !conversation_view.why_strip().is_open()
         && panel_active
         && composer_enabled
@@ -844,11 +878,13 @@ pub(super) fn show_conversation_body(
         || preserve_composer_focus
         || restore_composer_focus
         || (composer_active && agent_state.is_live() && composer_wanted_focus);
-    let composer_has_panel_focus = is_focused && (composer_output.has_focus || composer_claims_focus);
-    let panel_input_has_focus = composer_has_panel_focus || (is_focused && find_pre.bar_has_focus);
+    let composer_has_panel_focus = is_focused && !search_alone && (composer_output.has_focus || composer_claims_focus);
+    let find_has_focus = is_focused && (search_alone || find_pre.bar_has_focus);
+    let panel_input_has_focus = composer_has_panel_focus || find_has_focus;
     let terminal_active = is_focused
         && !composer.question_holds_keyboard(ui.ctx())
         && !composer_claims_focus
+        && !search_alone
         && !find_pre.claims_keyboard()
         && !why_claims_keyboard
         && !conv_output.outline_has_focus
@@ -897,7 +933,7 @@ pub(super) fn show_conversation_body(
         panel.id,
         composer_kbd_id,
         composer_has_panel_focus,
-        find_pre.bar_has_focus,
+        find_has_focus,
     );
     #[cfg(target_os = "linux")]
     if is_focused && !composer.wants_terminal_keys() {
