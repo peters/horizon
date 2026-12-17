@@ -34,11 +34,11 @@ mod stop_guard_matrix;
 mod stop_recovery;
 mod stop_recovery_timing;
 mod stop_window;
+mod unsent;
 mod view_tab_focus;
 mod visible_field;
 
 const VIEWPORT: [f32; 2] = [1280.0, 1400.0];
-
 const IDLE_CLAUDE_TRANSCRIPT: &[u8] = b"\
 \x1b[?2004h\
 \xe2\x9d\xaf Check the harbour tide table.\r\n\

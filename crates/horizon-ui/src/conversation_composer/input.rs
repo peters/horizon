@@ -20,6 +20,7 @@ use super::{ComposerProps, ComposerWidgetState};
 pub(super) enum SubmitHold {
     Offline { message: &'static str, pasting: bool },
     Pasting,
+    DraftsFull,
 }
 
 impl SubmitHold {
@@ -27,6 +28,7 @@ impl SubmitHold {
         match self {
             Self::Offline { message, .. } => message,
             Self::Pasting => "Wait for paste. Check the draft, then send again.",
+            Self::DraftsFull => "Draft storage full. Restore a saved draft in an empty field first.",
         }
     }
 
@@ -35,6 +37,7 @@ impl SubmitHold {
             Self::Offline { .. } if empty => "Offline",
             Self::Offline { .. } => "Offline · Not queued",
             Self::Pasting => "Pasting…",
+            Self::DraftsFull => "Draft storage full",
         }
     }
 }
@@ -86,7 +89,8 @@ impl ComposerWidgetState {
         let pasting = pasting || !self.image_pastes.is_empty();
         let hold = offline
             .map(|message| SubmitHold::Offline { message, pasting })
-            .or(pasting.then_some(SubmitHold::Pasting));
+            .or(pasting.then_some(SubmitHold::Pasting))
+            .or(self.unsent.full().then_some(SubmitHold::DraftsFull));
         if self.submit_hold == Some(SubmitHold::Pasting)
             && self.submit_hold != hold
             && self.submit_error() == Some(SubmitHold::Pasting.message())

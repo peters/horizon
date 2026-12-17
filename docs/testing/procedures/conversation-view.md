@@ -2017,6 +2017,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   If a new draft and picture are in the field before the 250 ms delay
   ends, only that draft and picture stay in the field. Switch to **Terminal** and
   back. Let the receiver show an idle prompt. The notice clears.
+  Press Up on the first line and Down on the last line, then click
+  **Swap drafts** twice. Each draft shows its own picture and text.
+  In a 320 × 220 panel at 200% text size, look for **Swap** or **↔**
+  beside the attachment count. Check it with one and ten pictures.
+  Check the same text on both pictures, then a picture alone
+  in the first draft. Clear the current field and use **Restore draft**
+  to bring the saved picture back without sending it.
+  Run `cargo nextest run -p horizon-ui -- unsent::` to check a pending
+  picture paste, a late file size check, a separate stopped prompt and
+  the storage limit. Hold Send, press Up, then release Send. The
+  earlier draft returns without sending it.
   In each run the receiver records one paste and no Enter. Check the
   notice in a short, narrow panel and in a wide panel.
   Start another long turn.

@@ -52,6 +52,7 @@ mod space_order;
 mod tests;
 mod tray_line;
 mod tray_popup;
+mod unsent;
 
 use egui::{Id, Margin, Rect, Ui};
 use horizon_conversation::{
@@ -131,6 +132,7 @@ pub struct ComposerWidgetState {
     /// Stopped prompt or swapped-out draft held aside by the Stop-recovery
     /// state machine (`recovery.rs`), offered back without losing either draft.
     recovery_stash: RecoveryStash,
+    unsent: unsent::UnsentDrafts,
     ime_composing: bool,
     focus_intent: FocusIntent,
     /// Repeats of a withheld Enter cannot make a send deliberate.
@@ -208,6 +210,7 @@ impl ComposerWidgetState {
             last_model_change_pending: false,
             last_submitted_draft: None,
             recovery_stash: RecoveryStash::Empty,
+            unsent: unsent::UnsentDrafts::new(),
             ime_composing: false,
             focus_intent: FocusIntent::RequestField,
             waiting_for_enter_release: false,

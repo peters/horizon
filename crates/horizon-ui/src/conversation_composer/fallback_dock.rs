@@ -36,7 +36,7 @@ impl ComposerWidgetState {
         if self.fallback_dock.hidden {
             return false;
         }
-        !self.draft.is_empty() || (holds_focus && (self.fallback_dock.docked || typed))
+        !self.draft.is_empty() || !self.unsent.is_empty() || (holds_focus && (self.fallback_dock.docked || typed))
     }
 
     /// Record whether the composer was docked on this fallback frame.
