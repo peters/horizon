@@ -138,7 +138,7 @@ fn key_event(key: Key) -> Event {
     }
 }
 
-const EXPECTED_WORKING_NOTICE: &str = "Draft kept. Not queued. Retry when Send is enabled.";
+const EXPECTED_WORKING_NOTICE: &str = "Not queued. Wait for Send.";
 
 #[test]
 fn working_draft_has_the_same_notice_on_hover_and_enter_in_a_narrow_panel() {
@@ -146,14 +146,23 @@ fn working_draft_has_the_same_notice_on_hover_and_enter_in_a_narrow_panel() {
     let mut state = ComposerWidgetState::new();
     let mut props = ComposerProps::new("working_narrow");
     props.agent_state = AgentState::Working;
-    state.draft.set_text("Harbour").expect("draft");
-    let draft = state.draft.clone();
     state.request_focus();
-    let _ = render_at_width(&ctx, &mut state, &props, Vec::new(), 320.0);
+    let (texts, _) = render_at_width(&ctx, &mut state, &props, Vec::new(), 320.0);
+    assert!(texts.iter().all(|text| !text.contains("Not queued")));
+    let _ = render_at_width(&ctx, &mut state, &props, vec![Event::Text("Harbour".into())], 320.0);
+    let draft = state.draft.clone();
+    assert_eq!(draft.text, "Harbour");
     let (texts, before) = render_at_width(&ctx, &mut state, &props, Vec::new(), 320.0);
     assert!(before.has_focus && before.stop_button_visible);
     assert!(before.submit_error.is_none());
     assert!(texts.iter().all(|text| text != EXPECTED_WORKING_NOTICE));
+    assert_eq!(
+        texts
+            .iter()
+            .filter(|text| *text == "Not queued · Support unknown")
+            .count(),
+        1
+    );
     assert_eq!(
         super::super::input::send_button_tooltip(false, true, props.process_life, true),
         EXPECTED_WORKING_NOTICE
@@ -191,7 +200,10 @@ fn disabled_send_explains_the_draft_and_release_when_idle_never_submits() {
     let _ = render(&mut state, &props, Vec::new());
     let (texts, before) = render(&mut state, &props, Vec::new());
     assert!(before.has_focus && before.stop_button_visible);
-    assert!(texts.iter().any(|text| text == "Draft · Not queued"), "{texts:?}");
+    assert!(
+        texts.iter().any(|text| text == "Not queued · Support unknown"),
+        "{texts:?}"
+    );
     let target = state.last_send_button_rect().expect("disabled Send").center();
     let mut events = primary_click_events(target);
     let release = events.pop().expect("release");
@@ -202,7 +214,7 @@ fn disabled_send_explains_the_draft_and_release_when_idle_never_submits() {
     assert_eq!(held.actions, [] as [ComposerAction; 0]);
     assert_eq!(held.submit_error.as_deref(), Some(EXPECTED_WORKING_NOTICE));
     assert_eq!(texts.iter().filter(|text| *text == EXPECTED_WORKING_NOTICE).count(), 1);
-    assert!(texts.iter().all(|text| text != "Draft · Not queued"));
+    assert!(texts.iter().all(|text| text != "Not queued · Support unknown"));
     assert_eq!(state.draft, draft);
     assert_eq!(state.history.len(), 0);
 

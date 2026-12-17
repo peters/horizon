@@ -44,7 +44,7 @@ pub struct ComposerVisibleMessages {
     /// Whether the red inline refusal/error line in the composer is shown.
     /// When `true`, it replaces any card notice and action-row hint.
     pub show_inline_refusal: bool,
-    /// Keyboard hint rendered in the composer's bottom action row.
+    /// Guidance for the action row. A busy editor can show it just above the buttons.
     pub action_row_hint: Option<&'static str>,
     /// Input field placeholder (visible only when the draft is empty).
     pub placeholder: &'static str,
@@ -92,7 +92,7 @@ pub const fn plan_composer_messages(
 
     let (card_notice, action_row_hint) = match state {
         PanelAgentState::WaitingForInput => (None, Some(SEND_HINT)),
-        PanelAgentState::Working if has_non_whitespace_draft => (None, Some("Draft · Not queued")),
+        PanelAgentState::Working if has_non_whitespace_draft => (None, Some("Not queued · Support unknown")),
         PanelAgentState::Working => (None, Some("Agent is working · Esc interrupts")),
         PanelAgentState::PermissionOpen(form) => match form {
             PermissionPromptForm::Parsed { .. } => {

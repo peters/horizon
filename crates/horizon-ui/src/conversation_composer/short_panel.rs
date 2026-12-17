@@ -3,6 +3,7 @@
 //! form.
 
 use egui::{Rect, ScrollArea, Ui};
+use horizon_core::{ComposerVisibleMessages, PanelAgentState, plan_composer_messages};
 
 use super::attachments::{AttachmentTrayResult, show_attachment_tiles};
 use super::card_space::CardMeasure;
@@ -45,18 +46,26 @@ pub(super) fn fit_action_row(
     ui: &Ui,
     frame: &mut egui::Frame,
     layout: &mut ComposerFrameLayout,
-    state: &ComposerWidgetState,
+    refusal: Option<&str>,
     plain_editor: bool,
-    show_refusal: bool,
+    working_draft: bool,
 ) -> f32 {
     if !plain_editor {
         return SECTION_GAP;
     }
-    let refusal = state.submit_error().filter(|_| show_refusal);
-    let notice_height = layout.notice_height(ui, refusal).unwrap_or(0.0);
+    let notice = layout
+        .notice_height(ui, refusal)
+        .or(working_draft.then_some(WORKING_LINE_HEIGHT));
+    let notice_height = notice.unwrap_or(0.0);
+    let compact = working_draft && notice_height <= WORKING_LINE_HEIGHT;
     let content = layout.attachment_tray.vertical_span + layout.field.height + notice_height + CTRL_SIZE;
-    let gaps = if refusal.is_some() { 2.0 } else { 1.0 };
-    let spare = ui.available_height() - content - frame.stroke.width * 2.0;
+    let gaps = if notice.is_some() { 2.0 } else { 1.0 };
+    let mut spare = ui.available_height() - content - frame.stroke.width * 2.0;
+    if compact {
+        // Keep the transcript and any open attachment tray at the same height.
+        // The extra line and both gaps use only the ordinary padding.
+        spare = spare.min(frame.inner_margin.sum().y + SECTION_GAP - notice_height);
+    }
     if spare >= frame.inner_margin.sum().y + gaps * SECTION_GAP {
         return SECTION_GAP;
     }
@@ -66,10 +75,48 @@ pub(super) fn fit_action_row(
     frame.inner_margin.bottom = margin.bottom;
     // The next reservation subtracts the chrome that we actually painted.
     layout.frame_chrome_height = frame.total_margin().sum().y + gap + CTRL_SIZE;
+    if compact {
+        layout.frame_chrome_height += gap + notice_height;
+    }
     gap
 }
 
-pub(super) fn show_inline_notice(ui: &mut Ui, text: &str, fit: bool) {
+const WORKING_LINE_HEIGHT: f32 = 14.0;
+
+/// Recheck after editing. A refusal owns the same slot and replaces the hint.
+pub(super) fn show_field_notice(
+    ui: &mut Ui,
+    state: &ComposerWidgetState,
+    panel_state: PanelAgentState,
+    plain_editor: bool,
+    working_draft: bool,
+) -> ComposerVisibleMessages {
+    let has_draft = !state.draft.is_empty_or_whitespace();
+    if plain_editor && panel_state == PanelAgentState::Working && has_draft != working_draft {
+        // Typing the first character or removing the last can change the slot after layout.
+        ui.ctx().request_repaint();
+    }
+    let mut messages = plan_composer_messages(panel_state, has_draft, state.last_send_result());
+    if messages.show_inline_refusal
+        && let Some(text) = state.submit_error()
+    {
+        show_inline_notice(ui, text, plain_editor);
+    } else if working_draft {
+        if let Some(hint) = messages.action_row_hint.take().filter(|_| has_draft) {
+            let text = egui::RichText::new(hint)
+                .size(11.5)
+                .line_height(Some(WORKING_LINE_HEIGHT))
+                .color(crate::theme::FG_DIM());
+            ui.add(egui::Label::new(text).truncate())
+                .on_hover_text("This session has not confirmed how to queue a message.");
+        } else {
+            ui.allocate_space(egui::vec2(0.0, WORKING_LINE_HEIGHT));
+        }
+    }
+    messages
+}
+
+fn show_inline_notice(ui: &mut Ui, text: &str, fit: bool) {
     if !fit {
         ui.label(notice_text(text));
         return;

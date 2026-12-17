@@ -7,7 +7,6 @@ use horizon_conversation::{
 };
 use horizon_core::{
     ModelChipClickState, ModelSelection, PanelAgentState, agent_kind_supports_model_picker, model_chip_click_state,
-    plan_composer_messages,
 };
 
 use super::card_space::{CardFrame, CardSpace, alone_card_note, card_key, keep_hidden_field_focus};
@@ -24,7 +23,7 @@ use super::paint::{
     show_question_card, show_queued_card, show_stopped_draft_banner,
 };
 use super::prompt_card::show_permission_card;
-use super::short_panel::{fit_action_row, show_inline_notice, show_planned_tray};
+use super::short_panel::{fit_action_row, show_field_notice, show_planned_tray};
 use super::slash_popup::{handle_slash_popup_keys, show_floating_slash_popup};
 use super::space_order::TrayMode;
 use super::{
@@ -355,7 +354,11 @@ pub(super) fn show_composer_frame(
     let mut frame = composer_container_frame(focused_now, enabled, props.file_drop_hovered);
     let plain_editor = props.plain_editor(state);
     let had_draft = !state.draft.is_empty();
-    let gap = fit_action_row(ui, &mut frame, &mut frame_layout, state, plain_editor, show_refusal);
+    let panel_state = panel_agent_state(props);
+    let working_draft =
+        plain_editor && panel_state == PanelAgentState::Working && !state.draft.is_empty_or_whitespace();
+    let refusal = state.submit_error().filter(|_| show_refusal);
+    let gap = fit_action_row(ui, &mut frame, &mut frame_layout, refusal, plain_editor, working_draft);
 
     let frame_resp = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -408,18 +411,7 @@ pub(super) fn show_composer_frame(
                 Some(to_global.map_or(field_result.field_rect, |transform| transform * field_result.field_rect));
         }
 
-        let panel_state = panel_agent_state(props);
-        let frame_messages = plan_composer_messages(
-            panel_state,
-            !state.draft.is_empty_or_whitespace(),
-            state.last_send_result(),
-        );
-        if frame_messages.show_inline_refusal
-            && let Some(error_text) = state.submit_error()
-        {
-            show_inline_notice(ui, error_text, plain_editor);
-        }
-
+        let frame_messages = show_field_notice(ui, state, panel_state, plain_editor, working_draft);
         let mut insert_slash = false;
         // A release can share the frame with a paste. The field collects the pixels after the row.
         let receiving_image = was_focused

@@ -2023,8 +2023,14 @@ The conversation view has a text field below the conversation.
   agent works and the field is empty, the red **Stop** button (`Stop (Esc)`)
   replaces **Send**. While the agent works and a draft exists, the red **Stop**
   button and a disabled **Send** button stay visible side by side.
-  Where space permits, the row shows **Draft · Not queued**. The tooltip
-  on the disabled arrow explains that the draft stays out of the queue.
+  The desktop needs a confirmed queue action for this session before
+  it can paste into a busy terminal. The program name, a working status
+  and even an existing queue do not tell us what Enter or Tab will do.
+  Do not try either key to find out. In the ordinary editor, show
+  **Not queued · Support unknown** below a draft, including a
+  picture alone. Use the existing padding so an attachment count or
+  a long model name cannot displace the hint or move the transcript.
+  The disabled arrow explains that the draft stays out of the queue.
   Press the arrow or Enter to see the same explanation. Try again
   when **Send** is enabled. A press on the
   disabled arrow cannot arm a send on release. An interruption in the
@@ -3515,8 +3521,13 @@ Space order of a short panel (`CONV-99`):
   240 to 120 points. The tray shows the tiles, then one line, then the number
   in the action row, and the tiles come back in a tall body. Check:
   `conversation_composer::tests::space_order::short_panel_keeps_the_action_row_inside_and_always_shows_the_attachments`.
-- Boundary case: press Enter while the agent works in a panel of
-  320 by 220 points. The refusal appears above **Stop** and **Send**.
+- Hold **Send** over each change between working and idle. With two
+  pictures, the hint follows the status, the draft and reading position
+  stay put and the terminal receives no input. Run
+  `picture_draft_stays_unsent_and_keeps_the_reading_position_across_a_held_press`.
+- While the agent works in a panel of 320 by 220 points, check the
+  queue hint between the draft and the controls. Press Enter. The
+  refusal replaces the hint above **Stop** and **Send**.
   The buttons do not cover the number of attachments. A click on the
   number opens the tiles without a write to the terminal. Check
   `app::panels::conversation_composer_tests::composer_column::short_working_panel_keeps_the_controls_inside_on_the_refusal_frame_and_afterwards`.
