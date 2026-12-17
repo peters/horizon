@@ -2824,6 +2824,17 @@ board for the run before and the run after.
   Set the text size to **200 %**. Make the panel 320 points wide.
   Check that **Scroll up** and **Loading…** fit on one line above the reply.
 
+  Open a local conversation whose first loaded block holds the last 38
+  of 97 calls. Put numbered answers below the group. With both the group
+  and the next answer visible, scroll up one notch and let the earlier
+  page arrive. Compare the numbers just before and after the notch, then
+  again after the page settles. Repeat at **200 %** and in a wider panel.
+  The two views share at least one answer. Shared lines move by one
+  scroll step and stay there. If the next answer has changed, the view
+  uses the usual eviction fallback. Run
+  `cargo test --locked -p horizon-ui anchor_tests::paged_history::joined_group`
+  for a middle page, the first page and a changed answer.
+
   On the mirror panel, press `PageUp` repeatedly while the agent writes
   new lines. Do not stop between updates.
 

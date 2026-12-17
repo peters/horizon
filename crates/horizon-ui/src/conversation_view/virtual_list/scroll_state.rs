@@ -132,7 +132,7 @@ impl VirtualListState {
         Some(self.anchor_for_slot(slot, scroll_offset_y, scroll_pad_top))
     }
 
-    fn anchor_for_slot(&self, slot: &BlockSlot, scroll_offset_y: f32, scroll_pad_top: f32) -> ScrollAnchor {
+    pub(super) fn anchor_for_slot(&self, slot: &BlockSlot, scroll_offset_y: f32, scroll_pad_top: f32) -> ScrollAnchor {
         let loaded_origin = self.loaded_origin_y(scroll_pad_top);
         #[allow(clippy::cast_possible_truncation)]
         let within_px = ((f64::from(scroll_offset_y) - loaded_origin) - f64::from(slot.y_start)) as f32;
