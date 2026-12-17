@@ -84,7 +84,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   Escape closes the toolbar **Menu** without sending the key to the panel.
   In a local board panel, the active tab follows the visible content as soon as
   it changes. **Find** and **Text size** return with **Conversation** where
-  they fit. A temporary fallback keeps your choice of view. When
+  they fit. While the desktop waits for the first document, **Terminal**
+  stays visible. **Loading conversation…** appears after 350 ms. After
+  12 seconds the notice says **Still waiting for the conversation.**
+  A late document can still open. Reduced motion shows only text. Older
+  pages have a separate notice above the retained messages.
+  A temporary fallback keeps your choice of view. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.
 - **Read a message in a narrow panel.** Use **Text size** to enlarge the

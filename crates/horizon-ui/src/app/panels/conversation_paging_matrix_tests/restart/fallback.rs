@@ -111,3 +111,71 @@ fn sync_away_view_honors_a_scroll_if_the_prompt_opens_and_closes_during_paint() 
     let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
     assert!(view(&fx).paging_state().remote_restore.is_none());
 }
+
+#[test]
+fn sync_first_document_notice_tracks_the_home_without_moving_the_reader_or_draft() {
+    use super::super::{SyncPanelRef, TURNS, collect_output_texts};
+
+    fn labels(fx: &mut AwayMirrorFixture, seconds: f64) -> Vec<String> {
+        fx.clock += seconds;
+        collect_output_texts(&step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new()))
+    }
+
+    let mut fx = setup_away_mirrored_app();
+    let before = read_older_message(&mut fx, 2);
+    fx.app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&fx.mirror_id)
+        .expect("composer")
+        .draft
+        .set_text("Return ferry")
+        .expect("draft");
+    let loading = "Loading conversation…".to_owned();
+    assert!(!labels(&mut fx, 1.0).contains(&loading));
+
+    // Hold back a new subscription so the board can paint its first frames before delivery.
+    let sub = fx.app.sync.subscriber().expect("subscriber");
+    let summary = sub.board_summary().expect("board");
+    sub.set_conversation_subscriptions(Vec::new());
+    fx.app.sync.set_cached_summary_for_test(summary.clone());
+    assert!(!labels(&mut fx, 0.0).contains(&loading));
+    assert!(labels(&mut fx, 0.4).contains(&loading));
+
+    let mut offline = summary.clone();
+    for node in &mut offline.nodes {
+        node.online = false;
+    }
+    fx.app.sync.set_cached_summary_for_test(offline);
+    let disconnected = labels(&mut fx, 1.0);
+    assert!(!disconnected.contains(&loading));
+    assert!(disconnected.iter().any(|label| label.starts_with("Home offline")));
+
+    super::restart_home_on_the_same_address(&mut fx, TURNS);
+    fx.app.sync.set_cached_summary_for_test(summary);
+    let sub = fx.app.sync.subscriber().expect("subscriber");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sub.hub_supports_conversation() || !sub.is_online() {
+        assert!(Instant::now() < deadline, "home must reconnect");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!labels(&mut fx, 15.0).contains(&loading));
+    assert!(labels(&mut fx, 0.4).contains(&loading));
+    let sub = fx.app.sync.subscriber().expect("subscriber");
+    sub.set_conversation_subscriptions(vec![SyncPanelRef {
+        node_id: "home-paging".into(),
+        panel_id: "p-mirror-1".into(),
+    }]);
+    while sub.remote_conversation("home-paging", "p-mirror-1").is_none() {
+        assert!(Instant::now() < deadline, "subscriber must restart");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_restored(&mut fx, before);
+    assert!(!labels(&mut fx, 0.0).contains(&loading));
+    assert_eq!(
+        fx.app.panel_render_caches.conversation_composers[&fx.mirror_id]
+            .draft
+            .text,
+        "Return ferry"
+    );
+}

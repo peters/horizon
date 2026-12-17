@@ -5,6 +5,9 @@
 //! soft glow beneath it.
 
 mod notice;
+mod opening;
+
+pub(in crate::app) use opening::FirstDocument;
 
 use std::sync::Arc;
 
@@ -227,7 +230,12 @@ pub(in crate::app) fn layout_view_toggle(
 /// on the hairline, the soft glow mesh under it, and any active automatic
 /// fallback reason.
 #[profiling::function]
-pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRects, state: ViewToggleChrome) {
+fn paint_view_toggle(
+    painter: &Painter,
+    rects: ViewToggleRects,
+    state: ViewToggleChrome,
+    opening: Option<opening::Notice>,
+) {
     let boost = rects.boost;
     let shown_view = displayed_view(state.active_view, state.fallback);
     let segment_color = state.accent;
@@ -277,12 +285,15 @@ pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRect
     );
 
     let reason_left = rects.terminal_word.max.x + FALLBACK_REASON_GAP * boost;
-    if let Some(galley) = notice::layout(painter, state, boost, state.reason_max_x - reason_left) {
-        let clip_rect = Rect::from_min_max(
-            pos2(reason_left, rects.terminal_word.min.y),
-            pos2(state.reason_max_x, rects.terminal_word.max.y),
-        );
-        painter.with_clip_rect(painter.clip_rect().intersect(clip_rect)).galley(
+    let area = Rect::from_min_max(
+        pos2(reason_left, rects.terminal_word.min.y),
+        pos2(state.reason_max_x, rects.terminal_word.max.y),
+    );
+    let line = painter.with_clip_rect(painter.clip_rect().intersect(area));
+    if let Some(opening) = opening {
+        opening.paint(&line, area, boost);
+    } else if let Some(galley) = notice::layout(painter, state, boost, area.width()) {
+        line.galley(
             pos2(reason_left, rects.terminal_word.center().y - galley.size().y * 0.5),
             galley,
             Color32::TRANSPARENT,
@@ -346,6 +357,7 @@ pub(in crate::app) fn show_view_toggle(
     rects: ViewToggleRects,
     active_view: PanelView,
     fallback: Option<ConversationFallback>,
+    first_document: FirstDocument,
     shortcut: Option<ShortcutBinding>,
     accent: Color32,
     reason_max_x: f32,
@@ -376,20 +388,30 @@ pub(in crate::app) fn show_view_toggle(
             || !matches!(
                 reason,
                 ConversationFallback::ApprovalOpen
+                    | ConversationFallback::NotBuiltYet
                     | ConversationFallback::AgentExited
                     | ConversationFallback::Unavailable
             )
     });
+    let source = if ui.clip_rect().intersects(head_rect) {
+        first_document
+    } else {
+        FirstDocument::Other
+    };
+    let opening = opening::notice(ui, panel_id, active_view, fallback, source);
+    let tooltip = |tab| match opening {
+        Some(opening::Notice::Quiet) => segment_tooltip(tab, None, shortcut, input_blocked),
+        Some(status) => {
+            let name = segment_tooltip(tab, None, shortcut, input_blocked);
+            format!("{name}. {}", status.labels()[0])
+        }
+        None => segment_tooltip(tab, fallback, shortcut, input_blocked),
+    };
     if conv_hovered {
-        conv_response.on_hover_text(segment_tooltip(
-            PanelView::Conversation,
-            fallback,
-            shortcut,
-            input_blocked,
-        ));
+        conv_response.on_hover_text(tooltip(PanelView::Conversation));
     }
     if term_hovered {
-        term_response.on_hover_text(segment_tooltip(PanelView::Terminal, fallback, shortcut, input_blocked));
+        term_response.on_hover_text(tooltip(PanelView::Terminal));
     }
     let clicked = if conv_clicked {
         Some(PanelView::Conversation)
@@ -410,6 +432,7 @@ pub(in crate::app) fn show_view_toggle(
             accent,
             reason_max_x,
         },
+        opening,
     );
     clicked
 }

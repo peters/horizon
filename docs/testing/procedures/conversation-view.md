@@ -128,6 +128,20 @@ that names the design.
   11. Start and stop a full-screen terminal application.
       Check the **Terminal** tab and the reason while it runs.
       Check that **Conversation** returns when it stops.
+  12. Run `cargo nextest run -p horizon-ui -- first_document`.
+      Open a fast panel. There must be no flash of a loading notice.
+      Delay the first document on an isolated test panel for 13 seconds.
+      At 350 ms, check for **Loading conversation…** beside the tabs.
+      At 12 seconds, check for **Still waiting for the conversation.**
+      Keep the terminal text visible. Let the document arrive.
+      The notice must disappear with no other input.
+  13. Repeat with a narrow panel. Check that the notice fits where
+      space permits. With reduced motion, check for text alone.
+      Select **Terminal**, then **Conversation**. Check for a fresh wait.
+  14. Repeat on a mirror. Disconnect the home during the wait.
+      Check for the offline state. Connect again. Check the draft
+      and reading position. A finished empty result, an approval and
+      an older page must not start the first-document notice.
 
 ### 6.2 Reader with real agents
 
