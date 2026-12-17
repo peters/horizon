@@ -20,7 +20,13 @@ use crate::reader::program_notices::strip_program_key_hint_plain_and_raw;
 
 const BULLET: &str = "• ";
 const COMMAND_RAIL: &str = "  │";
-const COMMAND_VERBS: [&str; 2] = ["Ran", "Running"];
+const COMMAND_VERBS: [&str; 3] = ["Ran", "Running", "Started"];
+/// The verb of a command that Codex left running in a background terminal.
+/// The shared verb list does not have it, because a reply of another agent
+/// can start with the same word. Only the styled tool header proves it.
+const BACKGROUND_COMMAND_VERB: &str = "Started";
+/// The label of a row that sends input to a background terminal.
+const INTERACTION_LABEL: &str = "Interacted with";
 const FILE_CHANGE_VERBS: [&str; 3] = ["Added", "Deleted", "Edited"];
 const DIFF_ROW_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 const DIFF_ROW_INDENT: &str = "    ";
@@ -51,10 +57,14 @@ pub(super) fn codex_tool_header(
     idx: usize,
     body_end: usize,
 ) -> Option<(String, String)> {
-    if let Some(action) = web_action(rest, terminal_line) {
+    if let Some(action) = web_action(rest, terminal_line).or_else(|| interaction(rest, terminal_line)) {
         return Some(action);
     }
-    let (verb, arg) = split_verb_arg(rest, AGENT_TOOL_VERBS, false)?;
+    let (verb, arg) = split_verb_arg(rest, AGENT_TOOL_VERBS, false)
+        .or_else(|| split_verb_arg(rest, &[BACKGROUND_COMMAND_VERB], true))?;
+    if verb.eq_ignore_ascii_case(BACKGROUND_COMMAND_VERB) && !is_codex_styled_tool_header(terminal_line, &verb, &arg) {
+        return None;
+    }
     let mut next = idx + 1;
     if is_verb(&verb, &COMMAND_VERBS) {
         let limit = body_end.min(next + MAX_COMMAND_ROWS);
@@ -250,6 +260,39 @@ fn web_action(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
         detail
     };
     Some(((*label).to_owned(), detail.to_owned()))
+}
+
+/// Read the row that sends input to a background terminal:
+/// ``• Interacted with `<terminal>` ``, with an optional `` , sent `<input>` ``. The
+/// label is bold in the default color. The program writes the backticks in
+/// a colored run that is not bold; a reply shows code without its backticks.
+fn interaction(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
+    let detail = rest.strip_prefix(INTERACTION_LABEL)?.strip_prefix(' ')?;
+    let label_start = BULLET.len();
+    let label_end = label_start + INTERACTION_LABEL.len();
+    let detail_start = label_end + 1;
+    let detail = trim_spaces(detail);
+    let is_quoted = detail.len() > 2 && detail.starts_with('`') && detail.ends_with('`');
+    let detail_has_bold = line.runs.iter().any(|run| {
+        run.end > detail_start
+            && run.attributes.contains(CellAttributes::BOLD)
+            && line
+                .text
+                .get(run.start.max(detail_start)..run.end)
+                .is_some_and(|text| !trim_spaces(text).is_empty())
+    });
+    let opening_tick = detail_start + line.text.get(detail_start..)?.find('`')?;
+    let tick_is_colored = line
+        .runs
+        .iter()
+        .any(|run| run.start <= opening_tick && opening_tick < run.end && run.fg != TerminalColor::DefaultForeground);
+    (line.text.starts_with(BULLET)
+        && line.text.get(label_start..label_end) == Some(INTERACTION_LABEL)
+        && is_program_bold(line, label_start, label_end)
+        && is_quoted
+        && !detail_has_bold
+        && tick_is_colored)
+        .then(|| (INTERACTION_LABEL.to_owned(), detail.to_owned()))
 }
 
 #[cfg(test)]

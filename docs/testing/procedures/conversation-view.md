@@ -496,7 +496,16 @@ that names the design.
   5. Ask the agent to reply with exactly the text
      `**Opened** the pear file.`
      Result: the text is a reply of the agent, not a tool row.
-  6. Open the same panel on an away device.
+  6. Ask the agent to start the command `sleep 90 && printf "%s\n" sample-a sample-b`
+     in a background terminal, with a command line longer than the panel
+     width, and to look at its output one time before it stops.
+     Result: the `Started` (or `Running`) row and its wrapped `  │ ` row are one tool row in
+     the tool row group. An `Interacted with` row is a tool row in the same
+     group. No part of these rows is a code block or a quote.
+  7. Ask the agent to reply with exactly the text
+     `Started the sample job. Interacted with the sample terminal.`
+     Result: the text is a reply of the agent, not a tool row.
+  8. Open the same panel on an away device.
      Result: the away device shows the same tool rows and replies.
 
 - **CV-126** Check that a long Codex prompt stays text of the person when
