@@ -8,14 +8,14 @@
 //! active:
 //!
 //! - When another widget outside the panel holds keyboard focus (such as the
-//!   find/search bar), that widget keeps all navigation keys.
+//!   toolbar search bar), that widget keeps all navigation keys.
 //! - When the anchored model picker popup or an interactive prompt/question
 //!   card is open, that surface keeps all navigation keys.
-//! - When the composer text field holds keyboard focus, plain `Home` and `End`
-//!   belong to the composer (start/end of its line), while `Ctrl+Home`,
+//! - When the composer or conversation find field holds focus, plain `Home`
+//!   and `End` move its caret, while `Ctrl+Home`,
 //!   `Ctrl+End`, `PageUp`, `PageDown`, `Ctrl+PageUp`, and `Ctrl+PageDown`
 //!   scroll the conversation.
-//! - When the composer does not hold focus (and no higher-precedence surface
+//! - When neither field holds focus (and no higher-precedence surface
 //!   is active), all eight navigation keys scroll the conversation.
 //! - All scroll jumps go through [`ConversationView`]'s single scroll-anchor
 //!   and `scroll_to_block` path with zero direct offset writes (`PageUp` and
@@ -74,7 +74,7 @@ pub enum NavKeyOwner {
     ModelPicker,
     /// Open permission, overlay, or question card keeps its keys (0 scroll, 0 PTY bytes).
     OpenCard,
-    /// Find bar or another focused widget outside this panel keeps its keys (0 scroll, 0 PTY bytes).
+    /// The find field keeps plain Home and End. Other widgets keep all keys.
     ExternalFocus,
     /// Panel is unfocused or non-interactive (0 scroll, 0 PTY bytes).
     Inactive,
@@ -94,7 +94,7 @@ pub struct NavKeyContext {
     /// A permission, agent-overlay, or question card is active above the composer.
     pub card_open: bool,
     /// Another widget outside this panel's composer and terminal (for example
-    /// the find/search bar or an overlay input) holds egui keyboard focus.
+    /// the toolbar search bar or an overlay input) holds egui keyboard focus.
     pub other_widget_focused: bool,
 }
 
@@ -163,6 +163,44 @@ pub const fn classify_nav_key(key: Key, modifiers: Modifiers) -> Option<NavKeyCh
     Some(NavKeyChord { kind, modifier })
 }
 
+const fn moves_field_caret(chord: NavKeyChord) -> bool {
+    matches!(chord.modifier, NavKeyModifier::Plain) && matches!(chord.kind, NavKeyKind::Home | NavKeyKind::End)
+}
+
+/// The search editor runs before the list knows its page height. Keep
+/// scrolling keys away from the editor, then restore their original order
+/// for the panel to resolve focus, cards and the actual scroll action.
+pub(super) fn with_find_field_keys<T>(ui: &mut egui::Ui, edit: impl FnOnce(&mut egui::Ui) -> T) -> T {
+    let list_key = |event: &Event| {
+        let Event::Key { key, modifiers, .. } = event else {
+            return false;
+        };
+        classify_nav_key(*key, *modifiers).is_some_and(|chord| !moves_field_caret(chord))
+    };
+    if !ui.input(|input| input.events.iter().any(list_key)) {
+        return edit(ui);
+    }
+    let mut held = Vec::new();
+    ui.input_mut(|input| {
+        let mut index = 0;
+        input.events.retain(|event| {
+            let scroll = list_key(event);
+            if scroll {
+                held.push((index, event.clone()));
+            }
+            index += 1;
+            !scroll
+        });
+    });
+    let output = edit(ui);
+    ui.input_mut(|input| {
+        for (index, event) in held {
+            input.events.insert(index.min(input.events.len()), event);
+        }
+    });
+    output
+}
+
 /// Resolve the single owner of `chord` under `ctx`.
 ///
 /// Refusal checks (inactive panel, external focus such as the find bar, open
@@ -173,10 +211,7 @@ pub const fn resolve_nav_key_owner(chord: NavKeyChord, ctx: NavKeyContext) -> Na
     if !ctx.panel_active {
         return NavKeyOwner::Inactive;
     }
-    if ctx.find_field_focused
-        && matches!(chord.modifier, NavKeyModifier::Plain)
-        && matches!(chord.kind, NavKeyKind::Home | NavKeyKind::End)
-    {
+    if ctx.find_field_focused && moves_field_caret(chord) {
         return NavKeyOwner::ExternalFocus;
     }
     if ctx.other_widget_focused {
@@ -188,10 +223,7 @@ pub const fn resolve_nav_key_owner(chord: NavKeyChord, ctx: NavKeyContext) -> Na
     if ctx.card_open {
         return NavKeyOwner::OpenCard;
     }
-    if ctx.composer_focused
-        && matches!(chord.modifier, NavKeyModifier::Plain)
-        && matches!(chord.kind, NavKeyKind::Home | NavKeyKind::End)
-    {
+    if ctx.composer_focused && moves_field_caret(chord) {
         return NavKeyOwner::Composer;
     }
     NavKeyOwner::Conversation
@@ -213,7 +245,7 @@ pub fn page_scroll_step(viewport_height: f32, body_line_height: f32) -> f32 {
 /// Steady frames with no matching navigation key return early after a
 /// read-only scan with zero allocations and without mutating `egui::InputState`.
 /// Non-conversation-owned keys (including plain `Home`/`End` while the composer
-/// holds focus, all keys while the model picker, an open card, or the find bar
+/// or the find field holds focus, all keys while the model picker, a card or another widget
 /// owns focus, and every non-navigation key such as `Escape`) stay untouched.
 pub fn take_conversation_nav_actions(ctx: &egui::Context, nav_ctx: NavKeyContext) -> NavKeyFrameActions {
     if !nav_ctx.panel_active || nav_ctx.other_widget_focused || nav_ctx.model_picker_open || nav_ctx.card_open {
@@ -370,6 +402,37 @@ mod tests {
                 modifier: NavKeyModifier::Ctrl,
             })
         );
+    }
+
+    #[test]
+    fn find_editor_keeps_selection_keys_and_restores_navigation_events_in_order() {
+        let mut original = Vec::new();
+        let mut expected = Vec::new();
+        for (key, modifiers, kind, modifier) in ALL_EIGHT {
+            for pressed in [true, false] {
+                for extra in [Modifiers::NONE, Modifiers::SHIFT, Modifiers::ALT] {
+                    let event = egui::Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed,
+                        repeat: false,
+                        modifiers: modifiers | extra,
+                    };
+                    if extra != Modifiers::NONE
+                        || (modifier == NavKeyModifier::Plain && matches!(kind, NavKeyKind::Home | NavKeyKind::End))
+                    {
+                        expected.push(event.clone());
+                    }
+                    original.push(event);
+                }
+            }
+        }
+        let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            ui.input_mut(|input| input.events.clone_from(&original));
+            super::with_find_field_keys(ui, |ui| ui.input(|input| assert_eq!(input.events, expected)));
+            ui.input(|input| assert_eq!(input.events, original));
+        });
+        output.textures_delta.clear();
     }
 
     #[test]
