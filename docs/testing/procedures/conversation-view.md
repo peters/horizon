@@ -150,6 +150,14 @@ that names the design.
   a run of tool calls and the answer. The status line shows the work of the
   agent while it runs. Compare with the Terminal view: no sentence is missing
   and no sentence is twice.
+  In a separate synthetic panel, draw a shaded question, a reply and an
+  empty input field between two rules, with the cursor in the field and the
+  shortcuts tip below. Redraw the full screen with one new numbered reply
+  line each time. Pause at nine lines. Look for one question and lines one
+  through nine, with no older tip above the question. Repeat with updates
+  confined to the bottom rows. Compare the answer and check an edited
+  number and an equal repeated reply. Both genuine turns must remain.
+  An isolated synthetic panel cannot replace the real-program check.
 - **CV-11** Send a second message while you look at the first answer. Result:
   the blocks of the first answer do not move and do not flash.
 - **CV-12** Send: `Answer with a heading, a list of three items, a task list

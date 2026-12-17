@@ -2,6 +2,7 @@
 
 mod blank_marker;
 mod continued;
+mod growing;
 pub(crate) mod history;
 mod input_box;
 mod marker;
@@ -131,6 +132,7 @@ pub(crate) fn read_with_stability_with_min_width(
     } else {
         None
     };
+    let redraw_start = growing::remove_superseded(&mut plain_slice, terminal_slice, &positions, body_end);
     let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, &positions, body_end);
     let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
     promote_indented_tool_calls(&mut plain_slice, body_end);
@@ -171,7 +173,7 @@ pub(crate) fn read_with_stability_with_min_width(
         }
     }
 
-    let stability = build_claude_stability(
+    let mut stability = build_claude_stability(
         window_base,
         body_end,
         &prepass,
@@ -182,6 +184,11 @@ pub(crate) fn read_with_stability_with_min_width(
         &mut body_out,
         layout,
     );
+    if let Some(start) = redraw_start {
+        // A later edit to either field can invalidate the entire comparison.
+        stability.invalidates_prefix = true;
+        stability.clamp_stable_before(window_base.saturating_add(start as u64));
+    }
     (body_out.doc, stability)
 }
 

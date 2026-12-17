@@ -234,3 +234,44 @@ fn alternate_screen_ends_the_continued_reply() {
     assert!(!cut.source.reply_continues_from_above());
     cut.finish();
 }
+
+#[test]
+fn cleared_viewport_retains_one_growing_answer_with_latest_line_ids() {
+    use horizon_conversation::reader::TerminalLines;
+    use horizon_conversation::{AgentKind, BlockBody, document};
+
+    let worker = ConversationWorker::new();
+    let terminal = make_mirror_terminal(42, 120, 4_096);
+    let mut source = ConversationSource::new(PanelId(8_199), PanelKind::Claude);
+    let mut clock = Instant::now();
+    // The first viewport clear pushes the initial empty line into history.
+    let mut first = 1;
+    for count in 0..=9 {
+        let prompt = "❯ Which is the next ferry?";
+        let mut frame = vec![
+            format!("\x1b[48;2;55;55;55m\x1b[97m{prompt:<120}\x1b[0m"),
+            String::new(),
+            "● The next ferry leaves from pier 01.".to_owned(),
+            String::new(),
+        ];
+        frame.extend((1..=count).map(|i| format!("  Route {i:04} crosses the north harbor.")));
+        frame.extend([
+            "─".repeat(120),
+            "❯\u{a0}\x1b[7m \x1b[0m".to_owned(),
+            "─".repeat(120),
+            "  ? for shortcuts".to_owned(),
+        ]);
+        let bytes = format!("\x1b[?25l\x1b[?2004h\x1b[H\x1b[2J{}", frame.join("\r\n"));
+        terminal.feed_test_bytes(bytes.as_bytes());
+        step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+        let doc = source.current().expect("visible reply");
+        let expected = document::build(AgentKind::Claude, &TerminalLines::from_raw_lines(first, &frame), None);
+        assert!(matches!(expected.blocks[0].body, BlockBody::Person(_)));
+        assert!(matches!(expected.blocks[1].body, BlockBody::Agent(_)));
+        assert_eq!(doc.blocks.len(), 2, "redraw {count}");
+        assert_eq!(doc.blocks, expected.blocks, "redraw {count}");
+        super::paging::assert_contiguous_matches_one_shot("growing reply", AgentKind::Claude, &terminal, &source);
+        first += frame.len() as u64;
+    }
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
