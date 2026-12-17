@@ -618,6 +618,10 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   A click in this space or a drag across a link must never open the link.
   Keep the click area and the text inside the panel when the canvas moves.
   Use the visible area in screen coordinates only to find the end of a drag.
+- **Wrapped reply addresses.** The two adjacent OSC 8 labels must
+  have the same permitted HTTPS target. Only omit a wrap space if the
+  combined text equals that target byte for byte. This changes neither
+  the target nor the click rules. Never join arbitrary address fragments.
 - **Visible local addresses.** In a reply paragraph or heading, the reader
   can show the destination of a local OSC 8 link after the label as plain
   text. The renderer can offer a click on the visible address. There is no

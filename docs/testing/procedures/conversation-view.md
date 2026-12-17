@@ -1439,6 +1439,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `http://demo-hub:70000/#plan`. These clicks must deliver nothing.
   The HTTPS link must still open its own target. Switch to **Terminal**
   and back. The reply must keep the same text and links.
+  Use `https://example.invalid:8443/entry/archive/tide-facts/june-2026#plan`
+  for a second OSC 8 link. Show the address across two rows.
+  Put the same target on both parts. Start the second part with `/june`.
+  Check for one address without a space. Click each part.
+  The handler must receive the full target for each click.
+  Repeat with two different targets. Keep the space between the labels.
 - **CV-27c** Use the isolated desktop and the test URL handler from
   CV-27b. Print `[Map](http://demo-hub:8846/#plan)` and
   `[Guide](https://example.invalid/kart)` in two separate plain reply

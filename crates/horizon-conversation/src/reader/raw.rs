@@ -363,13 +363,34 @@ impl RawParagraph {
     }
 
     /// A change of terminal style can split a single OSC 8 label into several spans.
-    pub(crate) fn link_ranges(&self) -> impl Iterator<Item = (Range<usize>, &str)> {
+    pub(crate) fn link_ranges(&self) -> impl DoubleEndedIterator<Item = (Range<usize>, &str)> {
         self.spans
             .chunk_by(|a, b| a.range.end == b.range.start && opt_arc_eq(a.link_uri.as_ref(), b.link_uri.as_ref()))
             .filter_map(|group| {
                 let first = group.first()?;
                 Some((first.range.start..group.last()?.range.end, first.link_uri.as_deref()?))
             })
+    }
+
+    /// Omit a separator only when both OSC 8 labels together already
+    /// spell their common HTTPS destination, byte for byte.
+    pub(super) fn completes_address(&self, next: &Self) -> bool {
+        if self.spans.last().is_none_or(|span| span.link_uri.is_none())
+            || next.spans.first().is_none_or(|span| span.link_uri.is_none())
+        {
+            return false;
+        }
+        let Some((left, target)) = self.link_ranges().next_back() else {
+            return false;
+        };
+        let Some((right, other)) = next.link_ranges().next() else {
+            return false;
+        };
+        left.end == self.text.len()
+            && right.start == 0
+            && target == other
+            && target.strip_prefix(&self.text[left]) == Some(&next.text[right])
+            && crate::is_allowed_link_target(target)
     }
 
     /// Return the inferred prose foreground color for this paragraph, if known.
