@@ -669,6 +669,14 @@ home`) only when `features.conversation_view` is enabled.
   `CONVERSATION_MAX_LOCK_CELLS` bounds as local conversation views), and runs
   all parsing on one lazily started `ConversationWorker` thread. Unsubscribing
   the last away device cancels the panel and shuts down the worker.
+- **Reconnect after the last unsubscribe.** The previous epoch and revision
+  in an incoming subscription are untrusted. They can select one of up to
+  64 recent positions. Only a fresh read of the same active terminal with
+  unchanged generation and matching row and line coordinates can resume
+  the epoch within 90 seconds. The publisher keeps no document, subscriber
+  rights or file positions between subscriptions. It reloads older pages
+  that carried file or picture access. Each new full has a newer revision
+  in a resumed epoch. A different or restarted source gets a fresh epoch.
 - **Leading rows of a cut snapshot (`CONV-126`).** The home runs the same
   reader as the local panel. Unproved leading rows produce no reply or
   sent-file reference. A full update or delta removes any stale attribution

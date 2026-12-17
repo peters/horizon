@@ -1332,6 +1332,24 @@ path including resync replies where the newest state wins). The source builds
 for subscribed panels even when hidden on the home screen, when the home uses
 Terminal view, or when running headless, and stops when no subscriber remains.
 
+**Brief loss of the last reader (`SYNC-121`, `SYNC-156`).** Starting a new
+epoch on every reconnect would discard the older pages of a person who
+was reading. Keep at most 64 recent positions in publisher memory. Each
+holds only the node and panel IDs, agent kind, terminal identity, generation,
+line and row coordinates, first block line, epoch, revision and time. The
+last unsubscribe still drops the source, stops an idle worker and revokes
+every file and picture position.
+
+A new subscription can continue the epoch for 90 seconds only if it names
+that exact revision and the same live terminal supplies a fresh, matching
+tail. A warm tracker may have kept more rows than fit in the first copy.
+One bounded older-page copy can recover up to 512 complete unwrapped rows
+between the two starts. It must match the old physical and logical range.
+Each lock hold keeps the usual row and cell limits. The publisher sends a
+new full revision. The receiver can keep its own earlier blocks. A reset,
+changed generation, mismatch, fallback, clear, pending previews or earlier
+pages with file or picture access use the normal fresh chain instead.
+
 Before a home workstation publishes its first board catalog,
 `handle_conversation_subscribe` holds each valid `ConversationSubscribe` in
 `DeferredSubscribes`. `DeferredSubscribes` ignores a wrong `node_id` or zero
@@ -1889,6 +1907,12 @@ Run `cargo nextest run -p horizon-core -- sync_history_` and
 message above the new tail even if the answer for the previous tail arrived
 late. A reply that names a different line from the request changes neither
 the document nor the pending request.
+
+Run `cargo nextest run -p horizon-core -- sync_history_reconnect_`.
+The first full revision on an unchanged terminal keeps a loaded page,
+including after a reply extended the warm tail before the disconnect. A
+closed panel, ended agent, replacement terminal, clear, reset, mismatched
+revision or older file page cannot resume that history.
 
 ### Why and plan of an agent panel (`SYNC-169`)
 

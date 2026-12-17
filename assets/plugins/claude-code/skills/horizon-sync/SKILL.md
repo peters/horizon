@@ -150,6 +150,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   next visible answer in place when that answer stays the same.
   A count with **Details unavailable**
   means the terminal supplied only a summary.
+- **Reading during a brief network break.** An updated home can keep
+  older text in place if the same terminal stayed unchanged. Let the
+  connection return without scrolling. After new output, a restart or
+  an older page with attachments, the desktop can load the pages again.
+  A scroll or **Jump to live** takes over from automatic restoration.
 - **After reopening a running program.** A full replay can begin in a
   color code or a screen update. The local view can say **No earlier
   messages**. Check **Terminal** for the fragment. The home keeps a

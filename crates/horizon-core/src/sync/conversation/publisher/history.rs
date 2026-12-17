@@ -16,6 +16,7 @@ use horizon_sync_protocol::{
     conversation_history_error_page, conversation_history_page_chunks_from_blocks,
 };
 
+use super::resume::ServedPages;
 use super::{ConversationPublisher, PanelConversationState};
 use crate::panel::conversation::{
     AgentProcessLife, CONVERSATION_MIN_BUILD_INTERVAL, ConversationScrollTracker, ConversationSource,
@@ -124,6 +125,7 @@ enum SourceFeed {
 pub(super) struct PanelHistoryState {
     source: Option<ConversationSource>,
     sent: sent::SentHistory,
+    pub(super) served: ServedPages,
     feed: SourceFeed,
     /// Requests of the current stream epoch, one per subscriber.
     pending: HashMap<u64, PendingHistoryRequest>,
@@ -189,6 +191,7 @@ fn outcome_page(
 impl PanelHistoryState {
     /// The stream epoch rotated: the loaded pages and the pending requests belong to the old epoch.
     pub(super) fn end_epoch(&mut self) {
+        self.served = ServedPages::None;
         self.retire_source();
         self.stale.extend(self.pending.drain().map(|(_, req)| req));
     }
@@ -371,6 +374,11 @@ impl PanelHistoryState {
             } else {
                 match slice_loaded_page(source, node_id, panel_id, *req, &mut self.sent) {
                     LoadedPage::Ready(payloads) => {
+                        if !self.sent.is_empty() {
+                            self.served = ServedPages::WithAssets;
+                        } else if matches!(self.served, ServedPages::None) {
+                            self.served = ServedPages::Text;
+                        }
                         data_out.extend(payloads);
                         return false;
                     }
