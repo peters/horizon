@@ -423,6 +423,7 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) agent_state: AgentState,
     pub(super) process_life: AgentProcessLife,
     pub(super) has_draft: bool,
+    pub(super) draft_button: super::unsent::DraftButton,
     pub(super) can_submit: bool,
     pub(super) submit_notice: Option<&'static str>,
     pub(super) enabled: bool,
@@ -443,6 +444,7 @@ pub(super) struct ActionRowProps<'a> {
 pub(super) struct ActionRowResult {
     pub(super) attach_clicked: bool,
     pub(super) send_clicked: bool,
+    pub(super) swap: Option<super::unsent::Direction>,
     pub(super) send_pressed: bool,
     pub(super) stop_clicked: bool,
     pub(super) stop_pressed: bool,
@@ -467,6 +469,7 @@ pub(super) fn show_action_row(
     let row_width = ui.available_width();
     let mut attach_clicked = false;
     let mut send_clicked = false;
+    let mut swap = None;
     let mut send_pressed = false;
     let mut stop_clicked = false;
     let mut stop_pressed = false;
@@ -479,41 +482,37 @@ pub(super) fn show_action_row(
     let mut tray_count = None;
     let row_resp = ui.horizontal(|ui| {
         let count_width = compact_count_width(ui, props.attachment_count);
-        let reserved_right = reserve_right_buttons(ui, props, row_width, count_width);
+        let saved = props.draft_button;
+        let reserved_right = reserve_right_buttons(ui, props, row_width, count_width + saved.minimum_width());
 
-        let (attach_hit, _) = paint_icon_square_button(ui, "Attach file", props.enabled, |painter, rect, color| {
-            paint_plus_icon(painter, rect.center(), 4.5, color);
-        });
-        if attach_hit {
-            attach_clicked = true;
-        }
-
-        let (slash_hit, slash_rect) =
-            paint_icon_square_button(ui, "Commands", props.slash_enabled, |painter, rect, color| {
-                let galley = painter.layout_no_wrap("/".to_owned(), FontId::monospace(13.0), color);
-                painter.galley(
-                    pos2(
-                        rect.center().x - galley.size().x * 0.5,
-                        rect.center().y - galley.size().y * 0.5,
-                    ),
-                    galley,
-                    color,
-                );
+        // In the shortest panel the count and two primary buttons share 188 points.
+        // Split the space beside Model equally among Attach, Commands and Swap.
+        let icon_width = saved.icon_width(row_width - reserved_right - count_width - CTRL_SIZE);
+        (attach_clicked, _) =
+            paint_icon_button(ui, "Attach file", props.enabled, icon_width, |painter, rect, color| {
+                paint_plus_icon(painter, rect.center(), 4.5, color);
             });
-        slash_button_rect = Some(slash_rect);
-        if slash_hit {
-            *insert_slash = true;
-        }
 
-        let chip_width =
-            (ui.available_width() - reserved_right - count_width).max(if count_width > 0.0 { CTRL_SIZE } else { 48.0 });
+        let (slash_hit, slash_rect) = command_button(ui, props.slash_enabled, icon_width);
+        slash_button_rect = Some(slash_rect);
+        *insert_slash |= slash_hit;
+
+        let narrow = count_width > 0.0 || saved.minimum_width() > 0.0;
+        let chip_width = (ui.available_width() - reserved_right - count_width - saved.reserved_width())
+            .max(if narrow { CTRL_SIZE } else { 48.0 });
         if let Some((clicked, rect)) = show_action_row_model_chip(ui, props, chip_width) {
             model_chip_rect = Some(rect);
-            if clicked {
-                model_clicked = true;
-            }
+            model_clicked = clicked;
         }
 
+        let gap = if count_width > 0.0 {
+            ui.spacing().item_spacing.x
+        } else {
+            0.0
+        };
+        swap = saved
+            .show(ui, ui.available_width() - reserved_right - count_width - gap)
+            .then_some(super::unsent::Direction::Next);
         // The number of attachments takes the place of the hint text.
         tray_count = show_tray_count(
             ui,
@@ -557,6 +556,7 @@ pub(super) fn show_action_row(
     ActionRowResult {
         attach_clicked,
         send_clicked,
+        swap,
         send_pressed,
         stop_clicked,
         stop_pressed,
@@ -571,6 +571,20 @@ pub(super) fn show_action_row(
     }
 }
 
+fn command_button(ui: &mut Ui, enabled: bool, width: f32) -> (bool, Rect) {
+    paint_icon_button(ui, "Commands", enabled, width, |painter, rect, color| {
+        let galley = painter.layout_no_wrap("/".to_owned(), FontId::monospace(13.0), color);
+        painter.galley(
+            pos2(
+                rect.center().x - galley.size().x * 0.5,
+                rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            color,
+        );
+    })
+}
+
 fn reserve_right_buttons(ui: &mut Ui, props: &ActionRowProps<'_>, row_width: f32, count_width: f32) -> f32 {
     let buttons = if props.agent_state == AgentState::Working && props.has_draft {
         2.0
@@ -581,7 +595,12 @@ fn reserve_right_buttons(ui: &mut Ui, props: &ActionRowProps<'_>, row_width: f32
     // for the count before the right-to-left group places its buttons.
     let spare = row_width - 3.0 * CTRL_SIZE - count_width - buttons * SEND_WIDTH;
     let gap = if count_width > 0.0 {
-        (spare / (3.0 + buttons)).floor().clamp(0.0, 6.0)
+        let extra = if props.attachment_count > 0 && props.draft_button.minimum_width() > 0.0 {
+            1.0
+        } else {
+            0.0
+        };
+        (spare / (3.0 + buttons + extra)).floor().clamp(0.0, 6.0)
     } else {
         6.0
     };
@@ -636,14 +655,15 @@ fn show_action_row_model_chip(ui: &mut Ui, props: &ActionRowProps<'_>, max_width
     ))
 }
 
-fn paint_icon_square_button(
+fn paint_icon_button(
     ui: &mut Ui,
     tooltip: &str,
     enabled: bool,
+    width: f32,
     draw_icon: impl FnOnce(&egui::Painter, Rect, Color32),
 ) -> (bool, Rect) {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(CTRL_SIZE, CTRL_SIZE), sense);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
         let fill = if enabled && response.hovered() {
             theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)

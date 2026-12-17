@@ -75,6 +75,9 @@ pub(super) fn handle_keyboard_events(
         draft_empty_for_shortcuts,
     };
 
+    if !(frame_ctx.draft_empty_for_shortcuts && frame_ctx.panel_state.has_option_keys()) {
+        state.protect_draft_navigation(ui.ctx(), cursor_on_first_line, cursor_on_last_line);
+    }
     for event in collect_composer_frame_events(ui.ctx()) {
         match event {
             ComposerFrameEvent::PlainCtrlCCopy { modifiers } => {
@@ -360,6 +363,19 @@ fn apply_resolved_key_action(
                         state.set_submit_error(err.to_string());
                     }
                 }
+            }
+        }
+        ComposerAction::HistoryPrev | ComposerAction::HistoryNext
+            if state.submit_pending || !state.unsent.is_empty() =>
+        {
+            consume_key_event(ctx, key);
+            let direction = if key == Key::ArrowUp {
+                super::unsent::Direction::Previous
+            } else {
+                super::unsent::Direction::Next
+            };
+            if actions.is_empty() && !props.model_change_pending && !output.user_edited_text {
+                output.user_edited_text = state.rotate_unsent_drafts(ctx, frame_ctx.text_edit_id, direction);
             }
         }
         ComposerAction::HistoryPrev => {

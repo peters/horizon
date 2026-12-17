@@ -426,7 +426,12 @@ pub(super) fn show_composer_frame(
             && enabled
             && ui.input(|input| input.events.iter().any(|e| matches!(e, egui::Event::PasteImage(_))));
         let mut row_props = build_action_row_props(state, props, panel_state, enabled, frame_messages.action_row_hint);
-        row_props.can_submit &= !receiving_image;
+        // A held Send belongs to the field before Up or Down changed drafts.
+        let draft_changed = output.user_edited_text && state.has_unsent_drafts();
+        row_props.can_submit &= !receiving_image && !draft_changed;
+        if receiving_image || !output.actions.is_empty() || output.user_edited_text {
+            row_props.draft_button = state.draft_button(false);
+        }
         let row_result = show_action_row(ui, &row_props, &mut output.actions, &mut insert_slash);
         record_action_row_geometry(ui, state, &row_result, output);
 
@@ -446,20 +451,23 @@ pub(super) fn show_composer_frame(
             output,
         );
 
-        let keep_focus_on_action_button = was_focused
-            && enabled
-            && (row_result.stop_clicked
-                || row_result.stop_pressed
-                || row_result.send_clicked
-                || row_result.send_pressed
-                || ((props.send_click_blocked || receiving_image)
-                    && pointer_in_rect(ui, row_result.primary_button_rect)));
-        if keep_focus_on_action_button {
+        let keep_press = props.send_click_blocked || receiving_image || state.has_unsent_drafts();
+        if was_focused && enabled && row_result.keeps_focus(ui, keep_press) {
             ui.memory_mut(|mem| mem.request_focus(text_edit_id));
             lock_composer_focus(ui, text_edit_id);
         }
     });
     frame_resp.response.rect
+}
+
+impl ActionRowResult {
+    fn keeps_focus(&self, ui: &Ui, blocked: bool) -> bool {
+        self.stop_clicked
+            || self.stop_pressed
+            || self.send_clicked
+            || self.send_pressed
+            || (blocked && pointer_in_rect(ui, self.primary_button_rect))
+    }
 }
 
 fn show_attachment_tray(
@@ -560,6 +568,13 @@ fn handle_action_row_clicks(
     output: &mut ComposerOutput,
 ) {
     let actions = &mut output.actions;
+    if let Some(direction) = row_result.swap
+        && actions.is_empty()
+        && !output.user_edited_text
+    {
+        output.user_edited_text = state.rotate_unsent_drafts(ui.ctx(), text_edit_id, direction);
+        return;
+    }
     if row_result.attach_clicked && row_props.enabled {
         if state.draft.attachments.len() < ComposerLimits::MAX_ATTACHMENTS {
             actions.push(ComposerAction::AttachImage(ImageAttachmentData::PickFile));
@@ -680,6 +695,7 @@ fn build_action_row_props<'a>(
         agent_state: props.agent_state,
         process_life: props.process_life,
         has_draft: !state.draft.is_empty(),
+        draft_button: state.draft_button((enabled || props.editing_local_draft()) && !props.model_change_pending),
         submit_notice,
         can_submit: send_allowed && submit_notice.is_none() && !props.send_click_blocked && state.draft.can_submit(),
         enabled,

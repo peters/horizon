@@ -1976,9 +1976,23 @@ The conversation view has a text field below the conversation.
   the draft explicitly once the panel accepts text. If the panel shows
   `Working` when the final Enter is due after a paste, the desktop
   cancels that Enter. The refusal tells the person to check **Terminal**.
-  The paste can already be in the terminal. The composer restores the
-  first draft and its files only if the field is empty. A new draft
-  stays in the field. The desktop does not retry the send.
+  The paste can already be in the terminal. A canceled final Enter
+  returns the entire first draft to an empty field. If a new draft
+  or a picture paste occupies the field, keep the first draft and
+  its file references separately in this panel. Prompt history alone
+  cannot recover pictures or distinguish identical messages.
+  **Swap drafts** brings back the oldest draft and keeps the current
+  one at the end of the list. **Restore draft** fills an empty field.
+  While drafts remain, Up on the first line and Down on the last line
+  move between whole drafts in place of text history. Resume ordinary
+  history when the last saved draft returns to an empty field.
+  Pressing Enter with a history key or releasing Send after a draft
+  switch cannot submit either message.
+  Wait for pending pictures and file size checks before switching.
+  Switching writes no terminal input. The usual upload checks apply
+  when a file returns to a mirrored panel. Keep these drafts in memory
+  until the user takes them back or closes the panel. At the prompt
+  history limit, refuse a new paste before it can displace a saved draft.
   Clicking **Stop** keeps keyboard focus where it was (the composer
   stays focused if it held focus). **Stop** sends the interrupt key of the agent (`\x1b`, or `\x03`
   for Grok) and keeps any draft. One per-panel `StopGuard`, which
@@ -3011,6 +3025,12 @@ Run [CV-36](../testing/procedures/conversation-view.md) with an agent
 at work and a draft in the field. Try Enter and the disabled arrow.
 Both explain why the draft stays local. Release the arrow after the agent
 finishes. Only a fresh send may reach the receiver.
+
+Run `canceled_enter_keeps_both_pictures_through_a_view_change` with
+the same text on two pictures and with a picture alone. Cancel the
+first Enter while the second draft is present. Change views and swap
+twice. Both pictures return with their own text, with one original
+paste and zero Enter keys.
 
 Run `the_queue_edit_hint_is_empty_but_the_same_words_typed_in_terminal_are_a_draft`
 and `send_after_stop_distinguishes_the_queue_edit_hint_from_a_typed_draft`.

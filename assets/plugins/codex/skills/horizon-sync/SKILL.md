@@ -275,8 +275,13 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   the agent is ready, send the draft yourself.
 - **Final Enter canceled.** The agent was working when the final
   Enter was due. Check **Terminal** before you try again. The text can already
-  be there. The composer keeps any new draft and its files. It does
-  not send the message again on its own.
+  be there. A new draft stays in the field. Use **Swap drafts** to
+  bring the earlier text and pictures back and keep the current draft
+  on this desktop. In an empty field, use **Restore draft**. Look for
+  **↔** in a narrow panel. Up on the first line and Down on the last
+  line switch whole drafts until you take back the last one. Switching
+  sends no terminal input. A mirror may upload a file again when you
+  bring it back. Closing the panel discards the saved drafts.
 - **Pending messages.** Only a current home, relay and reader can carry
   the pending list together. An older relay can drop the list while still
   sending the rest of the conversation. The list is read-only. The absence

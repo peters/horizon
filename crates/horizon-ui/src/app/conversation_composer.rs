@@ -145,6 +145,12 @@ pub(in crate::app) struct ComposerPtyWrite<'a> {
     pub(in crate::app) now: Instant,
 }
 
+impl super::PanelRenderCaches {
+    fn attachment_editor(&mut self, panel_id: PanelId) -> &mut ComposerWidgetState {
+        self.conversation_composers.entry(panel_id).or_default()
+    }
+}
+
 impl HorizonApp {
     pub(in crate::app) fn focus_panel_and_sync_composer(&mut self, panel_id: PanelId) {
         let was_focused = self.board.focused == Some(panel_id);
@@ -669,9 +675,7 @@ impl HorizonApp {
                         .persist(ctx, panel_id, image, PasteDestination::Draft(seq));
                 }
             }
-            ImageAttachmentData::DroppedPath { path } => {
-                self.composer_attachments.enqueue(ctx, panel_id, PathBuf::from(path));
-            }
+            ImageAttachmentData::DroppedPath { path } => self.check_draft_file(ctx, panel_id, PathBuf::from(path)),
             ImageAttachmentData::PickFile => {
                 let start_dir = self
                     .board
@@ -731,7 +735,11 @@ impl HorizonApp {
                     let live_state = live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now);
                     if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
                         if let Some(draft) = restore_draft {
-                            composer.restore_draft_if_empty(draft);
+                            #[cfg(target_os = "linux")]
+                            let pasting = crate::input::ObservedKeyboardInputs::pending_native_paste(ctx, panel_id);
+                            #[cfg(not(target_os = "linux"))]
+                            let pasting = false;
+                            composer.keep_after_canceled_enter(ctx, pasting, draft);
                         }
                         composer.set_canceled_enter(&reason, live_state);
                     }
@@ -819,6 +827,18 @@ impl HorizonApp {
         }
     }
 
+    fn check_draft_file(&mut self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
+        let field = self.panel_render_caches.attachment_editor(panel_id);
+        if field.has_unsent_drafts() || self.delayed_composer_writes.has_pending_for_panel(panel_id) {
+            // Keep a delayed size check with its draft, just like a pasted picture.
+            let seq = self.composer_attachments.reserve_image(ctx, field);
+            self.composer_attachments
+                .picture_written(ctx, field, panel_id, seq, Some(path));
+        } else {
+            self.composer_attachments.enqueue(ctx, panel_id, path);
+        }
+    }
+
     pub(in crate::app) fn deliver_files_to_conversation_composer(
         &mut self,
         ctx: &Context,
@@ -833,11 +853,7 @@ impl HorizonApp {
             .iter()
             .map(|file| DroppedFileOffer::from_path(file.path()))
             .collect();
-        let composer = self
-            .panel_render_caches
-            .conversation_composers
-            .entry(panel_id)
-            .or_default();
+        let composer = self.panel_render_caches.attachment_editor(panel_id);
         if let Ok(actions) = composer.offer_dropped_files(&offers) {
             for action in actions {
                 if let ComposerAction::AttachImage(data) = action {
@@ -846,11 +862,7 @@ impl HorizonApp {
             }
             if focus {
                 self.board.focus(panel_id);
-                self.panel_render_caches
-                    .conversation_composers
-                    .entry(panel_id)
-                    .or_default()
-                    .request_focus();
+                self.panel_render_caches.attachment_editor(panel_id).request_focus();
             }
         }
         ctx.request_repaint();
@@ -866,11 +878,7 @@ impl HorizonApp {
         if !self.panel_accepts_conversation_composer_drops(panel_id) {
             return false;
         }
-        let composer = self
-            .panel_render_caches
-            .conversation_composers
-            .entry(panel_id)
-            .or_default();
+        let composer = self.panel_render_caches.attachment_editor(panel_id);
         if composer.draft.attachments.len() >= ComposerLimits::MAX_ATTACHMENTS {
             composer.set_submit_error(
                 ComposerError::TooManyAttachments {
@@ -882,7 +890,7 @@ impl HorizonApp {
             ctx.request_repaint();
             return true;
         }
-        self.composer_attachments.enqueue(ctx, panel_id, path);
+        self.check_draft_file(ctx, panel_id, path);
         ctx.request_repaint();
         true
     }
@@ -972,17 +980,13 @@ impl HorizonApp {
 
         if let Some((path, size)) = chosen_file {
             let panel_id = picker.panel_id;
-            let composer = self
-                .panel_render_caches
-                .conversation_composers
-                .entry(panel_id)
-                .or_default();
+            let composer = self.panel_render_caches.attachment_editor(panel_id);
             if let Some(byte_size) = size {
                 let _ = self
                     .composer_attachments
                     .stage_direct(panel_id, composer, &path, byte_size);
             } else {
-                self.composer_attachments.enqueue(ctx, panel_id, path);
+                self.check_draft_file(ctx, panel_id, path);
             }
             ctx.request_repaint();
         }
