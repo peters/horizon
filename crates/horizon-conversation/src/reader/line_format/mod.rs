@@ -1,7 +1,10 @@
 //! Terminal conversation reader for the line-format agent family
 //! (Codex, Agy, and Grok).
 
+mod agy_rows;
 mod unknown_prompt;
+
+use agy_rows::{is_agy_blink_frame, is_agy_person_start, strip_agy_dot};
 
 use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
 use crate::reader::agent_common::codex::{
@@ -891,7 +894,7 @@ fn parse_line_bullet(
                     .then(|| lead.strip_prefix("■ "))
                     .flatten()
             })?,
-        AgentKind::Agy => lead.strip_prefix("● ").or_else(|| lead.strip_prefix("⏺ "))?,
+        AgentKind::Agy => strip_agy_dot(lead)?,
         _ => return None,
     };
     let rest = trim_spaces(rest_raw);
@@ -953,7 +956,7 @@ fn parse_line_bullet(
             has_rail: false,
         })
     } else {
-        Some(LineBullet {
+        (!is_agy_blink_frame(kind, lead)).then(|| LineBullet {
             tool_name: None,
             text: rest.to_owned(),
             closed: true,
@@ -983,13 +986,6 @@ fn parse_grok_tool(plain: &str) -> Option<(String, String, bool)> {
         return Some((name, arg, has_rail));
     }
     split_verb_arg(rest, AGENT_TOOL_VERBS, true).map(|(verb, arg)| (verb, arg, has_rail))
-}
-
-fn is_agy_person_start(plain: &str) -> bool {
-    plain
-        .strip_prefix("> ")
-        .or_else(|| plain.strip_prefix(">\u{00A0}"))
-        .is_some_and(|rest| !trim_spaces(rest).is_empty())
 }
 
 const fn is_person_active(active: Option<&ActiveBlock>) -> bool {

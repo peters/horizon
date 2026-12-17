@@ -18,6 +18,18 @@ screen, folder, request and unrelated footer. Empty rows keep the cursor
 positions of the recording. Keep the control bytes and line endings.
 See [CV-132](../../../../docs/testing/procedures/conversation-view.md).
 
+## Agy 1.6 running command
+
+`agy-running-task.txt` and `agy-ran-task.txt` are two screens from Agy
+1.6.0 at 110 columns, with the SGR colors of `tmux capture-pane -e`. The
+synthetic request asked Agy to run a counting loop in the foreground. The
+first screen shows the `● Running` tool row and the task strip
+`● [18:07:26] <command> running` between the composer and the footer
+rule. The second screen shows the `● Ran` row after the command ended,
+without the task strip. The start banner with the account and the folder
+is omitted, and the credit count in the footer is changed. Keep the
+control bytes and line endings. See `CONV-143`.
+
 ## Codex 0.178 background terminals
 
 `codex-background-queue-previews.txt` and

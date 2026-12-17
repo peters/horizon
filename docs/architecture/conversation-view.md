@@ -818,6 +818,22 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   not held. Stated limit: a prose line of fewer than three uncolored words with
   one inline span and no sentence stop, directly before a blank line and a
   code block, goes into that code block.
+- **A running Agy command is a tool, not prose (`CONV-143`).** Agy 1.6
+  shows a running command in two places. The tool row
+  `● Running (<command>) (ctrl+o to expand)` has a dot that blinks between
+  `●` and `○`. While the command runs, a task strip
+  `● [HH:MM:SS] <command> running` and one more rule are between the
+  composer and the footer. The reader accepted only `●` and `⏺` as an Agy
+  dot, so the `○` frame became prose. The task strip stopped the composer
+  cut, because the row in the composer was not a prompt. Both rows went
+  into the reply, and the command showed as long inline code. Thus the
+  reader accepts `○` for an Agy row only when the row is a tool call
+  (`reader/line_format/agy_rows.rs`). Before the composer cut, it moves the
+  lower composer rule above the task strip when each row between the two
+  rules is a task row (`reader/agent_common/tail.rs`). A task row has at
+  most two leading spaces, an optional `●` or `○`, a clock with two digits
+  for each part in square brackets, and text. Stated limit: the reader
+  accepts at most four task rows, and a longer strip stays in the reply.
 - **Muted words in a paragraph are not inline code (`CONV-142`).** In a
   prose row, the reader marks a run as inline code when its color is not the
   prose color of the row. Claude Code shows some program notices in gray
@@ -3128,6 +3144,16 @@ Moving a 64-line reply to a new line ID and appending one line shapes
 one new chunk. Changing an earlier number replaces that chunk. Reducing
 the wrap width reshapes all five. Even with equal keys a different text
 job must be shaped and the link must come from the current reply.
+
+For `CONV-143`, run
+`cargo nextest run -p horizon-conversation --test agy_running_task`. The
+test reads two Agy 1.6 screens, one while a command runs and one after it
+ends. The running command is one tool call, and the reply has no clock and
+no command text. The `○` frame, a task row without a dot, with `○` or
+without the state word give the same blocks. A clock with a missing or
+short part, or a task row with six leading spaces, stays in the reply. A
+`○` row without a tool is not a tool call. The incremental builder gives the
+same document as a full build.
 
 For `CONV-142`, run
 `cargo nextest run -p horizon-conversation --test program_notices`.
