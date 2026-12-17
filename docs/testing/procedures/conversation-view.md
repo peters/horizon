@@ -906,6 +906,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   9. On the away desktop, scroll up until you see `Inspect`. Add the
      counts. The total must be 513. Open each group. Check that the
      numbers continue in order from one group to the next.
+     Run `cargo test -p horizon-conversation --test tool_run_limits`.
+     The test with two series of 513 calls uses 2,055 rows.
+     Each result must occur once beside its command.
+     Calls 27 and 28 have the same argument but different results.
   10. Switch to **Terminal** and back to **Conversation**. Scroll up
       again. Check the same counts and command numbers.
   11. In a new isolated panel, use the reader for the `❯` prompt.

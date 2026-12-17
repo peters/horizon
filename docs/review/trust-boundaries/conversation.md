@@ -57,6 +57,9 @@ workstation. The receiver examines the block again.
 
 - **Tool output stays with its command (`CONV-17`).** The reader accepts
   up to 256 calls per block. The next command starts a new block.
+  A command on the first row of the next page cannot add a call or
+  a picture to this page. Check its line number before grouping.
+  Two commands with the same text can belong to different rows.
   Each result uses the 64-line limit of its own call. A continuation
   block supplies text only. It cannot start another scan for pictures
   or add to `agent_sent_files`. A later series after a reply has its
