@@ -985,6 +985,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       When **Jump to live** still shows at the bottom, scroll down once.
       Result: the strip goes away and the view follows new replies.
       Scrolling up must still let you read the earlier replies.
+- **CV-25h** At 80 % text size, open a conversation about 500 points
+  wide. Use numbered replies with one line of code between lines of
+  prose. Make the code much wider than the panel.
+  1. Scroll up a few lines. Record at 60 frames per second as you
+     increase the height by about 180 points. Keep the width fixed.
+  2. Compare the gap between the lines of prose from the first frame
+     that shows the block through the next 20 frames. The bar under
+     the code must have its full height from the start. The gap must
+     stay within one point of its first value.
+  3. Scroll sideways over the code. The far end of the line must come
+     into view. The surrounding replies must stay in place.
+  4. Repeat with a two-letter code line. It must fit without a bar or
+     space for one. The gap must again stay steady.
 - **CV-64** Start a real agent in Conversation view with
   `features.conversation_pty_width: fixed` and ask for a 400-line reply with
   code blocks and Markdown tables. While the agent streams, scroll up into the

@@ -12,7 +12,7 @@ use super::cache::{
     LayoutInputs, LayoutKeyParams, TAG_CODE_BODY, TAG_CODE_COPY, TAG_CODE_LANG, hash_code_content, hash_tagged_str,
     weight_style_bits,
 };
-use super::inline::{GalleyPool, paint_selectable_galley_with_find_reveal};
+use super::inline::{GalleyPool, paint_selectable_galley_with_find, paint_selectable_galley_with_find_reveal};
 use super::style::{ConversationMetrics, muted_text};
 use super::{ConversationAction, exact_clicked, exact_hovered};
 
@@ -88,10 +88,15 @@ pub fn render_code_block(
             .inner_margin(Margin::symmetric(pad_x, pad_y))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
+                // A bar that grows after the first frame moves the replies below the block.
+                if cached.galley.size().x <= ui.available_width().ceil() {
+                    let _ = paint_selectable_galley_with_find(ui, &cached, horizon_core::FindRole::Code, find);
+                    return;
+                }
                 configure_visible_code_scrollbar(ui, metrics.zoom);
                 let scroll_out = ScrollArea::horizontal()
                     .id_salt(("conv_code_scroll", block_id.line(), node_index))
-                    .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
+                    .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
                     .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
                     .show(ui, |ui| {
                         let _ = paint_selectable_galley_with_find_reveal(

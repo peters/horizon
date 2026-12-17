@@ -1,3 +1,4 @@
+mod code_scroll;
 mod tool_details;
 
 use egui::epaint::{ClippedShape, Shape};
