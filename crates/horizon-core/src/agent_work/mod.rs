@@ -16,6 +16,7 @@ mod prompt_harmless;
 mod repository;
 mod startup;
 mod store;
+pub mod sync_why;
 mod title;
 mod transcript;
 

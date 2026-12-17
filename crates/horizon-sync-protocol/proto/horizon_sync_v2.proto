@@ -322,6 +322,57 @@ message PanelSummary {
   // context to the prompt cache again.
   uint64 agent_context_tokens = 37;
   uint64 agent_cache_expires_at_ms = 38;
+  // Why the agent session runs and its plan, for display on away devices. Absent when the home does not know them,
+  // and from an older home. Display text only: it never grants input or authority.
+  AgentWhy agent_why = 39;
+}
+
+// The plan state that an agent wrote on its newest lane line.
+enum AgentLaneState {
+  AGENT_LANE_STATE_UNSPECIFIED = 0;
+  AGENT_LANE_STATE_WORKING = 1;
+  AGENT_LANE_STATE_NEEDS_YOU = 2;
+  AGENT_LANE_STATE_WAITS = 3;
+  AGENT_LANE_STATE_PARKED = 4;
+  AGENT_LANE_STATE_DONE = 5;
+}
+
+// The progress mark of one plan step.
+enum AgentLaneMark {
+  AGENT_LANE_MARK_NONE = 0;
+  AGENT_LANE_MARK_DONE = 1;
+  AGENT_LANE_MARK_WORKING = 2;
+  AGENT_LANE_MARK_WAITS = 3;
+}
+
+message AgentLaneStep {
+  string text = 1;
+  AgentLaneMark mark = 2;
+  string note = 3;
+}
+
+// The folded plan and progress of the newest lane of an agent session.
+message AgentLane {
+  string slug = 1;
+  AgentLaneState state = 2;
+  string title = 3;
+  repeated AgentLaneStep steps = 4;
+  string next = 5;
+  string waits = 6;
+  // True when the person wrote after the newest lane line: the state, next and waits can be old. Show the step
+  // marks only.
+  bool stale = 7;
+}
+
+// Why an agent session runs: the requests of the person that the home still sees, and the plan of the agent.
+message AgentWhy {
+  // The oldest request of the person that the home still sees in the session. Empty when it is the newest one.
+  string first_ask = 1;
+  // The newest request of the person.
+  string newest_ask = 2;
+  // How many requests of the person the home sees, at most 9.
+  uint32 ask_count = 3;
+  AgentLane lane = 4;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.

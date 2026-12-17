@@ -963,6 +963,10 @@ and the panel ID are untrusted.
   shows `Goal`, `Now`, and `Result` lines in hover tooltips. The subscriber
   draws these strings only as plain egui text and never passes them to a shell
   or child command.
+- **The away desktop ignores the agent why.** `PanelSummary.agent_why`
+  (field `39`) reaches the desktop subscriber after protocol validation. The
+  desktop subscriber does not show it and never passes it to a shell or child
+  command.
 - **Mirrored prompt details render as plain text only.**
   `RemoteMirrorState::from_summary` copies the sanitized `prompt_detail`,
   `prompt_tool`, and `prompt_harmless` fields from `BoardSummary` panels. The

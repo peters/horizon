@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/browser/handoff.rs,crates/horizon-core/src/browser/mod.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/browser/handoff.rs,crates/horizon-core/src/browser/mod.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/agent_why.rs,crates/horizon-core/src/agent_work/sync_why.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -538,6 +538,36 @@ prompts that can hold secrets the person typed.
   the hub.
 - **Not guaranteed:** Horizon does not redact secrets that the person typed into
   a prompt or that an agent wrote as assistant text.
+
+## Agent why and plan
+
+A home publishes the asks of the person and the newest lane plan of each
+visible agent panel in `PanelSummary` field `39` (`agent_why`). The source is
+the `WhySummary` of the conversation document, the same value that the why
+strip of the home desktop shows. The text is untrusted: the person typed the
+asks, and the agent wrote the lane line.
+
+- **The text already leaves the home.** The conversation stream already sends
+  the full asks and agent messages to a paired away device that opens the
+  conversation, and `brief_goal` already sends the first ask. Field `39` sends
+  the same text without the stream, so an away device can show it in a list.
+- **Bounded and sanitized twice.** `agent_why_from_summary` and
+  `build_panel_summaries` run `sanitize_agent_why`, and protocol validation
+  runs it again. See [the protocol boundary](sync-protocol.md#agent-why-and-plan).
+  The hub relays `PanelSummary` only to authenticated paired devices.
+- **Bounded parse work.** The home parses the conversation document of an
+  agent panel on the conversation worker, never on the UI thread. Before each
+  catalog plan it starts at most `2` new parses, and at most `1` parse for each
+  panel in `10` seconds. It starts a parse only when the terminal changed after
+  the last document. A home keeps the conversation document of each visible
+  agent panel in memory while it publishes a catalog.
+- **Republish only on change.** `plan_sync_catalog` includes a hash of the
+  converted value in its catalog fingerprint. The home converts a new
+  `WhySummary` only when the document worker gives a new one, so an unchanged
+  why causes no republish.
+- **Not guaranteed:** Horizon does not redact secrets that the person typed
+  into an ask or that an agent wrote in a lane line. A lane line is agent text,
+  so its state and plan can be wrong.
 
 ## Prompt detail
 

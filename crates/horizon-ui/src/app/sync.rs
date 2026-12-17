@@ -1,6 +1,7 @@
 //! Sync v2 UI orchestrator, background control worker, and mirror reconciliation.
 
 pub(super) mod actions;
+mod agent_why;
 pub(super) mod away_ctrl;
 mod board_mode;
 mod catalog;
@@ -99,9 +100,7 @@ pub(super) struct SyncController {
     owner_links: HashMap<PanelId, CachedSyncLink>,
     owner_links_dirty: bool,
     published_owners: HashMap<PanelId, (String, u64)>,
-    published_briefs: HashMap<String, (horizon_core::agent_work::AgentBrief, Instant)>,
-    published_prompt_details: HashMap<String, (horizon_core::agent_work::PromptDetail, Instant)>,
-    published_contexts: HashMap<String, (horizon_core::agent_work::AgentContextUse, Instant)>,
+    published: catalog::PublishedPanelValues,
     available_browser_engines: Option<Vec<i32>>,
     remote_attention_version: u64,
     prompt_replies: HashMap<PanelId, String>,

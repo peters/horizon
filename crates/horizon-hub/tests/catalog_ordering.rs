@@ -4,9 +4,10 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, HubStore, build_bearer_ws_request, start_hub, unix_now_ms, ws_transport_config};
 use horizon_sync_protocol::{
-    AgentModelCatalog, AgentModelOption, BoardSummary, DeviceRole, EnvelopePayload, Hello, NodePublish,
-    PROTOCOL_VERSION, PanelKind, PanelSummary, PendingRestart, Pong, RetentionPolicy, SyncEnvelope, WorkspaceSummary,
-    decode_and_sanitize_envelope, encode_envelope,
+    AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentModelCatalog, AgentModelOption, AgentWhy,
+    BoardSummary, DeviceRole, EnvelopePayload, Hello, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary,
+    PendingRestart, Pong, RetentionPolicy, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope,
+    encode_envelope,
 };
 use prost::Message as _;
 use rusqlite::{Connection, params};
@@ -385,6 +386,70 @@ fn hub_relays_panel_summary_brief_fields() {
     assert_eq!(relayed.brief_goal, "Add agent brief to Sync");
     assert_eq!(relayed.brief_now, "Edit catalog.rs");
     assert_eq!(relayed.brief_result, "");
+}
+
+#[test]
+fn hub_relays_panel_summary_agent_why() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let (tok_node, tok_view) = hub
+        .with_store(|s| {
+            let now = unix_now_ms();
+            Ok::<_, horizon_hub::HubError>((
+                s.issue_device("dev-home", "Home", DeviceRole::Full, "rig-home", now)?
+                    .bearer_token,
+                s.issue_device("dev-away", "Away", DeviceRole::ViewAndApprove, "", now)?
+                    .bearer_token,
+            ))
+        })
+        .expect("issue");
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    let mut ws_view = connect_peer(hub.local_addr(), &tok_view, "dev-away", DeviceRole::ViewAndApprove, "");
+
+    let mut panel = mk_panel("p-codex", "ws-1", "Codex", 0, [0.0, 0.0], [640.0, 400.0]);
+    panel.kind = PanelKind::Codex as i32;
+    panel.agent_why = Some(AgentWhy {
+        first_ask: String::new(),
+        newest_ask: "Show why each agent runs".into(),
+        ask_count: 1,
+        lane: Some(AgentLane {
+            slug: "why-sync".into(),
+            state: AgentLaneState::Working as i32,
+            title: "Agent why".into(),
+            steps: vec![AgentLaneStep {
+                text: "Wire field".into(),
+                mark: AgentLaneMark::Working as i32,
+                note: String::new(),
+            }],
+            next: "Relay test".into(),
+            waits: String::new(),
+            stale: false,
+        }),
+    });
+    let expected = panel.agent_why.clone();
+
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 1,
+            workspaces: vec![mk_ws("ws-1", "Work", 0, [0.0, 0.0])],
+            panels: vec![panel],
+            ..NodePublish::default()
+        }),
+    );
+
+    let board = recv_board_summary(&mut ws_view, |b| {
+        b.panels
+            .iter()
+            .any(|p| p.panel_id == "p-codex" && p.agent_why.is_some())
+    });
+    let relayed = board
+        .panels
+        .iter()
+        .find(|p| p.panel_id == "p-codex")
+        .expect("relayed panel");
+    assert_eq!(relayed.agent_why, expected);
 }
 
 #[test]

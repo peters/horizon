@@ -14,6 +14,7 @@
 
 mod agent_context;
 mod agent_model;
+mod agent_why;
 #[path = "board_action.rs"]
 mod board_action_rules;
 mod brief;
@@ -48,6 +49,7 @@ pub mod pb {
 
 pub use self::agent_context::*;
 pub use self::agent_model::*;
+pub use self::agent_why::*;
 pub use self::board_action_rules::*;
 pub use self::brief::*;
 pub use self::browser::*;

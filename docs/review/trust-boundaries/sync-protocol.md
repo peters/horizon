@@ -341,6 +341,31 @@ whitespace to single spaces, trims ends, and caps each value at
 (cutting on a word boundary and adding `…` when truncated). Older peers ignore
 fields `29` to `31` and decode missing fields as empty strings.
 
+## Agent why and plan
+
+`PanelSummary.agent_why` (field `39`) carries the asks of the person and the
+newest lane plan of an agent panel. The values are untrusted text that the
+person typed or that the agent wrote. `sanitize_panel_summary` runs
+`sanitize_agent_why`:
+
+- It makes each string one line with the same steps as a brief field. Each
+  ask is capped at `MAX_AGENT_WHY_ASK_CHARS` (`280`) characters and `600`
+  UTF-8 bytes. A lane title or step is capped at `120` characters. The `next`,
+  `waits` and step note values are capped at `240` characters.
+- It drops the lane when the slug is empty, longer than `48` bytes or has a
+  character other than ASCII letters, digits, `-`, `_` and `.`. It also drops
+  the lane when the state is unspecified or unknown. An unknown step mark
+  becomes `AGENT_LANE_MARK_NONE`.
+- It keeps at most `10` steps, clamps `ask_count` to `1` through `9`, and
+  clears `first_ask` when it is the same as `newest_ask`.
+- It keeps the text of one value at or below `MAX_AGENT_WHY_BYTES` (`4096`).
+  It removes step notes first, then the last steps, then `first_ask`.
+- It removes the value when it has no ask and no lane.
+
+Older peers ignore field `39`. A missing field means that the home sends no
+why for the panel. The value is display text only and grants no input or
+action.
+
 ## Prompt detail
 
 `PanelSummary.prompt_detail` (field `32`), `PanelSummary.prompt_tool` (field
@@ -417,7 +442,7 @@ The capability `panel-file-discard-v1` adds `PanelFileDiscard` (field `46`) and 
   authentication belong to the network transport layer.
 - **An authenticated node can publish arbitrary bounded content for its panels.**
   A peer with valid credentials can send synthetic terminal text, titles, agent
-  brief fields, prompt detail fields, `owner_panel_id` values,
+  brief fields, agent why fields, prompt detail fields, `owner_panel_id` values,
   `owner_updated_at_ms` timestamps, or attention states within the wire bounds.
   `owner_panel_id` is a display and navigation hint only and grants no remote
   authority. Brief fields and prompt detail fields are display text only and
