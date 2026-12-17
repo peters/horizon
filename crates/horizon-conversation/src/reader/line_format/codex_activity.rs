@@ -400,13 +400,14 @@ fn pending_rows(previews: &[TerminalLine], editable: bool) -> Option<Vec<String>
     Some(entries)
 }
 
+/// The dim row that Codex draws below `• Compacting context (…)`.
+pub(super) fn is_compaction_detail(detail: &TerminalLine) -> bool {
+    detail.text.trim_end() == "  └ Making room to continue." && is_all_dim(detail) && !detail.has_links()
+}
+
 fn compaction(rows: &[TerminalLine]) -> Option<RawStatus> {
     let [.., status, detail] = rows else { return None };
-    if detail.text.trim_end() != "  └ Making room to continue."
-        || !is_all_dim(detail)
-        || detail.has_links()
-        || status.has_links()
-    {
+    if !is_compaction_detail(detail) || status.has_links() {
         return None;
     }
     let text = status.text.trim_end().strip_prefix("• ")?;

@@ -42,6 +42,22 @@ the previews directly above the status. On the second screen, replies
 are between the previews and the status. The two status rows of the
 footer with the model and the folder are omitted.
 
+## Codex 0.178 compaction and a single question
+
+`codex-compaction-queue-previews.txt`,
+`codex-compaction-queue-hidden.txt` and `codex-queue-opened-one.txt`
+are screens from Codex 0.178.0 at 120 columns, with the SGR colors of
+`tmux capture-pane -e`. A low automatic compaction limit made Codex
+compact its context while one question waited. The synthetic request
+asked one question, `Which fruit?`, with the choices Apple and Pear,
+then ran short `seq` commands. The first screen has the preview, many
+compaction rows and the two-row compaction status above the queue. The
+second screen is the last rows of the same capture, without the
+preview. The third screen shows the form after `Shift+Left`. The two
+status rows of the footer with the model and the folder are omitted.
+One unrelated agent row and its empty row are omitted from the first
+screen. See `CONV-127` and `CONV-128`.
+
 ## Claude Code 2.1.351 question form
 
 `claude-ask-tabs-2-1-351.txt` is a question form of Claude Code

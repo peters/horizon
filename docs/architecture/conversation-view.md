@@ -2454,6 +2454,11 @@ open. A blocking choice card would take keys that belong to a new message.
   plural. A cut note must end in `…` and agree with the start of the
   full note. Other text after the hint keeps the row from the group.
   Only a complete group can offer **Answer**.
+- While Codex compacts its context, the activity has two rows:
+  `• Compacting context (4s • esc to interrupt)` and the dim row
+  `  └ Making room to continue.` The second row must agree exactly,
+  without a link. Accept it only below that status. Remove both rows
+  with the group. Other second rows keep the text in the reply.
 - A redraw can leave the counter without its previews. At the live box
   check for the same three controls below a full activity row. Require
   a colored count and bold `esc` and `shift+←` keys. Keep the earlier
@@ -2529,7 +2534,10 @@ turn and fence state in the normal forward pass. Omit the previews with
 the queue only when the group is complete and the current question
 matches its preview across line breaks. Keep earlier answers.
 
-A final question without a position, a cut menu or different shortcuts
+A group with one question has no position row. Codex leaves that row
+empty and shows only the submit, skip and main prompt hints. Accept this
+form with two empty rows below the queue marker. A question text that
+contains ` of ` is not a position. A cut menu or different shortcuts
 can still leave extra text in the reply. The terminal stays available
 for answering. The reader adds no buttons, input bytes or wire fields.
 

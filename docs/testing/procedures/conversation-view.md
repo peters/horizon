@@ -2287,6 +2287,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       unexpected input and a draft stays intact. The captured terminal test
       `codex_queue_without_previews_keeps_escape_and_the_stop_window`
       checks the exact bytes for both cases.
+  17. Start a real agent in default mode with a low automatic compaction
+      limit. Ask it to ask one question about a fruit with two choices,
+      and then to run short commands until it compacts its context.
+      Wait for `Compacting context` and `Making room to continue.` above
+      the queue.
+      Result: the card shows **The agent asks 1 question** while the
+      preview is in the last 80 rows. When the preview leaves these rows,
+      the divider shows the count and shortcut. The reply contains no
+      compaction status, queue or input box text. Run
+      `cargo nextest run -p horizon-conversation --test codex_compaction_queue`
+      for the captured screens.
 - **CV-142** Open a waiting group during a local redraw (CONV-137).
   1. Follow CV-132 steps 9 and 10 on a local desktop with a fresh test
      panel. Type `Draft 23` while the questions wait. Click **Answer**
@@ -2319,9 +2330,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   3. Repeat with the invented badge questions in step 9 of CV-132.
      Answer the first in **Terminal**. Check that the submitted answer
      survives and the next numbered form stays inside its card.
-     A final question without the count can still leave extra text.
      Finish the questions. Check the next reply and unsent draft.
-  4. Run both regression checks.
+  4. Repeat step 17 of CV-132 and click **Answer**.
+     Result: **Question in Terminal** has `Which fruit?`, the choices and
+     the submit row without a position. The reply contains no queue,
+     question or status.
+  5. Run both regression checks.
 
      ```sh
      cargo test -p horizon-conversation --test codex_question_once

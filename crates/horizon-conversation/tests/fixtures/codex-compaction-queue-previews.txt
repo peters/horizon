@@ -1,0 +1,36 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mFirst call request_user_input_async once with one question: "Which fruit?" with the options Apple and Pear. Do not w…
+[39m[49m
+[38;2;99;168;248m? Which fruit?[39m
+
+  [38;2;148;226;213m• [39mApple
+  [38;2;148;226;213m• [39mPear
+
+[2m• [0mContext compacted · 5s
+[2m    ▸ Ran seq 1 2000
+[0m
+[2m• [0mContext compacted · 5s
+[2m    ▸ Ran seq 2001 4000
+[0m
+[2m• [0mContext compacted · 5s
+[2m    ▸ Ran seq 4001 6000
+[0m
+[2m• [0mContext compacted · 6s
+[2m    ▸ Ran seq 6001 8000
+[0m
+[2m• [0mContext compacted · 5s
+[2m    ▸ Ran seq 8001 10000
+[0m
+[2m• [0mContext compacted · 5s
+[2m    ▸ Ran sleep 60
+[0m
+[1m[38;2;128;128;128m•[0m [2mCompacting context[0m [2m(4s • [0;1mesc[0;2m to interrupt)[0m
+[2m  └ Making room to continue.[0m
+
+[2m• [0mQueued follow-up inputs
+[2m  ? [0;1m[38;2;99;168;248m1 question[0m
+    [1mshift+←[0;2m to answer[0m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m [2mAsk Codex to do anything[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1m←[0m for agents · [1m?[0m for shortcuts                                                              ⚠ [38;2;196;167;103m5 warnings[39m · [1mf2[0m to view
