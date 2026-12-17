@@ -702,6 +702,15 @@ that names the design.
      Check that the reply and timer stay in place. Change one color or
      remove the tip. The two numbers must now stay visible.
 
+     In a panel with at least 42 terminal rows, repeat with 41 and 59.
+     Use the example from
+     `blank_rows_below_partial_counters_do_not_move_activity_into_the_reply`.
+     Leave rows 12 to 41 empty. Print two spaces with a background color
+     on row 42. Check the original numbers in **Terminal**. Switch to
+     **Conversation**. Check for one reply and one timer. The numbers,
+     tip and empty prompt must stay out of the reply. Repeat with a
+     link on the spaces. The tip must now stay visible.
+
      Replay `wrapped_tip_matches_the_partial_counters_and_keeps_both_answers`
      at 120 columns and 42 rows. After two replies and a blank row,
      print the full timer and a tip. Color the text after `└ Tip: `

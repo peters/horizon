@@ -247,6 +247,45 @@ fn only_the_live_chromatic_counter_pair_can_lose_both_labels() {
     }
 }
 
+#[test]
+fn blank_rows_below_partial_counters_do_not_move_activity_into_the_reply() {
+    let baseline = read(&screen("• Working (12h 09m 14s • esc to interrupt)"));
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+    let mut previous = None;
+    for (height, padding) in [(40, ""), (41, ""), (42, "\x1b[48;5;235m  \x1b[0m"), (120, ""), (24, "")] {
+        for (left, used) in [("41", "59"), ("2", "8"), ("11", "89")] {
+            let frame = redrawn_digits(left, used);
+            let rows = frame
+                .lines()
+                .chain(std::iter::repeat(""))
+                .take(height - 1)
+                .chain([padding]);
+            let input = TerminalLines::from_raw_lines_cols(0, 120, rows);
+            let full = build(AgentKind::Codex, &input, previous.as_ref());
+            assert_eq!(builder.build(&input), &full);
+            assert_eq!(full.blocks, baseline.blocks, "height {height}");
+            assert_eq!(full.status, baseline.status);
+            assert!(full.permission_prompt.is_none() && full.queued_previews.is_empty());
+            previous = Some(full);
+        }
+    }
+}
+
+#[test]
+fn trailing_content_beyond_the_counter_window_keeps_the_example_visible() {
+    let example = redrawn_digits("41", "59");
+    for last in [
+        "• A later reply.",
+        COMPOSER,
+        "\x1b]8;;https://example.invalid/\x07  \x1b]8;;\x07",
+    ] {
+        let frame = format!("{example}{}{last}", "\n".repeat(48));
+        let doc = read(&frame);
+        assert!(replies(&doc).contains("Tip:"), "{last:?}");
+        assert!(doc.status.is_none());
+    }
+}
+
 // A snapshot encodes the continuing style separately on each physical row.
 const WRAPPED: &str = "  └ Tip: \x1b[34mUse the route map to start\x1b[0m\n\x1b[34m    from the pier.\x1b[0m";
 
