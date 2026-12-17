@@ -2686,6 +2686,19 @@ board for the run before and the run after.
 - **CV-50** 12 conversation panels in view, no input, 30 seconds. Result: the
   conversation spans add less than 0.5 ms for each frame in total, and the
   window does not repaint when nothing changes.
+- **CV-50a** Put a local conversation in view, leave another outside
+  the viewport and keep the pointer over empty canvas. After 8 seconds
+  and again after 33 seconds of silence, let the programs write two
+  lines together just after a poll. Record the time from the write to
+  the first visible change and verify the new lines without moving the
+  pointer. In the visible conversation the first unread event asks for
+  one frame before the next regular poll. Further events before the read
+  share it. The offscreen panel and a panel switched to Terminal make
+  no such request. Check the requests with
+  `cargo nextest run -p horizon-ui -- first_event_after_a_quiet_frame`.
+  Check an event that arrives during drawing and a read that cancels a
+  request with `cargo nextest run -p horizon-core -- terminal::wake::tests`.
+  Measure idle and pointer costs separately in CV-50 and CV-53.
 - **CV-51** One panel streams a long answer. Use an inert terminal
   that prints a reply with 320 numbered lines, one new line every 45 ms.
   Run once with each new line appended and once with the prompt and the

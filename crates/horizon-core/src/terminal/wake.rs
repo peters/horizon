@@ -1,6 +1,6 @@
-//! Terminal wake state for drawn keystroke echoes and undrawn window passes.
+//! Terminal wake state for visible output and undrawn window passes.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
@@ -8,7 +8,7 @@ static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
 /// Why a terminal asks for the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wake {
-    /// The echo of a key press of a person arrived, which the next frame shows.
+    /// A drawn terminal received the output it was waiting for, such as a key echo.
     Echo,
     /// The program sent an event that the window reads: output, a question,
     /// a title, a status or its end. A frame reads it on its poll, so only a
@@ -23,14 +23,15 @@ pub type OutputWake = Arc<dyn Fn(Wake) + Send + Sync>;
 /// Lightweight callback that wakes the sync publisher when terminal output arrives.
 pub(crate) type SyncWakeFn = Arc<dyn Fn() + Send + Sync>;
 
-/// One terminal's share of that callback, whether an echo still waits, and
-/// whether an event waits that the window did not read.
+const UNREAD: u8 = 1;
+const DRAW_ON_EVENT: u8 = 2;
+
+/// The reader and the event source set one bit each. Whichever sets the
+/// second bit asks for the frame, once, even if the event arrived first.
 #[derive(Default)]
 pub(crate) struct OutputWakeState {
     id: AtomicU64,
-    drawn: AtomicBool,
-    armed: AtomicBool,
-    unread: AtomicBool,
+    events: AtomicU8,
     generation: AtomicU64,
     exports: AtomicU64,
     callback: OnceLock<OutputWake>,
@@ -102,43 +103,42 @@ impl OutputWakeState {
     /// the window read the terminal asks, and the later ones wait with it.
     pub(crate) fn wake_on_event(&self) {
         self.bump_generation();
-        if !self.unread.swap(true, Ordering::AcqRel)
+        let before = self.events.fetch_or(UNREAD, Ordering::AcqRel);
+        if before & UNREAD == 0
             && let Some(wake) = self.callback.get()
         {
             wake(Wake::Event);
+            if before == DRAW_ON_EVENT {
+                wake(Wake::Echo);
+            }
         }
     }
 
     /// Whether an event waits that the window did not read.
     pub(crate) fn unread(&self) -> bool {
-        self.unread.load(Ordering::Acquire)
+        self.events.load(Ordering::Acquire) & UNREAD != 0
     }
 
     /// The window reads the events now, and says so before it takes them.
     pub(crate) fn note_read(&self) {
-        self.unread.store(false, Ordering::Release);
+        self.events.store(0, Ordering::Release);
     }
 
-    /// Output arrived from the PTY while an echo was armed for a drawn panel.
-    pub(crate) fn wake_on_output(&self) {
-        if !self.armed.swap(false, Ordering::AcqRel) || !self.drawn.load(Ordering::Acquire) {
-            return;
-        }
-        if let Some(wake) = self.callback.get() {
+    fn draw_on_event(&self) {
+        if self.events.fetch_or(DRAW_ON_EVENT, Ordering::AcqRel) == UNREAD
+            && let Some(wake) = self.callback.get()
+        {
             wake(Wake::Echo);
         }
     }
+}
 
-    #[cfg(test)]
-    pub(crate) fn set_drawn(&self, drawn: bool) {
-        self.drawn.store(drawn, Ordering::Release);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn arm(&self) {
-        if self.drawn.load(Ordering::Acquire) {
-            self.armed.store(true, Ordering::Release);
-        }
+impl super::Terminal {
+    /// Ask for one frame on the first event until the next read. Also
+    /// covers an event queued after the read that started this frame.
+    pub fn wake_on_next_visible_output(&self, wake: &OutputWake) {
+        self.output_wake.attach(wake);
+        self.output_wake.draw_on_event();
     }
 }
 
@@ -190,12 +190,22 @@ mod tests {
             wake(cause);
         });
         state.attach(&typed_wake);
-        state.set_drawn(true);
-        state.arm();
-        state.wake_on_output();
-        state.wake_on_output();
+        state.draw_on_event();
+        state.wake_on_event();
+        state.wake_on_event();
         assert_eq!(echo_seen.load(Ordering::Relaxed), 1);
-        assert_eq!(count.load(Ordering::Relaxed), 1);
+        assert_eq!(count.load(Ordering::Relaxed), 2, "one event and one frame");
+
+        state.note_read();
+        state.draw_on_event();
+        state.note_read();
+        state.wake_on_event();
+        assert_eq!(echo_seen.load(Ordering::Relaxed), 1, "read withdrew the old request");
+        state.draw_on_event();
+        state.draw_on_event();
+        state.wake_on_event();
+        assert_eq!(echo_seen.load(Ordering::Relaxed), 2, "queued before the request");
+        assert_eq!(count.load(Ordering::Relaxed), 4);
     }
 
     #[test]

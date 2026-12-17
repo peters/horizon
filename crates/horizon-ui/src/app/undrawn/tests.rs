@@ -147,6 +147,76 @@ fn unread(app: &HorizonApp, panel: PanelId) -> bool {
 }
 
 #[test]
+fn first_event_after_a_quiet_frame_wakes_only_a_visible_conversation() {
+    let (_temp, ctx, mut app) = window();
+    let frames = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&frames);
+    app.output_wake = Arc::new(move |cause| {
+        if cause == Wake::Echo {
+            observed.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    app.board.attach_output_wake(&app.output_wake);
+    settle_startup_background_work(&mut app, &[], |app| run_app_frame(&ctx, app));
+    app.template_config.features.conversation_view = true;
+    app.initial_pan_done = true;
+    let workspace = app.board.active_workspace.expect("the workspace of the test");
+    let mut add_panel = |position| {
+        app.board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Codex,
+                    command: Some("/bin/sh".to_owned()),
+                    args: vec!["-c".to_owned(), PRINTS.to_owned()],
+                    position: Some(position),
+                    size: Some([600.0, 300.0]),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("the agent panel")
+    };
+    let offscreen = add_panel(OFFSCREEN);
+    let shown = add_panel([20.0, 20.0]);
+    assert!(
+        waits(|| [offscreen, shown]
+            .into_iter()
+            .all(|id| text(&app, id).contains("READY"))),
+        "programs before first draw: {:?} and {:?}",
+        text(&app, offscreen),
+        text(&app, shown)
+    );
+    run_app_frame(&ctx, &mut app);
+    assert!(app.template_config.features.conversation_view);
+    app.last_panel_output_at = None;
+    run_app_frame(&ctx, &mut app);
+    assert!(app.panel_drawn_last_frame(shown));
+    assert!(!app.panel_drawn_last_frame(offscreen));
+    let count = || frames.load(Ordering::Relaxed);
+    let before = count();
+    write(&mut app, offscreen, b"hidden\n");
+    assert!(waits(
+        || unread(&app, offscreen) && text(&app, offscreen).contains("GOT:hidden")
+    ));
+    assert_eq!(count(), before);
+
+    write(&mut app, shown, b"one\ntwo\n");
+    assert!(waits(|| count() > before && text(&app, shown).contains("GOT:two")));
+    assert_eq!(count(), before + 1, "one request for all unread events");
+
+    app.board
+        .panel_mut(shown)
+        .expect("the panel")
+        .set_view(horizon_core::PanelView::Terminal);
+    run_app_frame(&ctx, &mut app);
+    app.last_panel_output_at = None;
+    run_app_frame(&ctx, &mut app);
+    write(&mut app, shown, b"plain\n");
+    assert!(waits(|| unread(&app, shown) && text(&app, shown).contains("GOT:plain")));
+    assert_eq!(count(), before + 1, "the terminal keeps its normal poll");
+}
+
+#[test]
 fn a_program_that_asks_for_the_cursor_position_gets_the_answer_with_no_frame() {
     let (_temp, ctx, mut app) = window();
     let panel = terminal(&mut app, ASKS);

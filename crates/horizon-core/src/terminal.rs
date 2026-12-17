@@ -176,9 +176,6 @@ impl EventListener for TerminalEventProxy {
         if self.exit_only && !matches!(event, Event::Exit) {
             return;
         }
-        if matches!(event, Event::Wakeup) {
-            self.output_wake.wake_on_output();
-        }
         let _ = self.event_tx.send(event);
         // The event is in the channel before the wake that asks for its reader.
         self.output_wake.wake_on_event();
