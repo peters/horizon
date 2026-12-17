@@ -2711,7 +2711,8 @@ text.
 1. The crate finds an embed: an attached file, a file path in a tool call or
    an image in Markdown. A path in a tool call must name one file that the
    home can find (`CONV-144`): a glob pattern makes no embed, a relative path
-   after `cd <folder>` in the command gets that folder, and a bare file name
+   after `cd <folder>` in the command gets that folder until `popd` or the end
+   of the subshell (`( ... )`) goes back, and a bare file name
    in a result line (for example from `ls`) makes an embed only after a known
    output prefix such as `Wrote `. A card that names a pattern or a file in an
    unknown folder can only fail with "not found" on every client.
@@ -3184,7 +3185,11 @@ For `CONV-144`, run
 gives `/work/app/bar.png` and that two `cd` steps join. Failure and boundary cases:
 `tool_call_pictures_skip_patterns_and_bare_result_names` gives no card for
 `themepreview-*-inbox.png` or for the bare names of an `ls` result, and a `cd` to
-`"$OUT"`, `-`, `..` or `~other` gives no card for a relative path. The reviewed
+`"$OUT"`, `-`, `..` or `~other` gives no card for a relative path.
+`tool_call_pictures_return_after_popd_and_subshells` checks that
+`pushd build && render && popd && open out.png` gives `out.png` and that
+`( cd sub && make ) && open a.png` gives `a.png`; a `popd` without a `pushd`
+and a bare `pushd` give no card for a relative path. The reviewed
 goldens (`all_fixtures_match_expected_json`) keep their cards, because their
 commands have no `cd` and their paths have no pattern.
 
