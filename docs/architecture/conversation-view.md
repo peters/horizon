@@ -507,7 +507,17 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   proved redraw seam, and continuation-boundary `Agent` prefix matching is restricted
   to unfinished turns across a proved redraw seam, so genuine repeated user
   prompts (even within the same minute), verbatim repeated agent paragraphs,
-  and repeated identical tool runs stay intact. A repaint from scrollback can
+  and repeated identical tool runs stay intact.
+  Clearing a screen can leave an entire previous reply in scrollback,
+  including its empty input field. For a growing plain reply, require
+  adjacent copies with identical controls, an inverse cursor in each empty
+  field, matching full-width rules and an identical shaded question. Keep
+  the later copy only when it preserves every earlier answer row with all
+  styles and adds at least one whole nonblank continuation row. This keeps
+  the latest row IDs and prevents an old control hint from joining the
+  answer. Keep equal-length replies and any changed digit. A partial redraw,
+  code fence, tool or link cannot supply this proof.
+  A repaint from scrollback can
   repeat one local command echo on the next row, put an echo directly below
   tool output, or leave a stale status footer below an echo and its result. The
   reader hides each of these echoes with its proved result row and updates the
@@ -3232,6 +3242,14 @@ For the first reply after a quiet interval, run
 and [CV-50a](../testing/procedures/conversation-view.md#66-performance).
 A burst in the visible local conversation asks for one frame. A panel
 outside the viewport and a panel switched to Terminal make no such request.
+
+For a growing answer, run
+`cargo test -p horizon-conversation --test growing_reply` and
+`cargo test -p horizon-core --lib cleared_viewport_retains_one_growing_answer`.
+After a full repaint, check that the latest question and reply have their
+new line IDs, with one copy of each original number. An equal reply, a
+changed number, an incomplete field and a repeated command must leave
+both turns. Compare with [CV-10](../testing/procedures/conversation-view.md#62-reader-with-real-agents).
 
 For `CONV-139`, run `cargo nextest run -p horizon-ui -- first_document`
 and CV-144. Check the quiet interval, the loading notice, the long wait and

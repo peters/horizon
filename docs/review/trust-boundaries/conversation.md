@@ -476,6 +476,16 @@ workstation. The receiver examines the block again.
   the full signatures. No index or signature survives a change to the turn
   sequence or a later reader pass.
 
+  For adjacent copies of one growing reply require an identical full-width
+  shaded question, identical empty input fields with both horizontal rules,
+  inverse cursors and the shortcuts hint. Compare complete rows including
+  styles. The later reply must contain each earlier row in order and add a
+  nonblank continuation. Keep partial, equal or changed replies. Reject
+  commands, tool rows, code fences, wraps with hidden text and hyperlinks.
+  A terminal program can imitate both complete frames. This affects display
+  only. The original rows stay available in Terminal. No comparison changes
+  permissions, sends input or establishes who wrote a row.
+
   In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
   character and match `Worked for <duration>` (including `<1s`, seconds,
