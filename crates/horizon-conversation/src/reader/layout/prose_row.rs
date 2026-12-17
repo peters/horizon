@@ -268,3 +268,21 @@ pub(super) fn has_action_links(line: &TerminalLine, offset: usize) -> bool {
                 .iter()
                 .any(|r| r.start <= start + first.len() + 1 && r.end > start + first.len() + 1 && r.fg != left.fg))
 }
+
+/// A minus or a decimal can start the next line of a colored expression.
+/// A list marker has a space after the dash or the period.
+pub(super) fn continues_expression(body: &str, line: &TerminalLine, prose_color: TerminalColor) -> bool {
+    let minus = body
+        .strip_prefix('-')
+        .is_some_and(|tail| tail.starts_with(char::is_alphanumeric));
+    let decimal = body.split_once('.').is_some_and(|(integer, fraction)| {
+        !integer.is_empty()
+            && integer.bytes().all(|byte| byte.is_ascii_digit())
+            && fraction.as_bytes().first().is_some_and(u8::is_ascii_digit)
+    });
+    if !(minus || decimal) || line.has_links() || !line.has_ansi() {
+        return false;
+    }
+    let summary = inspect_line_runs(line, MAX_COLS, prose_color);
+    !summary.is_full_row_band && summary.extra_color_count >= 2 && super::is_whole_row_code_colored(&summary)
+}

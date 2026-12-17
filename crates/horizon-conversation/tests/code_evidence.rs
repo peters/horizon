@@ -470,3 +470,56 @@ fn commands_with_plain_names_and_colored_arguments_stay_code() {
         &["cat new charts", "cat new reports"],
     );
 }
+
+#[test]
+fn a_minus_or_decimal_in_colored_code_keeps_its_line() {
+    for (kind, marker) in KINDS {
+        let body = [
+            "  \x1b[34mboat\x1b[36m = \x1b[32mwater\x1b[0m",
+            "  \x1b[31m-tide\x1b[36m + \x1b[32mwind\x1b[0m",
+            "  \x1b[31m1.25\x1b[36m + \x1b[32mflow\x1b[0m",
+            "  \x1b[31m-2.5\x1b[36m + \x1b[32mwave\x1b[0m",
+        ];
+        let nodes = agent_nodes(kind, marker, &body);
+        let mut rows = vec![
+            person_line(kind, "Check"),
+            String::new(),
+            format!("{marker} Notes"),
+            String::new(),
+        ];
+        rows.extend(body.map(String::from));
+        let mut live = horizon_conversation::IncrementalDocumentBuilder::new(kind);
+        let mut previous = None;
+        for end in 1..=rows.len() {
+            let input = TerminalLines::from_raw_lines(103, &rows[..end]);
+            let full = build(kind, &input, previous.as_ref());
+            assert_eq!(live.build(&input), &full);
+            assert_eq!(
+                horizon_conversation::build_paged_history(kind, &input, 2).blocks,
+                full.blocks
+            );
+            previous = Some(full);
+        }
+        assert_eq!(
+            code_texts(&nodes),
+            ["boat = water\n-tide + wind\n1.25 + flow\n-2.5 + wave"],
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_list_marker_or_plain_number_stays_outside_colored_code() {
+    for (kind, marker) in KINDS {
+        for line in [
+            "  \x1b[31m- \x1b[36mNorth \x1b[32mroute\x1b[0m",
+            "  \x1b[31m1. \x1b[36mSouth \x1b[32mroute\x1b[0m",
+            "  1.25 meters of water.",
+            "  -north is an option.",
+        ] {
+            let body = ["  \x1b[34mboat\x1b[36m = \x1b[32mwater\x1b[0m", line];
+            let nodes = agent_nodes(kind, marker, &body);
+            assert_eq!(code_texts(&nodes), ["boat = water"], "{kind:?}: {line:?}");
+        }
+    }
+}

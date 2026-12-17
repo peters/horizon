@@ -242,6 +242,10 @@ workstation. The receiver examines the block again.
   limit. A matching example can lose its color. This gives no input
   rights and creates no card, action or link. Fences and linked titles
   keep their existing treatment.
+- **Expressions in code (`CONV-91`).** A minus sign or a number does
+  not grant a code role. Require an adjacent colored code row, an
+  unquoted reply, no link and complete color evidence for the next row.
+  This changes only the presentation of existing text.
 - **List columns have a limit (`CONV-123`).** In a reply from Claude Code
   or Codex, only a separate list row can add a level. The reader keeps
   at most one column per source row within the limit of 2,000 rows.
