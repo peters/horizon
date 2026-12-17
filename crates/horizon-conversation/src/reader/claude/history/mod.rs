@@ -14,6 +14,7 @@ mod local_command_wrap;
 pub(super) mod local_commands;
 pub(super) mod notices;
 pub(super) mod position;
+pub(super) mod welcome;
 
 pub(crate) use crate::reader::input::is_chromatic_color as is_claude_accent_fg;
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};

@@ -1,11 +1,11 @@
 //! Program notice spans of Claude Code stay out of person and agent blocks
-//! (`CONV-108`, `CONV-115`).
+//! (`CONV-44`, `CONV-108`, `CONV-115`).
 //!
 //! `claude-hook-notices.txt` is a recording of Claude Code 2.1.346 in a
 //! synthetic project where the prompt hook and the stop hook fail, with an
 //! unknown command between the two turns. The other inputs are structural
 //! cases with the same cell styles.
-//! `claude-recap.txt` reproduces the observed cell styles with synthetic text.
+//! `claude-recap.txt` and `claude-welcome-divider.txt` reproduce observed cell styles with synthetic text.
 
 use std::path::PathBuf;
 
@@ -414,7 +414,10 @@ fn recap_lookalikes_stay_in_their_original_blocks() {
 
 #[test]
 fn paged_and_incremental_recaps_match_the_complete_input() {
-    let input = load_fixture("claude-recap.txt");
+    assert_prefixes_agree(&load_fixture("claude-recap.txt"));
+}
+
+fn assert_prefixes_agree(input: &TerminalLines) {
     let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
     for end in 1..=input.lines.len() {
         let prefix = TerminalLines {
@@ -431,4 +434,146 @@ fn paged_and_incremental_recaps_match_the_complete_input() {
             assert_eq!(paged.status, full.status, "paged status at {end}");
         }
     }
+}
+
+fn welcome() -> TerminalLines {
+    load_fixture("claude-welcome-divider.txt")
+}
+
+#[test]
+fn welcome_divider_stays_in_terminal_on_the_first_turn() {
+    let input = welcome();
+    let mut regular = input.clone();
+    regular.lines.drain(..3);
+    regular.base_line += 3;
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(
+        speakers(&doc.blocks),
+        ["P:Where does the ferry leave?", "T", "A:Pier three."]
+    );
+    assert_eq!(doc.blocks, build(AgentKind::Claude, &regular, None).blocks);
+    assert_eq!(input.lines[1].text, ".".repeat(58));
+    assert_prefixes_agree(&input);
+
+    let mut next = input;
+    for idx in [0, 3] {
+        let row = next.lines[idx].raw().replace("2.1.340", "3.20.4");
+        next.lines[idx] = TerminalLine::from_raw(&row);
+    }
+    next.lines.drain(7..10);
+    assert_eq!(
+        speakers(&build(AgentKind::Claude, &next, None).blocks),
+        speakers(&doc.blocks)
+    );
+}
+
+fn assert_dots_visible(input: &TerminalLines, text: &str) {
+    let doc = build(AgentKind::Claude, input, None);
+    assert!(speakers(&doc.blocks).iter().any(|turn| turn.contains(text)), "{doc:?}");
+}
+
+#[test]
+fn welcome_divider_needs_matching_versions_colors_logo_and_prompt() {
+    let input = welcome();
+    let dots = &input.lines[1].text;
+    let raw = |idx: usize| input.lines[idx].raw();
+    for (idx, row) in [
+        (0, raw(0).replace("2.1.340", "2.1.341")),
+        (0, raw(0).replace("Welcome", " Welcome")),
+        (0, input.lines[0].text.clone()),
+        (0, raw(0).replace("215;119;87", "122;85;29")),
+        (0, raw(0).replace(MUTED, ERROR)),
+        // The separate startup notice rule owns rows indented by one or two spaces.
+        (1, format!("   {dots}")),
+        (1, format!("{MUTED}{dots}")),
+        (1, format!("{PROMPT_BG}{dots}")),
+        (1, format!("\x1b]8;;https://example.org\x07{dots}\x1b]8;;\x07")),
+        (2, "Earlier output".to_owned()),
+        (3, raw(3).replace("\x1b[1m", "")),
+        (3, raw(3).replace("▐", " ")),
+        (4, input.lines[4].text.clone()),
+        (4, raw(4).replacen("█", "", 1)),
+        (4, raw(4).replace("215;119;87", "122;85;29")),
+        (5, raw(5).replace("215;119;87", "122;85;29")),
+        (5, input.lines[5].text.clone()),
+        (7, "An unrelated row.".to_owned()),
+        (10, input.lines[10].text.clone()),
+    ] {
+        let mut changed = input.clone();
+        changed.lines[idx] = TerminalLine::from_raw(&row);
+        assert_dots_visible(&changed, dots);
+    }
+    for text in [".".repeat(57), ".".repeat(59), format!("{}!", ".".repeat(57))] {
+        let mut changed = input.clone();
+        changed.lines[1] = TerminalLine::from_raw(&text);
+        assert_dots_visible(&changed, &text);
+    }
+    let mut missing = input.clone();
+    missing.lines.remove(2);
+    assert_dots_visible(&missing, dots);
+    let mut prefix = input.clone();
+    prefix.lines.insert(0, TerminalLine::from_raw("Earlier output"));
+    assert_dots_visible(&prefix, dots);
+}
+
+#[test]
+fn welcome_divider_stops_at_the_notice_limit() {
+    let mut input = welcome();
+    let callout = input.lines[7].clone();
+    input.lines.splice(7..9, std::iter::repeat_n(callout.clone(), 8));
+    let blocks = build(AgentKind::Claude, &input, None).blocks;
+    assert_eq!(
+        speakers(&blocks),
+        ["P:Where does the ferry leave?", "T", "A:Pier three."]
+    );
+    let mut distant = input.clone();
+    distant.lines.insert(15, TerminalLine::from_raw(""));
+    assert_dots_visible(&distant, &distant.lines[1].text);
+    input.lines[6] = callout;
+    assert_dots_visible(&input, &input.lines[1].text);
+}
+
+#[test]
+fn welcome_divider_rejects_malformed_matching_versions() {
+    for version in ["2.1", "2..1", "2.a.1", "2.1.0.4", "2.1.3 preview"] {
+        let mut input = welcome();
+        for idx in [0, 3] {
+            let row = input.lines[idx].raw().replace("2.1.340", version);
+            input.lines[idx] = TerminalLine::from_raw(&row);
+        }
+        assert_dots_visible(&input, &input.lines[1].text);
+    }
+}
+
+#[test]
+fn welcome_divider_preserves_authored_dots_and_code() {
+    let dots = ".".repeat(58);
+    assert_eq!(
+        read(&[prompt(&dots), reply(&dots)]),
+        [format!("P:{dots}"), format!("A:{dots}")]
+    );
+    let input = welcome();
+    let mut quoted = vec![prompt("Show the terminal."), reply("```")];
+    quoted.extend(input.lines[..6].iter().map(|line| format!("  {}", line.raw())));
+    quoted.push("  ```".to_owned());
+    assert!(read(&quoted).iter().any(|turn| turn.contains(&dots)));
+    let mut replied = vec![prompt("Show the terminal."), reply("The output follows.")];
+    replied.extend(input.lines.iter().map(|line| line.raw().to_owned()));
+    assert!(read(&replied).iter().any(|turn| turn.contains(&dots)));
+}
+
+#[test]
+fn welcome_divider_keeps_the_existing_cut_history_rule() {
+    let mut input = welcome();
+    input.lines.remove(0);
+    input.base_line = 30;
+    let mut incremental = IncrementalDocumentBuilder::new(AgentKind::Claude);
+    let with_dots = incremental.build(&input).clone();
+    assert_dots_visible(&input, &input.lines[0].text);
+    let mut clipped = input.clone();
+    clipped.lines[0].mark_preceded();
+    let held = incremental.build(&clipped);
+    assert_eq!(held.blocks, with_dots.blocks[1..]);
+    assert_eq!(held.blocks, build(AgentKind::Claude, &clipped, None).blocks);
+    assert_eq!(incremental.build(&input).blocks, with_dots.blocks);
 }

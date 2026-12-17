@@ -462,8 +462,19 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `(↓ to manage)`, `(↓ to manage · ctrl+o to expand)`, `(^t to view
   transcript)`, and similar `<key> to <action>` hints) are stripped from tool
   arguments, tool result previews, and notices while identical text inside
-  normal agent paragraphs and fenced code blocks stays verbatim. Immediately
-  after a proved Claude Code startup or redrawn banner
+  normal agent paragraphs and fenced code blocks stays verbatim.
+
+  On first launch the welcome screen can leave a dotted line that would
+  otherwise appear as a code block above the first message. At the uncut
+  start, with no reply continuing from above, the Claude Code reader omits
+  that line only between a colored welcome title and the regular three-row
+  logo. It requires exactly 58 plain periods at column zero, a blank row,
+  the same muted version on the title and logo, the same accent color and
+  a shaded first prompt after the optional startup notice. The rows keep
+  their positions in Terminal. Other text before the first prompt can be
+  output from a resumed session, so ambiguous lines stay visible.
+
+  Immediately after a proved Claude Code startup or redrawn banner
   (column 0 or 1 with styled block-drawing logo cells, or column-0 boxed or
   leading banner before the next conversation marker), it drops proved banner
   notice lines (`⚠ ... · run /...` at column 0 with warning color, muted
@@ -3639,6 +3650,11 @@ Compare incremental reads with a full read after each change.
    (`model_change_notice_alone_does_not_start_a_conversation`,
    `model_change_notice_before_the_first_turn_is_not_a_reply`,
    `model_change_notice_after_a_turn_stays_in_the_transcript`).
+   In `tests/claude_notice_spans.rs`, `welcome_divider_stays_in_terminal_on_the_first_turn`
+   keeps the first request, tool and reply in the same positions as a normal
+   start. Mismatched version labels and incomplete logos leave the periods
+   visible. Periods in a message stay in that message. Compare the full,
+   incremental and paged views in `CV-17` (`CONV-44`).
    In `tests/claude_local_actions.rs`, local controls give no turn or tool.
    The shell call owns its output. The replies on each side keep their
    text. A custom slash prompt stays a person message, and an exclamation
