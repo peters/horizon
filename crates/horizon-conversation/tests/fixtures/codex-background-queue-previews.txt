@@ -1,0 +1,28 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mCall request_user_input_async once with two questions: 'Which fruit?' options Apple and Pear, and 'Which drink?'
+  options Tea and Juice. Then, as separate shell calls one at a time, run: ls, pwd, date, echo one, echo two, and
+  finally sleep 150. Then reply done.
+
+[39m[49m
+[2m• [0mI’ll submit the questions, then run each shell command separately in the order you gave.
+
+[38;2;99;168;248m? Which fruit?[39m
+
+  [38;2;148;226;213m• [39mApple
+  [38;2;148;226;213m• [39mPear
+
+[38;2;99;168;248m? Which drink?[39m
+
+  [38;2;148;226;213m• [39mTea
+  [38;2;148;226;213m• [39mJuice
+[2m    ▸ 6 tool calls · Running sleep 150
+[0m
+[1m[38;2;128;128;128m•[0m [2mWorking[0m [2m(20s • [0;1mesc[0;2m to interrupt) · 1 background terminal running · /ps to view · /stop to close[0m
+
+[2m• [0mQueued follow-up inputs
+[2m  ? [0;1m[38;2;99;168;248m2 questions[0;2m · 14s[0m
+    [1mshift+←[0;2m to answer[0m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m [2mAsk Codex to do anything[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1m←[0m for agents · [1m?[0m for shortcuts                                                              ⚠ [38;2;196;167;103m4 warnings[39m · [1mf2[0m to view

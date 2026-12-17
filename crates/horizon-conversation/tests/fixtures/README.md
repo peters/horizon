@@ -17,3 +17,22 @@ and the form that opened with `Shift+Left`. The excerpts omit the start
 screen, folder, request and unrelated footer. Empty rows keep the cursor
 positions of the recording. Keep the control bytes and line endings.
 See [CV-132](../../../../docs/testing/procedures/conversation-view.md).
+
+## Codex 0.178 background terminals
+
+`codex-background-queue-previews.txt` and
+`codex-background-queue-status.txt` are two screens from Codex 0.178.0
+at 120 columns and 30 rows, with the SGR colors of `tmux capture-pane -e`.
+The synthetic request asked two questions and started a long `sleep`.
+The status row has the note ` · 1 background terminal running · /ps to
+view · /stop to close` after the interrupt hint. The first screen shows
+the previews directly above the status. On the second screen, replies
+are between the previews and the status. The two status rows of the
+footer with the model and the folder are omitted.
+
+## Claude Code 2.1.351 question form
+
+`claude-ask-tabs-2-1-351.txt` is a question form of Claude Code
+2.1.351 with two tabs, with the SGR colors of `tmux capture-pane -e`.
+The synthetic request asked for a color and a shape. The excerpt omits
+the start screen.
