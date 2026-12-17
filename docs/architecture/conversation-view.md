@@ -2876,6 +2876,15 @@ space left in one 256 KiB text limit for the group. Mark a cut with
 `… [Text shortened. See Terminal.]`. This keeps room for later results
 and limits the size of the block that Sync must send.
 
+A program can print one argument on several lines. The reader can
+join those lines with a space. A space in code does not show where
+a new line starts. Match each consecutive prefix to the same argument
+before the next block. Keep code parentheses if the outer parenthesis
+has a separate line. A prefix can end with text like a key hint.
+If the same line continues with visible text, keep the literal hint
+and the rest of the line after the same prefix check.
+These checks affect only the text in the document.
+
 ### 9. Conversation view is the default view of agent panels
 
 - **Context.** Four real-agent rounds on 2026-12-08 and 2026-12-09 proved that
@@ -3280,6 +3289,10 @@ and [CV-23](../testing/procedures/conversation-view.md#63-drawing).
 Check the last word of the argument and result after a soft wrap.
 The live view and older pages must agree. Text beyond the prefix cannot
 supply a picture. At the limit, Sync must keep all calls and the notice.
+Check the code on each line of a command. An internal key hint stays
+visible. A final key hint on a short line stays out of the result.
+Run `cargo test -p horizon-conversation --lib joined_argument`.
+A gap, a different name or the next block must stop the match.
 
 For `CONV-18`, run `cargo test -p horizon-ui conversation_view::contract_tests::status_line`
 and [CV-24](../testing/procedures/conversation-view.md#63-drawing).

@@ -265,7 +265,8 @@ fn convert_blocks_with_sent_files(
                         collect_tool_run_embeds(kind, &calls, &mut out.remaining_doc_embeds)
                     };
                     if let Some(lines) = source {
-                        wrapped_tools::restore(&raw.blocks[start..idx], &mut calls, lines);
+                        // The next block bounds an argument even if the last call has no result.
+                        wrapped_tools::restore(&raw.blocks[start..], &mut calls, lines);
                     }
                     let _ = out.push_block(first_id, BlockBody::ToolRun(calls));
                     if !tool_embeds.is_empty() {
