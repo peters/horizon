@@ -649,7 +649,12 @@ pub(super) fn show_conversation_body(
         find_worker,
         repaint_hook,
     );
+    // A close click can leave the search bar visible for this frame.
+    let find_was_open = find_state.is_open();
     let find_pre = conversation_find::run_find_pre_show(ui, find_state, conversation_view, composer, &find_in);
+    if why_frame.strip_bottom_y().is_none() && !find_was_open && !find_state.is_open() {
+        conv_options.status_top_padding = horizon_core::PANEL_BODY_PADDING;
+    }
     let nav_ctx = conversation_find::build_nav_key_context(
         ui,
         panel.id,

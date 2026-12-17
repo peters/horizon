@@ -980,6 +980,23 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Repeat with the `›` prompt, `• Ran` and the `  └` result marker.
 - **CV-24** Watch the status line during a long turn. Result: the line stays
   in one place and the conversation does not move when its text changes.
+
+  1. Start a long reply in a test panel with an activity line.
+  2. Type a draft of one word. Attach a picture.
+  3. Set **Text size** to **200 %**. Set the panel to 320 by 220 points.
+  4. Examine the status line above the draft. Check the top and bottom
+     of each letter and the space around the mark.
+  5. Increase the height of the panel. Then decrease it again.
+  6. Repeat with ten pictures. Press Enter while the agent works.
+  7. Check the draft, the number of pictures and both buttons.
+     Check that the agent received no input.
+  8. Repeat at automatic text size and in the other theme.
+  9. At 200 %, open and close search. Repeat with the summary above
+     the list. Neither row may share its space with the status.
+
+  The line uses the usual size when it fits. In a short panel, the
+  letters and the mark can be smaller. A long label ends with an
+  ellipsis. If a complete line cannot fit, no part of it covers the draft.
 - **CV-25** Scroll up during a turn. Result: the view stays. **Jump to live**
   is in view and returns to the end.
 - **CV-25a** From the bottom of a long streaming session, scroll up with one

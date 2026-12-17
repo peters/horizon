@@ -96,6 +96,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   text. The desktop can reduce the left and right margins inside
   your message bubble to give the text more space. A word wider than the
   text area can still use two or more lines.
+- **Read the status in a short panel.** The line above the message field
+  can use smaller text. Increase the panel height to see the usual size
+  or to show the line again if there was no space for it.
 - **Use a wide panel.** Enlarge the panel to see the **Turns** outline.
   As the panel grows, the text and the message field grow together up to
   54 em. At automatic text size this is 972 points. Code and tables can

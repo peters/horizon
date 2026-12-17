@@ -155,6 +155,9 @@ pub struct ConversationViewOptions {
     pub expand_tool_runs_by_default: bool,
     /// Whether to render the pinned status line at the bottom when present.
     pub show_status_line: bool,
+    /// Free vertical space directly above the list. Only a pinned status
+    /// may use it, and only after the message viewport has shrunk to zero.
+    pub status_top_padding: f32,
     /// Whether to omit a trailing active `Question` block because the mounted
     /// composer renders it directly above the input field.
     pub hide_trailing_question: bool,
@@ -179,6 +182,7 @@ impl Default for ConversationViewOptions {
             zoom: 1.0,
             expand_tool_runs_by_default: false,
             show_status_line: true,
+            status_top_padding: 0.0,
             hide_trailing_question: false,
             pointer_interactive: true,
             history: HistoryExtentInput::default(),

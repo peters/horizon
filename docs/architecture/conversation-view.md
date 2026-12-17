@@ -1063,6 +1063,19 @@ the full document in each frame and has no block model.
   the earlier block when that gap is smaller. The code text is
   0.78 em of the body text size, so a code line of 80 characters fits in a
   column of 40 em.
+- Keep the status line above the message field (CONV-18). Leave the
+  space for the draft and controls unchanged (CONV-99). In a short
+  panel, a line at the selected size can be taller than its space.
+  When the list has no height, the status can use the free padding
+  below the panel head. Leave the padding to the search bar or the
+  summary while either one is visible, including the closing frame.
+  Keep the usual size if it fits. Otherwise, use the largest size
+  in half-point steps that leaves two pixels for vertical padding.
+  Measure the font so that a change in the text does not change
+  the size. Scale the mark and the space around it with the line.
+  A long label ends with an ellipsis. If the line still cannot fit
+  at the 11-point hint size, omit the line and its mark. Do not
+  move the messages or change the text size of the panel.
 - The person bubble stays on the right and uses up to 85 % of the text
   column. Each side has 0.95 em of inner space or one sixteenth of the
   column width, whichever is less. Round this distance to the nearest
@@ -3117,6 +3130,13 @@ and [CV-23](../testing/procedures/conversation-view.md#63-drawing).
 Check the last word of the argument and result after a soft wrap.
 The live view and older pages must agree. Text beyond the prefix cannot
 supply a picture. At the limit, Sync must keep all calls and the notice.
+
+For `CONV-18`, run `cargo test -p horizon-ui conversation_view::contract_tests::status_line`
+and [CV-24](../testing/procedures/conversation-view.md#63-drawing).
+At 200 % text size, examine the top and bottom of the letters in a
+short panel. A larger panel restores the usual size. A change in the
+status text alone keeps the line in the same position. If the panel
+has no space for a line, no part of it covers the message field.
 
 For `CONV-19`, run `cargo test -p horizon-ui swipe` and
 [CV-25i](../testing/procedures/conversation-view.md#63-drawing).
