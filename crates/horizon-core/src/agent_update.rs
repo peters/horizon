@@ -26,8 +26,9 @@
 //! started.
 //!
 //! [`AgentUpdateProbe::activity`] samples the agent process for a panel whose
-//! agent reports background work, and [`QuietWatch`] decides from those
-//! samples when that work has stopped.
+//! agent is idle or reports background work. [`QuietWatch`] decides from
+//! those samples whether the agent works now and when background work has
+//! stopped.
 
 mod quiet;
 

@@ -13,6 +13,13 @@
 //! window that draws, the focused panel. A windowless home has no local
 //! person, so its focused panel restarts too.
 //!
+//! An idle panel also waits while its agent process works: a child of the
+//! agent that started later than the agent runs (a foreground tool call), or
+//! the agent used more than the quiet CPU time since the check before
+//! ([`QuietWatch::busy`], for example a sub-agent in the agent process). The
+//! attention of a panel can show idle while a tool call runs without output,
+//! so the process decides too.
+//!
 //! A panel whose agent ended its turn with background work waits until that
 //! work has stopped: the turn ended [`BACKGROUND_ENDED_FOR`] ago (when the
 //! home knows that time) and the agent process has been quiet for
@@ -54,7 +61,8 @@ pub(crate) struct AgentUpdateRestarts {
     /// The first check that found each panel idle, for a panel whose agent
     /// has not worked since Horizon started and so has no time of its own.
     idle_since: HashMap<PanelId, Instant>,
-    /// The samples of the agent process of each panel with background work.
+    /// The samples of the agent process of each panel that is idle or has
+    /// background work.
     quiet: HashMap<PanelId, QuietWatch>,
     /// How long the agent of each panel with background work was quiet at
     /// the last check.
@@ -227,7 +235,7 @@ impl HorizonApp {
         if self.browser_create_host.io.applying_stale() {
             return;
         }
-        self.observe_background_work(&checked, now);
+        self.observe_agent_processes(&checked, now);
         let board = &self.board;
         self.agent_updates
             .restarted_from
@@ -276,18 +284,18 @@ impl HorizonApp {
     }
 
     /// Keeps the samples of the agent process of each checked panel whose
-    /// agent has background work, and forgets the other panels.
-    fn observe_background_work(&mut self, checked: &[AgentCheck], now: Instant) {
+    /// agent is idle or has background work, and forgets the other panels.
+    fn observe_agent_processes(&mut self, checked: &[AgentCheck], now: Instant) {
         let mut quiet = std::mem::take(&mut self.agent_updates.quiet);
         let mut quiet_for = HashMap::new();
         let mut kept = HashMap::new();
         for check in checked {
             let panel_id = check.probe.panel_id;
-            let in_background = self
-                .board
-                .panel(panel_id)
-                .is_some_and(|panel| self.panel_attention_and_since(panel).0 == Attention::Background);
-            if !in_background {
+            let watched = self.board.panel(panel_id).is_some_and(|panel| {
+                let attention = self.panel_attention_and_since(panel).0;
+                attention == Attention::Background || is_idle(attention)
+            });
+            if !watched {
                 continue;
             }
             let mut watch = quiet.remove(&panel_id).unwrap_or_default();
@@ -314,9 +322,21 @@ impl HorizonApp {
                 (!self.background_work_stopped(panel.id, since_millis)).then_some(UpdateWait::BackgroundWork)
             }
             Attention::Idle | Attention::Done => {
-                (!self.idle_long_enough(panel.id, since_millis)).then_some(UpdateWait::IdleTooShort)
+                if !self.idle_long_enough(panel.id, since_millis) {
+                    Some(UpdateWait::IdleTooShort)
+                } else if self.agent_process_busy(panel.id) {
+                    Some(UpdateWait::Working)
+                } else {
+                    None
+                }
             }
         }
+    }
+
+    /// Whether the last check found the agent process of `panel_id` at work,
+    /// whatever its attention shows.
+    fn agent_process_busy(&self, panel_id: PanelId) -> bool {
+        self.agent_updates.quiet.get(&panel_id).is_some_and(QuietWatch::busy)
     }
 
     fn background_work_stopped(&self, panel_id: PanelId, ended_millis: i64) -> bool {
