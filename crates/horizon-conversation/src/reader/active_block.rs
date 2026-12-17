@@ -311,7 +311,14 @@ impl ActiveBlock {
             let continuation = table.cloned().unwrap_or_else(|| {
                 RawParagraph::new_with_kind(text, terminal_line, false, is_table, last.prose_color())
             });
-            last.append(continuation, if use_newline { "\n" } else { " " });
+            let separator = if use_newline {
+                "\n"
+            } else if is_wrapped && !*is_person && !last_code && last.completes_address(&continuation) {
+                ""
+            } else {
+                " "
+            };
+            last.append(continuation, separator);
         }
 
         *new_para = fence.closed;

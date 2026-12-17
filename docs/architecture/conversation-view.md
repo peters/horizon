@@ -2904,6 +2904,11 @@ short:
   that exact address. Require a single host name and an explicit port.
   Do not infer the destination from the title or a partial word. Keep
   submitted prompts under `CONV-133`.
+- In a wrapped reply, the program can print the same OSC 8 link on two
+  rows. A space between those rows can change the visible address.
+  Omit the space only if the two parts together match the same permitted
+  HTTPS target byte for byte. Keep the usual separator for plain words,
+  different targets and code. Do not infer a new destination.
 - On the desktop one plain reply paragraph can show
   `[Map](http://demo-hub:8846/#plan)` or `[Guide](https://example.invalid/kart)`.
   Keep the label, brackets, parentheses and address in the document.
@@ -2930,6 +2935,11 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-21`, run `cargo test -p horizon-conversation --test wrapped_reply_links`
+and [CV-27b](../testing/procedures/conversation-view.md#63-drawing).
+Check the full address in the reply and the target of each click.
+Different links and code must keep their original separation.
 
 For `CONV-19`, run `cargo test -p horizon-ui swipe` and
 [CV-25i](../testing/procedures/conversation-view.md#63-drawing).
