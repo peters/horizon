@@ -11,6 +11,7 @@ use egui::{Align2, Area, CornerRadius, Id, Key, Margin, Order, PointerButton, Re
 use horizon_core::sync::{SyncAgentModelCatalog, SyncAgentModelOption};
 use horizon_core::{ModelRowAction, ModelSelection, effort_choices, effort_name, main_models, more_models, row_action};
 
+use super::ComposerProps;
 use super::input::consume_key_event;
 use crate::theme;
 
@@ -34,6 +35,7 @@ pub(super) enum ModelPickerPage {
     #[default]
     Root,
     Effort(String),
+    Access,
     More,
 }
 
@@ -44,6 +46,7 @@ pub(super) struct ModelPickerState {
     page: ModelPickerPage,
     highlighted: usize,
     just_opened: bool,
+    terminal_enter_down: bool,
     last_popup_rect: Option<Rect>,
     /// Name of the running model as the chip shows it, set only while that
     /// model is not in the model list.
@@ -57,6 +60,7 @@ impl ModelPickerState {
             page: ModelPickerPage::Root,
             highlighted: 0,
             just_opened: false,
+            terminal_enter_down: false,
             last_popup_rect: None,
             running_model: None,
         }
@@ -84,6 +88,7 @@ impl ModelPickerState {
         self.page = ModelPickerPage::Root;
         self.highlighted = 0;
         self.just_opened = false;
+        self.terminal_enter_down = false;
         self.last_popup_rect = None;
     }
 
@@ -98,6 +103,7 @@ impl ModelPickerState {
 
     fn navigate_to(&mut self, page: ModelPickerPage) {
         self.page = page;
+        self.terminal_enter_down = false;
         self.highlighted = 0;
     }
 
@@ -116,6 +122,7 @@ impl ModelPickerState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ModelPickerOutcome {
     Select { model_id: String, effort: String },
+    OpenTerminal,
     Closed,
 }
 
@@ -134,6 +141,8 @@ pub(super) enum PageEntry {
         model_id: String,
         value: Option<String>,
     },
+    AccessLink,
+    OpenTerminal,
     MoreLink,
     EffortChoice {
         model_id: String,
@@ -189,6 +198,7 @@ fn build_page_entries(
                     value,
                 });
             }
+            entries.push(PageEntry::AccessLink);
             if !more_models(cat).is_empty() {
                 entries.push(PageEntry::MoreLink);
             }
@@ -218,6 +228,7 @@ fn build_page_entries(
                 })
                 .collect()
         }
+        ModelPickerPage::Access => vec![PageEntry::OpenTerminal],
         ModelPickerPage::More => more_models(cat)
             .into_iter()
             .map(|opt| {
@@ -270,6 +281,14 @@ fn activate_entry(entry: &PageEntry, state: &mut ModelPickerState, is_busy: bool
             state.navigate_to(ModelPickerPage::Effort(model_id.clone()));
             None
         }
+        PageEntry::AccessLink => {
+            state.navigate_to(ModelPickerPage::Access);
+            None
+        }
+        PageEntry::OpenTerminal => {
+            state.close();
+            Some(ModelPickerOutcome::OpenTerminal)
+        }
         PageEntry::MoreLink => {
             state.navigate_to(ModelPickerPage::More);
             None
@@ -293,6 +312,43 @@ fn activate_entry(entry: &PageEntry, state: &mut ModelPickerState, is_busy: bool
     }
 }
 
+/// Keep the key in this view until release. Switching on the press would
+/// send repeats to the terminal, where Enter can accept a waiting prompt.
+fn take_terminal_enter(ctx: &egui::Context, state: &mut ModelPickerState, is_busy: bool) -> bool {
+    ctx.input_mut(|input| {
+        let interrupted = input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Key { key, pressed: true, .. } if *key != Key::Enter));
+        let eligible = input.focused && !is_busy && !interrupted;
+        state.terminal_enter_down &= eligible;
+        let mut chosen = false;
+        input.events.retain(|event| {
+            let egui::Event::Key {
+                key: Key::Enter,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            match (*pressed, *repeat) {
+                (true, false) => state.terminal_enter_down = eligible && modifiers.is_none(),
+                (true, true) => (),
+                (false, _) => {
+                    chosen |= state.terminal_enter_down && modifiers.is_none();
+                    state.terminal_enter_down = false;
+                }
+            }
+            false
+        });
+        state.terminal_enter_down &= input.key_down(Key::Enter);
+        chosen && !input.key_down(Key::Enter)
+    })
+}
+
 /// Handle keyboard navigation while the model picker popup is open.
 ///
 /// Consumes navigation and dismissal keys so they do not leak into the
@@ -311,6 +367,10 @@ pub(super) fn handle_model_picker_keys(
     let entries = build_page_entries(&state.page, catalog, selection, state.running_model.as_deref());
     if !entries.is_empty() && state.highlighted >= entries.len() {
         state.highlighted = entries.len() - 1;
+    }
+
+    if state.page == ModelPickerPage::Access && take_terminal_enter(ctx, state, is_busy) {
+        return entries.first().and_then(|entry| activate_entry(entry, state, is_busy));
     }
 
     let pressed = ctx.input(|input| {
@@ -357,6 +417,7 @@ pub(super) fn handle_model_picker_keys(
                 && matches!(
                     entry,
                     PageEntry::EffortLink { .. }
+                        | PageEntry::AccessLink
                         | PageEntry::MoreLink
                         | PageEntry::Model {
                             action: ModelRowAction::ChooseEffort(_),
@@ -473,25 +534,21 @@ fn pointer_pressed_outside(ctx: &egui::Context, popup_rect: Rect, screen_chip_re
 /// Render the anchored model picker popup near `chip_rect`, clearing
 /// `composer_frame_rect` when there is room above and clamping inside the
 /// enclosing panel or viewport bounds.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "anchored popup takes chip and frame geometry, picker state, catalog, selection, busy flag, and optional block notice"
-)]
 pub(super) fn show_model_picker_popup(
     ui: &Ui,
-    id_salt: &str,
+    props: &ComposerProps<'_>,
     chip_rect: Rect,
     composer_frame_rect: Rect,
     state: &mut ModelPickerState,
-    catalog: Option<&SyncAgentModelCatalog>,
     selection: &ModelSelection,
-    is_busy: bool,
     block_notice: Option<&str>,
 ) -> Option<ModelPickerOutcome> {
     if !state.is_open() {
         return None;
     }
 
+    let id_salt = props.id_salt;
+    let catalog = props.model_catalog;
     let geom = compute_popup_geometry(ui, chip_rect, composer_frame_rect);
     let entries = build_page_entries(&state.page, catalog, selection, state.running_model.as_deref());
     if !entries.is_empty() && state.highlighted >= entries.len() {
@@ -523,18 +580,16 @@ pub(super) fn show_model_picker_popup(
                     paint::show_popup_header(ui, &state.page, &mut go_back, &mut close_clicked);
 
                     ScrollArea::vertical()
-                        .id_salt((id_salt, "model_picker_scroll"))
+                        .id_salt((id_salt, "model_picker_scroll", state.page == ModelPickerPage::Access))
                         .max_height(geom.scroll_max_height)
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 10.0;
                             paint::show_popup_body(
                                 ui,
-                                &state.page,
-                                catalog,
+                                state,
+                                props,
                                 selection,
                                 &entries,
-                                state.highlighted,
-                                is_busy,
                                 block_notice,
                                 &mut clicked_index,
                             );
@@ -556,7 +611,8 @@ pub(super) fn show_model_picker_popup(
     if let Some(idx) = clicked_index
         && let Some(entry) = entries.get(idx)
     {
-        outcome = activate_entry(entry, state, is_busy);
+        let enter_held = matches!(entry, PageEntry::OpenTerminal) && ui.input(|input| input.key_down(Key::Enter));
+        outcome = activate_entry(entry, state, props.model_change_pending || enter_held);
     }
 
     if state.just_opened {

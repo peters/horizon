@@ -600,6 +600,11 @@ output control every byte on that screen.
 - **A mode label can be forged.** Even an exact match cannot prove access,
   an approval policy or the available modes. Use it only to describe what
   the screen shows. It must never authorize an action or a mode change.
+  **Agent access** can show only a fixed phrase for a known label.
+  Never copy terminal text into its instructions. **Open Terminal** can
+  only switch the view. Wait for the release of `Enter` to keep repeats
+  out of the terminal. Keep the draft and write no bytes, even if an
+  approval or a role change closes the page.
 - **Extracted text can be forged.** An agent or tool output can draw a fake
   input box with arbitrary text. It can also hide an input box to force
   `AgentInputField::Unavailable` or `AgentInputField::Empty`.

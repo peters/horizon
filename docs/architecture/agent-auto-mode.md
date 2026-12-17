@@ -54,6 +54,21 @@ screen. It cannot prove a permission, an available choice or a change in
 access. Never use the label to change a setting, approve a request or send
 input. Do not save it or send it to another device.
 
+When the model picker is available, **Agent access** shows **Access unknown**.
+If a current screen label is available, show it separately as text from
+the terminal. Neither the catalog of models nor the launch arguments give
+the current permissions or the choices for this session.
+
+**Open Terminal** changes the view of the same panel. It keeps the draft
+and sends no keys. Wait for the release of `Enter` before the switch.
+Otherwise a repeat can reach the prompt and approve a request.
+The person checks the controls in that program and
+chooses **Conversation** to return. For example, an idle Codex prompt has
+[commands to check access](https://learn.chatgpt.com/docs/developer-commands#update-permissions-with-permissions).
+In Claude Code, [the mode shortcut](https://code.claude.com/docs/en/permission-modes)
+can also approve an open plan. Never send it to discover the mode.
+A change to the launch arguments requires a new session.
+
 ### The mode at launch
 
 One rule in `crates/horizon-core/src/agent_auto_mode.rs` gives each launch its
@@ -205,6 +220,10 @@ The rule still applies to the launch.
 
 ## Verification
 
+- Run `cargo test -p horizon-ui model_picker::access`. Check the draft
+  and focus after return from **Terminal**. The terminal must receive zero
+  input bytes. Remove the mode label and check that the hint
+  disappears. A new approval must receive no answer.
 - `agent_mode_label` checks the three labels in light and dark colors.
   An old box, a code sample, a partial box and an unknown program must
   give no label.

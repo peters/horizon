@@ -5,6 +5,8 @@
 //! cancelling an in-flight switch, and Esc / click-outside dismissal with zero
 //! PTY bytes written.
 
+mod access;
+
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};

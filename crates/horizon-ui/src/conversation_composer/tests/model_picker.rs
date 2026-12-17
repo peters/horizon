@@ -5,6 +5,8 @@
 //! preservation, blocked-state notices, narrow/edge viewport clamping, rapid
 //! toggling, and light/dark theme rendering.
 
+mod access;
+
 use std::time::Instant;
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
@@ -300,7 +302,7 @@ fn model_picker_navigates_effort_and_more_models_subpages_and_handles_unchanged_
     // 2. Navigate to Effort subpage, back with Backspace, then back into Effort and choose High.
     let chip_rect = same_out.model_chip_rect.expect("chip rect");
     let _ = run_frame(&ctx, click_at(chip_rect.center()), &mut state, &props);
-    // Root entries: 0=Opus, 1=Sonnet, 2=Effort link, 3=More models link.
+    // Root entries: 0=Opus, 1=Sonnet, 2=Effort, 3=Agent access, 4=More models.
     let _ = run_frame(&ctx, press_key(Key::ArrowDown), &mut state, &props);
     let _ = run_frame(&ctx, press_key(Key::ArrowDown), &mut state, &props);
     let _ = run_frame(&ctx, press_key(Key::ArrowRight), &mut state, &props);
@@ -327,10 +329,10 @@ fn model_picker_navigates_effort_and_more_models_subpages_and_handles_unchanged_
         }]
     );
 
-    // 3. Navigate into More models subpage (idx 3) and choose Haiku 4.5.
+    // 3. Navigate into More models subpage (idx 4) and choose Haiku 4.5.
     let chip_rect = out.model_chip_rect.expect("chip rect");
     let _ = run_frame(&ctx, click_at(chip_rect.center()), &mut state, &props);
-    let _ = run_frame(&ctx, press_key(Key::ArrowUp), &mut state, &props); // wraps to idx 3 = More models
+    let _ = run_frame(&ctx, press_key(Key::ArrowUp), &mut state, &props); // wraps to idx 4 = More models
     let _ = run_frame(&ctx, press_key(Key::ArrowRight), &mut state, &props);
     let more_out = run_frame(&ctx, press_key(Key::Enter), &mut state, &props);
     assert!(!state.model_picker_open());

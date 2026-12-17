@@ -317,9 +317,7 @@ impl ComposerWidgetState {
         });
     }
 
-    /// Record a state-blocking action refusal (such as a blocked model switch)
-    /// bound to `panel_state` so it clears automatically when the panel leaves
-    /// that state.
+    /// Show a refusal, such as a blocked model switch, until the panel leaves `panel_state`.
     pub fn set_state_submit_error(&mut self, message: impl Into<String>, panel_state: PanelAgentState) {
         self.submit_error = Some(ComposerInlineRefusal {
             message: message.into(),
@@ -473,8 +471,7 @@ impl ComposerWidgetState {
         self.last_send_button_rect
     }
 
-    /// Last rendered model chip rectangle in viewport-local egui points when
-    /// the model chip was visible, or `None` otherwise.
+    /// Last model chip rectangle in viewport-local egui points, or `None` if the chip was hidden.
     #[must_use]
     pub const fn last_model_chip_rect(&self) -> Option<Rect> {
         self.last_model_chip_rect
@@ -650,6 +647,8 @@ pub struct ComposerProps<'a> {
     pub model_label: Option<&'a str>,
     /// Optional structured model chip state from the home-driven catalog.
     pub model_chip: Option<&'a ModelChipState>,
+    /// Untrusted mode label from the current local terminal, if available.
+    pub terminal_mode: Option<horizon_conversation::reader::input_field::AgentModeLabel>,
     /// Optional home-driven model catalog for the anchored model picker popup.
     pub model_catalog: Option<&'a SyncAgentModelCatalog>,
     /// Optional effective model and effort selection for the picker popup.
@@ -709,6 +708,7 @@ impl<'a> ComposerProps<'a> {
             placeholder: None,
             model_label: None,
             model_chip: None,
+            terminal_mode: None,
             model_catalog: None,
             model_selection: None,
             model_change_pending: false,
