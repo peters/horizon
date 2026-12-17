@@ -73,9 +73,9 @@ fn mark(ctx: &Context) -> (u64, u64) {
 }
 
 impl Undrawn {
-    /// The callback of the terminals of this window. The echo of a key press
-    /// asks for a frame. An event of a program asks for a pass only while the
-    /// window draws nothing: the UI thread at once, or else eframe.
+    /// A visible terminal waiting for output can ask for one frame.
+    /// The ordinary event wake asks for a pass only while the window
+    /// draws nothing, through the UI thread at once or through eframe.
     pub(in crate::app) fn wake(&self, ctx: &Context) -> horizon_core::OutputWake {
         let (ctx, asks, at_once) = (ctx.clone(), Arc::clone(&self.asks), Arc::clone(&self.at_once));
         Arc::new(move |wake| {

@@ -580,15 +580,33 @@ impl HorizonApp {
 
                 if idle_for < Duration::from_secs(1) {
                     Duration::from_millis(100)
-                } else if idle_for < Duration::from_secs(5) {
-                    Duration::from_millis(250)
-                } else if idle_for < Duration::from_secs(30) {
-                    Duration::from_millis(500)
                 } else {
-                    Duration::from_secs(1)
+                    if self.template_config.features.conversation_view {
+                        self.watch_quiet_conversations();
+                    }
+                    if idle_for < Duration::from_secs(5) {
+                        Duration::from_millis(250)
+                    } else if idle_for < Duration::from_secs(30) {
+                        Duration::from_millis(500)
+                    } else {
+                        Duration::from_secs(1)
+                    }
                 }
             };
             ctx.request_repaint_after(poll);
+        }
+    }
+
+    fn watch_quiet_conversations(&self) {
+        for panel in &self.board.panels {
+            if panel.visible
+                && panel.effective_view(true) == horizon_core::PanelView::Conversation
+                && self.panel_drawn_last_frame(panel.id)
+                && let Some(terminal) = panel.terminal()
+                && !terminal.is_synced_mirror()
+            {
+                terminal.wake_on_next_visible_output(&self.output_wake);
+            }
         }
     }
 }

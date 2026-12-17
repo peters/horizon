@@ -304,9 +304,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   name cleaning, and single-line text construction, with rate bounds in
   `notify/bounds.rs` and off-thread `notify-send` / `osascript` execution in
   `notify/sink.rs`.
-- `terminal/wake.rs` tracks unread terminal event bits, monotonic output
-  generations, and wakes the UI only on the first unread event while the window
-  draws no frame. `terminal/ansi_export.rs` owns `SyncTerminalHandle` and
+- `terminal/wake.rs` tracks unread events and monotonic output generations.
+  The first unread event can wake a window that draws no frame. A quiet
+  local conversation in view can also ask for one frame on that first
+  event. `terminal/ansi_export.rs` owns `SyncTerminalHandle` and
   `GridScrollTracker` so background sync workers export bounded SGR scrollback
   batches and `ScreenSnapshot`s off the UI thread using the terminal grid itself
   as the outbox. `terminal/mirror.rs` owns `Terminal::spawn_synced_mirror` and

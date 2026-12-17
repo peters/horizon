@@ -1341,6 +1341,14 @@ Long jumps in Conversation view use one bounded state machine in
   touchpad input keep the follow-tail release rule (`CONV-19`). Non-scrolling
   inputs (`Shift+wheel`, `Ctrl+wheel`, horizontal swipe, and pre-jump wheel
   deceleration coast with no new wheel event) do not cancel the animation.
+- **First output after a quiet interval.** A reply can arrive just
+  after the last poll and stay out of view for up to a second. When
+  the next poll is at least 250 ms away, ask for a frame on the first
+  unread event of each visible local conversation drawn in that frame.
+  The next read clears the request. This covers an event queued during
+  drawing as well as an event that arrives later. Leave the regular
+  poll in place for other work. Hidden panels, mirrors and the Terminal
+  view keep their own update rules.
 - **Reduced motion and idle budget.** When reduced motion is active
   (`ui.style().animation_time <= 0.0`), the jump completes in the same frame
   with zero animation frames. While an animation runs it calls
@@ -3213,6 +3221,12 @@ goldens, which `all_fixtures_match_expected_json` and
 `differential_all_manifest_fixtures_match_main_except_reviewed_list` check.
 Failure case: `a_submitted_title_cannot_change_style_within_the_words` keeps
 a Codex title in dim accent color as inline code.
+
+For the first reply after a quiet interval, run
+`cargo nextest run -p horizon-ui -- first_event_after_a_quiet_frame`
+and [CV-50a](../testing/procedures/conversation-view.md#66-performance).
+A burst in the visible local conversation asks for one frame. A panel
+outside the viewport and a panel switched to Terminal make no such request.
 
 For `CONV-139`, run `cargo nextest run -p horizon-ui -- first_document`
 and CV-144. Check the quiet interval, the loading notice, the long wait and

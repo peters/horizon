@@ -89,6 +89,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   12 seconds the notice says **Still waiting for the conversation.**
   A late document can still open. Reduced motion shows only text. Older
   pages have a separate notice above the retained messages.
+  In a quiet local conversation on screen, new output asks for a frame
+  without waiting for the next regular poll. This leaves mirror updates
+  and **Terminal** unchanged.
   A temporary fallback keeps your choice of view. When
   either side disables the flag or runs an older build without
   `conversation-v1`, Device Sync falls back to the terminal mirror automatically.

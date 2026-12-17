@@ -40,6 +40,17 @@ facts below come from the source of that version.
   `Send + Sync`. A worker thread can keep a clone and call
   `request_repaint()`. eframe then wakes the UI thread.
 
+### First output in a quiet conversation
+
+A visible local conversation can ask for its next frame before the
+regular poll. Once the delay reaches 250 ms, the frame sets a request
+bit on the terminal. The event source puts the event in the channel
+before it sets the unread bit. The side that sets the second bit asks
+for one frame. Both bits clear together before the next drain. The
+ordinary event wake for a window without frames stays independent.
+See [CV-50a](../testing/procedures/conversation-view.md#66-performance)
+and `terminal::wake::tests::echo_wake_fires_once_when_drawn_and_armed`.
+
 ## The pass of a window that draws no frame
 
 A window that the desktop does not show gets no frame. On Wayland, a redraw
