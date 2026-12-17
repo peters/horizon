@@ -420,6 +420,20 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   bullet is not dim. The bullet of a reply is dim together with its space, so
   a reply that starts with the same words, bold or not, stays a reply. A row
   without styles is not read as a web action.
+  A command that Codex leaves running in a background terminal has the
+  header `• Started` and the same `  │ ` rows as `Ran`; a row that sends
+  input to a background terminal is `• Interacted with` and the name of the
+  terminal in backticks. Both are tool calls in the same tool row group as
+  the other commands. The shared verb list of all agents does not have
+  `Started`, because a reply of another agent can start with that word. For
+  Codex, `• Started` is a tool call only with the style of the program: a
+  bullet with a color that is not dim, the verb bold in the default color and
+  a command with a syntax color. `• Interacted with` is a tool call only when
+  the label is bold in the default color, the text after it is in backticks,
+  the opening backtick has a color and no text after the label is bold. Codex
+  shows code in a reply without its backticks, so a reply with the same
+  words stays a reply. Limit: a background command row without styles stays
+  text of a reply.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, collapsed thinking previews (italic muted previews ending with
   `(ctrl+o to expand)`, `∴` thinking previews, and standalone 2-space-indented
@@ -3257,6 +3271,14 @@ without the state word give the same blocks. A clock with a missing or
 short part, or a task row with six leading spaces, stays in the reply. A
 `○` row without a tool is not a tool call. The incremental builder gives the
 same document as a full build.
+
+For the background terminal rows of `CONV-107`, run
+`cargo nextest run -p horizon-conversation --test codex_tool_rows`. A
+`• Started` row with a wrapped `  │ ` row is one tool call with two argument
+lines, and two `Started` rows, an `Interacted with` row and a `Ran` row are
+four calls in one tool row group. A reply that starts with `Started` or
+`Interacted with`, with a dim bullet, without backticks or with a backtick
+in the default color, stays a reply.
 
 For `CONV-145`, run `cargo nextest run -p horizon-conversation -- why`.
 `attached_file_paths_leave_the_ask_and_a_picture_only_message_is_no_ask`

@@ -241,3 +241,81 @@ fn reply_that_starts_with_the_same_words_stays_a_reply() {
         assert!(agent_text(&doc).contains("pear"), "{reply}");
     }
 }
+
+/// The styles of a background command row as Codex 0.178 writes it: a bold
+/// bullet in a bright color that changes while the row shimmers, the bold
+/// verb and the highlighted command. A command wider than the panel goes on
+/// in a `  │ ` row.
+const STARTED: &str = "\x1b[0;1;38;2;224;230;241m•\x1b[0m \x1b[0;1mStarted\x1b[0m \x1b[0;38;2;137;180;250mtide\x1b[0;38;2;205;214;244m fetch\x1b[0;38;2;147;153;178m --\x1b[0;38;2;235;160;172mstation\x1b[0;38;2;205;214;244m north-pier\x1b[0;38;2;147;153;178m --\x1b[0;38;2;235;160;172mjson\x1b[0m";
+const STARTED_NEXT: &str = "\x1b[0;2m  │ \x1b[0;38;2;205;214;244mlevel,time,station\x1b[0m";
+const INTERACTED: &str = "\x1b[0;2m• \x1b[0;1mInteracted with \x1b[0;38;2;99;168;248m`/srv/tide/watch_plan`\x1b[0m";
+
+#[test]
+fn background_command_with_a_wrapped_row_is_one_tool_call() {
+    let doc = document(&[STARTED, STARTED_NEXT]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(
+        calls(&doc),
+        [&call(
+            "Started",
+            "tide fetch --station north-pier --json\nlevel,time,station",
+            &[]
+        )]
+    );
+}
+
+#[test]
+fn background_commands_join_the_other_tool_calls() {
+    let dark = STARTED.replace("224;230;241", "35;40;49");
+    let doc = document(&[
+        STARTED,
+        STARTED_NEXT,
+        "",
+        &dark,
+        STARTED_NEXT,
+        "",
+        INTERACTED,
+        "",
+        RAN,
+        RAN_NEXT,
+        "\x1b[2m  └ first\x1b[0m",
+    ]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    let names: Vec<&str> = calls(&doc).iter().map(|call| call.name.as_str()).collect();
+    assert_eq!(names, ["Started", "Started", "Interacted with", "Ran"], "{doc:#?}");
+}
+
+#[test]
+fn interaction_with_a_background_terminal_is_a_tool_call() {
+    let doc = document(&[INTERACTED]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+    assert_eq!(calls(&doc), [&call("Interacted with", "`/srv/tide/watch_plan`", &[])]);
+}
+
+/// A reply that begins with the same words keeps the reply form: the bullet
+/// of a reply is dim, and a reply shows code without its backticks.
+#[test]
+fn reply_that_begins_with_started_or_interacted_stays_a_reply() {
+    let replies = [
+        "\x1b[2m• \x1b[0mStarted the tide import at noon.",
+        "\x1b[2m• \x1b[0;1mStarted\x1b[0m \x1b[38;2;137;180;250mtide\x1b[0m fetch in the morning.",
+        "\x1b[2m• \x1b[0mInteracted with the pier gauge twice.",
+        "\x1b[2m• \x1b[0;1mInteracted with\x1b[0m \x1b[38;5;6m/srv/tide/watch_plan\x1b[0m",
+        "\x1b[2m• \x1b[0;1mInteracted with \x1b[0m`/srv/tide/watch_plan`",
+    ];
+    for reply in replies {
+        let doc = document(&[reply]);
+        assert_eq!(kinds(&doc), ["person", "agent", "agent"], "{reply:?}: {doc:#?}");
+        assert!(calls(&doc).is_empty(), "{reply:?}: {doc:#?}");
+    }
+}
+
+/// Without the style of the program, a background command row with a result
+/// hook below it stays a reply, also with another case of the verb.
+#[test]
+fn unstyled_background_command_stays_a_reply() {
+    for header in ["• Started tide fetch", "• started tide fetch"] {
+        let doc = document(&[header, "  └ level 3"]);
+        assert!(calls(&doc).is_empty(), "{header:?}: {doc:#?}");
+    }
+}
