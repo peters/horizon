@@ -15,6 +15,8 @@ use super::{ConversationAction, ConversationView, ConversationViewOptions};
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::{self, ResolvedTheme};
 
+mod file_read_summary;
+
 fn test_ctx() -> Context {
     super::tests::test_ctx()
 }

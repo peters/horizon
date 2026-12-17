@@ -938,6 +938,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   column edge, highlights by text and chevron color on hover, and ignores a
   click on the right-hand rule. Click the count label: the list opens. A second
   click closes it. With **Show tool calls** on, each call is a row.
+
+  Check one summary in a fresh panel. Print `❯ Inspect` and a blank
+  line, then `  Reading 1 file… (ctrl+o to expand)` and
+  `  ⎿  src/dock.txt`. Keep both leading spaces. Open **Reading 1 file…**.
+  Check the path. Replace those two lines with
+  `  Reading 2 files… (ctrl+o to expand)` and `  ⎿  src/routes.txt`.
+  The label and path update in place. Close the list. Replace the
+  two lines with `  Read 3 files (ctrl+o to expand)` and a blank line.
+  Open **Read 3 files**. The list shows one entry and no previous path.
+  Run `cargo test -p horizon-ui file_read_summary` to check the controls.
+
   1. Run `cargo test -p horizon-conversation --test tool_run_limits`
      on a test machine. Both readers keep all commands in order for
      255, 256, 257 and 513 calls.

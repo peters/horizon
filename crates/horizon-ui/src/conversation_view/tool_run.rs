@@ -22,6 +22,32 @@ use super::why_strip::single_line_elide_job;
 use super::{ConversationAction, exact_clicked, exact_hovered};
 use crate::mono_text::reinforce_thin_mono_glyphs_on_painter;
 
+// A program can summarize several files in a single row. The count is
+// display text only. Keep the one original call and its details intact.
+fn file_read_summary(calls: &[ToolCall]) -> Option<(&str, &str)> {
+    let [call] = calls else { return None };
+    // A blinking marker before a result can put the whole heading in the name.
+    let (verb, count) = if call.argument.is_empty() {
+        let count = call
+            .name
+            .strip_prefix("Reading ")?
+            .strip_suffix(" (ctrl+o to expand)")?;
+        ("Reading", count)
+    } else {
+        (call.name.as_str(), call.argument.as_str())
+    };
+    let amount = match (verb, call.preview.as_slice()) {
+        ("Read", []) => count,
+        ("Reading", []) if !call.argument.is_empty() => count.strip_suffix('…')?,
+        ("Reading", [line]) if !line.trim_start().is_empty() => count.strip_suffix('…')?,
+        _ => return None,
+    };
+    let plural = amount
+        .strip_suffix(" files")
+        .is_some_and(|digits| !digits.starts_with(['0', '+']) && digits.parse::<u64>().is_ok_and(|n| n > 1));
+    (amount == "1 file" || plural).then_some((verb, count))
+}
+
 fn cached_tool_summary_galleys(
     ui: &Ui,
     calls: &[ToolCall],
@@ -32,6 +58,7 @@ fn cached_tool_summary_galleys(
     let count_font = FontId::proportional(0.83 * body);
     let count_color = theme::FG_SOFT();
     let pixels_per_point = ui.ctx().pixels_per_point();
+    let read = file_read_summary(calls);
     let count_galley = ctx
         .pool
         .next_or_layout_keyed(
@@ -39,7 +66,10 @@ fn cached_tool_summary_galleys(
             || {
                 LayoutInputs::from_params(LayoutKeyParams {
                     tag: TAG_TOOL_COUNT,
-                    content_hash: hash_tagged_u64(TAG_TOOL_COUNT, calls.len() as u64),
+                    content_hash: read.map_or_else(
+                        || hash_tagged_u64(TAG_TOOL_COUNT, calls.len() as u64),
+                        |(verb, _)| hash_tagged_str(TAG_TOOL_COUNT, verb),
+                    ),
                     wrap_width: f32::INFINITY,
                     font: &count_font,
                     line_height: 0.0,
@@ -54,7 +84,9 @@ fn cached_tool_summary_galleys(
                 })
             },
             || {
-                let count_label = if calls.len() == 1 {
+                let count_label = if let Some((verb, _)) = read {
+                    verb.to_owned()
+                } else if calls.len() == 1 {
                     "1 tool call".to_owned()
                 } else {
                     format!("{} tool calls", calls.len())
@@ -76,7 +108,8 @@ fn cached_tool_summary_galleys(
         Some(
             ctx.pool
                 .next_or_layout(ui, || {
-                    let summary_text = tool_run_summary_names(calls);
+                    let summary_text =
+                        read.map_or_else(|| tool_run_summary_names(calls), |(_, count)| count.to_owned());
                     (
                         single_line_elide_job(
                             &summary_text,
