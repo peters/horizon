@@ -23,8 +23,8 @@ use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus, SyncAgentModelCatalog, SyncSubscriber};
 use horizon_core::{
     AgentProcessLife, ConversationFallback, ConversationFindWorker, ConversationWorker, ModelChangeState,
-    ModelSwitchComposerGate, Panel, PanelAgentState, PanelId, RepaintHook, active_permission, active_question,
-    active_status_text, derive_agent_state_with_status,
+    ModelSwitchComposerGate, Panel, PanelAgentState, PanelId, RepaintHook, Terminal, active_permission,
+    active_question, active_status_text, derive_agent_state_with_status,
 };
 
 use super::super::HorizonApp;
@@ -424,7 +424,11 @@ pub(super) fn show_conversation_body(
         panel
             .stop_guard()
             .effective_agent_state(raw_agent_state, panel.agent_status(), status_text, now);
-    if let Some(due) = panel.stop_guard().next_wake(now) {
+    let (notice, next_change) =
+        composer
+            .deliveries
+            .notice(panel.terminal().map(Terminal::instance_id), remote_sync, sending, now);
+    if let Some(due) = panel.stop_guard().next_wake(now).into_iter().chain(next_change).min() {
         ui.ctx().request_repaint_after(due.saturating_duration_since(now));
     }
     let question = (!switch_gate.block_composer_writes)
@@ -620,18 +624,12 @@ pub(super) fn show_conversation_body(
         remote_snap.as_ref(),
         remote_stream_epoch,
     );
-    let sending = sending.filter(|_| composer_enabled && !card_open);
-    let list_rect = match sending {
-        Some(draft) if !composer.draft.is_empty() => {
-            pending::show_sending(ui, why_frame.list_rect, &conv_columns, draft)
-        }
-        _ => why_frame.list_rect,
-    };
+    let sending = notice.as_ref().filter(|_| composer_enabled && !card_open);
     let list_rect = pending::show(
         ui,
         ui.scope_id()
             .with(("pending_messages", panel.id.0, remote_stream_epoch)),
-        list_rect,
+        why_frame.list_rect,
         &conv_columns,
         queued,
         conv_options.pointer_interactive,
@@ -765,14 +763,16 @@ pub(super) fn show_conversation_body(
         && !composer.question_holds_keyboard(ui.ctx())
         && !planned_layout.card_owns_body;
     let held_enter = field_available && draft_keys && input::claim_field_keys(ui, composer, nav_ctx);
-    // A temporary reservation would move a full transcript twice in a quarter of a second.
-    let sending_hint = sending.filter(|_| composer.draft.is_empty()).and_then(|draft| {
+    // A receipt may arrive while typing the next draft. Never resize the transcript to show it.
+    let sending_hint = sending.and_then(|draft| {
         let room = conv_output.scroll_viewport_height - conv_output.total_height;
         if !find_state.is_open() && pending::sending_fits(list_rect, room, &conv_columns) {
             pending::show_sending(ui, list_rect, &conv_columns, draft);
             None
-        } else {
+        } else if composer.draft.is_empty() {
             Some(pending::sending_hint(draft))
+        } else {
+            Some(pending::sending_status(draft))
         }
     });
     let composer_wanted_focus = composer.wants_focus();

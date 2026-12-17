@@ -2425,15 +2425,29 @@ The field clears after the first paste. To keep the message visible
 until the scheduled Enter, the desktop borrows that panel's original
 draft from the pending write. Show **Sending** with one bounded line
 and a file count above the composer where space permits. When the
-transcript fills the view, use the empty field hint to avoid a scroll
-jump. A new draft takes precedence in the field. The row
-disappears on cancellation or when the key leaves the list. Only
-the live program supplies the separate list of queued messages.
+transcript fills the view, use the empty field hint. If the person is
+already typing, use the normal Send hint where it fits. A hold, a card
+or a refusal keeps priority. The preview never changes the transcript
+height. Only the live program supplies the list of queued messages.
 A question reply has no outgoing message row.
 
-A view change does not add a send. Each panel keeps its own deadline.
-This check ends when the scheduled key leaves the list. It does not
-confirm delivery, and it does not reserve the terminal for one device.
+A view change adds no send. Each panel keeps its own deadline.
+The local preview ends on cancellation or dispatch of Enter. If a
+last step passes validation but dispatch refuses the key, return the
+original draft to the same recovery path as a cancelled Enter. This
+preserves the next draft and its files. The paste may already have
+reached the terminal. Check before sending again.
+
+On a mirrored desktop, hold a bounded preview and two local receipts
+for each tracked submission. Keep up to 64 per composer. A later send
+shows the newest pending preview and a count. Only a delivered outcome
+for every recorded part of the paste and the matching Enter permits
+**Sent to terminal** for two seconds. This says nothing about whether
+the program has read the message. An offline panel can show **Waiting
+for network**. After 15 seconds online with no result, report uncertainty
+and accept a late result. For a failed, missing or discarded outcome,
+warn for 15 seconds. A result never sends a key or changes the draft.
+The status is transient and scoped to the current terminal and role.
 
 On an away desktop, the field checks the connection and the online
 state of the home that owns the panel before it takes a draft. The
@@ -3137,8 +3151,13 @@ receiver. The first paste gets one Enter. Until that key, a second
 attempt leaves the new draft and its picture in the field. A different
 panel can still send. A later explicit send can repeat the first text.
 While the test clock holds Enter, the row shows the first message and
-its file count. Cancellation or Enter clears the row. Run
-`sending_preview_is_one_bounded_line_without_attachment_details`
+its file count. Cancellation or local Enter clears the row. On an
+away desktop, verify that a delivered paste alone leaves the message
+pending. A second draft must survive the first result and a refusal of
+the delayed key during a model switch. Run
+`sync_mirrored_prompt_needs_both_receipts_and_never_replaces_the_later_draft`,
+`sync_refused_delayed_enter_keeps_the_unsent_message_and_the_next_draft`
+and `sending_preview_is_one_bounded_line_without_attachment_details`
 for controls, long Unicode input and attachment-only drafts.
 
 Run `only_ansi_accents_have_color` and

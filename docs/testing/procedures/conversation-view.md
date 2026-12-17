@@ -1848,8 +1848,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      the last answer stays in place until new content arrives. The line
      shows the first text and its file count. It hides attachment paths.
      Change the live state before Enter, then repeat without that change.
-     The line clears on cancellation and on Enter. Neither path adds a
-     message to the list the agent reports as queued.
+     The local line clears on cancellation and on Enter. Neither path
+     adds a message to the list the agent reports as queued.
      Result: a second send leaves the draft and its picture in the field.
      The first message gets one Enter. A different panel can send.
   2. In an isolated panel, use a test program that keeps its input field
@@ -1876,6 +1876,23 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   8. Send the draft. Send the same text again when the panel is ready.
      Result: the program receives the text twice and two Enter keys.
      A picture attached to the first message goes with that message only.
+  9. Repeat on the paired desktop with 450 ms delay each way. After the
+     first Enter, type a new draft while the first message is in flight.
+     Watch the preview above the editor and repeat with a full transcript.
+     Watch the first frame with the next draft. The preview must occur
+     only once. Run `first_keystroke_in_a_full_transcript_does_not_repeat_the_delivery_preview`.
+     **Sending** stays until both writes have results. **Sent to terminal**
+     appears briefly. The text below the status remains editable. Confirm
+     the same last line position before and after the notice disappears.
+  10. Disconnect after the test program receives the paste, before it
+      receives Enter. Keep the link down for 20 seconds, then reconnect.
+      Look for **Waiting for network**. Only an exact result for both
+      writes can confirm delivery. Check the original receiver count
+      and the new draft. The status adds no retries. Run
+      `sync_delayed_receipts_distinguish_equal_prompts_and_keep_unknown_separate`
+      to check slow, failed and late outcomes. Trigger a model switch
+      before the key in `sync_refused_delayed_enter_keeps_the_unsent_message_and_the_next_draft`.
+      The receiver gets only the paste. Both drafts remain available.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
   image from the clipboard (repeat on a local panel and on an away mirror panel).
   Try an 11th file and a file above 20 MB. Result: each picture tile shows a

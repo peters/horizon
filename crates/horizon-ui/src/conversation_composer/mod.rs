@@ -31,6 +31,7 @@
 mod attachments;
 mod card_space;
 mod choice_confirm;
+pub(crate) mod delivery;
 mod drops;
 mod fallback_dock;
 mod focus_height;
@@ -119,20 +120,16 @@ pub struct ComposerWidgetState {
     image_pastes: Vec<input::PendingImage>,
     /// Active inline refusal or validation error displayed by the widget, if any.
     submit_error: Option<ComposerInlineRefusal>,
-    /// Panel state observed on the previous composer frame, used to clear
-    /// stale refusals whenever the panel transitions to another state.
+    /// A state transition clears stale refusals.
     last_panel_state: Option<PanelAgentState>,
-    /// Whether a Horizon-started model switch was pending on the previous
-    /// composer frame, used to clear stale send refusals when the switch ends.
+    /// Clear stale send refusals when a model switch ends.
     last_model_change_pending: bool,
-    /// Snapshot of the most recently taken submit draft so the host can
-    /// restore both text and attachments if immediate or delayed execution
-    /// aborts before the agent receives the complete sequence.
+    /// Text and attachments to restore if a submit aborts before all writes finish.
     last_submitted_draft: Option<ComposerDraft>,
-    /// Stopped prompt or swapped-out draft held aside by the Stop-recovery
-    /// state machine (`recovery.rs`), offered back without losing either draft.
+    /// Stopped prompt or swapped-out draft held aside for Stop recovery (`recovery.rs`).
     recovery_stash: RecoveryStash,
     unsent: unsent::UnsentDrafts,
+    pub(crate) deliveries: delivery::Deliveries,
     ime_composing: bool,
     focus_intent: FocusIntent,
     /// Repeats of a withheld Enter cannot make a send deliberate.
@@ -209,6 +206,7 @@ impl ComposerWidgetState {
             last_panel_state: None,
             last_model_change_pending: false,
             last_submitted_draft: None,
+            deliveries: delivery::Deliveries::new(),
             recovery_stash: RecoveryStash::Empty,
             unsent: unsent::UnsentDrafts::new(),
             ime_composing: false,
@@ -646,7 +644,7 @@ pub struct ComposerProps<'a> {
     pub alternate_screen: bool,
     /// Whether the conversation view is currently active and eligible for focus.
     pub active: bool,
-    /// Optional placeholder override.
+    /// Pending delivery in a full transcript. Use the field hint, or the Send hint while typing.
     pub placeholder: Option<&'a str>,
     /// Optional model and effort chip label (for example `"Opus 5.5 · high"`).
     pub model_label: Option<&'a str>,

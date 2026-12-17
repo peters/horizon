@@ -435,6 +435,7 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) model_muted: bool,
     pub(super) model_disabled_reason: Option<&'a str>,
     pub(super) hint: Option<&'a str>,
+    pub(super) delivery: Option<&'a str>,
     /// Number of attachments to show in place of the hint text. Zero when
     /// the tray shows them.
     pub(super) attachment_count: usize,
@@ -610,15 +611,20 @@ fn reserve_right_buttons(ui: &mut Ui, props: &ActionRowProps<'_>, row_width: f32
 
 fn paint_action_row_hint(ui: &mut Ui, row_width: f32, reserved_right: f32, props: &ActionRowProps<'_>) {
     let working_draft = props.agent_state == AgentState::Working && props.has_draft;
-    if row_width < HINT_MIN_WIDTH && !working_draft && props.submit_notice.is_none() {
+    if row_width < HINT_MIN_WIDTH && !working_draft && props.submit_notice.is_none() && props.delivery.is_none() {
         return;
     }
-    let Some(hint) = props.hint else {
+    let Some(hint) = props.delivery.or(props.hint) else {
         return;
+    };
+    let color = if props.delivery.is_some() {
+        theme::ACCENT()
+    } else {
+        theme::FG_DIM()
     };
     let hint_galley = ui
         .painter()
-        .layout_no_wrap(hint.to_owned(), FontId::proportional(11.5), theme::FG_DIM());
+        .layout_no_wrap(hint.to_owned(), FontId::proportional(11.5), color);
     if ui.available_width() - reserved_right < hint_galley.size().x + 8.0 {
         return;
     }
@@ -628,7 +634,7 @@ fn paint_action_row_hint(ui: &mut Ui, row_width: f32, reserved_right: f32, props
         ui.painter().galley(
             pos2(rect.left(), rect.center().y - hint_galley.size().y * 0.5),
             hint_galley,
-            theme::FG_DIM(),
+            color,
         );
     }
 }
