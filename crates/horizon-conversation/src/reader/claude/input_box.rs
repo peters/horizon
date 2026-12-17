@@ -22,6 +22,23 @@ pub(super) fn is_input_box_line(plain: &str) -> bool {
     is_border(plain) || is_empty_prompt_line(plain) || is_hint_line(plain, detect_marker(plain, true).is_some())
 }
 
+/// A submitted prompt can keep the number of omitted lines inside a rule.
+/// Preserve the program's text without inferring any of the missing content.
+pub(super) fn hidden_line_count(plain: &str, line: &TerminalLine) -> bool {
+    let rule = trim_spaces(plain);
+    if !rule.starts_with('─') || !rule.ends_with('─') || !is_border(plain) || full_row_band_bg(line).is_none() {
+        return false;
+    }
+    let label = trim_spaces(rule.trim_matches('─'));
+    let Some((count, suffix)) = label.strip_prefix('(').and_then(|text| text.split_once(' ')) else {
+        return false;
+    };
+    !count.is_empty()
+        && !count.starts_with('0')
+        && count.bytes().all(|byte| byte.is_ascii_digit())
+        && matches!(suffix, "line hidden)" | "lines hidden)")
+}
+
 /// Return `true` when `line` carries a shaded background on its prompt cell or
 /// across the full row (submitted Claude turns have a grey background even on
 /// short lines under 20 characters, whereas live input boxes use default bg).

@@ -634,6 +634,14 @@ impl ClaudeParserState {
             }
             return;
         }
+        if let Some(block @ ActiveBlock::Prose { is_person: true, .. }) = &mut self.active
+            && input_box::hidden_line_count(plain, terminal_line)
+        {
+            block.append_blank();
+            block.append_prose(trim_spaces(plain), None, false, false, None, None);
+            block.append_blank();
+            return;
+        }
         if self.active.as_ref().is_some_and(ActiveBlock::can_wrap_prose) && ctx.colors.wrap.is_wrapped(idx) {
             self.apply_non_marker(idx, line_no, terminal_line, ctx, true, on_answer);
             return;

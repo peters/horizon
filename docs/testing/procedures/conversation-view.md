@@ -477,6 +477,17 @@ that names the design.
      Result: the away device shows the prompt as text of the person and the
      reply `Done`. No reply holds a `sample-` line.
 
+- **CV-129** Check a long submitted message (`CONV-124`).
+  1. Run `cargo test -p horizon-conversation --test hidden_prompt_lines`.
+     Check that all tests pass.
+  2. In an isolated test panel, send a long message with numbered sample
+     lines. Check Terminal before and after the program resumes the session.
+     Record when a shaded row such as `──────── (20 lines hidden) ────────`
+     appears. If the program always shows every line, use the test fixture.
+  3. In Conversation, check for the same count between the two excerpts
+     in one message from the person. Check again in older history.
+     The reply must remain separate. A plain rule must add no text.
+
 - **CV-131** Check a tool result that starts above the reader input (`CONV-126`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test clipped_prefix`.
      Run `cargo nextest run --locked -p horizon-core --test conversation_clipped_prefix`.
