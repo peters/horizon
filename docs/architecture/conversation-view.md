@@ -2850,8 +2850,20 @@ sizes a picture from its original pixel dimensions (`original_width` x
 
 ### 8. Tool calls stay closed
 
-The desktop shows one row per tool block, `N tool calls`. A click opens the
-list. The first command and the first line of its result must fit below
+The desktop shows one row per tool block, usually `N tool calls`.
+A program can summarize three files in one row. Counting that row
+alone hides how many files the program reported. For a single
+`Read` with a file count and no result, show the name and argument
+together, for example `Read 3 files`. For `Reading 1 file…` the row
+may include one preview line. A blinking marker can leave the entire
+active heading and its key hint in the name. Shorten this heading
+only with an empty argument and one nonblank preview. Keep the
+original name, argument and preview in the open list.
+Use only a positive decimal count with the matching English noun.
+Other arguments, other languages and mixed groups keep their labels.
+The count gives no information about separate calls.
+
+A click opens the list. The first command and the first line of its result must fit below
 the header when there is space. This rule also applies after you scroll.
 
 On the first layout pass after the click, measure these lines with the
@@ -3320,6 +3332,9 @@ cancelled, only the first 19 points apply. An idle frame adds no motion.
 For `CONV-17`, run `cargo test -p horizon-conversation --test tool_run_limits`.
 Two series of 513 commands must give 1,026 calls across the page boundary.
 The two equal commands at the boundary must keep their own results.
+Run `cargo test -p horizon-ui file_read_summary`. A single read keeps
+its file count as the program updates it. Open the list to see the
+current path. A mixed group keeps the count of calls.
 Repeat [CV-23](../testing/procedures/conversation-view.md#63-drawing).
 
 For `CONV-19`, run

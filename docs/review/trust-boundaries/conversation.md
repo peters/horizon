@@ -60,6 +60,9 @@ workstation. The receiver examines the block again.
 
 - **Tool output stays with its command (`CONV-17`).** The reader accepts
   up to 256 calls per block. The next command starts a new block.
+  A file count in one structured read can supply the desktop label.
+  It cannot create more calls, verify file access or supply an action.
+  A literal argument with the same spelling can give the same label.
   A command on the first row of the next page cannot add a call or
   a picture to this page. Check its line number before grouping.
   Two commands with the same text can belong to different rows.

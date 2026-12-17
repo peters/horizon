@@ -85,6 +85,11 @@ update its status here.
 
 ### Drawing
 
+For `CONV-17`, the count in a single file summary refers to files.
+The desktop shows `Reading 1 file…` or `Read 3 files` on the same
+button. The open list keeps the original row and any path. Check
+`file_read_summary` and `CV-23`, including mixed groups.
+
 | ID | Requirement | Check | Status |
 |---|---|---|---|
 | CONV-14 | The conversation agrees with the design in the dark theme and in the light theme: the person bubble, prose, headings, lists, task lists, quotes, code with colors, tables and links. | `CV-20`, `CV-20b`, `CRA-01`, `conversation_view::quiet_blocks_tests::narrow_person_bubble_keeps_ordinary_words_whole_at_double_text_size`, `conversation_view::hit_test_tests::narrow_person_bubble_keeps_wrapped_link_boundaries_and_long_words`, `conversation_view::tests::all_block_kinds_render_without_panic_in_dark_and_light`, `conversation_view::tests::all_framed_blocks_match_column_width_exactly`, `conversation_view::details_tests::ordered_list_marker_column_keeps_clear_gap_for_multi_digit_numbers`, `conversation_view::details_tests::parenthesized_link_underlines_only_link_text_never_brackets`, `horizon_conversation::document::real_codex_colored_osc8_links_stay_prose_and_exclude_brackets`, `conversation_view::contract_tests::unlabeled_code_block_omits_text_header_and_paints_sgr_tokens`, `conversation_view::style::tests::muted_text_meets_wcag_aa_contrast_on_all_surfaces_in_both_themes`, `conversation_view::quiet_blocks_tests::inline_code_uses_base_color_on_soft_tint_and_links_stay_accent_underlined`, `conversation_view::quiet_blocks_tests::person_bubble_shrinks_for_short_text_caps_at_85_percent_and_has_no_border`, `conversation_view::quiet_blocks_tests::table_is_frameless_with_strong_header_rule_and_left_aligned_first_column`, `conversation_view::quiet_blocks_tests::code_block_has_no_header_rule_upright_comments_and_muted_list_markers` | Pass |

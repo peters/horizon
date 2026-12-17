@@ -238,6 +238,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   A narrow panel can show **Scroll up** or **Loading…**.
   If the full conversation fits, the first message stays visible.
   On the desktop, select a tool count to read the first command.
+  A label such as **Read 3 files** gives the program's file count.
+  Open it to see the one summary. During **Reading 1 file…** the
+  open list can also show the current file path.
   The group moves up only if it needs room for the first command
   and the first line of its result. In a short panel, scroll to
   read the remaining lines. If the list needs more space, the view
