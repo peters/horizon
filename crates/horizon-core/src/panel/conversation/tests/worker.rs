@@ -1,3 +1,5 @@
+mod mode_label;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -484,16 +486,13 @@ fn worker_incremental_and_full_outputs_match_every_revision() {
             inc_out.interrupt_marker, full_out.interrupt_marker,
             "interrupt_marker diverged at rev {seq}"
         );
-        assert_eq!(
-            inc_out.input_field, full_out.input_field,
-            "input_field diverged at rev {seq}"
-        );
+        assert_eq!(inc_out.controls, full_out.controls, "controls diverged at rev {seq}");
         assert_eq!(inc_out.changed, full_out.changed, "changed flag diverged at rev {seq}");
         assert!(inc_out.changed, "expected changed=true at rev {seq}");
 
-        if matches!(inc_out.input_field, AgentInputField::NonEmpty { .. }) {
+        if matches!(inc_out.controls.input_field, AgentInputField::NonEmpty { .. }) {
             saw_non_empty = true;
-        } else if saw_non_empty && inc_out.input_field == AgentInputField::Empty {
+        } else if saw_non_empty && inc_out.controls.input_field == AgentInputField::Empty {
             saw_empty_after_non_empty = true;
         }
         if inc_out

@@ -9,7 +9,7 @@
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::codex::locate_codex_composer_span;
 use crate::reader::agent_common::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, is_dim_placeholder};
-use crate::reader::claude::{input_box_span, is_queue_edit_hint};
+use crate::reader::claude::{self, input_box_span, is_queue_edit_hint};
 use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::permission::extract_trailing_permission;
@@ -62,38 +62,69 @@ impl AgentInputField {
     }
 }
 
+/// Access label visible beside a live terminal input field. A program can
+/// draw any label. Never use it to authorize an action or infer other choices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentModeLabel {
+    Manual,
+    Auto,
+    Plan,
+}
+
+/// Two independent observations from one bounded read of the composer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentControls {
+    pub input_field: AgentInputField,
+    /// Absent when the current screen does not show a complete known control.
+    pub mode_label: Option<AgentModeLabel>,
+}
+
 /// Observe the agent's own terminal input field at the tail of `input`.
 #[must_use]
 pub fn extract_agent_input_field(kind: AgentKind, input: &TerminalLines) -> AgentInputField {
+    extract_agent_controls(kind, input, input.lines.len()).input_field
+}
+
+/// Read the input field and the label on the current screen. `screen_start` is
+/// the first logical row that starts on screen rather than in scrollback.
+#[must_use]
+pub fn extract_agent_controls(kind: AgentKind, input: &TerminalLines, screen_start: usize) -> AgentControls {
     if input.lines.is_empty() {
-        return AgentInputField::Unavailable;
+        return AgentControls::default();
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
-    let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
+    let terminal_slice = &input.lines[slice_start..];
     let plain_slice: Vec<String> = terminal_slice
         .iter()
         .map(|line| trim_right(clamp_utf8(&line.text, ReaderLimits::MAX_LINE_BYTES)))
         .collect();
 
-    match kind {
-        AgentKind::Claude => extract_claude_input_field(terminal_slice, &plain_slice),
+    let mut mode_label = None;
+    let input_field = match kind {
+        AgentKind::Claude => {
+            let Some((upper, lower)) = input_box_span(&plain_slice, terminal_slice) else {
+                return AgentControls::default();
+            };
+            if slice_start + upper >= screen_start {
+                mode_label = claude::mode_label(terminal_slice, &plain_slice, upper, lower);
+            }
+            extract_claude_input_field(&terminal_slice[upper + 1], &plain_slice[upper + 1..lower])
+        }
         AgentKind::Codex => extract_codex_input_field(terminal_slice, &plain_slice),
         AgentKind::Agy | AgentKind::Grok => extract_line_agent_input_field(kind, terminal_slice, &plain_slice),
         AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => AgentInputField::Unavailable,
+    };
+    AgentControls {
+        input_field,
+        mode_label,
     }
 }
 
-fn extract_claude_input_field(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> AgentInputField {
-    let Some((upper, lower)) = input_box_span(plain_slice, terminal_slice) else {
-        return AgentInputField::Unavailable;
-    };
-    let first_idx = upper + 1;
-    let draft = &plain_slice[first_idx..lower];
+fn extract_claude_input_field(first_term: &TerminalLine, draft: &[String]) -> AgentInputField {
     let Some(first_plain) = draft.first() else {
         return AgentInputField::Unavailable;
     };
     let first_body = strip_prompt_lead(first_plain, '❯');
-    let first_term = &terminal_slice[first_idx];
     if draft.len() == 1
         && (trim_spaces(first_body).is_empty() || is_dim_placeholder(first_term) || is_queue_edit_hint(first_term))
     {

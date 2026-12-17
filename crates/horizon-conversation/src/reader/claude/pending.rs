@@ -4,10 +4,11 @@ use super::history::{ClaudeLinePosition, ClaudeLinePositions, all_visible_runs_m
 use super::input_box::input_box_span;
 use crate::DocumentLimits;
 use crate::reader::agent_common::full_row_band_bg;
-use crate::reader::common::pending_preview;
+use crate::reader::common::{pending_preview, trim_spaces};
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine, is_chromatic_color};
+use crate::reader::input_field::AgentModeLabel;
 use crate::reader::live_status::parse_claude_live_status;
-use crate::reader::wrap::str_display_width;
+use crate::reader::wrap::{str_display_width, update_fence};
 
 use TerminalColor::{Ansi, DefaultBackground, DefaultForeground, Rgb};
 
@@ -351,7 +352,7 @@ impl Queue<'_> {
                 return true;
             }
         }
-        let Some((label, hints)) = self.mode_hints(at, footer) else {
+        let Some((label, hints)) = self.colors.mode_hints(&self.rows[at], footer) else {
             return false;
         };
         let shortcut = hints.strip_prefix(CYCLE);
@@ -378,7 +379,7 @@ impl Queue<'_> {
                 && self.navigation_matches(tail, width, interrupt)
                 && str_display_width(&remaining[0]) + 2 == self.width
                 && EFFORT_CONTROLS.contains(&remaining[0].trim_start_matches(' '))
-                && self.hint_colors(&self.rows[at + 1], 0);
+                && self.colors.hint_colors(&self.rows[at + 1], 0);
         }
         if !interrupt {
             return self.has_spinner
@@ -409,12 +410,23 @@ impl Queue<'_> {
             && str_display_width(NAVIGATION) > str_display_width(tail)
     }
 
-    fn mode_hints<'a>(&self, at: usize, footer: &'a str) -> Option<(&'static str, &'a str)> {
+    fn spinner_matches(&self, at: usize) -> bool {
         let row = &self.rows[at];
+        let Some((_, name)) = row.text.split_once(' ') else {
+            return false;
+        };
+        let name = name.trim_start();
+        let end = row.text.len() - name.len() + name.find(char::is_whitespace).unwrap_or(name.len());
+        all_visible_runs_match(row, 0, end, |r| is_chromatic_color(r.fg) && r.attributes.is_empty())
+    }
+}
+
+impl Palette {
+    fn mode_hints<'a>(&self, row: &TerminalLine, footer: &'a str) -> Option<(&'static str, &'a str)> {
         let (label, colors) = [
-            (AUTO, self.colors.automatic),
-            (PLAN, self.colors.plan),
-            (MANUAL, std::slice::from_ref(&self.colors.muted)),
+            (AUTO, self.automatic),
+            (PLAN, self.plan),
+            (MANUAL, std::slice::from_ref(&self.muted)),
         ]
         .into_iter()
         .find(|(name, _)| footer.starts_with(*name))?;
@@ -430,7 +442,7 @@ impl Queue<'_> {
     }
 
     fn hint_colors(&self, row: &TerminalLine, start: usize) -> bool {
-        let hint = |r: &StyleRun| r.fg == self.colors.muted && r.attributes == self.colors.hint;
+        let hint = |r: &StyleRun| r.fg == self.muted && r.attributes == self.hint;
         row.runs.last().is_some_and(|r| r.end == row.text.len())
             && row
                 .runs
@@ -439,15 +451,101 @@ impl Queue<'_> {
             && (start == row.text.len() || all_visible_runs_match(row, start, row.text.len(), hint))
     }
 
-    fn spinner_matches(&self, at: usize) -> bool {
-        let row = &self.rows[at];
-        let Some((_, name)) = row.text.split_once(' ') else {
+    fn field_cursor(&self, field: &TerminalLine) -> bool {
+        let [prompt, tail @ ..] = field.runs.as_slice() else {
             return false;
         };
-        let name = name.trim_start();
-        let end = row.text.len() - name.len() + name.find(char::is_whitespace).unwrap_or(name.len());
-        all_visible_runs_match(row, 0, end, |r| is_chromatic_color(r.fg) && r.attributes.is_empty())
+        if !field.text.starts_with(FIELD)
+            || prompt.start != 0
+            || prompt.end != FIELD.len()
+            || prompt.fg != self.muted
+            || prompt.attributes != self.hint
+        {
+            return false;
+        }
+        let cursor = match tail {
+            [cursor] => cursor,
+            [body, cursor] if body.attributes.is_empty() && body.fg == DefaultForeground => cursor,
+            _ => return is_queue_edit_hint(field),
+        };
+        cursor.attributes == CellAttributes::INVERSE
+            && cursor.fg == DefaultForeground
+            && field.text.get(cursor.start..) == Some(" ")
     }
+
+    fn mode_label(
+        &self,
+        top: &TerminalLine,
+        field: &TerminalLine,
+        bottom: &TerminalLine,
+        footer: &TerminalLine,
+    ) -> Option<AgentModeLabel> {
+        if !paint(top, 0, top.text.len(), self.rule)
+            || !paint(bottom, 0, bottom.text.len(), self.rule)
+            || !self.field_cursor(field)
+        {
+            return None;
+        }
+        let (label, hints) = self.mode_hints(footer, &footer.text)?;
+        let shortcut = hints.strip_prefix(CYCLE);
+        if label == MANUAL && shortcut.is_some() {
+            return None;
+        }
+        match shortcut.unwrap_or(hints) {
+            "" if shortcut.is_some() => {}
+            INTERRUPT => {}
+            " · ? for shortcuts" if label == MANUAL || shortcut.is_some() => {}
+            _ => return None,
+        }
+        match label {
+            AUTO => Some(AgentModeLabel::Auto),
+            MANUAL => Some(AgentModeLabel::Manual),
+            PLAN => Some(AgentModeLabel::Plan),
+            _ => None,
+        }
+    }
+}
+
+// A queue can have weaker evidence for its own purpose. Report a label only
+// when the complete control itself and its live field match one palette.
+pub(crate) fn mode_label(
+    rows: &[TerminalLine],
+    lines: &[String],
+    upper: usize,
+    lower: usize,
+) -> Option<AgentModeLabel> {
+    let [top, field, bottom, footer, rest @ ..] = rows.get(upper..)? else {
+        return None;
+    };
+    let width = str_display_width(&top.text);
+    if lower != upper + 2
+        || top.text != bottom.text
+        || !top.text.chars().all(|ch| ch == '─')
+        || str_display_width(&footer.text) + 2 > width
+        || str_display_width(&field.text) > width
+        || rest.iter().any(|row| !row.text.is_empty())
+        || rows[upper..].iter().any(|row| {
+            row.has_links() || row.wrapped_message().is_some() || row.runs.iter().any(|r| r.bg != DefaultBackground)
+        })
+    {
+        return None;
+    }
+    let mode = PALETTES
+        .iter()
+        .find_map(|palette| palette.mode_label(top, field, bottom, footer))?;
+    // A person can paste an example too. Check both speakers without
+    // running the full history classifier a second time for each redraw.
+    let mut fence = None;
+    for line in &lines[..upper] {
+        let mut text = trim_spaces(line);
+        if fence.is_none()
+            && let Some(message) = text.strip_prefix(['●', '⏺', '❯'])
+        {
+            text = trim_spaces(message);
+        }
+        update_fence(&mut fence, text);
+    }
+    fence.is_none().then_some(mode)
 }
 
 fn paint(row: &TerminalLine, start: usize, end: usize, fg: TerminalColor) -> bool {
