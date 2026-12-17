@@ -818,6 +818,18 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   not held. Stated limit: a prose line of fewer than three uncolored words with
   one inline span and no sentence stop, directly before a blank line and a
   code block, goes into that code block.
+- **Muted words in a paragraph are not inline code (`CONV-142`).** In a
+  prose row, the reader marks a run as inline code when its color is not the
+  prose color of the row. Claude Code shows some program notices in gray
+  between words of the prose color, for example
+  `Task "<title>" still running in background` after `/compact`, with the
+  title in bold. The gray words became inline code, and the phone showed them
+  as monospace code spans with wide gaps. Thus a run with a muted color
+  (`is_muted_fg`: the dim attribute, ANSI color 8, ANSI 240 to 250, or an
+  equal-channel gray from 80 to 195) is never inline code. The run stays
+  plain text, and bold and italic stay. The rule lives in
+  `reader/raw.rs`. Stated limit: an agent that shows real inline code in a
+  muted gray loses the code style for that span; the text stays the same.
 - **A paragraph with a colored word is not code (`CONV-122`).** The agent
   programs give inline code, links and file names a color. Thus the rows of a
   normal paragraph can look like a syntax-colored code run, and the reader
@@ -3067,6 +3079,14 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-142`, run
+`cargo nextest run -p horizon-conversation --test program_notices`.
+`muted_task_notice_after_compact_has_no_inline_code` reads a Claude Code
+screen after `/compact` with the gray task notice. The notice text stays
+complete, no span has the code style and the title stays bold. The other
+fixtures of the crate keep their inline code spans in accent colors, which
+`all_fixtures_match_expected_json` and `code_evidence` check.
 
 For `CONV-139`, run `cargo nextest run -p horizon-ui -- first_document`
 and CV-144. Check the quiet interval, the loading notice, the long wait and

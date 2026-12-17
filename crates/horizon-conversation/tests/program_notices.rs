@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use horizon_conversation::document::{IncrementalDocumentBuilder, build, build_paged_document};
 use horizon_conversation::reader::{TerminalLine, TerminalLines};
 use horizon_conversation::{
-    AgentKind, BACKGROUND_NOTICE_TOOL_NAME, BlockBody, Node, is_background_notice_failure,
+    AgentKind, BACKGROUND_NOTICE_TOOL_NAME, BlockBody, Inline, InlineStyle, Node, is_background_notice_failure,
     is_background_notice_tool_call,
 };
 
@@ -331,11 +331,64 @@ fn codex_background_terminal_and_transcript_hint_behavior() {
     );
 }
 
+fn notice_paragraphs<'a>(nodes: &'a [Node], needle: &str, out: &mut Vec<&'a [Inline]>) {
+    for node in nodes {
+        match node {
+            Node::Paragraph(inlines) => {
+                let text: String = inlines.iter().map(|inline| inline.text.as_str()).collect();
+                if text.contains(needle) {
+                    out.push(inlines);
+                }
+            }
+            Node::Quote(children) => notice_paragraphs(children, needle, out),
+            Node::List { items, .. } => {
+                for item in items {
+                    notice_paragraphs(&item.nodes, needle, out);
+                }
+            }
+            Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } | Node::Embed(_) => {}
+        }
+    }
+}
+
+#[test]
+fn muted_task_notice_after_compact_has_no_inline_code() {
+    let input = load_fixture("claude-task-still-running.txt");
+    let doc = build(AgentKind::Claude, &input, None);
+    assert!(doc.has_conversation_form);
+
+    let mut paragraphs = Vec::new();
+    for block in &doc.blocks {
+        if let BlockBody::Agent(nodes) | BlockBody::Person(nodes) = &block.body {
+            notice_paragraphs(nodes, "still running in background", &mut paragraphs);
+        }
+    }
+    assert!(!paragraphs.is_empty(), "task notice is missing: {:#?}", doc.blocks);
+    for inlines in paragraphs {
+        let text: String = inlines.iter().map(|inline| inline.text.as_str()).collect();
+        assert!(
+            text.contains("Task \"Nightly check sample\" still running in background"),
+            "notice text changed: {text:?}"
+        );
+        assert!(
+            inlines.iter().all(|inline| !inline.style.contains(InlineStyle::CODE)),
+            "muted notice words became inline code: {inlines:#?}"
+        );
+        assert!(
+            inlines
+                .iter()
+                .any(|inline| inline.text == "Nightly check sample" && inline.style == InlineStyle::BOLD),
+            "the bold title lost its style: {inlines:#?}"
+        );
+    }
+}
+
 #[test]
 fn paged_and_incremental_parity_on_all_program_notice_fixtures() {
     let cases = [
         (AgentKind::Claude, "claude-background-commands-and-agent.txt"),
         (AgentKind::Claude, "claude-thinking-summaries.txt"),
+        (AgentKind::Claude, "claude-task-still-running.txt"),
         (AgentKind::Codex, "codex-background-terminals.txt"),
     ];
 
