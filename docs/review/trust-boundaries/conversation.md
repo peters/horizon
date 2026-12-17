@@ -249,6 +249,10 @@ workstation. The receiver examines the block again.
   limit. A matching example can lose its color. This gives no input
   rights and creates no card, action or link. Fences and linked titles
   keep their existing treatment.
+- **Indented examples (`CONV-125`).** Read only rows already identified
+  as unquoted reply text outside tables. Color alone proves nothing.
+  The extra indentation, label and matching style can preserve a
+  printed example. They cannot create actions, targets or permissions.
 - **List columns have a limit (`CONV-123`).** In a reply from Claude Code
   or Codex, only a separate list row can add a level. The reader keeps
   at most one column per source row within the limit of 2,000 rows.
