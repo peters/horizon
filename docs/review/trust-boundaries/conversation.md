@@ -174,6 +174,10 @@ workstation. The receiver examines the block again.
   proof cannot justify a complete start. Show a break only at a
   verified new block, never from matching words alone. The break
   cannot change agent input, the session floor, Find or wire data.
+- **Hidden lines in a prompt (`CONV-124`).** Only the visible count and
+  rule in a submitted message are evidence. The number is untrusted text.
+  Never allocate by that number, reconstruct missing lines or treat the
+  marker as an action. A separator in a reply has no such meaning.
 - **Clipped leading rows (`CONV-126`).** The physical row positions in a
   bounded copy and the cut points of the parser and pages establish whether
   earlier rows were omitted. A logical line number alone proves no such
