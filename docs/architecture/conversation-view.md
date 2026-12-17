@@ -303,7 +303,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   crossing transcript markers). For Codex, a live composer span (paired borders
   or borderless shaded input band with `BOLD`-only `›`, plus immediately
   attached slash, `@` file, queued-input, bottom-band overlay, and footer rows)
-  bounds the trim; when Codex draws a live composer or Claude Code draws a live
+  bounds the trim. Some themes put a neutral RGB foreground on both live and
+  submitted prompts. On a neutral full-width RGB band, a bold chevron followed
+  by a plain space of the same neutral foreground marks the live field. A link
+  on that row rules out this match. The bold and dim prefix on a submitted
+  turn stays distinct. This keeps the busy timer and queued previews attached
+  to the field, so Enter cannot interrupt an active turn through a mistaken
+  idle state. When Codex draws a live composer or Claude Code draws a live
   input box, trailing question and permission detectors do not fire on draft
   text. For Agy, Grok, and Pi, paired composer borders bound the trim; for
   `OpenCode` and Kilo Code, the `╹▀▀▀▀` bottom edge bounds it. Without a
@@ -3641,7 +3647,12 @@ Compare incremental reads with a full read after each change.
    macOS.
    In `CV-138`, the submitted Codex prompt shows one link before and after
    the reply. `explicit_rgb_prompt_keeps_the_link_only_after_submit` checks
-   the neutral RGB band and excludes the draft. A different label, a URL
+   the neutral RGB band and excludes the draft. Run
+   `cargo test -p horizon-conversation --test live_rgb_prompt` and CV-36
+   with truecolor enabled. Keep the submitted turn, live draft, status and
+   repeated queued entries separate. A colored selection, linked row or
+   ordinary quote must never identify the live RGB field.
+   A different label, a URL
    without OSC 8 and a target that
    fails the HTTPS check stay plain text
    (`submitted_prompt_keeps_one_matching_https_link`,

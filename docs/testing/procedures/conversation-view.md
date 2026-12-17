@@ -2079,6 +2079,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      becomes read-only or an approval appears, `Enter` must send nothing.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
+  Repeat with a truecolor theme that draws the live chevron in bold neutral
+  RGB, then drops bold before the space. The timer belongs in the status.
+  The placeholder and footer must stay out of the reply. Try Enter with a
+  draft while the response is held. The original turn must finish with no
+  interruption and no second request. Send once after it finishes and check
+  that the second request arrives once. In Terminal, queue two identical
+  lines followed by a different line using the program's queue action. In
+  Conversation, check the count of three and the order, then let the queue
+  drain. An unstyled copy of the queue hint alone cannot produce a preview.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
   replaces **Send**; when a draft exists, both the red **Stop** button and a
   disabled **Send** button stay visible. Include a picture and repeat
