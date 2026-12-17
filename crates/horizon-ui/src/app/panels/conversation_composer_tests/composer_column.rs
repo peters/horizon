@@ -366,6 +366,9 @@ fn short_working_panel_keeps_the_controls_inside_on_the_refusal_frame_and_afterw
             pictures,
         );
         let original = app.panel_render_caches.conversation_composers[&id].draft.clone();
+        let dock = app.panel_render_caches.conversation_composers[&id]
+            .last_drop_rect()
+            .expect("composer");
         for tick in 0..6 {
             let events = match tick {
                 1 => vec![key_press(Key::Enter, Modifiers::NONE)],
@@ -399,8 +402,29 @@ fn short_working_panel_keeps_the_controls_inside_on_the_refusal_frame_and_afterw
             }
             assert!(composer.last_field_screen_rect().expect("draft").bottom() < stop.top());
             assert!(stop.right() < send.left());
-            if tick > 0 {
-                assert!(find_text_rect(&output, "Draft kept. Not queued. Retry when Send is enabled.").is_some());
+            let rect = composer.last_drop_rect().expect("composer");
+            assert!(
+                (rect.height() - dock.height()).abs() < 1.0,
+                "{width} {zoom} frame {tick}: {dock:?} -> {rect:?}"
+            );
+            let hint = find_text_rect(&output, "Not queued · Support unknown");
+            let notices = crate::app::test_support::drawn_texts(&output)
+                .into_iter()
+                .filter(|item| item.text.contains("Not queued"))
+                .collect::<Vec<_>>();
+            assert_eq!(notices.len(), 1);
+            assert!(!notices[0].cut, "{width} {zoom}: {:?}", notices[0]);
+            if tick == 0 {
+                let hint = hint.expect("explain the unsent draft before the first attempt");
+                let field = composer.last_field_screen_rect().expect("draft");
+                assert!(body.contains_rect(hint), "{width} {zoom}: {hint:?} outside {body:?}");
+                assert!(
+                    field.bottom() <= hint.top() && hint.bottom() <= stop.top(),
+                    "{width} {zoom}: {field:?} {hint:?} {stop:?}"
+                );
+            } else {
+                assert!(hint.is_none(), "the refusal replaces the hint");
+                assert!(find_text_rect(&output, "Not queued. Wait for Send.").is_some());
             }
             assert_eq!(composer.draft, original);
             assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
@@ -492,6 +516,87 @@ fn short_working_panel_keeps_the_closed_summary_legible_through_a_refusal() {
             assert_eq!(composer.draft, original);
         }
         assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
+    }
+}
+
+#[test]
+fn picture_draft_stays_unsent_and_keeps_the_reading_position_across_a_held_press() {
+    use super::{WORKING_CLAUDE_TRANSCRIPT, find_text_rect, frame, take_writes};
+    use egui::{Event, Modifiers, PointerButton};
+    use std::fmt::Write as _;
+
+    let mut transcript = String::new();
+    for number in 1..=120 {
+        write!(
+            transcript,
+            "❯ Ferry route {number:03}\r\n\r\n⏺ Departure at noon from pier {number:03}.\r\n\r\n"
+        )
+        .expect("write turn");
+    }
+    let mut replay = transcript.into_bytes();
+    replay.extend_from_slice(IDLE_CLAUDE_TRANSCRIPT);
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let (id, writes) = draft_with_pictures(&mut app, &ctx, &replay, [320.0, 520.0], 100, 2);
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&id)
+        .expect("composer")
+        .draft
+        .set_text("")
+        .expect("image-only draft");
+    for _ in 0..4 {
+        let _ = frame(&ctx, &mut app, vec![]);
+    }
+
+    let original = app.panel_render_caches.conversation_composers[&id].draft.clone();
+    let view = app.panel_render_caches.conversation_views.get_mut(&id).expect("reader");
+    let middle = view.scroll_offset_y() * 0.5;
+    assert!(middle > 1000.0, "start with a full history");
+    view.set_scroll_offset_y(middle);
+    for _ in 0..4 {
+        let _ = frame(&ctx, &mut app, vec![]);
+    }
+    let offset = app.panel_render_caches.conversation_views[&id].scroll_offset_y();
+    for (working, update) in [(true, WORKING_CLAUDE_TRANSCRIPT), (false, IDLE_CLAUDE_TRANSCRIPT)] {
+        let pos = app.panel_render_caches.conversation_composers[&id]
+            .last_send_button_screen_rect()
+            .expect("Send")
+            .center();
+        let pointer = |pressed| {
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        let _ = frame(&ctx, &mut app, pointer(true));
+        let panel = app.board.panel(id).expect("panel");
+        let before = panel.conversation().revision();
+        panel.terminal().expect("receiver").feed_static_bytes(update);
+        let _ = wait_for_conversation(&ctx, &mut app, id, "new agent state", |conv| conv.revision() > before);
+        let _ = frame(&ctx, &mut app, pointer(false));
+        for _ in 0..3 {
+            let output = frame(&ctx, &mut app, vec![]);
+            let composer = &app.panel_render_caches.conversation_composers[&id];
+            assert_eq!(composer.last_stop_button_screen_rect().is_some(), working);
+            assert_eq!(
+                find_text_rect(&output, "Not queued · Support unknown").is_some(),
+                working
+            );
+            assert_eq!(composer.draft, original);
+            assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
+            let reader = &app.panel_render_caches.conversation_views[&id];
+            assert!(!reader.is_following_tail());
+            assert!(
+                (reader.scroll_offset_y() - offset).abs() < 1.0,
+                "{offset} -> {}",
+                reader.scroll_offset_y()
+            );
+        }
     }
 }
 

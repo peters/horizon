@@ -273,8 +273,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   **Delivery unknown**, check **Terminal** before sending again.
   The program's own queue has a separate count.
 - **Draft while the agent works.** The grey send arrow keeps the text
-  and files in the field. **Draft · Not queued** appears where it fits.
-  Point to the arrow, press it or press Enter for the same explanation.
+  and files in the field. **Not queued · Support unknown** means
+  the desktop cannot confirm how to queue a message in this session.
+  Look below the draft, even when it contains only a picture. Point to
+  the disabled arrow, press it or press Enter to see when to try again.
   In a short panel, scroll the message if it does not fit. Click the
   number beside the paper clip to see the files. The model button
   can show only its arrow.

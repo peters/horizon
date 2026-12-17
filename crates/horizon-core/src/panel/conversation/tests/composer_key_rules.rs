@@ -165,7 +165,7 @@ fn three_column_key_rule_table_matches_doc_and_write_rules() {
                 let mut expected = empty_msgs;
                 if state == PanelAgentState::Working {
                     assert_eq!(empty_msgs.action_row_hint, Some("Agent is working · Esc interrupts"));
-                    expected.action_row_hint = Some("Draft · Not queued");
+                    expected.action_row_hint = Some("Not queued · Support unknown");
                 }
                 assert_eq!(draft_msgs, expected, "unexpected draft guidance in {label}");
             }

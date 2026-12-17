@@ -352,10 +352,7 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
         .get(&panel_id)
         .expect("composer");
     assert_eq!(composer.draft.text, "Do not lose this");
-    assert_eq!(
-        composer.submit_error(),
-        Some("Draft kept. Not queued. Retry when Send is enabled.")
-    );
+    assert_eq!(composer.submit_error(), Some("Not queued. Wait for Send."));
 
     // Clear draft, then forward Escape / Ctrl+C (real Event::Copy on Linux) when empty.
     app.panel_render_caches

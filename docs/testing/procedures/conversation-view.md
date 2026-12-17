@@ -1986,10 +1986,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
   replaces **Send**; when a draft exists, both the red **Stop** button and a
   disabled **Send** button stay visible. Include a picture and repeat
-  with a narrow panel. Look for **Draft · Not queued** where it fits.
-  Check that the field has no refusal before you try to send.
+  with a narrow panel. Look for **Not queued · Support unknown**
+  between the draft and the buttons. Remove the text and leave the
+  picture. The same line stays visible. Check that the field has no
+  refusal before you try to send. Point to the hint for the explanation
+  that the session has not confirmed how to queue a message.
   Move the pointer over the disabled arrow. Look for the tooltip
-  **Draft kept. Not queued. Retry when Send is enabled.**
+  **Not queued. Wait for Send.**
   Press the disabled arrow. Move the pointer away. Check for the same
   text once below the draft. Edit the draft to clear the message.
   Press Enter. Check for the same message and no input at the receiver.
@@ -2000,10 +2003,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   1. Set the panel size to 320 by 220 points.
   2. Set **Text size** to **200 %**.
   3. While the test receiver shows work in progress, type four lines.
-  4. Attach one picture.
+  4. Attach one picture. Check that the queue hint fits below the
+     field even when the file count appears beside the model button.
   5. Press Enter.
 
-     Result: The refusal appears above the buttons. **Send** and **Stop**
+     The refusal replaces the hint above the buttons. **Send** and **Stop**
      stay fully visible. Neither button covers the number of attachments.
      The receiver gets no input.
 
@@ -2019,12 +2023,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: The model list opens if a catalog is available. The field
      keeps the text and all ten pictures.
 
-  In a separate run, start with the agent idle. Hold Send as
-  the agent starts work and release it. Press the disabled arrow, hold
-  it until the agent finishes and release it. The notice clears.
+  In a separate run, start with an idle test receiver and 120 pairs of
+  synthetic messages. Type a line, paste two different pictures and
+  scroll to a message near the middle. Note its first visible line.
+  Hold **Send** as the agent starts work and release it. Check for the
+  queue hint. Press the disabled arrow, hold it until the agent finishes
+  and release it. The notice clears. The same line and both pictures
+  stay in place.
   The receiver gets zero bytes across both gestures and
   the draft stays separate from any pending list. A fresh send delivers
-  the text and picture once.
+  the text and both pictures once.
   On a separate test panel, use a receiver that records each input.
   Have it show a working status immediately after the first paste.
   Send one line with a picture from an idle panel. Check for **Final
