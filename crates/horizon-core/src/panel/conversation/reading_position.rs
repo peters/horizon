@@ -33,7 +33,7 @@ pub struct ReadingPosition {
     /// Fingerprint of the block before the pair, or zero when unavailable.
     #[serde(default)]
     pub earlier: u64,
-    /// Fingerprint of the block after the pair, or zero when unavailable.
+    /// Fingerprint of the next block, or zero if it is absent or still at the live end.
     #[serde(default)]
     pub after: u64,
     /// Part of the height of the message above the top of the view, in
@@ -61,7 +61,11 @@ impl ReadingPosition {
             message: fingerprint(&doc.blocks[index]),
             before: fingerprint_before(&doc.blocks, index, 1),
             earlier: fingerprint_before(&doc.blocks, index, 2),
-            after: doc.blocks.get(index + 1).map_or(0, fingerprint),
+            // The final reply can grow while the mirror is disconnected.
+            after: match &doc.blocks[index + 1..] {
+                [next, _, ..] => fingerprint(next),
+                _ => 0,
+            },
             offset: offset_thousandths(fraction),
         })
     }

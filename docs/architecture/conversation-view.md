@@ -1216,9 +1216,12 @@ rule, each start opened the panel at the live tail.
   change when the program starts again. The position fingerprints the
   message and its predecessor. Two complete exchanges can also repeat.
   Save the fingerprints immediately before and after the pair when
-  available. A zero value means that the neighbour was unavailable, as
-  in older saved positions. Among messages with the same content, prefer
-  a matching predecessor, then the most matching outer neighbours.
+  available. Skip the following block if it is the last one. A reply
+  there can grow while the mirror is disconnected, so requiring that
+  fingerprint could keep the reader waiting for unrelated older pages.
+  Zero marks an omitted neighbour, also in older saved positions. Among
+  messages with the same content, prefer a matching predecessor, then
+  the most matching outer neighbours.
   If they still tie, use the newest copy. Identical surrounding text
   cannot establish which occurrence the reader saw.
 - **What is saved.** The runtime state saves `reading_position` for a panel
@@ -3503,6 +3506,10 @@ recorded message must return to the top without input in these cases.
   restarts. `sync_away_view_records_neighbours_loaded_without_a_new_tail_revision`
   checks that the next page supplies both missing neighbours without
   resetting the offset.
+- `the_streaming_reply_after_a_saved_question_does_not_delay_restoration`
+  restores a question immediately at the same offset when its reply has
+  grown and older pages are available. Once the reply has a successor,
+  its fingerprint can distinguish repeated exchanges.
 - `older_saved_positions_and_truncated_neighbours_still_resolve` exercises
   old saved data and the fallback once the home has no more pages.
 - `sync_away_view_restores_the_fraction_when_the_message_is_already_at_the_top`

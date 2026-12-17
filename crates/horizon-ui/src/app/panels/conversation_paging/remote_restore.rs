@@ -300,7 +300,7 @@ mod tests {
             id: BlockId::new(line),
             body: BlockBody::Divider(format!("Section {line}")),
         };
-        let mut doc = ConversationDocument::from_parts(true, vec![block(3), block(4)], None, 7, vec![]);
+        let mut doc = ConversationDocument::from_parts(true, vec![block(3), block(4), block(5)], None, 7, vec![]);
         let mut snap = RemoteConversationState::new().snapshot();
         let output = ConversationViewOutput {
             first_visible_block: Some(BlockId::new(3)),
@@ -314,6 +314,7 @@ mod tests {
         let next = record(Some(first), &doc, &snap, &output).expect("after prefetch");
         assert_ne!(next.position.before, 0);
         assert_ne!(next.position.earlier, 0);
+        assert_ne!(first.position.after, 0);
         assert_eq!(next.position.after, first.position.after);
         assert_eq!(next.position.offset, 500);
         assert_eq!(next.position.message, first.position.message);

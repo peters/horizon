@@ -3099,6 +3099,10 @@ board for the run before and the run after.
   Leave the older reply halfway above the viewport. After new output
   and each of two restarts, expect the same half of turn 234 and the
   following turn 235. The newer copy followed by turn 408 is a failure.
+  Run `cargo nextest run -p horizon-core -- the_streaming_reply_after_a_saved_question_does_not_delay_restoration`.
+  Save a question halfway up the screen while the final reply is streaming.
+  Let it finish during a disconnect. The first page with that question
+  must restore it at the same offset even with older pages still available.
   Run `cargo nextest run -p horizon-ui -- sync_away_view_restores_the_fraction_when_the_message_is_already_at_the_top`.
   This test saves a position halfway through a message.
   An interruption puts the start of that message at the top.

@@ -300,6 +300,41 @@ fn the_same_exchange_in_two_places_keeps_its_neighbours_when_line_numbers_change
 }
 
 #[test]
+fn the_streaming_reply_after_a_saved_question_does_not_delay_restoration() {
+    fn exchange(first: u64, reply: &str) -> ConversationDocument {
+        doc(
+            vec![
+                agent(first, "Morning"),
+                agent(first + 1, "The tide is low."),
+                Block {
+                    id: BlockId::new(first + 2),
+                    body: BlockBody::Person(paragraph("When is the next ferry?")),
+                },
+                agent(first + 3, reply),
+            ],
+            1,
+        )
+    }
+
+    let partial = exchange(100, "It leaves at");
+    let saved = ReadingPosition::capture(&partial, BlockId::new(102), 0.5).expect("question above a live reply");
+    let mut resumed = exchange(200, "It leaves at noon.");
+    let target = Some(ReadingTarget {
+        block_id: BlockId::new(202),
+        fraction: 0.5,
+    });
+    assert_eq!(saved.resolve_loaded(&resumed, true), target);
+    resumed.blocks.push(agent(204, "The next day"));
+    assert_eq!(saved.resolve_loaded(&resumed, true), target);
+    assert_eq!(saved.after, 0);
+
+    // Once another block follows it, the same reply can distinguish two copies.
+    let settled = ReadingPosition::capture(&resumed, BlockId::new(202), 0.5).expect("question above a settled reply");
+    assert_ne!(settled.after, 0);
+    assert_eq!(settled.resolve_loaded(&partial, true), None);
+}
+
+#[test]
 fn older_saved_positions_and_truncated_neighbours_still_resolve() {
     let repeated = vec![agent(1, "Ask"), agent(2, "Done")];
     let mut both = vec![agent(0, "Start")];
