@@ -2933,6 +2933,12 @@ board for the run before and the run after.
 - **CV-95** Examine fenced and syntax-colored code blocks from first line to
   last line (`CONV-91`):
   1. Run
+     `cargo nextest run --locked -p horizon-conversation --test code_evidence`.
+     Check a line starting with `-tide` and one starting with `1.25`
+     directly below a colored expression. Give each line at least two
+     code colors. Keep all lines in one block. Repeat with `- North`
+     and `1. South`. Both items must stay outside code.
+     Then run
      `cargo nextest run --locked -p horizon-conversation --test code_fence_first_line`.
      All 14 tests must pass. Check both reply formats with a short answer
      whose first row is the widest. On the very next row put `~~~text`,

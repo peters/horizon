@@ -772,6 +772,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   show them. Keep numbers in the item text unchanged. The parser can
   group items across blank lines. Check the printed value at each
   item in a parsed reply list.
+- A line in a colored expression can start with a minus sign or a
+  decimal number (`CONV-91`). Keep it in the code when it immediately
+  follows a colored code row of the reply. Require at least two code
+  colors across all of its text, without a link or a background band.
+  A minus sign must touch a letter or digit. A decimal point must have
+  a digit on each side. A list marker followed by a space is separate.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When
@@ -3206,6 +3212,12 @@ Compare incremental reads with a full read after each change.
    `prompt_links_require_an_exact_visible_https_target`). The test
    `the_inline_limit_leaves_the_rest_of_the_prompt_visible` checks the last
    words of a prompt that has too many links.
+   For `CONV-91`, run
+   `cargo test -p horizon-conversation --test code_evidence` and
+   [CV-95](../testing/procedures/conversation-view.md#68-find-bar).
+   A minus sign and a decimal number stay in the code with the same
+   line breaks. A list and plain numbers must stay outside the code.
+
    A code run keeps a first line that has one colored keyword before a blank
    line, in one pass and at each streamed update, and prose before a blank
    line stays outside the code block

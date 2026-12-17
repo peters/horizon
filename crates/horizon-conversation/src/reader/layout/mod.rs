@@ -306,6 +306,14 @@ impl CodeRunState {
             .or_else(|| self.items.last().map(|item| item.idx))
     }
 
+    fn follows_colored_answer(&self) -> bool {
+        self.pending_blanks.is_empty()
+            && self
+                .items
+                .last()
+                .is_some_and(|last| last.is_answer && last.is_code_colored)
+    }
+
     fn last_is_answer(&self) -> bool {
         self.items.last().is_some_and(|item| item.is_answer)
     }
@@ -541,10 +549,15 @@ fn mark_code(
             after_codex_hook_indent = None;
         }
 
+        let reserved = is_not_code_head(head)
+            || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'));
+        let in_expression = reserved
+            && run.follows_colored_answer()
+            && answer_indices.contains(&i)
+            && prose_row::continues_expression(body, &terminal_lines[i], prose_color);
         if body.len() == line.len()
             || skip.contains(&i)
-            || is_not_code_head(head)
-            || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'))
+            || (reserved && !in_expression)
             || trim_spaces(line).ends_with("(ctrl+o to expand)")
         {
             run.flush(&mut out, &mut in_code);

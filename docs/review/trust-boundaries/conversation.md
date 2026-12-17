@@ -224,6 +224,10 @@ workstation. The receiver examines the block again.
   heading after all file checks. It does not parse the text again.
   A full block keeps its original nodes. A heading gives no access
   to a file and cannot create an input action.
+- **Expressions in code (`CONV-91`).** A minus sign or a number does
+  not grant a code role. Require an adjacent colored code row, an
+  unquoted reply, no link and complete color evidence for the next row.
+  This changes only the presentation of existing text.
 - **Wrapped continuation rows stay in their parent block (`reader/wrap.rs`).**
   Block kind is decided at the row where a block starts. One function
   (`is_wrapped_continuation`) checks non-blank continuity, exact continuation
