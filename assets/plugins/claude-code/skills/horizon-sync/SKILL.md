@@ -264,6 +264,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   mirrored panel still says **No earlier messages** at the oldest page.
   At the top of a narrow desktop panel the full label can wrap.
   Only **Start of conversation** confirms that the first turn is present.
+- **First launch.** The home keeps the dotted line between the welcome
+  title and the matching program logo in **Terminal**. The first message
+  starts the conversation on both desktops. If the startup pattern is
+  incomplete, the line can appear above the message. Periods inside a
+  reply or code sample stay visible.
 - **Conversation dividers.** A mirrored panel shows a centered divider after
   a `/clear`. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**

@@ -423,7 +423,15 @@ workstation. The receiver examines the block again.
   notices, column-0 muted italic `∷ Auto mode ...` blocks, and bounded generic
   start-screen notices up to `MAX_GENERIC_BANNER_NOTICE_LINES` = 8 non-empty
   lines and 16 scanned lines) drop only when they appear outside active prose
-  and outside closed fenced code blocks. A proved 3-row styled redrawn banner
+  and outside closed fenced code blocks.
+  A welcome divider is eligible only in row two of an uncut start with no
+  continuing reply. The terminal must show a colored welcome title, 58
+  unstyled periods, a blank row, the full colored logo with a matching
+  muted version, and a shaded first prompt within 11 rows after the logo.
+  Only blanks and up to eight matching left-bar callouts can intervene. A program
+  can reproduce the entire pattern and hide its own divider in Conversation.
+  This changes no terminal cells and sends no input.
+  A proved 3-row styled redrawn banner
   (`Claude Code v<digit>` at column 0 or 1 with non-default foreground ANSI
   color on block-drawing cells on all three rows and no closing fence within
   `MAX_FENCED_BANNER_CLOSE_LOOKAHEAD` = 24 lines before the next non-`/clear`

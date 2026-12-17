@@ -124,6 +124,9 @@ pub(crate) fn read_with_stability_with_min_width(
     if body_end == 0 && trailing_question.is_none() && trailing_permission.is_none() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
+    if open_reply.is_none() && !input.clipped_start() {
+        history::welcome::strip_divider(&mut plain_slice[..body_end], terminal_slice);
+    }
     let claude_tail_busy = trailing_question.is_none()
         && trailing_permission.is_none()
         && has_claude_interrupt_footer(&plain_slice, terminal_slice, body_end);

@@ -1,0 +1,15 @@
+\x1b[38;2;215;119;87mWelcome to Claude Code \x1b[38;2;153;153;153mv2.1.340\x1b[39m
+..........................................................
+
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39;49m   \x1b[1mClaude Code\x1b[22m \x1b[38;2;153;153;153mv2.1.340\x1b[39m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mSonnet 5.5 · Example\x1b[39m
+\x1b[38;2;215;119;87m ▝▝   ▝▝\x1b[39m   \x1b[38;2;153;153;153m~/harbor\x1b[39m
+
+\x1b[38;2;215;119;87m▎\x1b[39m \x1b[1mA startup notice.\x1b[22m
+\x1b[38;2;215;119;87m▎\x1b[39m \x1b[38;2;153;153;153mThe tide chart is ready.\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mWhere does the ferry leave?\x1b[39;49m
+
+  Read 3 files (ctrl+o to expand)
+
+\x1b[38;2;255;255;255m●\x1b[39m Pier three.

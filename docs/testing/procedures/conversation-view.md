@@ -198,7 +198,7 @@ that names the design.
      Result: the paragraph keeps its hashes. The program receives no input.
 
 - **CV-17** In the checkout, run
-  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts --test lane_reader --test program_notices`,
+  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test claude_notice_spans --test permission_prompts --test lane_reader --test program_notices`,
   `cargo nextest run -p horizon-conversation --lib reader::timing`, and
   `cargo nextest run -p horizon-ui quiet_blocks_tests`.
   Result: the run passes. All recorded captures match with zero skipped,
@@ -222,6 +222,19 @@ that names the design.
   (`codex-subsecond-footer.txt`), all Codex duration and timestamp forms, and
   trailing lane-line extraction after a `<1s` footer. The same footer or time
   text stays inside code, quotes, and prose (including `Worked for <1s on this`).
+  For the first launch, use an isolated test profile with the welcome screen
+  and a synthetic project. Before the first message, check the top of
+  **Terminal** for the welcome title, 58 periods, one blank row and the
+  three-row logo with the same version. Send a short question that requires
+  a file read. Check **Conversation** while the program works and again when
+  it finishes. The question comes first, the read stays with its tool and
+  the reply appears once. Switch back to **Terminal** and scroll to the top.
+  The original periods are still there. Repeat with a regular launch.
+  Run `cargo nextest run -p horizon-conversation -- welcome_divider_`.
+  One test changes only the version in the welcome title of
+  `claude-welcome-divider.txt`. The line of periods stays visible.
+  The tests also check periods in code and messages, cut history
+  and small pages.
 - **CV-18** In the checkout, run
   `cargo nextest run -p horizon-conversation --test document`. Result:
   the run passes. All 113 fixtures match their snapshots under
