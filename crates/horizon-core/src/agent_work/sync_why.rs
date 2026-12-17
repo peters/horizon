@@ -129,7 +129,7 @@ mod tests {
         };
         let why = agent_why_from_summary(&summary).expect("why");
         assert_eq!(why.newest_ask, "Fix the build");
-        assert!(why.first_ask.is_empty());
+        assert_eq!(why.first_ask, "");
         assert!(why.lane.is_none());
     }
 }

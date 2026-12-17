@@ -166,7 +166,7 @@ mod tests {
         };
         let clean = sanitize_agent_why(Some(why)).expect("why stays");
         assert_eq!(clean.newest_ask, "Fix the build");
-        assert!(clean.first_ask.is_empty());
+        assert_eq!(clean.first_ask, "");
         assert_eq!(clean.ask_count, MAX_AGENT_WHY_ASK_COUNT);
         let lane = clean.lane.expect("lane stays");
         assert_eq!(lane.steps.len(), 2);
@@ -235,6 +235,6 @@ mod tests {
         let lane = why.lane.expect("lane stays");
         assert!(lane.steps.iter().all(|step| step.note.is_empty()));
         assert!(lane.steps.len() < MAX_AGENT_LANE_STEPS);
-        assert!(!lane.steps.is_empty());
+        assert_ne!(lane.steps.len(), 0, "a step stays");
     }
 }
