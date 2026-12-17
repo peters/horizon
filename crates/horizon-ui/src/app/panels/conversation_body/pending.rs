@@ -32,6 +32,73 @@ pub(super) fn live_previews<'a>(
     &tail.queued_previews
 }
 
+fn row_height(columns: &ViewColumns) -> f32 {
+    (28.0 * columns.layout.zoom).round_ui()
+}
+
+pub(super) fn sending_fits(area: Rect, spare_height: f32, columns: &ViewColumns) -> bool {
+    let height = row_height(columns);
+    // Allow one more row for the transcript's top and bottom padding.
+    area.height() >= 3.0 * height && area.width() >= 30.0 && spare_height >= 2.0 * height
+}
+
+fn sending_status(file_count: usize) -> String {
+    match file_count {
+        0 => "Sending".to_owned(),
+        1 => "Sending · 1 file".to_owned(),
+        count => format!("Sending · {count} files"),
+    }
+}
+
+pub(super) fn sending_hint(draft: &horizon_conversation::ComposerDraft) -> String {
+    let mut hint = sending_status(draft.attachments.len());
+    let text = draft.sending_preview();
+    if !text.trim().is_empty() {
+        hint.push_str(" · ");
+        hint.push_str(text.trim());
+    }
+    hint
+}
+
+/// Keep in-flight text distinct from the queue the program itself reports.
+pub(super) fn show_sending(
+    ui: &mut Ui,
+    area: Rect,
+    columns: &ViewColumns,
+    draft: &horizon_conversation::ComposerDraft,
+) -> Rect {
+    let zoom = columns.layout.zoom;
+    let height = row_height(columns);
+    if area.height() < 3.0 * height || area.width() < 30.0 {
+        return area;
+    }
+    let (left, right) = composer_inner_horizontal_bounds(area, columns);
+    let top = (area.bottom() - height).round_ui();
+    let rect = Rect::from_min_max(pos2(left, top), pos2(right, area.bottom())).intersect(area);
+    let clip = rect.intersect(ui.clip_rect());
+    let mut row = ui.new_child(
+        UiBuilder::new()
+            .id_salt("sending_message")
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    row.set_clip_rect(clip);
+    row.painter()
+        .rect_filled(rect.shrink(zoom), 7.0 * zoom, theme::PANEL_BG_ALT());
+    let mut summary = egui::text::LayoutJob::default();
+    let font = FontId::proportional(13.0 * zoom);
+    let status = sending_status(draft.attachments.len());
+    summary.append(&status, 0.0, egui::TextFormat::simple(font.clone(), theme::ACCENT()));
+    let text = draft.sending_preview();
+    if !text.trim().is_empty() {
+        summary.append(" · ", 0.0, egui::TextFormat::simple(font.clone(), theme::FG_SOFT()));
+        summary.append(text.trim(), 0.0, egui::TextFormat::simple(font, theme::FG()));
+    }
+    row.add_space(8.0 * zoom);
+    row.add(Label::new(summary).truncate().selectable(false));
+    Rect::from_min_max(area.min, pos2(area.right(), top))
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     id: Id,
@@ -48,7 +115,7 @@ pub(super) fn show(
     };
     let (left, right) = composer_inner_horizontal_bounds(area, columns);
     let zoom = columns.layout.zoom;
-    let header = (28.0 * zoom).round_ui();
+    let header = row_height(columns);
     let capacity = (area.height() * 0.5 - header).max(0.0).round_ui();
     if area.height() < header || area.width() < 30.0 {
         return area;

@@ -471,6 +471,32 @@ fn interrupt_bytes_match_agent_kind_and_state() {
 }
 
 #[test]
+fn delayed_terminal_writes_expose_only_the_original_prompt_in_the_right_panel() {
+    let mut queue = DelayedTerminalWrites::new();
+    let t0 = Instant::now();
+    for (number, state) in [
+        (1, PanelAgentState::WaitingForInput),
+        (2, PanelAgentState::QuestionOpen(QuestionCardForm::Queued)),
+        (3, PanelAgentState::QuestionOpen(QuestionCardForm::Fallback)),
+    ] {
+        let draft = horizon_conversation::ComposerDraft {
+            text: format!("Ferry {number}"),
+            ..Default::default()
+        };
+        let follow_up = draft.validate_submit().expect("prompt").follow_up.expect("Enter");
+        queue.schedule_submit_with_draft(PanelId(number), state, t0, follow_up, Some(draft));
+    }
+    assert_eq!(queue.sending_draft(PanelId(1)).expect("first").text, "Ferry 1");
+    assert_eq!(queue.sending_draft(PanelId(2)).expect("second").text, "Ferry 2");
+    assert!(queue.sending_draft(PanelId(3)).is_none());
+    assert!(queue.sending_draft(PanelId(4)).is_none());
+    queue.cancel_panel(PanelId(2));
+    assert!(queue.sending_draft(PanelId(2)).is_none());
+    assert_eq!(queue.poll_due(t0 + PROMPT_SUBMIT_ENTER_DELAY).len(), 2);
+    assert!(queue.sending_draft(PanelId(1)).is_none());
+}
+
+#[test]
 fn delayed_terminal_writes_fire_in_order_and_cancel_on_close() {
     let mut queue = DelayedTerminalWrites::new();
     let t0 = Instant::now();

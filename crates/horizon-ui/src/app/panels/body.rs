@@ -201,6 +201,10 @@ impl ConversationBodyContext<'_> {
         self.composer.submit_pending = self.delayed_writes.has_pending_for_panel(panel_id);
     }
 
+    fn accepts_local_question_click(&self, active: bool) -> bool {
+        active && !self.model_read_only && !self.model_change.as_ref().is_some_and(ModelChangeState::is_pending)
+    }
+
     fn prepare_reply_bar(&mut self, ui: &egui::Ui, panel_id: PanelId, body: &mut PanelBodyContext<'_>) -> bool {
         if self.remote_sync.is_none() {
             return false;
@@ -232,6 +236,8 @@ fn show_conversation_or_fallback_body(
     let pointer_interactive = interactive && !body_context.pointer_blocked;
     conv.refresh_submit_state(ui.ctx(), panel.id);
     let reply_in_bar = conv.prepare_reply_bar(ui, panel.id, &mut body_context);
+    let accepts_click = conv.accepts_local_question_click(is_focused && pointer_interactive);
+    let sending = conv.delayed_writes.sending_draft(panel.id);
     let outcome = show_conversation_body(
         ui,
         panel,
@@ -241,6 +247,7 @@ fn show_conversation_or_fallback_body(
         conv.view,
         conv.find_state,
         &mut *conv.composer,
+        sending,
         conv.file_drop_hovered,
         conv.local_node_id.as_deref(),
         conv.model_catalog.as_ref(),
@@ -280,11 +287,8 @@ fn show_conversation_or_fallback_body(
                 scroll_state.note_non_terminal_view();
             }
             let reader = conv.local_question_reader.filter(|_| {
-                !conv.composer.submit_pending
-                    && is_focused
-                    && pointer_interactive
-                    && !conv.model_read_only
-                    && !conv.model_change.as_ref().is_some_and(ModelChangeState::is_pending)
+                accepts_click
+                    && !conv.composer.submit_pending
                     && agent_state == PanelAgentState::QuestionOpen(horizon_conversation::QuestionCardForm::Queued)
             });
             conv.composer.check_local_question_click(

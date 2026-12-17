@@ -992,6 +992,12 @@ until validated.
   pending Enter. The field keeps the second draft. The panel checks
   again at dispatch. This local guard makes no claim about delivery
   or concurrent input from another device.
+- **Outgoing preview (CONV-23).** The desktop can read the original
+  draft for its own pending submit. Limit the input before escaping
+  control and direction characters. Bound the resulting plain text
+  again. Count attachments without reading their names or paths.
+  The row cannot open links or files, send input, claim delivery or
+  alter the program's queue.
 - **New sends from an away desktop (CONV-23).** Use the live subscriber
   and the last board summary for this panel's own home. Text in a
   terminal or a conversation cannot establish a connection. Check

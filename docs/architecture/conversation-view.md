@@ -2340,6 +2340,16 @@ before the panel writes a paste. This keeps the text and files together.
 It also keeps the second message out of prompt history. The person
 can edit the draft or send it again when the panel permits a send.
 
+The field clears after the first paste. To keep the message visible
+until the scheduled Enter, the desktop borrows that panel's original
+draft from the pending write. Show **Sending** with one bounded line
+and a file count above the composer where space permits. When the
+transcript fills the view, use the empty field hint to avoid a scroll
+jump. A new draft takes precedence in the field. The row
+disappears on cancellation or when the key leaves the list. Only
+the live program supplies the separate list of queued messages.
+A question reply has no outgoing message row.
+
 A view change does not add a send. Each panel keeps its own deadline.
 This check ends when the scheduled key leaves the list. It does not
 confirm delivery, and it does not reserve the terminal for one device.
@@ -2996,6 +3006,10 @@ Run [CV-31](../testing/procedures/conversation-view.md) with a test
 receiver. The first paste gets one Enter. Until that key, a second
 attempt leaves the new draft and its picture in the field. A different
 panel can still send. A later explicit send can repeat the first text.
+While the test clock holds Enter, the row shows the first message and
+its file count. Cancellation or Enter clears the row. Run
+`sending_preview_is_one_bounded_line_without_attachment_details`
+for controls, long Unicode input and attachment-only drafts.
 
 Run `only_ansi_accents_have_color` and
 `any_two_channels_twenty_apart_are_enough` in `horizon-conversation`.
