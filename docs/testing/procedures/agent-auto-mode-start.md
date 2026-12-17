@@ -15,6 +15,7 @@ owner: peters
 This procedure proves that Horizon starts each agent program in its automatic
 mode, and that an earlier version of a program still starts. It also proves
 that Horizon changes only the presets that are equal to an earlier default.
+A separate task checks which mode label the current screen shows.
 [The reference](../../architecture/agent-auto-mode.md) gives the rule.
 
 ## 2. Applicability
@@ -22,8 +23,8 @@ that Horizon changes only the presets that are equal to an earlier default.
 - Candidate: a checkout of the branch under test.
 - Platforms: Linux and macOS.
 - This procedure does not test: a real agent program, a sign-in, and the
-  decisions of the reviewer of a program. Each task uses a stand-in program
-  that records its arguments.
+  decisions of the reviewer of a program. The launch tests use a stand-in program
+  that records its arguments. The reader tests use synthetic screens.
 
 ## 3. Safety
 
@@ -175,9 +176,22 @@ starts no agent session.
 
    Result: A Grok Build with the automatic mode prints `mode known`.
 
+### 6.6 AAM-6: Read the mode label from the current input box
+
+1. Run the reader and panel tests.
+
+   ```sh
+   cargo nextest run --locked --workspace -E 'binary(agent_mode_label) | test(mode_label) | binary(pending_messages)'
+   ```
+
+   The reader recognizes the three labels in both color schemes. A partial
+   box, old output or a code sample gives no label. The panel keeps the
+   draft when the label changes. It gives no old label after a session
+   change, even if the new terminal has the same update counter.
+
 ## 7. Pass criteria
 
-- Each test of tasks AAM-1 to AAM-4 passes on Linux and on macOS.
+- Each test of tasks AAM-1 to AAM-4 and AAM-6 passes on Linux and on macOS.
 - No test starts a real agent program.
 - Task AAM-5 prints `mode known` for each installed program that has the mode.
 

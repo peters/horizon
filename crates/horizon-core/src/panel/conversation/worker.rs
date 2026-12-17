@@ -8,13 +8,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::reader::TerminalLines;
+use horizon_conversation::reader::input_field::{AgentControls, extract_agent_controls};
 use horizon_conversation::{
-    AgentInputField, AgentKind, ConversationDocument, IncrementalDocumentBuilder, InterruptMarker, LineRange,
-    ModelInfo, StatusLine, WhySummary, derive_why_summary, extract_agent_input_field, extract_interrupt_marker,
-    extract_model_info,
+    AgentKind, ConversationDocument, IncrementalDocumentBuilder, InterruptMarker, LineRange, ModelInfo, StatusLine,
+    WhySummary, derive_why_summary, extract_interrupt_marker, extract_model_info,
 };
 
-use super::extract::GridSnapshot;
+use super::extract::{ExtractedTerminalLines, GridSnapshot};
 #[cfg(test)]
 use super::paging::worker_state::WorkerThreadOpHook;
 use super::paging::worker_state::{
@@ -65,7 +65,7 @@ pub(crate) struct BuildOutcome {
     pub(crate) why_summary: Arc<WhySummary>,
     pub(crate) model_info: Option<ModelInfo>,
     pub(crate) interrupt_marker: Option<InterruptMarker>,
-    pub(crate) input_field: AgentInputField,
+    pub(crate) controls: AgentControls,
     pub(crate) changed: bool,
 }
 
@@ -494,7 +494,7 @@ struct WorkerCaches {
     incremental_builders: HashMap<PanelId, (AgentKind, IncrementalDocumentBuilder)>,
     last_models: HashMap<PanelId, Option<ModelInfo>>,
     last_interrupts: HashMap<PanelId, Option<InterruptMarker>>,
-    last_input_fields: HashMap<PanelId, AgentInputField>,
+    last_controls: HashMap<PanelId, AgentControls>,
     paged_states: HashMap<PanelId, PanelPagedState>,
 }
 
@@ -505,7 +505,7 @@ impl WorkerCaches {
         self.incremental_builders.remove(&panel_id);
         self.last_models.remove(&panel_id);
         self.last_interrupts.remove(&panel_id);
-        self.last_input_fields.remove(&panel_id);
+        self.last_controls.remove(&panel_id);
         self.paged_states.remove(&panel_id);
     }
 
@@ -587,7 +587,7 @@ struct BuiltTail {
     agent_active: bool,
     model_info: Option<ModelInfo>,
     interrupt_marker: Option<InterruptMarker>,
-    input_field: AgentInputField,
+    controls: AgentControls,
     changed: bool,
     reply_cut: bool,
 }
@@ -600,7 +600,7 @@ fn process_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: TailB
 }
 
 fn process_plain_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req: BuildRequest) -> bool {
-    let lines = req.snapshot.into_terminal_lines();
+    let lines = req.snapshot.into_terminal_lines_with_hrows();
     let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, PLAIN_STREAM_EPOCH, &lines);
     if shared.lock().shutdown {
         return false;
@@ -613,7 +613,7 @@ fn process_plain_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
             why_summary: Arc::clone(&built.why_summary),
             model_info: built.model_info.clone(),
             interrupt_marker: built.interrupt_marker,
-            input_field: built.input_field.clone(),
+            controls: built.controls.clone(),
             changed: built.changed,
         })
         .is_ok();
@@ -634,14 +634,7 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
     }
     let extracted = req.snapshot.into_terminal_lines_with_hrows();
     let stream_epoch = (req.reset_epoch, req.continuity_epoch);
-    let built = build_tail_document(
-        shared,
-        caches,
-        req.panel_id,
-        req.agent_kind,
-        stream_epoch,
-        &extracted.lines,
-    );
+    let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, stream_epoch, &extracted);
     {
         let state = shared.lock();
         if state.shutdown {
@@ -683,7 +676,7 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
                 why_summary: Arc::clone(&built.why_summary),
                 model_info: built.model_info.clone(),
                 interrupt_marker: built.interrupt_marker,
-                input_field: built.input_field.clone(),
+                controls: built.controls.clone(),
                 changed: built.changed,
             },
             paged: Box::new(paged),
@@ -772,8 +765,9 @@ fn build_tail_document(
     panel_id: PanelId,
     agent_kind: AgentKind,
     stream_epoch: (u64, u64),
-    lines: &TerminalLines,
+    extracted: &ExtractedTerminalLines,
 ) -> BuiltTail {
+    let lines = &extracted.lines;
     #[cfg(test)]
     if let Some(hook) = &shared.op_hook {
         hook("tail_incremental_build", thread::current().id());
@@ -791,16 +785,14 @@ fn build_tail_document(
     };
     let model_info = extract_model_info(agent_kind, lines);
     let interrupt_marker = extract_interrupt_marker(agent_kind, lines);
-    let input_field = extract_agent_input_field(agent_kind, lines);
+    let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
+    let controls = extract_agent_controls(agent_kind, lines, screen_start);
     let model_changed = caches.last_models.get(&panel_id).is_none_or(|prev| prev != &model_info);
     let interrupt_changed = caches
         .last_interrupts
         .get(&panel_id)
         .is_none_or(|prev| prev != &interrupt_marker);
-    let input_field_changed = caches
-        .last_input_fields
-        .get(&panel_id)
-        .is_none_or(|prev| prev != &input_field);
+    let controls_changed = caches.last_controls.get(&panel_id).is_none_or(|prev| prev != &controls);
     let changed = match previous {
         None => true,
         Some(prev) => {
@@ -808,7 +800,7 @@ fn build_tail_document(
                 || built.has_conversation_form != prev.has_conversation_form
                 || model_changed
                 || interrupt_changed
-                || input_field_changed
+                || controls_changed
         }
     };
     let agent_active = built.status.as_ref().is_some_and(StatusLine::is_active_work);
@@ -819,7 +811,7 @@ fn build_tail_document(
         agent_active,
         model_info,
         interrupt_marker,
-        input_field,
+        controls,
         changed,
         reply_cut,
     }
@@ -841,7 +833,7 @@ fn finish_tail_delivery(
             .insert(panel_id, (doc_rev, built.agent_active, built.why_summary));
         caches.last_models.insert(panel_id, built.model_info);
         caches.last_interrupts.insert(panel_id, built.interrupt_marker);
-        caches.last_input_fields.insert(panel_id, built.input_field);
+        caches.last_controls.insert(panel_id, built.controls);
         if should_repaint && let Some(repaint) = repaint {
             repaint();
         }

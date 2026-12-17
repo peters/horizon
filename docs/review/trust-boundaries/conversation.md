@@ -555,11 +555,19 @@ output control every byte on that screen.
   after it. Spaces can be plain. A link, a background color, a wrapped
   message or added text invalidates this match. The application can
   still draw an exact copy of the hint.
+- **Mode on the current screen.** `extract_agent_controls` reads the same
+  bounded input as the field reader. It can return one of three labels for
+  a complete Claude Code box with a cursor and a known footer. The box and
+  the footer must be on the active screen. The panel withholds the label
+  while a new snapshot is pending or the session is unavailable.
 - **Pure read with no side effects.** The parser does no I/O, executes no
   command and sends no bytes to any terminal.
 
 ## What input-field extraction does not guarantee
 
+- **A mode label can be forged.** Even an exact match cannot prove access,
+  an approval policy or the available modes. Use it only to describe what
+  the screen shows. It must never authorize an action or a mode change.
 - **Extracted text can be forged.** An agent or tool output can draw a fake
   input box with arbitrary text. It can also hide an input box to force
   `AgentInputField::Unavailable` or `AgentInputField::Empty`.

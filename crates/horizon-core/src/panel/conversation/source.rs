@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
+use horizon_conversation::reader::input_field::{AgentControls, AgentModeLabel};
 use horizon_conversation::{
     AgentInputField, AgentKind, ConversationDocument, InterruptMarker, LineRange, ModelInfo, WhySummary,
 };
@@ -109,7 +110,8 @@ pub struct ConversationSource {
     model_info: Option<ModelInfo>,
     last_known_model_info: Option<ModelInfo>,
     interrupt_marker: Option<InterruptMarker>,
-    input_field: AgentInputField,
+    controls: AgentControls,
+    last_submitted_terminal: Option<u64>,
     last_submitted_generation: Option<u64>,
     pending_generation: Option<u64>,
     last_submitted_at: Option<Instant>,
@@ -158,7 +160,8 @@ impl ConversationSource {
             model_info: None,
             last_known_model_info: None,
             interrupt_marker: None,
-            input_field: AgentInputField::Unavailable,
+            controls: AgentControls::default(),
+            last_submitted_terminal: None,
             last_submitted_generation: None,
             pending_generation: None,
             last_submitted_at: None,
@@ -310,7 +313,24 @@ impl ConversationSource {
     /// reader pass.
     #[must_use]
     pub const fn input_field(&self) -> &AgentInputField {
-        &self.input_field
+        &self.controls.input_field
+    }
+
+    /// The mode label drawn by this agent on the current terminal screen.
+    /// No label survives a stale frame, a missing screen or a restart.
+    /// This display hint grants no access and cannot confirm a change.
+    #[must_use]
+    pub fn observed_mode_label(&self, terminal: &Terminal) -> Option<AgentModeLabel> {
+        if self.last_submitted_terminal != Some(terminal.instance_id())
+            || self.reply_rx.is_none()
+            || self.process_life != AgentProcessLife::Alive
+            || AgentProcessLife::from_terminal(terminal) != AgentProcessLife::Alive
+            || self.fallback_reason().is_some()
+            || !self.is_settled(terminal)
+        {
+            return None;
+        }
+        self.controls.mode_label
     }
 
     /// Latest built live-tail conversation document when the panel is eligible
@@ -643,7 +663,7 @@ impl ConversationSource {
                         }
                         self.model_info = outcome.model_info;
                         self.interrupt_marker = outcome.interrupt_marker;
-                        self.input_field = outcome.input_field;
+                        self.controls = outcome.controls;
                         let history_changed = self.paging.apply_tail_outcome(*paged);
                         if is_first || outcome.changed || history_changed {
                             applied_change = true;
@@ -716,6 +736,7 @@ impl ConversationSource {
         self.retention
             .record_min_surviving_hrow(self.scroll_tracker.min_surviving_hrow());
         self.note_screen(snapshot.is_alternate_screen());
+        self.last_submitted_terminal = Some(terminal.instance_id());
         self.last_submitted_generation = Some(generation);
         self.pending_generation = None;
 
@@ -801,6 +822,7 @@ impl ConversationSource {
     ) -> bool {
         let _ = self.poll();
         self.process_life = process_life;
+        self.last_submitted_terminal = None;
         let Some(agent_kind) = self.agent_kind else {
             return true;
         };
@@ -835,6 +857,7 @@ impl ConversationSource {
     /// because the new terminal's generation counter starts at zero and can
     /// collide with the placeholder terminal's last submitted generation.
     pub(in crate::panel) fn reset_generation_tracking(&mut self) {
+        self.last_submitted_terminal = None;
         self.last_submitted_generation = None;
         self.pending_generation = None;
     }
@@ -879,9 +902,8 @@ impl ConversationSource {
         self.current_doc = None;
         self.why_summary = None;
         self.interrupt_marker = None;
-        self.input_field = AgentInputField::Unavailable;
-        self.last_submitted_generation = None;
-        self.pending_generation = None;
+        self.controls = AgentControls::default();
+        self.reset_generation_tracking();
         self.last_submitted_at = None;
         self.reply_tx = None;
         self.reply_rx = None;
@@ -895,6 +917,7 @@ impl ConversationSource {
     /// Cancel any queued build or page job for this panel and drop its result
     /// channel.
     pub fn close(&mut self, worker: &ConversationWorker) {
+        self.last_submitted_terminal = None;
         self.reply_tx = None;
         self.reply_rx = None;
         self.paging.close(self.panel_id, Some(worker));

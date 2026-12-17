@@ -333,7 +333,7 @@ impl Home {
                 why_summary: Arc::default(),
                 model_info: None,
                 interrupt_marker: None,
-                input_field: horizon_conversation::AgentInputField::default(),
+                controls: horizon_conversation::reader::input_field::AgentControls::default(),
                 changed: true,
             })
             .expect("send worker outcome");

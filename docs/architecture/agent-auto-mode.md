@@ -1,5 +1,7 @@
 # Automatic mode of agent panels
 
+## Context
+
 Horizon starts each agent program in its automatic mode, when the program has
 one. This document gives the mode of each program, the rule that selects it,
 and the limits of the rule.
@@ -30,7 +32,29 @@ The account or the organization can make a mode unavailable. Claude Code, Agy
 and Grok then start in their manual mode. Codex applies the policy of the
 organization.
 
-## Rule
+## Decision
+
+### The mode on a live screen
+
+Launch arguments give the requested mode. A program can refuse that mode,
+or a person can change it during the session. Read the label and the input
+field from the same terminal snapshot.
+
+`ConversationSource::observed_mode_label` returns the label only for a
+current, settled screen of a live panel. The terminal must be the same
+instance that supplied the screen. A new session can have the same update
+counter as an earlier one. The Claude Code reader recognizes
+`auto mode on`, `manual mode on` and `plan mode on` below a complete input
+box with known colors and a cursor. For other programs, missing rows, an
+old snapshot or an uncertain match, the result is unknown (`None`). Keep
+the draft even when the label cannot be read.
+
+A program can draw a copy of the input box. The label describes only the
+screen. It cannot prove a permission, an available choice or a change in
+access. Never use the label to change a setting, approve a request or send
+input. Do not save it or send it to another device.
+
+### The mode at launch
 
 One rule in `crates/horizon-core/src/agent_auto_mode.rs` gives each launch its
 arguments. `panel::spawn` uses it for a launch on the home, and `place` uses it
@@ -179,7 +203,15 @@ settings store, see [the settings store](settings-store.md). Horizon does not
 add the arguments again when a person removes them from a preset of version 16.
 The rule still applies to the launch.
 
-## Tests
+## Verification
+
+- `agent_mode_label` checks the three labels in light and dark colors.
+  An old box, a code sample, a partial box and an unknown program must
+  give no label.
+- `panel::conversation::tests::worker::mode_label` checks a change of mode
+  with the same draft. The old label must disappear as soon as the screen
+  changes. Closing the panel or replacing the session must clear it, even
+  when two terminals have the same update counter.
 
 - `agent_auto_mode/tests.rs` tests the rule and each start path on the home.
 - `agent_auto_mode/tests/programs.rs` starts a stand-in program through each
