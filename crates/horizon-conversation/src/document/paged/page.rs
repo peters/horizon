@@ -225,7 +225,7 @@ pub fn parse_tail_history_page(kind: AgentKind, tail_lines: &TerminalLines) -> H
     let window_base = tail_lines.base_line.saturating_add(slice_start as u64);
     let window_end = tail_lines.base_line.saturating_add(tail_lines.lines.len() as u64);
     let (raw, stability) = read_with_stability(kind, tail_lines);
-    let (doc, sent_files_by_block) = build_from_raw_with_kind(kind, &raw, None);
+    let (doc, sent_files_by_block) = build_from_raw_with_kind(kind, &raw, Some(tail_lines), None);
     let clear_divider_line = find_clear_divider_line(&doc.blocks);
     let embed_count = count_doc_embeds(&doc);
     HistoryPage {
@@ -287,7 +287,7 @@ pub fn parse_older_history_page(
     {
         raw.blocks.truncate(index);
     }
-    let (mut doc, mut sent_files_by_block) = build_from_raw_with_kind(kind, &raw, None);
+    let (mut doc, mut sent_files_by_block) = build_from_raw_with_kind(kind, &raw, Some(&input), None);
 
     let sentinel_matched_person = trailing_sentinel.is_some()
         && doc

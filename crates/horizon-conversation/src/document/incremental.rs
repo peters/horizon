@@ -64,7 +64,7 @@ fn read_window(
             )
         })
         .map(|block| block.id);
-    let (doc, _) = build_from_raw_with_kind(kind, &raw, previous);
+    let (doc, _) = build_from_raw_with_kind(kind, &raw, Some(input), previous);
     (CachedDocument { doc, reply_marker }, stability)
 }
 

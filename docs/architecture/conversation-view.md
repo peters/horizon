@@ -2630,6 +2630,15 @@ terminal line. Each call keeps up to 64 lines of output. Within a series
 of calls, only the first block supplies image paths. This keeps the
 existing limit on image discovery.
 
+A long command can continue past the 4,096 cells of the first part.
+Keep the prefix for command and image detection. After these checks,
+show the text from later parts of the same terminal line. Match the
+line number and the end of the prefix first. Reserve the existing text
+of all calls and results before adding text. The added text uses the
+space left in one 256 KiB text limit for the group. Mark a cut with
+`… [Text shortened. See Terminal.]`. This keeps room for later results
+and limits the size of the block that Sync must send.
+
 ### 9. Conversation view is the default view of agent panels
 
 - **Context.** Four real-agent rounds on 2026-12-08 and 2026-12-09 proved that
@@ -2945,6 +2954,12 @@ For `CONV-21`, run `cargo test -p horizon-conversation --test wrapped_reply_link
 and [CV-27b](../testing/procedures/conversation-view.md#63-drawing).
 Check the full address in the reply and the target of each click.
 Different links and code must keep their original separation.
+
+For `CONV-17`, run `cargo test -p horizon-core --lib wrapped_command`
+and [CV-23](../testing/procedures/conversation-view.md#63-drawing).
+Check the last word of the argument and result after a soft wrap.
+The live view and older pages must agree. Text beyond the prefix cannot
+supply a picture. At the limit, Sync must keep all calls and the notice.
 
 For `CONV-19`, run `cargo test -p horizon-ui swipe` and
 [CV-25i](../testing/procedures/conversation-view.md#63-drawing).
