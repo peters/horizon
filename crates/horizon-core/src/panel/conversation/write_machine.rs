@@ -16,7 +16,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{ComposerDraft, ComposerError, DelayedWrite, QuestionCardForm, TerminalWritePlan};
+use horizon_conversation::{
+    ComposerDraft, ComposerError, DelayedWrite, QuestionCardForm, SUBMIT_ENTER_BYTES, TerminalWritePlan,
+};
 
 use crate::panel::PanelId;
 
@@ -342,6 +344,23 @@ impl DelayedTerminalWrites {
     #[must_use]
     pub fn has_pending_for_panel(&self, panel_id: PanelId) -> bool {
         self.entries.iter().any(|entry| entry.panel_id == panel_id)
+    }
+
+    /// The original message while its trailing Enter is outstanding. Do not
+    /// present a reply to a question as an ordinary outgoing message.
+    #[must_use]
+    pub fn sending_draft(&self, panel_id: PanelId) -> Option<&ComposerDraft> {
+        let entry = self.entries.iter().find(|entry| entry.panel_id == panel_id)?;
+        let step = entry.sequence.steps.front()?;
+        if !matches!(
+            step.expected_states,
+            ExpectedPanelStates::WaitingForInput
+                | ExpectedPanelStates::Exact(PanelAgentState::QuestionOpen(QuestionCardForm::Queued))
+        ) || step.bytes != SUBMIT_ENTER_BYTES
+        {
+            return None;
+        }
+        entry.sequence.restore_draft.as_ref()
     }
 
     /// Schedule a checked multi-step `sequence` for `panel_id` starting at `now`.

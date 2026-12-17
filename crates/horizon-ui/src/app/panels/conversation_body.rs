@@ -280,6 +280,7 @@ pub(super) fn show_conversation_body(
     conversation_view: &mut ConversationView,
     find_state: &mut ConversationFindState,
     composer: &mut ComposerWidgetState,
+    sending: Option<&horizon_conversation::ComposerDraft>,
     file_drop_hovered: bool,
     local_node_id: Option<&str>,
     model_catalog: Option<&SyncAgentModelCatalog>,
@@ -619,11 +620,18 @@ pub(super) fn show_conversation_body(
         remote_snap.as_ref(),
         remote_stream_epoch,
     );
+    let sending = sending.filter(|_| composer_enabled && !card_open);
+    let list_rect = match sending {
+        Some(draft) if !composer.draft.is_empty() => {
+            pending::show_sending(ui, why_frame.list_rect, &conv_columns, draft)
+        }
+        _ => why_frame.list_rect,
+    };
     let list_rect = pending::show(
         ui,
         ui.scope_id()
             .with(("pending_messages", panel.id.0, remote_stream_epoch)),
-        why_frame.list_rect,
+        list_rect,
         &conv_columns,
         queued,
         conv_options.pointer_interactive,
@@ -757,6 +765,16 @@ pub(super) fn show_conversation_body(
         && !composer.question_holds_keyboard(ui.ctx())
         && !planned_layout.card_owns_body;
     let held_enter = field_available && draft_keys && input::claim_field_keys(ui, composer, nav_ctx);
+    // A temporary reservation would move a full transcript twice in a quarter of a second.
+    let sending_hint = sending.filter(|_| composer.draft.is_empty()).and_then(|draft| {
+        let room = conv_output.scroll_viewport_height - conv_output.total_height;
+        if !find_state.is_open() && pending::sending_fits(list_rect, room, &conv_columns) {
+            pending::show_sending(ui, list_rect, &conv_columns, draft);
+            None
+        } else {
+            Some(pending::sending_hint(draft))
+        }
+    });
     let composer_wanted_focus = composer.wants_focus();
     let composer_output = show_conversation_composer(
         ui,
@@ -768,6 +786,7 @@ pub(super) fn show_conversation_body(
             agent_state,
             composer_active,
             composer_enabled,
+            sending_hint: sending_hint.as_deref(),
             remote_fallback: None,
             model_catalog,
             model_in_use,

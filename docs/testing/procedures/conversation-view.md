@@ -1803,7 +1803,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 
   1. Run `cargo nextest run -p horizon-ui -- conversation_composer_tests::delivery`.
      The test clock holds the first Enter. The test receiver records the
-     bytes for each panel.
+     bytes for each panel. Check **Sending** above the field. Repeat
+     with a full transcript. The empty field shows the same hint and
+     the last answer stays in place until new content arrives. The line
+     shows the first text and its file count. It hides attachment paths.
+     Change the live state before Enter, then repeat without that change.
+     The line clears on cancellation and on Enter. Neither path adds a
+     message to the list the agent reports as queued.
      Result: a second send leaves the draft and its picture in the field.
      The first message gets one Enter. A different panel can send.
   2. In an isolated panel, use a test program that keeps its input field

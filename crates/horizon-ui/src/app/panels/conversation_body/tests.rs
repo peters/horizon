@@ -279,6 +279,7 @@ fn render_away_conversation_frame(
             &mut conv_view,
             &mut find_state,
             &mut composer,
+            None,
             false,
             Some("away-node"),
             None,

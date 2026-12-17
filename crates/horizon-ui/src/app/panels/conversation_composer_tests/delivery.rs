@@ -56,6 +56,9 @@ fn work_after_paste_cancels_the_final_enter_and_keeps_the_current_draft() {
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
         let _ = frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
         assert_eq!(take_writes(&writes), [b"\x1b[200~North.png North\x1b[201~".to_vec()]);
+        let pending = frame(&ctx, &mut app, Vec::new());
+        assert!(find_text_rect(&pending, "Sending · 1 file · North").is_some());
+        assert!(find_text_rect(&pending, "North.png").is_none());
         let expected = if next {
             draft_message(&mut app, "East")
         } else {
@@ -74,6 +77,7 @@ fn work_after_paste_cancels_the_final_enter_and_keeps_the_current_draft() {
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
         let output = frame(&ctx, &mut app, Vec::new());
         assert!(!app.delayed_composer_writes.has_pending_for_panel(id));
+        assert!(find_text_rect(&output, "Sending ·").is_none());
         let composer = &app.panel_render_caches.conversation_composers[&id];
         assert_eq!(composer.draft, expected);
         assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
@@ -115,6 +119,8 @@ fn two_equal_submissions_before_enter_keep_the_second_draft_through_a_view_chang
         let _ = frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
     }
     assert_eq!(take_writes(&writes), std::slice::from_ref(&paste));
+    let pending = frame(&ctx, &mut app, Vec::new());
+    assert!(find_text_rect(&pending, "Sending · Check tide").is_some());
     assert_eq!(
         app.panel_render_caches.conversation_composers[&id].draft.text,
         "Check tide"
@@ -139,7 +145,8 @@ fn two_equal_submissions_before_enter_keep_the_second_draft_through_a_view_chang
     );
 
     // A second explicit send of the same text is a separate message.
-    let _ = frame(&ctx, &mut app, Vec::new());
+    let output = frame(&ctx, &mut app, Vec::new());
+    assert!(find_text_rect(&output, "Sending ·").is_none());
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
     app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
     assert_eq!(take_writes(&writes), [paste, b"\r".to_vec()]);
@@ -199,6 +206,8 @@ fn send_button_keeps_the_next_message_and_image_out_of_the_previous_paste() {
         "Send at {send:?}"
     );
     assert!(find_text_rect(&output, "Draft kept").is_some());
+    assert!(find_text_rect(&output, "Sending · North").is_some());
+    assert!(find_text_rect(&output, "Sending · East").is_none());
     app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
     assert_eq!(
         take_writes(&writes),

@@ -257,6 +257,12 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   the text cursor back into view.
   In short panels the **WHY** strip uses spare space below the field
   to show the quote. If the quote still does not fit, click **WHY**.
+- **Watch a message leave the desktop field.** Where space permits,
+  **Sending** shows the text and file count while the desktop waits
+  to press Enter. In a long conversation the empty field shows this
+  hint. You can type the next draft. The line disappears
+  when this wait ends, even if the send was cancelled. Check the
+  conversation for the agent's response. Its queue has a separate count.
 - **Draft while the agent works.** The grey send arrow keeps the text
   and files in the field. **Draft · Not queued** appears where it fits.
   Point to the arrow, press it or press Enter for the same explanation.

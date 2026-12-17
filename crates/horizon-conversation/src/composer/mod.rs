@@ -437,6 +437,14 @@ impl ComposerDraft {
         }
     }
 
+    /// Bounded, plain text for the message in flight. Attachment paths stay private.
+    #[must_use]
+    pub fn sending_preview(&self) -> String {
+        let cap = crate::reader::ReaderLimits::MAX_STATUS_BYTES;
+        let text = truncate_str_to_byte_limit(&self.text, cap);
+        crate::reader::common::pending_preview(text, text.len() < self.text.len())
+    }
+
     /// Whether the draft has neither text nor attachments.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -811,6 +819,23 @@ mod tests {
             is_image: true,
             upload_percent: None,
         }
+    }
+
+    #[test]
+    fn sending_preview_is_one_bounded_line_without_attachment_details() {
+        let mut draft = ComposerDraft::new();
+        draft
+            .push_attachment(sample_attachment("ticket.png", 30))
+            .expect("image");
+        assert_eq!(draft.sending_preview(), "");
+        draft.set_text("Pier\n3\t\u{202e}west").expect("short line");
+        assert_eq!(draft.sending_preview(), r"Pier 3 \u{202E}west");
+        let text = "ø日".repeat(DocumentLimits::MAX_STATUS_BYTES);
+        draft.set_text(text.clone()).expect("long line");
+        let preview = draft.sending_preview();
+        assert!(preview.len() <= DocumentLimits::MAX_STATUS_BYTES);
+        assert!(text.starts_with(preview.strip_suffix('…').expect("marked as shortened")));
+        assert_eq!(draft.text, text);
     }
 
     #[test]
