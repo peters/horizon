@@ -19,6 +19,8 @@ use crate::app::HorizonApp;
 /// The shortest time between two document requests for one panel. The why and the plan change only when the
 /// person writes or the agent writes a lane line, so a slow refresh is enough.
 pub(super) const AGENT_WHY_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
+/// The shortest time between two passes over the agent panels. A home plans its catalog on each frame.
+pub(super) const AGENT_WHY_PASS_INTERVAL: Duration = Duration::from_secs(1);
 /// The most document requests that one catalog plan starts.
 pub(super) const MAX_AGENT_WHY_REQUESTS_PER_PLAN: usize = 2;
 
@@ -27,6 +29,7 @@ pub(super) const MAX_AGENT_WHY_REQUESTS_PER_PLAN: usize = 2;
 pub(super) struct AgentWhyCache {
     entries: HashMap<String, AgentWhyEntry>,
     work: BackgroundWork,
+    pass_gate: PeriodicGate,
 }
 
 #[derive(Default)]
@@ -103,9 +106,13 @@ fn agent_why_fingerprint(why: &AgentWhy) -> u64 {
 }
 
 impl HorizonApp {
-    /// Applies finished conversation documents of the agent panels, asks for at most
-    /// [`MAX_AGENT_WHY_REQUESTS_PER_PLAN`] new ones, and updates the cache of wire values.
+    /// At most once in [`AGENT_WHY_PASS_INTERVAL`]: applies finished conversation documents of the agent panels,
+    /// asks for at most [`MAX_AGENT_WHY_REQUESTS_PER_PLAN`] new ones, and updates the cache of wire values.
     pub(super) fn refresh_agent_why_for_sync(&mut self, now: Instant) {
+        let cache = &mut self.sync.published.agent_why;
+        if !cache.pass_gate.due(&cache.work, now, AGENT_WHY_PASS_INTERVAL) {
+            return;
+        }
         let mut requests = 0usize;
         for panel in &mut self.board.panels {
             if panel.transient

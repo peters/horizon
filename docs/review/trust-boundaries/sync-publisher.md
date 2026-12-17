@@ -556,9 +556,10 @@ asks, and the agent wrote the lane line.
   runs it again. See [the protocol boundary](sync-protocol.md#agent-why-and-plan).
   The hub relays `PanelSummary` only to authenticated paired devices.
 - **Bounded parse work.** The home parses the conversation document of an
-  agent panel on the conversation worker, never on the UI thread. Before each
-  catalog plan it starts at most `2` new parses, and at most `1` parse for each
-  panel in `10` seconds. It starts a parse only when the terminal changed after
+  agent panel on the conversation worker, never on the UI thread. It looks at
+  the agent panels at most once each second, before a catalog plan. One pass
+  starts at most `2` new parses, and at most `1` parse for each panel in `10`
+  seconds. It starts a parse only when the terminal changed after
   the last document. A home keeps the conversation document of each visible
   agent panel in memory while it publishes a catalog.
 - **Republish only on change.** `plan_sync_catalog` includes a hash of the

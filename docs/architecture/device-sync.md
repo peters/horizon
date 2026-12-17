@@ -1699,9 +1699,10 @@ form of the same value in the catalog.
 The home makes the value from the `WhySummary` of the conversation document.
 It uses the same derivation as the why strip, so the two cannot disagree. A
 conversation document exists only when a view or the attention reader asked
-for it. So before each catalog plan the home asks the conversation worker for
-the documents of the visible agent panels. It starts at most `2` parses for each
-plan and at most `1` parse for each panel in `10` seconds. It starts a parse
+for it. So at most once each second, before a catalog plan, the home asks the
+conversation worker for the documents of the visible agent panels. It starts
+at most `2` parses in one pass and at most `1` parse for each panel in `10`
+seconds. It starts a parse
 only when the terminal changed after the last document. The parse runs on the
 conversation worker, never on the UI thread. The home keeps the converted
 value of each panel and converts again only when the worker gives a new
