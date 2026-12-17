@@ -139,6 +139,12 @@ fn sync_own_uploads_in_wrapped_claude_rows_are_served_and_other_uploads_stay_clo
     }
     let ok = ConversationPictureOutcome::Ok as i32;
     let no_access = ConversationPictureOutcome::NotAllowed as i32;
+    // The state path is not an upload, so the reader keeps a row break in
+    // it when a long temporary folder makes it wrap. It stays closed either way.
+    let (state_asset, state_outcome) = outcomes.pop().expect("state picture");
+    assert_eq!(state_outcome, no_access);
+    let state_text: String = state_asset.as_str().split_whitespace().collect();
+    assert_eq!(state_text, state.to_string_lossy());
     let asset = |path: &Path| AssetRef::new(path.to_string_lossy());
     assert_eq!(
         outcomes,
@@ -147,7 +153,6 @@ fn sync_own_uploads_in_wrapped_claude_rows_are_served_and_other_uploads_stay_clo
             (AssetRef::new(own_from_home.as_str()), ok),
             (AssetRef::new(own_from_home.as_str()), ok),
             (asset(&other), no_access),
-            (asset(&state), no_access),
         ]
     );
     assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
