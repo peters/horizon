@@ -230,6 +230,19 @@ the next word with the same column rules as the previous line.
    unquoted reply can start a table. The first row of a prompt keeps
    its pipe characters as text.
 
+   In a space-aligned table (`CONV-11`), a long cell can continue on
+   the next line. The final columns can be empty without trailing spaces.
+   Look for a heavy heading rule and a light rule between records with
+   the same column boundaries. Each record starts in the first column.
+   A continuation starts in a later column. Join its text only to
+   the cell in that column. Use the same rule for a heading that spans
+   two lines. A blank row or a new heading ends the table. Preserve
+   existing limits on rows, columns, links and text. A different layout
+   keeps the usual table rules. In the last 64 rows, two nearby rules
+   can resemble an input box. Keep the final record only when the
+   matching heading and record boundaries identify the table. The
+   ordinary input box still hides the draft.
+
    A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
    applies the link after the Markdown step so the parser cannot change the
    target. The full label must equal the target byte for byte, and the
@@ -3120,6 +3133,13 @@ and the limits on depth and item count. Check consecutive numbers, a
 gap, a repeat, zero and markers that must stay text. Check the last
 item in a list of 1,025 items before the next message. Include a child
 list with the same number of items.
+
+For `CONV-11`, run
+`cargo test -p horizon-conversation --test wrapped_table_cells` and
+[CV-12](../testing/procedures/conversation-view.md#62-reader-with-real-agents).
+The table must have one heading. A continuation with a link must
+keep its target. Unequal column boundaries do not justify merging
+text, and two tables must remain separate.
 
 For `CONV-115`, run
 `cargo test -p horizon-conversation --test claude_notice_spans` and

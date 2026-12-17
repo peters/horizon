@@ -141,6 +141,14 @@ that names the design.
 - **CV-12** Send: `Answer with a heading, a list of three items, a task list
   of two items, a quote, a table of three rows and a Rust code block of five
   lines.` Result: each of the six parts shows as its own block type.
+  For the table check, run
+  `cargo test -p horizon-conversation --test wrapped_table_cells`.
+  In an isolated panel, print the example with the heading `Score range`
+  over two lines. Compare Terminal and Conversation. The table must have
+  three columns, one heading and two data rows. Check the last word of
+  each cell. Repeat with a second table after a blank row. Both headings
+  must stay visible. Check three records with a draft below the last
+  one. All records must show and the draft must stay in the input box.
   For the heading check, run
   `cargo nextest run -p horizon-conversation --test styled_headings --test list_depth`.
   In an isolated local panel and a paired panel, have the test program

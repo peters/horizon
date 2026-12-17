@@ -207,6 +207,12 @@ workstation. The receiver examines the block again.
   in Markdown becomes plain text. In unstyled agent prose only, the reader can
   turn literal `**bold**` and `` `code` `` into inline styles. Markdown in person
   messages and tool output stays literal.
+- **Wrapped cells (`CONV-11`).** Only matching column boundaries in
+  the heavy and light rules identify the groups of rows. A continuation
+  can add existing text and link spans to its own column. It cannot
+  supply a new destination. Keep the table and text limits. A final
+  record needs a matching heading within the existing input box
+  lookback. The draft detection rules still take precedence.
 - **Styled reply headings (`CONV-11`).** A terminal can give an example
   the same bold style as a title. This can change the layout of a single
   prose paragraph. The marker must have no link or code style. The normal

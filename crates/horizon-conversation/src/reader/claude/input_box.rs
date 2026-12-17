@@ -199,6 +199,10 @@ fn strip_trailing_footer_after_border(lines: &[String], tail: usize, wrap: &Wrap
     for scan in (above_low..b).rev() {
         let line = &lines[scan];
         if (!wrap.is_wrapped(scan) && is_border(line)) || is_empty_prompt_line(line) {
+            let floor = tail.saturating_sub(MAX_INPUT_BOX_SCAN_LINES);
+            if crate::reader::layout::tables::has_aligned_record(&lines[floor..tail], b - floor) {
+                return tail;
+            }
             return b + 1;
         }
         if detect_marker(line, true).is_some() {
