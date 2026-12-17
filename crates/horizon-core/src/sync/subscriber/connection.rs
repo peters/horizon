@@ -182,6 +182,8 @@ pub(super) fn run_connected(
                 );
                 let handles = changed.then(|| {
                     (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
+                    m.input_generation = Arc::default();
+                    m.outbox.2.clear();
                     (m.mirrors, m.outbox.1, m.dismissed, m.dismissed_ops) = Default::default();
                     shared.clear_input_pending();
                     m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()

@@ -225,6 +225,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   On reconnect to the same store, it can query up to 64 acknowledged sequences with missing results.
   It archives a row as **outcome unknown** only after a matching, negotiated reply identifies that sequence as pruned.
   The subscriber clears the payload and releases the slot. It keeps the newest 256 completed rows as history.
+- **Mirror write receipts observe existing records.** The caller receives the exact
+  range allocated during one accepted write. The subscriber checks its local
+  outbox generation and matches the device, node, panel and every sequence before
+  reporting delivery. Changing stores invalidates outstanding receipts before
+  sequence numbers can repeat. Missing or pruned outcomes and cumulative
+  acknowledgements cannot establish delivery. A receipt contains no payload,
+  cannot be loaded from a peer and confers no right to repeat the write.
+  A partial failure can leave some bytes in the terminal.
 - **The workspace prompt targets the current home board.**
   `CreateWorkspace` sends the path from the prompt to that home. The prompt
   uses no directory search on the away device. A board switch closes the

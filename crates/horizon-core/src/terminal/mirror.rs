@@ -14,7 +14,7 @@ use horizon_sync_protocol::{
 
 use super::input_modes::{INPUT_MODE_RESET, input_mode_vt_bytes};
 use super::{OutputWakeState, PendingClipboard, RuntimeTitle, Terminal, TerminalDimensions, TerminalEventProxy};
-use crate::sync::{EchoPredictor, PredictGridState, PredictedChar};
+use crate::sync::{EchoPredictor, PredictGridState, PredictedChar, SyncInputDispatch};
 
 const MODE_RESET: &[u8] =
     b"\x1b[?1l\x1b>\x1b[?6l\x1b[r\x1b(B\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?7l";
@@ -24,7 +24,8 @@ const MAX_MIRROR_FRONT_DEBT: u64 = 512;
 type TermArc = Arc<FairMutex<Term<TerminalEventProxy>>>;
 type WakeArc = Arc<OutputWakeState>;
 type MirrorMeta = (u16, u16, bool, bool);
-type SinkLock = Mutex<Option<SyncMirrorInputSink>>;
+type ReceiptSink = Arc<dyn Fn(&[u8], MirrorInputKind) -> SyncInputDispatch + Send + Sync>;
+type SinkLock = Mutex<Option<ReceiptSink>>;
 pub type SyncMirrorInputSink = Arc<dyn Fn(&[u8], MirrorInputKind) + Send + Sync>;
 
 /// How the home classifies bytes that a mirror sends to it.
@@ -427,16 +428,24 @@ impl SyncMirrorHandle {
     }
 
     pub fn set_input_sink(&self, sink: Option<SyncMirrorInputSink>) {
-        *lock_unpoison(&self.0.input_sink) = sink;
+        *lock_unpoison(&self.0.input_sink) = sink.map(|sink| -> ReceiptSink {
+            Arc::new(move |bytes, kind| {
+                sink(bytes, kind);
+                SyncInputDispatch::Untracked
+            })
+        });
     }
 
-    pub(super) fn forward_input(&self, bytes: &[u8], kind: MirrorInputKind) {
-        if let Some(cb) = (!bytes.is_empty())
-            .then(|| lock_unpoison(&self.0.input_sink).clone())
-            .flatten()
-        {
-            cb(bytes, kind);
+    pub(crate) fn set_receipt_sink(&self, sink: ReceiptSink) {
+        *lock_unpoison(&self.0.input_sink) = Some(sink);
+    }
+
+    pub(super) fn forward_input(&self, bytes: &[u8], kind: MirrorInputKind) -> SyncInputDispatch {
+        if bytes.is_empty() {
+            return SyncInputDispatch::Untracked;
         }
+        let sink = lock_unpoison(&self.0.input_sink).clone();
+        sink.map_or(SyncInputDispatch::Refused, |send| send(bytes, kind))
     }
 }
 

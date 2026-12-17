@@ -57,6 +57,16 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
    geometry-mismatched JPEGs, safe read-only default on `SyncDeviceMirrorHandle`,
    and `DeviceRole::Full` vs `ViewAndApprove` and home `view_only` action gating.
 
+## Check a mirror write receipt
+
+Run `cargo nextest run --locked -p horizon-core -- sync::subscriber::input_receipt`.
+A paste that spans two chunks stays pending until both delivery outcomes arrive.
+The Enter key has its own receipt. Ordinary terminal typing in between uses the
+direct path and cannot complete either receipt. Equal inputs have independent
+outcomes. A failed chunk, a gap in history, an expired wait or a store change
+cannot produce a successful receipt. A full outbox refuses the entire write.
+The [connection cut](#recover-input-results-after-a-connection-cut) checks recovery.
+
 ## Recover input results after a connection cut
 
 These checks use temporary databases, a loopback hub, and a real home PTY.
@@ -72,6 +82,8 @@ They cover result recovery for the input path in `RIG-08` (SYNC-21 through SYNC-
    The test holds the first result on the socket. The home PTY receives all 64 bytes.
    The away device keeps all 64 slots past the input TTL. The test cuts the connection.
    On reconnect, the away device recovers all 64 results and accepts write 65.
+   The first receipt is pending after the acknowledgement and reports delivery
+   after recovery. The full outbox refuses the extra write before the cut.
    The home PTY receives exactly 65 bytes.
 
 2. Run the same-store history test.
