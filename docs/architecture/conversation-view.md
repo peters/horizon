@@ -1352,6 +1352,12 @@ the single S3 scroll-anchor path (`CONV-69`):
   On return to the board, accept a new wheel step under the pointer
   without waiting for a pause. This rule applies to Conversation and
   its loading state. Other views keep their input rules.
+- **Short trackpad swipes.** A panel can receive an entire swipe between
+  two frames. On a normal lift, keep the movement from the start and
+  moves of that contact. Deliver it once, even if a second contact is
+  cancelled in the same frame. Cancellation still discards that second
+  contact's pending movement. Leave zoom, canvas panning and wheel
+  smoothing without a touch start unchanged.
 - **Single scroll-position trigger, page window, and width-reflow restore.**
   Every scroll input (scrollbar drag, mouse wheel, `Home`, `Ctrl+Home`, and
   `PageUp`) flows through one trigger path (`should_prefetch_older` ->
@@ -2924,6 +2930,13 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-19`, run `cargo test -p horizon-ui swipe` and
+[CV-25i](../testing/procedures/conversation-view.md#63-drawing).
+A short swipe must move the conversation away from its last reply
+without moving the board. Two swipes of 19 and 12 points in one frame
+must move the panel 31 points in total. If the second contact is
+cancelled, only the first 19 points apply. An idle frame adds no motion.
 
 For `CONV-19`, run
 `cargo test -p horizon-ui code_reserves_scrollbar_height_only_for_wide_lines_from_the_first_frame`

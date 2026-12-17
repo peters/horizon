@@ -498,3 +498,29 @@ fn a_new_notch_after_a_boundary_keeps_its_target_until_easing_finishes() {
         }
     }
 }
+
+#[test]
+fn a_completed_swipe_survives_a_second_contact_in_the_same_frame() {
+    for (boundary, expected) in [(TouchPhase::End, 31.0), (TouchPhase::Cancel, 19.0)] {
+        let ctx = Context::default();
+        let target = ScrollTarget::Panel(PANEL);
+        for time in [0.0, 0.016, 0.032] {
+            let _ = scroll_area_frame(&ctx, time, target, Vec::new());
+        }
+        let events = vec![
+            wheel(Vec2::ZERO, TouchPhase::Start),
+            wheel(Vec2::new(0.0, -19.0), TouchPhase::Move),
+            wheel(Vec2::ZERO, TouchPhase::End),
+            wheel(Vec2::new(0.0, -12.0), TouchPhase::Start),
+            wheel(Vec2::ZERO, boundary),
+        ];
+        let (actual, zoom) = scroll_area_frame(&ctx, 1.0, target, events);
+        assert!(
+            (actual - expected).abs() < 0.001,
+            "{boundary:?}: {actual} vs {expected}"
+        );
+        assert!((zoom - 1.0).abs() < 0.001);
+        let idle = scroll_area_frame(&ctx, 1.016, target, Vec::new()).0;
+        assert!((idle - expected).abs() < 0.001, "a completed swipe must not replay");
+    }
+}

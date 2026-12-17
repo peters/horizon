@@ -280,12 +280,16 @@ struct PanelWheelScroll {
 
 impl PanelWheelScroll {
     fn advance(&mut self, input: &InputState, options: &InputOptions, claimed: &[usize]) -> Vec2 {
+        // A later contact can be cancelled in this frame after an earlier one ended.
+        let mut completed = Vec2::ZERO;
         let mut motion = Vec2::ZERO;
         for (index, (step, phase)) in wheel_steps(&input.events).enumerate() {
             match phase {
                 TouchPhase::End | TouchPhase::Cancel => {
                     if step.modifiers.ctrl || step.modifiers.command {
                         motion += self.backlog;
+                    } else if phase == TouchPhase::End && self.in_touch {
+                        completed += std::mem::take(&mut motion);
                     } else {
                         motion = Vec2::ZERO;
                     }
@@ -306,7 +310,7 @@ impl PanelWheelScroll {
                 }
             }
         }
-        motion + ease_scroll_backlog(&mut self.backlog, input.stable_dt)
+        completed + motion + ease_scroll_backlog(&mut self.backlog, input.stable_dt)
     }
 }
 

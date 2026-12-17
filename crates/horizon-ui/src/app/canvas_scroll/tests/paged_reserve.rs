@@ -164,3 +164,30 @@ fn check_fullscreen_wheel(phase: TouchPhase) {
         assert!(app.panel_render_caches.conversation_views[&left].scroll_offset_y() < before);
     }
 }
+
+#[test]
+fn a_swipe_between_frames_scrolls_a_paged_conversation() {
+    let id = PanelId(220);
+    let (_temp, ctx, mut app, mut time) = paged_panels(&[(id, [40.0, 80.0], [760.0, 560.0])]);
+    let pointer = app.visible_panel_geometry_for_canvas_view(app.canvas_rect(&ctx), None)[0]
+        .1
+        .screen_rect
+        .center();
+    let mut input = raw_input([1400.0, 900.0], None);
+    input.events.push(Event::PointerMoved(pointer));
+    for _ in 0..4 {
+        time += 0.016;
+        input.time = Some(time);
+        let _ = run_app_frame_with_input(&ctx, &mut app, input.clone());
+    }
+    let before = app.panel_render_caches.conversation_views[&id].scroll_offset_y();
+    let pan = app.canvas_view.pan_offset;
+    let mut swipe = scroll_frame(time + 0.016, pointer, Vec2::new(0.0, 20.0), TouchPhase::Start);
+    swipe.events.push(wheel(Vec2::new(0.0, 100.0), TouchPhase::Move));
+    swipe.events.push(wheel(Vec2::ZERO, TouchPhase::End));
+    let _ = run_app_frame_with_input(&ctx, &mut app, swipe);
+    let view = &app.panel_render_caches.conversation_views[&id];
+    assert!(view.scroll_offset_y() < before);
+    assert!(!view.is_following_tail());
+    assert_offset(app.canvas_view.pan_offset, pan);
+}
