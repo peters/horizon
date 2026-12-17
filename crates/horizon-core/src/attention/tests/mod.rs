@@ -434,3 +434,51 @@ fn a_permission_hook_keeps_its_cause_without_a_screen_proof() {
     assert!(!board.waits_on_title("panel"));
     assert!(board.title_permission("panel").is_none());
 }
+
+#[test]
+fn a_main_agent_tool_call_after_stop_shows_working_until_the_next_stop() {
+    // Recorded shape: a message from another session starts a turn without
+    // `UserPromptSubmit`, on the prompt ID of the turn before it.
+    let event = |name: &str, tool_use_id: Option<&str>, from_subagent: bool| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some("p1".into()),
+        hook_event_name: name.into(),
+        tool_use_id: tool_use_id.map(str::to_owned),
+        tool_name: tool_use_id.map(|_| "Bash".to_owned()),
+        from_subagent,
+        ..HookEvent::default()
+    };
+    let snap = |b: &AttentionBoard| (b.state("claude"), b.turn_state("claude"), b.since_millis("claude"));
+    let mut hooked = TurnLedger::default();
+    let mut board = AttentionBoard::default();
+    let step =
+        |hooked: &mut TurnLedger, board: &mut AttentionBoard, name: &str, tool: Option<&str>, sub: bool, at: i64| {
+            hooked.apply(&event(name, tool, sub), at);
+            board.observe_ledger("claude", hooked, at);
+        };
+
+    step(&mut hooked, &mut board, "UserPromptSubmit", None, false, 10);
+    step(&mut hooked, &mut board, "Stop", None, false, 20);
+    assert_eq!(snap(&board), (Attention::Done, TurnState::Finished, 20));
+
+    step(&mut hooked, &mut board, "PreToolUse", Some("sub-1"), true, 30);
+    assert_eq!(
+        snap(&board),
+        (Attention::Done, TurnState::Finished, 20),
+        "a sub-agent tool call"
+    );
+
+    step(&mut hooked, &mut board, "PreToolUse", Some("tool-1"), false, 40);
+    assert_eq!(snap(&board), (Attention::Working, TurnState::Working, 40));
+    assert_eq!(hooked.state, TurnState::Finished, "the ledger keeps the closed turn");
+
+    step(&mut hooked, &mut board, "PostToolUse", Some("tool-1"), false, 50);
+    assert_eq!(snap(&board), (Attention::Working, TurnState::Working, 40));
+
+    step(&mut hooked, &mut board, "Stop", None, false, 60);
+    assert_eq!(snap(&board), (Attention::Done, TurnState::Finished, 60));
+
+    step(&mut hooked, &mut board, "PreToolUse", Some("tool-2"), false, 70);
+    step(&mut hooked, &mut board, "Interrupt", None, false, 80);
+    assert_eq!(snap(&board).0, Attention::Done, "an interrupt ends the continued turn");
+}

@@ -155,7 +155,11 @@ untrusted input.
   sub-agent events apply normally so a sub-agent permission prompt still
   blocks the turn. After `Stop` closes the turn as `TurnState::Finished`,
   `TurnLedger` ignores tool and elicitation events with `from_subagent` set,
-  so they do not change `stop_review`.
+  so they do not change `stop_review`. A main-agent event of that kind with
+  the same prompt ID sets `stop_review` to `PossibleContinuation`; the state
+  stays `Finished`, and `TurnLedger::shown_state` gives `Working` to attention
+  only (see [the ADR](../../architecture/turn-after-stop.md)). Restart and
+  resume decisions keep reading `state`.
 - **The Agy input gives no turn ID.** `agy::translate` opens a turn at a
   `PreInvocation` only when the ledger of the panel has no open turn, gives
   the turn the prompt ID `agy-<time>`, and closes only the open turn at `Stop`.

@@ -542,7 +542,7 @@ impl AttentionBoard {
                 || relaunched
                 || ledger.updated_at_millis > held.observed_at_millis
                 || ledger.prompt_id != held.prompt_id
-                || ledger.state != held.state
+                || ledger.shown_state() != held.state
                 || next_blocked_kind != held.blocked_kind
                 || next_blocked_cause != held.blocked_cause
                 || next_has_parallel_calls != held.has_parallel_calls_while_blocked
@@ -901,12 +901,13 @@ impl AttentionBoard {
 }
 
 fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {
+    let state = ledger.shown_state();
     let state_at = if ledger.state_changed_at_millis > 0 {
         ledger.state_changed_at_millis
     } else {
         ledger.updated_at_millis
     };
-    let ended_at_millis = match ledger.state {
+    let ended_at_millis = match state {
         TurnState::Finished | TurnState::Interrupted | TurnState::Failed => Some(state_at),
         TurnState::Unknown | TurnState::Working | TurnState::Blocked => None,
     };
@@ -914,7 +915,7 @@ fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {
         prompt_id: ledger.prompt_id.clone(),
         updated_at_millis: ledger.updated_at_millis,
         state_changed_at_millis: ledger.state_changed_at_millis,
-        state: ledger.state,
+        state,
         ended_at_millis,
         background_tasks: ledger.background_tasks,
         blocked_cause: ledger.blocked_cause(),
