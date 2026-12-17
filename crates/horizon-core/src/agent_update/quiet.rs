@@ -7,6 +7,8 @@
 //! when no child of the agent runs work in two samples and the agent used
 //! almost no CPU time between them. An idle agent uses less than a tenth of a second a minute;
 //! a sub-agent that streams a reply or runs tools uses more.
+//! [`QuietWatch::busy`] tells from the last sample whether the agent works
+//! now, also when its panel shows idle.
 //!
 //! Limit: a sub-agent that waits for a model reply with no output and no
 //! process for the whole quiet time looks stopped.
@@ -23,6 +25,7 @@ const QUIET_TICKS_PER_MINUTE: u64 = 20;
 pub struct QuietWatch {
     last: Option<(AgentActivity, Instant)>,
     quiet_since: Option<Instant>,
+    busy: bool,
 }
 
 impl QuietWatch {
@@ -35,11 +38,15 @@ impl QuietWatch {
             return None;
         };
         let previous = self.last.replace((sample, now));
+        self.busy = sample.child_work
+            || previous.is_some_and(|(before, at)| {
+                same_process(&before, &sample)
+                    && !quiet_between(before.cpu_ticks, sample.cpu_ticks, now.saturating_duration_since(at))
+            });
         let quiet_from = previous.filter(|(before, at)| {
             !before.child_work
                 && !sample.child_work
-                && before.pid == sample.pid
-                && before.start_time == sample.start_time
+                && same_process(before, &sample)
                 && quiet_between(before.cpu_ticks, sample.cpu_ticks, now.saturating_duration_since(*at))
         });
         let Some((_, at)) = quiet_from else {
@@ -49,6 +56,18 @@ impl QuietWatch {
         let since = *self.quiet_since.get_or_insert(at);
         Some(now.saturating_duration_since(since))
     }
+
+    /// Whether the last sample shows work: a child of the agent that runs a
+    /// tool, or more than the quiet CPU time since the sample before it of
+    /// the same process. One sample without a child is not busy.
+    #[must_use]
+    pub const fn busy(&self) -> bool {
+        self.busy
+    }
+}
+
+fn same_process(before: &AgentActivity, after: &AgentActivity) -> bool {
+    before.pid == after.pid && before.start_time == after.start_time
 }
 
 fn quiet_between(before: u64, after: u64, elapsed: Duration) -> bool {
@@ -103,6 +122,26 @@ mod tests {
             Some(Duration::from_mins(1)),
             "the quiet time starts again"
         );
+    }
+
+    #[test]
+    fn a_child_or_cpu_use_makes_the_last_sample_busy() {
+        let start = Instant::now();
+        let minute = |n: u64| start + Duration::from_mins(n);
+        let mut watch = QuietWatch::default();
+
+        watch.observe(Some(sample(7, 100, false)), minute(0));
+        assert!(!watch.busy(), "one sample without a child");
+        watch.observe(Some(sample(7, 105, true)), minute(1));
+        assert!(watch.busy(), "a tool runs under the agent");
+        watch.observe(Some(sample(7, 110, false)), minute(2));
+        assert!(!watch.busy(), "the tool ended and the agent is quiet");
+        watch.observe(Some(sample(7, 400, false)), minute(3));
+        assert!(watch.busy(), "a sub-agent in the agent process uses CPU");
+        watch.observe(Some(sample(8, 900, false)), minute(4));
+        assert!(!watch.busy(), "a new process has no earlier sample");
+        watch.observe(None, minute(5));
+        assert!(!watch.busy(), "no sample");
     }
 
     #[test]

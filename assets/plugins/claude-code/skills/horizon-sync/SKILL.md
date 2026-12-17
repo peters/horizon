@@ -1296,7 +1296,9 @@ set "Restart agent panels after an agent update"
 looks for agent panels that run an older program. It restarts such a panel
 after the panel was idle for two minutes, and the panel continues the same
 conversation. It does not restart a panel whose agent works or asks a
-question, or, in a window, the focused panel. A panel whose agent ended its
+question, or, in a window, the focused panel. An idle panel also waits while
+a tool that the agent started still runs, or while the agent process uses CPU
+time, for example for a sub-agent. A panel whose agent ended its
 turn with background work (a shell, a monitor or a sub-agent) waits until
 that work has stopped: the turn ended 30 minutes ago, no child process of the
 agent does work, and the agent used almost no CPU time for 10 minutes. The

@@ -16,7 +16,8 @@ This procedure proves that Horizon restarts an idle agent panel when the
 program of its agent was updated on disk, that the panel continues the same
 conversation, and that Horizon does not restart a panel that a person can use
 now. It also proves that a panel whose agent reports background work waits
-until that work has stopped.
+until that work has stopped, and that an idle panel waits while its agent
+process runs a tool.
 
 ## 2. Applicability
 
@@ -45,7 +46,10 @@ until that work has stopped.
 - A stand-in agent program with two versions, for example a small C program
   compiled two times into `versions/1/claude` and `versions/2/claude`. Each
   version writes its version, its PID and its arguments to a log file, shows a
-  working line for some seconds, then shows a prompt and waits.
+  working line for some seconds, then shows a prompt and waits. If the
+  environment variable `STANDIN_CHILD_AFTER` is set, each version starts
+  `sleep 3600` as a child that number of seconds after its start, and shows
+  no output for it.
 - A folder `bin/` with a symbolic link `bin/claude` to `versions/1/claude`.
   Put `bin/` first in `PATH` of the Horizon process.
 - For RUA-6 and RUA-7: a third native stand-in, `versions/bg/claude`. When it
@@ -171,7 +175,27 @@ until that work has stopped.
 
    Result: the panel restarts with `version=2` and the same session id.
 
-### 6.7 RUA-5 — Windowless home (optional)
+### 6.7 RUA-8 — An idle panel with a running tool
+
+1. Change `bin/claude` to `versions/1/claude`. Restart the agent panel with
+   `STANDIN_CHILD_AFTER=40` in the environment of the Horizon process. Click
+   the plain terminal panel.
+
+   Result: 40 seconds after the start, `pgrep -P <stand-in pid>` shows the
+   `sleep` child. The panel row shows idle.
+
+2. Change `bin/claude` to `versions/2/claude` with an atomic rename. Wait 4
+   minutes.
+
+   Result: no new launch. The Horizon log shows
+   `an agent panel on an older program waits for its restart` with
+   `reason="the agent works"`.
+
+3. Stop the `sleep` child with `kill <pid>`. Wait 2 minutes.
+
+   Result: the panel restarts with `version=2` and the same session id.
+
+### 6.8 RUA-5 — Windowless home (optional)
 
 1. Start the candidate as `horizon home` with a private `HORIZON_HOME` and the
    same stand-in agent, then do RUA-3 again.
@@ -181,7 +205,7 @@ until that work has stopped.
 
 ## 7. Pass criteria
 
-- RUA-1 to RUA-4, RUA-6 and RUA-7 pass. RUA-5 passes if you do it.
+- RUA-1 to RUA-4 and RUA-6 to RUA-8 pass. RUA-5 passes if you do it.
 - Each restart keeps the session id of the panel.
 - Horizon restarts no panel when the setting is clear, when no update came,
   when the agent works, when a child of the agent still does work, or when the

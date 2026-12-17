@@ -279,6 +279,41 @@ fn an_agent_that_has_not_worked_since_the_start_restarts_after_two_idle_checks_a
 }
 
 #[test]
+fn an_idle_panel_waits_while_its_agent_process_works() {
+    let (temp, mut app) = test_app();
+    let panel_id = standin_claude(&mut app, temp.path());
+    ended_turn(&mut app, panel_id, Duration::from_mins(3));
+    let start = Instant::now();
+    let minute = |n: u64| start + Duration::from_mins(n);
+    let check = |app: &HorizonApp, cpu_ticks, child_work| {
+        with_activity(outdated(app, panel_id, "/old/claude"), cpu_ticks, child_work)
+    };
+
+    app.restart_outdated_agents_at(vec![check(&app, 100, true)], minute(0));
+    assert!(
+        app.panels_to_restart.is_empty(),
+        "a tool call without output runs under an agent that shows idle"
+    );
+    assert_eq!(app.agent_updates.waits.get(&panel_id), Some(&UpdateWait::Working));
+
+    app.restart_outdated_agents_at(vec![check(&app, 900, false)], minute(1));
+    assert!(
+        app.panels_to_restart.is_empty(),
+        "a sub-agent in the agent process uses CPU"
+    );
+    assert_eq!(app.agent_updates.waits.get(&panel_id), Some(&UpdateWait::Working));
+
+    app.restart_outdated_agents_at(vec![check(&app, 905, false)], minute(2));
+    assert_eq!(
+        app.panels_to_restart,
+        vec![panel_id],
+        "the agent process is quiet and has no tool child"
+    );
+    app.panels_to_restart.clear();
+    end_board_programs(&mut app);
+}
+
+#[test]
 fn background_work_waits_until_the_agent_process_has_been_quiet() {
     let (temp, mut app) = test_app();
     let panel_id = standin_claude(&mut app, temp.path());
@@ -343,8 +378,8 @@ fn background_work_of_a_recent_turn_waits_even_when_quiet() {
     ended_hooked_turn(&mut app, panel_id, Duration::from_mins(3), 0);
     app.restart_outdated_agents_at(vec![check(&app)], start + Duration::from_mins(13));
     assert!(
-        app.agent_updates.quiet.is_empty(),
-        "a panel without background work keeps no samples"
+        app.agent_updates.quiet.contains_key(&panel_id),
+        "an idle panel keeps the samples of its agent process"
     );
     assert_eq!(
         app.panels_to_restart,

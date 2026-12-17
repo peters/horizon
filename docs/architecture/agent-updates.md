@@ -49,6 +49,33 @@ a Node.js installation once.
 These rules do not detect an update of the Pi extensions alone, a Pi install
 that is not managed, or a Pi process on macOS that shows as `node`.
 
+### When an idle panel restarts
+
+A panel on an older program restarts only when no person and no work can
+lose something. The attention of a panel is not sufficient for this. A Claude
+panel showed idle for two minutes while a foreground tool call ran without
+output and sub-agents worked in the agent process. The restart stopped that
+work (exit code 137).
+
+Thus, at each check Horizon samples the agent process of each panel that is
+idle or has background work ([`QuietWatch`](../../crates/horizon-core/src/agent_update/quiet.rs)).
+An idle panel restarts only when all of these are true:
+
+- Its attention was idle for two minutes.
+- No child of the agent process that started more than 30 seconds after the
+  agent runs. Such a child is a tool call, not a server that started with the
+  agent.
+- The agent process used at most 20 clock ticks of CPU time a minute since
+  the check before, if that check sampled the same process.
+
+Otherwise the panel waits with the reason "the agent works". This adds no new
+wait value to the sync catalog.
+
+Limits: a sub-agent that waits for a model reply with no child process and no
+CPU time looks quiet. A child that the agent starts late and keeps for ever,
+for example a server that it starts on demand, makes the panel wait until
+that child stops. A wait cannot stop work, so these limits are safe.
+
 ## Verification
 
 Run the following command on Linux:
@@ -64,4 +91,5 @@ cargo test --locked -p horizon-core agent_update
 | A managed Pi release activated after the start | The running Pi is on an older program. A release activated before the start does not count. | `a_new_managed_pi_release_makes_the_running_pi_outdated` |
 | No `PI_MANAGED_INSTALL_ROOT`, or a process that is not of a Pi panel | The process does not count. | `a_new_release_counts_only_for_a_managed_pi` |
 | A change less than two seconds after the start, or a time at the limit of `u64` | The process does not count, and no overflow occurs. | `only_a_change_two_seconds_after_the_start_counts` |
+| An idle panel with a tool child, or with CPU use since the check before | The panel waits with "the agent works". It restarts at the first check that finds no tool child and a quiet process. | `an_idle_panel_waits_while_its_agent_process_works` (`cargo test --locked -p horizon-ui agent_updates`), `a_child_or_cpu_use_makes_the_last_sample_busy`, [RUA-8](../testing/procedures/restart-updated-agents.md#67-rua-8--an-idle-panel-with-a-running-tool) |
 | The script with Pi and without `node`, and with a stand-in Pi process | The script skips Pi and does not fail. It counts the stand-in only after `current-version` changes. | [AU-5](../testing/procedures/home-agent-updates.md#65-au-5--pi-and-its-nodejs) |
