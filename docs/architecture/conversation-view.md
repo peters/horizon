@@ -1027,6 +1027,16 @@ conversation renderer:
   stays at the same screen pixel in the same frame across any document or
   layout change. While the view follows the tail, the bottom stays at the
   bottom in the same frame.
+- **Return to the last reply.** The **Jump to live** strip takes space
+  below the text. When the person scrolls down, use the bottom position
+  of the view without the strip as the limit. Otherwise the text can
+  move past its final position and move back when the strip goes away.
+  Keep the smaller area for the text until the strip goes away. An
+  upward step still stops the view from following new output.
+  A taller panel can leave the scroll area at its limit with the strip
+  still visible. In that case a downward step over the replies must
+  resume following even if the offset cannot change. Resizing alone
+  or scrolling inside a nested area must preserve the reading position.
 - **One type and one pin.** `ScrollAnchor { block_id, within_px, within_fraction }`
   with `capture_anchor` and `restore_anchor` in
   `crates/horizon-ui/src/conversation_view/virtual_list/` handles every cause:
@@ -2909,6 +2919,15 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-19`, run
+`cargo test -p horizon-ui scroll_down_to_live_keeps_the_last_lines_moving_in_one_direction`
+and [CV-25g](../testing/procedures/conversation-view.md#63-drawing).
+When the strip goes away, the same line must stop at its initial position
+without a step back. A small step up must show the strip again.
+Run `cargo test -p horizon-ui scrolling_down_after_a_height_increase_resumes_live_output`.
+A downward step at the limit of a taller panel must hide the strip and
+return to the same position as a view that followed output at that height.
 
 For `CONV-19`, run
 `cargo test -p horizon-ui fullscreen_conversation_ignores_the_previous_panels_wheel_motion`

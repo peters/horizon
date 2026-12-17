@@ -763,6 +763,7 @@ impl ConversationView {
             painted_y: pass_out.painted_y,
             actual_content_height: pass_out.actual_content_height,
             viewport_height,
+            strip_height_on_scroll_down: rects.strip_height_on_scroll_down(ui, user_scroll_delta),
             content_pad_y,
             tail_threshold: metrics.tail_threshold,
             scrollbar_interacted: pass_out.scrollbar_interacted,
@@ -779,15 +780,7 @@ impl ConversationView {
             );
 
         let outline_has_focus = self.show_outline_for_frame(ui, rects.scroll_rect, atlas_epoch, options, &metrics);
-        let chrome = self.paint_frame_chrome(
-            ui,
-            rects.jump_strip_rect,
-            rects.status_rect,
-            atlas_epoch,
-            doc,
-            options,
-            &metrics,
-        );
+        let chrome = self.paint_frame_chrome(ui, &rects, atlas_epoch, doc, options, &metrics);
         // Paging describes the frame we painted. Arm the new reading position only
         // after the collapsed layout has finished deciding whether it fits.
         let output = self.build_view_output(
@@ -806,7 +799,8 @@ impl ConversationView {
                 metrics.scroll_pad_top,
             );
         }
-        if needs_same_frame_discard && pass_index == 0 {
+        let strip_closed = rects.jump_strip_rect.is_some() && self.virtual_list.is_following_tail();
+        if (needs_same_frame_discard || strip_closed) && pass_index == 0 {
             ui.ctx().request_discard("conversation scroll anchor");
         } else if self.virtual_list.has_pending_scroll() {
             ui.ctx().request_repaint();

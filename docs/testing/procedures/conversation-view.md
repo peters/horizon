@@ -966,6 +966,25 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Each step must leave some of the previous text in view. No number can
   be missing on the first pass. **Jump to live** must return to the last
   reply after a scroll up.
+- **CV-25g** Use a long conversation with short numbered replies.
+  1. Start at the last reply in a panel about 500 points wide.
+  2. Record the panel at 60 frames per second.
+  3. Note the position of a numbered line near the bottom.
+  4. Scroll up one wheel step.
+     Result: **Jump to live** appears below the text.
+  5. Wait until the text stops.
+  6. Scroll down in small steps until **Jump to live** goes away.
+  7. Examine each frame that shows the numbered line.
+     Result: The line moves up or stays in place during the return.
+     It stops at its initial position. The button never covers the text.
+  8. Scroll up one small step.
+     Result: **Jump to live** appears again and stays in view.
+  9. Repeat the test at 200 % text size in a panel about 1,380 points wide.
+  10. In the narrow panel at 100 %, scroll up a short distance. Increase
+      the height by more than that distance and the height of the strip.
+      When **Jump to live** still shows at the bottom, scroll down once.
+      Result: the strip goes away and the view follows new replies.
+      Scrolling up must still let you read the earlier replies.
 - **CV-64** Start a real agent in Conversation view with
   `features.conversation_pty_width: fixed` and ask for a 400-line reply with
   code blocks and Markdown tables. While the agent streams, scroll up into the

@@ -3,6 +3,8 @@
 //! transforms, nested horizontal code scroll areas, and non-overlapping
 //! Jump-to-live layout.
 
+mod tail;
+
 use egui::emath::TSTransform;
 use egui::{
     Align, Context, Event, Layout, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, RawInput, Rect, TouchDeviceId,
@@ -46,20 +48,21 @@ fn run_frame(
     view: &mut ConversationView,
     doc: &ConversationDocument,
     options: ConversationViewOptions,
-) {
+) -> Vec<egui::epaint::ClippedShape> {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
         predicted_dt,
         events,
         ..Default::default()
     };
-    let _ = ctx
+    let output = ctx
         .run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let _ = view.show(ui, doc, options);
             });
         })
         .discard_textures();
+    output.shapes
 }
 
 fn wheel_event(unit: MouseWheelUnit, delta_y: f32, source: MouseWheelSource) -> Event {
