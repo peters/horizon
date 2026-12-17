@@ -1,6 +1,7 @@
 //! Program controls from the full-screen transcript. The terminal has only
 //! the count and the last label for a folded group. Do not invent calls.
 
+use super::codex_status::{MAX_DETAIL_ROWS, live_status_rows, status_text};
 use super::{LineFormatState, is_all_dim};
 use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
@@ -89,9 +90,12 @@ impl LiveTail {
             let gap = lines[start - 1].is_empty() && !terminal[start - 1].has_links();
             start - first - usize::from(gap)
         });
-        let status = compaction(&rows[..activity_end]);
+        let mut status = compaction(&rows[..activity_end]);
         if status.is_some() {
             cut = activity_end - 2;
+        } else if let Some(start) = status_with_detail(terminal, lines, first, first + activity_end) {
+            status = status_text(lines, start);
+            cut = start - first;
         }
         (cut < rows.len()).then_some(Self {
             start: first + cut,
@@ -398,6 +402,14 @@ fn pending_rows(previews: &[TerminalLine], editable: bool) -> Option<Vec<String>
         *text = crate::reader::common::pending_preview(text, false);
     }
     Some(entries)
+}
+
+/// A live status whose dim detail rows end the activity at `end`. A status
+/// without a detail is left for the normal status reader.
+fn status_with_detail(terminal: &[TerminalLine], lines: &[String], first: usize, end: usize) -> Option<usize> {
+    (2..=1 + MAX_DETAIL_ROWS)
+        .filter_map(|rows| end.checked_sub(rows).filter(|&start| start >= first))
+        .find(|&start| live_status_rows(terminal, lines, start, end) == Some(end - start))
 }
 
 /// The dim row that Codex draws below `• Compacting context (…)`.

@@ -92,23 +92,31 @@ fn codex_compaction_above_the_queue_keeps_the_terminal_notice() {
 }
 
 #[test]
-fn codex_compaction_detail_must_match_exactly() {
+fn codex_compaction_detail_must_be_one_dim_detail_row() {
     let adjacent = adjacent();
     for screen in [adjacent.as_str(), PREVIEWS, HIDDEN] {
         for detail in [
             "  └ Making room to continue.\n",
-            "\x1b[2m  └ Making room.\x1b[0m\n",
-            "\x1b[2m  └ Making room to continue. Now.\x1b[0m\n",
             "\x1b[2m    └ Making room to continue.\x1b[0m\n",
             "\x1b[2m  └ \x1b]8;;https://example.org\x1b\\Making room to continue.\x1b]8;;\x1b\\\x1b[0m\n",
             "\x1b[2m  └ Making room to continue.\x1b[0m\n\x1b[2m  └ Making room to continue.\x1b[0m\n",
+            "\x1b[2m  └  Making room to continue.\x1b[0m\n",
         ] {
             let changed = screen.replace(DETAIL, detail);
             assert!(!has_card_or_notice(&read(&changed)), "{detail:?}");
         }
-        // Only the compaction status owns the detail row.
+        // Codex 0.178 writes other dim details below a status too, for
+        // example the command that runs. Its text is not checked.
+        for detail in [
+            "\x1b[2m  └ Making room.\x1b[0m\n",
+            "\x1b[2m  └ Making room to continue. Now.\x1b[0m\n",
+            "\x1b[2m  └ /bin/bash -lc 'tide check'\x1b[0m\n\x1b[2m    --pier north\x1b[0m\n",
+        ] {
+            let changed = screen.replace(DETAIL, detail);
+            assert!(has_card_or_notice(&read(&changed)), "{detail:?}");
+        }
         let other = screen.replace("Compacting context", "Checking colors");
-        assert!(!has_card_or_notice(&read(&other)));
+        assert!(has_card_or_notice(&read(&other)));
     }
 }
 

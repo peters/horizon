@@ -23,39 +23,19 @@ const WITHOUT_PREVIEWS: &str = concat!(
 );
 
 #[test]
-fn codex_queue_without_previews_keeps_the_ordinary_message_field() {
-    let (_tmp, ctx, mut app) = app_with_flag(true);
-    let mut clock = TestClock::new(&ctx);
-    let (id, writes) = add_capturing_panel(
-        &mut app,
-        PanelKind::Codex,
-        WITHOUT_PREVIEWS.as_bytes(),
-        [40.0, 40.0],
-        [996.0, 614.0],
-    );
-    let output = wait_for_doc(&ctx, &mut app, id);
-    assert_eq!(
-        app.live_panel_agent_state(id, clock.now()),
-        Some(PanelAgentState::WaitingForInput)
-    );
-    assert!(find_text_rect(&output, "Shift+Left in Terminal").is_some());
-    assert!(find_text_rect(&output, "Answer").is_none());
-    assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
-    let _ = frame(&ctx, &mut app, vec![Event::Text("Draft".to_owned())]);
-    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    assert_eq!(take_writes(&writes), vec![b"\x1b[200~Draft\x1b[201~".to_vec()]);
-    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
-    app.poll_delayed_composer_writes_at(&ctx, due);
-    assert_eq!(take_writes(&writes), vec![b"\r".to_vec()]);
-    assert!(app.delayed_composer_writes.is_empty());
-}
-
-#[test]
-fn codex_queue_without_previews_keeps_escape_and_the_stop_window() {
-    for draft in ["Draft", ""] {
+fn codex_queue_without_previews_keeps_the_live_status_escape_and_stop() {
+    // The live status above the queue keeps the panel working, with or
+    // without the interrupt footer. Codex 0.178 shows `? for shortcuts`
+    // below the field while it works.
+    for (draft, footer) in [
+        ("Draft", "esc to interrupt"),
+        ("", "esc to interrupt"),
+        ("Draft", "? for shortcuts"),
+        ("", "? for shortcuts"),
+    ] {
         let (_tmp, ctx, mut app) = app_with_flag(true);
         let mut clock = TestClock::new(&ctx);
-        let busy = format!("{WITHOUT_PREVIEWS}  ← for agents · esc to interrupt\r\n");
+        let busy = format!("{WITHOUT_PREVIEWS}  ← for agents · {footer}\r\n");
         let (id, writes) = add_capturing_panel(
             &mut app,
             PanelKind::Codex,
@@ -65,6 +45,7 @@ fn codex_queue_without_previews_keeps_escape_and_the_stop_window() {
         );
         let output = wait_for_doc(&ctx, &mut app, id);
         assert!(find_text_rect(&output, "Shift+Left in Terminal").is_some());
+        assert!(find_text_rect(&output, "Answer").is_none());
         assert_eq!(
             app.live_panel_agent_state(id, clock.now()),
             Some(PanelAgentState::Working)

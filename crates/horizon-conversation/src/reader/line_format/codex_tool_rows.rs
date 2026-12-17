@@ -14,7 +14,9 @@ use super::codex_tool_header::is_codex_styled_tool_header;
 use crate::model::AgentKind;
 use crate::reader::agent_common::{AGENT_TOOL_VERBS, parse_result_hook, split_verb_arg};
 use crate::reader::common::{ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, trim_spaces};
-use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8};
+use crate::reader::input::{
+    CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8, is_neutral_foreground,
+};
 use crate::reader::layout::CODE_MARK;
 use crate::reader::program_notices::strip_program_key_hint_plain_and_raw;
 
@@ -214,13 +216,14 @@ fn is_styled_file_change(line: &TerminalLine, verb: &str) -> bool {
 }
 
 /// Return `true` when each run in the byte range is bold in the default
-/// color, the form of a label that the program writes.
+/// color or the theme's neutral text color, the form of a label that the
+/// program writes.
 pub(super) fn is_program_bold(line: &TerminalLine, start: usize, end: usize) -> bool {
     let mut runs = line.runs.iter().filter(|run| run.end > start && run.start < end);
     let is_label = |attributes: CellAttributes, fg: TerminalColor| {
         attributes.contains(CellAttributes::BOLD)
             && !attributes.intersects(CellAttributes::DIM | CellAttributes::ITALIC)
-            && fg == TerminalColor::DefaultForeground
+            && is_neutral_foreground(fg)
     };
     line.has_ansi() && runs.clone().next().is_some() && runs.all(|run| is_label(run.attributes, run.fg))
 }

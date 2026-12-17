@@ -1,14 +1,14 @@
 //! CONV-127 and CONV-128. A waiting group owns a question card. An open
 //! group already has a read-only fallback, so it only ends the reply.
 
-use super::codex_activity::is_compaction_detail;
+use super::codex_status::{MAX_DETAIL_ROWS, detail_rows, live_status_rows, status_text};
 use super::codex_tool_rows::is_program_bold;
 use crate::model::{AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptKind};
 use crate::reader::agent_common::TranscriptBuilder;
 use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
 use crate::reader::common::ActiveBlock;
 use crate::reader::input::{ReaderLimits, TerminalLine};
-use crate::reader::raw::{RawBlock, RawBlockContent, RawQuestionState};
+use crate::reader::raw::{RawBlock, RawBlockContent, RawQuestionState, RawStatus};
 use crate::reader::timing::is_duration_token;
 use crate::reader::wrap::str_display_width;
 
@@ -32,6 +32,7 @@ pub(super) struct QuestionTail {
     start: usize,
     after_activity: bool,
     waiting: Option<RawBlockContent>,
+    status: Option<RawStatus>,
 }
 
 impl QuestionTail {
@@ -58,6 +59,7 @@ impl QuestionTail {
                 questions,
                 seconds_left,
             })),
+            status: None,
         })
     }
 
@@ -87,6 +89,7 @@ impl QuestionTail {
             waiting: Some(RawBlockContent::Divider(format!(
                 "{label} waiting. Use Shift+Left in Terminal."
             ))),
+            status: status_text(lines, start),
         })
     }
 
@@ -157,6 +160,7 @@ impl QuestionTail {
             start,
             after_activity,
             waiting: None,
+            status: None,
         })
     }
 
@@ -213,7 +217,7 @@ impl QuestionTail {
                 Some(ActiveBlock::Prose { in_fence: None, .. }) => {
                     builder.active_start_line().is_some_and(|line| line >= base)
                 }
-                Some(ActiveBlock::Tool { closed: true, .. }) => self.after_activity,
+                Some(ActiveBlock::Tool { closed: true, .. } | ActiveBlock::Result { .. }) => self.after_activity,
                 None => match builder.blocks.last().map(|b| &b.content) {
                     Some(RawBlockContent::Person { .. }) => true,
                     Some(RawBlockContent::Tool { .. } | RawBlockContent::Divider(_)) => self.after_activity,
@@ -226,11 +230,9 @@ impl QuestionTail {
     /// Only a complete form outside a fence can name the existing read-only prompt.
     pub fn append(&self, builder: &mut TranscriptBuilder<'_, '_>, base: u64) -> Option<&'static str> {
         builder.flush();
-        // A divider leaves the ordinary activity rules in effect. In
-        // particular the footer below the field can still enable Stop.
-        if !matches!(self.waiting, Some(RawBlockContent::Divider(_))) {
-            builder.latest_status = None;
-        }
+        // A divider keeps the proved status row, so Stop and Escape keep
+        // their usual path. A card owns the input field instead.
+        builder.latest_status.clone_from(&self.status);
         if let Some(waiting) = &self.waiting {
             builder.blocks.push(RawBlock {
                 id: base.saturating_add(self.start as u64),
@@ -247,14 +249,9 @@ impl QuestionTail {
 // tool summaries, and remove only a single proved status and its gap.
 fn standalone_activity(terminal: &[TerminalLine], lines: &[String], queue: usize, end: usize) -> Option<usize> {
     let gap = terminal.get(queue.checked_sub(1)?)?;
-    let start = [2, 3]
-        .into_iter()
+    let start = (2..=2 + MAX_DETAIL_ROWS)
         .filter_map(|rows| queue.checked_sub(rows))
-        .find(|&start| activity_rows(terminal, lines, start, "") == Some(queue - 1 - start))?;
-    let status = &terminal[start];
-    let esc = without_terminal_note(status.text.trim_end())
-        .strip_suffix("esc to interrupt)")?
-        .len();
+        .find(|&start| live_status_rows(terminal, lines, start, queue - 1) == Some(queue - 1 - start))?;
     let base = end.saturating_sub(TAIL_ROWS);
     let mut earlier = lines.get(base..start)?;
     let before = take_paragraph(&mut earlier)?;
@@ -264,27 +261,20 @@ fn standalone_activity(terminal: &[TerminalLine], lines: &[String], queue: usize
         || before
             .iter()
             .any(|line| line.starts_with("? ") || line.starts_with("  • "))
-        || !is_program_bold(status, esc, esc + "esc".len())
     {
         return None;
     }
     Some(start)
 }
 
-/// The live activity is one status row, or `• Compacting context (…)` with
-/// its dim detail row. Return the number of rows from `start`.
+/// The live activity is one status row with its dim detail rows, for
+/// example `• Compacting context (…)` with `  └ Making room to continue.`.
+/// Return the number of rows from `start`.
 fn activity_rows(terminal: &[TerminalLine], lines: &[String], start: usize, input_rule: &str) -> Option<usize> {
     if !is_working(terminal, lines, start, start + 1, input_rule) {
         return None;
     }
-    let compacting = without_terminal_note(lines.get(start)?)
-        .get("• ".len()..)
-        .is_some_and(|label| label.starts_with("Compacting context ("));
-    if compacting && terminal.get(start + 1).is_some_and(is_compaction_detail) {
-        Some(2)
-    } else {
-        Some(1)
-    }
+    Some(1 + detail_rows(terminal, lines, start + 1, lines.len()))
 }
 
 fn same_question(rows: &[String], preview: &str) -> bool {
@@ -397,7 +387,7 @@ fn box_follows(terminal: &[TerminalLine], lines: &[String], end: usize, box_star
 /// `(9s • esc to interrupt) · 1 background terminal running · /ps to view ·
 /// /stop to close`. A narrow box cuts the note and ends it in `…`. Return
 /// the status without a complete or cut note. Any other text stays.
-fn without_terminal_note(row: &str) -> &str {
+pub(super) fn without_terminal_note(row: &str) -> &str {
     const END: &str = "esc to interrupt)";
     const ONE: &str = "background terminal running · /ps to view · /stop to close";
     const MANY: &str = "background terminals running · /ps to view · /stop to close";

@@ -9,7 +9,7 @@ mod wrapped;
 
 use crate::DocumentLimits;
 
-pub(crate) use color::is_chromatic_color;
+pub(crate) use color::{is_chromatic_color, is_neutral_foreground};
 pub(crate) use sgr::{
     LineSgrSummary, advance_escape, byte_end_for_cols, display_width, inspect_line_runs, inspect_line_runs_from,
     is_zero_width, parse_sgr_runs,
