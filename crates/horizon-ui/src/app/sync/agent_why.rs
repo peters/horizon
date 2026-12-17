@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::WhySummary;
 use horizon_core::agent_work::sync_why::{AgentWhy, agent_why_from_summary};
+use horizon_core::{BackgroundWork, PeriodicGate};
 
 use crate::app::HorizonApp;
 
@@ -25,6 +26,7 @@ pub(super) const MAX_AGENT_WHY_REQUESTS_PER_PLAN: usize = 2;
 #[derive(Default)]
 pub(super) struct AgentWhyCache {
     entries: HashMap<String, AgentWhyEntry>,
+    work: BackgroundWork,
 }
 
 #[derive(Default)]
@@ -32,7 +34,7 @@ struct AgentWhyEntry {
     source: Option<Arc<WhySummary>>,
     why: Option<AgentWhy>,
     fingerprint: u64,
-    requested_at: Option<Instant>,
+    request_gate: PeriodicGate,
 }
 
 impl AgentWhyCache {
@@ -49,20 +51,15 @@ impl AgentWhyCache {
     fn request_due(&self, local_id: &str, now: Instant) -> bool {
         self.entries
             .get(local_id)
-            .and_then(|entry| entry.requested_at)
-            .is_none_or(|at| now.saturating_duration_since(at) >= AGENT_WHY_REFRESH_INTERVAL)
+            .is_none_or(|entry| entry.request_gate.is_due(&self.work, now, AGENT_WHY_REFRESH_INTERVAL))
     }
 
     fn mark_requested(&mut self, local_id: &str, now: Instant) {
-        if let Some(entry) = self.entries.get_mut(local_id) {
-            entry.requested_at = Some(now);
-        } else {
-            let entry = AgentWhyEntry {
-                requested_at: Some(now),
-                ..AgentWhyEntry::default()
-            };
-            self.entries.insert(local_id.to_owned(), entry);
-        }
+        self.entries
+            .entry(local_id.to_owned())
+            .or_default()
+            .request_gate
+            .record(&self.work, now);
     }
 
     /// Converts the summary of the panel again only when the document worker gave a new one.
@@ -183,7 +180,7 @@ mod tests {
     fn the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        use horizon_core::agent_work::sync_why::{AgentLaneMark, AgentLaneState};
+        use horizon_core::agent_work::sync_why::{AgentLaneMark, AgentLaneState, AgentLaneStep};
         use horizon_core::{PanelKind, PanelOptions};
 
         use crate::app::test_support::test_app;
@@ -250,7 +247,7 @@ mod tests {
         assert_eq!(lane.slug, "tide");
         assert_eq!(lane.state(), AgentLaneState::Working);
         assert_eq!(lane.title, "Fix the build");
-        let marks: Vec<_> = lane.steps.iter().map(|step| step.mark()).collect();
+        let marks: Vec<_> = lane.steps.iter().map(AgentLaneStep::mark).collect();
         assert_eq!(marks, [AgentLaneMark::Done, AgentLaneMark::None, AgentLaneMark::None]);
         assert!(
             app.next_sync_catalog_at(now).is_none(),

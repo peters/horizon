@@ -1,8 +1,8 @@
 //! Converts the derived why summary of an agent conversation to the `PanelSummary.agent_why` wire message.
 
 use horizon_conversation::{LaneMark, LaneState, LaneSummary, WhySummary};
-use horizon_sync_protocol::{AgentLane, AgentLaneStep, sanitize_agent_why};
-pub use horizon_sync_protocol::{AgentLaneMark, AgentLaneState, AgentWhy};
+use horizon_sync_protocol::sanitize_agent_why;
+pub use horizon_sync_protocol::{AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentWhy};
 
 /// Returns the wire form of `summary`, sanitized and bounded, or `None` when it has no request and no lane.
 ///
