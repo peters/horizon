@@ -1954,7 +1954,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-35** Run this procedure in Claude Code and in Codex, in dark and light themes:
   1. Type a draft in the composer while the agent is idle.
   2. Click the model chip.
-     Result: The chip shows the active model and effort. The model picker opens above the chip with the main models, **Effort**, **More models** (when extra models exist), and the session-only note.
+     Result: The chip shows the active model and effort. The model picker opens above the chip with the main models, **Effort**, **Agent access**, **More models** (when extra models exist), and the session-only note.
   3. Press `Esc`.
      Result: The picker closes, keyboard focus returns to the composer, the draft stays, and the agent receives zero bytes.
   4. Click the model chip, and then click outside the picker.
@@ -1981,6 +1981,22 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: The picker closes, the draft stays, and the agent receives zero bytes.
   15. Click the model chip of a new agent panel before the agent reports a model name (the chip shows `Model`).
       Result: The picker shows `Model not reported` above the list and no row is marked as the current model.
+- **CV-35a** Use an isolated desktop with a stand-in for each program.
+  Use an idle prompt, a model list and an input counter. Keep the counter
+  at zero in all steps. Do not use a real session or change any permission.
+  1. Type a two-line draft in **Conversation**. Open the model picker.
+     Select **Agent access**. Check **Access unknown**.
+  2. Check the program help. With a complete Claude Code input box and
+     a current auto label, check **Terminal shows Auto.** Remove that
+     label. Check that the hint disappears. With a Codex prompt, check
+     for `/status` and `/permissions` in the help text.
+  3. Choose **Open Terminal**. Check that the same panel shows the prompt.
+     Choose **Conversation**. Check that the draft and its focus return.
+  4. Repeat with the arrow keys. Hold `Enter` on **Open Terminal** until
+     the key repeats. Check that the view changes only after you release
+     the key. Repeat in a narrow panel. Check both themes.
+  5. Run `cargo test -p horizon-ui model_picker::access`. When the panel
+     becomes read-only or an approval appears, `Enter` must send nothing.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)

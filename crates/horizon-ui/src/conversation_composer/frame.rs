@@ -166,13 +166,11 @@ pub(super) fn show_floating_popups(
         && let Some(chip_rect) = state.last_model_chip_rect
         && let Some(outcome) = show_model_picker_popup(
             ui,
-            props.id_salt,
+            props,
             chip_rect,
             composer_frame_rect,
             &mut state.model_picker,
-            props.model_catalog,
             effective_selection,
-            props.model_change_pending,
             block_notice,
         )
     {
@@ -742,6 +740,7 @@ pub(super) fn apply_model_picker_outcome(
                 return_focus_to_composer(ctx, state, text_edit_id);
             }
         }
+        ModelPickerOutcome::OpenTerminal => actions.push(ComposerAction::SwitchToTerminal),
         ModelPickerOutcome::Closed => {
             if return_focus {
                 return_focus_to_composer(ctx, state, text_edit_id);

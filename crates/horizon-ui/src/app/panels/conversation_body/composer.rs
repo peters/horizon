@@ -131,6 +131,13 @@ pub(super) fn show_conversation_composer(
         placeholder: input.sending_hint,
         model_label: combined_model_label.as_deref(),
         model_chip: model_chip.as_ref(),
+        terminal_mode: if composer.model_picker_open() {
+            panel
+                .terminal()
+                .and_then(|term| panel.conversation().observed_mode_label(term))
+        } else {
+            None
+        },
         model_catalog: input.model_catalog,
         model_selection: model_selection.as_ref(),
         model_change_pending,

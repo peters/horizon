@@ -1,5 +1,7 @@
 //! Painting helpers for the composer model chip and anchored model picker popup.
 
+mod access;
+
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Color32, CornerRadius, FontId, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
@@ -8,7 +10,7 @@ use egui::{
 use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{MAX_CATALOG_LABEL_CHARS, ModelChipState, ModelRowAction, ModelSelection, option_name};
 
-use super::{ModelPickerPage, PageEntry, find_catalog_option};
+use super::{ComposerProps, ModelPickerPage, ModelPickerState, PageEntry, find_catalog_option};
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
 
@@ -224,6 +226,7 @@ pub(super) fn show_popup_header(ui: &mut Ui, page: &ModelPickerPage, go_back: &m
     let title = match page {
         ModelPickerPage::Root => "Model",
         ModelPickerPage::Effort(_) => "Effort",
+        ModelPickerPage::Access => "Agent access",
         ModelPickerPage::More => "More models",
     };
     ui.horizontal(|ui| {
@@ -277,21 +280,18 @@ fn paint_header_icon_button(ui: &mut Ui, tooltip: &str, draw: impl FnOnce(&egui:
     clicked
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "body renderer displays the active page card, link cards, descriptions, block notice, and footer note"
-)]
 pub(super) fn show_popup_body(
     ui: &mut Ui,
-    page: &ModelPickerPage,
-    catalog: Option<&SyncAgentModelCatalog>,
+    state: &ModelPickerState,
+    props: &ComposerProps<'_>,
     selection: &ModelSelection,
     entries: &[PageEntry],
-    highlighted: usize,
-    is_busy: bool,
     block_notice: Option<&str>,
     clicked_index: &mut Option<usize>,
 ) {
+    let highlighted = state.highlighted;
+    let is_busy = props.model_change_pending;
+    let catalog = props.model_catalog;
     if let Some(reason) = block_notice {
         ui.label(RichText::new(reason).size(11.5).color(theme::PALETTE_YELLOW()));
     }
@@ -304,7 +304,12 @@ pub(super) fn show_popup_body(
         return;
     };
 
-    match page {
+    match &state.page {
+        ModelPickerPage::Access => {
+            if access::show(ui, props) {
+                *clicked_index = Some(0);
+            }
+        }
         ModelPickerPage::Root => show_root_page(ui, selection, entries, highlighted, is_busy, clicked_index),
         ModelPickerPage::Effort(model_id) => {
             show_effort_page(
@@ -352,12 +357,20 @@ fn show_root_page(
                     *clicked_index = Some(idx);
                 }
             }
+            PageEntry::AccessLink => {
+                if show_link_card(ui, "Agent access", None, idx == highlighted, !is_busy) {
+                    *clicked_index = Some(idx);
+                }
+            }
             PageEntry::MoreLink => {
                 if show_link_card(ui, "More models", None, idx == highlighted, !is_busy) {
                     *clicked_index = Some(idx);
                 }
             }
-            PageEntry::Running { .. } | PageEntry::Model { .. } | PageEntry::EffortChoice { .. } => {}
+            PageEntry::Running { .. }
+            | PageEntry::Model { .. }
+            | PageEntry::OpenTerminal
+            | PageEntry::EffortChoice { .. } => {}
         }
     }
     show_session_only_note(ui);
@@ -486,7 +499,7 @@ fn show_model_card(
 
 fn show_session_only_note(ui: &mut Ui) {
     ui.label(
-        RichText::new("Applies to this session only.")
+        RichText::new("Model and effort apply to this session only.")
             .size(11.0)
             .color(theme::FG_DIM()),
     );

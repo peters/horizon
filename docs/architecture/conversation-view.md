@@ -1961,13 +1961,18 @@ The conversation view has a text field below the conversation.
   popup in `Order::Tooltip` above the focused panel, aligned to the chip,
   clearing the composer field and caret line when there is room above, and
   clamped inside the enclosing panel or viewport bounds, with main models, an
-  **Effort** sub-page, a **More models** sub-page, keyboard navigation (`Up`,
+  **Effort** sub-page, an **Agent access** sub-page, a **More models**
+  sub-page, keyboard navigation (`Up`,
   `Down`, `Enter`, `Right`, `Left`/`Backspace`, `Esc`), and a session-only
   note. Opening or navigating the picker keeps the composer field's focus-height
   state steady without jumping and schedules zero idle repaints while open;
   pressing `Esc` or clicking outside closes the popup, returns keyboard focus to
-  the composer, keeps the draft, and writes zero PTY bytes. The picker and the
-  chip never disagree about the running model. When the chip names a model
+  the composer, keeps the draft, and writes zero PTY bytes.
+  **Agent access** shows a [screen label](agent-auto-mode.md) when one
+  is available. The program owns its access choices. **Open Terminal**
+  only switches the view of the same panel and keeps the draft. Wait for
+  the release of `Enter` so repeats cannot reach the terminal.
+  The picker and the chip agree on the running model. When the chip names a model
   that the model list does not hold, the first row of the picker shows that
   name, is marked as the current model and has the text `Running now · not in
   the list`; its selection closes the picker and writes zero PTY bytes. Only
@@ -3134,6 +3139,11 @@ calls fit in one block. Calls 257 and 513 start separate blocks.
 Each call keeps its own output in live updates and in history.
 A command without output stays empty. An image path in a continuation
 stays text.
+
+For `CONV-27` and `CONV-58`, run `cargo test -p horizon-ui model_picker::access` and
+follow CV-35a in the [test procedure](../testing/procedures/conversation-view.md).
+**Open Terminal** must keep the draft, and the picker must write no input
+even if an approval arrives as the person presses `Enter`.
 
 Run [CV-36](../testing/procedures/conversation-view.md) with an agent
 at work and a draft in the field. Try Enter and the disabled arrow.
