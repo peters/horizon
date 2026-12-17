@@ -143,6 +143,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   Each call shows only its own output. On a paired desktop, scroll up
   to load earlier groups. An updated home keeps each command once across
   pages. Two equal commands on separate lines are still two calls.
+  For a command on several lines, check the last word of the argument
+  and the result. If you see **Text shortened**, check **Terminal** on
+  the home for the remaining text.
   If an older page completes the first group, the desktop keeps the
   next visible answer in place when that answer stays the same.
   A count with **Details unavailable**

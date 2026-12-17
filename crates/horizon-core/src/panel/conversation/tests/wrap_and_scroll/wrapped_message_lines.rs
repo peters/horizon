@@ -1,6 +1,8 @@
 //! Use the terminal's own wrap flags. The two spaces are part of the
 //! 4,096-cell reader prefix, not part of the message text.
 
+mod command_parts;
+
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{

@@ -986,6 +986,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Open the list. Scroll down to the last word.
       Check for `HARBOR-END` before the result.
       Repeat with the `›` prompt, `• Ran` and the `  └` result marker.
+  17. Repeat step 16 with `⏺ Bash(inspect` on the first line.
+      Start the next line with five spaces. Use 235 copies of
+      `values.push(381); `, then `HARBOR-END)`. Print `  ⎿  Tide` below it.
+  18. Open the list and scroll to the result.
+      The last statement and `HARBOR-END` must appear before `Tide`.
+  19. Replace the command with `⏺ Bash(read)` on one line.
+      On the result line, print `  ⎿  ` and 4,072 letters.
+      Append ` (ctrl+o to expand) SHORE-END` to that line.
+  20. Open the list and scroll to the result.
+      The result must keep the literal hint and `SHORE-END`.
+      Repeat with `• Ran read` and the `  └  ` result marker.
 - **CV-24** Watch the status line during a long turn. Result: the line stays
   in one place and the conversation does not move when its text changes.
 
