@@ -233,7 +233,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   read the remaining lines. If the list needs more space, the view
   waits there for you.
   With focus on the messages, press **Ctrl+End** to go back to live.
-  If **Jump to live** appears, you can also select it or scroll down.
+  You can also scroll down or select **Jump to live**. In a short
+  panel the button gives its space to the messages. Make the panel
+  taller to bring the button back while reading an earlier reply.
 - **Reading in a local panel.** Change the panel width while you read
   an earlier reply. If the terminal keeps the same message at that
   position, the view keeps your relative place in it. Line breaks

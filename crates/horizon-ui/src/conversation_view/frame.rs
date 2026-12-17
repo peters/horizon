@@ -2,7 +2,7 @@ use egui::{Rect, Ui, pos2};
 use horizon_conversation::{BlockId, ConversationDocument};
 
 use super::chrome::{
-    JUMP_DIVIDER_WIDTH, JUMP_TO_LIVE_STRIP_HEIGHT, TranscriptScrollIntent, classify_transcript_scroll_intent,
+    JUMP_DIVIDER_WIDTH, TranscriptScrollIntent, classify_transcript_scroll_intent, jump_strip_height,
     paint_jump_to_live_strip, paint_status_line,
 };
 use super::style::ConversationMetrics;
@@ -169,7 +169,7 @@ impl ConversationView {
         let jump_strip_height =
             if can_scroll_base && !self.virtual_list.is_following_tail() && !self.virtual_list.is_animating_to_bottom()
             {
-                (JUMP_TO_LIVE_STRIP_HEIGHT * metrics.zoom).min((base_scroll_rect.height() * 0.35).max(0.0))
+                jump_strip_height(base_scroll_rect.height(), metrics.zoom)
             } else {
                 0.0
             };
@@ -203,8 +203,8 @@ impl ConversationView {
         if let Some(strip_rect) = rects.jump_strip_rect
             && !self.virtual_list.is_following_tail()
             && !self.virtual_list.is_animating_to_bottom()
+            && let Some((clicked, rect)) = paint_jump_to_live_strip(ui, strip_rect, metrics)
         {
-            let (clicked, rect) = paint_jump_to_live_strip(ui, strip_rect, metrics);
             jump_rect = Some(rect);
             if options.pointer_interactive && clicked {
                 self.virtual_list.animate_to_latest();

@@ -20,7 +20,10 @@ pub(super) const JUMP_TO_LIVE_LABEL: &str = "Jump to live";
 
 /// Dedicated vertical strip height (at 100 % zoom) reserved for the
 /// `Jump to live` control so it never overlaps the last visible transcript line.
-pub(super) const JUMP_TO_LIVE_STRIP_HEIGHT: f32 = 36.0;
+const JUMP_TO_LIVE_STRIP_HEIGHT: f32 = 36.0;
+const MIN_JUMP_HEIGHT: f32 = 16.0;
+const JUMP_FONT_SIZE: f32 = 12.0;
+const MIN_JUMP_FONT_SIZE: f32 = 11.0;
 pub(super) const JUMP_DIVIDER_WIDTH: f32 = 1.0;
 
 const STATUS_FONT_SIZE: f32 = 12.5;
@@ -125,8 +128,47 @@ pub(super) fn classify_transcript_scroll_intent(
     }
 }
 
+/// Page steps and rendering must agree about the space for a result.
+/// Leave at least a point above and below the smallest button.
+pub(super) fn jump_strip_height(viewport: f32, zoom: f32) -> f32 {
+    let strip = (JUMP_TO_LIVE_STRIP_HEIGHT * zoom).min(viewport * 0.35);
+    if strip >= MIN_JUMP_HEIGHT + 2.0 { strip } else { 0.0 }
+}
+
+/// Keep normal text where possible, then fit the largest half-point step
+/// with a pixel on each side for snapping the origin and drawing the border.
+fn jump_scale(ui: &Ui, height: f32, zoom: f32) -> Option<f32> {
+    let ppp = ui.ctx().pixels_per_point();
+    let room = (height * ppp).floor() - 2.0;
+    ui.fonts_mut(|fonts| {
+        let mut fits = |size| (fonts.row_height(&FontId::proportional(size)) * ppp).round() <= room;
+        let normal = JUMP_FONT_SIZE * zoom;
+        if fits(normal) {
+            return Some(zoom);
+        }
+        let mut low = MIN_JUMP_FONT_SIZE;
+        if normal < low || !fits(low) {
+            return None;
+        }
+        let mut high = (normal * 2.0).ceil() * 0.5;
+        while high - low > 0.5 {
+            let mid = (low + high).floor() * 0.5;
+            if fits(mid) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        Some(low / JUMP_FONT_SIZE)
+    })
+}
+
 /// Paint the non-overlapping `Jump to live` strip and return `(clicked, pill_rect)`.
-pub(super) fn paint_jump_to_live_strip(ui: &mut Ui, strip_rect: Rect, metrics: &ConversationMetrics) -> (bool, Rect) {
+pub(super) fn paint_jump_to_live_strip(
+    ui: &mut Ui,
+    strip_rect: Rect,
+    metrics: &ConversationMetrics,
+) -> Option<(bool, Rect)> {
     ui.painter().rect_filled(strip_rect, 0.0, theme::PANEL_BG());
     ui.painter().line_segment(
         [
@@ -136,14 +178,15 @@ pub(super) fn paint_jump_to_live_strip(ui: &mut Ui, strip_rect: Rect, metrics: &
         Stroke::new(JUMP_DIVIDER_WIDTH, theme::alpha(theme::BORDER_SUBTLE(), 160)),
     );
 
-    let font = FontId::proportional(12.0 * metrics.zoom);
+    let height = (28.0 * metrics.zoom).min((strip_rect.height() - 4.0).max(MIN_JUMP_HEIGHT));
+    let scale = jump_scale(ui, height, metrics.zoom)?;
+    let font = FontId::proportional(JUMP_FONT_SIZE * scale);
     let galley = ui
         .painter()
         .layout_no_wrap(JUMP_TO_LIVE_LABEL.to_owned(), font, theme::FG());
-    let arrow_w = 12.0 * metrics.zoom;
-    let gap = 6.0 * metrics.zoom;
-    let pad_x = 12.0 * metrics.zoom;
-    let height = (28.0 * metrics.zoom).min((strip_rect.height() - 4.0).max(16.0));
+    let arrow_w = 12.0 * scale;
+    let gap = 6.0 * scale;
+    let pad_x = 12.0 * scale;
     let width = pad_x * 2.0 + arrow_w + gap + galley.size().x;
 
     let center_x = match metrics.wide {
@@ -151,6 +194,10 @@ pub(super) fn paint_jump_to_live_strip(ui: &mut Ui, strip_rect: Rect, metrics: &
         None => strip_rect.center().x,
     };
     let rect = Rect::from_center_size(pos2(center_x, strip_rect.center().y), Vec2::new(width, height));
+
+    if !strip_rect.contains_rect(rect) {
+        return None;
+    }
 
     let response = ui
         .scope(|ui| {
@@ -174,8 +221,8 @@ pub(super) fn paint_jump_to_live_strip(ui: &mut Ui, strip_rect: Rect, metrics: &
 
     let cx = rect.min.x + pad_x + arrow_w * 0.5;
     let cy = rect.center().y;
-    let r = 3.2 * metrics.zoom;
-    let stroke = Stroke::new((1.5 * metrics.zoom).max(1.0), theme::FG());
+    let r = 3.2 * scale;
+    let stroke = Stroke::new((1.5 * scale).max(1.0), theme::FG());
     ui.painter().line_segment([pos2(cx, cy - r), pos2(cx, cy + r)], stroke);
     ui.painter().line_segment([pos2(cx - r, cy), pos2(cx, cy + r)], stroke);
     ui.painter().line_segment([pos2(cx + r, cy), pos2(cx, cy + r)], stroke);
@@ -189,7 +236,7 @@ pub(super) fn paint_jump_to_live_strip(ui: &mut Ui, strip_rect: Rect, metrics: &
         theme::FG(),
     );
 
-    (exact_clicked(&response, rect), rect)
+    Some((exact_clicked(&response, rect), rect))
 }
 
 /// After reserving the draft and controls, a short panel may have less
