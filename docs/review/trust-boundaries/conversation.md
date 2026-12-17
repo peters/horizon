@@ -1330,7 +1330,12 @@ until validated.
   show its start first. A key repeat or a simultaneous pointer press
   cannot confirm a mark. A confirmed choice goes through the current
   form and composer rules and the existing write checks. A direct click
-  on a visible option remains a single action.
+  on a readable option remains a single action. Check the first nonblank
+  label line against the list clip after layout and against the preceding
+  measurement of this card. An edge, badge or description alone cannot
+  answer by pointer, option key, Enter or Space. This check is local to
+  the renderer. It cannot establish that the person read a long choice
+  or that a remote terminal still offers the same action.
 - Interactive
   agent overlays and pickers
   (such as Claude Code `/model`, expanded `More models`, `/status`, and

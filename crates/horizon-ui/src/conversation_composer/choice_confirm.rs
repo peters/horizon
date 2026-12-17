@@ -7,13 +7,13 @@
 //! its wrapped label, is inside the visible part of the choices list.
 
 use egui::{Align, Key, Modifiers, Rect, Ui};
-use horizon_conversation::{AgentState, ComposerAction, PermissionPromptForm};
+use horizon_conversation::{AgentState, ComposerAction, ForwardedKey, PermissionPromptForm};
 use horizon_core::{
     CardNoticeTone, ComposerKeyClass, ComposerKeyWrite, PanelAgentState, plan_composer_key_rule,
     plan_permission_option_bytes,
 };
 
-use super::card_space::{CardFrame, CardMeasure, CardNote, card_key};
+use super::card_space::{CardFrame, CardMeasure, CardNote, ChoiceRect, card_key};
 use super::input::consume_key_event;
 use super::{ComposerProps, ComposerWidgetState};
 
@@ -33,22 +33,21 @@ pub(super) enum OptionKeyPlan {
     Mark { taller: bool },
 }
 
-/// The rule for one press of an option key. `choice` is the rectangle of the
-/// choice and `list` is the visible part of the choices list, both from the
+/// The rule for one press of an option key. `choice` includes the first line
+/// of the label and `list` is the visible part of the choices list, both from the
 /// last frame. `marked` is true when this choice has the mark.
 ///
 /// Until the card has been measured, there is no evidence that the person
 /// can see the whole choice.
-pub(super) fn plan_option_key(choice: Option<Rect>, list: Option<Rect>, marked: bool) -> OptionKeyPlan {
+pub(super) fn plan_option_key(choice: Option<ChoiceRect>, list: Option<Rect>, marked: bool) -> OptionKeyPlan {
     let (Some(choice), Some(list)) = (choice, list) else {
         return OptionKeyPlan::Mark { taller: false };
     };
-    if in_full_view(choice, list) || (marked && is_taller(choice, list) && choice.intersect(list).is_positive()) {
+    let taller = is_taller(choice.outer, list);
+    if choice.readable(list) && (in_full_view(choice.outer, list) || (marked && taller)) {
         OptionKeyPlan::Answer
     } else {
-        OptionKeyPlan::Mark {
-            taller: is_taller(choice, list),
-        }
+        OptionKeyPlan::Mark { taller }
     }
 }
 
@@ -67,6 +66,37 @@ struct MarkView {
 
 fn in_full_view(choice: Rect, list: Rect) -> bool {
     choice.is_positive() && list.expand(0.5).contains_rect(choice)
+}
+
+/// Keys arrive before paint, clicks during paint. Check the visible label on
+/// both sides of a resize or a wrapped note. Leave navigation and editing alone.
+pub(super) fn keep_readable_answers(
+    actions: &mut Vec<ComposerAction>,
+    previous: Option<&CardMeasure>,
+    current: &CardMeasure,
+) {
+    if actions.is_empty() || current.choice_rects.is_empty() {
+        return;
+    }
+    actions.retain(|action| {
+        let index = match *action {
+            ComposerAction::AnswerQuestion { option } | ComposerAction::AnswerPermission { option } => {
+                if previous.is_none() {
+                    return false;
+                }
+                option
+            }
+            ComposerAction::ForwardKey(ForwardedKey::Enter | ForwardedKey::Space) => {
+                let Some(selected) = current.selected else { return false };
+                if previous.is_some_and(|before| before.selected != Some(selected)) {
+                    return false;
+                }
+                selected
+            }
+            _ => return true,
+        };
+        current.label_shows(index) && previous.is_none_or(|before| before.label_shows(index))
+    });
 }
 
 /// The choice that waits for its second key press.
@@ -95,21 +125,21 @@ impl MarkedChoice {
     /// smaller than the choice. Returns `None` when the card does not have
     /// the choice.
     fn view(&mut self, measure: &CardMeasure) -> Option<MarkView> {
-        let choice = *measure.choice_rects.get(self.index)?;
+        let choice = measure.choice_rects.get(self.index)?.outer;
         let list = measure.choices.viewport?;
         if !self.seen {
             self.taller = is_taller(choice, list);
         }
         Some(if self.taller {
             // A choice that is higher than the list is in place when its
-            // start shows. It stays in view while a part of it shows, so
-            // that the person can scroll and read it.
+            // first line shows. A sliver of padding cannot arm the second press.
+            let readable = measure.label_shows(self.index);
             MarkView {
-                in_place: (list.top() - 0.5..list.bottom()).contains(&choice.top()),
-                visible: list.intersect(choice).is_positive(),
+                in_place: readable && (list.top() - 0.5..list.bottom()).contains(&choice.top()),
+                visible: readable,
             }
         } else {
-            let full = in_full_view(choice, list);
+            let full = in_full_view(choice, list) && measure.label_shows(self.index);
             MarkView {
                 in_place: full,
                 visible: full,
@@ -281,11 +311,22 @@ impl ComposerWidgetState {
 
     /// The hint that replaces the note of the card while a choice has the
     /// mark.
-    pub(super) fn marked_choice_hint(&self, card_key: u64) -> Option<String> {
-        self.marked_choice
-            .as_ref()
-            .filter(|mark| mark.card_key == card_key)
-            .map(MarkedChoice::hint)
+    pub(super) fn marked_choice_hint(&self, card_key: u64, ui: &Ui, card_alone: bool) -> Option<String> {
+        let mark = self.marked_choice.as_ref().filter(|mark| mark.card_key == card_key)?;
+        let hint = mark.hint();
+        // A second line can hide the mark after a short button has
+        // scrolled into view. Keep both instructions on the card.
+        if card_alone
+            && mark.taller
+            && self
+                .card_measure
+                .as_ref()
+                .is_some_and(|card| card.key == card_key && card.wraps_warning(ui, &hint))
+        {
+            Some(format!("Scroll. Press {} again to confirm.", mark.key))
+        } else {
+            Some(hint)
+        }
     }
 
     /// Clear the mark after the card of this frame: when the card content

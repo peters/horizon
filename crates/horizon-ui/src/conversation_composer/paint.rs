@@ -93,6 +93,18 @@ fn show_question_title(ui: &mut Ui, question: &Question) {
     ui.add(egui::Label::new(title_job).truncate());
 }
 
+fn show_title_with_tabs(ui: &mut Ui, question: &Question, tabs: RichText) {
+    // No buttons share this row. Its height comes from the two labels.
+    let button_height = ui.spacing().interact_size.y;
+    ui.spacing_mut().interact_size.y = 0.0;
+    ui.horizontal(|ui| {
+        let width = ui.available_width() * 0.4;
+        ui.add_sized(vec2(width, 0.0), egui::Label::new(tabs).truncate());
+        show_question_title(ui, question);
+    });
+    ui.spacing_mut().interact_size.y = button_height;
+}
+
 /// Only the list scrolls. A timer redraw preserves the list position and
 /// a pointer press belongs to this group, even if a new one has the same size.
 pub(super) fn show_queued_card(
@@ -150,20 +162,31 @@ pub(super) fn show_question_card(
     actions: &mut Vec<ComposerAction>,
 ) -> CardMeasure {
     let mut measure = CardMeasure::default();
-    let card = question_frame().show(ui, |ui| {
+    let has_prompt = question.prompt.as_deref().is_some_and(|prompt| !prompt.is_empty());
+    let has_body = has_prompt || !question.review.is_empty();
+    let gaps = 1
+        + u8::from(!question.tabs.is_empty())
+        + u8::from(has_body)
+        + u8::from(question.multi_select)
+        + u8::from(card_notice.is_some());
+    let passive_tabs =
+        (card.compact && question.active_tab.is_none() && !question.tabs.is_empty()).then(|| static_tabs(question));
+    let has_choices = !question.options.is_empty();
+    let layout = measure.fit_choice_frame(ui, question_frame(), card, has_choices, gaps, passive_tabs);
+    let card = layout.frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.spacing_mut().item_spacing.y = layout.gap;
 
-        if !question.tabs.is_empty() {
-            show_question_tabs(ui, question, enabled, actions);
+        if let Some(tabs) = layout.joined_tabs {
+            show_title_with_tabs(ui, question, tabs);
+        } else {
+            if !question.tabs.is_empty() {
+                show_question_tabs(ui, question, enabled, actions);
+            }
+            show_question_title(ui, question);
         }
 
-        // The title stays on one line. A title that is too long ends with
-        // an ellipsis, and the pointer shows the full title.
-        show_question_title(ui, question);
-
-        let has_prompt = question.prompt.as_deref().is_some_and(|prompt| !prompt.is_empty());
-        if has_prompt || !question.review.is_empty() {
+        if has_body {
             measure.body = show_card_body(ui, card, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 if let Some(prompt) = question.prompt.as_deref().filter(|prompt| !prompt.is_empty()) {
@@ -179,14 +202,14 @@ pub(super) fn show_question_card(
             });
         }
 
-        if !question.options.is_empty() {
+        if has_choices {
             let selected = question.options.iter().position(|option| option.selected);
             let mut choice_rects = Vec::with_capacity(question.options.len());
             measure.choices = show_card_choices(ui, card, |ui, edge_gap| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for (index, option) in question.options.iter().enumerate() {
                     let marked = ChoiceMark::is_at(card.mark, index);
-                    let (clicked, rect) = show_question_option(
+                    let (clicked, choice) = show_question_option(
                         ui,
                         index,
                         &option.label,
@@ -198,6 +221,7 @@ pub(super) fn show_question_card(
                             marked,
                         },
                     );
+                    let rect = choice.outer;
                     if clicked {
                         actions.push(ComposerAction::AnswerQuestion { option: index });
                     }
@@ -207,7 +231,7 @@ pub(super) fn show_question_card(
                     if selected == Some(index) {
                         keep_selected_choice_in_view(ui, card, selected, rect, &choice_rects);
                     }
-                    choice_rects.push(rect);
+                    choice_rects.push(choice);
                 }
             });
             measure.choice_least = least_choice_height(&choice_rects, selected);
@@ -237,21 +261,27 @@ pub(super) fn show_question_card(
     measure
 }
 
+const TAB_TEXT_SIZE: f32 = 11.5;
+
+fn static_tabs(question: &Question) -> RichText {
+    let tab_line = question
+        .tabs
+        .iter()
+        .map(|tab| {
+            if tab.answered {
+                format!("[x] {}", tab.title)
+            } else {
+                format!("[ ] {}", tab.title)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    RichText::new(tab_line).size(TAB_TEXT_SIZE).color(theme::FG_DIM())
+}
+
 fn show_question_tabs(ui: &mut Ui, question: &Question, enabled: bool, actions: &mut Vec<ComposerAction>) {
     let Some(active) = question.active_tab else {
-        let tab_line = question
-            .tabs
-            .iter()
-            .map(|tab| {
-                if tab.answered {
-                    format!("[x] {}", tab.title)
-                } else {
-                    format!("[ ] {}", tab.title)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("  ·  ");
-        ui.label(RichText::new(tab_line).size(11.5).color(theme::FG_DIM()));
+        ui.label(static_tabs(question));
         return;
     };
 

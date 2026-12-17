@@ -422,6 +422,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   partly hidden choice. Read it, scrolling as needed. Press the key again
   or press **Enter** to confirm. Holding the key does not confirm.
   **Escape** clears the mark. A fully visible choice takes one key press.
+  Keep the first line of the choice in view. Scrolling it away clears
+  the mark. A click on a border alone cannot answer. If the panel is
+  too short, make it taller. A hidden draft or staged image stays in
+  the panel and keeps the option keys off. In a short panel, a tab
+  summary can share the title line. Clickable tabs keep a separate row.
 - **A file that the agent sent downloads from a mirrored panel.** On an away
   desktop, the Conversation view of a mirrored panel shows **Download** on the
   row of a file that the agent sent. A click saves the file to

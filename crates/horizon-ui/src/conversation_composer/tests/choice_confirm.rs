@@ -4,8 +4,11 @@
 use egui::{Event, Key, Modifiers, PointerButton, Rect, pos2, vec2};
 use horizon_conversation::ComposerAction;
 
+use super::super::card_space::ChoiceRect;
 use super::super::choice_confirm::{OptionKeyPlan, plan_option_key};
 use super::card_space::{Card, CardPanel, SHORT_BODY, SMALLEST_BODY, key, tall_prompt, tall_question};
+
+mod short;
 
 fn digit(number: u8) -> Vec<Event> {
     let key_code = match number {
@@ -36,7 +39,7 @@ fn question_panel(body_height: f32) -> CardPanel {
 fn choice_and_list(panel: &CardPanel, index: usize) -> (Rect, Rect) {
     let measure = panel.composer.card_measure().expect("card measure");
     (
-        measure.choice_rects[index],
+        measure.choice_rects[index].outer,
         measure.choices.viewport.expect("choices viewport"),
     )
 }
@@ -122,7 +125,11 @@ fn option_key_rule_table() {
         ("card without a list", at(100.0, 40.0), None, false, mark),
     ];
     for (name, choice, list, marked, expected) in cases {
-        assert_eq!(plan_option_key(choice, list, marked), expected, "{name}");
+        let measured = choice.map(|outer| ChoiceRect {
+            outer,
+            first_line: Rect::from_min_size(outer.min + vec2(8.0, 8.0), vec2(120.0, 15.0)),
+        });
+        assert_eq!(plan_option_key(measured, list, marked), expected, "{name}");
     }
 }
 

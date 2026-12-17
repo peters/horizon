@@ -213,3 +213,84 @@ fn single_reply_yields_to_a_confirmed_exit_before_the_summary_refreshes() {
     assert!(!ended.iter().any(|text| text == "garden-reply" || text == "Send"));
     assert_eq!(app.sync.test_input_record_count(), 0);
 }
+
+#[test]
+fn short_mirror_shows_the_question_choice_and_keeps_quiet_during_resize() {
+    fn shows_label(shape: &egui::Shape, clip: egui::Rect) -> bool {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text() == "SQLite (Recommended)" => {
+                text.galley.rows.first().is_some_and(|row| {
+                    let line = egui::Rect::from_min_size(text.pos + row.pos.to_vec2(), row.size);
+                    clip.expand(0.5).contains_rect(line) && line.is_positive()
+                })
+            }
+            egui::Shape::Vec(children) => children.iter().any(|child| shows_label(child, clip)),
+            _ => false,
+        }
+    }
+
+    let replay = include_str!("../../../../../../horizon-conversation/tests/fixtures/terminal/q4-two-questions.txt")
+        .replace('\n', "\r\n");
+    for role in [SyncDeviceRole::Full, SyncDeviceRole::ViewAndApprove] {
+        let ctx = egui::Context::default();
+        let (_tmp, _home, _term, mut app, id, _summary) =
+            single_reply_fixture(&ctx, SyncPanelKind::Claude, replay.as_bytes(), role);
+        app.template_config.features.zoom_text_boost = true;
+        let small = [320.0, 220.0];
+        // At half zoom the two header rows and a separate Reply field
+        // take 213 points. Leave room for the first line below them.
+        let half = if role == SyncDeviceRole::ViewAndApprove {
+            [320.0, 288.0]
+        } else {
+            small
+        };
+        for (size, zoom) in [
+            (small, 1.0),
+            (half, 0.5),
+            ([840.0, 600.0], 1.0),
+            (small, 1.5),
+            (small, 2.0),
+            (small, 0.5),
+            (small, 1.0),
+        ] {
+            app.canvas_view.zoom = zoom;
+            app.board.panel_mut(id).expect("mirror").layout.size = size;
+            let texts = single_reply_frame(&ctx, &mut app, false);
+            let output = ctx
+                .run_ui(raw_input([1280.0, 820.0], None), |ui| app.render_panels(ui.ctx()))
+                .discard_textures();
+            assert_eq!(app.sync.test_input_record_count(), 0);
+            assert_eq!(
+                app.panel_render_caches.conversation_composers[&id].draft.text,
+                "garden-composer"
+            );
+            assert_eq!(
+                texts.iter().any(|t| t == "garden-reply"),
+                role == SyncDeviceRole::ViewAndApprove
+            );
+            if role == SyncDeviceRole::ViewAndApprove && size[1] < half[1] && zoom < 1.0 {
+                // A seven-point strip cannot show a choice. Keep Reply
+                // intact and recheck the question after zooming back in.
+                continue;
+            }
+            assert!(
+                output
+                    .shapes
+                    .iter()
+                    .any(|clipped| shows_label(&clipped.shape, clipped.clip_rect)),
+                "{role:?} {size:?} at {zoom} {texts:?}"
+            );
+            let painted = drawn_texts(&output);
+            let title = painted
+                .iter()
+                .find(|label| label.text == "Which storage backend should we use for the local mirror cache?")
+                .expect("full title retained");
+            assert_eq!(title.cut, size[0] < 840.0, "{role:?} {title:?}");
+            assert!(
+                texts
+                    .iter()
+                    .any(|label| label.contains("Storage") && label.contains("Sync"))
+            );
+        }
+    }
+}
