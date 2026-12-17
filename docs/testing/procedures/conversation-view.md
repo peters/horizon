@@ -998,6 +998,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      into view. The surrounding replies must stay in place.
   4. Repeat with a two-letter code line. It must fit without a bar or
      space for one. The gap must again stay steady.
+- **CV-25i** Open a conversation with several screens of numbered
+  replies. Start at the latest reply. Keep the pointer over the text.
+  1. Make a short trackpad swipe toward earlier replies and lift at
+     once. The replies must move, **Jump to live** must appear and the
+     board must stay in place. Wait a frame and check that the movement
+     does not repeat.
+  2. Swipe back to the last reply. Check that the strip disappears and
+     the last reply returns to its original position.
+  3. Repeat with a pause before lifting. For an exact one-frame swipe
+     and a second contact that ends or is cancelled in that frame, run
+     `cargo test -p horizon-ui swipe`.
 - **CV-64** Start a real agent in Conversation view with
   `features.conversation_pty_width: fixed` and ask for a 400-line reply with
   code blocks and Markdown tables. While the agent streams, scroll up into the
