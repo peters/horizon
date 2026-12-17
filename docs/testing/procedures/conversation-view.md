@@ -3409,6 +3409,15 @@ board for the run before and the run after.
   Leave the older reply halfway above the viewport. After new output
   and each of two restarts, expect the same half of turn 234 and the
   following turn 235. The newer copy followed by turn 408 is a failure.
+  Run `cargo nextest run -p horizon-core -- sync_history_reconnect_`.
+  In a separate run of the 570-turn example, use a single reader.
+  Add one reply and wait for it to arrive. Leave the home and its terminal
+  running without further output. With 150 ms delay each way, interrupt
+  only the away connection for five seconds. Check each frame from the
+  reconnect through the first new full revision. Reply 234 and question
+  235 must remain visible at the same height. A brief jump to the last
+  reply before recovery fails this check. Repeat with a clear during the
+  break. The earlier messages must stay gone after the new full arrives.
   Run `cargo nextest run -p horizon-core -- the_streaming_reply_after_a_saved_question_does_not_delay_restoration`.
   Save a question halfway up the screen while the final reply is streaming.
   Let it finish during a disconnect. The first page with that question

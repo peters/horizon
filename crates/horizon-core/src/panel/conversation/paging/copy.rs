@@ -44,7 +44,7 @@ pub(crate) struct OlderPageRawCopy {
     pub(crate) live_min_surviving_hrow: u64,
     pub(crate) live_total_hist_pushed: u64,
     replay_start: ReplayStart,
-    rows_rev: FlatRowBuffer,
+    pub(in crate::panel::conversation) rows_rev: FlatRowBuffer,
 }
 
 impl OlderPageRawCopy {

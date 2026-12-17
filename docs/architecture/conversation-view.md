@@ -1649,6 +1649,12 @@ the single S3 scroll-anchor path (`CONV-69`):
   from the new tail. This also applies if the tail skipped lines between
   two updates.
 
+  A brief disconnect of the last reader can leave the home terminal
+  unchanged. When the home verifies the same source, generation and
+  coordinates, the next full revision keeps the loaded text pages in the
+  same epoch. The reader stays on the message throughout this refresh.
+  The [home checks](device-sync.md) determine when this is possible.
+
   Until the message arrives, the view shows the new live tail.
   The same line number can now refer to a different message.
   If the new stream has no match, the view releases the old position.
@@ -4049,6 +4055,10 @@ recorded message must return to the top without input in these cases.
   confirmed updates. This keeps the line numbers stable for an additional
   check of the restored line number. A larger burst can change the line
   numbers even when the message and its position remain the same.
+- `sync_history_reconnect_keeps_the_warm_tail_after_a_new_reply` checks
+  the first full revision after a network interruption. The document
+  holds every block, with no gap or page loss. The other
+  `sync_history_reconnect_` tests include a clear and a closed panel.
 - `sync_history_end_for_an_earlier_tail_does_not_hide_newly_available_lines`
   delivers an empty reply after the tail advances. The next page contains
   the missing message. A reply at the current start ends paging.
