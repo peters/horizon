@@ -3043,6 +3043,16 @@ board for the run before and the run after.
   above that width. Add at least 18 for a closed summary. One point
   below the limit, no invisible field may take focus.
 
+  At the default text size, start with a 744 × 584 pt panel and enough
+  messages to scroll through several screens. Leave a draft. Search
+  for a phrase that appears once near the middle of the conversation.
+  With the match highlighted, resize to 520 × 340 pt. The count stays
+  at one and the phrase stays highlighted without pressing `Enter`.
+  Enlarge the panel and scroll away from the result. Shrink the panel
+  again. The messages stay where you are reading. Press `Enter` in
+  the search field to see the match again. Press `Escape` and check
+  that the draft is intact and the program received no input.
+
   Check the search on a mirror panel at 1,180 pt width.
   Use a home and an away device that support older pages.
   Use 600 numbered turns of seven terminal lines each.

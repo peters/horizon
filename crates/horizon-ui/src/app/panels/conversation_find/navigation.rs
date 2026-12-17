@@ -10,7 +10,7 @@ use horizon_core::{ConversationFindWorker, FindOutcome, FindQuery, FindRequest, 
 use crate::conversation_view::find::{FindMatchTarget, Occurrence};
 use crate::conversation_view::find_bar::FindCounterText;
 
-use super::{ConversationFindState, SubmittedDocKey};
+use super::{ConversationFindState, Reveal, SubmittedDocKey};
 
 pub(in super::super) fn drain_worker_outcomes(state: &mut ConversationFindState) {
     let Some(rx) = state.reply_rx.as_ref() else {
@@ -133,7 +133,7 @@ pub(super) fn pick_initial_current(state: &mut ConversationFindState) {
             block_id,
             occurrence: Occurrence::Index(0),
         });
-        state.reveal = Some(3);
+        state.reveal = Some(Reveal::NAVIGATION);
     }
 }
 
@@ -156,7 +156,7 @@ pub(super) fn reconcile_current_for_scope(state: &mut ConversationFindState) {
             block_id: target.block_id,
             occurrence: occ,
         });
-        state.reveal = Some(3);
+        state.reveal = Some(Reveal::NAVIGATION);
         return;
     }
     pick_initial_current(state);
@@ -230,7 +230,7 @@ pub(in super::super) fn step_match(state: &mut ConversationFindState, forward: b
                 Occurrence::Last
             },
         });
-        state.reveal = Some(3);
+        state.reveal = Some(Reveal::NAVIGATION);
         return;
     };
 
@@ -271,7 +271,7 @@ pub(in super::super) fn step_match(state: &mut ConversationFindState, forward: b
     };
 
     state.current = Some(next_target);
-    state.reveal = Some(3);
+    state.reveal = Some(Reveal::NAVIGATION);
 }
 
 pub(in super::super) fn compute_counter_text(state: &ConversationFindState) -> FindCounterText {

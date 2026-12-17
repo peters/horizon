@@ -1288,6 +1288,15 @@ variants in Conversation view:
   release its focus and discard edits meant for the disappearing field.
   The user can reopen Find after enlarging the panel. This introduces
   no minimum panel height and changes no terminal dimensions.
+- **Find when a panel changes size (CONV-88).** A resize can wrap
+  earlier messages or move the filters to a second row. The count can
+  stay the same even when the highlighted words leave the visible area.
+  Remember the fully visible match and the panel size for one frame.
+  If a size change hides that same match, use up to three frames to
+  bring it back into view. Resizing alone starts no count. Stop as soon
+  as the match is visible, the reader scrolls or a jump begins. When
+  the reader scrolls away, later resizes respect the reading position.
+  A panel needs room for the highlighted text to show the whole match.
 - **Find in divider labels (`CONV-118`).** The agent program can print a
   longer notice than the label that the reader keeps. Find uses the label
   in `BlockBody::Divider` so that each match has text to highlight.
@@ -4036,6 +4045,13 @@ the draft and pictures. Resizing across both bar widths with an empty query
 preserves the message and offset. One point below the required height,
 no search field takes focus. When a question or approval takes that space,
 a final search keystroke must produce zero terminal bytes.
+
+Run `cargo nextest run -p horizon-ui -- conversation_find_tests::resize`
+and follow `CV-92`. A smaller panel keeps the selected match in view
+without a key press, a recount or any terminal input. After scrolling
+away, shrinking the panel leaves the reader away from the match.
+Pressing `Enter` in Find returns to the only hit. A jump to the last
+reply completes even if it starts while Find is locating the match.
 
 Find in a wide table has this invariant: the whole current match is in the
 visible part of the table after Find goes to it, and a match that is in view

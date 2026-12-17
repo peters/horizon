@@ -25,6 +25,7 @@ use crate::conversation_view::find_bar::{FIND_BAR_HEIGHT_NARROW, FIND_BAR_HEIGHT
 mod caret;
 mod divider;
 mod paging_and_layout;
+mod resize;
 mod short_panel;
 mod table_pan;
 mod tools;
