@@ -1583,7 +1583,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Result: all tests pass. The summary holds at most 9 person messages, newest
   first, plus the folded lane summary when the session has a valid lane line. A
   local slash command is not a message and keeps a lane fresh. A short answer
-  carries the question that it answers. Each text has its limit and shows
+  carries the question that it answers. An ask does not contain the attached
+  file paths: the leading upload paths and the quoted file paths go, and a
+  message with only attached paths is not an ask (`CONV-145`). Each text has
+  its limit and shows
   control characters as visible escapes. The worker keeps the summary on the
   same revision as the document, reuses it when unchanged, and clears it on
   fallback, reset or cancel.

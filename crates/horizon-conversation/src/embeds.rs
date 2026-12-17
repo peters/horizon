@@ -533,7 +533,7 @@ fn push_embed_if_valid(
     true
 }
 
-fn take_leading_attachment_token(input: &str) -> Option<(&str, &str)> {
+pub(crate) fn take_leading_attachment_token(input: &str) -> Option<(&str, &str)> {
     if let Some(after_quote) = input.strip_prefix('\'') {
         let (token, rest) = after_quote.split_once('\'')?;
         if looks_like_composer_attachment(token) {
@@ -553,7 +553,7 @@ fn take_leading_attachment_token(input: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn looks_like_composer_attachment(token: &str) -> bool {
+pub(crate) fn looks_like_composer_attachment(token: &str) -> bool {
     let has_path_prefix = token.starts_with('/') || token.starts_with("~/") || token.starts_with("./");
     has_path_prefix && is_valid_embed_path_syntax(token) && file_extension(embed_file_name(token)).is_some()
 }

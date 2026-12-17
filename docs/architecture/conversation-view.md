@@ -1703,6 +1703,15 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   on `WhyStripState` keyed by
   `(node_id, remote_panel_id, stream_epoch, doc.revision, agent_active)`
   without a change to `ConversationDocument` or sync wire messages.
+- **Attached file paths are not part of an ask (`why/attachments.rs`,
+  `CONV-145`).** A person often attaches a picture before the question. The
+  composer puts the upload path before the message, and the path can fill the
+  one-line summary before the question starts. So the derivation removes the
+  leading attachment paths (the same rule that makes the picture cards of the
+  message) and each quoted path that names a file. The words of the person
+  stay. A message with only attached paths is not an ask. The removed paths do
+  not use the ask limit. A bare path in a sentence, a quoted value that is not a
+  file path and a quoted path inside a word stay.
 - **Flush row, overlay sheet, and cached layout.**
   `app/panels/conversation_why.rs` (called from `show_conversation_body`)
   allocates the strip row above the scrolled list while leaving
@@ -3210,6 +3219,17 @@ without the state word give the same blocks. A clock with a missing or
 short part, or a task row with six leading spaces, stays in the reply. A
 `○` row without a tool is not a tool call. The incremental builder gives the
 same document as a full build.
+
+For `CONV-145`, run `cargo nextest run -p horizon-conversation -- why`.
+`attached_file_paths_leave_the_ask_and_a_picture_only_message_is_no_ask`
+checks that `'<upload>.png' can you fix the pictures?` gives the ask
+`can you fix the pictures?`, that a message with only the quoted upload gives no
+ask, and that a quoted path in the middle of a message goes.
+`attached_paths_do_not_use_the_ask_limit` checks that two long uploads before a
+question longer than the limit give the first `599` characters of the question
+and `…`. Boundary cases: `prose_quotes_and_bare_paths_in_a_sentence_stay`
+keeps `Check /home/demo/tide-pool/config.toml`, `'/model'`, a quoted URL, an
+unclosed quote and a quoted path inside a word unchanged.
 
 For `CONV-144`, run
 `cargo nextest run -p horizon-conversation -- tool_call_pictures finds_only_image_embeds`.

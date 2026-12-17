@@ -21,6 +21,8 @@ use crate::model::{
 use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
 use crate::reader::common::classify_local_command_echo;
 
+mod attachments;
+
 /// Maximum number of person messages retained in a [`WhySummary`]
 /// (the newest ask plus at most [`WHY_MAX_EARLIER`] earlier asks).
 pub const WHY_MAX_ASKS: usize = 9;
@@ -34,6 +36,12 @@ pub const WHY_SHORT_ANSWER_MAX_CHARS: usize = 60;
 
 /// Maximum display character length of [`WhyAsk::text`] (including `…` if cut).
 pub const WHY_ASK_MAX_CHARS: usize = 600;
+
+/// Maximum characters read from one person message before attached file paths
+/// are removed: the ask limit plus room for the most uploads that one message
+/// can carry, each with its two quotes and a separator.
+const WHY_ASK_SCAN_MAX_CHARS: usize =
+    WHY_ASK_MAX_CHARS + DocumentLimits::MAX_EMBEDS_PER_BLOCK * (DocumentLimits::MAX_ASSET_REF_BYTES + 3);
 
 /// Maximum display character length of [`WhyAsk::answers`] and
 /// [`WhyQuestion::text`] (including `…` if cut).
@@ -179,7 +187,7 @@ pub fn derive_why_summary(doc: &ConversationDocument, agent_active: bool) -> Why
                 }
             }
             BlockBody::Person(nodes) => {
-                let Some(text) = extract_person_message_text(nodes) else {
+                let Some(text) = ask_text(nodes) else {
                     continue;
                 };
                 pending_short_answer = None;
@@ -264,10 +272,22 @@ fn question_block_text(question: &Question) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
+/// Text of a person message as one ask: without the attached file paths, or
+/// `None` when nothing else remains or the message is a local slash command.
+fn ask_text(nodes: &[Node]) -> Option<String> {
+    let text = extract_person_text(nodes, WHY_ASK_SCAN_MAX_CHARS)?;
+    let text = sanitize_and_bound(&attachments::strip_attached_paths(&text), WHY_ASK_MAX_CHARS);
+    (!text.is_empty()).then_some(text)
+}
+
 /// Extract bounded, sanitised plain text for a [`BlockBody::Person`] block,
 /// returning `None` if it is empty or a single-line local slash command.
 pub(crate) fn extract_person_message_text(nodes: &[Node]) -> Option<String> {
-    let mut collector = BoundedTextCollector::new(WHY_ASK_MAX_CHARS);
+    extract_person_text(nodes, WHY_ASK_MAX_CHARS)
+}
+
+fn extract_person_text(nodes: &[Node], max_chars: usize) -> Option<String> {
+    let mut collector = BoundedTextCollector::new(max_chars);
     collect_nodes_forward(nodes, 0, &mut collector);
     let has_line_break = collector.has_line_break();
     let truncated = collector.was_truncated();
@@ -1023,6 +1043,40 @@ mod tests {
                 "Check /home/demo/tide-pool/config.toml",
             ]
         );
+    }
+
+    #[test]
+    fn attached_file_paths_leave_the_ask_and_a_picture_only_message_is_no_ask() {
+        let upload = "/home/demo/.cache/horizon/panel-files/node-0123/panel-4567/89ab-cdef.png";
+        let doc = doc_with_blocks(vec![
+            person_block(
+                1,
+                &format!("'{upload}' can you fix the pictures? tapping them does nothing"),
+            ),
+            agent_block(2, "Looking at it."),
+            person_block(3, &format!("'{upload}'")),
+            person_block(4, "compare '/tmp/demo/before.png' with the new build"),
+        ]);
+        let summary = derive_why_summary(&doc, false);
+        let texts: Vec<&str> = summary.asks.iter().map(|a| a.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec![
+                "compare with the new build",
+                "can you fix the pictures? tapping them does nothing",
+            ]
+        );
+    }
+
+    #[test]
+    fn attached_paths_do_not_use_the_ask_limit() {
+        let upload = format!("'/home/demo/.cache/horizon/{}/89ab-cdef.png' ", "d".repeat(400));
+        let question = "q".repeat(WHY_ASK_MAX_CHARS + 10);
+        let doc = doc_with_blocks(vec![person_block(1, &format!("{upload}{upload}{question}"))]);
+        let summary = derive_why_summary(&doc, false);
+        let text = &summary.asks[0].text;
+        assert_eq!(text.chars().count(), WHY_ASK_MAX_CHARS);
+        assert!(text.starts_with("qqq") && text.ends_with('…'), "{text}");
     }
 
     #[test]
