@@ -1310,6 +1310,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      An open form keeps its existing controls. A fenced example stays
      code. Run `cargo nextest run --locked -p horizon-conversation --test
      codex_question_history` for the cut, mixed style and update cases.
+- **CV-130** Check the line breaks of an indented example.
+  Run `cargo test -p horizon-conversation --test indented_reply`.
+  In an isolated panel, print a one-color reply with a blank row,
+  then `A poem:` at the two-space offset. Use four, six and four spaces
+  for the next three rows. Conversation must show the label and the
+  three lines in one code block. The middle line starts two spaces
+  farther to the right than the other two. Repeat with list items
+  or a single indented sentence. These must stay outside code.
 - **CV-128** Open a Conversation panel on the home. Ask the agent to
   `Make a list. Put Fruit and Bread at the top level. Put Apples under
   Fruit and Pears under Apples. After a blank line put Lemons at the

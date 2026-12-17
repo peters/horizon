@@ -3,6 +3,7 @@
 
 pub(crate) mod tables;
 
+mod indented;
 mod prose_row;
 
 use std::collections::{HashMap, HashSet};
@@ -585,6 +586,13 @@ fn mark_code(
         );
     }
     run.flush(&mut out, &mut in_code);
+    indented::mark_examples(
+        &mut out[..end],
+        terminal_lines,
+        &answer_indices,
+        prose_color,
+        &mut in_code,
+    );
     (out, in_code)
 }
 

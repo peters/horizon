@@ -704,6 +704,16 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   text in a prompt, a quote or a fenced block keeps its hashes.
   A bold example with exactly the same shape as a heading can look
   like one. **Terminal** keeps the original text.
+- **Indented examples (`CONV-125`).** The program can print an example
+  and the surrounding reply in one color. Keep the example in a code
+  block when a blank row precedes a label that ends in a colon at the
+  usual two-space offset. Require at least two rows with two more
+  spaces. Each row, including the label, must start with a letter
+  after the spaces. The text must have the same non-default prose
+  color, without extra styles, a background or links. Keep the
+  relative indentation. A single indented row or a list is not
+  sufficient. A paragraph with the same layout can look like an
+  example. Terminal keeps the source rows.
 - **Lists inside a reply (`CONV-123`).** For Claude Code and Codex, first
   apply the wrap rule above. Keep the column of each separate list marker
   after the two spaces at the left of the reply. Count spaces only.
@@ -3110,6 +3120,12 @@ must stay visible after the page arrives. Check the return to live with
 four lines in the input field. Check the first command and the first
 line of its result. Repeat after a small scroll. The header must stay
 in place when these lines fit.
+
+For `CONV-125`, run
+`cargo test -p horizon-conversation --test indented_reply` and
+[CV-130](../testing/procedures/conversation-view.md#63-drawing).
+Check the line breaks and relative indentation in a one-color example.
+A link or a list must keep its usual behavior.
 
 For `CONV-123`, run
 `cargo test -p horizon-conversation --test list_depth` and
