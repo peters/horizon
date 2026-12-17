@@ -3,7 +3,7 @@
 
 pub(crate) mod codex;
 pub(crate) mod tail;
-mod uploads;
+pub(crate) mod uploads;
 
 use std::collections::BTreeMap;
 

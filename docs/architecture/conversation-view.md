@@ -2869,6 +2869,17 @@ sizes a picture from its original pixel dimensions (`original_width` x
   `/Library/Caches` suffix is allowed. Other breaks in the root need
   a matching root already read in this group. The path alone
   never establishes permission to open a file.
+  The Claude Code reader applies the same rule to its person turn.
+  Claude Code breaks a long row itself and indents each further row
+  by two cells, so without this rule the path keeps a space and names
+  a file in the private upload tree that is not the upload. The tool
+  call and the result rows of a tool can also break an upload path,
+  for example in `Read(~/.cache/...)` or in the result rows below `⎿`.
+  The embed scan of a tool joins the parts only when the result is
+  one complete upload path, with or without a `~/` home. A break in
+  the user-controlled part of the root is never joined, because a real
+  space is possible there. A tool row therefore gives the upload, not
+  a relative fragment of its name that names no file.
 - **Standalone picture preview window.** The composer uses the same
   [picture preview](device-sync.md#picture-preview-on-the-away-desktop)
   as a file from a home. Its window has the proportions of the Horizon
@@ -3257,6 +3268,19 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-32`, run
+`cargo nextest run -p horizon-conversation --test wrapped_uploads` and
+`cargo nextest run -p horizon-core -- sync_own_uploads`. A Claude Code
+person turn that breaks one to three upload paths at each row width from
+38 to 330 cells gives the same text and the same paths as one unbroken
+row. A `Read(...)` call and the result rows below `⎿` that break a `~/`
+upload path at each width give that path and no fragment of it. On the
+home, the picture of the own upload is `Ok` from the person turn, from
+the tool call and from the result rows. The upload of another panel and
+a file in another state folder of Horizon stay `NotAllowed`. A break in the user-controlled part
+of the root, a panel folder name that is one digit short, and two complete
+paths are not joined.
 
 For `CONV-37`, run `cargo nextest run -p horizon-ui -- redrawn_reply`
 and [CV-51](../testing/procedures/conversation-view.md#66-performance).

@@ -470,6 +470,61 @@ fn sync_conversation_file_refusals_filesystem_refuse_list_owner_and_sizes() {
 }
 
 #[test]
+fn sync_conversation_file_serves_the_own_upload_and_refuses_other_horizon_state() {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    use crate::conversation_assets::PanelUploadScope;
+    use crate::sync::panel_upload::{node_folder, panel_folder, upload_root};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let home = tmp.path().join("home");
+    let work = home.join("work");
+    fs::create_dir_all(&work).expect("work");
+    let uploads = upload_root(&home, None);
+    let name = "11111111-1111-4111-8111-111111111111.png";
+    let node = uploads.join(node_folder(NODE).expect("node"));
+    let files = [
+        (node.join(panel_folder(NODE, PANEL).expect("panel")), b"own".as_slice()),
+        (
+            node.join(panel_folder(NODE, "panel-2").expect("other panel")),
+            b"other".as_slice(),
+        ),
+        (home.join(".cache/horizon/other"), b"state".as_slice()),
+    ];
+    let mut assets = Vec::new();
+    for (folder, data) in &files {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)
+            .expect("folder");
+        fs::write(folder.join(name), data).expect("write");
+        assets.push(folder.join(name).display().to_string());
+    }
+    let embeds = assets.iter().map(|a| sent_file_embed(a, other_file_kind())).collect();
+    let sent = assets.iter().map(|a| AssetRef::new(a.as_str())).collect();
+    let (mut publisher, epoch) = make_publisher_with_doc(&home, 1024, vec![make_doc(1, embeds, sent)]);
+    let mut reg = make_reg(Some(work));
+    let scope = PanelUploadScope::new(Some(uploads), Some(home.clone()), NODE, PANEL);
+    reg.conversation_assets = reg.conversation_assets.with_panel_upload(scope);
+    let now = Instant::now();
+
+    let c = submit_and_wait_first_chunk(&mut publisher, &reg, &request_msg(epoch, 1, 10, 0, 40, 1024), now);
+    assert_eq!(c.outcome, ConversationFileOutcome::Ok as i32);
+    assert_eq!(c.data, b"own");
+    for (index, request_id) in [(1, 41), (2, 42)] {
+        let c = submit_and_wait_first_chunk(
+            &mut publisher,
+            &reg,
+            &request_msg(epoch, 1, 10, index, request_id, 1024),
+            now,
+        );
+        assert_eq!(c.outcome, ConversationFileOutcome::Refused as i32, "embed {index}");
+        assert!(c.data.is_empty());
+    }
+}
+
+#[test]
 fn sync_conversation_file_idle_and_total_timeouts_end_transfer() {
     let tmp = TempDir::new().expect("tempdir");
     let home = tmp.path().join("home");

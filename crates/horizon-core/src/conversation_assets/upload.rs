@@ -334,5 +334,6 @@ fn open_verified_upload_leaf(
             byte_len,
         },
         file,
+        own_upload: true,
     })
 }

@@ -690,6 +690,7 @@ fn open_verified_file_unix(
             byte_len,
         },
         file: File::from(file_fd),
+        own_upload: false,
     })
 }
 
@@ -788,6 +789,7 @@ fn walk_confined_in_dir(
                             byte_len,
                         },
                         file,
+                        own_upload: false,
                     });
                 } else {
                     return Err(AssetResolveError::NotRegularFile);

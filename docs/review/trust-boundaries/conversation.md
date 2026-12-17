@@ -324,7 +324,11 @@ workstation. The receiver examines the block again.
   decimal part plus optional space and `B`, `KB`, `MB`, or `GB`, or an integer
   plus space and `byte` or `bytes`), tool call arguments and preview lines
   naming image files, and Markdown images with `asset:` or valid local file
-  paths) and never scans bare paths in free prose. One function
+  paths) and never scans bare paths in free prose. When a tool call or its
+  preview lines break a path over rows, the scan joins the parts only when
+  the result is one complete Device Sync upload path, and never across a
+  break in the user-controlled part of the root. The joined path is still
+  only a request for the resolver, which grants nothing from the text. One function
   (`split_agent_sent_file_line`) decides sent-file markers for both the agent
   prose path and `collect_agent_sent_files`, and one shared pass applies
   `DocumentLimits::MAX_EMBEDS_PER_BLOCK` (16) and
@@ -943,7 +947,8 @@ by the agent. The same panel and file checks apply to every request.
   **Open**. Over Device Sync, a home that declares `conversation-files-v1` can
   serve an `agent_sent_files` entry to a subscribed `DeviceRole::Full` away
   device through `horizon-hub` (subject to the home refuse list, regular-file,
-  owner, and size checks). The rule never grants
+  owner, and size checks; the refuse list does not apply to the panel's own
+  upload, which the resolver matched by the identity of its opened folder). The rule never grants
   access from PERSON blocks, tool output, or quoted output.
 - **Panel sources and non-blocking resolver-gated Open.** One shared source in
   `horizon-core::conversation_assets` (`PanelConversationAssetSource`, reached

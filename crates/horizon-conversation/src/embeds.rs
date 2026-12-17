@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::model::{AgentKind, AssetRef, DocumentLimits, Embed, EmbedKind, ToolCall};
+use crate::reader::agent_common::uploads::rejoin_split_upload_paths;
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawDocument, RawParagraph};
 
@@ -254,8 +255,19 @@ pub fn find_embeds_in_tool_call(call: &ToolCall, max_embeds: usize) -> Vec<Embed
     let mut out = Vec::new();
     let mut seen = HashSet::new();
 
-    let dir = scan_tool_argument(&call.argument, &mut out, &mut seen, limit);
-    for line in &call.preview {
+    let argument = rejoin_split_upload_paths(&call.argument);
+    let dir = scan_tool_argument(
+        argument.as_deref().unwrap_or(&call.argument),
+        &mut out,
+        &mut seen,
+        limit,
+    );
+    let preview = rejoin_split_upload_paths(&call.preview.join("\n"));
+    let lines: Vec<&str> = match &preview {
+        Some(text) => text.split('\n').collect(),
+        None => call.preview.iter().map(String::as_str).collect(),
+    };
+    for line in lines {
         if out.len() >= limit {
             break;
         }

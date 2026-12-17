@@ -16,6 +16,7 @@ use marker::detect_marker_at;
 use std::ops::Range;
 
 use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
+use crate::reader::agent_common::uploads::UploadRows;
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_border, is_empty_prompt_line, is_hint_line,
     skip_leading_banner, trim_right, trim_spaces,
@@ -314,6 +315,7 @@ struct ClaudeParserState {
     pending_redraw_seam: bool,
     active_is_bare_local_echo: bool,
     notice_span: notice_span::ClaudeNoticeSpan,
+    upload_rows: UploadRows,
 }
 
 struct ClaudeBodyCtx<'a> {
@@ -338,6 +340,7 @@ impl ClaudeParserState {
             pending_redraw_seam: false,
             active_is_bare_local_echo: false,
             notice_span: notice_span::ClaudeNoticeSpan::default(),
+            upload_rows: UploadRows::default(),
         }
     }
 
@@ -415,9 +418,11 @@ impl ClaudeParserState {
     }
 
     fn flush(&mut self) {
+        let uploads = std::mem::take(&mut self.upload_rows);
         if let Some(block) = self.active.take()
-            && let Some(content) = block.finish()
+            && let Some(mut content) = block.finish()
         {
+            uploads.finish(&mut content);
             self.push_block(RawBlock {
                 id: self.active_start_line,
                 content,
@@ -613,6 +618,7 @@ impl ClaudeParserState {
                 };
                 block.append_continuation(plain, terminal_line, colors, idx, Some(&mut forward));
             } else {
+                self.upload_rows.record(block);
                 block.append_continuation(plain, terminal_line, colors, idx, None);
             }
         } else {

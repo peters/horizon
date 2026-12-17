@@ -2,7 +2,10 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, AssetRef, BlockBody, ConversationDocument, IncrementalDocumentBuilder, Node};
+use horizon_conversation::{
+    AgentKind, AssetRef, BlockBody, ConversationDocument, DocumentLimits, IncrementalDocumentBuilder, Node, ToolCall,
+    find_embeds_in_tool_call,
+};
 
 fn upload(n: usize, extension: &str) -> String {
     format!(
@@ -181,4 +184,109 @@ fn wrapped_uploads_never_join_distinct_paths_or_guess_a_cache_folder() {
         let doc = build(AgentKind::Codex, &render(&msg), None);
         assert!(!assets(person(&doc)).contains(&fabricated.as_str()), "{msg}");
     }
+}
+
+fn claude_screen(prompt: &str, tool_rows: &str) -> TerminalLines {
+    let screen = format!("● Ready.\n\n❯ {prompt}\n\n{tool_rows}\n● Received.\n");
+    TerminalLines::from_raw_lines(18, screen.lines())
+}
+
+/// Break `text` into rows of `width` bytes like Claude Code does: the first
+/// row gets `first`, each further row gets the hanging indent `rest`.
+fn rows(first: &str, rest: &str, text: &str, width: usize) -> String {
+    let rows: Vec<&str> = text
+        .as_bytes()
+        .chunks(width)
+        .map(|part| std::str::from_utf8(part).expect("ASCII"))
+        .collect();
+    format!("{first}{}\n", rows.join(&format!("\n{rest}")))
+}
+
+fn all_assets(doc: &ConversationDocument) -> Vec<&str> {
+    doc.blocks
+        .iter()
+        .flat_map(|block| match &block.body {
+            BlockBody::Agent(nodes) | BlockBody::Person(nodes) => assets(nodes),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+#[test]
+fn wrapped_uploads_keep_the_claude_prompt_paths() {
+    let paths = [upload(1, "png"), upload(2, "jpg"), upload(3, "PDF")];
+    for quoted in [true, false] {
+        let prompt = if quoted {
+            format!("'{}'", paths.join("' '"))
+        } else {
+            paths.join(" ")
+        };
+        let ask = |text: &str| claude_screen(&format!("{text} why does it say that?"), "");
+        let single = build(AgentKind::Claude, &ask(&prompt), None);
+        assert_eq!(assets(person(&single)), paths);
+        for width in 38..=330 {
+            let doc = build(AgentKind::Claude, &ask(&wrap(&prompt, width)), None);
+            assert_eq!(person(&doc), person(&single), "width={width}, quoted={quoted}");
+        }
+    }
+}
+
+#[test]
+fn wrapped_uploads_in_claude_tool_rows_name_the_upload() {
+    let path = upload(1, "png");
+    let home_path = path.replacen("/home/reader", "~", 1);
+    let prompt = format!("'{path}' why does it say that?");
+    for width in 20..=home_path.len() + 2 {
+        for tool_rows in [
+            format!(
+                "{}{}",
+                rows("● Reading ", "  ", &home_path, width),
+                rows("  ⎿  ", "     ", &home_path, width)
+            ),
+            format!(
+                "{}  ⎿  Read image (12KB)\n",
+                rows("● Read(", "  ", &format!("{home_path})"), width)
+            ),
+        ] {
+            let doc = build(AgentKind::Claude, &claude_screen(&prompt, &tool_rows), None);
+            assert_eq!(doc.validate(), Ok(()));
+            assert_eq!(
+                all_assets(&doc),
+                [path.as_str(), home_path.as_str()],
+                "width={width}\n{tool_rows}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wrapped_uploads_in_tool_rows_never_join_distinct_paths_or_guess_a_home() {
+    let path = upload(1, "png");
+    let other = upload(2, "png");
+    let read = |argument: String, preview: Vec<String>| {
+        let call = ToolCall {
+            name: "Read".to_owned(),
+            argument,
+            preview,
+        };
+        find_embeds_in_tool_call(&call, DocumentLimits::MAX_EMBEDS_PER_BLOCK)
+            .into_iter()
+            .map(|embed| embed.asset.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        read(String::new(), vec![path.clone(), other.clone()]),
+        [path.clone(), other]
+    );
+    let spaced = path.replace("/home/reader/", "/home/rea der/");
+    assert_eq!(read(format!("'{spaced}'"), Vec::new()), std::slice::from_ref(&spaced));
+    let (head, tail) = spaced.split_at(spaced.find(" der/").expect("space"));
+    assert!(!read(String::new(), vec![head.to_owned(), tail.trim_start().to_owned()]).contains(&path));
+    let cut = path.len() - 7;
+    let short_panel = path.replacen(&"a".repeat(64), &"a".repeat(63), 1);
+    let joined = read(
+        String::new(),
+        vec![short_panel[..cut].to_owned(), short_panel[cut..].to_owned()],
+    );
+    assert!(!joined.contains(&short_panel));
 }

@@ -263,6 +263,10 @@ pub struct ResolvedAsset {
 pub struct OpenedAsset {
     pub resolved: ResolvedAsset,
     pub file: File,
+    /// The file is an upload of the requesting panel, matched by the
+    /// identity of that panel's own upload folder. That folder is below a
+    /// refused folder of Horizon, so the refuse list must not apply to it.
+    pub own_upload: bool,
 }
 
 /// User-facing failure classification for a conversation image embed.
