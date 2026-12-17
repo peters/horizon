@@ -293,7 +293,11 @@ impl ToolDir {
         if unknown {
             return Self::Unknown;
         }
-        let target = if target == "/" { target } else { target.trim_end_matches('/') };
+        let target = if target == "/" {
+            target
+        } else {
+            target.trim_end_matches('/')
+        };
         if target.starts_with('/') || target.starts_with('~') {
             return Self::Changed(target.to_owned());
         }
@@ -362,13 +366,7 @@ fn scan_tool_argument(text: &str, out: &mut Vec<Embed>, seen: &mut HashSet<Strin
     dir
 }
 
-fn scan_tool_preview_line(
-    line: &str,
-    dir: &ToolDir,
-    out: &mut Vec<Embed>,
-    seen: &mut HashSet<String>,
-    limit: usize,
-) {
+fn scan_tool_preview_line(line: &str, dir: &ToolDir, out: &mut Vec<Embed>, seen: &mut HashSet<String>, limit: usize) {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return;
@@ -1025,7 +1023,13 @@ mod tests {
 
     #[test]
     fn tool_call_pictures_skip_patterns_and_bare_result_names() {
-        assert!(tool_assets("ls themepreview-*-inbox.png shot-[12].png icon-{a,b}.png out/?.png", &[]).is_empty());
+        assert!(
+            tool_assets(
+                "ls themepreview-*-inbox.png shot-[12].png icon-{a,b}.png out/?.png",
+                &[]
+            )
+            .is_empty()
+        );
         assert!(tool_assets("ls shots", &["bar.png", "check-ios-01.jpg  check-ios-02.jpg"]).is_empty());
         assert_eq!(
             tool_assets("render", &["Wrote bar.png", "shots/check-ios-01.jpg", "shots/*.png"]),
@@ -1046,7 +1050,12 @@ mod tests {
         assert_eq!(tool_assets("cd; open a.png", &[]), ["~/a.png"]);
         assert_eq!(tool_assets("cd", &["Wrote a.png"]), ["~/a.png"]);
         assert_eq!(tool_assets("cd / && open a.png", &[]), ["/a.png"]);
-        for unknown in ["cd \"$OUT\" && open a.png", "cd - && open a.png", "cd .. && open a.png", "cd ~other && open a.png"] {
+        for unknown in [
+            "cd \"$OUT\" && open a.png",
+            "cd - && open a.png",
+            "cd .. && open a.png",
+            "cd ~other && open a.png",
+        ] {
             assert!(tool_assets(unknown, &["Wrote b.png"]).is_empty(), "{unknown}");
         }
         assert_eq!(tool_assets("cd \"$OUT\" && open /abs/c.png", &[]), ["/abs/c.png"]);
