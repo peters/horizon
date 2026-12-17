@@ -26,9 +26,16 @@ pub(crate) const fn is_chromatic_color(color: TerminalColor) -> bool {
     r.abs_diff(g) >= MIN_SPREAD || g.abs_diff(b) >= MIN_SPREAD || b.abs_diff(r) >= MIN_SPREAD
 }
 
+/// Return `true` for the default foreground or a gray that a color theme
+/// writes in its place, for example Codex's own text color in a themed
+/// terminal.
+pub(crate) const fn is_neutral_foreground(color: TerminalColor) -> bool {
+    !matches!(color, TerminalColor::DefaultBackground) && !is_chromatic_color(color)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{TerminalColor, is_chromatic_color};
+    use super::{TerminalColor, is_chromatic_color, is_neutral_foreground};
 
     #[test]
     fn only_ansi_accents_have_color() {
@@ -46,6 +53,25 @@ mod tests {
             for (r, g, b) in [(100, high, 110), (110, 100, high), (high, 110, 100)] {
                 assert_eq!(is_chromatic_color(TerminalColor::Rgb(r, g, b)), expected);
             }
+        }
+    }
+
+    #[test]
+    fn a_theme_gray_is_a_neutral_foreground() {
+        for color in [
+            TerminalColor::DefaultForeground,
+            TerminalColor::Rgb(224, 230, 241),
+            TerminalColor::Ansi(7),
+            TerminalColor::Ansi(250),
+        ] {
+            assert!(is_neutral_foreground(color), "{color:?}");
+        }
+        for color in [
+            TerminalColor::DefaultBackground,
+            TerminalColor::Rgb(99, 168, 248),
+            TerminalColor::Ansi(4),
+        ] {
+            assert!(!is_neutral_foreground(color), "{color:?}");
         }
     }
 }

@@ -2513,19 +2513,39 @@ open. A blocking choice card would take keys that belong to a new message.
   plural. A cut note must end in `…` and agree with the start of the
   full note. Other text after the hint keeps the row from the group.
   Only a complete group can offer **Answer**.
-- While Codex compacts its context, the activity has two rows:
-  `• Compacting context (4s • esc to interrupt)` and the dim row
-  `  └ Making room to continue.` The second row must agree exactly,
-  without a link. Accept it only below that status. Remove both rows
-  with the group. Other second rows keep the text in the reply.
+- A status can have dim detail rows. While Codex compacts its context,
+  the activity is `• Compacting context (4s • esc to interrupt)` and the
+  dim row `  └ Making room to continue.` Codex 0.178 also writes the
+  running command, for example `  └ /bin/bash -lc '…'`. Accept at most
+  three detail rows: one dim `  └ ` row with text and up to two dim rows
+  indented by four spaces, without a link. Do not check the text. The
+  bold `esc` of the status row proves the group. Remove the status and
+  its detail rows with the group. The same rule removes a status with
+  detail rows directly above the input field. Before, only the exact
+  compaction row was accepted, so the command row and the status stayed
+  in the reply on away devices.
+- Codex 0.178 in a terminal with a color theme writes its bold keys
+  (`esc`, `shift+←`) in the theme's text color, for example
+  `224;230;241`, not in the default color. The neutral RGB band rule
+  above already reads its input field. Accept a gray
+  that is not chromatic (the reader's color threshold) in place of the
+  default color. A colored key or a key without bold stays text.
+  It can also leave the last tool result directly above the status.
+  Accept the group after a tool result as after a closed tool row.
 - A redraw can leave the counter without its previews. At the live box
   check for the same three controls below a full activity row. Require
   a colored count and bold `esc` and `shift+←` keys. Keep the earlier
   reply and any tool summary. Put the count and shortcut in a divider
-  outside the reply. The notice owns no input. An activity row above
-  a queue does not by itself put the field in the working state.
-  A live interrupt footer below the field keeps the usual working
-  rules for Stop, Esc and Send. A remaining partial preview, a fence,
+  outside the reply. The notice owns no input. The proved status row
+  stays the status of the document, so the panel is working: Stop and
+  Esc keep their usual path and Send waits. Codex 0.178 shows
+  `? for shortcuts` below the field also while it works, and its status
+  row has a running timer, so the footer cannot prove an idle agent.
+  Before, the field accepted a message unless an interrupt footer was
+  present. The hook status of a real session already gave the working
+  state, so the document now agrees with it. No new card shape is used:
+  a card for a count without previews needs question titles that the
+  terminal does not show, and the wire and the clients require them. A remaining partial preview, a fence,
   tool output and a plain-text copy keep their text.
   A fully opened form has the title **Question in Terminal**.
 - Replace only this group with one last question block. The block ID is the
@@ -3676,6 +3696,15 @@ plural or more text must give no card and no divider.
 `codex_queue_allows_one_empty_row_above_the_input_box` gives the same
 blocks with and without the empty row above the box. Two rows, text or
 a link in that row give no card and no divider.
+`codex_themed_live_tail` reads synthetic Codex 0.178 screens with a color
+theme: a banded or ruled input field, a status with and without a
+command row, and a count-only queue. Each reply is the same as without
+the live rows, the status stays the live status, and the queue gives
+the divider for any count. A colored or plain key, or a detail row that
+is not dim, keeps the text. `codex_compaction_detail_must_be_one_dim_detail_row`
+rejects a plain, linked, repeated or wrongly indented detail row.
+`codex_queue_without_previews_keeps_the_live_status_escape_and_stop`
+checks Working, Enter and Esc with both footers.
 
 For CONV-137, follow [CV-142](../testing/procedures/conversation-view.md).
 Try the button while the status symbol moves. The two local redraw tests

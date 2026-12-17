@@ -2,7 +2,9 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, BlockId, ConversationDocument, IncrementalDocumentBuilder};
+use horizon_conversation::{
+    AgentKind, BlockBody, BlockId, ConversationDocument, IncrementalDocumentBuilder, StatusLine,
+};
 
 const REPLY: &str = "• We can make a badge.";
 const QUESTION: &str = "? Which name would you put on the small round badge for\n  the annual garden fair?";
@@ -218,6 +220,8 @@ fn codex_queue_points_to_terminal_when_only_the_live_controls_remain() {
         format!("{REPLY}\n{SUMMARY}"),
         format!("{REPLY}\n\n{QUESTION}\n\n{SUMMARY}"),
         format!("{REPLY}\n\n\x1b[2m    ▸ Ran ls\x1b[0m"),
+        // Codex 0.178 keeps the last tool result right above the status.
+        "• Called list()\n  └ These are the last lines.".to_owned(),
     ] {
         let baseline = read(&format!("{prior}\n{COMPOSER}"));
         for screen in [
@@ -238,13 +242,18 @@ fn codex_queue_points_to_terminal_when_only_the_live_controls_remain() {
                 "1 question"
             };
             assert_eq!(notice, &format!("{count} waiting. Use Shift+Left in Terminal."));
-            assert!(doc.status.is_none());
-            let busy = read(&format!("{screen}\n  ← for agents · esc to interrupt"));
-            assert_eq!(busy.blocks, doc.blocks);
-            assert!(busy.status.is_some_and(|s| s.is_active_work()));
-            let idle = read(&format!("{screen}\n  ← for agents · ? for shortcuts"));
-            assert_eq!(idle.blocks, doc.blocks);
-            assert!(idle.status.is_none());
+            // The proved status row stays the status, so Stop and Escape
+            // keep their usual path. Codex 0.178 shows `? for shortcuts`
+            // below the field also while it works.
+            let working = |status: Option<&StatusLine>| {
+                status.is_some_and(|s| s.text == "Checking colors    (9s • esc to interrupt)" && s.is_active_work())
+            };
+            assert!(working(doc.status.as_ref()), "{doc:?}");
+            for footer in ["  ← for agents · esc to interrupt", "  ← for agents · ? for shortcuts"] {
+                let other = read(&format!("{screen}\n{footer}"));
+                assert_eq!(other.blocks, doc.blocks);
+                assert!(other.status.is_some_and(|s| s.is_active_work()));
+            }
         }
     }
 }
@@ -266,7 +275,6 @@ fn codex_queue_keeps_partial_or_quoted_controls_as_text() {
         source.replace("to interrupt", "to pause"),
         source.replace(COMPOSER, ""),
         source.replace(REPLY, "• ~~~"),
-        source.replace(REPLY, "• Called list()\n  └ These are the last lines."),
         source.replace(REPLY, "• Old reply\n\n? First?\n\n? Second?"),
         source
             .replace(REPLY, "• Old reply\n\n? First?\n\n  • Red")

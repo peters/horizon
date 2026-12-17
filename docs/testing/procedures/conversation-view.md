@@ -2337,20 +2337,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   16. Repeat the first two steps with `--activity --no-preview`. Wait
       for the timer to disappear. Check that the summary stays in view.
       A divider shows the count and shortcut. There is no **Answer**
-      button or copy of the controls in the reply. Send the word
-      `Draft` with Enter. Check in **Terminal** that the stand-in shows
-      `One message received.` and the group is still waiting. There is
-      no Shift+Left, second message or extra Enter. Return to
-      **Conversation**, enter a new draft and select **Terminal**.
+      button or copy of the controls in the reply. The activity row is
+      the panel status: **Stop** is available. Type `Draft` and push
+      Enter. Check in **Terminal** that the stand-in shows no message
+      and the group is still waiting. There is no Shift+Left or Enter.
       Press Shift+Left in Terminal. Return to **Conversation** and check
       that the draft is intact and the form appears once.
       Repeat with `--activity --no-preview --busy` on a fresh stand-in
-      with a draft and with an empty field. The interrupt footer keeps
-      **Stop** available. Enter must leave the draft unsent.
+      with a draft and with an empty field. The interrupt footer gives
+      the same result. Enter must leave the draft unsent.
       Press Esc twice within 300 ms. Check that the stand-in shows no
       unexpected input and a draft stays intact. The captured terminal test
-      `codex_queue_without_previews_keeps_escape_and_the_stop_window`
-      checks the exact bytes for both cases.
+      `codex_queue_without_previews_keeps_the_live_status_escape_and_stop`
+      checks the exact bytes for both footers.
   17. Start a real agent in default mode with a low automatic compaction
       limit. Ask it to ask one question about a fruit with two choices,
       and then to run short commands until it compacts its context.
@@ -2362,6 +2361,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       compaction status, queue or input box text. Run
       `cargo nextest run -p horizon-conversation --test codex_compaction_queue`
       for the captured screens.
+  18. Use a terminal with a color theme that writes the Codex text in
+      a gray, not in the default color. Start a real Codex 0.178 agent
+      with a long task. Wait for the live status. Then let it ask three
+      questions until only the count `? 3 questions` stays above the
+      input field. Examine the panel in **Conversation** on the desktop
+      and on an away device.
+      Result: the reply ends with the last reply text or tool call. It
+      contains no status row, `└` command row, queue rows or
+      `› Ask Codex to do anything`. The status line shows the live
+      status. **Stop** is available. With the queue, the divider shows
+      `3 questions waiting. Use Shift+Left in Terminal.` Run
+      `cargo nextest run -p horizon-conversation --test codex_themed_live_tail`
+      for the synthetic screens.
 - **CV-142** Open a waiting group during a local redraw (CONV-137).
   1. Follow CV-132 steps 9 and 10 on a local desktop with a fresh test
      panel. Type `Draft 23` while the questions wait. Click **Answer**

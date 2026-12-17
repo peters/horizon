@@ -42,6 +42,20 @@ the previews directly above the status. On the second screen, replies
 are between the previews and the status. The two status rows of the
 footer with the model and the folder are omitted.
 
+## Codex 0.178 with a color theme
+
+The `codex-themed-*.txt` screens follow the layout of Codex 0.178.0 in a
+terminal with a color theme, at 126 columns. The text is synthetic. The
+program writes its bold keys (`esc`, `shift+←`, `›`) in the theme's
+neutral text color `224;230;241`, not in the default color. The input
+field is a band with the background `43;47;55`; the `-rule` screen
+draws it between two horizontal lines. `-working` screens show only the
+live status. `-detail` screens add the dim command row
+`  └ /bin/bash -lc '…` below the status. `-queue` screens show a queued
+group with only the count `? 3 questions` and the hint `shift+← to
+answer`, without question previews. A tool result is directly above the
+status. Two footer rows follow the field. See `CONV-127`.
+
 ## Codex 0.178 compaction and a single question
 
 `codex-compaction-queue-previews.txt`,

@@ -1220,8 +1220,13 @@ until validated.
   copy of the complete group at this position can look the same.
   If the previews disappear, the full status, a colored count and bold
   keys above the live box can give a divider with a fixed shortcut.
-  A perfect copy of the controls can also trigger that notice. It
-  leaves ordinary messages, Stop and all input checks unchanged.
+  The keys can be bold in the default color or a neutral theme gray.
+  A perfect copy of the controls can also trigger that notice. The
+  status row stays the document status, so the panel is working: Send
+  waits and Stop or Esc sends only the usual interrupt, the same as a
+  live status directly above the box. The divider adds no key and no
+  action. Up to three dim detail rows without links below a status are
+  removed with it. Their text is not read.
   Never expose a queued action, permission, default choice or free-text
   answer on that evidence. The open form can name an existing unknown
   prompt only after its full menu passes the checks outside a fence.
