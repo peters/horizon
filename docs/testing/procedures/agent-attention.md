@@ -653,6 +653,39 @@ panel.
    `working` and the panel to **Working**. `Stop` on the new `prompt_id` moves
    the work record to `finished` and the panel to **Done**.
 
+### 6.12 A12: Claude Code turn from another session after Stop
+
+1. Start the candidate with `--new-session` on a workspace `Alpha` with one
+   `Claude` panel and a workspace `Beta` with one `Shell` panel. In a second
+   `Claude` session outside the candidate, join the same team as the `Claude`
+   panel.
+
+   Result: Both sessions show in the team.
+
+2. Start a short `Claude` turn in the panel, let it end, and click `Beta`.
+
+   Result: After `Stop`, the work record shows `finished` and the row shows
+   **Done**.
+
+3. From the second session, send the panel a message that asks it to run
+   `sleep 30` in `Bash`.
+
+   Result: The turn starts with no `UserPromptSubmit` on the prompt ID of the
+   turn before it. After the `PreToolUse` of the main agent, the work record
+   keeps `finished` with `stop_review` set to `possible_continuation`, and the
+   panel row, the title bar and the workspace row show **Working** with the
+   time of the tool event.
+
+4. Wait until the turn ends.
+
+   Result: After `Stop`, `stop_review` is `clear`, and the row shows **Done**
+   with the time of that `Stop`.
+
+5. Repeat step 3 and press `Esc` in the panel while `sleep 30` runs.
+
+   Result: After the interrupt, the row shows **Done** or **Idle**, not
+   **Working**.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -706,6 +739,9 @@ panel.
   queued turn runs a tool that asks for permission; shows **Working**, **Needs
   you**, and **Done** cleanly without sticking in **Working** or **Needs you**;
   and keeps normal no-`Esc` queued hand-over and open tool tracking unchanged.
+- 6.12 shows **Working** while a `Claude` turn that a message from another
+  session started after `Stop` runs main agent tools, keeps the work record at
+  `finished`, and shows **Done** after the next `Stop` or an interrupt.
 
 ## 8. Cleanup
 

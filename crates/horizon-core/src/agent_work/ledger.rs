@@ -480,7 +480,7 @@ impl TurnLedger {
             self.queued_prompt = false;
             return;
         }
-        let prev = (self.generation, self.state, self.background_tasks > 0);
+        let prev = (self.generation, self.shown_state(), self.background_tasks > 0);
         let mut is_new_prompt = false;
         let session_changed = !self.session_id.is_empty() && self.session_id != event.session_id;
         if session_changed {
@@ -636,7 +636,7 @@ impl TurnLedger {
 
     fn record_timestamp(&mut self, prev: (u64, TurnState, bool), is_new_prompt: bool, now_millis: i64) {
         let bg_changed = self.state == TurnState::Finished && (self.background_tasks > 0) != prev.2;
-        if self.state != prev.1
+        if self.shown_state() != prev.1
             || self.generation != prev.0
             || is_new_prompt
             || bg_changed
@@ -745,6 +745,21 @@ impl TurnLedger {
         self.state == TurnState::Finished
             && self.stop_review == StopReview::PossibleContinuation
             && !self.deliberate_exit
+    }
+
+    /// The turn state that attention shows. Claude Code starts the turn for a
+    /// message from another session without `UserPromptSubmit` and keeps the
+    /// prompt ID of the turn before it, so the first sign of that turn is a
+    /// tool event of the main agent after `Stop`. That turn shows as
+    /// `Working` until the next `Stop`. `state` stays `Finished`, because a
+    /// late event does not prove a turn that a restart can resume.
+    #[must_use]
+    pub fn shown_state(&self) -> TurnState {
+        if self.needs_stop_review() {
+            TurnState::Working
+        } else {
+            self.state
+        }
     }
 
     pub(super) fn adopt_reconciled_session(&mut self, session_id: &str, now_millis: i64) {
@@ -1112,11 +1127,16 @@ mod tests {
             ledger.apply(&event("PreToolUse", prompt), 3);
             assert!(!ledger.needs_stop_review());
         }
+        assert_eq!(ledger.shown_state(), TurnState::Finished);
         ledger.apply(&event("PreToolUse", Some("p")), 4);
         assert_eq!(ledger.state, TurnState::Finished);
         assert!(ledger.needs_stop_review());
+        assert_eq!(ledger.shown_state(), TurnState::Working);
+        assert_eq!(ledger.state_changed_at_millis, 4);
         ledger.apply(&event("Stop", Some("p")), 5);
         assert!(!ledger.needs_stop_review());
+        assert_eq!(ledger.shown_state(), TurnState::Finished);
+        assert_eq!(ledger.state_changed_at_millis, 5);
     }
 
     #[test]
