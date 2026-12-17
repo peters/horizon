@@ -775,72 +775,7 @@
                 {
                   "linkURI": null,
                   "style": 0,
-                  "text": "Entered plan mode "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "Claude"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "is"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "exploring"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "and"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "planning"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "an"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "approach."
+                  "text": "Entered plan mode Claude is exploring and planning an approach."
                 }
               ]
             }

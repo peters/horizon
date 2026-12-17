@@ -906,13 +906,8 @@
           {
             "Paragraph": [
               {
-                "text": "Entered plan mode ",
+                "text": "Entered plan mode Claude is exploring and planning an approach.",
                 "style": 0,
-                "link": null
-              },
-              {
-                "text": "Claude is exploring and planning an approach.",
-                "style": 4,
                 "link": null
               }
             ]
