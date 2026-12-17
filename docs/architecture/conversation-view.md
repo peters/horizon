@@ -1142,6 +1142,17 @@ conversation renderer:
   starts in the top padding or in the space for unloaded history. This rule
   applies only to the local measurement. It does not change a saved position,
   an explicit jump or the rule for following new output.
+- **A page completes the first block.** A group of calls can start
+  above the loaded window. Loading the rest changes the first line and
+  therefore the block ID. Treating the partial block as an eviction would
+  take the reader to the top of the new page. For an exact pixel anchor
+  on that first block, keep the next block at its pixel if both are
+  visible and the first surviving block has the next block's ID and
+  content hash. Require older history above the previous window and an
+  earlier start in the new document. Keep the usual fallback if the
+  next block changed. Leave explicit jumps, reflow and tail following
+  alone. Verify both outcomes in `anchor_tests::paged_history::joined_group`
+  and [CV-96](../testing/procedures/conversation-view.md).
 - **Same-frame convergence.** Before the `ScrollArea` paints,
   `premeasure::converge_visible_heights_before_paint` measures any unmeasured
   or embed-changed visible and overscan blocks off-screen in bounded passes

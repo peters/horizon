@@ -11,6 +11,7 @@
 //! - composite `(revision, history_generation)` embed cache key.
 
 mod audit;
+mod joined_group;
 mod property;
 
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
