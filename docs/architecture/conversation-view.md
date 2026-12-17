@@ -1230,6 +1230,24 @@ variants in Conversation view:
   In the find field, `Enter` and `Down` move to the next match, and
   `Shift+Enter` and `Up` move to the previous match, keeping keyboard focus in
   the find field.
+- **Find in a short panel (`CONV-88`, `CONV-99`).** A draft and its
+  picture tiles can leave a few points for a two-row search bar. Giving
+  a clipped field focus makes the query invisible. Reserve the entire
+  bar in the panel before fitting the draft. It takes 84 points below
+  620 points of view width, otherwise 48. Allow one line for a result.
+  Keep the existing order for folding the tray and shortening the field.
+  If the minimum editor still cannot fit, let Find use its space.
+  Keep the draft and files, with no editor, drop target or send button
+  until the bar closes. Keep the current reading position unless the
+  reader moves it or navigates to a match.
+  A closed summary can use its 18-point line when an off-screen result
+  would leave the viewport in a gap between messages. Show the activity
+  line only when there is also room for a line of the transcript.
+  Give an active question, approval or reply field its normal space
+  first. If the remaining height cannot hold the full bar, close Find,
+  release its focus and discard edits meant for the disappearing field.
+  The user can reopen Find after enlarging the panel. This introduces
+  no minimum panel height and changes no terminal dimensions.
 - **Find in divider labels (`CONV-118`).** The agent program can print a
   longer notice than the label that the reader keeps. Find uses the label
   in `BlockBody::Divider` so that each match has text to highlight.
@@ -3890,6 +3908,16 @@ Run `cargo nextest run -p horizon-ui -- unstamped_embed` with missing and
 out-of-range dimensions. At 119 ms the first size changes the box once. At
 120 ms the box stays the same until the picture leaves the screen. Both
 cases use the known size on return and send only one picture request.
+
+For Find in a short panel, run
+`cargo nextest run -p horizon-ui -- conversation_find_tests::short_panel`
+and follow `CV-92` and `CV-93` in
+[the conversation procedure](../testing/procedures/conversation-view.md#68-find-bar).
+At 320 by 220 points all five filters are clickable. Closing Find restores
+the draft and pictures. Resizing across both bar widths with an empty query
+preserves the message and offset. One point below the required height,
+no search field takes focus. When a question or approval takes that space,
+a final search keystroke must produce zero terminal bytes.
 
 Find in a wide table has this invariant: the whole current match is in the
 visible part of the table after Find goes to it, and a match that is in view

@@ -319,11 +319,13 @@ pub(super) struct FindPreShowOutcome {
     pub(super) field_has_focus: bool,
     /// Whether the user pressed primary mouse inside the find bar this frame.
     pub(super) clicked_bar: bool,
+    /// The terminal also reads a separate snapshot of the keys that closed the bar.
+    closed_this_frame: bool,
 }
 
 impl FindPreShowOutcome {
     pub(super) const fn claims_keyboard(&self) -> bool {
-        self.bar_has_focus || self.escape_consumed
+        self.closed_this_frame || self.bar_has_focus
     }
 }
 
@@ -419,18 +421,50 @@ pub(super) const fn is_find_open_shortcut(key: Key, modifiers: Modifiers) -> boo
         && (modifiers.command || (modifiers.ctrl && !modifiers.mac_cmd))
 }
 
-fn handle_find_shortcuts(
+/// Reserve the full search bar before the tray chooses tiles, a line or a count.
+/// The usual space order can then keep the draft in view whenever it fits.
+pub(super) fn editor_height(body: Rect, summary_line: Option<f32>, line_height: f32) -> f32 {
+    let room = body.bottom() - panel_head_band_top(body);
+    let above_draft = room - find_bar_height(body.width());
+    // If even the bar cannot fit, keep the draft in place on the refusal frame.
+    if above_draft < summary_line.unwrap_or_default() {
+        return body.height();
+    }
+    let summary_height = summary_line.map_or(0.0, |_| {
+        crate::conversation_view::why_strip::strip_height_for_body(1.0, room)
+    });
+    (above_draft - summary_height - line_height).max(0.0)
+}
+
+fn discard_find_edits(ui: &Ui) {
+    // When the field closes mid-frame, a trailing key must not reach a live
+    // approval, answer a question or submit the newly restored draft.
+    ui.input_mut(|input| {
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::Text(_)
+                    | egui::Event::Paste(_)
+                    | egui::Event::PasteImage(_)
+                    | egui::Event::Cut
+                    | egui::Event::Key { pressed: true, .. }
+                    | egui::Event::Ime(_)
+            )
+        });
+    });
+}
+
+/// Consume shortcuts before deciding how much space the editor can use.
+/// Returns true when Escape closed the bar.
+pub(super) fn handle_find_shortcuts(
     ui: &mut Ui,
     state: &mut ConversationFindState,
     conversation_view: &mut ConversationView,
     composer: &mut ComposerWidgetState,
-    input: &FindPreShowInput<'_>,
-    ids: FindBarIds,
+    panel_id: PanelId,
+    find_worker: &ConversationFindWorker,
 ) -> bool {
-    if !input.panel_active {
-        return false;
-    }
-    let panel_id = input.panel.id;
+    let ids = FindBarIds::for_panel(panel_id.0);
     let composer_popup_open = composer.slash_popup_open() || composer.model_picker_open();
     let why_strip_open = conversation_view.why_strip().is_open();
 
@@ -444,11 +478,7 @@ fn handle_find_shortcuts(
 
     if state.open && !why_strip_open {
         if !composer_popup_open && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            let had_bar_focus = ids.any_has_focus(ui.ctx()) || ids.any_had_focus_last_frame(ui.ctx());
-            state.close(panel_id, input.find_worker);
-            if had_bar_focus {
-                composer.request_focus();
-            }
+            close_find_bar(ui, state, composer, panel_id, find_worker, true);
             return true;
         }
         if ui.memory(|mem| mem.has_focus(ids.field)) {
@@ -551,58 +581,66 @@ fn sync_find_cache_epochs(ctx: &egui::Context, state: &mut ConversationFindState
     }
 }
 
-fn close_find_bar_from_button(
+fn close_find_bar(
     ui: &Ui,
     state: &mut ConversationFindState,
     composer: &mut ComposerWidgetState,
     panel_id: PanelId,
     find_worker: &ConversationFindWorker,
-    ids: FindBarIds,
+    panel_active: bool,
 ) {
-    let had_bar_focus = ids.any_has_focus(ui.ctx()) || ids.any_had_focus_last_frame(ui.ctx());
+    let ids = FindBarIds::for_panel(panel_id.0);
+    let focused = ids.any_has_focus(ui.ctx());
+    // After a click in the transcript the bar can be unfocused while
+    // the draft still has no widget to take focus back.
+    let restore = focused
+        || ids.any_had_focus_last_frame(ui.ctx())
+        || state.focus_field_next_frame
+        || composer.last_drop_rect().is_none();
     state.close(panel_id, find_worker);
-    if had_bar_focus {
-        // Keyboard activation of the Close button (e.g. Space emits both Key::Space
-        // and Event::Text(" ")) leaves the text event in input; drop it before the
-        // newly-focused composer renders in the same frame.
-        ui.input_mut(|i| {
-            i.events.retain(|event| {
-                !matches!(
-                    event,
-                    egui::Event::Text(_)
-                        | egui::Event::Key {
-                            key: Key::Space | Key::Enter,
-                            ..
-                        }
-                )
-            });
+    if focused {
+        ui.memory_mut(|memory| {
+            if let Some(id) = memory.focused() {
+                memory.surrender_focus(id);
+            }
         });
+    }
+    if panel_active && restore {
+        discard_find_edits(ui);
         composer.request_focus();
     }
 }
 
-/// Process find shortcuts (`Ctrl+F`, `Escape`, `Enter`/`Shift+Enter`/`Up`/`Down`),
-/// drain/submit worker requests, and render the docked find bar above the
-/// transcript list.
+/// Drain and submit worker requests, then render the bar above the transcript.
 pub(super) fn run_find_pre_show(
     ui: &mut Ui,
     state: &mut ConversationFindState,
-    conversation_view: &mut ConversationView,
     composer: &mut ComposerWidgetState,
     input: &FindPreShowInput<'_>,
+    escape_consumed: bool,
 ) -> FindPreShowOutcome {
     let panel_id = input.panel.id;
     let ids = FindBarIds::for_panel(panel_id.0);
-    let escape_consumed = handle_find_shortcuts(ui, state, conversation_view, composer, input, ids);
 
+    let view_width = input.list_rect.width();
+    let bar_top = input
+        .why_strip_bottom_y
+        .unwrap_or_else(|| panel_head_band_top(input.body_rect));
+    let bar_h = find_bar_height(view_width);
+    let was_open = state.open;
+    if was_open && bar_top + bar_h > input.list_rect.bottom() {
+        close_find_bar(ui, state, composer, panel_id, input.find_worker, input.panel_active);
+    }
+    let closed = |list_rect, clicked_bar| FindPreShowOutcome {
+        list_rect,
+        escape_consumed,
+        bar_has_focus: false,
+        field_has_focus: false,
+        clicked_bar,
+        closed_this_frame: was_open || escape_consumed,
+    };
     if !state.open {
-        return FindPreShowOutcome {
-            list_rect: input.list_rect,
-            escape_consumed,
-            bar_has_focus: false,
-            field_has_focus: false,
-            clicked_bar: false,
-        };
+        return closed(input.list_rect, false);
     }
 
     sync_find_cache_epochs(ui.ctx(), state, input.text_factor);
@@ -610,12 +648,7 @@ pub(super) fn run_find_pre_show(
     // Drain any completed worker counts before rendering the bar counter.
     drain_worker_outcomes(state);
 
-    let view_width = input.list_rect.width();
     let narrow = is_find_bar_narrow(view_width);
-    let bar_top = input
-        .why_strip_bottom_y
-        .unwrap_or_else(|| panel_head_band_top(input.body_rect));
-    let bar_h = find_bar_height(view_width);
     let bar_rect = panel_head_band_rect(input.body_rect, bar_top, bar_h, input.list_rect.max.y);
     let (content_left_x, content_right_x) = panel_head_band_content_x(input.body_rect);
     let transcript_top = bar_rect.max.y.max(input.list_rect.min.y);
@@ -660,14 +693,8 @@ pub(super) fn run_find_pre_show(
     }
 
     if bar_out.close_clicked {
-        close_find_bar_from_button(ui, state, composer, panel_id, input.find_worker, ids);
-        return FindPreShowOutcome {
-            list_rect: input.list_rect,
-            escape_consumed,
-            bar_has_focus: false,
-            field_has_focus: false,
-            clicked_bar,
-        };
+        close_find_bar(ui, state, composer, panel_id, input.find_worker, input.panel_active);
+        return closed(transcript_rect, clicked_bar);
     }
 
     apply_find_bar_output(state, bar_out);
@@ -698,6 +725,7 @@ pub(super) fn run_find_pre_show(
         bar_has_focus,
         field_has_focus,
         clicked_bar,
+        closed_this_frame: false,
     }
 }
 
