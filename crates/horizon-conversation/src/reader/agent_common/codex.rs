@@ -415,6 +415,24 @@ fn locate_codex_composer_above_footer(
     None
 }
 
+/// The truecolor field can use the same foreground as a submitted turn.
+/// Only the live marker drops bold before the space inside the shaded band.
+fn is_rgb_field_marker(line: &TerminalLine, band_bg: TerminalColor) -> bool {
+    if !matches!(band_bg, TerminalColor::Rgb(..)) || codex_prompt_prefix_len(&line.text).is_none() {
+        return false;
+    }
+    let Some((marker, space)) = run_at_byte(line, 0).zip(run_at_byte(line, '›'.len_utf8())) else {
+        return false;
+    };
+    marker.attributes == CellAttributes::BOLD
+        && space.attributes.is_empty()
+        && matches!(marker.fg, TerminalColor::Rgb(..))
+        && !is_chromatic_color(marker.fg)
+        && space.fg == marker.fg
+        && !line.has_links()
+        && full_row_band_bg(line) == Some(band_bg)
+}
+
 /// Detector A: Codex v0.176+ full-row neutral shaded composer band (complete
 /// or half-drawn without bottom pad or footer).
 fn locate_banded_composer(
@@ -438,7 +456,10 @@ fn locate_banded_composer(
         band_start -= 1;
     }
     let first_text = (band_start..=last_idx).find(|&i| !plain_slice[i].is_empty())?;
-    if !is_codex_live_composer_prompt_row(&plain_slice[first_text], &terminal_slice[first_text], true) {
+    let prompt = &terminal_slice[first_text];
+    if !is_codex_live_composer_prompt_row(&plain_slice[first_text], prompt, true)
+        && !is_rgb_field_marker(prompt, band_bg)
+    {
         return None;
     }
     let last_text = (first_text..=last_idx).rev().find(|&i| !plain_slice[i].is_empty())?;

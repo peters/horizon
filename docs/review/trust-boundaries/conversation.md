@@ -382,7 +382,12 @@ workstation. The receiver examines the block again.
   prompt text. For the RGB form, require a neutral RGB band and a reset of
   both attributes at the start of the text. A link alone cannot start a turn.
   Keep numbered `1. ` submitted prompts. Reject `BOLD`-only live drafts and
-  chromatic popup highlights. After that first row, the turn runs in every
+  chromatic popup highlights. The live RGB exception is confined to the
+  shaded tail of a full row with neutral RGB background. Require a bold-only
+  chevron and an unstyled space with the same neutral RGB foreground, and
+  reject links on that row. This is evidence for the live input field only.
+  It cannot authorize queue input, identify a submitted prompt or relax
+  validation of queue controls. After that first row, the turn runs in every
   color mode until the next row that starts an agent marker, tool row, chrome
   row, or live input box; a blank row never ends a submitted person turn by
   itself, and the background band where present is extra extent evidence rather
