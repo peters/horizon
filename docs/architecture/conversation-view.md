@@ -3105,6 +3105,12 @@ A label at the byte limit wraps without truncation. The receiver tests
 in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
 old request stays out of **Why** even if it is in the document.
 
+For `CONV-125`, run
+`cargo test -p horizon-conversation --test indented_reply` and
+[CV-130](../testing/procedures/conversation-view.md#63-drawing).
+Check the line breaks and relative indentation in a one-color example.
+A link or a list must keep its usual behavior.
+
 For `CONV-61`, run
 `cargo test -p horizon-ui scrolling_up_keeps_the_measured_message` and
 [CV-25f](../testing/procedures/conversation-view.md). The same line must
@@ -3120,12 +3126,6 @@ must stay visible after the page arrives. Check the return to live with
 four lines in the input field. Check the first command and the first
 line of its result. Repeat after a small scroll. The header must stay
 in place when these lines fit.
-
-For `CONV-125`, run
-`cargo test -p horizon-conversation --test indented_reply` and
-[CV-130](../testing/procedures/conversation-view.md#63-drawing).
-Check the line breaks and relative indentation in a one-color example.
-A link or a list must keep its usual behavior.
 
 For `CONV-123`, run
 `cargo test -p horizon-conversation --test list_depth` and
