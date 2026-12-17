@@ -5,6 +5,7 @@ use horizon_core::{
 };
 
 use super::super::theme;
+use super::panel_chrome::view_toggle::{FirstDocument, remote_fallback};
 #[cfg(target_os = "linux")]
 use super::panel_chrome::{CastButtonSlot, cast_slot_to_screen};
 pub(super) use super::panel_chrome::{
@@ -80,6 +81,7 @@ struct PanelSnapshot {
     insets: PanelBodyInsets,
     is_local_waiting: bool,
     view_toggle: Option<(PanelView, Option<ConversationFallback>)>,
+    first_document: FirstDocument,
     conversation_text_size: ConversationTextSize,
 }
 
@@ -276,16 +278,33 @@ impl HorizonApp {
                 let attention = self.panel_attention_of(panel);
                 let insets = self.panel_body_insets(panel);
                 let is_local_waiting = !self.sync.is_mirror_panel(panel.id) && attention == Attention::NeedsYou;
+                let mut first_document = FirstDocument::Other;
                 let view_toggle = self.panel_has_row2(panel).then(|| {
-                    let fallback = if let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id)
+                    let key = self.sync.remote_panel_key(panel_id);
+                    let fallback = if let Some((node_id, remote_panel_id)) = key.as_ref()
                         && let Some(sub) = self.sync.subscriber()
                         && sub.hub_supports_conversation()
                     {
-                        super::panel_chrome::view_toggle::remote_fallback(
-                            sub.remote_conversation(&node_id, &remote_panel_id).as_ref(),
-                        )
+                        let snap = sub.remote_conversation(node_id, remote_panel_id);
+                        let reason = remote_fallback(snap.as_ref());
+                        if reason == Some(ConversationFallback::NotBuiltYet) {
+                            first_document =
+                                FirstDocument::remote(snap.as_ref(), self.sync.home_node_reachable(node_id));
+                        }
+                        reason
                     } else {
-                        panel.conversation().fallback_reason()
+                        let reason = panel.conversation().fallback_reason();
+                        if reason == Some(ConversationFallback::NotBuiltYet) {
+                            if !self.sync.is_mirror_panel(panel_id) {
+                                first_document = FirstDocument::local(terminal);
+                            } else if key
+                                .as_ref()
+                                .is_none_or(|(node, _)| !self.sync.home_node_reachable(node))
+                            {
+                                first_document = FirstDocument::Offline;
+                            }
+                        }
+                        reason
                     };
                     (panel.effective_view(true), fallback)
                 });
@@ -311,6 +330,7 @@ impl HorizonApp {
                     insets,
                     is_local_waiting,
                     view_toggle,
+                    first_document,
                     conversation_text_size,
                 })
             })
@@ -631,6 +651,7 @@ impl HorizonApp {
                         toggle_rects,
                         active_view,
                         fallback,
+                        snapshot.first_document,
                         self.shortcuts.toggle_conversation_view,
                         panel_chrome_accent(snapshot.kind, snapshot.workspace_accent),
                         head_layout.row2_inline_max_x(),

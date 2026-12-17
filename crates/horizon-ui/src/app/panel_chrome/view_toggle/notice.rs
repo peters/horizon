@@ -9,7 +9,7 @@ use super::ViewToggleChrome;
 use crate::app::util::primary_shortcut_label;
 use crate::theme;
 
-const FALLBACK_REASON_FONT_SIZE: f32 = 11.5;
+pub(super) const FALLBACK_REASON_FONT_SIZE: f32 = 11.5;
 const FALLBACK_REASON_MIN_WIDTH: f32 = 24.0;
 
 const fn approval_notice(input_blocked: bool) -> &'static str {
