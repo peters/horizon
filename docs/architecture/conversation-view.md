@@ -1414,6 +1414,10 @@ the single S3 scroll-anchor path (`CONV-69`):
   The view requests one older page at a time while the home reports
   `has_more_above`. A partial match in the loaded pages can belong to
   a newer copy. Wait for the saved neighbours while there are more pages.
+  If a disconnect stopped prefetch at the first loaded message, the
+  missing predecessor gives no evidence against a match. Keep checking
+  its known neighbours even when the last page arrives. At the start
+  of history a zero predecessor lets the first block break a tie.
   When the home reports the start of history, try the best available
   match again, even if the last page added no blocks. The agent can
   still print a missing message later.
@@ -3510,6 +3514,10 @@ recorded message must return to the top without input in these cases.
   restores a question immediately at the same offset when its reply has
   grown and older pages are available. Once the reply has a successor,
   its fingerprint can distinguish repeated exchanges.
+- `the_first_loaded_block_restores_before_the_predecessor_page_arrives`
+  restores a reply while history is still available, ignoring a missing
+  predecessor but checking the known next block. At the start of history
+  a saved first message still prefers the first block.
 - `older_saved_positions_and_truncated_neighbours_still_resolve` exercises
   old saved data and the fallback once the home has no more pages.
 - `sync_away_view_restores_the_fraction_when_the_message_is_already_at_the_top`

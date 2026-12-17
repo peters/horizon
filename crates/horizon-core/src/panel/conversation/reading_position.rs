@@ -26,8 +26,8 @@ const OFFSET_SCALE: f32 = 1000.0;
 pub struct ReadingPosition {
     /// Fingerprint of the message at the top of the view.
     pub message: u64,
-    /// Fingerprint of the message before it, or zero for the first message. It
-    /// selects between messages that have the same content.
+    /// Fingerprint of the predecessor, or zero at the first loaded block.
+    /// The loaded page can start after the true beginning of history.
     #[serde(default)]
     pub before: u64,
     /// Fingerprint of the block before the pair, or zero when unavailable.
@@ -106,7 +106,8 @@ impl ReadingPosition {
                 block_id: block.id,
                 fraction: self.fraction(),
             };
-            if fingerprint_before(&doc.blocks, index, 1) != self.before {
+            // Zero can mean that the predecessor page was still in flight.
+            if self.before != 0 && fingerprint_before(&doc.blocks, index, 1) != self.before {
                 best.get_or_insert((0, target));
                 continue;
             }
@@ -116,7 +117,10 @@ impl ReadingPosition {
                     .blocks
                     .get(index + 1)
                     .is_some_and(|next| fingerprint(next) == self.after);
-            if earlier && after {
+            // At the history start a real first block breaks a tie, but
+            // keep the best known neighbours if that block is different.
+            let check_first = self.before == 0 && !has_more_above && index != 0;
+            if earlier && after && !check_first {
                 return Some(target);
             }
             let score = 1 + u8::from(earlier) + u8::from(after);

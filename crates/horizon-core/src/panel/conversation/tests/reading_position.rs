@@ -335,6 +335,38 @@ fn the_streaming_reply_after_a_saved_question_does_not_delay_restoration() {
 }
 
 #[test]
+fn the_first_loaded_block_restores_before_the_predecessor_page_arrives() {
+    // The mirror stopped at the first loaded reply and disconnected during prefetch.
+    let page = doc(vec![agent(1, "Tide"), agent(2, "West"), agent(3, "Tomorrow")], 1);
+    let saved = ReadingPosition::capture(&page, BlockId::new(1), 0.5).expect("top of the page");
+    assert_eq!(saved.before, 0);
+    let mut resumed = doc(
+        vec![
+            agent(30, "Monday"),
+            agent(31, "Tide"),
+            agent(32, "West"),
+            agent(33, "Tuesday"),
+            agent(34, "Tide"),
+            agent(35, "East"),
+        ],
+        2,
+    );
+    let target = Some(ReadingTarget {
+        block_id: BlockId::new(31),
+        fraction: 0.5,
+    });
+    let newer = doc(resumed.blocks[3..].to_vec(), 2);
+    assert_eq!(saved.resolve_loaded(&newer, true), None);
+    assert_eq!(saved.resolve_loaded(&resumed, true), target);
+    // Finishing the last page must not change the choice of copy.
+    assert_eq!(saved.resolve_loaded(&resumed, false), target);
+
+    // At the known history start, a real first block still breaks a tie.
+    resumed.blocks.splice(0..0, page.blocks);
+    assert_eq!(saved.resolve(&resumed).expect("first reply").block_id, BlockId::new(1));
+}
+
+#[test]
 fn older_saved_positions_and_truncated_neighbours_still_resolve() {
     let repeated = vec![agent(1, "Ask"), agent(2, "Done")];
     let mut both = vec![agent(0, "Start")];

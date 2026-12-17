@@ -311,6 +311,13 @@ mod tests {
         assert_eq!((first.position.before, first.position.earlier), (0, 0));
         doc.blocks.splice(0..0, [block(1), block(2)]);
         snap.history_generation += 1;
+        // A restart before that page arrived would have saved only the first position.
+        let restored = first
+            .position
+            .resolve_loaded(&doc, true)
+            .expect("known following block");
+        assert_eq!(restored.block_id, BlockId::new(3));
+        assert_eq!(first.position.with_fraction(restored.fraction).offset, 500);
         let next = record(Some(first), &doc, &snap, &output).expect("after prefetch");
         assert_ne!(next.position.before, 0);
         assert_ne!(next.position.earlier, 0);
