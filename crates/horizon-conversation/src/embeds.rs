@@ -233,6 +233,14 @@ pub fn find_embeds_in_attached_markers(_agent: AgentKind, person_text: &str, max
 ///
 /// Only paths whose extension maps to [`EmbedKind::Image`] in [`embed_kind_for_path`]
 /// are emitted. Free prose without structured tool-call context is never scanned here.
+/// A picture card must name one file that the home can find:
+/// - A token with a glob character (`*`, `?`, `[`, `]`, `{`, `}`) is a pattern, not a file.
+/// - A relative path after `cd <dir>` (or `pushd <dir>`) in the command names a file in
+///   `<dir>`, so the embed carries `<dir>/<path>`. After a `cd` to a folder that the text
+///   does not name (for example `cd "$OUT"` or `cd -`), relative paths make no embed.
+/// - In a result line, a bare file name (for example a line of `ls`) makes an embed only
+///   after a known output prefix such as `Wrote `; other tokens need a folder part.
+///
 /// The returned list is deduplicated and bounded by `max_embeds.min(DocumentLimits::MAX_EMBEDS_PER_BLOCK)`.
 #[must_use]
 pub fn find_embeds_in_tool_call(call: &ToolCall, max_embeds: usize) -> Vec<Embed> {
@@ -244,18 +252,123 @@ pub fn find_embeds_in_tool_call(call: &ToolCall, max_embeds: usize) -> Vec<Embed
     let mut out = Vec::new();
     let mut seen = HashSet::new();
 
-    scan_structured_image_tokens(&call.argument, &mut out, &mut seen, limit);
+    let dir = scan_tool_argument(&call.argument, &mut out, &mut seen, limit);
     for line in &call.preview {
         if out.len() >= limit {
             break;
         }
-        scan_tool_preview_line(line, &mut out, &mut seen, limit);
+        scan_tool_preview_line(line, &dir, &mut out, &mut seen, limit);
     }
 
     out
 }
 
-fn scan_tool_preview_line(line: &str, out: &mut Vec<Embed>, seen: &mut HashSet<String>, limit: usize) {
+/// Characters that make a shell token a pattern instead of one file name.
+const GLOB_CHARS: [char; 6] = ['*', '?', '[', ']', '{', '}'];
+
+/// The folder that a relative path in a tool call names a file in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ToolDir {
+    /// No `cd` came before: a relative path stays relative to the panel folder.
+    Panel,
+    /// A `cd` to this literal folder came before.
+    Changed(String),
+    /// A `cd` to a folder that the text does not name literally came before.
+    Unknown,
+}
+
+impl ToolDir {
+    /// The folder after `cd <target>`; `None` is a `cd` without an argument (the home folder).
+    fn change(self, target: Option<&str>) -> Self {
+        let Some(raw) = target else {
+            return Self::Changed("~".to_owned());
+        };
+        let target = raw.trim_end_matches([';', '&', '|', ')']);
+        let unknown = target.is_empty()
+            || target.starts_with('-')
+            || target.contains(['$', '`', '\\'])
+            || target.contains(GLOB_CHARS)
+            || (target.starts_with('~') && target != "~" && !target.starts_with("~/"))
+            || target.split('/').any(|part| part == "..");
+        if unknown {
+            return Self::Unknown;
+        }
+        let target = if target == "/" { target } else { target.trim_end_matches('/') };
+        if target.starts_with('/') || target.starts_with('~') {
+            return Self::Changed(target.to_owned());
+        }
+        match self {
+            Self::Panel => Self::Changed(target.to_owned()),
+            Self::Changed(dir) => Self::Changed(join_tool_path(&dir, target)),
+            Self::Unknown => Self::Unknown,
+        }
+    }
+
+    /// The asset text for `candidate` in this folder, or `None` when the folder is not known.
+    fn locate(&self, candidate: &str) -> Option<String> {
+        if candidate.starts_with('/') || candidate.starts_with("~/") {
+            return Some(candidate.to_owned());
+        }
+        match self {
+            Self::Panel => Some(candidate.to_owned()),
+            Self::Changed(dir) => Some(join_tool_path(dir, candidate)),
+            Self::Unknown => None,
+        }
+    }
+}
+
+fn join_tool_path(dir: &str, path: &str) -> String {
+    let path = path.trim_start_matches("./");
+    if dir.ends_with('/') {
+        format!("{dir}{path}")
+    } else {
+        format!("{dir}/{path}")
+    }
+}
+
+/// Scan the command of a tool call and return the folder that its last `cd` leaves.
+fn scan_tool_argument(text: &str, out: &mut Vec<Embed>, seen: &mut HashSet<String>, limit: usize) -> ToolDir {
+    let mut dir = ToolDir::Panel;
+    let mut expects_cd_target = false;
+    let mut rest = text.trim();
+    while out.len() < limit && !rest.is_empty() {
+        let (raw_token, next) = take_shell_like_token(rest);
+        rest = next.trim_start();
+        if expects_cd_target {
+            expects_cd_target = false;
+            let target = strip_matching_quotes(raw_token);
+            dir = if matches!(target, "&&" | "||" | ";" | "|") {
+                dir.change(None)
+            } else {
+                dir.change(Some(target))
+            };
+            continue;
+        }
+        let command = raw_token.trim_end_matches(';');
+        if matches!(command, "cd" | "pushd") {
+            if command.len() == raw_token.len() {
+                expects_cd_target = true;
+            } else {
+                dir = dir.change(None);
+            }
+            continue;
+        }
+        let candidate = trim_token_punctuation(strip_matching_quotes(raw_token));
+        push_tool_picture(out, seen, &dir, candidate, limit);
+    }
+    if expects_cd_target {
+        dir = dir.change(None);
+    }
+    dir
+}
+
+fn scan_tool_preview_line(
+    line: &str,
+    dir: &ToolDir,
+    out: &mut Vec<Embed>,
+    seen: &mut HashSet<String>,
+    limit: usize,
+) {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return;
@@ -274,26 +387,42 @@ fn scan_tool_preview_line(line: &str, out: &mut Vec<Embed>, seen: &mut HashSet<S
     ] {
         if let Some(rest) = trimmed.strip_prefix(prefix) {
             let candidate = strip_matching_quotes(rest.trim());
-            if push_embed_if_valid(out, seen, candidate, true, limit) {
+            if push_tool_picture(out, seen, dir, candidate, limit) {
                 return;
             }
         }
     }
 
-    // Also inspect tokens on the preview line (e.g. standalone path line).
-    scan_structured_image_tokens(trimmed, out, seen, limit);
-}
-
-fn scan_structured_image_tokens(text: &str, out: &mut Vec<Embed>, seen: &mut HashSet<String>, limit: usize) {
-    let mut rest = text.trim();
+    // Other tokens of a result line (e.g. a standalone path line) need a folder part:
+    // a bare name, such as a line of `ls`, names a file in a folder that the line does not give.
+    let mut rest = trimmed;
     while out.len() < limit && !rest.is_empty() {
         let (raw_token, next) = take_shell_like_token(rest);
         let candidate = trim_token_punctuation(strip_matching_quotes(raw_token));
-        if !candidate.is_empty() {
-            push_embed_if_valid(out, seen, candidate, true, limit);
+        if candidate.contains('/') {
+            push_tool_picture(out, seen, dir, candidate, limit);
         }
         rest = next.trim_start();
     }
+}
+
+fn push_tool_picture(
+    out: &mut Vec<Embed>,
+    seen: &mut HashSet<String>,
+    dir: &ToolDir,
+    candidate: &str,
+    limit: usize,
+) -> bool {
+    if candidate.is_empty() || candidate.contains(GLOB_CHARS) {
+        return false;
+    }
+    if !file_extension(embed_file_name(candidate)).is_some_and(is_supported_image_extension) {
+        return false;
+    }
+    let Some(asset) = dir.locate(candidate) else {
+        return false;
+    };
+    push_embed_if_valid(out, seen, &asset, true, limit)
 }
 
 fn push_embed_if_valid(
@@ -880,6 +1009,47 @@ mod tests {
         };
         let bounded = find_embeds_in_tool_call(&big_call, usize::MAX);
         assert_eq!(bounded.len(), DocumentLimits::MAX_EMBEDS_PER_BLOCK);
+    }
+
+    fn tool_assets(argument: &str, preview: &[&str]) -> Vec<String> {
+        let call = ToolCall {
+            name: "Ran".to_owned(),
+            argument: argument.to_owned(),
+            preview: preview.iter().map(|line| (*line).to_owned()).collect(),
+        };
+        find_embeds_in_tool_call(&call, DocumentLimits::MAX_EMBEDS_PER_BLOCK)
+            .into_iter()
+            .map(|embed| embed.asset.as_str().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn tool_call_pictures_skip_patterns_and_bare_result_names() {
+        assert!(tool_assets("ls themepreview-*-inbox.png shot-[12].png icon-{a,b}.png out/?.png", &[]).is_empty());
+        assert!(tool_assets("ls shots", &["bar.png", "check-ios-01.jpg  check-ios-02.jpg"]).is_empty());
+        assert_eq!(
+            tool_assets("render", &["Wrote bar.png", "shots/check-ios-01.jpg", "shots/*.png"]),
+            ["bar.png", "shots/check-ios-01.jpg"]
+        );
+    }
+
+    #[test]
+    fn tool_call_pictures_follow_cd_in_the_command() {
+        assert_eq!(
+            tool_assets("cd /work/app && open bar.png /tmp/abs.png", &["Wrote ./out/chart.png"]),
+            ["/work/app/bar.png", "/tmp/abs.png", "/work/app/out/chart.png"]
+        );
+        assert_eq!(
+            tool_assets("cd ios && cd shots/ && open a.png", &[]),
+            ["ios/shots/a.png"]
+        );
+        assert_eq!(tool_assets("cd; open a.png", &[]), ["~/a.png"]);
+        assert_eq!(tool_assets("cd", &["Wrote a.png"]), ["~/a.png"]);
+        assert_eq!(tool_assets("cd / && open a.png", &[]), ["/a.png"]);
+        for unknown in ["cd \"$OUT\" && open a.png", "cd - && open a.png", "cd .. && open a.png", "cd ~other && open a.png"] {
+            assert!(tool_assets(unknown, &["Wrote b.png"]).is_empty(), "{unknown}");
+        }
+        assert_eq!(tool_assets("cd \"$OUT\" && open /abs/c.png", &[]), ["/abs/c.png"]);
     }
 
     #[test]
