@@ -1,5 +1,7 @@
 //! Table and single-column frame normalization shared across agent formats.
 
+mod aligned;
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -61,6 +63,21 @@ pub(crate) fn is_table_rule(line: &str) -> bool {
         }
     }
     char_count >= 3 && has_rule && (has_junction || groups >= 2)
+}
+
+/// Two nearby rules can belong to a table rather than to an input box.
+/// Only a complete record below a matching divider proves the difference.
+pub(crate) fn has_aligned_record(lines: &[String], divider: usize) -> bool {
+    if !is_table_rule(&lines[divider]) {
+        return false;
+    }
+    let Some(header) = lines[..divider]
+        .iter()
+        .rposition(|line| line.contains('━') && is_table_rule(line))
+    else {
+        return false;
+    };
+    aligned::extent(lines, header, &rule_group_starts(&lines[header])).is_some_and(|(_, end)| end > divider)
 }
 
 fn is_table_top_border(line: &str) -> bool {
@@ -231,9 +248,10 @@ fn collect_pending_tables(
             rule_group_starts(&lines[rule])
         };
 
-        let mut lo = rule;
-        let mut hi = rule;
-        while lo > 0
+        let wrapped = aligned::extent(&lines[..end], rule, &starts).filter(|&(lo, _)| !in_table.contains(&lo));
+        let (mut lo, mut hi) = wrapped.unwrap_or((rule, rule));
+        while wrapped.is_none()
+            && lo > 0
             && !in_table.contains(&(lo - 1))
             && (!outer_bordered || !is_table_top_border(&lines[lo]))
             && is_table_row(&lines[lo - 1], boxed, outer_bordered, &starts)
@@ -241,7 +259,8 @@ fn collect_pending_tables(
         {
             lo -= 1;
         }
-        while hi + 1 < end
+        while wrapped.is_none()
+            && hi + 1 < end
             && (!outer_bordered || !is_table_bottom_border(&lines[hi]))
             && is_table_row(&lines[hi + 1], boxed, outer_bordered, &starts)
             && (!outer_bordered || !is_table_top_border(&lines[hi + 1]))
@@ -255,7 +274,7 @@ fn collect_pending_tables(
         let mut rows: Vec<Option<Vec<RawParagraph>>> = (lo..=hi)
             .map(|i| table_cells(&lines[i], &terminal_lines[i], if boxed { None } else { Some(&starts) }))
             .collect();
-        if boxed {
+        if boxed || wrapped.is_some() {
             merge_wrapped_rows(&mut rows);
         }
         pending_tables.push(PendingTable {
