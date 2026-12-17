@@ -261,3 +261,115 @@ fn idle_frame_chunked_paragraph_does_zero_hashing_and_zero_layout() {
     assert_eq!(view.layout_stats().hits, 1);
     assert_eq!(view.layout_stats().misses, 1);
 }
+
+fn stream_reply(id: u64, text: &str) -> ConversationDocument {
+    ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(id),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(text)])]),
+        }],
+        None,
+        id,
+        Vec::new(),
+    )
+}
+
+#[test]
+fn redrawn_reply_shares_only_unchanged_chunks_and_keeps_the_new_id() {
+    let ctx = test_ctx();
+    let mut view = ConversationView::with_cache_capacity(143, 1);
+    let options = ConversationViewOptions::default();
+    let size = Vec2::new(800.0, 600.0);
+    let text = (1..=64)
+        .map(|line| format!("Route {line:04} crosses the north harbor."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let _ = run_frame(&ctx, size, &mut view, &stream_reply(32, &text), options);
+    assert_eq!(view.last_frame_shaped_galleys(), 4);
+    let first = view.cache.peek(BlockId(32)).expect("first reply");
+
+    // A terminal repaint shifts the answer to a later absolute line.
+    let longer = format!("{text}\nRoute 0065 crosses the north harbor.");
+    let output = run_frame(&ctx, size, &mut view, &stream_reply(167, &longer), options);
+    assert_eq!(output.first_visible_block, Some(BlockId(167)));
+    assert_eq!(view.last_frame_shaped_galleys(), 1);
+    assert_eq!(view.cached_block_count(), 1);
+    assert!(view.cache.peek(BlockId(32)).is_none());
+    let second = view.cache.peek(BlockId(167)).expect("new reply");
+    assert_eq!(second.galleys.len(), 5);
+    assert_eq!(second.galleys[0].chunk_count, 5);
+    for (before, after) in first.galleys.iter().zip(&second.galleys) {
+        assert!(std::sync::Arc::ptr_eq(&before.galley, &after.galley));
+    }
+
+    let edited = longer.replace("0031", "9031");
+    let _ = run_frame(&ctx, size, &mut view, &stream_reply(303, &edited), options);
+    let third = view.cache.peek(BlockId(303)).expect("edited reply");
+    assert_eq!(view.last_frame_shaped_galleys(), 1);
+    assert!(third.galleys[1].galley.job.text.contains("9031"));
+    assert!(!third.galleys[1].galley.job.text.contains("0031"));
+
+    let narrower = Vec2::new(385.0, size.y);
+    let _ = run_frame(&ctx, narrower, &mut view, &stream_reply(439, &edited), options);
+    assert_eq!(
+        view.last_frame_shaped_galleys(),
+        5,
+        "a new width must reflow every chunk"
+    );
+}
+
+#[test]
+fn redrawn_reply_checks_the_job_and_takes_links_from_the_current_block() {
+    use super::cache::LinkSpan;
+    use super::inline::GalleyPool;
+    use super::perf_tests::baseline_layout_inputs;
+
+    let ctx = test_ctx();
+    let build = |text: &str, target: &str| {
+        let job = egui::text::LayoutJob::simple(
+            text.to_owned(),
+            egui::FontId::proportional(14.0),
+            egui::Color32::WHITE,
+            420.0,
+        );
+        let link = LinkSpan {
+            char_start: 0,
+            char_end: text.chars().count(),
+            url: target.to_owned(),
+            visible_address: false,
+        };
+        (job, vec![link])
+    };
+
+    let _ = ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            let mut first = GalleyPool::miss();
+            let mut previous = first.next_or_layout_keyed(ui, baseline_layout_inputs, || {
+                build("Pier 7", "https://example.org/old")
+            });
+            previous.chunk_count = 3;
+            let source = [previous];
+
+            // Deliberately use the same key even when the target or job changes.
+            let mut moved = GalleyPool::miss_with_redraw(&source);
+            let current = moved.next_or_layout_keyed(ui, baseline_layout_inputs, || {
+                build("Pier 7", "https://example.org/new")
+            });
+            assert_eq!(moved.shaped_count(), 0);
+            assert_eq!(current.chunk_count, 1);
+            assert_eq!(current.links_slice()[0].url, "https://example.org/new");
+
+            let mut changed = GalleyPool::miss_with_redraw(&source);
+            let current = changed.next_or_layout_keyed(ui, baseline_layout_inputs, || {
+                build("Pier 9", "https://example.org/new")
+            });
+            assert_eq!(changed.shaped_count(), 1);
+            assert_eq!(current.galley.job.text, "Pier 9");
+
+            let mut unkeyed = GalleyPool::miss_with_redraw(&source);
+            let _ = unkeyed.next_or_layout(ui, || build("Pier 7", "https://example.org/old"));
+            assert_eq!(unkeyed.shaped_count(), 1);
+        })
+        .discard_textures();
+}

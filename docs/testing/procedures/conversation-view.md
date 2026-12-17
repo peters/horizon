@@ -2677,8 +2677,16 @@ board for the run before and the run after.
 - **CV-50** 12 conversation panels in view, no input, 30 seconds. Result: the
   conversation spans add less than 0.5 ms for each frame in total, and the
   window does not repaint when nothing changes.
-- **CV-51** One panel streams a long answer. Result: less than 1 ms for each
-  frame.
+- **CV-51** One panel streams a long answer. Use an inert terminal
+  that prints a reply with 320 numbered lines, one new line every 45 ms.
+  Run once with each new line appended and once with the prompt and the
+  growing reply redrawn from the top of the terminal on every update.
+  Keep the viewport, text size and terminal width fixed. Include the
+  last update. For each frame, sum the time spent in
+  `show_conversation_body` across its passes and record the maximum and
+  the count at or above 1 ms. Each frame must take less than 1 ms in
+  both runs. Check that the view follows the last line, that the visible
+  numbers agree and that the terminal received no input.
 - **CV-52** Load the fixture conversation of 10,000 blocks and scroll through
   it with a script. Result: no frame above the frame budget.
 - **CV-53** Move the pointer over the empty canvas with a script for 20

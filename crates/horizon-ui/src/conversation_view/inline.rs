@@ -25,7 +25,7 @@ pub enum GalleyPool<'a> {
     },
     Miss {
         prev: Option<&'a [CachedTextGalley]>,
-        prev_cursor: usize,
+        verify_job: bool,
         galleys: Vec<CachedTextGalley>,
         shaped_count: usize,
     },
@@ -41,7 +41,7 @@ impl<'a> GalleyPool<'a> {
     pub const fn miss() -> Self {
         Self::Miss {
             prev: None,
-            prev_cursor: 0,
+            verify_job: false,
             galleys: Vec::new(),
             shaped_count: 0,
         }
@@ -53,8 +53,19 @@ impl<'a> GalleyPool<'a> {
     pub fn miss_with_reuse(prev: &'a [CachedTextGalley]) -> Self {
         Self::Miss {
             prev: Some(prev),
-            prev_cursor: 0,
+            verify_job: false,
             galleys: Vec::with_capacity(prev.len()),
+            shaped_count: 0,
+        }
+    }
+
+    /// A different block ID can only supply glyphs for an identical current job.
+    #[must_use]
+    pub const fn miss_with_redraw(prev: &'a [CachedTextGalley]) -> Self {
+        Self::Miss {
+            prev: Some(prev),
+            verify_job: true,
+            galleys: Vec::new(),
             shaped_count: 0,
         }
     }
@@ -178,25 +189,30 @@ impl<'a> GalleyPool<'a> {
             }
             Self::Miss {
                 prev,
-                prev_cursor,
+                verify_job,
                 galleys,
                 shaped_count,
             } => {
                 let inputs = make_inputs();
-                if let Some(expected) = inputs
-                    && let Some(prev_slice) = *prev
-                    && let Some(existing) = prev_slice.get(*prev_cursor)
-                    && existing.inputs == Some(expected)
-                {
-                    *prev_cursor += 1;
+                let candidate = prev
+                    .and_then(|items| items.get(galleys.len()))
+                    .filter(|item| inputs.is_some() && item.inputs == inputs);
+                if !*verify_job && let Some(existing) = candidate {
                     galleys.push(existing.clone());
                     return existing.clone();
                 }
-                *prev_cursor += 1;
-                *shaped_count = shaped_count.saturating_add(1);
+                // Across IDs the hash is only a filter. Use the current links and chunk boundaries.
                 let (job, links) = build();
+                let galley = if let Some(existing) = candidate
+                    && existing.galley.job.as_ref() == &job
+                {
+                    Arc::clone(&existing.galley)
+                } else {
+                    *shaped_count = shaped_count.saturating_add(1);
+                    ui.painter().layout_job(job)
+                };
                 let entry = CachedTextGalley {
-                    galley: ui.painter().layout_job(job),
+                    galley,
                     links: (!links.is_empty()).then(|| Arc::from(links)),
                     inputs,
                     chunk_count: 1,

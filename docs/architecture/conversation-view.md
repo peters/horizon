@@ -1031,6 +1031,15 @@ the full document in each frame and has no block model.
   block and keeps the scroll position when a height changes.
 - The renderer keeps the text layout of a block. The key is the block ID, the
   content, the wrap width, the zoom and the theme.
+- A terminal can paint a growing reply again at a different absolute
+  line. Measuring the last reply can use the previous reply's shaped
+  text from the same panel to avoid shaping every line again. Keep one
+  block ID and look it up within the existing cache limits. Prefer the
+  current block's own layout. Across IDs, compare the layout context,
+  the key at the same position and the full text layout job. A match
+  shares only the shaped text. The new block supplies the ID, links,
+  chunk counts and geometry. An eviction or a change of width can
+  require shaping the whole reply.
 - A panel that is not in view does no reader pass for the desktop.
 - The body text size comes from the view width in four whole-point automatic
   steps (15 points below 688 points, then 16, 17 and 18 points from 688, 731
@@ -3112,6 +3121,13 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-37`, run `cargo nextest run -p horizon-ui -- redrawn_reply`
+and [CV-51](../testing/procedures/conversation-view.md#66-performance).
+Moving a 64-line reply to a new line ID and appending one line shapes
+one new chunk. Changing an earlier number replaces that chunk. Reducing
+the wrap width reshapes all five. Even with equal keys a different text
+job must be shaped and the link must come from the current reply.
 
 For `CONV-142`, run
 `cargo nextest run -p horizon-conversation --test program_notices`.
