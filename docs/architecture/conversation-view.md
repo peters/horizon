@@ -842,6 +842,11 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   Each block appears one time, in order,
   with the same `BlockId`. Block IDs never change, and `has_conversation_form`,
   `status`, `permission_prompt`, and `agent_sent_files` stay equal.
+- **Command at a page boundary.** An older page can read the first
+  row of the next page to find the end of a turn. At the line limit,
+  this row can be a command. Exclude that command before grouping the
+  calls. A check of the group start alone can keep the extra command.
+  Keep equal commands on different rows.
 - **Turn-boundary join and seam check.** Each older page aligns on a
   `BlockBody::Person` turn boundary (`join_before_line`) and appends that line
   as an end sentinel during the parse. `check_page_join` examines each seam
@@ -2947,6 +2952,11 @@ A short swipe must move the conversation away from its last reply
 without moving the board. Two swipes of 19 and 12 points in one frame
 must move the panel 31 points in total. If the second contact is
 cancelled, only the first 19 points apply. An idle frame adds no motion.
+
+For `CONV-17`, run `cargo test -p horizon-conversation --test tool_run_limits`.
+Two series of 513 commands must give 1,026 calls across the page boundary.
+The two equal commands at the boundary must keep their own results.
+Repeat [CV-23](../testing/procedures/conversation-view.md#63-drawing).
 
 For `CONV-19`, run
 `cargo test -p horizon-ui code_reserves_scrollbar_height_only_for_wide_lines_from_the_first_frame`

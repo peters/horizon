@@ -276,7 +276,17 @@ pub fn parse_older_history_page(
         base_line: page_base,
         lines: combined_lines,
     };
-    let (raw, stability) = read_with_stability_for_older_page(kind, &input, trailing_sentinel.is_some());
+    let (mut raw, stability) = read_with_stability_for_older_page(kind, &input, trailing_sentinel.is_some());
+    // At the read limit the lookahead row can be a command instead of a
+    // person. Drop it before grouping. Its group can start on this page.
+    if trailing_sentinel.is_some()
+        && let Some(index) = raw
+            .blocks
+            .iter()
+            .position(|block| block.id == join_before_line && matches!(block.content, RawBlockContent::Tool { .. }))
+    {
+        raw.blocks.truncate(index);
+    }
     let (mut doc, mut sent_files_by_block) = build_from_raw_with_kind(kind, &raw, None);
 
     let sentinel_matched_person = trailing_sentinel.is_some()

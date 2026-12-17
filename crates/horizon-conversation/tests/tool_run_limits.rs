@@ -129,3 +129,54 @@ fn no_result_before_split_and_no_new_picture_scan() {
     }
     assert_eq!(assets, ["out/first.png", "out/next.png"]);
 }
+
+// With 2,055 rows the live window starts at command 28. The older page
+// sees that command as its lookahead row. The next page owns the call.
+#[test]
+fn older_page_cannot_add_its_lookahead_command_to_a_partial_run() {
+    for (kind, prompt, header, close, result, reply) in [
+        (AgentKind::Claude, "❯ Inspect", "● Bash(", ")", "  ⎿ ", "● Done."),
+        (
+            AgentKind::Codex,
+            "› Inspect",
+            "\x1b[32m•\x1b[0m \x1b[1mRan\x1b[0m \x1b[34m",
+            "\x1b[0m",
+            "  └ ",
+            "• Done.",
+        ),
+    ] {
+        let mut rows = vec![prompt.to_owned()];
+        let mut expected = Vec::new();
+        for group in 1..=2 {
+            for index in 1..=2 * LIMIT + 1 {
+                // Both pages contain this command. Preserve equal calls at different lines.
+                let label = if index == 28 { 27 } else { index };
+                let argument = format!("probe-{group}-{label:03}");
+                let output = format!("output-{group}-{index:03}");
+                rows.push(format!("{header}{argument}{close}"));
+                rows.push(format!("{result}{output}"));
+                expected.push((argument, output));
+            }
+            rows.push(format!("{reply} {group}"));
+        }
+        let input = TerminalLines::from_raw_lines(200, &rows);
+        for size in [256, 512, 1_000] {
+            let doc = build_paged_history(kind, &input, size);
+            assert_eq!(doc.validate(), Ok(()));
+            let calls = doc
+                .blocks
+                .iter()
+                .filter_map(|block| match &block.body {
+                    BlockBody::ToolRun(calls) => Some(calls),
+                    _ => None,
+                })
+                .flatten()
+                .collect::<Vec<_>>();
+            assert_eq!(calls.len(), expected.len(), "{kind:?} page {size}");
+            for (call, (argument, output)) in calls.iter().zip(&expected) {
+                assert_eq!(&call.argument, argument);
+                assert_eq!(call.preview, [output.as_str()]);
+            }
+        }
+    }
+}
