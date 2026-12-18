@@ -1,0 +1,31 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(gh repo delete *)",
+      "Bash(gh repo edit *--visibility*)"
+    ],
+    "ask": [
+      "Bash(gh repo archive *)",
+      "Bash(az group delete *)",
+      "Bash(az storage account delete *)",
+      "Bash(az storage container delete *)",
+      "Bash(az storage blob delete *)",
+      "Bash(az storage blob delete-batch *)",
+      "Bash(az keyvault purge *)",
+      "Bash(az keyvault * purge *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null); case \"$cmd\" in *'gh pr merge'*) if printf '%s' \"$cmd\" | grep -qiE '\\[(skip ci|ci skip|no ci|skip actions|actions skip)\\]|skip-checks: *true'; then echo 'Blocked: this merge message holds a CI skip marker, so CI would not run on the default branch. Remove the marker from the subject and the body.' >&2; exit 2; fi;; esac; exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}
