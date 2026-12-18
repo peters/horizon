@@ -1,6 +1,7 @@
 //! Claude Code terminal conversation reader.
 
 mod blank_marker;
+mod collapsed_row;
 mod continued;
 mod growing;
 pub(crate) mod history;
@@ -38,6 +39,7 @@ use crate::reader::{OpenReply, ParseWindow};
 
 pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index, promote_indented_tool_calls};
+use collapsed_row::promote_collapsed_tool_row;
 use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
     dedup_claude_redraw_turns, is_proved_compacted_saved_path_line, preprocess_claude_history,
@@ -473,6 +475,7 @@ impl ClaudeParserState {
         on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
     ) {
         self.saw_marker = true;
+        let marker = promote_collapsed_tool_row(marker, &ctx.plain_slice[idx], terminal_line);
         if let ClaudeMarker::Result {
             plain: first_plain,
             prefix_len,

@@ -1768,6 +1768,22 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   stay. A message with only attached paths is not an ask. The removed paths do
   not use the ask limit. A bare path in a sentence, a quoted value that is not a
   file path and a quoted path inside a word stay.
+- **A collapsed tool row of Claude Code is a tool call in each frame
+  (`reader/claude/collapsed_row.rs`, `CONV-146`).** While a collapsed tool
+  group works, Claude Code shows a summary row such as
+  `Calling <server>… (ctrl+o to expand)`, and the marker glyph of the row
+  blinks. The reader made the row reply text while the glyph showed, because
+  the row is not a `Name(argument)` tool call. It made the same row a tool call
+  in the blank frame of the glyph after a reply, and reply text again after a
+  tool result. Thus the block changed its kind and its height while the agent
+  worked, and the content below it moved up and down. The reader now makes the
+  row a tool call in each frame. The block id is the line of the row, so the
+  completed row keeps the block. The words alone are not proof, because a reply
+  can contain them. With the marker glyph, the row must have the cell styles of
+  the program: a muted marker glyph, or a muted key hint at the end of the row.
+  Without the glyph, the rule of the completed collapsed row applies. The
+  limit: a reply row that starts with a tool verb, ends with the key hint and
+  has one of these styles is read as a tool call.
 - **Flush row, overlay sheet, and cached layout.**
   `app/panels/conversation_why.rs` (called from `show_conversation_body`)
   allocates the strip row above the scrolled list while leaving
@@ -3408,6 +3424,21 @@ lines, and two `Started` rows, an `Interacted with` row and a `Ran` row are
 four calls in one tool row group. A reply that starts with `Started` or
 `Interacted with`, with a dim bullet, without backticks or with a backtick
 in the default color, stays a reply.
+
+For `CONV-146`, run
+`cargo nextest run -p horizon-conversation --test claude_collapsed_rows`. The
+rows are synthetic and have the form of the program row.
+`working_row_after_a_reply_is_a_tool_call_in_each_frame` checks that
+`Calling Tide Docs… (ctrl+o to expand)` after a reply is a tool call with the
+same block id with the marker glyph, in the blank frame of the glyph and in the
+completed form. `working_row_after_a_tool_call_joins_that_tool_run_in_each_frame`
+checks that the row is the second call of the tool row group before it.
+`each_working_verb_is_a_tool_call_with_and_without_the_glyph` checks each
+working verb. Boundary case: `reply_text_with_the_same_words_stays_reply_text`
+keeps a row in the reply color, a row without cell styles, a row that does not
+start with a tool verb and a row with text after the key hint as reply text.
+`one_shot_incremental_and_paged_builds_agree` checks that the three builds give
+the same blocks for each prefix.
 
 For `CONV-145`, run `cargo nextest run -p horizon-conversation -- why`.
 `attached_file_paths_leave_the_ask_and_a_picture_only_message_is_no_ask`
