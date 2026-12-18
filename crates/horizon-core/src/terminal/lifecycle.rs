@@ -2,6 +2,7 @@ use std::os::unix::net::UnixStream;
 
 use horizon_pty_tap::frames::{self, Frame, Hello};
 
+use super::line_marks::LineMarks;
 use super::{
     Arc, AtomicUsize, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, OutputWake, OutputWakeState,
     PendingClipboard, PtyOptions, ReplayRestoreState, ReplayStart, Result, Shell, Term, Terminal, TerminalDimensions,
@@ -218,6 +219,7 @@ impl Terminal {
             scrollback_limit,
             title: replay_restore.title,
             pending_clipboard: PendingClipboard::default(),
+            line_marks: std::sync::Mutex::new(LineMarks::default()),
             pending_pty_resize: None,
             pty_resized: false,
             pty_resize_count: 0,
@@ -365,6 +367,7 @@ impl Terminal {
             scrollback_limit,
             title: replay_restore.title,
             pending_clipboard: PendingClipboard::default(),
+            line_marks: std::sync::Mutex::new(LineMarks::default()),
             pending_pty_resize: None,
             pty_resized: false,
             pty_resize_count: 0,
@@ -429,6 +432,7 @@ impl Terminal {
         if let Some(owner) = &self.work_owner {
             owner.note_input(bytes);
         }
+        self.note_line_mark_input(bytes);
         self.write_protocol(bytes);
         SyncInputDispatch::Untracked
     }

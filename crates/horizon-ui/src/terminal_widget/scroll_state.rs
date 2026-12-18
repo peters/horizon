@@ -222,13 +222,14 @@ pub(super) fn follow_step(
 /// Per-panel UI scroll and follow state. Lives in `PanelRenderCaches` as a
 /// sibling of `terminal_grid_cache` so terminal output invalidation does not
 /// reset manual scroll offsets.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct TerminalScrollState {
     horizontal: HorizontalFollowState,
     vertical: VerticalFollowState,
     last: Option<GridViewport>,
     pending_external_arm: bool,
     measured_cells: [Option<MeasuredCellCache>; 2],
+    input_marks: super::input_marks::InputMarksState,
 }
 
 impl TerminalScrollState {
@@ -310,6 +311,10 @@ impl TerminalScrollState {
 
     pub(super) fn take_external_arm(&mut self) -> bool {
         std::mem::take(&mut self.pending_external_arm)
+    }
+
+    pub(super) fn input_marks_mut(&mut self) -> &mut super::input_marks::InputMarksState {
+        &mut self.input_marks
     }
 
     /// Returns whether step 4 needs to lock the terminal grid to read

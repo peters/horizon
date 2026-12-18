@@ -10,7 +10,8 @@ use horizon_core::{
 use super::super::grid_viewport::GridViewport;
 use super::super::ime::{prepare_terminal_keyboard_events, store_terminal_ime_enabled, terminal_ime_enabled};
 use super::super::scroll_state::{
-    TerminalScrollState, VerticalReattach, scroll_rows_optional_viewport, set_rows_optional_viewport,
+    TerminalScrollState, VerticalReattach, scroll_rows_optional_viewport, scroll_terminal_to_search_match,
+    set_rows_optional_viewport,
 };
 use super::super::{PendingTerminalPathPaste, TerminalKeyboardContext};
 use crate::app::shortcuts::shortcut_event_matches;
@@ -394,6 +395,45 @@ impl KeyboardDispatch<'_, '_> {
                     0,
                     VerticalReattach::OnBottomCommand,
                 );
+            }
+            input::TerminalLocalCommand::JumpToInputLine { older } => {
+                let step = if older {
+                    horizon_core::LineMarkStep::Older
+                } else {
+                    horizon_core::LineMarkStep::Newer
+                };
+                match self.terminal.step_line_mark(step) {
+                    Some(horizon_core::LineMarkJump::Line {
+                        line_index,
+                        total_lines,
+                    }) => {
+                        scroll_terminal_to_search_match(
+                            self.terminal,
+                            self.scroll_state.as_deref_mut(),
+                            line_index,
+                            total_lines,
+                        );
+                        if let (Some(vp), Some(state)) = (self.viewport.as_deref_mut(), self.scroll_state.as_deref()) {
+                            *vp = vp.with_row0(state.row0());
+                        }
+                        if let Some(state) = self.scroll_state.as_deref_mut() {
+                            state.input_marks_mut().arm_highlight(self.ui.ctx());
+                        }
+                    }
+                    Some(horizon_core::LineMarkJump::Bottom) => {
+                        let _ = set_rows_optional_viewport(
+                            self.terminal,
+                            self.scroll_state.as_deref_mut(),
+                            self.viewport.as_deref_mut(),
+                            0,
+                            VerticalReattach::OnBottomCommand,
+                        );
+                        if let Some(state) = self.scroll_state.as_deref_mut() {
+                            state.input_marks_mut().clear_highlight();
+                        }
+                    }
+                    None => {}
+                }
             }
         }
     }

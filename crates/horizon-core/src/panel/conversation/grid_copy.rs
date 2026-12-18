@@ -625,7 +625,7 @@ fn copy_full_window(
 }
 
 #[inline]
-pub(super) fn row_is_wrapped(row: &Row<Cell>, grid_cols: usize) -> bool {
+pub(crate) fn row_is_wrapped(row: &Row<Cell>, grid_cols: usize) -> bool {
     grid_cols > 0 && row[Column(grid_cols - 1)].flags.contains(CellFlags::WRAPLINE)
 }
 
