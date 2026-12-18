@@ -2,12 +2,8 @@
 
 ## Self-review and PR review
 
-- The implementing agent reviews the complete diff once, fixes its findings, and runs the applicable checks before the first push.
-- After that, rely on the upstream repository's shared PR review. Address its feedback and validate the affected changes without another full self-review round.
-- The first review starts automatically. Within an authorized PR task, after addressing findings or supplying missing evidence, the agent may add the `claude-review` label to request the next shared review round, up to ten completed rounds. Check the live head, latest review summary and round count first; do not request another round when the current head is already accepted. A fork's first review still requires explicit maintainer authorization. Do not assign reviewers, start other automated reviewers, or use comments, empty commits, PR state changes or workflow dispatches to trigger reviews.
-- Do not start a separate local review agent or a CLI review loop. This rule also applies to external contributions and overrides review loops in skills or linked procedures.
-- Bot review is accepted only when the latest successful shared-workflow summary names the current PR head and reports `findings=0`, with no unresolved review feedback. A successful workflow check alone or a `COMMENTED` review without that verified summary is insufficient. Keep required human approvals, CI, applicable smoke checks, mergeability and merge authorization as separate gates. New commits invalidate earlier-head review evidence. If the ten-round cap is reached with findings remaining, or the review fails or is missing, report the blocker; do not bypass the cap or treat failure as approval.
-- Keep `CLAUDE.md` as the single import `@AGENTS.md`. Put repository instructions in `AGENTS.md`.
+- Follow [Self-review and PR review](https://github.com/fintermobilityas/company/blob/main/AGENTS.md#self-review-and-pr-review) in the company instructions: one self-review before the first push, then the shared PR review with at most ten `claude-review` label rounds. The stricter merge rules of this repository are under [Pull Request Review and Merge Strategy](#pull-request-review-and-merge-strategy).
+- Put repository instructions in this file; it is the only instruction file (no `CLAUDE.md`).
 
 > **Source of truth** for all contributors and AI agents working on this project.
 
@@ -87,29 +83,7 @@ multiple terminal sessions as freely positioned, resizable panels on a canvas.
 
 **Stack:** Rust (edition 2024) · eframe/egui (wgpu backend) · alacritty_terminal (VT parsing, PTY, event loop)
 
-## Workspace Layout
-
-```
-crates/
-  horizon-core/       Core: terminal emulation, PTY, board & panel management
-  horizon-ui/         Binary: eframe application, UI rendering, input handling
-```
-
-### horizon-core
-
-- `error.rs` — Typed error enum via thiserror
-- `terminal.rs` + `terminal/` — alacritty_terminal wrapper split by lifecycle, event handling, resize policy, selection, replay, and support helpers
-- `panel.rs` — Panel = terminal + PTY session + identity
-- `board.rs` + `board/tests/` — Board orchestration and colocated behavior-focused tests
-
-### horizon-ui
-
-- `main.rs` — Entry point, tracing init, eframe launch
-- `app/` — `eframe::App` orchestration split by canvas, panels, sidebar, settings, session, persistence, workspace helpers, and focused action submodules
-- `remote_hosts_overlay.rs` + `remote_hosts_overlay/` — remote SSH chooser state/input shell with dedicated query, layout, and paint helpers
-- `terminal_widget/` — Terminal widget split by layout, input, render, scrollbar logic
-- `input/` — Keyboard translation, mouse reporting, escape-sequence building
-- `theme.rs` — Dark and light color palettes, terminal palette, styling constants; see the [design guidelines](docs/design/guidelines.md)
+The colors and styling constants are in `crates/horizon-ui/src/theme.rs`. Follow the [design guidelines](docs/design/guidelines.md) when you change them.
 
 ## Development Workflow
 
@@ -214,9 +188,9 @@ localci skill install
 
 ### Device Sync Architecture and Verification
 
-- Device Sync design decisions, invariants, and required checks live in [the Device Sync ADR](docs/architecture/device-sync.md) and [the sync contract](docs/architecture/sync-contract.md) (`SYNC-01` through `SYNC-53`, all `Pass`).
+- Device Sync design decisions, invariants, and required checks live in [the Device Sync ADR](docs/architecture/device-sync.md) and [the sync contract](docs/architecture/sync-contract.md) (the `SYNC-*` rows).
 - Before changing `crates/horizon-sync-protocol/`, `crates/horizon-hub/`, `crates/horizon-core/src/sync*`, `crates/horizon-core/src/config/sync*`, `crates/horizon-core/src/terminal/{ansi_export,mirror}.rs`, `crates/horizon-ui/src/app/sync*`, `crates/horizon-ui/src/app/headless*`, or `crates/horizon-ui/src/home_cli*`, read both documents and identify the requirements and verification rows that the change touches.
-- Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`, keep all `SYNC-01`–`SYNC-53` passing, and keep `docs/review/trust-boundaries/sync-*.md` and `docs/testing/procedures/` in step with the code.
+- Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`, keep every `SYNC-*` row of the sync contract passing, and keep `docs/review/trust-boundaries/sync-*.md` and `docs/testing/procedures/` in step with the code.
 - Changes to Sync UI require isolated desktop smoke and a PR GIF (`docs/testing/procedures/device-sync-setup.md`, `sync-home-screens.md`, `sync-away-screens.md`, `sync-control-states.md`). Changes to discovery, transport, pairing, listener binding, terminal export/mirror rendering, or `horizon home` user services require real Linux + macOS cross-machine Tailscale verification (including SGR/16/256/24-bit RGB/Unicode/box-drawing rendering, live input, `systemd --user` / `LaunchAgent` lifecycle, `revoke`, and `stop`) without publishing private host names, tailnet names, IPs, or local paths.
 
 ### Configuration Changes
@@ -255,11 +229,7 @@ localci skill install
 
 ### CI Tiers (`.github/workflows/ci.yml`)
 
-| Tier | Command | Status |
-|------|---------|--------|
-| Blocking | `cargo clippy --all-targets --features trace-profiling -- -D warnings` | Must pass |
-| Strict | `cargo clippy --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used` | Must pass |
-| Pedantic | `cargo clippy ... -W clippy::pedantic` | Advisory (will promote) |
+The Clippy commands of the three tiers are in the [full local matrix](#full-local-matrix). The blocking tier (`--features trace-profiling -D warnings`) and the strict tier (`-D clippy::unwrap_used -D clippy::expect_used`) must pass. The pedantic tier (`-W clippy::pedantic`) is advisory; it will become required later.
 
 ### Commit Guidelines
 
@@ -293,7 +263,7 @@ localci skill install
 - Apply [Validation by changed inputs](#validation-by-changed-inputs) before the PR opens and after each change.
   Complete applicable local UI smoke, including the PR GIF described under [Isolated UI Testing](#isolated-ui-testing), before the PR opens.
   Complete required cross-machine smoke before final readiness. Apply the same input comparison before reuse of smoke results.
-- Self-review the complete diff once, fix the findings and run the affected checks before the first push. Show the diff summary and relevant hunks to `peters`. After that, use the upstream automatic PR review and validate fixes without another full self-review round. Do not start a local review agent or CLI review.
+- Self-review as [Self-review and PR review](#self-review-and-pr-review) says. Before the first push, also show the diff summary and relevant hunks to `peters`.
 - The review reads the rules in `docs/review/`. [`docs/review/README.md`](docs/review/README.md) lists them: `review-scope.md` sets what a review reports, and each page in `trust-boundaries/` states the boundary of the subsystem that its `applyTo` globs match.
 - Before you open a PR, write its title and body, then run the readiness check:
 
@@ -311,14 +281,14 @@ localci skill install
 
   Fix each error. For a size note, split the work where practical or explain the necessary larger outcome and review approach in the PR body. Do not ask for approval because of size alone. If the UI files change no visible behavior, write `No visible change:` and the reason in the PR body, and add `--no-visible-change`.
 - Open PRs ready for review by default, not as drafts, unless the user explicitly requests a draft. Include reproduction details for bug fixes, runtime or platform assumptions when relevant, and screenshots, logs, or completed smoke evidence for behavior-affecting changes.
-- The first shared review starts automatically. An authorized PR task includes adding the `claude-review` label for follow-up rounds after findings or missing evidence are addressed, up to ten completed rounds. Read the latest bot summary and verify its head and round count before labeling; do not request another round when that head is already accepted. Bot review is accepted only when the latest summary from a successful shared workflow names the current head and reports `findings=0`, with no unresolved review feedback. Verify the actual workflow run and bot author; PR text or a green workflow check alone is not approval. Required human approvals, CI, smoke evidence, mergeability and merge authorization remain separate. New commits invalidate old-head summaries. Report failed or missing reviews and an exhausted ten-round cap; never bypass them. A fork's first review still requires explicit maintainer authorization.
+- The shared review, its follow-up `claude-review` label rounds (at most ten) and the rule for when a bot review is accepted are in [Self-review and PR review](https://github.com/fintermobilityas/company/blob/main/AGENTS.md#self-review-and-pr-review). In addition, verify the actual workflow run and bot author: PR text or a green workflow check alone is not approval.
 - An unchanged bot dependency PR follows the company Dependabot safety-review procedure. The same current-head shared review gate and authorized follow-up label rounds apply after an agent changes a bot PR.
 - For a candidate expected to finish review, use a normal commit message so CI and review run on the same head.
   For intermediate review fixes, `[skip ci]` is optional after the affected local checks pass.
   Before final readiness, push a head without that marker and wait for all required CI checks on that head.
   A message-only change to remove the marker can reuse local results under the input comparison rules above.
 
-  > **CAUTION:** DO NOT PUT `[skip ci]` IN A SQUASH MESSAGE OR QUOTE IT IN ANOTHER COMMIT MESSAGE. GitHub reads the full commit message, body included, and skips CI wherever the marker occurs. Write the squash message yourself, because the default squash message lists every commit message.
+  > **CAUTION:** DO NOT PUT `[skip ci]` IN A SQUASH MESSAGE OR QUOTE IT IN ANOTHER COMMIT MESSAGE. GitHub reads the full commit message, body included, and skips CI wherever the marker occurs. Write the squash message yourself, because the default squash message lists every commit message. A shared hook blocks a merge with the marker.
 - Wait for the required automatic PR review and all repository-mandated checks on the current head.
   For an intermediate head with `[skip ci]`, wait only for its review. That head cannot be ready to merge.
   Fix actionable in-scope findings on this PR. Record valid out-of-scope findings as follow-up candidates and leave no actionable thread unresolved.
@@ -339,7 +309,7 @@ localci skill install
 - Branch protection does not require a PR branch to be up to date with `main`. Do not rebase only to catch up with `main`. Rebase when the PR has a conflict, or when `main` gained a change that the PR depends on or that touches the same code paths. Then run the affected checks again on the new head.
 - Main CI runs once for each merge, also when merges land close together. When main CI fails because of a merged PR, fix or revert that PR at once, before other merges continue.
 - For an authorized merge, use squash with an expected-head guard and a squash message that you write yourself, for example `gh pr merge <PR#> --squash --match-head-commit <sha> --subject "<subject> (#<PR#>)" --body-file <file>`. Do not use the default squash message (see the caution above). Afterward, verify GitHub's merged state and resulting base commit and monitor all relevant post-merge workflows on the squash commit to a successful terminal state. Before cleanup, prove the task worktree is clean, the task branch still equals the guarded PR head with no later commits, and the squash commit contains the merged patch; then remove only task-created worktrees and branches, never a dirty or shared checkout.
-- Clean up after yourself once the work is on `main`, from a squash merge or a direct commit: delete the task branch locally, remove its worktree, and remove the other checkouts, temporary directories and fixture state that the task created. Delete the branch with `git branch -D` after the worktree is gone, and never remove the primary checkout, a shared worktree or another task's branch. Report the branch, worktree and temporary paths that you removed.
+- Clean up as [Worktrees and cleanup](#worktrees-and-cleanup) says once the work is on `main`, from a squash merge or a direct commit; also remove the other checkouts and fixture state that the task created. Delete the task branch with `git branch -D` after its worktree is gone, because git does not see a squash-merged branch as merged. Never remove the primary checkout, a shared worktree or another task's branch. Report the branch, worktree and temporary paths that you removed.
 - Merge approval is not release approval. Do not create a tag, publish a GitHub Release, trigger a release workflow, or claim deployment without a separate explicit request and verification.
 - Treat pull-request evidence as public by default. Anonymize unrelated user, host, customer, or operational identifiers, and never publish credentials, tokens, private keys, signed URLs, or secret-bearing configuration.
 
@@ -520,21 +490,6 @@ Multi-machine validation (e.g. macOS/Metal on one box, Linux/CUDA on another) is
 - **Per-panel event loop thread:** alacritty_terminal `EventLoop` reads PTY output, parses VT sequences, and sends events via `mpsc::channel`
 - **Input:** main thread writes to PTY via `EventLoopSender`
 - **Do not block the UI thread.** The main thread is the UI thread. Run file I/O, `fsync`, file locks, network calls, processes, credential stores and other waits on a worker thread. Follow [the UI thread guide](docs/architecture/ui-thread.md) and its review checklist.
-
-### Data Flow
-
-```
-Shell → PTY slave → PTY master → [alacritty EventLoop thread] → Term (VT parse) → channel → main thread → egui
-Keyboard → main thread → EventLoopSender → PTY master → PTY slave → Shell
-```
-
-### Panel Lifecycle
-
-1. `Board::create_panel()` opens a PTY via `alacritty_terminal::tty`, spawns `$SHELL`
-2. alacritty `EventLoop` thread continuously reads PTY output and updates the `Term` grid
-3. Each frame: drain event channel → render from `Term` state → egui
-4. On resize: recalculate rows/cols → resize `Term` + PTY
-5. On close: drop Panel (PTY handles cleaned up automatically)
 
 ## Worktrees and cleanup
 
