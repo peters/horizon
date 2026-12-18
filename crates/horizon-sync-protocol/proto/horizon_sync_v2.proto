@@ -883,11 +883,19 @@ message ClientInput {
     BrowserAction browser_action = 9;
     BoardAction board_action = 10;
     DeviceAction device_action = 11;
+    OpenWaitingQuestions open_waiting_questions = 13;
   }
   // Set by an away device for raw_bytes that the user typed or pasted in the Terminal view of a mirror. The home
   // writes such bytes as direct terminal input and does not apply the conversation-composer paste guard to them.
   // Unset (older clients, composer writes) keeps the home's byte classification. Ignored for other payloads.
   bool direct_terminal_input = 12;
+}
+
+// Ask the home to open the question form of Codex in the terminal of the target panel.
+// The home reads the live terminal first. It presses the key that opens the form only when
+// the terminal shows the notice with `count` waiting questions. The request never answers a question.
+message OpenWaitingQuestions {
+  uint32 count = 1;
 }
 
 // Durable hub watermark acknowledging receipt up to `acked_input_seq` for `device_id`.
@@ -1209,6 +1217,10 @@ message ConversationBlock {
   // Its single-line label fits the status byte limit. Older peers display the paragraph.
   // A missing or false flag always leaves agent text as agent text.
   bool divider = 6;
+  // A divider with a count above 0 is the notice that Codex holds this number of questions
+  // and shows only their count. Only the home sets it, after its reader proves the notice.
+  // A peer that does not know the field displays the divider.
+  uint32 waiting_questions = 7;
 }
 
 // Single-line transient status indicator shown outside message blocks.

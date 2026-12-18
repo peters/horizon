@@ -408,7 +408,9 @@ impl PanelPictureStamps {
     pub(crate) fn stamp_document(&self, doc: &mut Arc<ConversationDocument>) -> bool {
         let differs = doc.blocks.iter().any(|block| match &block.body {
             BlockBody::Person(nodes) | BlockBody::Agent(nodes) => self.nodes_differ(nodes),
-            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => false,
+            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => {
+                false
+            }
         });
         if !differs {
             return false;
@@ -416,7 +418,10 @@ impl PanelPictureStamps {
         for block in &mut Arc::make_mut(doc).blocks {
             match &mut block.body {
                 BlockBody::Person(nodes) | BlockBody::Agent(nodes) => self.stamp_nodes(nodes),
-                BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => {}
+                BlockBody::ToolRun(_)
+                | BlockBody::Question(_)
+                | BlockBody::Divider(_)
+                | BlockBody::QuestionsWaiting(_) => {}
             }
         }
         true
@@ -467,7 +472,8 @@ fn unique_image_assets(doc: &ConversationDocument) -> Vec<AssetRef> {
     for block in &doc.blocks {
         match &block.body {
             BlockBody::Person(nodes) | BlockBody::Agent(nodes) => collect_image_assets(nodes, &mut assets, &mut seen),
-            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => {}
+            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => {
+            }
         }
     }
     assets

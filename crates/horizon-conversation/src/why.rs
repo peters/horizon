@@ -153,7 +153,7 @@ pub fn derive_why_summary(doc: &ConversationDocument, agent_active: bool) -> Why
 
     for block in doc.blocks.iter().rev() {
         match &block.body {
-            BlockBody::ToolRun(_) => {}
+            BlockBody::ToolRun(_) | BlockBody::QuestionsWaiting(_) => {}
             BlockBody::Divider(label) => {
                 pending_short_answer = None;
                 if label == CONVERSATION_CLEARED_LABEL {

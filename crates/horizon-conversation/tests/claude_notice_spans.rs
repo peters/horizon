@@ -68,6 +68,7 @@ fn speakers(blocks: &[Block]) -> Vec<String> {
             BlockBody::ToolRun(_) => "T".to_owned(),
             BlockBody::Question(_) => "Q".to_owned(),
             BlockBody::Divider(label) => format!("D:{label}"),
+            BlockBody::QuestionsWaiting(count) => format!("W:{count}"),
         })
         .collect()
 }

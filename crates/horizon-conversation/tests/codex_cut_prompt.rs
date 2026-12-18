@@ -62,7 +62,7 @@ fn kinds(doc: &ConversationDocument) -> Vec<&'static str> {
             BlockBody::Agent(_) => "agent",
             BlockBody::ToolRun(_) => "tools",
             BlockBody::Question(_) => "question",
-            BlockBody::Divider(_) => "divider",
+            BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => "divider",
         })
         .collect()
 }

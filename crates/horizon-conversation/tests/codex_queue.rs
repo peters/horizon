@@ -260,15 +260,9 @@ fn codex_queue_points_to_terminal_when_only_the_live_controls_remain() {
             assert!(doc.permission_prompt.is_none());
             let (last, earlier) = doc.blocks.split_last().expect("card");
             assert_eq!(earlier, baseline.blocks, "{doc:?}");
-            let BlockBody::Divider(notice) = &last.body else {
-                panic!("expected a notice that leaves the input field alone, got {doc:?}");
-            };
-            let count = if screen.contains("2 questions") {
-                "2 questions"
-            } else {
-                "1 question"
-            };
-            assert_eq!(notice, &format!("{count} waiting. Use Shift+Left in Terminal."));
+            // The notice leaves the input field alone.
+            let count = if screen.contains("2 questions") { 2 } else { 1 };
+            assert_eq!(last.body, BlockBody::QuestionsWaiting(count), "{doc:?}");
             // The proved status row stays the status, so Stop and Escape
             // keep their usual path. Codex 0.178 shows `? for shortcuts`
             // below the field also while it works.
@@ -308,12 +302,7 @@ fn codex_queue_keeps_partial_or_quoted_controls_as_text() {
             .replace("1 question", "2 questions"),
     ] {
         assert_no_card(&changed);
-        assert!(
-            !read(&changed)
-                .blocks
-                .iter()
-                .any(|b| matches!(b.body, BlockBody::Divider(_)))
-        );
+        assert!(!read(&changed).blocks.iter().any(|b| b.body.is_divider()));
     }
     let quoted = read(&source.replace(REPLY, "• ~~~"));
     assert!(format!("{:?}", quoted.blocks).contains("Queued follow-up inputs"));

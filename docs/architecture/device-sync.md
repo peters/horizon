@@ -1749,6 +1749,43 @@ A lane line is agent text, so its state and plan can be wrong. A panel whose
 document needs more than `10` seconds to change again shows an older why until
 the next parse.
 
+### 23. Open waiting questions from an away device (`SYNC-170`)
+
+Codex can hold several questions while its input field stays open. After a
+redraw the terminal can show only their count (CONV-127). The conversation
+then ends with a divider that tells the person to press `Shift+Left` in the
+terminal. A Device Sync client without a terminal keyboard cannot do that, so
+the person could not answer.
+
+**Decision.** The divider block carries its count, and a device can ask the
+home to open the form:
+
+- `ConversationBlock.waiting_questions` (field `7`) holds the count on the
+  divider block. The label stays, so a peer that does not know the field shows
+  the divider. A count on another block or above `64` is invalid.
+- `OpenWaitingQuestions` (field `13` of `ClientInput`) holds the count that the
+  person saw. It holds no key bytes. Only a **Full access** device can send it.
+- The home, not the device, checks the queue. The document on a device can be
+  old, and a key that arrives late could act on a different prompt. The home
+  reads the live terminal when the request arrives. It writes the fixed
+  `Shift+Left` bytes only when the request is at most 5 seconds old, the panel
+  is a Codex panel, no paste or delayed submit is in progress and the
+  conversation ends with the notice for the same count.
+- The key opens the question form. In the Codex input field the same key moves
+  the cursor, and in an open form it selects the next question. It never
+  selects an answer. The person reads the questions in the open form before an
+  answer.
+- The capability `conversation-waiting-questions-v1` is in the `Hello` of a home
+  that publishes conversations and in the `Welcome` of the hub. A device shows
+  the action only when the block has the count and `Welcome` has the
+  capability. The hub refuses the request for a home without the capability.
+
+**Limits.** The age check uses the clock of the device, as for a screen
+decision. The hub replaces a future timestamp, and the home refuses one. The
+program can change its screen between the check and the write. The fixed key
+cannot answer a question in that case. The desktops keep the divider without
+an action, because they have the terminal.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -1930,6 +1967,29 @@ and [WHY-01 and WHY-02](../testing/procedures/sync-agent-why.md).
   text, and remove notes and then the last steps above `4096` bytes.
   `panel_summary_agent_why_roundtrips_sanitized_and_old_peer_ignores_field_39`
   shows that an older peer decodes the summary without the field.
+
+### Open waiting questions from an away device (`SYNC-170`)
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- waiting_questions`
+and [CV-132](../testing/procedures/conversation-view.md).
+
+- Normal case:
+  `sync_open_waiting_questions_presses_the_key_when_the_terminal_shows_that_count`
+  feeds a recorded Codex screen with one waiting question to a terminal. A
+  request for the count `1` returns `Delivered`, and the program gets only the
+  bytes `1b 5b 31 3b 32 44`.
+  `sync_waiting_questions_notice_keeps_its_count_on_the_wire` shows that the
+  block keeps its count through encode, validation and decode.
+- Failure and boundary cases:
+  `sync_open_waiting_questions_writes_nothing_when_the_terminal_does_not_prove_the_request`
+  shows that a different count, an old or future request, a pending submit, a
+  screen without a queue and a panel of another agent write
+  nothing. `sync_open_waiting_questions_is_refused_during_a_paste_and_held_during_a_model_change`
+  covers the two input holds of the panel.
+  `sync_hub_refuses_open_waiting_questions_when_node_lacks_capability_and_forwards_it_otherwise`
+  shows the refusal for an older home. The protocol tests refuse a count on a
+  block that is not a divider, a count of `0` or above `64`, and a device
+  without **Full access**.
 
 ### Mandatory verification for changes
 

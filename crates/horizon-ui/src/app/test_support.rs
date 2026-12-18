@@ -406,7 +406,8 @@ pub(in crate::app) fn find_conversation_embed(
             horizon_conversation::BlockBody::Person(nodes) | horizon_conversation::BlockBody::Agent(nodes) => nodes,
             horizon_conversation::BlockBody::ToolRun(_)
             | horizon_conversation::BlockBody::Question(_)
-            | horizon_conversation::BlockBody::Divider(_) => return None,
+            | horizon_conversation::BlockBody::Divider(_)
+            | horizon_conversation::BlockBody::QuestionsWaiting(_) => return None,
         };
         nodes.iter().find_map(|node| match node {
             horizon_conversation::Node::Embed(embed) if embed.asset == *asset => Some(embed.clone()),

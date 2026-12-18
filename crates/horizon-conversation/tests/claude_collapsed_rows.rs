@@ -70,6 +70,7 @@ fn summary(blocks: &[Block]) -> Vec<String> {
                 }
                 BlockBody::Question(_) => format!("Q@{id}"),
                 BlockBody::Divider(label) => format!("D@{id}:{label}"),
+                BlockBody::QuestionsWaiting(count) => format!("W@{id}:{count}"),
             }
         })
         .collect()
@@ -87,6 +88,7 @@ fn shape(blocks: &[Block]) -> Vec<String> {
                 BlockBody::ToolRun(calls) => format!("T{}@{id}", calls.len()),
                 BlockBody::Question(_) => format!("Q@{id}"),
                 BlockBody::Divider(_) => format!("D@{id}"),
+                BlockBody::QuestionsWaiting(count) => format!("W@{id}:{count}"),
             }
         })
         .collect()

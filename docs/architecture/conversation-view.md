@@ -2613,18 +2613,36 @@ open. A blocking choice card would take keys that belong to a new message.
   check for the same three controls below a full activity row. Require
   a colored count and bold `esc` and `shift+←` keys. Keep the earlier
   reply and any tool summary. Put the count and shortcut in a divider
-  outside the reply. The notice owns no input. The proved status row
+  outside the reply. On a desktop the notice owns no input. The proved status row
   stays the status of the document, so the panel is working: Stop and
   Esc keep their usual path and Send waits. Codex 0.178 shows
   `? for shortcuts` below the field also while it works, and its status
   row has a running timer, so the footer cannot prove an idle agent.
   Before, the field accepted a message unless an interrupt footer was
   present. The hook status of a real session already gave the working
-  state, so the document now agrees with it. No new card shape is used:
-  a card for a count without previews needs question titles that the
-  terminal does not show, and the wire and the clients require them. A remaining partial preview, a fence,
+  state, so the document now agrees with it. The question card is not
+  used: it needs question titles that the terminal does not show. The
+  document holds the count as the typed value `BlockBody::QuestionsWaiting`.
+  The words of the notice come from that count. Other dividers hold text
+  of the terminal, so a reader of the document must not find the notice
+  from its words. A remaining partial preview, a fence,
   tool output and a plain-text copy keep their text.
   A fully opened form has the title **Question in Terminal**.
+- A Device Sync client without a terminal keyboard cannot press the
+  shortcut of the notice (SYNC-170). The home sends the count in
+  `ConversationBlock.waiting_questions` (field `7`) on the divider block.
+  A peer that does not know the field shows the divider. A client can
+  show one action for this block. The action sends `OpenWaitingQuestions`
+  (field `13` of `ClientInput`) with the count that the person saw. The
+  client holds no proof that the queue is still open, so the home makes
+  the check. The home reads the live terminal again. It writes only the
+  `Shift+Left` bytes when the Codex panel ends with the notice for the
+  same count, the request is at most 5 seconds old and the panel has no
+  paste or delayed submit in progress. In each other case it writes
+  nothing and returns the cause. The key opens the form and selects no
+  answer. The person reads the questions in the open form before an
+  answer. The two desktops draw the divider and send no such request,
+  because they have the terminal.
 - Replace only this group with one last question block. The block ID is the
   first preview row. Each unanswered tab holds one question. No tab is
   active and there are no options or review answers. The title gives the

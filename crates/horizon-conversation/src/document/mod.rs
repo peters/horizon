@@ -287,6 +287,10 @@ fn convert_blocks_with_sent_files(
                 }
                 idx += 1;
             }
+            RawBlockContent::QuestionsWaiting(count) => {
+                let _ = out.push_block(raw_block.id, BlockBody::QuestionsWaiting(*count));
+                idx += 1;
+            }
         }
     }
 

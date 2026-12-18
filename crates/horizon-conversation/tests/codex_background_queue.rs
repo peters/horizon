@@ -17,11 +17,9 @@ fn read(screen: &str) -> ConversationDocument {
 }
 
 fn has_card_or_notice(doc: &ConversationDocument) -> bool {
-    doc.blocks.iter().any(|b| match &b.body {
-        BlockBody::Question(_) => true,
-        BlockBody::Divider(text) => text.ends_with("Use Shift+Left in Terminal."),
-        _ => false,
-    })
+    doc.blocks
+        .iter()
+        .any(|b| matches!(&b.body, BlockBody::Question(_) | BlockBody::QuestionsWaiting(_)))
 }
 
 #[test]
@@ -55,10 +53,12 @@ fn codex_queue_background_note_keeps_the_terminal_notice() {
     assert!(STATUS.contains(NOTE));
     let doc = read(STATUS);
     assert_eq!(doc.validate(), Ok(()));
-    let BlockBody::Divider(notice) = &doc.blocks.last().expect("notice").body else {
-        panic!("expected a notice in {doc:?}");
-    };
-    assert_eq!(notice, "2 questions waiting. Use Shift+Left in Terminal.");
+    let last = &doc.blocks.last().expect("notice").body;
+    assert_eq!(last, &BlockBody::QuestionsWaiting(2), "{doc:?}");
+    assert_eq!(
+        horizon_conversation::questions_waiting_label(2),
+        "2 questions waiting. Use Shift+Left in Terminal."
+    );
     assert!(!doc.blocks.iter().any(|b| matches!(b.body, BlockBody::Question(_))));
     assert_eq!(read(&STATUS.replace(NOTE, "")).blocks, doc.blocks);
 }

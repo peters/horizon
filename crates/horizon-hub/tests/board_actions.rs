@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 use horizon_hub::{HubConfig, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
     Attention, BoardAction, BoardActionKind, BrowserEngine, CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1,
-    CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload, CreatePanelAction, DeviceRole, EnvelopePayload,
-    Hello, InputOutcome, InputStatus, MachineSessionSummary, MachineSummary, NodePublish, OpenMachinePanelAction,
-    PROTOCOL_VERSION, PanelKind, Pong, RestartPanelAction, SetBrowserEngineAction, SyncEnvelope, WorkspaceSummary,
-    decode_and_sanitize_envelope, encode_envelope,
+    CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1, CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload,
+    CreatePanelAction, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus, MachineSessionSummary,
+    MachineSummary, NodePublish, OpenMachinePanelAction, OpenWaitingQuestions, PROTOCOL_VERSION, PanelKind, Pong,
+    RestartPanelAction, SetBrowserEngineAction, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope,
+    encode_envelope,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -585,4 +586,62 @@ fn sync_hub_refuses_panel_restart_when_node_lacks_capability_and_forwards_it_oth
             action: Some(BoardActionKind::RestartPanel(ref a))
         })) if a.panel_id == "panel-1"
     ));
+}
+
+fn send_open_waiting_questions(ws: &mut ClientWs, input_seq: u64) {
+    send_payload(
+        ws,
+        EnvelopePayload::ClientInput(ClientInput {
+            direct_terminal_input: false,
+            device_id: "dev-away".into(),
+            input_seq,
+            target_node_id: "node-home".into(),
+            target_panel_id: "panel-1".into(),
+            created_at_ms: unix_now_ms(),
+            ttl_ms: 15_000,
+            payload: Some(ClientInputPayload::OpenWaitingQuestions(OpenWaitingQuestions {
+                count: 2,
+            })),
+        }),
+    );
+}
+
+#[test]
+fn sync_hub_refuses_open_waiting_questions_when_node_lacks_capability_and_forwards_it_otherwise() {
+    let (_tmp, hub, node_tok, away_tok) = start_hub_with_home_and_away();
+    let mut ws_away = connect_ws(hub.local_addr(), &away_tok);
+    send_hello(&mut ws_away, "dev-away", "", DeviceRole::Full);
+
+    // A request that waits for an older home gets a refusal when that home connects.
+    send_open_waiting_questions(&mut ws_away, 1);
+    let mut ws_home_old = connect_ws(hub.local_addr(), &node_tok);
+    send_hello(&mut ws_home_old, "dev-home", "node-home", DeviceRole::Full);
+    let refused = recv_matching(&mut ws_away, |p| match p {
+        EnvelopePayload::InputStatus(s) if s.input_seq == 1 => Some(s),
+        _ => None,
+    });
+    assert_eq!(refused.outcome, InputOutcome::Refused as i32);
+    assert_eq!(refused.detail, "home does not open waiting questions");
+
+    // A home with the capability gets the next request, and never the refused one.
+    let mut ws_home_new = connect_ws(hub.local_addr(), &node_tok);
+    send_hello_with_caps(
+        &mut ws_home_new,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        vec![
+            CAPABILITY_BOARD_ACTIONS_V1.into(),
+            CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1.into(),
+        ],
+    );
+    send_open_waiting_questions(&mut ws_away, 2);
+    let forwarded = recv_forwarded_input(&mut ws_home_new);
+    assert_eq!(forwarded.input_seq, 2);
+    assert_eq!(
+        forwarded.payload,
+        Some(ClientInputPayload::OpenWaitingQuestions(OpenWaitingQuestions {
+            count: 2
+        }))
+    );
 }

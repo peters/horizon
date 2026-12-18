@@ -53,7 +53,9 @@ fn embed_dims(doc: &ConversationDocument) -> Vec<[u32; 2]> {
                 | Node::Code { .. }
                 | Node::Table { .. } => None,
             }),
-            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => None,
+            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => {
+                None
+            }
         })
         .collect()
 }

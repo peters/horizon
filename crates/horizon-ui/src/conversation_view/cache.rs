@@ -639,6 +639,10 @@ pub fn hash_block_body_meta(body: &BlockBody) -> (u64, bool) {
             hasher.write_u8(5);
             hasher.write_str(label);
         }
+        BlockBody::QuestionsWaiting(count) => {
+            hasher.write_u8(6);
+            hasher.write_u8(*count);
+        }
     }
     let has_embed = hasher.has_embed;
     (hasher.finish_content(), has_embed)

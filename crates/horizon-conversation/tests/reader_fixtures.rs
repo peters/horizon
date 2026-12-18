@@ -183,6 +183,11 @@ fn serialize_block(block: &RawBlock) -> Value {
             "kind": "divider",
             "label": label,
         }),
+        RawBlockContent::QuestionsWaiting(count) => json!({
+            "id": block.id,
+            "kind": "divider",
+            "label": horizon_conversation::model::questions_waiting_label(*count),
+        }),
     }
 }
 

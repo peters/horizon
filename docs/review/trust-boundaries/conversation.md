@@ -1237,8 +1237,11 @@ until validated.
   A perfect copy of the controls can also trigger that notice. The
   status row stays the document status, so the panel is working: Send
   waits and Stop or Esc sends only the usual interrupt, the same as a
-  live status directly above the box. The divider adds no key and no
-  action. Up to three dim detail rows without links below a status are
+  live status directly above the box. On a desktop the divider adds no
+  key and no action. The document holds the count as
+  `BlockBody::QuestionsWaiting`, and only the home can use it to open
+  the form for a Device Sync client (SYNC-170). A copy of the controls
+  can then get the fixed `Shift+Left` key, which selects no answer. Up to three dim detail rows without links below a status are
   removed with it. Their text is not read.
   Never expose a queued action, permission, default choice or free-text
   answer on that evidence. The open form can name an existing unknown

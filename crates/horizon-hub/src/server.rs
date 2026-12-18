@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     BoardAction, BoardActionKind, BrowserEngine, BrowserWatchDemand, CAPABILITY_BROWSER_ENGINE_V1,
-    CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload, DeviceRole, DeviceWatchDemand, EnvelopePayload,
-    InputOutcome, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS, PanelSyncCursor,
-    PanelSyncRequest, ScreenSnapshot, SetSubscription,
+    CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1, CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload,
+    DeviceRole, DeviceWatchDemand, EnvelopePayload, InputOutcome, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS,
+    MAX_SYNC_TOTAL_PANELS, PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
 };
 
 use crate::auth::AuthRateLimiter;
@@ -48,6 +48,7 @@ const ACCEPT_RETRY_BACKOFF: Duration = Duration::from_millis(50);
 const WAKE_TOKEN: mio::Token = mio::Token(usize::MAX);
 const UNSUPPORTED_BROWSER_ENGINE_DETAIL: &str = "home does not support browser engine choice";
 const UNSUPPORTED_PANEL_RESTART_DETAIL: &str = "home does not support panel restart";
+const UNSUPPORTED_WAITING_QUESTIONS_DETAIL: &str = "home does not open waiting questions";
 
 pub(crate) struct HubState {
     pub(crate) store: HubStore,
@@ -848,8 +849,15 @@ fn upsert_bounded_cursors(
 /// The capability that a home node must advertise before the hub forwards `inp`
 /// to it, with the detail of the refusal that the device gets otherwise.
 fn required_node_capability(inp: &ClientInput) -> Option<(&'static str, &'static str)> {
-    let Some(ClientInputPayload::BoardAction(BoardAction { action: Some(action) })) = inp.payload.as_ref() else {
-        return None;
+    let action = match inp.payload.as_ref() {
+        Some(ClientInputPayload::BoardAction(BoardAction { action: Some(action) })) => action,
+        Some(ClientInputPayload::OpenWaitingQuestions(_)) => {
+            return Some((
+                CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1,
+                UNSUPPORTED_WAITING_QUESTIONS_DETAIL,
+            ));
+        }
+        _ => return None,
     };
     match action {
         BoardActionKind::CreatePanel(action) if action.browser_engine != BrowserEngine::Unspecified as i32 => {

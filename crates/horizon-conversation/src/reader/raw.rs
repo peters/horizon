@@ -86,6 +86,8 @@ pub enum RawBlockContent {
     Question(RawQuestionState),
     /// Quiet session boundary divider (for example `"Conversation cleared"` or `"Conversation compacted"`).
     Divider(String),
+    /// Codex shows only the count of its waiting questions (CONV-127).
+    QuestionsWaiting(u8),
 }
 
 /// One styled inline span within a [`RawParagraphRow`].

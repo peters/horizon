@@ -48,6 +48,7 @@ use crate::{
     PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, PromptAction, PromptDecision,
     ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary, effective_client_input_ttl_ms,
 };
+use horizon_conversation::DocumentLimits;
 
 const MAX_SGR_PARAM_BYTES: usize = 48;
 const SGR_RESET: &str = "\x1b[0m";
@@ -585,6 +586,13 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
         Some(ClientInputPayload::BrowserAction(a)) => ClientInputPayload::BrowserAction(sanitize_browser_action(a)?),
         Some(ClientInputPayload::BoardAction(a)) => ClientInputPayload::BoardAction(sanitize_board_action(a)?),
         Some(ClientInputPayload::DeviceAction(a)) => ClientInputPayload::DeviceAction(sanitize_device_action(a)?),
+        Some(ClientInputPayload::OpenWaitingQuestions(open)) => {
+            ensure(
+                (1..=DocumentLimits::MAX_QUESTION_TABS).contains(&(open.count as usize)),
+                VErr::InvalidPayload("open_waiting_questions.count"),
+            )?;
+            ClientInputPayload::OpenWaitingQuestions(open)
+        }
         None => return Err(VErr::InvalidPayload("client_input.payload")),
     });
     input.direct_terminal_input &= matches!(input.payload, Some(ClientInputPayload::RawBytes(_)));

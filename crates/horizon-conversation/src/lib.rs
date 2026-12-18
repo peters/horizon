@@ -51,7 +51,7 @@ pub use model::{
     PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind, PermissionPromptOption,
     Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
     escape_untrusted_display_text, is_background_notice_failure, is_background_notice_tool_call,
-    is_deceptive_display_char,
+    is_deceptive_display_char, questions_waiting_label,
 };
 pub use reader::{
     AgentInputField, InterruptMarker, InterruptMarkerKind, ModelInfo, extract_agent_input_field,

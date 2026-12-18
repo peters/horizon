@@ -374,6 +374,7 @@ fn golden_full_payload() -> EnvelopePayload {
             tool_calls: Vec::new(),
             question: None,
             divider: false,
+            waiting_questions: 0,
         }],
         status: Some(ConversationStatusLine { text: "ok".into() }),
         stream_epoch: 7,

@@ -2378,6 +2378,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       `3 questions waiting. Use Shift+Left in Terminal.` Run
       `cargo nextest run -p horizon-conversation --test codex_themed_live_tail`
       for the synthetic screens.
+      On a Device Sync client that shows an action for this divider
+      (SYNC-170), use the action one time with **Full access**.
+      Result: the question form opens in the terminal of the home and
+      the client shows the open form. No answer is selected. Let the
+      queue end, then send the request again from the same block.
+      Result: the home writes nothing and the client gets a stale or
+      expired result. Run
+      `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- waiting_questions`
+      for the count on the wire, the refusal for an older home and the
+      checks of the home.
   19. Repeat step 18 in a terminal without a color theme and with the
       theme. Ask the agent to run one short command and then to ask
       three questions in the same turn, so that the previews are

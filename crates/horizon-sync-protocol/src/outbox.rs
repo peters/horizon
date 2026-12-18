@@ -163,6 +163,7 @@ pub fn evaluate_node_input(
         Some(ClientInputPayload::BrowserAction(a)) if a.action.is_some() => InputOutcome::Delivered,
         Some(ClientInputPayload::BoardAction(a)) if a.action.is_some() => InputOutcome::Delivered,
         Some(ClientInputPayload::DeviceAction(a)) if a.action.is_some() => InputOutcome::Delivered,
+        Some(ClientInputPayload::OpenWaitingQuestions(open)) if open.count != 0 => InputOutcome::Delivered,
         _ => InputOutcome::Unspecified,
     }
 }

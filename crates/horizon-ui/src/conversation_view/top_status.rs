@@ -26,8 +26,8 @@ impl HistoryStart {
         };
         before.id.line() < first_new_line
             && first_new_line == after.id.line()
-            && !matches!(before.body, horizon_conversation::BlockBody::Divider(_))
-            && !matches!(after.body, horizon_conversation::BlockBody::Divider(_))
+            && !before.body.is_divider()
+            && !after.body.is_divider()
     }
 }
 
