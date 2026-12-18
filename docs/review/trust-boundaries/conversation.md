@@ -1735,6 +1735,15 @@ for the request limits.
   keep `ConversationSource::current()` isolated for composer cards, working
   state, `StopGuard`, and `ConversationPublisher`.
 
+- **Previously painted history on a disconnected mirror.** The view checks
+  the page against a weak reference. Text equality, equal block numbers
+  or equal revisions do not establish identity. The page gives the view
+  no authority over questions, permission prompts, files or input. Only
+  the subscriber owns the page. A revoked or replaced page cannot be
+  recovered from this reference. The reader can edit the local draft,
+  add or remove a file through the normal attachment checks and switch
+  views. No composer command can reach the agent from this page.
+
 ## What desktop UI paged history does not guarantee
 
 - Unloaded scrollback height is an estimate calibrated from loaded physical rows

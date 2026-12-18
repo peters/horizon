@@ -2,6 +2,7 @@
 
 mod fallback;
 mod late;
+mod offline;
 
 use std::time::{Duration, Instant};
 
@@ -131,10 +132,8 @@ fn restart_with_transcript(fx: &mut AwayMirrorFixture, replay_bytes: Vec<u8>) {
         .and_then(|port| port.parse().ok())
         .expect("home port");
     fx.home.stop(Duration::from_millis(500));
-    // The away device sees the lost connection, as it does when a real home is down for some
-    // seconds. A real panel then shows its terminal mirror in the same view, and that
-    // document moves the view to its top. This panel has no terminal mirror, so the test
-    // moves the view in the same way.
+    // Force a displaced view even when a network break can keep the older page visible.
+    // The restart must still restore the saved reading position from the new stream.
     let deadline = Instant::now() + Duration::from_secs(10);
     while fx.app.sync.subscriber().expect("sub").hub_supports_conversation() {
         assert!(

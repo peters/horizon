@@ -283,9 +283,13 @@ impl HorizonApp {
                     let key = self.sync.remote_panel_key(panel_id);
                     let fallback = if let Some((node_id, remote_panel_id)) = key.as_ref()
                         && let Some(sub) = self.sync.subscriber()
-                        && sub.hub_supports_conversation()
-                    {
-                        let snap = sub.remote_conversation(node_id, remote_panel_id);
+                        && let Some(display) = ConversationView::remote_display(
+                            self.panel_render_caches.conversation_views.get(&panel_id),
+                            sub,
+                            node_id,
+                            remote_panel_id,
+                        ) {
+                        let snap = display.snapshot;
                         let reason = remote_fallback(snap.as_ref());
                         if reason == Some(ConversationFallback::NotBuiltYet) {
                             first_document =

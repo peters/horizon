@@ -1356,6 +1356,14 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   connection end, and a release of the older pages that ends a request, give
   the panel a new history generation, so the view asks again for the same
   position later. A new stream epoch drops the older pages.
+- **A disconnected reader.** The last board and document are cached input.
+  Only the same board session, role, subscriber, panel and previously painted
+  page can supply an older reply while disconnected. A new connection,
+  removal, refusal or stop invalidates this use. The opaque session number
+  is local. It grants no access. A refusal clears it before another retry
+  can clear the error. No update to the hub or the outbox follows.
+  This check does not erase the separate terminal mirror. The fallback
+  view can still show rows that the device received before removal.
 - **Restore rule.** When the view was above the live bottom, it searches
   for its message for at most 90 seconds (`remote_restore`). A disconnect
   in the same epoch does not extend that time. The home can add output

@@ -443,6 +443,10 @@ fn setup_away_mirrored_app() -> AwayMirrorFixture {
 }
 
 fn setup_away_with_replay(replay_bytes: Vec<u8>) -> AwayMirrorFixture {
+    setup_away_via(replay_bytes, SyncHomeService::loopback_ws_url)
+}
+
+fn setup_away_via(replay_bytes: Vec<u8>, endpoint: impl FnOnce(&SyncHomeService) -> String) -> AwayMirrorFixture {
     let mut cfg = fixture_config();
     cfg.features.conversation_view = true;
     cfg.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
@@ -459,7 +463,7 @@ fn setup_away_with_replay(replay_bytes: Vec<u8>) -> AwayMirrorFixture {
 
     let code = home.create_code(SyncDeviceRole::Full).expect("code");
     let mut sub_cfg = SyncSubscriberConfig::new(
-        &home.loopback_ws_url(),
+        &endpoint(&home),
         SyncSubscriberAuth::pairing_code(code.code()),
         temp.path().join("away-paging.db"),
         "dev-away-paging",

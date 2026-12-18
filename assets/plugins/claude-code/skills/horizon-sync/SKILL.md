@@ -329,6 +329,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   can show only its arrow.
   The draft stays out of the queue. Send it yourself when **Send** is
   enabled. Switching views leaves the draft in place.
+- **Read during a network break.** Keep the mirror panel open. An older
+  page already on screen can stay visible while the connection is down.
+  You can read the loaded text. Reconnect to load earlier pages or send.
+  Changing the panel or losing access can remove the page.
 - **Offline draft on an away desktop.** **Offline · Not queued** means
   the draft and any ready files stay in the field. Reconnect and send
   the draft yourself. If the connection failed after a send, check

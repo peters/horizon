@@ -308,13 +308,20 @@ pub(super) fn show_conversation_body(
 ) -> ConversationBodyOutcome {
     const SUMMARY_LINE: f32 = 18.0;
     let is_remote = remote_sync.is_some();
-    let remote_conversation_active = remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation());
-    let remote_snap = remote_sync
-        .filter(|(sub, _, _)| sub.hub_supports_conversation())
-        .and_then(|(sub, node_id, remote_panel_id)| sub.remote_conversation(node_id, remote_panel_id));
-    let remote_history_unsearched =
-        remote_sync.map(|_| remote_find_skips_history(&why_goal.prepared_doc, remote_snap.as_ref()));
-    let selected_docs = match why_goal.prepared_doc {
+    let display = remote_sync
+        .and_then(|(sub, node, remote)| ConversationView::remote_display(Some(conversation_view), sub, node, remote));
+    let remote_conversation_active = display.as_ref().is_some_and(|page| page.live);
+    let offline_page = display.as_ref().is_some_and(|page| !page.live);
+    let remote_snap = display.and_then(|page| page.snapshot);
+    let prepared = if offline_page
+        || (!remote_conversation_active && matches!(why_goal.prepared_doc, PreparedConversationDoc::RemoteSnapshot(_)))
+    {
+        PreparedConversationDoc::Unchecked
+    } else {
+        why_goal.prepared_doc
+    };
+    let remote_history_unsearched = remote_sync.map(|_| remote_find_skips_history(&prepared, remote_snap.as_ref()));
+    let selected_docs = match prepared {
         PreparedConversationDoc::RemoteSnapshot(snap) => snap.map(|prepared| {
             let (render_doc, history_generation) = remote_snap.as_ref().map_or_else(
                 || (Arc::clone(&prepared.doc), 0),
@@ -411,7 +418,8 @@ pub(super) fn show_conversation_body(
     let body_rect = ui.available_rect_before_wrap();
     let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
-    let (process_life, alternate_screen) = panel_process_life_and_alt_screen(panel, remote_conversation_active, false);
+    let (process_life, alternate_screen) =
+        panel_process_life_and_alt_screen(panel, remote_conversation_active, offline_page);
     let raw_agent_state =
         derive_agent_state_with_status(Some(&doc), process_life, alternate_screen, panel.agent_status());
     let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
@@ -443,7 +451,7 @@ pub(super) fn show_conversation_body(
     } else {
         Some(0)
     };
-    let model_read_only = model_read_only || generation.is_none();
+    let model_read_only = offline_page || model_read_only || generation.is_none();
     composer.set_question_block(
         question.as_ref().and_then(|_| doc.blocks.last().map(|block| block.id)),
         generation.unwrap_or(0),
@@ -735,7 +743,7 @@ pub(super) fn show_conversation_body(
                     repaint_hook,
                     frame_index,
                     remote_sync,
-                    remote_stream_epoch,
+                    if offline_page { 0 } else { remote_stream_epoch },
                     sent_file_downloads,
                     find_paint.as_mut(),
                     find_marks,
@@ -748,24 +756,33 @@ pub(super) fn show_conversation_body(
         .map(|paint| FindPaintSummary::from_paint(paint, panel.layout.size));
     conversation_find::finish_find_post_show(ui, find_state, conversation_view, &conv_output, find_summary);
 
-    super::conversation_paging::drive_conversation_paging_post_show(
-        ui,
-        panel,
-        worker,
-        conversation_view,
-        &render_doc,
-        &conv_output,
-        remote_sync,
-        find_state.hold_older_pages(),
-    );
+    if remote_conversation_active && let Some((sub, _, _)) = remote_sync {
+        conversation_view.note_painted_history(sub, remote_snap.as_ref(), &render_doc);
+    }
+    if !offline_page {
+        super::conversation_paging::drive_conversation_paging_post_show(
+            ui,
+            panel,
+            worker,
+            conversation_view,
+            &render_doc,
+            &conv_output,
+            remote_sync,
+            find_state.hold_older_pages(),
+        );
+    }
     if !is_remote {
         super::conversation_reading::record_reading_position(panel, &render_doc, &conv_output);
     }
     let sent_file_actions = if pointer_interactive {
+        let mut actions = conv_output.actions;
+        if offline_page {
+            actions.retain(|action| matches!(action, crate::conversation_view::ConversationAction::CopyCode { .. }));
+        }
         handle_conversation_actions(
             ui,
             panel,
-            conv_output.actions,
+            actions,
             is_remote,
             remote_stream_epoch,
             &render_doc,
@@ -812,7 +829,7 @@ pub(super) fn show_conversation_body(
         }
     });
     let composer_wanted_focus = composer.wants_focus();
-    let composer_output = if search_alone {
+    let mut composer_output = if search_alone {
         conversation_composer::ComposerOutput::default()
     } else {
         show_conversation_composer(
@@ -849,6 +866,10 @@ pub(super) fn show_conversation_body(
         )
     };
 
+    if offline_page {
+        composer_output.actions.retain(input::local_draft_action);
+    }
+
     if held_enter && composer.submit_error().is_none() {
         composer.explain_held_enter(agent_state);
         ui.ctx().request_repaint();
@@ -884,6 +905,7 @@ pub(super) fn show_conversation_body(
     let find_has_focus = is_focused && (search_alone || find_pre.bar_has_focus);
     let panel_input_has_focus = composer_has_panel_focus || find_has_focus;
     let terminal_active = is_focused
+        && !offline_page
         && !composer.question_holds_keyboard(ui.ctx())
         && !composer_claims_focus
         && !search_alone

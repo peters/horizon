@@ -2902,6 +2902,45 @@ board for the run before and the run after.
 - **CV-60** Pair the second machine as an away device. Open a mirrored agent
   panel. Result: it shows the same blocks in the same order as the home
   workstation.
+- **CV-60a** Keep the same older paragraph through a network break.
+  1. Use a private test home with one inert recipient and an isolated
+     away window. Let the recipient print 570 numbered pairs of questions
+     and replies. At pair 407 repeat pair 234. Use both reader formats.
+  2. Scroll up at least two pages without typing. Find 234 between 233
+     and 235. Note the lines on each side and their positions. Have the
+     recipient add 571. Type a short draft in the visible message field.
+     The same reply must stay in view. No key may reach the recipient.
+  3. Break only the test link for five seconds. Check that the home reports
+     the device offline. Leave the home running. A separate check,
+     `sync_offline_reader_rejects_a_node_reported_offline_before_the_break`,
+     covers a board that already marked the source offline.
+     Compare the same two lines during the break and
+     after the connection returns. Keep the draft and the same paragraph.
+     The Conversation tab stays selected, with no empty document notice.
+     Repeat with the Why strip enabled. No message or approval may reach
+     the recipient.
+
+     Repeat the break with a ready image in the draft. Remove it while
+     offline. The tile disappears and the text stays. Paste a new image
+     while the home remains offline. Expect an upload failure explaining
+     why the new tile cannot stay. Try a drop and the file picker too.
+     Press Enter. The draft stays, with no input at the recipient during
+     the break or on reconnection.
+  4. Click **Send** once after reconnection. Expect one message and one
+     Enter at the recipient. The panel must stay on the same paragraph.
+     Click **Jump to live**. The new message and its reply each appear once.
+     Repeat at the bottom, where the view should follow the reply.
+  5. Ask the recipient to show and withdraw an approval prompt without
+     pressing a key. The prompt must be visible in Terminal. The panel
+     must return to the same reply when the prompt closes. Run
+     `cargo nextest run -p horizon-core -p horizon-ui -- sync_offline_reader_`
+     to check subscription changes, refusals, stop and a home without
+     conversation history.
+  6. **CAUTION** The next step removes access for one device. Use only a
+     new, disposable pair in the isolated test. Check both device names.
+     Return to reply 234. Remove the test device from the test home.
+     When the away window reports the refusal, the older page must
+     disappear. The fallback view can show rows from the terminal mirror.
 - **CV-61** Send a message at the home workstation. Result: the away device
   shows the new blocks. The trace of the away device shows only changed
   blocks.
