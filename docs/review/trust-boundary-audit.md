@@ -609,6 +609,23 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: what the default desktop program does with a file or
     web page, that a relative path printed inside a nested `ssh` session names
     a local file, or that a hovered path exists on disk.
+- [`terminal-picture-preview`](trust-boundaries/terminal-picture-preview.md) (added after this audit)
+  - Untrusted: terminal text in a local panel (any local program or remote host
+    reached over `ssh` can print any path).
+  - Guarantees: only an explicit Ctrl/Cmd+click on a panel that is not a mirror,
+    not an SSH panel and not on a machine starts a preview; only plain `/` (not `//`) or `~/`
+    paths with an extension in `SUPPORTED_IMAGE_EXTENSIONS` qualify (no `file:`
+    URL or scheme URI); `file_open/local.rs` submits the expanded path to
+    `ConversationImageWorker` with `attached_files` confinement and
+    `MAX_CONVERSATION_ASSET_BYTES`, enforcing regular-file checks, parent-folder
+    symlink confinement, `horizon_core::picture` decode limits, off-UI-thread
+    I/O and decode, no network, display only, and no desktop-opener fallback on
+    failure.
+  - Does not guarantee: that a path printed by a remote program inside a local
+    shell names a remote file rather than a file at that path on this computer
+    (the window shows the path), content truthfulness of local pixels, or
+    behavior of the system viewer if the person clicks **Open in the image
+    viewer**.
 - [`window-wake`](trust-boundaries/window-wake.md)
   - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
   - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`

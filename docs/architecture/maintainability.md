@@ -611,7 +611,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `sync/file_upload.rs` (its card, panel head tool and drop hint are paint
     only, in `sync/file_upload/card.rs`), the away-side fetch and preview of a
     home file that the person clicks in a mirrored panel in `sync/file_open.rs`
-    (the window in `file_open/window.rs`, its dimensions in `file_open/window/size.rs`,
+    (local preview starts for composer attachments and clicked terminal picture
+    paths in `file_open/local.rs`, the window in `file_open/window.rs`, its
+    dimensions in `file_open/window/size.rs`,
     pan and zoom in `file_open/window/view.rs`, the save to Downloads in
     `file_open/save.rs`, the picture decoder in `horizon_core::picture` and page
     selection in `file_open/pages.rs`). The PDF worker in `pdf_page.rs` controls

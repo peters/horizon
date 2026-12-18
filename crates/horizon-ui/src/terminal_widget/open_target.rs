@@ -1,9 +1,12 @@
 //! The opening of a URL, a path or a hyperlink that the person clicked in a terminal.
 //!
 //! A mirrored panel shows a terminal of the home, so a file that it names is on the home. The click on such a file
-//! goes to the application, which gets the file from the home. Device Sync handles pairing links locally.
+//! goes to the application, which gets the file from the home. A local panel that runs a process on this computer
+//! routes a plain path with a supported picture extension to the preview window of the application. Device Sync
+//! handles pairing links locally.
 
 use egui::{Context, ViewportId};
+use horizon_conversation::is_supported_image_extension;
 use horizon_core::sync::PairingLink;
 use horizon_core::{Panel, PanelId, Terminal};
 
@@ -14,6 +17,10 @@ const FILE_SCHEME: &str = "file:";
 /// A click on a target that names a file of the home, kept until the application takes it.
 #[derive(Clone)]
 struct HomeFileClick(PanelId, String, ViewportId);
+
+/// A click on a local picture path in a terminal, kept until the application takes it.
+#[derive(Clone)]
+struct LocalPictureClick(PanelId, String, ViewportId);
 
 #[derive(Clone)]
 pub(crate) enum PairingClick {
@@ -28,6 +35,12 @@ fn pairing_click_id() -> egui::Id {
 pub(crate) fn take_pairing_click(ctx: &Context) -> Option<PairingClick> {
     ctx.data_mut(|data| data.remove_temp::<Option<PairingClick>>(pairing_click_id()))
         .flatten()
+}
+
+/// Whether the text of `panel` comes from a process on this computer, so that a
+/// path in it names a file here. An SSH panel or a panel on a machine does not.
+pub(crate) fn shows_this_computer(panel: &Panel) -> bool {
+    panel.kind != horizon_core::PanelKind::Ssh && panel.ssh_connection.is_none() && panel.machine().is_none()
 }
 
 /// Whether Device Sync handles the target as a pairing link.
@@ -61,9 +74,16 @@ pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
         ctx.request_repaint_of(ViewportId::ROOT);
         return;
     }
-    if panel.terminal().is_some_and(Terminal::is_synced_mirror) && names_file(target) {
+    let is_synced_mirror = panel.terminal().is_some_and(Terminal::is_synced_mirror);
+    if is_synced_mirror && names_file(target) {
         let click = HomeFileClick(panel.id, target.to_owned(), ctx.viewport_id());
         ctx.data_mut(|data| data.insert_temp(click_id(), Some(click)));
+        ctx.request_repaint();
+        return;
+    }
+    if !is_synced_mirror && shows_this_computer(panel) && is_local_picture_path(target) {
+        let click = LocalPictureClick(panel.id, target.to_owned(), ctx.viewport_id());
+        ctx.data_mut(|data| data.insert_temp(local_click_id(), Some(click)));
         ctx.request_repaint();
         return;
     }
@@ -144,6 +164,22 @@ pub(crate) fn take_home_file_click(ctx: &Context) -> Option<(PanelId, String, Vi
         .map(|HomeFileClick(panel, target, viewport)| (panel, target, viewport))
 }
 
+/// The panel, the target and the window of the last click on a local picture path.
+pub(crate) fn take_local_picture_click(ctx: &Context) -> Option<(PanelId, String, ViewportId)> {
+    ctx.data_mut(|data| data.remove_temp::<Option<LocalPictureClick>>(local_click_id()))
+        .flatten()
+        .map(|LocalPictureClick(panel, target, viewport)| (panel, target, viewport))
+}
+
+/// Whether a local picture click is waiting for the application to take it.
+pub(crate) fn has_local_picture_click(ctx: &Context) -> bool {
+    ctx.data(|data| {
+        data.get_temp::<Option<LocalPictureClick>>(local_click_id())
+            .flatten()
+            .is_some()
+    })
+}
+
 /// Whether the target is a URL with the `file` scheme and not a path. A scheme has no fixed case, and the opener
 /// of the desktop also takes the form with one slash.
 pub(crate) fn is_file_url(target: &str) -> bool {
@@ -158,17 +194,52 @@ pub(crate) fn put_home_file_click_for_test(ctx: &Context, panel: PanelId, target
     ctx.data_mut(|data| data.insert_temp(click_id(), Some(click)));
 }
 
+#[cfg(test)]
+pub(crate) fn put_local_picture_click_for_test(ctx: &Context, panel: PanelId, target: &str) {
+    let click = LocalPictureClick(panel, target.to_owned(), ViewportId::ROOT);
+    ctx.data_mut(|data| data.insert_temp(local_click_id(), Some(click)));
+}
+
 fn names_file(target: &str) -> bool {
     target.starts_with('/') || target.starts_with("~/") || is_file_url(target)
+}
+
+fn is_local_picture_path(target: &str) -> bool {
+    let plain_path = (target.starts_with('/') && !target.starts_with("//")) || target.starts_with("~/");
+    if !plain_path {
+        return false;
+    }
+    let Some(file_name) = target.rsplit('/').next() else {
+        return false;
+    };
+    let Some((stem, ext)) = file_name.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty() && !ext.is_empty() && is_supported_image_extension(ext)
 }
 
 fn click_id() -> egui::Id {
     egui::Id::unique("terminal_home_file_click")
 }
 
+fn local_click_id() -> egui::Id {
+    egui::Id::unique("terminal_local_picture_click")
+}
+
 #[cfg(test)]
 mod tests {
+    use horizon_core::{PanelContent, PanelKind, WorkspaceId};
+
     use super::*;
+
+    fn terminal_panel(kind: PanelKind, mirror: bool) -> Panel {
+        let terminal = if mirror {
+            Terminal::spawn_synced_mirror(8, 80, 100).0
+        } else {
+            Terminal::new_static(8, 80, 100, false, &[], false)
+        };
+        Panel::from_content(PanelId(7), WorkspaceId(1), kind, PanelContent::Terminal(terminal))
+    }
 
     #[test]
     fn sync_file_open_takes_only_targets_that_name_a_file() {
@@ -204,5 +275,84 @@ mod tests {
             Some((PanelId(7), "~/a.png".to_owned(), ViewportId::ROOT))
         );
         assert!(take_home_file_click(&ctx).is_none());
+    }
+
+    #[test]
+    fn local_picture_click_accepts_supported_picture_paths() {
+        let _guard = OpenTargetCaptureGuard::start();
+        let ctx = Context::default();
+        let shell = terminal_panel(PanelKind::Shell, false);
+
+        for target in [
+            "/tmp/a.png",
+            "/tmp/a.jpg",
+            "/tmp/a.jpeg",
+            "/tmp/a.gif",
+            "/tmp/a.webp",
+            "/tmp/a.bmp",
+            "/tmp/PHOTO.PNG",
+            "~/shots/chart.JPG",
+        ] {
+            open_terminal_target(&ctx, &shell, target);
+            assert!(has_local_picture_click(&ctx), "{target}");
+            assert_eq!(
+                take_local_picture_click(&ctx),
+                Some((PanelId(7), target.to_owned(), ViewportId::ROOT)),
+                "{target}"
+            );
+            assert!(take_local_picture_click(&ctx).is_none(), "{target}");
+            assert!(take_home_file_click(&ctx).is_none(), "{target}");
+            assert!(OpenTargetCaptureGuard::take().is_empty(), "{target}");
+        }
+    }
+
+    #[test]
+    fn local_picture_click_leaves_non_picture_and_non_local_targets_unchanged() {
+        let _guard = OpenTargetCaptureGuard::start();
+        let ctx = Context::default();
+        let shell = terminal_panel(PanelKind::Shell, false);
+
+        for target in [
+            "file:///a.png",
+            "https://x/a.png",
+            "/a.txt",
+            "/a.png.txt",
+            "/a",
+            "/tmp/.png",
+            "//host/share/a.png",
+        ] {
+            open_terminal_target(&ctx, &shell, target);
+            assert!(take_local_picture_click(&ctx).is_none(), "{target}");
+            assert!(take_home_file_click(&ctx).is_none(), "{target}");
+            assert_eq!(OpenTargetCaptureGuard::take(), vec![target.to_owned()], "{target}");
+        }
+
+        // A relative name is not a plain path. Without a working directory the click gate refuses it.
+        open_terminal_target(&ctx, &shell, "a.png");
+        assert!(take_local_picture_click(&ctx).is_none());
+        assert!(take_home_file_click(&ctx).is_none());
+        assert!(OpenTargetCaptureGuard::take().is_empty());
+
+        let mut remote_shell = terminal_panel(PanelKind::Shell, false);
+        remote_shell.ssh_connection = Some(horizon_core::SshConnection::default());
+        for (ssh, target) in [
+            (&terminal_panel(PanelKind::Ssh, false), "/tmp/a.png"),
+            (&terminal_panel(PanelKind::Ssh, false), "~/a.png"),
+            (&remote_shell, "/tmp/a.png"),
+        ] {
+            open_terminal_target(&ctx, ssh, target);
+            assert!(take_local_picture_click(&ctx).is_none(), "{target}");
+            assert!(take_home_file_click(&ctx).is_none(), "{target}");
+            assert_eq!(OpenTargetCaptureGuard::take(), vec![target.to_owned()], "{target}");
+        }
+
+        let mirror = terminal_panel(PanelKind::Shell, true);
+        open_terminal_target(&ctx, &mirror, "/tmp/a.png");
+        assert!(take_local_picture_click(&ctx).is_none());
+        assert!(OpenTargetCaptureGuard::take().is_empty());
+        assert_eq!(
+            take_home_file_click(&ctx),
+            Some((PanelId(7), "/tmp/a.png".to_owned(), ViewportId::ROOT))
+        );
     }
 }

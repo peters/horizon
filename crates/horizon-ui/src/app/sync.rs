@@ -836,7 +836,7 @@ impl HorizonApp {
         if !self.sync.flags[3] {
             self.sync.away.stop_popover_polls();
         }
-        if self.home_file_preview_open() {
+        if self.home_file_preview_open() || crate::terminal_widget::has_local_picture_click(ctx) {
             self.advance_mirror_file_opens(ctx);
         }
         if let Some(changed) = self.poll_home_mode(ctx, had_panel_output) {
