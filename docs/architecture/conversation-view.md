@@ -2335,11 +2335,37 @@ The conversation view has a text field below the conversation.
     the two smallest forms again, the composer comes back with them.
   - `plan_space` makes this decision also (`card_owns_body` in its result).
     The minimum panel height does not change.
+  - At 320 × 220 points the tabs, question and wrapped hint could leave
+    only the top border of a choice. Keep the usual spacing while the
+    first label line fits. If the editor is hidden or Reply is separate
+    and that line would be clipped, use 4 points of vertical padding and
+    2 points between sections. At 50% canvas zoom, the larger panel
+    heading can take 38 more points. When a label would still be
+    clipped, try 1 point for both padding and spacing. A passive tab
+    summary may then share the title line. With Reply in a separate
+    bar, use that shared line at the first reduction in spacing.
+    Only the two labels set its height. Interactive tabs keep their
+    own row.
+    The panel heading and a separate Reply field still keep their
+    reserved space. At 50% canvas zoom with larger controls, these rows
+    can use 213 of 220 points. If the remaining strip cannot show a
+    label, it cannot accept an option. Make the panel taller or zoom in
+    to read the choices. Keep Reply and its draft intact in both cases.
+    Keep the text, badges and targets at their ordinary size. Count
+    the saved height when checking whether the usual spacing or the
+    editor will fit again. This keeps the panel from alternating between
+    layouts. A draft or staged file still disables option keys.
 
   In a permission or question card, an option key answers at once when
   the whole choice is in view. This includes every wrapped line of the
-  label and its description. A click on a visible choice also answers
-  immediately.
+  label and its description. A click on a readable choice also answers
+  immediately. The first nonblank label line must fit in the visible list.
+  A border, key badge or description alone can belong to a different
+  action than the person expects. Use the actual line from the text layout
+  for both painting and this check. Check the current frame and the last
+  measurement of the same card before sending a choice, including an
+  empty-draft Enter or Space on the selected row. If the line is clipped,
+  send nothing. Navigation and dismissal stay available.
 
   - If the choice is partly hidden, outside the list or still unmeasured,
     the first press sends no input. The list brings its start into view
@@ -2353,10 +2379,13 @@ The conversation view has a text field below the conversation.
     starts the check again. A scroll that hides the choice clears the
     mark. A visible mark has no timeout.
   - When the choice is taller than the list, the note adds
-    `Scroll to read the whole choice.` The list includes enough blank
-    space after the last choice to align its start at the top. That space
-    does not increase the requested card height. The mark stays while
-    part of that choice remains visible.
+    `Scroll to read the whole choice.` When the card has the body
+    alone and the note would wrap, use `Scroll. Press 2 again to confirm.`
+    for option 2. A second line can hide the choice after it has moved
+    into view. The list includes enough blank space after the last choice to align its start at the top. That space
+    does not increase the requested card height. Scrolling the first
+    label line out of view clears the mark. Return to that line and
+    check the choice again before confirming.
   - `plan_option_key` uses the last measured choice and list. The hint may
     shrink the list. Until the choice reaches its position, align its
     start on each paint. Drop the mark if the choice never arrives.
@@ -4047,6 +4076,17 @@ The option key checks for `CONV-112` live in
   `new_keys_or_bytes_for_the_same_permission_need_a_new_mark` check replacements.
 - `choice_higher_than_the_list_shows_its_start_and_a_longer_hint` and
   `choice_that_the_list_holds_has_the_short_hint` check both hints.
+- `conversation_composer::tests::choice_confirm::short` checks a narrow
+  tabbed question, a permission, an obscured label and a repeated
+  question after a quiet close. The test
+  `boosted_head_keeps_the_first_choice_after_a_key_or_over_a_draft`
+  reserves 38 extra points for the heading and checks both text widths.
+  `choice_area_stays_still_at_each_spacing_boundary` covers a wrapped
+  tab summary. `short_permission_can_show_and_confirm_a_single_line_refusal_at_half_zoom`
+  and `short_permission_can_show_and_confirm_a_long_refusal_at_half_zoom`
+  check the first key and confirmation for both lengths of refusal.
+  The test `short_mirror_shows_the_question_choice_and_keeps_quiet_during_resize`
+  checks the label against the paint clip and counts input on a mirror.
 - Run `CV-117` in [the Conversation view procedure](../testing/procedures/conversation-view.md)
   to measure terminal input in a real window.
 

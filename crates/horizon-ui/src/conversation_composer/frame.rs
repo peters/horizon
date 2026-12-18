@@ -10,7 +10,7 @@ use horizon_core::{
 };
 
 use super::card_space::{CardFrame, CardSpace, alone_card_note, card_key, keep_hidden_field_focus};
-use super::choice_confirm::note_or_hint;
+use super::choice_confirm::{keep_readable_answers, note_or_hint};
 use super::focus_height::{AttachmentTrayLayout, ComposerFrameLayout, show_multiline_field};
 use super::input::{
     collect_clipboard_image_pastes, lock_composer_focus, panel_agent_state, pointer_in_rect, return_focus_to_composer,
@@ -244,7 +244,7 @@ pub(super) fn show_active_card(
     let queued = props.agent_kind == Some(AgentKind::Codex)
         && question.is_some_and(|q| QuestionCardForm::from_question(q) == QuestionCardForm::Queued);
     let key = card_key(props.permission_prompt, question, state.question_block);
-    let hint = state.marked_choice_hint(key);
+    let hint = state.marked_choice_hint(key, ui, layout.card_owns_body);
     let with_composer = note_or_hint(hint.as_deref(), card_notice);
     let alone = alone_card_note(with_composer, question.is_some(), option_keys_disabled);
     let alone = note_or_hint(hint.as_deref(), alone);
@@ -257,6 +257,9 @@ pub(super) fn show_active_card(
         state.last_queued_write = None;
     }
     let card = CardFrame {
+        reply_in_bar: layout.reply_in_bar,
+        compact: (layout.card_owns_body || layout.reply_in_bar)
+            && previous.as_ref().is_some_and(|last| last.needs_compact_layout(space)),
         id_salt: props.id_salt,
         key,
         space: if previous.is_some() {
@@ -298,6 +301,9 @@ pub(super) fn show_active_card(
         measure.key = key;
         measure.settle_fixed_heights(ui, with_composer, alone);
         state.card_measure = Some(measure);
+    }
+    if let Some(measure) = &state.card_measure {
+        keep_readable_answers(actions, previous.as_ref(), measure);
     }
     state.settle_marked_choice(ui, key);
     // The plan of the next frame reads this measure. Without a new frame, a

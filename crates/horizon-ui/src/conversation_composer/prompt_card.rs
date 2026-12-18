@@ -19,8 +19,8 @@ use horizon_conversation::{
 use horizon_core::{CardNoticeTone, plan_permission_option_bytes};
 
 use super::card_space::{
-    CardFrame, CardMeasure, keep_selected_choice_in_view, least_choice_height, show_card_body, show_card_choices,
-    show_card_note,
+    CardFrame, CardMeasure, ChoiceRect, keep_selected_choice_in_view, least_choice_height, show_card_body,
+    show_card_choices, show_card_note,
 };
 use super::choice_confirm::ChoiceMark;
 use super::prompt_plan::show_prompt_plan_box;
@@ -72,9 +72,14 @@ pub(super) fn show_permission_card(
             .inner_margin(Margin::symmetric(12, 10))
     };
 
-    let card = frame.show(ui, |ui| {
+    let form = PermissionPromptForm::from_prompt(prompt);
+    let has_choices = !is_overlay && form != PermissionPromptForm::Unknown && !prompt.options.is_empty();
+    let has_body = prompt_has_body(prompt);
+    let gaps = 1 + u8::from(has_body) + u8::from(card_notice.is_some());
+    let layout = measure.fit_choice_frame(ui, frame, card, has_choices, gaps, None);
+    let card = layout.frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.spacing_mut().item_spacing.y = layout.gap;
 
         show_prompt_header(ui, prompt, yellow);
 
@@ -87,14 +92,13 @@ pub(super) fn show_permission_card(
             return;
         }
 
-        if prompt_has_body(prompt) {
+        if has_body {
             measure.body = show_card_body(ui, card, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 show_prompt_body(ui, card.id_salt, prompt, actions);
             });
         }
 
-        let form = PermissionPromptForm::from_prompt(prompt);
         if form == PermissionPromptForm::Unknown {
             show_card_note(ui, &mut measure, card_notice, 12.0);
             let row_width = prompt_button_row_width(ui);
@@ -120,8 +124,9 @@ pub(super) fn show_permission_card(
                     let is_default = opt.is_default || prompt.default_option == Some(index);
                     let option_enabled = enabled && plan_permission_option_bytes(form, Some(prompt), index).is_some();
                     let marked = ChoiceMark::is_at(card.mark, index);
-                    let (clicked, rect) =
+                    let (clicked, choice) =
                         show_prompt_button_at(ui, &label, key, is_default, option_enabled, row_width, marked);
+                    let rect = choice.outer;
                     if clicked {
                         actions.push(ComposerAction::AnswerPermission { option: index });
                     }
@@ -131,7 +136,7 @@ pub(super) fn show_permission_card(
                     if selected == Some(index) {
                         keep_selected_choice_in_view(ui, card, selected, rect, &choice_rects);
                     }
-                    choice_rects.push(rect);
+                    choice_rects.push(choice);
                 }
             });
         });
@@ -583,7 +588,7 @@ fn show_prompt_button_at(
     enabled: bool,
     row_width: f32,
     marked: bool,
-) -> (bool, Rect) {
+) -> (bool, ChoiceRect) {
     let fg = if !enabled {
         theme::FG_DIM()
     } else if primary {
@@ -595,6 +600,9 @@ fn show_prompt_button_at(
     let layout = layout_prompt_button(ui, label, key_hint, fg, weight, row_width);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(layout.size, sense);
+    let label_top = rect.center().y - layout.label.size().y * 0.5;
+    let origin = pos2(rect.left() + PROMPT_BUTTON_PAD_LEFT, label_top);
+    let choice = ChoiceRect::measured(rect, origin, &layout.label);
 
     if ui.is_rect_visible(rect) {
         // A marked choice has the look of a choice under the pointer.
@@ -628,8 +636,7 @@ fn show_prompt_button_at(
             .rows
             .first()
             .map_or(layout.label.size().y, |row| row.height());
-        let label_top = rect.center().y - layout.label.size().y * 0.5;
-        painter.galley(pos2(rect.left() + PROMPT_BUTTON_PAD_LEFT, label_top), layout.label, fg);
+        painter.galley(origin, layout.label, fg);
 
         if let Some(kg) = layout.key {
             // The key chip stays level with the first label line.
@@ -659,7 +666,7 @@ fn show_prompt_button_at(
 
     // Primary pointer clicks only: keyboard Enter or Space on a focused card
     // button must never activate a permission option.
-    (enabled && response.clicked_by(PointerButton::Primary), rect)
+    (enabled && response.clicked_by(PointerButton::Primary), choice)
 }
 
 fn paint_needs_mark(painter: &egui::Painter, center: Pos2, yellow: Color32) {

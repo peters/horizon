@@ -386,7 +386,7 @@ fn selected_choice_is_in_view_when_the_choices_scroll() {
                 let what = panel.what();
                 let measure = panel.composer.card_measure().expect("card measure");
                 let viewport = measure.choices.viewport.expect("choices viewport");
-                let selected = measure.choice_rects[2];
+                let selected = measure.choice_rects[2].outer;
                 assert_eq!(measure.selected, Some(2), "{what}");
                 assert!(
                     viewport.expand(0.5).contains_rect(selected) || selected.height() > viewport.height(),
@@ -416,7 +416,7 @@ fn selected_choice_stays_in_view_when_the_card_width_changes() {
         panel.settle(SMALLEST_BODY);
         let measure = panel.composer.card_measure().expect("card measure");
         let viewport = measure.choices.viewport.expect("choices viewport");
-        let selected = measure.choice_rects[2];
+        let selected = measure.choice_rects[2].outer;
         assert!(
             viewport.expand(0.5).contains_rect(selected)
                 || (selected.height() > viewport.height() && (selected.min.y - viewport.min.y).abs() <= 1.0),

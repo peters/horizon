@@ -9,6 +9,7 @@ use std::sync::Arc;
 use egui::text::LayoutJob;
 use egui::{Color32, CornerRadius, FontId, Galley, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use super::card_space::ChoiceRect;
 use super::paint::paint_option_indicator;
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
@@ -111,7 +112,7 @@ pub(super) fn show_question_option(
     label: &str,
     description: Option<&str>,
     look: OptionLook,
-) -> (bool, Rect) {
+) -> (bool, ChoiceRect) {
     let OptionLook {
         selected,
         multi_select,
@@ -126,6 +127,9 @@ pub(super) fn show_question_option(
         if enabled { Sense::click() } else { Sense::hover() },
     );
 
+    let text_top = rect.center().y - layout.text_height() * 0.5;
+    let origin = pos2(rect.left() + TEXT_LEFT, text_top);
+    let choice = ChoiceRect::measured(rect, origin, &layout.label);
     if ui.is_rect_visible(rect) {
         let fill = if selected {
             theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.14)
@@ -150,7 +154,6 @@ pub(super) fn show_question_option(
         );
 
         // The mark and the badge stay level with the first label line.
-        let text_top = rect.center().y - layout.text_height() * 0.5;
         let first_line_center = text_top + layout.first_line_height() * 0.5;
         paint_option_indicator(
             painter,
@@ -160,7 +163,7 @@ pub(super) fn show_question_option(
         );
 
         let label_height = layout.label.size().y;
-        painter.galley(pos2(rect.left() + TEXT_LEFT, text_top), layout.label, text_color);
+        painter.galley(origin, layout.label, text_color);
         if let Some(description) = layout.description {
             painter.galley(
                 pos2(rect.left() + TEXT_LEFT, text_top + label_height + LABEL_DESCRIPTION_GAP),
@@ -189,5 +192,5 @@ pub(super) fn show_question_option(
         }
     }
 
-    (enabled && response.clicked(), rect)
+    (enabled && response.clicked(), choice)
 }

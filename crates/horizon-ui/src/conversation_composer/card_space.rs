@@ -56,6 +56,31 @@ pub(super) struct CardPart {
     pub(super) viewport: Option<Rect>,
 }
 
+/// Track the first label line separately. An option can still intersect
+/// the list through its padding, key badge or description alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ChoiceRect {
+    pub(super) outer: Rect,
+    pub(super) first_line: Rect,
+}
+
+impl ChoiceRect {
+    pub(super) fn measured(outer: Rect, origin: egui::Pos2, label: &egui::Galley) -> Self {
+        let first_line = label
+            .rows
+            .iter()
+            .find(|row| row.glyphs.iter().any(|glyph| !glyph.chr.is_whitespace()))
+            .map_or(Rect::NOTHING, |row| {
+                Rect::from_min_size(origin + row.pos.to_vec2(), row.size)
+            });
+        Self { outer, first_line }
+    }
+
+    pub(super) fn readable(self, list: Rect) -> bool {
+        self.first_line.is_positive() && list.expand(0.5).contains_rect(self.first_line)
+    }
+}
+
 /// What the open card measured in the last frame. The next frame gives
 /// these heights to the space order.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,7 +92,9 @@ pub(super) struct CardMeasure {
     /// The choice that the card showed as selected.
     pub(super) selected: Option<usize>,
     /// Rectangle of each choice, in the order of the options.
-    pub(super) choice_rects: Vec<Rect>,
+    pub(super) choice_rects: Vec<ChoiceRect>,
+    /// Height to restore when estimating the card next to the editor.
+    compact_savings: f32,
     /// Identity of the card content that these values belong to.
     pub(super) key: u64,
     /// Height of the full card on screen.
@@ -85,7 +112,90 @@ pub(super) struct CardMeasure {
     pub(super) fixed_alone: f32,
 }
 
+pub(super) struct ChoiceFrame {
+    pub(super) frame: egui::Frame,
+    pub(super) gap: f32,
+    pub(super) joined_tabs: Option<egui::RichText>,
+}
+
 impl CardMeasure {
+    /// Budget each step against the same regular frame. At half canvas
+    /// zoom, the panel heading can use an extra 38 points. A passive tab
+    /// summary may share the title row when smaller gaps alone cannot
+    /// save the first label line. Interactive tabs keep their own row.
+    pub(super) fn fit_choice_frame(
+        &mut self,
+        ui: &Ui,
+        mut frame: egui::Frame,
+        card: CardFrame<'_>,
+        has_choices: bool,
+        gaps: u8,
+        passive_tabs: Option<egui::RichText>,
+    ) -> ChoiceFrame {
+        const GAP: f32 = 8.0;
+        if !card.compact || !has_choices {
+            return ChoiceFrame {
+                frame,
+                gap: GAP,
+                joined_tabs: None,
+            };
+        }
+        let width = (ui.available_width() - frame.total_margin().sum().x).max(0.0);
+        let margin = &mut frame.inner_margin;
+        let savings = |inset, gap| f32::from(margin.top + margin.bottom - 2 * inset) + f32::from(gaps) * (GAP - gap);
+        let compact = (4, 2.0);
+        let tight = card
+            .previous
+            .is_some_and(|last| last.needs_label_room(card.space, savings(compact.0, compact.1)));
+        let tabs = passive_tabs.filter(|_| tight || card.reply_in_bar);
+        let (inset, gap) = if tight {
+            (1, 1.0)
+        } else if tabs.is_some() {
+            (1, 2.0)
+        } else {
+            compact
+        };
+        self.compact_savings = savings(inset, gap)
+            + tabs.as_ref().map_or(0.0, |text| {
+                // A standalone summary can wrap. Restore its entire former
+                // height when comparing against the uncompressed layout.
+                let galley = egui::WidgetText::from(text.clone()).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Wrap),
+                    width,
+                    egui::TextStyle::Body,
+                );
+                galley.size().y + gap
+            });
+        margin.top = inset;
+        margin.bottom = inset;
+        ChoiceFrame {
+            frame,
+            gap,
+            joined_tabs: tabs,
+        }
+    }
+
+    /// A hint can wrap after pressing a key. Measure again on the next
+    /// frame and restore the old savings before trying a different layout.
+    pub(super) fn needs_compact_layout(&self, space: CardSpace) -> bool {
+        self.needs_label_room(space, 0.0)
+    }
+
+    fn needs_label_room(&self, space: CardSpace, savings: f32) -> bool {
+        let room = space.body + space.choices - self.compact_savings + savings;
+        self.choice_rects.iter().any(|choice| {
+            choice.first_line.is_positive() && choice.first_line.bottom() - choice.outer.top() + 2.0 > room
+        })
+    }
+
+    pub(super) fn label_shows(&self, index: usize) -> bool {
+        self.choice_rects
+            .get(index)
+            .zip(self.choices.viewport)
+            .is_some_and(|(choice, list)| choice.readable(list))
+    }
+
     /// The card body as a part of the space order.
     pub(super) fn body_flex(&self) -> Flex {
         Flex::new(self.body.want, CARD_BODY_LEAST.min(self.body.want))
@@ -106,8 +216,13 @@ impl CardMeasure {
     /// the card showed one of them in this frame.
     pub(super) fn settle_fixed_heights(&mut self, ui: &Ui, with_composer: CardNote<'_>, alone: CardNote<'_>) {
         let without_note = (self.height - self.shown() - self.note).max(0.0);
-        self.fixed_with_composer = without_note + self.note_height(ui, with_composer);
+        self.fixed_with_composer = without_note + self.compact_savings + self.note_height(ui, with_composer);
         self.fixed_alone = without_note + self.note_height(ui, alone);
+    }
+
+    pub(super) fn wraps_warning(&self, ui: &Ui, hint: &str) -> bool {
+        let line = ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(NOTE_SIZE)));
+        self.note_height(ui, Some((hint, CardNoticeTone::Warning))) > line + 0.5
     }
 
     /// Height of `note` on this card, zero without a note.
@@ -127,8 +242,8 @@ pub(super) type CardNote<'a> = Option<(&'a str, CardNoticeTone)>;
 
 /// The note of a question card that has the body alone.
 const ALONE_QUESTION_NOTE: &str = "Make the panel taller to write an answer";
-/// The note of a card that has the body alone while the draft has text.
-const ALONE_DRAFT_NOTE: &str = "Option keys off while draft has text · click an option or make the panel taller";
+/// With a draft or an attachment the choice needs a click or a taller panel.
+const ALONE_DRAFT_NOTE: &str = "Option keys off. Click or resize.";
 
 /// The note of a card that has the body alone. The composer is not shown,
 /// so the note does not name a key that changes the draft.
@@ -190,6 +305,8 @@ pub(super) fn planned_card_space(measure: Option<&CardMeasure>, plan: &SpacePlan
 /// Inputs of one card frame.
 #[derive(Clone, Copy)]
 pub(super) struct CardFrame<'a> {
+    pub(super) compact: bool,
+    pub(super) reply_in_bar: bool,
     pub(super) id_salt: &'a str,
     /// Identity of the card content. A new card starts at its first line.
     pub(super) key: u64,
@@ -317,7 +434,7 @@ pub(super) fn keep_selected_choice_in_view(
     frame: CardFrame<'_>,
     selected: Option<usize>,
     rect: Rect,
-    earlier: &[Rect],
+    earlier: &[ChoiceRect],
 ) {
     let Some(previous) = frame.previous else {
         return;
@@ -329,11 +446,12 @@ pub(super) fn keep_selected_choice_in_view(
     }
     let started = previous.choices.shown >= previous.choices.want - 0.5;
     let smaller = space < previous.choices.shown - 0.5;
-    let list_top = |rects: &[Rect], own: Rect| rects.first().map_or(own.min.y, |first| first.min.y);
+    let list_top = |rects: &[ChoiceRect], own: Rect| rects.first().map_or(own.min.y, |first| first.outer.min.y);
     let moved = selected
         .and_then(|index| previous.choice_rects.get(index))
         .is_some_and(|before| {
-            let place_before = before.min.y - list_top(&previous.choice_rects, *before);
+            let before = before.outer;
+            let place_before = before.min.y - list_top(&previous.choice_rects, before);
             let place = rect.min.y - list_top(earlier, rect);
             (before.size() - rect.size()).abs().max_elem() > 0.5 || (place_before - place).abs() > 0.5
         });
@@ -352,11 +470,11 @@ pub(super) fn keep_selected_choice_in_view(
 
 /// The choice that stays visible in the smallest list: the selected choice,
 /// or the first choice.
-pub(super) fn least_choice_height(rects: &[Rect], selected: Option<usize>) -> f32 {
+pub(super) fn least_choice_height(rects: &[ChoiceRect], selected: Option<usize>) -> f32 {
     selected
         .and_then(|index| rects.get(index))
         .or_else(|| rects.first())
-        .map_or(0.0, Rect::height)
+        .map_or(0.0, |choice| choice.outer.height())
 }
 
 /// The home can reuse the same block ID after a reconnect or restart.

@@ -2507,11 +2507,61 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      points, at 100% and 200% text size. Check its last choice as well.
      A choice taller than the list should show its start and the note
      `Press 2 again to confirm. Scroll to read the whole choice.` for
-     option 2. The mark should remain as long as part of the choice is
-     visible. A new card must not inherit the mark.
+     option 2. The first label line must be readable. Scroll that line
+     out of view. The mark should clear, even if part of the description
+     or border remains. A new card must not inherit the mark.
   6. Check the question cases in local and mirrored panels in both light
      and dark themes. For permissions on a mirrored panel, verify the
      switch to Terminal in CV-136. There is no mirrored card to mark.
+  7. Use the synthetic `q4-two-questions.txt` fixture and a passive
+     recipient that counts input without acting on it. Start at 520 × 340
+     points, then drag the corner to 320 × 220. Verify the size in Canvas
+     HUD. Repeat at Auto and 200 % text size with an empty draft, text,
+     a staged image and both. Check that the tabs and first line of the
+     label are visible. With an empty draft, press `1` for the tall first choice.
+     Its label must remain readable after the confirmation hint wraps.
+     Confirm once, then repeat with Enter in a fresh run. Check for one
+     answer each. On a fresh mark, close the card without input. Reopen
+     the same question. The first press must only mark it again.
+  8. Repeat on the local permission fixture from CV-39f. Choose the
+     refusal in the passive fixture. When the draft contains text or
+     an image, option keys and Enter send nothing while the editor is
+     hidden. Enlarge the panel and check the draft and attachment count.
+     Scroll until only an edge of a choice is visible. A click on that
+     edge must send nothing. Click the same option after its label is
+     readable and check for exactly one answer. Run
+     `cargo nextest run -p horizon-ui -- choice_confirm::short` to cover
+     an edge that appears or disappears in the frame of a key or click.
+  9. On a mirror, open the question with a passive tab summary at
+     320 × 220 points. Repeat with full control and with permission
+     to view and approve. Enlarge to 840 × 600, then return to the
+     original size. The first label line stays visible. In the shorter
+     view with a separate Reply field, the title may end with an
+     ellipsis next to the tabs. At the larger size check the full
+     title on its own line. Check that the fields and access still
+     match the role and no input arrives at the sender during resize.
+     Run `cargo nextest run -p horizon-ui -- short_mirror_shows` for
+     the same check on a local pair.
+  10. Keep the 320 × 220 point panel. Try canvas zoom at 50%, 100%,
+      150% and 200% with both Auto and 200% text. Use a question with
+      a passive tab summary and a permission prompt. Check the first
+      label line with a draft and image. At 50%, repeat with an empty
+      draft and a wrapped choice. Check the line again after a key
+      marks the choice. Try a short refusal and a multiline refusal.
+      Check that a long choice still has instructions for scrolling
+      and confirming. Close the card silently in the fixture and
+      count zero bytes. Check that the mark is gone on the next card.
+      A passive tab summary may share a line with the title. Give
+      interactive tabs a separate row even if the panel must grow
+      before the answer is readable.
+  11. Repeat step 9 at 50% canvas zoom with larger panel controls
+      enabled. Full access still shows the label. With View & approve,
+      only seven points can remain after the heading and separate
+      Reply row. Check that the draft survives, the control remains
+      available and the sender gets no input. Increase the panel to
+      320 × 288 points and check the first label line again. Return
+      to 320 × 220 points at 100%, 150% and 200% zoom and check the
+      label and draft at each step.
 - **CV-39b** For offline composer smoke without signed-in agent accounts, run
   the candidate binary in an isolated desktop with a synthetic agent script on
   `PATH` that enables bracketed paste and logs every received byte with a
