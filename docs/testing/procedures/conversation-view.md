@@ -1155,8 +1155,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   nothing covered. During the full reply, the panel stays in Conversation
   view: the **Terminal** tab does not highlight, `No conversation yet` does
   not show, and the composer, the **WHY** control and **Find** stay available.
-  Known limit: one reply of more than 2,000 lines with no tool call or new
-  message shows the terminal until the next marker.
+
+  For a reply of more than 2,000 lines, see [CV-105](#cv-105).
+  When the reply marker leaves the reader input, the panel stays in
+  Conversation view if the reader recognizes the continuation (`CONV-100`).
+  If the reader finds no continuation and no conversation marker, the
+  panel shows Terminal (`CONV-06`).
 - **CV-65** In the checkout, run
   `cargo test --locked -p horizon-ui conversation_view::anchor_tests`,
   `cargo test --locked -p horizon-ui conversation_view::short_viewport_tests`,
@@ -3396,6 +3400,9 @@ board for the run before and the run after.
   out prose or shifting the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
+
+<a id="cv-105"></a>
+
 - **CV-105** Start a real agent in Conversation view. Send a few short
   messages first. Then ask for one reply of at least 2,600 lines of plain text
   with no tool call (for example, the numbers 1 to 2,600 with one number on
