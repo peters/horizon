@@ -28,6 +28,12 @@ pub(super) fn tail_margin(body: &[String]) -> usize {
     }
 }
 
+struct Previews {
+    start: usize,
+    questions: Vec<String>,
+    program_colored: bool,
+}
+
 pub(super) struct QuestionTail {
     start: usize,
     after_activity: bool,
@@ -48,13 +54,19 @@ impl QuestionTail {
             return None;
         }
         let (count, seconds_left) = parse_count(count)?;
-        let Some((start, questions)) = Self::previews(terminal, lines, end - 3, end, count, lines.get(box_start)?)
+        let Some(Previews {
+            start,
+            questions,
+            program_colored,
+        }) = Self::previews(terminal, lines, end - 3, end, count, lines.get(box_start)?)
         else {
             return Self::terminal_only(terminal, lines, end);
         };
         Some(Self {
             start,
-            after_activity: false,
+            // Tool output is indented, so previews in the program's question
+            // color at the row start can follow a closed tool result.
+            after_activity: program_colored,
             waiting: Some(RawBlockContent::Question(RawQuestionState::Queued {
                 questions,
                 seconds_left,
@@ -152,7 +164,7 @@ impl QuestionTail {
         // An older, unrelated preview can sit above a genuine form. Only
         // hide the preview when its active question matches the form.
         let (start, after_activity) = match Self::previews(terminal, lines, queue, last + 1, count, "") {
-            Some((start, questions)) if same_question(question, &questions[position]) => (start, false),
+            Some(Previews { start, questions, .. }) if same_question(question, &questions[position]) => (start, false),
             Some(_) => (queue, false),
             None => standalone_activity(terminal, lines, queue, last + 1).map_or((queue, false), |idx| (idx, true)),
         };
@@ -171,7 +183,7 @@ impl QuestionTail {
         tail_end: usize,
         count: usize,
         input_rule: &str,
-    ) -> Option<(usize, Vec<String>)> {
+    ) -> Option<Previews> {
         let base = tail_end.saturating_sub(TAIL_ROWS);
         let mut rows = lines.get(base..queue)?;
         let mut preview = take_paragraph(&mut rows)?;
@@ -181,6 +193,7 @@ impl QuestionTail {
         }
 
         let mut questions = Vec::with_capacity(count);
+        let mut program_colored = true;
         for index in 0..count {
             if index > 0 {
                 preview = take_paragraph(&mut rows)?;
@@ -192,6 +205,7 @@ impl QuestionTail {
                 preview = take_paragraph(&mut rows)?;
             }
             questions.push(question_text(preview)?);
+            program_colored &= terminal.get(base + rows.len()).is_some_and(is_program_question_row);
         }
         let start = base + rows.len();
         // A further preview or its choices contradict the count. At a cut
@@ -204,7 +218,11 @@ impl QuestionTail {
             return None;
         }
         questions.reverse();
-        Some((start, questions))
+        Some(Previews {
+            start,
+            questions,
+            program_colored,
+        })
     }
 
     /// The forward pass knows whether the preceding marker is a turn,
@@ -275,6 +293,21 @@ fn activity_rows(terminal: &[TerminalLine], lines: &[String], start: usize, inpu
         return None;
     }
     Some(1 + detail_rows(terminal, lines, start + 1, lines.len()))
+}
+
+/// Codex draws the first row of a question preview in one chromatic color
+/// from the first column. The runs must cover the whole text, so a row cut
+/// at the run limit gives no proof.
+fn is_program_question_row(line: &TerminalLine) -> bool {
+    let text_end = line.text.trim_end().len();
+    let mut covered = 0;
+    for run in line.runs.iter().take_while(|run| run.start < text_end) {
+        if run.start != covered || run.link_uri.is_some() || !is_chromatic_color(run.fg) {
+            return false;
+        }
+        covered = run.end;
+    }
+    text_end > 0 && covered >= text_end
 }
 
 fn same_question(rows: &[String], preview: &str) -> bool {

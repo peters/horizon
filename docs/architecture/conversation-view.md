@@ -2582,6 +2582,17 @@ open. A blocking choice card would take keys that belong to a new message.
   default color. A colored key or a key without bold stays text.
   It can also leave the last tool result directly above the status.
   Accept the group after a tool result as after a closed tool row.
+  With a theme or without one, the previews can be in the window and
+  still give the card. The theme does not change the preview rule.
+- Codex can ask its questions directly after a tool result. The reader
+  added the unindented preview rows to that result. The card was not
+  accepted there, the divider rule saw previews above the status, and
+  the status and queue rows stayed in the reply. Codex indents tool
+  output, so a row that starts in the first column and is only in a
+  chromatic color is a preview. When the first row of each preview is
+  drawn so, without a link, accept the card after a closed tool result.
+  A preview without color, with a default-color part or with a link can
+  be tool output. It gives no card, as before.
 - A redraw can leave the counter without its previews. At the live box
   check for the same three controls below a full activity row. Require
   a colored count and bold `esc` and `shift+←` keys. Keep the earlier

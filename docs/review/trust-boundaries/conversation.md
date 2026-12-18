@@ -1230,6 +1230,10 @@ until validated.
   If the previews disappear, the full status, a colored count and bold
   keys above the live box can give a divider with a fixed shortcut.
   The keys can be bold in the default color or a neutral theme gray.
+  Previews directly after a tool result give the card only when the
+  first row of each preview is in one chromatic color from the first
+  column, without a link. Tool output is indented. An unindented copy
+  in the same color can look the same.
   A perfect copy of the controls can also trigger that notice. The
   status row stays the document status, so the panel is working: Send
   waits and Stop or Esc sends only the usual interrupt, the same as a

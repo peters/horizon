@@ -202,6 +202,33 @@ fn codex_queue_does_not_cross_a_turn_fence_tool_or_limit() {
     assert_no_card(&boundary);
 }
 
+#[test]
+fn codex_queue_after_a_tool_result_needs_the_program_question_color() {
+    let tool = "• Called list()\n  └ Sample output";
+    let colored = QUESTION
+        .replacen("? Which", "\x1b[38;2;99;168;248m? Which", 1)
+        .replacen("for\n", "for\x1b[0m\n", 1);
+    let doc = read(&format!("{tool}\n\n{colored}\n\n{WORK}\n\n{QUEUE}\n{COMPOSER}"));
+    assert_eq!(doc.validate(), Ok(()));
+    let (card, earlier) = doc.blocks.split_last().expect("card");
+    assert!(matches!(card.body, BlockBody::Question(_)), "{doc:?}");
+    assert_eq!(earlier, read(&format!("{tool}\n{COMPOSER}")).blocks);
+    assert!(doc.status.is_none());
+    // Plain, partly colored or linked rows can be the tool's own output.
+    for row in [
+        QUESTION.to_owned(),
+        colored.replacen("? Which", "\x1b[0m? Which", 1),
+        colored.replacen(" name", "\x1b[0m name", 1),
+        colored.replacen(
+            "\x1b[38;2;99;168;248m",
+            "\x1b[38;2;99;168;248m\x1b]8;;https://example.test\x1b\\",
+            1,
+        ),
+    ] {
+        assert_no_card(&format!("{tool}\n\n{row}\n\n{WORK}\n\n{QUEUE}\n{COMPOSER}"));
+    }
+}
+
 // The counter and shortcut can outlive the preview after live activity.
 // In that case the terminal owns the question, choices and all input.
 const STATUS: &str = "◦ Checking colors    (9s • \x1b[1mesc\x1b[0m to interrupt)";
