@@ -29,6 +29,73 @@ fn interrupt(fx: &AwayMirrorFixture, link: &LinkProxy) {
     }
 }
 
+fn edit_draft_during_break(fx: &mut AwayMirrorFixture) {
+    use egui::{Color32, ColorImage, Event, Key, Modifiers, PointerButton, Pos2};
+
+    fn frame(fx: &mut AwayMirrorFixture, events: Vec<Event>) {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, events);
+    }
+
+    fn click(fx: &mut AwayMirrorFixture, pos: Pos2) {
+        frame(fx, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let button = Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            frame(fx, vec![Event::PointerMoved(pos), button]);
+        }
+    }
+
+    let id = fx.mirror_id;
+    let writes = fx.app.sync.test_input_record_count();
+    let field = fx.app.panel_render_caches.conversation_composers[&id]
+        .last_field_screen_rect()
+        .expect("editable draft");
+    click(fx, field.center());
+    assert!(fx.app.panel_render_caches.conversation_composers[&id].has_focus(&fx.ctx));
+    frame(fx, vec![Event::Text("East".into())]);
+    let image = ColorImage::filled([2, 2], Color32::BLUE);
+    frame(fx, vec![Event::PasteImage(image.into())]);
+
+    // Run only the local file workers. The upload loop reports an unavailable home separately.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        fx.app.apply_clipboard_image_pastes(&fx.ctx);
+        fx.app.poll_composer_attachments();
+        let draft = &fx.app.panel_render_caches.conversation_composers[&id].draft;
+        assert_eq!(draft.text, "East");
+        if let [tile] = draft.attachments.as_slice() {
+            assert!(tile.is_image);
+            break;
+        }
+        assert!(Instant::now() < deadline, "the offline pane dropped the paste");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    frame(fx, Vec::new());
+    let remove = fx.app.panel_render_caches.conversation_composers[&id].last_attachment_remove_screen_rects()[0]
+        .expect("remove button");
+    click(fx, remove.center());
+    let draft = &fx.app.panel_render_caches.conversation_composers[&id].draft;
+    assert_eq!(draft.attachments.len(), 0);
+
+    click(fx, field.center());
+    assert!(fx.app.panel_render_caches.conversation_composers[&id].has_focus(&fx.ctx));
+    let enter = Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    frame(fx, vec![enter]);
+    let draft = &fx.app.panel_render_caches.conversation_composers[&id].draft;
+    assert_eq!(draft.text, "East");
+    assert_eq!(fx.app.sync.test_input_record_count(), writes);
+}
+
 #[test]
 fn sync_offline_reader_keeps_the_painted_older_page_until_unsubscribed() {
     let mut link = None;
@@ -61,6 +128,7 @@ fn sync_offline_reader_keeps_the_painted_older_page_until_unsubscribed() {
         assert_eq!(visible_history(&mut fx), shown, "offline frame replaced the page");
     }
 
+    edit_draft_during_break(&mut fx);
     let tabs = fx
         .app
         .panel_snapshot(fx.mirror_id, fx.ctx.content_rect())

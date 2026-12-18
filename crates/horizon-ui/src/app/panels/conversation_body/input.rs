@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Event, Key, PointerButton, Rect, Ui};
-use horizon_conversation::ConversationDocument;
+use horizon_conversation::{ComposerAction, ConversationDocument};
 use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::{Panel, PanelId};
 
@@ -16,6 +16,19 @@ use crate::conversation_view::{
 };
 use crate::input::{KittyFunctionalKey, TerminalInputEvent};
 use crate::terminal_widget::open_terminal_target;
+
+/// A retained page cannot authorize terminal input. The draft still owns its files.
+pub(super) fn local_draft_action(action: &ComposerAction) -> bool {
+    matches!(
+        action,
+        ComposerAction::AttachImage(_)
+            | ComposerAction::RemoveAttachment { .. }
+            | ComposerAction::InsertNewline
+            | ComposerAction::HistoryPrev
+            | ComposerAction::HistoryNext
+            | ComposerAction::SwitchToTerminal
+    )
+}
 
 #[expect(
     clippy::too_many_arguments,

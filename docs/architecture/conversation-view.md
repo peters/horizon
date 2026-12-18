@@ -1634,6 +1634,15 @@ the single S3 scroll-anchor path (`CONV-69`):
   connection or a change to the page ends this use. The normal restore
   then applies. See [the sync decision](device-sync.md).
 
+  The mirror terminal supplies the process state for the draft, as in
+  the fallback view. The local reader may never have started while the
+  home supplied documents. A retained page cannot authorize input to
+  the agent. Keep local draft actions so a paste or a drop reaches the
+  file handler and the reader can remove a ready attachment. If a new
+  file cannot reach the home, the upload error explains why the tile
+  left the draft.
+  Keep the text. Reconnecting never submits the draft.
+
   At a new epoch, the view searches each new document once for the saved
   message. Output during a disconnect can add many pages after that
   message. Thus the old distance from the end cannot bound the search.
@@ -4154,6 +4163,10 @@ For `CONV-111`, run `sync_offline_reader_keeps_the_painted_older_page_until_unsu
 The same earlier reply lines stay on screen during the interruption and leave
 when the subscriber drops the panel. [CV-60a](../testing/procedures/conversation-view.md)
 also checks the visible lines, the draft and the single deliberate send.
+The test pastes an image, removes its tile and presses Enter while
+offline. The text stays in the field and the agent gets no input.
+Run `sync_composer_tile_on_a_mirror_with_an_offline_home_is_removed_with_the_cause`
+to check the separate upload failure.
 
 For `CONV-111`, the tests use a home service and a mirrored panel. The
 restart tests reconnect to the same address. The same part of the

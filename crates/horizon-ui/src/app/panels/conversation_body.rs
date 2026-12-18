@@ -418,7 +418,8 @@ pub(super) fn show_conversation_body(
     let body_rect = ui.available_rect_before_wrap();
     let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
-    let (process_life, alternate_screen) = panel_process_life_and_alt_screen(panel, remote_conversation_active, false);
+    let (process_life, alternate_screen) =
+        panel_process_life_and_alt_screen(panel, remote_conversation_active, offline_page);
     let raw_agent_state =
         derive_agent_state_with_status(Some(&doc), process_life, alternate_screen, panel.agent_status());
     let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
@@ -828,7 +829,7 @@ pub(super) fn show_conversation_body(
         }
     });
     let composer_wanted_focus = composer.wants_focus();
-    let composer_output = if search_alone {
+    let mut composer_output = if search_alone {
         conversation_composer::ComposerOutput::default()
     } else {
         show_conversation_composer(
@@ -864,6 +865,10 @@ pub(super) fn show_conversation_body(
             },
         )
     };
+
+    if offline_page {
+        composer_output.actions.retain(input::local_draft_action);
+    }
 
     if held_enter && composer.submit_error().is_none() {
         composer.explain_held_enter(agent_state);
@@ -965,11 +970,7 @@ pub(super) fn show_conversation_body(
 
     ConversationBodyOutcome::Rendered {
         clicked: clicked || why_frame.press_in_ui() || find_pre.clicked_bar,
-        composer_actions: if offline_page {
-            Vec::new()
-        } else {
-            composer_output.actions
-        },
+        composer_actions: composer_output.actions,
         sent_file_actions,
         auto_save_candidates,
         preview_attachment: composer_output.preview_attachment,

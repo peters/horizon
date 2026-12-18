@@ -2895,6 +2895,13 @@ board for the run before and the run after.
      The Conversation tab stays selected, with no empty document notice.
      Repeat with the Why strip enabled. No message or approval may reach
      the recipient.
+
+     Repeat the break with a ready image in the draft. Remove it while
+     offline. The tile disappears and the text stays. Paste a new image
+     while the home remains offline. Expect an upload failure explaining
+     why the new tile cannot stay. Try a drop and the file picker too.
+     Press Enter. The draft stays, with no input at the recipient during
+     the break or on reconnection.
   4. Click **Send** once after reconnection. Expect one message and one
      Enter at the recipient. The panel must stay on the same paragraph.
      Click **Jump to live**. The new message and its reply each appear once.
