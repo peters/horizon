@@ -35,7 +35,9 @@ pub mod route;
 mod route_switch;
 mod shared_session;
 pub(crate) use shared_session::PersistentProfileShutdownGuard;
-pub use shared_session::{DEFAULT_BROWSER_PROFILE_ID, LocalBrowserSessionOptions, is_persistent_profile};
+pub use shared_session::{
+    DEFAULT_BROWSER_PROFILE_ID, LocalBrowserSessionOptions, is_persistent_profile, prune_idle_closing_profiles,
+};
 mod sync_mirror;
 pub use sync_mirror::{
     MirrorEngineOffer, available_sync_browser_engines, backend_from_sync_browser_engine,

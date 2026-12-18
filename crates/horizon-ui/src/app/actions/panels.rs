@@ -137,9 +137,7 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn close_panel(&mut self, panel_id: PanelId) {
-        if let Some(signal) = self.close_panel_returning_teardown(panel_id) {
-            self.board.retire_browser_shutdown_signal(signal);
-        }
+        let _ = self.close_panel_inner(panel_id, true);
     }
 
     /// Close a panel and hand back its browser teardown signal so the caller
@@ -150,6 +148,14 @@ impl HorizonApp {
         &mut self,
         panel_id: PanelId,
     ) -> Option<horizon_core::browser::BrowserShutdownSignal> {
+        self.close_panel_inner(panel_id, false)
+    }
+
+    fn close_panel_inner(
+        &mut self,
+        panel_id: PanelId,
+        retire_tracked: bool,
+    ) -> Option<horizon_core::browser::BrowserShutdownSignal> {
         self.refresh_remote_recovery_scope();
         self.panel_starts.cancel(panel_id);
         self.panel_restarts.cancel(panel_id);
@@ -159,7 +165,12 @@ impl HorizonApp {
             let transcript = PanelTranscript::for_panel(panel.kind, self.transcript_root.clone(), &panel.local_id)?;
             Some((panel.local_id.clone(), transcript))
         });
-        let teardown = self.board.close_panel_returning_teardown(panel_id);
+        let teardown = if retire_tracked {
+            self.board.close_panel(panel_id);
+            None
+        } else {
+            self.board.close_panel_returning_teardown(panel_id)
+        };
         self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
         self.panel_render_caches.terminal_scroll_state.remove(&panel_id);
         self.panel_render_caches.browser_ui_state.remove(&panel_id);

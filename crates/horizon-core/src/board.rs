@@ -791,6 +791,7 @@ impl Board {
             .drain(..)
             .partition(|retired| retired.signal.is_complete());
         self.retired_browser_shutdown_signals = pending;
+        let completed_any = !complete.is_empty();
         for retired in complete {
             let signal = retired.signal;
             if signal.holds_remote_allocation()
@@ -803,6 +804,9 @@ impl Board {
                     recovery: signal.remote_recovery(),
                 });
             }
+        }
+        if completed_any {
+            crate::browser::prune_idle_closing_profiles();
         }
     }
 

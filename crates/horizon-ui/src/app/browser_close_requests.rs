@@ -292,6 +292,7 @@ impl HorizonApp {
                     match settled_close(&pending, past_deadline) {
                         Some(Ok(())) => {
                             changed = true;
+                            horizon_core::browser::prune_idle_closing_profiles();
                             self.publish_closed_close(pending.request);
                         }
                         Some(Err(failure)) => {

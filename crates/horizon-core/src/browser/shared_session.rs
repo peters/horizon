@@ -198,6 +198,15 @@ pub(super) fn register_closing(
     guard
 }
 
+/// Prune any persistent-profile closing entries whose browser processes have
+/// already exited, releasing their cross-process advisory locks immediately.
+pub fn prune_idle_closing_profiles() {
+    let mut closing = closing_registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    prune_idle_closing_entries(&mut closing);
+}
+
 /// Non-blocking check for whether the last panel on `profile_id` for
 /// `config`'s engine is still shutting down its browser process.
 pub(super) fn is_profile_closing(config: &BrowserConfig, profile_id: &str) -> bool {
@@ -1451,14 +1460,79 @@ mod tests {
             "cross-process advisory lock must stay held while closing teardown is in flight"
         );
 
-        // Once teardown finishes, the lock releases immediately.
+        // Once teardown finishes, the lock releases immediately on board sweep
+        // without requiring any registry call first.
         tx.send(()).expect("complete teardown");
         let _ = board.process_output();
         assert!(!board.has_pending_browser_cleanup());
-        assert!(!is_profile_closing(&config, DEFAULT_BROWSER_PROFILE_ID));
         assert!(
             !probe_external_lock_busy(&profile_root, DEFAULT_BROWSER_PROFILE_ID, "chromium"),
-            "cross-process advisory lock must release once teardown completes"
+            "cross-process advisory lock must release immediately once board sweeps completed teardown"
+        );
+        assert!(!is_profile_closing(&config, DEFAULT_BROWSER_PROFILE_ID));
+    }
+
+    #[test]
+    fn untracked_close_retire_and_board_sweep_release_cross_process_lock_without_registry_call() {
+        let root = tempfile::tempdir().expect("profiles");
+        let profile_root = root.path().join("profiles");
+        let config = BrowserConfig {
+            profile_root: Some(profile_root.clone()),
+            ..BrowserConfig::default()
+        };
+
+        let mut panel = BrowserPanelState::inert();
+        panel.config = config.clone();
+        panel.panel_local_id = "ui-close-panel".into();
+        let acquired = acquire_for_panel(&config, DEFAULT_BROWSER_PROFILE_ID, "ui-close-panel").expect("acquire");
+        let process_lock = acquired.process_lock().expect("persistent profile lock");
+        panel.shared_session = Some(acquired);
+        panel.status = BrowserStatus::Ready;
+        let (tx, rx) = std::sync::mpsc::channel();
+        panel.teardown_signal = Some(Box::new(browserctl_core::session::BrowserShutdownSignal::for_test(rx)));
+
+        let mut board = crate::Board::new();
+        let ws = board.create_workspace("alpha");
+        let panel_id = crate::PanelId(9910);
+        board.panels.push(crate::Panel::from_content(
+            panel_id,
+            ws,
+            PanelKind::Browser,
+            crate::PanelContent::Browser(Box::new(panel)),
+        ));
+        board.workspace_mut(ws).expect("workspace").add_panel(panel_id);
+
+        // Close via the untracked path (close_panel_returning_teardown +
+        // retire_browser_shutdown_signal) and simulate an in-flight closing
+        // browser holding the lock inside closing_registry() without a guard.
+        let signal = board.close_panel_returning_teardown(panel_id).expect("teardown signal");
+        let key = config.profile_dir(DEFAULT_BROWSER_PROFILE_ID);
+        {
+            let mut closing = closing_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            closing.insert(
+                key.clone(),
+                ClosingProfileState {
+                    groups: Vec::new(),
+                    guards: 0,
+                    process_lock: Some(process_lock),
+                },
+            );
+        }
+        board.retire_browser_shutdown_signal(signal);
+        assert!(
+            probe_external_lock_busy(&profile_root, DEFAULT_BROWSER_PROFILE_ID, "chromium"),
+            "cross-process advisory lock must remain held while retired teardown is pending"
+        );
+
+        // Complete teardown and poll only the board (no registry calls).
+        tx.send(()).expect("complete teardown");
+        let _ = board.process_output();
+        assert!(!board.has_pending_browser_cleanup());
+        assert!(
+            !probe_external_lock_busy(&profile_root, DEFAULT_BROWSER_PROFILE_ID, "chromium"),
+            "board sweep of retired teardown must prune closing_registry and release the cross-process lock immediately"
         );
     }
 }

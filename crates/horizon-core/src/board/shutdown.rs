@@ -153,9 +153,11 @@ impl ShutdownProgress {
                 .as_ref()
                 .is_some_and(browserctl_core::RemoteAllocation::is_released)
         });
+        let mut completed_any = false;
         signals.retain(|retired| {
             let signal = &retired.signal;
             if signal.is_complete() {
+                completed_any = true;
                 self.browsers_completed.fetch_add(1, Ordering::Relaxed);
                 if signal.holds_remote_allocation()
                     && let Some(provider) = signal.remote_provider()
@@ -171,6 +173,11 @@ impl ShutdownProgress {
                 true
             }
         });
+        drop(unreleased);
+        drop(signals);
+        if completed_any {
+            crate::browser::prune_idle_closing_profiles();
+        }
     }
 
     /// Allocations still counted against the cross-instance provider
@@ -340,10 +347,12 @@ fn force_browser_shutdown_signals(
         let mut signals = signals.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         std::mem::take(&mut *signals)
     };
+    let mut completed_any = false;
     pending.retain(|retired| {
         let signal = &retired.signal;
         let complete = signal.is_complete() || signal.force_cleanup(deadline.saturating_duration_since(Instant::now()));
         if complete {
+            completed_any = true;
             browsers_completed.fetch_add(1, Ordering::Relaxed);
         }
         !complete
@@ -353,6 +362,9 @@ fn force_browser_shutdown_signals(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .append(&mut pending);
+    }
+    if completed_any {
+        crate::browser::prune_idle_closing_profiles();
     }
     browsers_completed.load(Ordering::Relaxed) >= browser_count
 }
