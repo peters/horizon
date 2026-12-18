@@ -65,6 +65,129 @@ fn codex_queue_without_previews_keeps_the_live_status_escape_and_stop() {
     }
 }
 
+/// A card with a status row that the program's bold `esc` does not prove.
+const CARD_WITHOUT_PROOF: &str = concat!(
+    "\x1b[?2004h• Garden badges.\r\n\r\n",
+    "? Which color?\r\n\r\n",
+    "• Working (9s • esc to interrupt)\r\n\r\n",
+    "• Queued follow-up inputs\r\n  ? 1 question\r\n",
+    "    shift+← to answer\r\n",
+    "─────────────────────\r\n›\r\n─────────────────────\r\n",
+);
+
+/// The Stop control after the panel layout came to rest.
+fn stop_rect(ctx: &egui::Context, app: &mut super::HorizonApp, id: horizon_core::PanelId) -> Option<egui::Rect> {
+    let read =
+        |app: &super::HorizonApp| app.panel_render_caches.conversation_composers[&id].last_stop_button_screen_rect();
+    let mut last = read(app);
+    for _ in 0..20 {
+        let _ = frame(ctx, app, Vec::new());
+        let next = read(app);
+        if next == last {
+            break;
+        }
+        last = next;
+    }
+    last
+}
+
+#[test]
+fn codex_queue_card_offers_stop_and_escape_while_the_agent_works() {
+    for (draft, by_key) in [("", true), ("Draft", true), ("", false), ("Draft", false)] {
+        let (_tmp, ctx, mut app) = app_with_flag(true);
+        // The map must not cover the buttons at the right of the panel.
+        app.minimap_visible = false;
+        let mut clock = TestClock::new(&ctx);
+        let start = format!(
+            "\x1b[?2004h{}",
+            RECORDING.split_inclusive("\x1b[?2026l").next().expect("waiting")
+        );
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Codex,
+            start.as_bytes(),
+            [40.0, 40.0],
+            [996.0, 614.0],
+        );
+        let output = wait_for_doc(&ctx, &mut app, id);
+        // The card keeps the state and its button. The work status shows too.
+        assert_eq!(app.live_panel_agent_state(id, clock.now()), Some(QUEUED));
+        assert!(find_text_rect(&output, "Answer").is_some());
+        if !draft.is_empty() {
+            let _ = frame(&ctx, &mut app, vec![Event::Text(draft.to_owned())]);
+        }
+        let stop = stop_rect(&ctx, &mut app, id).expect("Stop beside Send");
+        if by_key {
+            let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+        } else {
+            let _ = click_at(&ctx, &mut app, stop.center());
+        }
+        assert_eq!(take_writes(&writes), [b"\x1b".to_vec()], "draft {draft:?} key {by_key}");
+        // A key that the person repeats by habit stays inside the Stop window.
+        let _ = frame(&ctx, &mut app, vec![key_release(Key::Escape, Modifiers::NONE)]);
+        clock.advance(Duration::from_millis(100));
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+        assert_eq!(
+            take_writes(&writes),
+            Vec::<Vec<u8>>::new(),
+            "draft {draft:?} key {by_key}"
+        );
+        let _ = frame(&ctx, &mut app, vec![key_release(Key::Escape, Modifiers::NONE)]);
+        assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, draft);
+
+        // The card and the message field work as before.
+        clock.advance(Duration::from_millis(700));
+        let output = frame(&ctx, &mut app, Vec::new());
+        assert_eq!(app.live_panel_agent_state(id, clock.now()), Some(QUEUED));
+        if draft.is_empty() {
+            let answer = find_text_rect(&output, "Answer").expect("Answer");
+            let _ = click_at(&ctx, &mut app, answer.center());
+            assert_eq!(take_writes(&writes), [b"\x1b[1;2D".to_vec()]);
+        } else {
+            let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+            assert_eq!(take_writes(&writes), [b"\x1b[200~Draft\x1b[201~".to_vec()]);
+        }
+    }
+}
+
+#[test]
+fn codex_queue_card_without_a_proved_status_keeps_send_and_the_plain_escape() {
+    for draft in ["", "Draft"] {
+        let (_tmp, ctx, mut app) = app_with_flag(true);
+        // The map must not cover the buttons at the right of the panel.
+        app.minimap_visible = false;
+        let mut clock = TestClock::new(&ctx);
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Codex,
+            CARD_WITHOUT_PROOF.as_bytes(),
+            [40.0, 40.0],
+            [996.0, 614.0],
+        );
+        let output = wait_for_doc(&ctx, &mut app, id);
+        assert_eq!(app.live_panel_agent_state(id, clock.now()), Some(QUEUED));
+        assert!(find_text_rect(&output, "Answer").is_some());
+        assert!(find_text_rect(&output, "Working (").is_none());
+        if !draft.is_empty() {
+            let _ = frame(&ctx, &mut app, vec![Event::Text(draft.to_owned())]);
+        }
+        assert_eq!(stop_rect(&ctx, &mut app, id), None, "no Stop without a work status");
+        // An empty field passes Escape to the program each time. A draft keeps it.
+        for _ in 0..2 {
+            let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+            let expected = if draft.is_empty() {
+                vec![b"\x1b".to_vec()]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(take_writes(&writes), expected, "draft {draft:?}");
+            let _ = frame(&ctx, &mut app, vec![key_release(Key::Escape, Modifiers::NONE)]);
+            clock.advance(Duration::from_millis(100));
+        }
+        assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, draft);
+    }
+}
+
 #[test]
 fn codex_queue_keeps_the_message_and_open_key_separate_across_redraws() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
@@ -83,7 +206,7 @@ fn codex_queue_keeps_the_message_and_open_key_separate_across_redraws() {
             "{text}: {labels:?}"
         );
     }
-    for hidden in ["Queued follow-up", "Working (", "shift+←", "Blue"] {
+    for hidden in ["Queued follow-up", "shift+←", "Blue"] {
         assert!(find_text_rect(&output, hidden).is_none());
     }
     let _ = frame(&ctx, &mut app, vec![Event::Text("2 ideas".to_owned())]);

@@ -16,6 +16,18 @@ use crate::typeface::{self, Weight};
 
 use super::input::{consume_key_event, set_cursor_to_end};
 
+/// True while the slash command popup must stay closed.
+pub(super) fn slash_popup_blocked(
+    state: &super::ComposerWidgetState,
+    props: &super::ComposerProps<'_>,
+    panel_state: horizon_core::PanelAgentState,
+) -> bool {
+    !props.slash_popup_allowed
+        || !panel_state.allows_slash_popup()
+        || props.model_change_pending
+        || state.model_picker.is_open()
+}
+
 const POPUP_RADIUS: u8 = 12;
 pub(super) const ROW_HEIGHT: f32 = 34.0;
 const CMD_COL_WIDTH: f32 = 118.0;

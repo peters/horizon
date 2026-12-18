@@ -467,3 +467,118 @@ fn starting_live_rest_and_ended_keep_exact_row_geometry_and_neutral_color() {
         }
     }
 }
+
+fn waiting_card() -> horizon_conversation::Question {
+    horizon_conversation::Question {
+        title: "The agent asks 1 question".to_owned(),
+        prompt: None,
+        options: Vec::new(),
+        multi_select: false,
+        tabs: vec![horizon_conversation::QuestionTab {
+            title: "Which color?".to_owned(),
+            answered: false,
+        }],
+        active_tab: None,
+        review: Vec::new(),
+        allow_free_text: false,
+    }
+}
+
+fn focused(events: Vec<Event>) -> RawInput {
+    RawInput {
+        focused: true,
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+        events,
+        ..RawInput::default()
+    }
+}
+
+#[test]
+fn stop_shows_behind_the_waiting_card_only_while_the_agent_works() {
+    let question = waiting_card();
+    for draft_text in ["", "Keep this draft"] {
+        for works in [true, false] {
+            let ctx = egui::Context::default();
+            let mut state = ComposerWidgetState::new();
+            if !draft_text.is_empty() {
+                state.draft.set_text(draft_text).expect("valid draft");
+            }
+            let mut props = ComposerProps::new("stop_behind_card");
+            props.agent_kind = Some(AgentKind::Codex);
+            props.agent_state = AgentState::Asking;
+            props.question = Some(&question);
+            props.stop_behind_card = works;
+
+            let _ = run_frame(&ctx, focused(Vec::new()), &mut state, &props);
+            let first = run_frame(&ctx, focused(Vec::new()), &mut state, &props);
+            assert_eq!(first.stop_button_visible, works, "draft={draft_text:?}");
+            let primary = first.primary_button_rect.expect("primary button");
+            let clicked = run_frame(&ctx, click_at(primary.center()), &mut state, &props);
+            if works {
+                assert_eq!(clicked.actions, [ComposerAction::Interrupt], "draft={draft_text:?}");
+            } else if draft_text.is_empty() {
+                assert_eq!(clicked.actions, [], "an empty Send does nothing");
+            } else {
+                assert_eq!(
+                    clicked.actions,
+                    [ComposerAction::Submit {
+                        text: draft_text.to_owned(),
+                        attachments: Vec::new()
+                    }]
+                );
+            }
+            if works || draft_text.is_empty() {
+                assert_eq!(state.draft.text, draft_text, "Stop must keep the draft");
+            }
+        }
+    }
+}
+
+#[test]
+fn escape_stops_behind_the_waiting_card_and_enter_still_sends() {
+    let question = waiting_card();
+    for draft_text in ["", "Keep this draft"] {
+        for works in [true, false] {
+            let ctx = egui::Context::default();
+            let mut state = ComposerWidgetState::new();
+            if !draft_text.is_empty() {
+                state.draft.set_text(draft_text).expect("valid draft");
+            }
+            let mut props = ComposerProps::new("esc_behind_card");
+            props.agent_kind = Some(AgentKind::Codex);
+            props.agent_state = AgentState::Asking;
+            props.question = Some(&question);
+            props.stop_behind_card = works;
+
+            let _ = run_frame(&ctx, focused(Vec::new()), &mut state, &props);
+            let _ = run_frame(&ctx, focused(Vec::new()), &mut state, &props);
+            let escape = focused(vec![
+                key_event(Key::Escape, Modifiers::NONE),
+                key_release(Key::Escape, Modifiers::NONE),
+            ]);
+            let out = run_frame(&ctx, escape, &mut state, &props);
+            // With no work to stop the key keeps its earlier path: it goes
+            // to the program from an empty field and stays with a draft.
+            let expected = match (works, draft_text.is_empty()) {
+                (true, _) => vec![ComposerAction::Interrupt],
+                (false, true) => vec![ComposerAction::ForwardKey(horizon_conversation::ForwardedKey::Esc)],
+                (false, false) => Vec::new(),
+            };
+            assert_eq!(out.actions, expected, "works={works} draft={draft_text:?}");
+            assert_eq!(state.draft.text, draft_text, "Escape must keep the draft");
+
+            if !draft_text.is_empty() {
+                let enter = focused(vec![key_event(Key::Enter, Modifiers::NONE)]);
+                let sent = run_frame(&ctx, enter, &mut state, &props);
+                assert_eq!(
+                    sent.actions,
+                    [ComposerAction::Submit {
+                        text: draft_text.to_owned(),
+                        attachments: Vec::new()
+                    }],
+                    "works={works}"
+                );
+            }
+        }
+    }
+}

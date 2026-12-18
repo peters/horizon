@@ -433,6 +433,9 @@ pub(super) fn show_conversation_body(
         panel
             .stop_guard()
             .effective_agent_state(raw_agent_state, panel.agent_status(), status_text, now);
+    // The agent works behind the card of waiting questions: the composer shows Stop.
+    let stop_behind_card =
+        status_text.is_some() && agent_state == PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
     let (notice, next_change) =
         composer
             .deliveries
@@ -840,6 +843,7 @@ pub(super) fn show_conversation_body(
                 id_salt: &id_salt,
                 composer_kbd_id,
                 agent_state,
+                stop_behind_card,
                 composer_active,
                 composer_enabled,
                 sending_hint: sending_hint.as_deref(),

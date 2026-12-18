@@ -18,7 +18,8 @@
 //! 2. **Cards:** `Esc` or `Ctrl+C` to an open permission card, question card,
 //!    or agent overlay is a different command. The path
 //!    ([`InterruptPath::CardOrOverlay`]) identifies it, and it is always
-//!    written at once.
+//!    written at once. The card of waiting questions is the exception: it
+//!    takes no key, so the message field keeps the working or idle path.
 //! 3. **Send in the window:** [`decide_submit`] refuses a pointer click on
 //!    Send during the window, and refuses `Enter` when Stop restored the
 //!    stopped prompt in the window. A text edit by the person lifts both.
@@ -35,7 +36,7 @@ mod interrupt_keys;
 
 use std::time::{Duration, Instant};
 
-use horizon_conversation::ConversationDocument;
+use horizon_conversation::{ConversationDocument, QuestionCardForm};
 
 use crate::agents::AgentStatus;
 
@@ -73,10 +74,21 @@ pub enum InterruptPath {
 
 impl InterruptPath {
     /// Path of an interrupt-like composer action in `effective_state`.
+    ///
+    /// `status_active` tells whether the document shows an active work
+    /// status. Only the card of waiting questions reads it: the agent can
+    /// work behind that card, and then the key is a Stop.
     #[must_use]
-    pub const fn for_composer(effective_state: PanelAgentState) -> Self {
+    pub const fn for_composer(effective_state: PanelAgentState, status_active: bool) -> Self {
         match effective_state {
             PanelAgentState::Working => Self::ComposerWhileWorking,
+            PanelAgentState::QuestionOpen(QuestionCardForm::Queued) => {
+                if status_active {
+                    Self::ComposerWhileWorking
+                } else {
+                    Self::ComposerWhileIdle
+                }
+            }
             PanelAgentState::PermissionOpen(_) | PanelAgentState::QuestionOpen(_) | PanelAgentState::OverlayOpen => {
                 Self::CardOrOverlay
             }

@@ -11,10 +11,12 @@ use crate::panel::conversation::composer::PanelAgentState;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutgoingPanelAction<'a> {
     /// Action produced by the conversation composer (Stop control click or
-    /// composer keyboard dispatch) in `effective_state`.
+    /// composer keyboard dispatch) in `effective_state`. `status_active`
+    /// tells whether the document shows an active work status.
     Composer {
         action: &'a ComposerAction,
         effective_state: PanelAgentState,
+        status_active: bool,
     },
     /// Raw bytes produced by the panel terminal keyboard handler (Conversation
     /// view when the composer does not hold focus, or Terminal view).
@@ -41,9 +43,10 @@ pub fn classify_interrupt_like_action(outgoing: OutgoingPanelAction<'_>) -> Opti
         OutgoingPanelAction::Composer {
             action,
             effective_state,
+            status_active,
         } => match action {
             ComposerAction::Interrupt | ComposerAction::ForwardKey(ForwardedKey::Esc | ForwardedKey::CtrlC) => {
-                Some(InterruptPath::for_composer(effective_state))
+                Some(InterruptPath::for_composer(effective_state, status_active))
             }
             ComposerAction::Submit { .. }
             | ComposerAction::ForwardKey(

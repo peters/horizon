@@ -6,7 +6,7 @@ use egui::Context;
 use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, SUBMIT_ENTER_BYTES};
 use horizon_core::PanelId;
 use horizon_core::sync::SyncInputDispatch;
-use horizon_core::{InterruptDecision, OutgoingPanelAction, classify_interrupt_like_action};
+use horizon_core::{InterruptDecision, OutgoingPanelAction, active_status_text, classify_interrupt_like_action};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -37,6 +37,7 @@ impl HorizonApp {
         let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
             action: write.action,
             effective_state: write.agent_state,
+            status_active: active_status_text(write.current_doc).is_some(),
         });
         if let Some(path) = interrupt_path
             && self.apply_stop_guard(ctx, write.panel_id, path, write.current_doc, write.now)

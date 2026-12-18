@@ -257,7 +257,12 @@ fn codex_themed_queue_with_previews_gives_the_waiting_card() {
                     assert_eq!(card.title, "The agent asks 3 questions");
                     let titles: Vec<&str> = card.tabs.iter().map(|tab| tab.title.as_str()).collect();
                     assert_eq!(titles, PREVIEWS.map(|p| &p[2..]));
-                    assert!(doc.status.is_none());
+                    assert!(
+                        doc.status
+                            .as_ref()
+                            .is_some_and(horizon_conversation::StatusLine::is_active_work),
+                        "{variant}"
+                    );
                     for live in LIVE_TEXT {
                         assert!(!text(&doc).contains(live), "{live:?} in {variant}");
                     }

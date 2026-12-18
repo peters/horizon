@@ -2659,6 +2659,30 @@ open. A blocking choice card would take keys that belong to a new message.
   answer. The person reads the questions in the open form before an
   answer. The two desktops draw the divider and send no such request,
   because they have the terminal.
+- A waiting card can show while Codex still works. Before, the card
+  removed the status, so the view had no Stop button, Esc with a draft
+  stayed in the field and no Stop window started. Only Ctrl+C in the
+  terminal stopped the agent. Now the reader keeps the activity row as
+  the status of the document, but only when the bold `esc` of the
+  program proves it, as for the count notice above. A status row in plain
+  text or with a cut hint gives the card without a status, as before.
+  The panel state stays the waiting question, so the card, **Answer**,
+  the message field and Send do not change. While the document has
+  this card and an active status:
+  - The composer shows **Stop** to the left of Send.
+  - Esc in the message field is an interrupt, with a draft or with an
+    empty field. The draft stays.
+  - Stop and Esc use the working path of the Stop guard (CONV-29).
+    The first key is sent once and starts the 600 ms Stop window. A
+    repeated Esc or Ctrl+C from the composer in that window is not sent.
+    Without the status, these keys use the idle path, as before.
+  - The status line of the view shows the status text above the
+    composer.
+
+  Limits: the state is not Working, so the recovery of a stopped
+  prompt and the release of a state that stays Working after Stop do
+  not apply. A key typed in **Terminal** uses the terminal rule of the
+  Stop guard. Away devices get the same document, with the status.
 - Replace only this group with one last question block. The block ID is the
   first preview row. Each unanswered tab holds one question. No tab is
   active and there are no options or review answers. The title gives the
@@ -3845,6 +3869,21 @@ is not dim, keeps the text. `codex_compaction_detail_must_be_one_dim_detail_row`
 rejects a plain, linked, repeated or wrongly indented detail row.
 `codex_queue_without_previews_keeps_the_live_status_escape_and_stop`
 checks Working, Enter and Esc with both footers.
+`codex_queue_keeps_a_proved_live_status_with_the_card` gives the same
+card with an active status for a status row with the bold `esc`, and no
+status for a cut hint or for no status row.
+`codex_queue_card_offers_stop_and_escape_while_the_agent_works` uses the
+recorded frame. The state is the waiting question, **Stop** and Esc
+each write one `1b` (hexadecimal) with a draft and with an empty field,
+a repeated Esc after 100 ms writes nothing, the draft stays, and
+**Answer** and Enter write the same bytes as before.
+`codex_queue_card_without_a_proved_status_keeps_send_and_the_plain_escape`
+is the boundary: a status row in plain text gives no **Stop**, an empty
+field passes each Esc to the program and a draft keeps it.
+`stop_shows_behind_the_waiting_card_only_while_the_agent_works`,
+`escape_stops_behind_the_waiting_card_and_enter_still_sends` and
+`a_stop_behind_the_waiting_card_swallows_the_repeated_key` check the
+composer and the Stop guard alone. Step 20 of CV-132 is the procedure.
 
 For CONV-137, follow [CV-142](../testing/procedures/conversation-view.md).
 Try the button while the status symbol moves. The two local redraw tests

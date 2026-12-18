@@ -28,6 +28,7 @@ struct FrameKeyCtx {
     text_edit_id: Id,
     panel_state: PanelAgentState,
     key_state: AgentState,
+    stop_behind_card: bool,
     cursor_on_first_line: bool,
     cursor_on_last_line: bool,
     cursor_char_idx: Option<usize>,
@@ -68,6 +69,7 @@ pub(super) fn handle_keyboard_events(
         text_edit_id,
         panel_state,
         key_state: if queued { AgentState::Idle } else { props.agent_state },
+        stop_behind_card: queued && props.stop_behind_card,
         cursor_on_first_line,
         cursor_on_last_line,
         cursor_char_idx,
@@ -233,7 +235,14 @@ fn handle_single_key_event(
         && !modifiers.command
         && !state.ime_composing;
 
-    let action = resolve_key_action(key_input, &state.draft, frame_ctx.key_state);
+    // The agent works behind the card of waiting questions: Escape stops it,
+    // with or without a draft. Each other key stays with the message field.
+    let key_state = if frame_ctx.stop_behind_card && composer_key == ComposerKey::Escape {
+        AgentState::Working
+    } else {
+        frame_ctx.key_state
+    };
+    let action = resolve_key_action(key_input, &state.draft, key_state);
     if state.card_owns_body() && key_needs_shown_composer(action.as_ref(), plain_enter, &state.draft) {
         consume_key_event(ctx, key);
         return false;

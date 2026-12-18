@@ -97,9 +97,21 @@ fn interrupt_path_covers_every_agent_state() {
             InterruptPath::CardOrOverlay,
         ),
     ];
+    // Only the card of waiting questions reads the work status.
     for (state, path) in cases {
-        assert_eq!(InterruptPath::for_composer(state), path, "{state:?}");
+        for status_active in [false, true] {
+            assert_eq!(InterruptPath::for_composer(state, status_active), path, "{state:?}");
+        }
     }
+    let queued = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
+    assert_eq!(
+        InterruptPath::for_composer(queued, true),
+        InterruptPath::ComposerWhileWorking
+    );
+    assert_eq!(
+        InterruptPath::for_composer(queued, false),
+        InterruptPath::ComposerWhileIdle
+    );
     assert_eq!(
         InterruptPath::for_terminal_handler(false),
         InterruptPath::TerminalHandler
@@ -194,6 +206,40 @@ fn only_a_composer_stop_starts_the_window_and_a_swallowed_key_does_not_move_it()
     guard.reset();
     assert_eq!(guard.last_stop_at(), None);
     assert_eq!(guard, StopGuard::new());
+}
+
+#[test]
+fn a_stop_behind_the_waiting_card_swallows_the_repeated_key() {
+    let queued = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
+    let t0 = Instant::now();
+    let mut guard = StopGuard::new();
+
+    // The agent works behind the card: the key is a Stop.
+    assert_eq!(
+        guard.apply_interrupt(InterruptPath::for_composer(queued, true), Some("Working"), t0),
+        InterruptDecision::WriteAsStop
+    );
+    // The agent stops and the status row leaves. A key that the person
+    // repeats by habit must not reach the idle program.
+    assert_eq!(
+        guard.apply_interrupt(InterruptPath::for_composer(queued, false), None, at_millis(t0, 150)),
+        InterruptDecision::Swallow
+    );
+    // After the window the idle path writes the key and starts no window.
+    let later = at_millis(t0, 600);
+    assert_eq!(
+        guard.apply_interrupt(InterruptPath::for_composer(queued, false), None, later),
+        InterruptDecision::Write
+    );
+    assert_eq!(guard.last_stop_at(), Some(t0));
+
+    // A card with no status row never starts a window.
+    let mut idle = StopGuard::new();
+    assert_eq!(
+        idle.apply_interrupt(InterruptPath::for_composer(queued, false), None, t0),
+        InterruptDecision::Write
+    );
+    assert_eq!(idle.last_stop_at(), None);
 }
 
 #[test]
