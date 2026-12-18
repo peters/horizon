@@ -79,6 +79,7 @@ struct PanelSnapshot {
     ssh_status: Option<SshConnectionStatus>,
     ssh_status_attempt: Option<u32>,
     insets: PanelBodyInsets,
+    chrome_boost: f32,
     is_local_waiting: bool,
     view_toggle: Option<(PanelView, Option<ConversationFallback>)>,
     first_document: FirstDocument,
@@ -276,7 +277,6 @@ impl HorizonApp {
                 let (history_size, scrollback_limit) =
                     terminal.map_or((0, 0), horizon_core::Terminal::history_meter_counts);
                 let attention = self.panel_attention_of(panel);
-                let insets = self.panel_body_insets(panel);
                 let is_local_waiting = !self.sync.is_mirror_panel(panel.id) && attention == Attention::NeedsYou;
                 let mut first_document = FirstDocument::Other;
                 let view_toggle = self.panel_has_row2(panel).then(|| {
@@ -327,7 +327,8 @@ impl HorizonApp {
                     is_renaming: self.renaming_panel == Some(panel_id),
                     ssh_status: panel.ssh_status(),
                     ssh_status_attempt: panel.ssh_status_attempt(),
-                    insets,
+                    insets: geometry.insets,
+                    chrome_boost: geometry.chrome_boost,
                     is_local_waiting,
                     view_toggle,
                     first_document,
@@ -402,7 +403,7 @@ impl HorizonApp {
             .interactable(!pane_owns_pointer)
             .show(ctx, |ui| {
                 self.apply_canvas_layer_transform(ui, canvas_rect);
-                let chrome_boost = self.panel_chrome_boost();
+                let chrome_boost = snapshot.chrome_boost;
                 let (panel_rect, _) = ui.allocate_exact_size(snapshot.canvas_size, Sense::hover());
                 let rects = PanelFrame::with_insets_and_boost(
                     panel_rect,

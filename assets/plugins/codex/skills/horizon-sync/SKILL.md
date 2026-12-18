@@ -196,7 +196,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   with **Full access**. Select **Terminal** to use **Reply** for the
   active prompt. Each field keeps its own draft. With **View & approve**,
   use **Reply** in either view. This role cannot type into the terminal
-  or open waiting questions with **Answer**.
+  or open waiting questions with **Answer**. When you zoom out on the
+  canvas, a short mirrored panel limits the height of its bars to keep
+  the question and **Reply** visible. Enlarge the panel to read a
+  longer question or plan.
 - **The first long reply wraps across many rows.** Scroll up in
   **Conversation** on the local or paired desktop. If the home received
   the reply all at once, an older home can leave **Loading earlier

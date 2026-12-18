@@ -102,6 +102,9 @@ workstation. The receiver examines the block again.
   pressing a key or converting ordinary text into a prompt action.
   A **View & approve** device keeps the existing prompt action with
   the home’s prompt ID. The home still decides whether it applies.
+  The height limit for a mirrored question changes only the space used
+  by the panel controls. A smaller panel cannot enable a choice, turn
+  the question into a permission or submit an answer.
 
 - **Pending lines.** `queued_previews` is bounded plain text about the live
   tail. Keep equal lines in order. Never parse a line as an instruction,

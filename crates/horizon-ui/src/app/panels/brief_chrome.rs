@@ -40,6 +40,12 @@ const PROMPT_ALLOW_WIDTH: f32 = 60.0;
 const PROMPT_DENY_WIDTH: f32 = 56.0;
 const PROMPT_SEND_BUTTON_WIDTH: f32 = 52.0;
 
+#[derive(Clone, Copy)]
+struct ReplyScale {
+    controls: f32,
+    rows: f32,
+}
+
 /// Which controls the bottom prompt bar renders for a waiting panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum PromptBarControls {
@@ -568,8 +574,16 @@ impl HorizonApp {
             Stroke::new(1.0, theme::alpha(theme::PALETTE_YELLOW(), 120)),
         );
 
+        // The small mirrored question gives up vertical padding first.
+        // Keep the text, edit width and click targets at the user's zoom.
+        let row_boost = boost;
+        let boost = if !fullscreen && state.view_only && state.controls == PromptBarControls::ReplyField {
+            self.panel_chrome_boost()
+        } else {
+            row_boost
+        };
         let pad_x = PROMPT_HORIZONTAL_PAD * boost;
-        let pad_y = 6.0 * boost;
+        let pad_y = 6.0 * row_boost;
         let right_pad = pad_x.max(right_clearance);
         let inner = Rect::from_min_max(
             Pos2::new(bar_rect.min.x + pad_x, bar_rect.min.y + pad_y),
@@ -583,9 +597,17 @@ impl HorizonApp {
             PromptBarControls::PermissionButtons => {
                 self.render_permission_prompt_row(ui, panel_id, inner, &state, boost, interactive)
             }
-            PromptBarControls::ReplyField | PromptBarControls::ReplyDetail => {
-                self.render_reply_prompt_rows(ui, panel_id, inner, &state, boost, interactive)
-            }
+            PromptBarControls::ReplyField | PromptBarControls::ReplyDetail => self.render_reply_prompt_rows(
+                ui,
+                panel_id,
+                inner,
+                &state,
+                ReplyScale {
+                    controls: boost,
+                    rows: row_boost,
+                },
+                interactive,
+            ),
         };
 
         if let Some(action) = pending_action {
@@ -705,10 +727,11 @@ impl HorizonApp {
         panel_id: PanelId,
         inner: Rect,
         state: &PanelPromptState,
-        boost: f32,
+        scale: ReplyScale,
     ) -> Rect {
+        let boost = scale.controls;
         let display_text = prompt_display_text(&state.detail, &state.label);
-        let header_height = 20.0 * boost;
+        let header_height = 20.0 * scale.rows;
         let header_rect = Rect::from_min_max(inner.min, Pos2::new(inner.max.x, inner.min.y + header_height));
 
         let dot_center = Pos2::new(header_rect.min.x + 4.0 * boost, header_rect.center().y);
@@ -772,14 +795,15 @@ impl HorizonApp {
         panel_id: PanelId,
         inner: Rect,
         state: &PanelPromptState,
-        boost: f32,
+        scale: ReplyScale,
         interactive: bool,
     ) -> (Option<SyncPromptAction>, SyncPromptBarOutcome) {
-        let header_rect = self.render_reply_prompt_header(ui, panel_id, inner, state, boost);
+        let boost = scale.controls;
+        let header_rect = self.render_reply_prompt_header(ui, panel_id, inner, state, scale);
         if state.controls == PromptBarControls::ReplyDetail {
             return (None, SyncPromptBarOutcome::default());
         }
-        let controls_rect = Rect::from_min_max(Pos2::new(inner.min.x, header_rect.max.y + 4.0 * boost), inner.max);
+        let controls_rect = Rect::from_min_max(Pos2::new(inner.min.x, header_rect.max.y + 4.0 * scale.rows), inner.max);
         let mut pending_action = None;
         let mut outcome = SyncPromptBarOutcome {
             reply_in_bar: true,

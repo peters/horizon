@@ -32,6 +32,25 @@ resize the terminal of the home each time the away user zooms.
    `horizon-core` are the only source of these heights. The draw path, the
    hit test and the PTY resize use them, so that a click hits the control
    that the user sees.
+
+   There is one height limit on the canvas. A **View & approve** mirror
+   in **Conversation** needs both the active question and a separate
+   **Reply** field. At 50% the two title rows and the prompt bar would
+   consume 213 of the 220 points in a minimum panel. Only seven points
+   remain before padding. Reserve the body of the same minimum panel at
+   normal scale. Allow extra bar height only from the height above that
+   minimum. For unscaled bars of total height *B* and panel height *H*,
+   cap the factor at `1 + max(H - minimum_height, 0) / B`. The cap applies
+   to the title, its controls, the Goal row and the vertical spacing in
+   the prompt bar. Without a Goal row, *B* is 142 points and the normal
+   50% boost returns at a panel height of 291 points.
+
+   The prompt bar has room for the original text and controls even at
+   its normal height. Keep the requested boost for the prompt text,
+   access label, edit field and **Send** button. Use the same dimensions
+   to paint and hit test them. The cap changes no access, input or grid
+   rule. It has no effect on a terminal, a fallback without a document,
+   full screen or a panel without an active question and separate field.
 4. The outer size of a panel does not change. The body gets the height that
    remains. When the head is higher than a short panel, the body height is 0
    and not negative.
@@ -54,7 +73,7 @@ Run the tests on Linux or macOS. They need no service and no credential.
 
 ```bash
 cargo nextest run -p horizon-core -- canvas_zoom_boost
-cargo nextest run -p horizon-ui -- chrome_boost fit_insets
+cargo nextest run -p horizon-ui -- chrome_boost fit_insets single_reply::zoom
 ```
 
 | ID | Rule and expected result | Check |
@@ -66,3 +85,4 @@ cargo nextest run -p horizon-ui -- chrome_boost fit_insets
 | CZR-5 | Rule 6. A fitted mirror that zooms to 57% keeps its lease rows and columns and sends no new `FitPanel`. Fit at 57% requests the same grid as Fit at 100%. | `away_fit_lease_grid_is_independent_of_canvas_zoom` |
 | CZR-6 | Rule 7. A terminal behind the Conversation view gets no resize when the head scales at 57%. | `hidden_conversation_terminal_does_not_resize_when_chrome_boosts_at_57_percent` |
 | CZR-7 | Rules 3 and 6 in a real window: the buttons of the title bar react at 57%, and the home grid of a fitted mirror is the same at 100% and at 57%. | [The adaptive terminal text scale procedure](../testing/procedures/terminal-zoom-text-scale.md), tasks TZS-03, TZS-06 and TZS-07 |
+| CZR-8 | Rule 3. At 320 × 220 points and 50% or 57% zoom a mirrored question still shows its title and a separate **Reply** for **View & approve**. Its draft, access label and **Send** keep their text heights. At larger sizes the normal boost returns. Switching views or resizing sends no input. | `chrome_boost_returns_as_a_mirrored_question_gains_height`, `mirrored_question_with_reply_keeps_its_title_during_zoom`, `compact_reply_keeps_its_hit_target_and_both_drafts_across_a_why_sheet`, `chrome_boost_is_unchanged_in_terminal_and_when_disabled` and [TZS-06](../testing/procedures/terminal-zoom-text-scale.md#66-tzs-06-panel-title-bar-and-status-line-across-zoom-levels) |

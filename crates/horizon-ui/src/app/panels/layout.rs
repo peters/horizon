@@ -1,11 +1,15 @@
 use egui::{Id, Pos2, Rect, Vec2};
-use horizon_core::{Panel, PanelId, WorkspaceId};
+use horizon_core::{Panel, PanelChromeHeights, PanelId, PanelView, WorkspaceId, active_question};
 
 use super::super::panel_chrome::{PanelHead, panel_shows_view_tabs};
-use super::super::{HorizonApp, PANEL_PADDING};
+use super::super::{HorizonApp, PANEL_MIN_SIZE, PANEL_PADDING};
+use super::brief_chrome::REPLY_PROMPT_BAR_HEIGHT;
+use super::conversation_body::current_conversation_input;
 
 #[derive(Clone, Copy)]
 pub(in crate::app) struct PanelScreenGeometry {
+    pub(super) insets: PanelBodyInsets,
+    pub(super) chrome_boost: f32,
     pub(in crate::app) screen_rect: Rect,
     #[cfg(target_os = "linux")]
     pub(in crate::app) unclipped_screen_rect: Rect,
@@ -191,6 +195,34 @@ impl HorizonApp {
         horizon_core::panel_chrome_boost(self.canvas_view.zoom, self.template_config.features.zoom_text_boost)
     }
 
+    fn canvas_chrome_boost(&self, panel: &Panel, insets: PanelBodyInsets) -> f32 {
+        let boost = self.panel_chrome_boost();
+        if boost <= 1.0
+            || insets.prompt_bar_height != REPLY_PROMPT_BAR_HEIGHT
+            || !self.panel_has_row2(panel)
+            || panel.effective_view(true) != PanelView::Conversation
+            || panel.sync_placeholder().is_some()
+            || !self.sync.is_mirror_input_blocked(panel.id)
+        {
+            return boost;
+        }
+
+        // Leave the same room as an unboosted minimum panel for the question.
+        // Reply keeps its text and control sizes inside the available row.
+        let base = PanelChromeHeights::new(true, insets.goal_height, insets.prompt_bar_height, 1.0);
+        let spare = (panel.layout.size[1] - PANEL_MIN_SIZE[1]).max(0.0);
+        let limit = 1.0 + spare / (base.head + base.goal + base.prompt_bar);
+        if limit >= boost {
+            return boost;
+        }
+        let input = current_conversation_input(panel, &self.sync, panel.id);
+        if active_question(input.document.as_deref()).is_some() {
+            limit
+        } else {
+            boost
+        }
+    }
+
     pub(in crate::app) fn panel_has_row2(&self, panel: &Panel) -> bool {
         panel_shows_view_tabs(panel.kind, self.template_config.features.conversation_view)
     }
@@ -246,15 +278,12 @@ impl HorizonApp {
             self.canvas_size_to_screen(canvas_size),
         );
         let screen_rect = clip_screen_rect_to_canvas(unclipped_screen_rect, canvas_rect)?;
+        let insets = self.panel_body_insets(panel);
+        let chrome_boost = self.canvas_chrome_boost(panel, insets);
         let body_screen_rect = || {
             let panel_rect = Rect::from_min_size(canvas_position, canvas_size);
-            let body_rect = PanelFrame::with_insets_and_boost(
-                panel_rect,
-                self.panel_has_row2(panel),
-                self.panel_body_insets(panel),
-                self.panel_chrome_boost(),
-            )
-            .body;
+            let body_rect =
+                PanelFrame::with_insets_and_boost(panel_rect, self.panel_has_row2(panel), insets, chrome_boost).body;
             clip_screen_rect_to_canvas(
                 Rect::from_min_size(
                     self.canvas_to_screen(canvas_rect, body_rect.min),
@@ -271,6 +300,8 @@ impl HorizonApp {
             .flatten();
 
         Some(PanelScreenGeometry {
+            insets,
+            chrome_boost,
             screen_rect,
             #[cfg(target_os = "linux")]
             unclipped_screen_rect,

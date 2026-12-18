@@ -7,6 +7,8 @@ use crate::app::HorizonApp;
 use crate::app::test_support::{drawn_texts, raw_input};
 use crate::test_egui::DiscardTextures;
 
+mod zoom;
+
 fn single_reply_fixture(
     ctx: &egui::Context,
     kind: SyncPanelKind,
