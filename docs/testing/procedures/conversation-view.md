@@ -2374,6 +2374,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       `3 questions waiting. Use Shift+Left in Terminal.` Run
       `cargo nextest run -p horizon-conversation --test codex_themed_live_tail`
       for the synthetic screens.
+  19. Repeat step 18 in a terminal without a color theme and with the
+      theme. Ask the agent to run one short command and then to ask
+      three questions in the same turn, so that the previews are
+      directly below the command output.
+      Result: the card shows **The agent asks 3 questions** with the
+      three question texts. The reply ends with the command and its
+      output. It contains no status row, queue rows or input field
+      text. Run
+      `cargo nextest run -p horizon-conversation -- codex_queue_after_a_tool_result codex_themed_queue`
+      for the synthetic screens.
 - **CV-142** Open a waiting group during a local redraw (CONV-137).
   1. Follow CV-132 steps 9 and 10 on a local desktop with a fresh test
      panel. Type `Draft 23` while the questions wait. Click **Answer**

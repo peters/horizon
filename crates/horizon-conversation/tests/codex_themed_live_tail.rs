@@ -4,7 +4,7 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, Block, BlockBody, ConversationDocument, IncrementalDocumentBuilder};
+use horizon_conversation::{AgentKind, Block, BlockBody, ConversationDocument, IncrementalDocumentBuilder, StatusLine};
 
 const WORKING: &str = include_str!("fixtures/codex-themed-working.txt");
 const WORKING_RULE: &str = include_str!("fixtures/codex-themed-working-rule.txt");
@@ -141,4 +141,146 @@ fn codex_themed_rows_need_program_styles() {
     let plain = WORKING_DETAIL.replace("\x1b[0;2m  └ /bin", "  └ /bin");
     assert_ne!(plain, WORKING_DETAIL);
     assert!(text(&read(&plain)).contains("/bin/bash"));
+}
+
+const THEME_GRAY: &str = "38;2;224;230;241";
+const PREVIEWS: [&str; 3] = [
+    "? Which tide table should the north pier use?",
+    "? Which hour should the reading start?",
+    "? Which unit should the level use?",
+];
+
+/// The same screen with the field drawn between two rules, as in a
+/// terminal without a band color.
+fn ruled(screen: &str) -> String {
+    let rule_tail: Vec<&str> = WORKING_RULE
+        .lines()
+        .skip_while(|line| !line.starts_with("\x1b[38;2;128;128;128m─"))
+        .collect();
+    let head: Vec<&str> = screen
+        .lines()
+        .take_while(|line| !line.contains("48;2;43;47;55"))
+        .collect();
+    format!("{}\n{}\n", head.join("\n"), rule_tail.join("\n"))
+}
+
+const TOOL_RUN: &str = "\x1b[0;1;38;5;2m•\x1b[0m \x1b[0;1mRan\x1b[0m \x1b[0;38;2;137;180;250mtide\x1b[0;38;2;205;214;244m check --station north-pier\x1b[0m\n\x1b[0;2m  └ \x1b[0mlevel 3\n";
+
+fn previews() -> String {
+    let previews: Vec<String> = PREVIEWS
+        .iter()
+        .map(|question| {
+            format!(
+                "\x1b[38;2;99;168;248m{question}\x1b[0m\n\n  \x1b[38;2;148;226;213m• \x1b[39mFirst\n  \x1b[38;2;148;226;213m• \x1b[39mSecond\x1b[0m"
+            )
+        })
+        .collect();
+    previews.join("\n\n")
+}
+
+fn status_row(screen: &str) -> &str {
+    screen
+        .lines()
+        .find(|line| line.contains("to interrupt)"))
+        .expect("status row")
+}
+
+/// The order of a real screen: the reply, the previews, the dim summary of
+/// the later tool calls, then the live status.
+fn with_previews(screen: &str) -> String {
+    assert!(screen.contains(TOOL_RUN), "tool run");
+    let summary = "\x1b[2m    ▸ 1 tool call · Ran tide check --station north-pier\x1b[0m";
+    screen.replace(TOOL_RUN, &format!("{}\n{summary}\n", previews()))
+}
+
+/// Previews right after a tool result. Tool output is indented, so rows in
+/// the program's question color at the row start are previews.
+fn after_tool_result(screen: &str) -> String {
+    let status = status_row(screen);
+    screen.replacen(status, &format!("{}\n\n{status}", previews()), 1)
+}
+
+// The theme decides the gray of the program's keys and field, so each
+// check runs with the fixture gray, another gray and the default color.
+fn foregrounds(screen: &str) -> [String; 3] {
+    [
+        screen.to_owned(),
+        screen.replace(THEME_GRAY, "38;2;200;204;210"),
+        screen.replace(THEME_GRAY, "39"),
+    ]
+}
+
+#[test]
+fn codex_themed_queue_reads_any_neutral_key_color_and_field() {
+    let reference = read(WORKING);
+    for screen in [QUEUE, QUEUE_DETAIL] {
+        for field in [screen.to_owned(), ruled(screen)] {
+            assert_ne!(field.lines().count(), 0);
+            for variant in foregrounds(&field) {
+                let doc = read(&variant);
+                assert_eq!(doc.validate(), Ok(()));
+                assert_eq!(reply_blocks(&doc), reference.blocks, "{variant}");
+                assert_eq!(
+                    doc.blocks.last().map(|b| &b.body),
+                    Some(&BlockBody::Divider(NOTICE.to_owned())),
+                    "{variant}"
+                );
+                assert!(doc.status.as_ref().is_some_and(StatusLine::is_active_work));
+                for live in LIVE_TEXT {
+                    assert!(!text(&doc).contains(live), "{live:?} in {variant}");
+                }
+            }
+        }
+    }
+}
+
+type Shape = fn(&str) -> String;
+
+#[test]
+fn codex_themed_queue_with_previews_gives_the_waiting_card() {
+    let bodies = |blocks: &[Block]| blocks.iter().map(|b| b.body.clone()).collect::<Vec<_>>();
+    let without_tool = read(&WORKING.replace(TOOL_RUN, ""));
+    let shapes: [(Shape, Vec<BlockBody>); 2] = [
+        (with_previews, bodies(reply_blocks(&without_tool))),
+        (after_tool_result, bodies(reply_blocks(&read(WORKING)))),
+    ];
+    for (shape, reference) in &shapes {
+        for screen in [QUEUE, QUEUE_DETAIL] {
+            for field in [screen.to_owned(), ruled(screen)] {
+                for variant in foregrounds(&shape(&field)) {
+                    let doc = read(&variant);
+                    assert_eq!(doc.validate(), Ok(()));
+                    let (card, reply) = doc.blocks.split_last().expect("card");
+                    assert_eq!(bodies(reply), *reference, "{variant}");
+                    let BlockBody::Question(card) = &card.body else {
+                        panic!("expected the waiting card in {doc:?}");
+                    };
+                    assert_eq!(card.title, "The agent asks 3 questions");
+                    let titles: Vec<&str> = card.tabs.iter().map(|tab| tab.title.as_str()).collect();
+                    assert_eq!(titles, PREVIEWS.map(|p| &p[2..]));
+                    assert!(doc.status.is_none());
+                    for live in LIVE_TEXT {
+                        assert!(!text(&doc).contains(live), "{live:?} in {variant}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn codex_themed_bold_words_in_the_reply_stay_prose() {
+    // The same words in bold, away from the live controls, are a reply.
+    let quoted = WORKING.replace(
+        "I read the tide tables.",
+        &format!(
+            "Press \x1b[0;1;{THEME_GRAY}mesc\x1b[0m to interrupt) or \x1b[0;1;{THEME_GRAY}mshift+←\x1b[0m to answer."
+        ),
+    );
+    assert_ne!(quoted, WORKING);
+    for variant in foregrounds(&quoted) {
+        let doc = read(&variant);
+        assert!(text(&doc).contains("to interrupt) or"), "{doc:?}");
+        assert!(text(&doc).contains("to answer."), "{doc:?}");
+    }
 }
