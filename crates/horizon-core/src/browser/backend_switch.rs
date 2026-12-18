@@ -64,7 +64,11 @@ impl BrowserPanelState {
             && let Some(group) = old_group
             && Arc::strong_count(&group) == 1
         {
-            shared_session::register_closing(&old_config, group, false);
+            let hold_guard = self
+                .teardown_signal
+                .as_ref()
+                .is_some_and(|signal| !signal.is_complete());
+            self.retiring_profile_guard = shared_session::register_closing(&old_config, group, hold_guard);
         }
         self.backend_rollback = rollback;
     }
@@ -110,7 +114,9 @@ impl BrowserPanelState {
         } = *rollback;
         let restored_session = match (shared_session, persistent_profile_id) {
             (Some(group), _) => Some(group),
-            (None, Some(profile_id)) => shared_session::acquire(&config, &profile_id).ok(),
+            (None, Some(profile_id)) => {
+                shared_session::acquire_for_panel(&config, &profile_id, &self.panel_local_id).ok()
+            }
             (None, None) => None,
         };
         self.config = config;

@@ -42,6 +42,16 @@ If a new panel opens on `default` for that same engine during teardown, it defer
 Panels on another engine, and panels opened while a sibling on `default` stays open, start without delay.
 While teardown is in flight, `browser_profile` `list` reports `active: true`, and `clear` or `delete` refuses with `profile_in_use`.
 
+### Cross-process advisory engine lock
+
+Each persistent `(profile_root, profile_id, engine)` pair is guarded across Horizon processes by a non-blocking OS advisory lock (`std::fs::File::try_lock`) on `<profile_root>/.<encoded-id>-<engine>.lock` (`0o600` on Unix, opened with `O_NOFOLLOW` after verifying `<profile_root>` is a non-symlink directory).
+Because the lock file lives directly under `<profile_root>` rather than inside `<profile_root>/<encoded-id>/`, profile listing ignores it and profile `clear`/`delete` never remove a held lock file.
+Lock files are never unlinked, avoiding Unix `flock` inode races.
+
+Within one Horizon process, sibling panels on `default` share a single `ProfileSession` and its single lock handle; when the last panel closes, `ClosingProfileState` retains that lock until teardown finishes (and hands it off uninterrupted if the same process reopens `default` during teardown).
+When a second Horizon process tries to claim a persistent profile engine whose advisory lock is already held (`WouldBlock`), `shared_session::acquire_for_panel` logs an info message and falls back cleanly to an isolated panel-owned profile (`panel_local_id`), which renders the **Isolated** badge and cleans up on close.
+When `browser_profile` runs — including offline calls with `live_host_notified: false` or calls routed to another Horizon window — `list` probes existing `.lock` files with `try_lock_shared` (never creating lock files) and reports `active: true`, while `clear` and `delete` take non-blocking exclusive locks on existing `.lock` files and refuse with `profile_in_use` whenever any Horizon process holds or is closing the profile.
+
 ### Engine and route changes on `default`
 
 A `default` panel can change engines (`Chromium` <-> `Firefox`) without effect on sibling `default` panels.
@@ -85,3 +95,4 @@ cargo test -p horizon-core runtime_state::tests::panels::copying_a_session_prese
 | BSP-9 | Saved Horizon session deletion preserves `default` while it removes ephemeral isolated panel profiles. | `delete_session_preserves_default_persistent_profile_while_removing_ephemeral_profiles` (`crates/horizon-core/src/session_store/tests.rs`) |
 | BSP-10 | Whole-session copy keeps `default` on persistent browser panels while it regenerates ephemeral panel profile IDs. | `copying_a_session_preserves_the_default_persistent_browser_profile_identity` (`crates/horizon-core/src/runtime_state/tests/panels.rs`) |
 | BSP-11 | Live Chromium and Firefox `default` panels flush cookies and `localStorage` cleanly on shutdown and restore them on the next launch. | [6.5 SHARED and 6.6 PERSIST](../testing/procedures/browser-profile-state.md) on Linux or macOS with real Chromium and Firefox binaries |
+| BSP-12 | When another Horizon process holds the advisory lock `<profile_root>/.<encoded-id>-<engine>.lock`, a new direct panel (or backend switch onto that engine) falls back cleanly to an isolated `panel_local_id` profile and cleans it up on close; same-process siblings share one lock held through closing teardown until completion; and `browser_profile` (`list`, `clear`, `delete`) with `live_host_notified: false` reports `active: true` and refuses `clear`/`delete` with `profile_in_use` until the external lock drops. | `external_process_lock_makes_new_default_panel_fall_back_to_isolated_profile`, `same_process_siblings_share_single_lock_and_closing_holds_lock_until_teardown` (`crates/horizon-core/src/browser/shared_session.rs`), and `cross_process_lock_marks_profile_active_and_refuses_offline_clear_and_delete` (`crates/horizon-core/src/browser/manifest/profile.rs`) |

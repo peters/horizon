@@ -133,6 +133,7 @@ pub struct BrowserPanelState {
     persisted_config_changed: bool,
     config: BrowserConfig,
     shared_session: Option<Arc<shared_session::ProfileSession>>,
+    retiring_profile_guard: Option<shared_session::PersistentProfileShutdownGuard>,
     teach: Option<TeachMode>,
 }
 
@@ -200,6 +201,7 @@ impl BrowserPanelState {
             persisted_config_changed: false,
             config: BrowserConfig::default(),
             shared_session: None,
+            retiring_profile_guard: None,
             teach: None,
         }
     }
@@ -263,7 +265,7 @@ impl BrowserPanelState {
         let shared_session = if matches!(config.backend, BackendKind::ChromiumCdp | BackendKind::FirefoxBidi) {
             let profile_id = shared_session::resolve_profile_id(&config, &home, &panel_local_id, options);
             Some(
-                shared_session::acquire(&config, profile_id)
+                shared_session::acquire_for_panel(&config, profile_id, &panel_local_id)
                     .map_err(|error| crate::error::Error::State(error.to_string()))?,
             )
         } else {
@@ -304,6 +306,7 @@ impl BrowserPanelState {
             persisted_config_changed: profile_root_resolved,
             config,
             shared_session,
+            retiring_profile_guard: None,
             teach: None,
         };
         state.launch_session(initial_url);
@@ -455,7 +458,7 @@ impl BrowserPanelState {
         };
         let recovery = session_config.remote.as_ref().map(|request| request.recovery.clone());
         let started = if let Some(group) = &self.shared_session {
-            session::start_shared_session(session_config, group.as_ref().clone())
+            session::start_shared_session(session_config, group.shared_group())
         } else {
             session::start_session(session_config)
         };
@@ -676,6 +679,7 @@ impl BrowserPanelState {
                 return false;
             }
             self.teardown_signal = None;
+            self.retiring_profile_guard = None;
         }
         if !self.is_remote() {
             let home = crate::horizon_home::HorizonHome::resolve();
@@ -1087,6 +1091,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         assert!(!state.submit_navigation("typed.example/page"));
@@ -1140,6 +1145,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         assert!(!state.retry_ready());
@@ -1187,6 +1193,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         state.switch_backend(BackendKind::FirefoxBidi);
@@ -1242,6 +1249,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
         let completion = std::thread::spawn(move || {
             let _ = start_rx.recv();
@@ -1317,6 +1325,7 @@ mod tests {
             },
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         assert!(!state.continue_pending_relaunch());
@@ -1414,6 +1423,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         state.hand_back();
@@ -1463,6 +1473,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         let output = state.drain_events();
@@ -1511,6 +1522,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         assert_eq!(state.display_url(), "https://example.com/requested");
@@ -1562,6 +1574,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         state.clear_agent_state_for_relaunch();

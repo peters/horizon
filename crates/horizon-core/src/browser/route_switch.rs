@@ -17,7 +17,7 @@ impl BrowserPanelState {
         route::apply(&mut config, self.route().as_ref())?;
         let profile_id = self.shared_profile_id().unwrap_or(&self.panel_local_id);
         let group = matches!(backend, BackendKind::ChromiumCdp | BackendKind::FirefoxBidi)
-            .then(|| shared_session::acquire(&config, profile_id))
+            .then(|| shared_session::acquire_for_panel(&config, profile_id, &self.panel_local_id))
             .transpose()?;
         Ok((config, group))
     }
@@ -94,7 +94,11 @@ impl BrowserPanelState {
             && shared_session::is_persistent_profile(group.profile_id())
             && Arc::strong_count(&group) == 1
         {
-            shared_session::register_closing(&old_config, group, false);
+            let hold_guard = self
+                .teardown_signal
+                .as_ref()
+                .is_some_and(|signal| !signal.is_complete());
+            self.retiring_profile_guard = shared_session::register_closing(&old_config, group, hold_guard);
         }
         Ok(())
     }
