@@ -2909,6 +2909,19 @@ board for the run before and the run after.
   5. Confirm the exit in the mirrored conversation before refreshing
      the board summary with its pending question. Check that the exit
      notice replaces **Reply** and **Send** and that no input arrives.
+  6. With the mirrored question open, keep different drafts in the two
+     fields. Zoom out on the canvas to 50% and 57%. At each level resize
+     from 840 × 600 to 320 × 220 points, then increase the height through
+     255 to 291 points. Check **Auto** and **200%** text with the Why
+     strip on and off. Keep the entire panel inside the window.
+     The question title stays visible with either role. **View & approve**
+     keeps the draft, role label and **Send** at their text size for
+     that zoom. Click the field, add one letter and check that no input
+     arrives. Enlarge the panel, open a seven-step Why plan, shrink the
+     panel and press Escape to close the plan. Check the two drafts
+     and the input count again. Switch to **Terminal** and back and
+     check that the same field regains focus when clicked. Return to
+     100%, 150% and 200% canvas zoom. The usual layout returns.
 - **CV-145** Check a confirmed exit on the away desktop (`CONV-140`).
   Use the same candidate for a headless home and an isolated away desktop.
   Pair the desktop with a home running two synthetic agent programs.

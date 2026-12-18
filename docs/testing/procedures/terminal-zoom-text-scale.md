@@ -161,6 +161,17 @@ At `pixels_per_point` 1, one logical screen pixel equals one physical pixel. At 
 
    Result: The status line text, controls, and bar height scale by the boost, and the panel body takes the remaining height.
 
+4. For the height limit in [CZR-8](../../architecture/canvas-zoom-readability.md),
+   follow [CV-140](conversation-view.md). Use a mirrored question in
+   **Conversation** with **View & approve** and no Goal row. At 50% zoom,
+   compare panel heights of 220 and 291 points.
+
+   The question and **Reply** are visible at both heights. The bars take
+   142 points at the minimum height and 213 points at 291. **Reply**,
+   **View & approve** and **Send** keep their text heights. Check the
+   field by clicking on the draft. The click focuses the field and the
+   receiver gets no input. A terminal keeps its ordinary boost.
+
 ### 6.7 TZS-07: Title bar button hits at 57% zoom
 
 1. Zoom the canvas to 57% with **Readable panel text when zoomed out** set to on.

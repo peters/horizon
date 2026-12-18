@@ -2015,6 +2015,11 @@ the status line.
   when the composer hides. With **View & approve**, the ordinary draft
   stays stored while **Reply** is available. The next prompt starts
   with an empty **Reply** field.
+  When the zoomed-out title and prompt bars would crowd out the
+  question, [CZR-8](canvas-zoom-readability.md) limits their height.
+  The access label and the text and controls in **Reply** keep their
+  usual size at that zoom. Full access, permissions and the terminal
+  keep their existing controls.
 - The limits of the terminal mirror apply: a bounded message size, a bounded
   rate and bounded text lengths. The sync contract gets a requirement for each
   new rule.
@@ -3347,6 +3352,13 @@ contract.
 | A pointer move outside a conversation | no work in the conversation |
 
 ## Verification
+
+For `CONV-135`, run `cargo nextest run -p horizon-ui -- single_reply`
+and [CV-140](../testing/procedures/conversation-view.md). At 50% canvas
+zoom, a short mirror with **View & approve** still shows the question
+and one **Reply** field. A click on its draft focuses that field. Resizing
+with the plan open and closing the plan sends no input and preserves both
+drafts. **Full access** keeps the ordinary composer instead.
 
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and
