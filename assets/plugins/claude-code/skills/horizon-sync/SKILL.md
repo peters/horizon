@@ -155,6 +155,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   connection return without scrolling. After new output, a restart or
   an older page with attachments, the desktop can load the pages again.
   A scroll or **Jump to live** takes over from automatic restoration.
+- **Hook failed.** On an updated home, open a **Hook failed** notice
+  to read the exit detail. One message can have a notice before the
+  reply and another after it. Check the reply before you send again.
+  The notice alone cannot tell you if the message arrived.
 - **After reopening a running program.** A full replay can begin in a
   color code or a screen update. The local view can say **No earlier
   messages**. Check **Terminal** for the fragment. The home keeps a

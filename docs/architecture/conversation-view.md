@@ -440,6 +440,16 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   shows code in a reply without its backticks, so a reply with the same
   words stays a reply. Limit: a background command row without styles stays
   text of a reply.
+
+  A Codex hook can fail before or after a successful answer. The same
+  words can occur in the answer. Read `• Hook failed` at column zero as
+  a background notice only when the bullet alone is bold red (ANSI 1).
+  The next row must start with two spaces and contain exactly
+  `└ hook exited with code 1` after those spaces. All other cells must
+  have the default style. Neither row can have a link or a soft wrap.
+  Keep examples in code fences. Each pair keeps its place and its
+  original detail. The rows do not identify which hook ran or whether
+  the message arrived. They cannot cause a retry.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, collapsed thinking previews (italic muted previews ending with
   `(ctrl+o to expand)`, `∴` thinking previews, and standalone 2-space-indented
@@ -3400,6 +3410,13 @@ gives `/work/app/bar.png` and that two `cd` steps join. Failure and boundary cas
 and a bare `pushd` give no card for a relative path. The reviewed
 goldens (`all_fixtures_match_expected_json`) keep their cards, because their
 commands have no `cd` and their paths have no pattern.
+
+For `CONV-44`, run
+`cargo test -p horizon-conversation --test hook_failure` and the hook
+check in [CV-113](../testing/procedures/conversation-view.md).
+Two failures around one reply give two notices and one reply in the
+same order. Open each notice to read the exit code. A partial pair
+and the same words with a dim bullet stay in the answer.
 
 For `CONV-142`, run
 `cargo nextest run -p horizon-conversation --test program_notices`.

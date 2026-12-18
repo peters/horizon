@@ -3443,6 +3443,26 @@ board for the run before and the run after.
   second prompt only. Switch to the Terminal view. Result: the terminal
   shows the hook notices and the unknown command notice. Do the task again
   on a mirror panel of an away device. Result: the same blocks show.
+
+  Check the two hook notices in a separate Codex 0.178.0 test profile.
+
+  1. Use a local test server that returns `Tide acknowledged.` for the
+     first message. Count the requests for the main reply.
+  2. Add a `UserPromptSubmit` hook and a `Stop` hook to the test profile.
+     Make each hook exit with code 1 on its first call and 0 thereafter.
+  3. Send `Check the pier` once. Open **Terminal**.
+     Check for a bold red bullet before each `Hook failed` label.
+     The next row must show `└ hook exited with code 1` after two spaces.
+  4. Select **Conversation**. Check for one notice before the reply
+     and one after it. Open each notice. Each must show the exit detail.
+     The server must have one request for the main reply.
+  5. Make the server return `Hook failed` and the same detail as plain
+     text. Send a second message. The two lines must stay in the reply.
+     Repeat with a quotation and a code block.
+  6. Reconnect the paired desktop. Check the same order and the two
+     notices again. No additional request or approval must appear.
+  7. Run `cargo test -p horizon-conversation --test hook_failure`.
+     The checks include a partial redraw and a link on either row.
 - **CV-120** Check the program recap on a local panel and an away panel.
   1. In a Claude Code test panel, play the
      [recap fixture](../../../crates/horizon-conversation/tests/fixtures/program-notices/claude-recap.txt).

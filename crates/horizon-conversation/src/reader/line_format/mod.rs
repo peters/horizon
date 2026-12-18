@@ -43,6 +43,7 @@ mod codex_rows;
 mod codex_status;
 mod codex_tool_header;
 mod codex_tool_rows;
+mod hook_notice;
 
 use codex_queue::QuestionTail;
 use codex_tool_rows::codex_tool_header;
@@ -271,7 +272,7 @@ struct LineFormatState<'a, 'b> {
     person_is_bold: bool,
     person_ended_sentence: bool,
     tool_has_rail: bool,
-    /// First row after the last Codex boundary or question title.
+    /// First row after the last Codex boundary, notice or question title.
     boundary_rows_end: usize,
 }
 
@@ -342,10 +343,11 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return;
         }
         let is_wrapped = self.builder.active_prose_can_wrap() && self.builder.wrap().is_wrapped(idx);
-        if !is_wrapped && self.take_activity(terminal_line, line_no) {
-            return;
-        }
-        if !is_wrapped && self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no) {
+        if !is_wrapped
+            && (self.take_activity(terminal_line, line_no)
+                || self.take_hook_notice(&terminal_slice[..body_end], idx, line_no)
+                || self.take_codex_boundary_row(plain_slice, terminal_line, idx, body_end, line_no))
+        {
             return;
         }
         if is_wrapped {

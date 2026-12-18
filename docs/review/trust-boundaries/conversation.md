@@ -21,6 +21,12 @@ workstation. The receiver examines the block again.
 
 ## What the crate guarantees
 
+- **Hook notices are display text (`CONV-44`).** For Codex, require
+  the exact two rows, the bold red bullet alone and default style
+  elsewhere. Reject links, soft wraps and examples in code fences.
+  A program can imitate both the text and the style. Keep each detail
+  in the existing background notice. The notice cannot prove delivery,
+  identify a hook, authorize an action or send input.
 - **Terminal activity changes presentation only (`CONV-141`).** The reader
   checks the layout, styles and position of a pending section or a status
   near the input field. A folded tool count needs an indented dim program
