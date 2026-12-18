@@ -3015,6 +3015,25 @@ board for the run before and the run after.
      agent screen stays open.
      Result: the terminal of the home panel receives zero bytes of the
      reply.
+- **CV-148** A collapsed tool row of Claude Code that works (`CONV-146`).
+
+  1. Run
+     `cargo nextest run -p horizon-conversation --test claude_collapsed_rows`.
+     Result: all tests pass. The rows in this test are synthetic.
+  2. In a Claude Code panel, give a task that makes the agent call a tool
+     of a connected server or read three files in one step. Open the
+     conversation view while the terminal shows a row such as
+     `Calling <server>… (ctrl+o to expand)`.
+     Result: the conversation view shows the row as a tool row group
+     (**1 tool call**, or one more call in the group before it). The view
+     does not show the text of the row as a reply paragraph.
+  3. Look at the view until the tool call completes.
+     Result: the tool row group stays in its position and keeps its height.
+     The content above and below it does not move up and down while the
+     marker glyph in the terminal blinks.
+  4. Ask the agent to write the text `Calling the harbour office… (ctrl+o to
+     expand)` as the first line of a reply.
+     Result: the conversation view shows this line as reply text.
 - **CV-96** Open a long synthetic conversation (600 turns, well above the first
   page) in four setups: a local panel and a synced away mirror panel, each with
   an idle agent and with an agent that keeps producing output. In each setup,
