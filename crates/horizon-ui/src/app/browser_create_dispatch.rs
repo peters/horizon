@@ -88,6 +88,15 @@ impl HorizonApp {
                 return;
             }
         };
+        if request.isolated && request.target.is_some() {
+            fail_create(
+                &mut self.browser_create_host.io,
+                &request,
+                "invalid_input",
+                "isolated requests a disposable local browser profile; do not combine isolated with target",
+            );
+            return;
+        }
         if request.route.is_some() && request.target.is_some() {
             fail_create(
                 &mut self.browser_create_host.io,
@@ -139,6 +148,7 @@ impl HorizonApp {
             kind: PanelKind::Browser,
             visible: request.visible,
             browser_config: Some(browser_config),
+            browser_isolated: request.isolated,
             remote_session: None,
             ..PanelOptions::default()
         });
@@ -524,5 +534,132 @@ mod tests {
             "a second round of applies answers nothing more"
         );
         assert_eq!(app.board.panels.len(), panels, "neither claim opens a panel");
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "agent panels launch through a POSIX login shell (#688)")]
+    fn isolated_create_request_uses_per_panel_profile_while_default_shares_default_profile() {
+        let (temp, mut app) = test_app();
+        app.template_config.browser.command = Some(temp.path().join("missing-chrome").to_string_lossy().into_owned());
+        app.template_config.browser.profile_root = Some(temp.path().join("profiles"));
+        let alpha = app.board.create_workspace("alpha");
+        let agent = app.board.create_panel(agent_options(), alpha).expect("agent panel");
+        let actor_str = browser_actor(&app.board.panel(agent).expect("agent").local_id);
+        let actor_info = ActorPanel {
+            panel_id: agent,
+            workspace_id: alpha,
+        };
+
+        let mut shared_req = BrowserCreateRequest::for_tests("agent");
+        shared_req.actor.clone_from(&actor_str);
+        shared_req.host_instance = Some(manifest::host_instance().to_string());
+        shared_req.backend = Some(BackendKind::ChromiumCdp);
+        app.start_requested_browser(shared_req, actor_info, None);
+        app.settle_browser_host_io();
+
+        let shared_panel = app
+            .board
+            .panels
+            .iter()
+            .find(|panel| panel.kind == PanelKind::Browser)
+            .expect("default-profile browser panel");
+        let shared_id = shared_panel.id;
+        assert_eq!(
+            shared_panel
+                .browser()
+                .and_then(horizon_core::browser::BrowserPanelState::shared_profile_id),
+            Some(horizon_core::browser::DEFAULT_BROWSER_PROFILE_ID),
+            "default create shares the persistent default profile"
+        );
+
+        let mut isolated_req = BrowserCreateRequest::for_tests("agent");
+        isolated_req.actor = actor_str;
+        isolated_req.host_instance = Some(manifest::host_instance().to_string());
+        isolated_req.backend = Some(BackendKind::ChromiumCdp);
+        isolated_req.isolated = true;
+        app.start_requested_browser(isolated_req, actor_info, None);
+        app.settle_browser_host_io();
+
+        let isolated_panel = app
+            .board
+            .panels
+            .iter()
+            .find(|panel| panel.kind == PanelKind::Browser && panel.id != shared_id)
+            .expect("isolated browser panel");
+        let isolated_id = isolated_panel.id;
+        let isolated_profile = isolated_panel
+            .browser()
+            .and_then(horizon_core::browser::BrowserPanelState::shared_profile_id)
+            .expect("isolated panel profile");
+        assert_eq!(isolated_profile, isolated_panel.local_id.as_str());
+        assert!(
+            !horizon_core::browser::is_persistent_profile(isolated_profile),
+            "isolated create must not use a persistent profile"
+        );
+
+        app.close_panel(isolated_id);
+        app.close_panel(shared_id);
+        app.board.shutdown_terminal_panels();
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "agent panels launch through a POSIX login shell (#688)")]
+    fn isolated_create_request_refuses_target_and_duplicate_from_with_invalid_input() {
+        let (_temp, mut app) = test_app();
+        let alpha = app.board.create_workspace("alpha");
+        let agent = app.board.create_panel(agent_options(), alpha).expect("agent panel");
+        let actor_str = browser_actor(&app.board.panel(agent).expect("agent").local_id);
+        let actor_info = ActorPanel {
+            panel_id: agent,
+            workspace_id: alpha,
+        };
+        let source = inert_browser(&mut app, 9_340, alpha);
+        let panels_before = app.board.panels.len();
+
+        let mut target_req = BrowserCreateRequest::for_tests("agent");
+        target_req.actor.clone_from(&actor_str);
+        target_req.host_instance = Some(manifest::host_instance().to_string());
+        target_req.target = Some("android".into());
+        target_req.isolated = true;
+        let target_req_id = target_req.request_id.clone();
+        app.start_requested_browser(target_req, actor_info, None);
+        app.settle_browser_host_io();
+
+        assert_eq!(app.board.panels.len(), panels_before);
+        let target_result = manifest::take_create_result(&target_req_id, &actor_str)
+            .expect("read target refusal")
+            .expect("target refusal written");
+        assert!(
+            matches!(
+                target_result.outcome,
+                manifest::BrowserCreateOutcome::Failed { ref code, .. } if code == "invalid_input"
+            ),
+            "expected invalid_input for isolated + target, got {:?}",
+            target_result.outcome
+        );
+
+        let mut dup_req = BrowserCreateRequest::for_tests("agent");
+        dup_req.actor.clone_from(&actor_str);
+        dup_req.host_instance = Some(manifest::host_instance().to_string());
+        dup_req.duplicate_from = Some(source);
+        dup_req.isolated = true;
+        let dup_req_id = dup_req.request_id.clone();
+        app.start_requested_browser(dup_req, actor_info, None);
+        app.settle_browser_host_io();
+
+        assert_eq!(app.board.panels.len(), panels_before);
+        let dup_result = manifest::take_create_result(&dup_req_id, &actor_str)
+            .expect("read duplicate refusal")
+            .expect("duplicate refusal written");
+        assert!(
+            matches!(
+                dup_result.outcome,
+                manifest::BrowserCreateOutcome::Failed { ref code, .. } if code == "invalid_input"
+            ),
+            "expected invalid_input for isolated + duplicate_from, got {:?}",
+            dup_result.outcome
+        );
+
+        app.board.shutdown_terminal_panels();
     }
 }

@@ -141,6 +141,13 @@ impl HorizonApp {
                     self.create_panel(ctx);
                 }
             }
+            CommandId::NewIsolatedBrowser => {
+                let workspace_id = self
+                    .board
+                    .active_workspace
+                    .unwrap_or_else(|| self.ensure_workspace_visible(ctx));
+                let _ = self.open_isolated_browser_in_workspace(ctx, workspace_id);
+            }
             CommandId::OpenRemoteHosts => self.toggle_remote_hosts_overlay(ctx),
             CommandId::ToggleSessions => self.toggle_session_manager(),
             CommandId::CreatePanelFromPreset(index) => {

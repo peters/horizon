@@ -8,6 +8,7 @@ use super::{BrowserPanelState, BrowserStatus, shared_session};
 pub(super) struct BackendRollback {
     config: BrowserConfig,
     shared_session: Option<Arc<shared_session::ProfileSession>>,
+    persistent_profile_id: Option<String>,
     target: Option<String>,
 }
 
@@ -28,27 +29,43 @@ impl BrowserPanelState {
             return;
         }
         let target = self.relaunch_target();
-        let (config, shared_session) = match self.config_for_backend(backend) {
+        let (config, next_shared_session) = match self.config_for_backend(backend) {
             Ok(replacement) => replacement,
             Err(error) => {
                 self.navigation_error = Some(error.to_string());
                 return;
             }
         };
+        let old_config = std::mem::replace(&mut self.config, config);
+        let old_group = std::mem::replace(&mut self.shared_session, next_shared_session);
+        let old_persistent = old_group
+            .as_ref()
+            .filter(|group| shared_session::is_persistent_profile(group.profile_id()))
+            .map(|group| group.profile_id().to_string());
         // A panel that is not running has no working backend to go back to.
         let rollback = self.status.is_alive().then(|| {
+            let shared_session = if old_persistent.is_some() {
+                None
+            } else {
+                old_group.clone()
+            };
             Box::new(BackendRollback {
-                config: self.config.clone(),
-                shared_session: self.shared_session.clone(),
+                config: old_config.clone(),
+                shared_session,
+                persistent_profile_id: old_persistent.clone(),
                 target: target.clone(),
             })
         });
-        self.config = config;
-        self.shared_session = shared_session;
         self.persisted_config_changed = true;
         self.frame_slot.clear();
         self.frame_slot.clear_backend_capabilities();
         self.launch_session(target);
+        if old_persistent.is_some()
+            && let Some(group) = old_group
+            && Arc::strong_count(&group) == 1
+        {
+            shared_session::register_closing(&old_config, group, false);
+        }
         self.backend_rollback = rollback;
     }
 
@@ -88,10 +105,16 @@ impl BrowserPanelState {
         let BackendRollback {
             config,
             shared_session,
+            persistent_profile_id,
             target,
         } = *rollback;
+        let restored_session = match (shared_session, persistent_profile_id) {
+            (Some(group), _) => Some(group),
+            (None, Some(profile_id)) => shared_session::acquire(&config, &profile_id).ok(),
+            (None, None) => None,
+        };
         self.config = config;
-        self.shared_session = shared_session;
+        self.shared_session = restored_session;
         self.persisted_config_changed = true;
         self.frame_slot.clear();
         self.frame_slot.clear_backend_capabilities();

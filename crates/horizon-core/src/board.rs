@@ -101,7 +101,7 @@ pub struct Board {
     /// Browser panels already removed from the board whose exact Chrome
     /// process is still retiring. Global shutdown must inherit these signals
     /// instead of losing them in detached cleanup work.
-    retired_browser_shutdown_signals: Vec<crate::browser::BrowserShutdownSignal>,
+    retired_browser_shutdown_signals: Vec<shutdown::RetiredBrowserShutdown>,
     /// OSC 52 copies terminal panels made, collected every output pass so a
     /// copy is never tied to the pass that observed activity.
     pending_clipboard_writes: Vec<crate::terminal::ClipboardWrite>,
@@ -701,12 +701,12 @@ impl Board {
             // while a driver still holds the profile lock.
             if let Some(signal) = panel.browser_shutdown_signal() {
                 panel_count += 1;
-                browser_shutdown_signals.push(signal);
+                browser_shutdown_signals.push(signal.into());
             }
         }
-        for signal in self.retired_browser_shutdown_signals.drain(..) {
+        for retired in self.retired_browser_shutdown_signals.drain(..) {
             panel_count += 1;
-            browser_shutdown_signals.push(signal);
+            browser_shutdown_signals.push(retired);
         }
 
         // Unreleased holds leave with the teardowns: the progress keeps
@@ -760,7 +760,7 @@ impl Board {
         let retired_count = self
             .retired_browser_shutdown_signals
             .iter()
-            .filter(|signal| retired(signal) && signal.holds_remote_allocation())
+            .filter(|entry| retired(&entry.signal) && entry.signal.holds_remote_allocation())
             .count();
         let unreleased_count = self
             .unreleased_remote_holds
@@ -789,9 +789,10 @@ impl Board {
         let (complete, pending): (Vec<_>, Vec<_>) = self
             .retired_browser_shutdown_signals
             .drain(..)
-            .partition(crate::browser::BrowserShutdownSignal::is_complete);
+            .partition(|retired| retired.signal.is_complete());
         self.retired_browser_shutdown_signals = pending;
-        for signal in complete {
+        for retired in complete {
+            let signal = retired.signal;
             if signal.holds_remote_allocation()
                 && let Some(provider) = signal.remote_provider()
             {

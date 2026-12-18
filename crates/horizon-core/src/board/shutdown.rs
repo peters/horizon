@@ -33,6 +33,22 @@ pub struct OrphanedRemoteHold {
     pub recovery: Option<browserctl_core::RemoteAllocation>,
 }
 
+/// A browser teardown signal paired with an optional persistent-profile
+/// shutdown reservation that drops automatically once teardown finishes.
+pub(super) struct RetiredBrowserShutdown {
+    pub(super) signal: BrowserShutdownSignal,
+    pub(super) _profile_guard: Option<crate::browser::PersistentProfileShutdownGuard>,
+}
+
+impl From<BrowserShutdownSignal> for RetiredBrowserShutdown {
+    fn from(signal: BrowserShutdownSignal) -> Self {
+        Self {
+            signal,
+            _profile_guard: None,
+        }
+    }
+}
+
 /// Tracks the progress of an asynchronous panel shutdown.
 ///
 /// Created by [`crate::Board::begin_async_shutdown`] and polled each frame to
@@ -42,7 +58,7 @@ pub struct ShutdownProgress {
     panel_count: usize,
     terminal_joins_completed: Arc<AtomicUsize>,
     browser_count: usize,
-    browser_shutdown_signals: Arc<Mutex<Vec<BrowserShutdownSignal>>>,
+    browser_shutdown_signals: Arc<Mutex<Vec<RetiredBrowserShutdown>>>,
     /// Remote teardowns that finished without an established release, from
     /// the board that started this shutdown and from signals that finish
     /// unestablished while it runs; they keep counting against the
@@ -54,10 +70,10 @@ pub struct ShutdownProgress {
 }
 
 impl ShutdownProgress {
-    pub(crate) fn new(
+    pub(super) fn new(
         panel_count: usize,
         terminal_joins_completed: Arc<AtomicUsize>,
-        browser_shutdown_signals: Vec<BrowserShutdownSignal>,
+        browser_shutdown_signals: Vec<RetiredBrowserShutdown>,
         unreleased_remote_holds: Vec<super::UnreleasedRemoteHold>,
     ) -> Self {
         let browser_count = browser_shutdown_signals.len();
@@ -137,7 +153,8 @@ impl ShutdownProgress {
                 .as_ref()
                 .is_some_and(browserctl_core::RemoteAllocation::is_released)
         });
-        signals.retain(|signal| {
+        signals.retain(|retired| {
+            let signal = &retired.signal;
             if signal.is_complete() {
                 self.browsers_completed.fetch_add(1, Ordering::Relaxed);
                 if signal.holds_remote_allocation()
@@ -167,7 +184,9 @@ impl ShutdownProgress {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
-            .filter(|signal| signal.remote_quota_key() == Some(key) && signal.holds_remote_allocation())
+            .filter(|retired| {
+                retired.signal.remote_quota_key() == Some(key) && retired.signal.holds_remote_allocation()
+            })
             .count();
         let finished = self
             .unreleased_remote_holds
@@ -311,7 +330,7 @@ impl ShutdownProgress {
 }
 
 fn force_browser_shutdown_signals(
-    signals: &Mutex<Vec<BrowserShutdownSignal>>,
+    signals: &Mutex<Vec<RetiredBrowserShutdown>>,
     browsers_completed: &AtomicUsize,
     browser_count: usize,
     timeout: Duration,
@@ -321,7 +340,8 @@ fn force_browser_shutdown_signals(
         let mut signals = signals.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         std::mem::take(&mut *signals)
     };
-    pending.retain(|signal| {
+    pending.retain(|retired| {
+        let signal = &retired.signal;
         let complete = signal.is_complete() || signal.force_cleanup(deadline.saturating_duration_since(Instant::now()));
         if complete {
             browsers_completed.fetch_add(1, Ordering::Relaxed);
@@ -367,7 +387,7 @@ mod tests {
         let progress = ShutdownProgress::new(
             2,
             Arc::new(AtomicUsize::new(0)),
-            vec![BrowserShutdownSignal::for_test(completed_rx)],
+            vec![BrowserShutdownSignal::for_test(completed_rx).into()],
             Vec::new(),
         );
 
@@ -385,7 +405,7 @@ mod tests {
         let progress = ShutdownProgress::new(
             1,
             Arc::new(AtomicUsize::new(0)),
-            vec![BrowserShutdownSignal::for_test(completed_rx)],
+            vec![BrowserShutdownSignal::for_test(completed_rx).into()],
             Vec::new(),
         );
 
@@ -401,7 +421,7 @@ mod tests {
         let progress = ShutdownProgress::new(
             1,
             Arc::new(AtomicUsize::new(0)),
-            vec![BrowserShutdownSignal::for_test(completed_rx)],
+            vec![BrowserShutdownSignal::for_test(completed_rx).into()],
             Vec::new(),
         );
         let started = Instant::now();
@@ -467,8 +487,8 @@ mod tests {
             2,
             Arc::new(AtomicUsize::new(0)),
             vec![
-                BrowserShutdownSignal::completed_remote_for_test("grid", None),
-                BrowserShutdownSignal::completed_remote_for_test("grid", Some(RemoteReleaseOutcome::Released)),
+                BrowserShutdownSignal::completed_remote_for_test("grid", None).into(),
+                BrowserShutdownSignal::completed_remote_for_test("grid", Some(RemoteReleaseOutcome::Released)).into(),
             ],
             vec![super::super::UnreleasedRemoteHold {
                 recovery: None,

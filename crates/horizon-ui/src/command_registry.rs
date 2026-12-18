@@ -27,6 +27,7 @@ pub enum CommandId {
 
     // Workspace / panel
     NewPanel,
+    NewIsolatedBrowser,
     OpenRemoteHosts,
     ToggleSessions,
     CreatePanelFromPreset(usize),
@@ -95,6 +96,12 @@ fn workspace_commands(shortcuts: &AppShortcuts, primary_label: &str) -> Vec<Comm
             "New Panel",
             Some(shortcuts.new_terminal.display_label(primary_label)),
             &["create", "terminal", "add"],
+        ),
+        command_entry(
+            CommandId::NewIsolatedBrowser,
+            "New Isolated Browser",
+            None,
+            &["browser", "isolated", "incognito", "private", "clean", "cookies", "web"],
         ),
         command_entry(
             CommandId::FocusActiveWorkspace,
@@ -286,6 +293,10 @@ mod tests {
             "Toggle conversation view must stay out of the palette when the flag is off"
         );
         for entry in &off_entries {
+            if entry.id == CommandId::NewIsolatedBrowser {
+                assert_eq!(entry.shortcut, None);
+                continue;
+            }
             assert!(entry.shortcut.is_some(), "entry '{}' has no shortcut", entry.label);
         }
 

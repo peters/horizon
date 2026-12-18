@@ -300,6 +300,46 @@ impl HorizonApp {
         }
     }
 
+    pub(in crate::app) fn open_isolated_browser_in_workspace(
+        &mut self,
+        ctx: &egui::Context,
+        workspace_id: WorkspaceId,
+    ) -> Option<PanelId> {
+        if self.sync.remote_workspace_key(workspace_id).is_some() {
+            self.sync.set_notice(
+                "Isolated local browsers can only be opened in a local workspace.".into(),
+                Instant::now(),
+            );
+            ctx.request_repaint();
+            return None;
+        }
+        let options = PanelOptions {
+            kind: horizon_core::PanelKind::Browser,
+            browser_config: Some(self.template_config.browser.clone()),
+            browser_isolated: true,
+            follows_browser_host: false,
+            ..PanelOptions::default()
+        };
+        match self.create_panel_with_options(options, workspace_id) {
+            Ok(panel_id) => {
+                self.reveal_new_panel(ctx, workspace_id, panel_id);
+                self.mark_runtime_dirty();
+                ctx.request_repaint();
+                Some(panel_id)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not open isolated browser panel");
+                self.sync.set_notice(
+                    "Could not open the isolated browser panel. Check the browser settings on this computer and try again."
+                        .into(),
+                    Instant::now(),
+                );
+                ctx.request_repaint();
+                None
+            }
+        }
+    }
+
     pub(in crate::app) fn open_panel_dir_picker(
         &mut self,
         workspace_id: WorkspaceId,

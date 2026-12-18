@@ -45,7 +45,14 @@ same engine, a create without `backend` while you own a panel, and a remote
 `target` while you own a panel need it. A create that is still pending counts
 as a panel of its engine. Omit `backend` to use Horizon's
 configured browser, or select `chromium`, `firefox`, or `safari` when the
-platform supports it. Read `automation_disclosure` on `browser_list` and
+platform supports it. Local direct Chromium and Firefox panels default to one
+shared persistent profile (`default`) across all workspaces and Horizon
+sessions, so cookies, site storage, and sign-ins carry across panels and
+survive panel close. Pass `isolated: true` to `browser_create` when you need a
+clean, logged-out local Chromium or Firefox session (in the UI, **New isolated
+browser** opens one); its ephemeral profile is removed when its last panel
+closes. Passing a network `route` to `browser_create` automatically uses an
+isolated panel profile behind that proxy instead of `default`. Read `automation_disclosure` on `browser_list` and
 `browser_panel`. In the UI, hover the local backend picker or the remote identity
 header to read the same status. `common_signals_minimized` means the native
 `navigator.webdriver` getter is still native. On Firefox that result needs
@@ -78,7 +85,9 @@ name, as real-device evidence. Set `visible: false` for background automation; u
 session, capture, ownership, or MCP control. Call `browser_close` on a panel
 you own when the user is done with it or a remote device session must be
 released now; it stops the session, releases any remote allocation, and the
-panel leaves `browser_list`. Read anything you still need from
+panel leaves `browser_list`. Closing a `default` panel preserves the persistent
+`default` profile on disk; closing an isolated or routed panel removes its
+ephemeral profile once its last panel closes. Read anything you still need from
 `browser_audit` before closing: it answers only for a live panel. An optional bare-host `url`
 defaults to HTTPS while explicit HTTP remains available. Use `browser_panel`
 for a known panel. Discovery and control are scoped to the workspace that
@@ -110,14 +119,21 @@ has no usable GL driver. Check that the page draws its content. If the
 browser cannot open the display, report the launch error to the operator.
 Keep the person's profiles and settings intact.
 
-When the user explicitly requests another panel sharing an existing login, call
-`browser_duplicate` with the source `panel_id`. The source must be a ready local
+When the user explicitly requests another panel at the same page and login, call
+`browser_duplicate` with the source `panel_id`. Local direct Chromium and
+Firefox panels already share the persistent `default` profile across workspaces;
+`browser_duplicate` opens another tab in the same workspace at the source
+panel's current URL and keeps the source panel's profile (`default`, isolated,
+or routed) and network route. The source must be a ready local
 Chromium or Firefox panel, or a ready page of a browser host, in your workspace;
 ownership and handoff guards still apply. A page of a browser host opens on that
 host and in that profile, which serves 16 pages and 4 for each actor; a call
 through the bridge states that its server has no Horizon host instance, so the
 person duplicates such a page in Horizon. The panels share cookies and persistent site storage, so logging out in
-one affects the others. Navigation and input are independent; forms, history,
+one affects the others. Duplicating a non-default (isolated or routed) panel
+ties those panels together in a shared non-persistent profile (`shared_profile`
+refuses independent backend or route changes), whereas `default` panels can
+still switch engines independently and detach onto a network route individually. Navigation and input are independent; forms, history,
 and live JavaScript state are not copied. This does not authorize helper panels
 as a workaround for iframe, popup, dialog, or consent interactions.
 
@@ -194,8 +210,8 @@ Chromium and Firefox. Do not put the password in
 `browser_evaluate` or audit commentary. Safari and remote sessions return
 `unsupported_backend`. Call `operation: clear` to drop live-session credentials
 for later intercepted challenges; it does not revoke Authorization values the
-browser already cached, so open a new panel for a clean unauthenticated
-session.
+browser already cached, so open a new panel with `isolated: true` for a clean
+unauthenticated session.
 
 Passkeys: when the user configured `browser.webauthn_command`, local
 Chromium and Firefox panels send a page's passkey request to that external
@@ -549,7 +565,12 @@ Copy needed evidence before panel close or host exit; only eight exports remain.
 `browser_profile` operations are `list`, `clear`, and `delete`.
 Use `browser_profile` to inspect, clear, or permanently remove the stored
 session state (cookies, site storage, caches, and sign-ins) of local Horizon
-browser profiles under `<horizon_home>/browser-profiles`.
+browser profiles under `<horizon_home>/browser-profiles`. Local direct Chromium
+and Firefox panels share the persistent `default` profile across workspaces and
+sessions. Closing browser panels or deleting a saved Horizon session preserves
+`default`, while ephemeral isolated or routed profiles delete when their last
+panel closes; only explicit `browser_profile` `clear` or `delete` removes
+`default` state.
 - `list` reports each local profile's `profile_id`, detected `backends`,
   `active` flag, `has_session_state`, and `size_bytes`.
 - `clear` removes cookies, site storage, caches, and sign-in state inside one
@@ -559,10 +580,11 @@ browser profiles under `<horizon_home>/browser-profiles`.
 - `delete` permanently removes the entire profile directory and all of its
   state.
 When a single live Horizon host runs in this Horizon home (or you run inside a
-Horizon panel), requests route to the live host (`live_host_notified: true`)
-and `clear` or `delete` refuses with `profile_in_use` if an open browser panel
-or pending browser teardown still holds that profile; close the panel(s) first
-with `browser_close`. When zero Horizon hosts run, all three operations run
+Horizon panel), requests route to the live host (`live_host_notified: true`).
+While any open browser panel or in-flight persistent-profile browser teardown
+still holds a profile, `list` reports `active: true` and `clear` or `delete`
+refuses with `profile_in_use`; close all panels using that profile first with
+`browser_close` and wait for teardown to settle. When zero Horizon hosts run, all three operations run
 directly against the profile root (`live_host_notified: false`). When multiple
 Horizon windows run for an external caller, `clear` and `delete` refuse with
 `ambiguous_host` while `list` still runs. Symlinks and invalid identifiers are
@@ -587,14 +609,18 @@ menu; `browser_list` shows a route that the person picked too.
 - `set` with `panel_id` and `route` (a configured name, or `direct`) restarts a
   local Chromium or Firefox panel behind that route. The old browser stops
   before the replacement starts, and the page reloads at the same URL, so
-  reacquire refs. `set` answers when the replacement is ready and you own the
+  reacquire refs. When a `default` panel switches onto a network route, Horizon
+  stops its old tab/driver first and detaches only that panel into an isolated
+  routed profile so sibling direct `default` panels stay untouched. `set` answers when the replacement is ready and you own the
   panel, so the next action can follow at once. `restarted: false` means the
   panel already had that route. A restart that does not finish answers
   `restart_failed` or `restart_timeout` with the route that the panel now has;
   call `browser_panel` before you continue.
 
 Prefer `browser_create` with `route: "<name>"` when you open a panel for a
-routed site: the first request already goes through the proxy. `browser_list`
+routed site: it automatically opens in an isolated panel profile behind that
+proxy instead of sharing `default`, and the first request already goes through
+the proxy. `browser_list`
 and `browser_panel` report a routed panel's `route`; a panel without `route` is
 direct. A SOCKS5 route also resolves page host names at the proxy, so no name
 lookup leaves this machine around it; Chromium and Firefox also keep WebRTC
@@ -605,8 +631,8 @@ report that to the person instead of switching the panel to `direct`.
 Refusals carry a code: `unknown_route` (the message lists the configured
 names), `invalid_route`, `unsupported_backend` (Safari, a remote `target`, a
 page of a browser host, or a Firefox panel with an `https://` proxy),
-`shared_profile` (the panel shares its browser with other panels, which keep
-that browser's route), `panel_outside_workspace`, `owned_by_other_agent`,
+`shared_profile` (a non-default duplicated panel shares its browser with
+sibling panels, which keep that browser's route), `panel_outside_workspace`, `owned_by_other_agent`,
 `user_active` and `teach_mode`. `browser_duplicate` keeps the source panel's
 route.
 

@@ -250,10 +250,16 @@ fn spawn_panel_inner(
                 && browser_config
                     .as_ref()
                     .is_none_or(|config| config.egress_route.is_none());
+            let isolated = opts.browser_isolated;
+            let is_restore = opts.is_restore;
             let remote = match (opts.remote_session.take(), opts.remote_target.take()) {
                 (Some(request), _) => BrowserSpawnMode::Remote(Box::new(request)),
                 (None, Some(target)) => BrowserSpawnMode::RestoredRemote(target),
-                (None, None) => BrowserSpawnMode::Local(opts.browser_session_id.take()),
+                (None, None) => BrowserSpawnMode::Local {
+                    session_id: opts.browser_session_id.take(),
+                    isolated,
+                    is_restore,
+                },
             };
             // A saved panel comes back on the browser host and profile that served
             // it. The host of today's settings does not decide a saved panel, and a
@@ -349,7 +355,11 @@ fn log_terminal_launch(id: PanelId, trace: &TerminalLaunchTrace<'_>) {
 
 /// Where a browser panel's session runs.
 enum BrowserSpawnMode {
-    Local(Option<String>),
+    Local {
+        session_id: Option<String>,
+        isolated: bool,
+        is_restore: bool,
+    },
     /// A prepared remote request: allocate at the grid instead of launching.
     Remote(Box<browserctl_core::RemoteSessionRequest>),
     /// A remote panel from a previous run; it comes back stopped.
@@ -389,7 +399,7 @@ fn restored_browser_mode(
     browser_host: Option<crate::runtime_state::BrowserHostState>,
 ) -> Result<BrowserSpawnMode> {
     match (browser_host, mode) {
-        (Some(host), BrowserSpawnMode::Local(None)) => Ok(BrowserSpawnMode::RestoredHost(
+        (Some(host), BrowserSpawnMode::Local { session_id: None, .. }) => Ok(BrowserSpawnMode::RestoredHost(
             crate::browser::RemoteHostBackend::new(host.ssh_target, host.profile)?,
         )),
         (_, mode) => Ok(mode),
@@ -407,7 +417,14 @@ fn browser_spawn_mode(
     let Some(browser_host) = browser_host.filter(|browser_host| browser_host.names_host()) else {
         return Ok(mode);
     };
-    if !matches!(mode, BrowserSpawnMode::Local(None)) {
+    if !matches!(
+        mode,
+        BrowserSpawnMode::Local {
+            session_id: None,
+            isolated: false,
+            ..
+        }
+    ) {
         return Ok(mode);
     }
     let backend = crate::browser::RemoteHostBackend::new(
@@ -434,11 +451,19 @@ fn spawn_browser(
     });
     let browser_config = browser_config.unwrap_or_default();
     let browser = match mode {
-        BrowserSpawnMode::Local(session_id) => crate::browser::BrowserPanelState::start_with_session(
+        BrowserSpawnMode::Local {
+            session_id,
+            isolated,
+            is_restore,
+        } => crate::browser::BrowserPanelState::start_local(
             seed.local_id.clone(),
             &browser_config,
             initial_url.clone(),
-            session_id.as_deref(),
+            crate::browser::LocalBrowserSessionOptions {
+                session_id: session_id.as_deref(),
+                isolated,
+                is_restore,
+            },
         )?,
         BrowserSpawnMode::Remote(request) => crate::browser::BrowserPanelState::start_remote(
             seed.local_id.clone(),
@@ -1407,10 +1432,18 @@ mod tests {
         spawn_browser(seed, initial_url, options.browser_config.take(), mode).expect("browser panel")
     }
 
+    fn local_mode(session_id: Option<&str>) -> BrowserSpawnMode {
+        BrowserSpawnMode::Local {
+            session_id: session_id.map(str::to_string),
+            isolated: false,
+            is_restore: false,
+        }
+    }
+
     #[test]
     fn a_named_browser_host_routes_a_new_panel_to_that_host_and_its_profile() {
         let host = browser_host("browser-vm", Some("mail"));
-        let mode = browser_spawn_mode(BrowserSpawnMode::Local(None), Some(&host), true).expect("one SSH name");
+        let mode = browser_spawn_mode(local_mode(None), Some(&host), true).expect("one SSH name");
         let started = std::time::Instant::now();
         let panel = spawn_routed_browser(mode, Some("https://example.test/".to_string()));
         let opened = started.elapsed();
@@ -1445,10 +1478,10 @@ mod tests {
             "no test of this binary names a browser host at start"
         );
         for entry in [None, Some(crate::BrowserHostConfig::default())] {
-            let mode = browser_spawn_mode(BrowserSpawnMode::Local(None), entry.as_ref(), true)
-                .expect("the local path never refuses");
+            let mode =
+                browser_spawn_mode(local_mode(None), entry.as_ref(), true).expect("the local path never refuses");
             assert!(
-                matches!(mode, BrowserSpawnMode::Local(None)),
+                matches!(mode, BrowserSpawnMode::Local { session_id: None, .. }),
                 "no host, and an entry that names no host, is the local browser mode"
             );
         }
@@ -1497,7 +1530,7 @@ mod tests {
             "a saved panel asks for no browser host"
         );
         let restored = browser_spawn_mode(
-            BrowserSpawnMode::Local(None),
+            local_mode(None),
             Some(&host),
             saved
                 .to_panel_options(&crate::browser::BrowserConfig::default())
@@ -1505,18 +1538,20 @@ mod tests {
         )
         .expect("the saved mode");
         assert!(
-            matches!(restored, BrowserSpawnMode::Local(None)),
+            matches!(restored, BrowserSpawnMode::Local { session_id: None, .. }),
             "a saved panel comes back on the backend it saved"
         );
 
-        let shared = browser_spawn_mode(
-            BrowserSpawnMode::Local(Some("profile-page-1".to_string())),
-            Some(&host),
-            true,
-        )
-        .expect("the mode of a duplicated page");
+        let shared = browser_spawn_mode(local_mode(Some("profile-page-1")), Some(&host), true)
+            .expect("the mode of a duplicated page");
         assert!(
-            matches!(shared, BrowserSpawnMode::Local(Some(id)) if id == "profile-page-1"),
+            matches!(
+                shared,
+                BrowserSpawnMode::Local {
+                    session_id: Some(id),
+                    ..
+                } if id == "profile-page-1"
+            ),
             "a page of a local profile stays in its profile"
         );
 
@@ -1535,7 +1570,7 @@ mod tests {
     #[test]
     fn a_saved_browser_host_and_profile_restore_the_panel_on_that_host() {
         let restored = restored_browser_mode(
-            BrowserSpawnMode::Local(None),
+            local_mode(None),
             Some(crate::runtime_state::BrowserHostState {
                 ssh_target: "browser-vm".to_string(),
                 profile: Some("signed-in".to_string()),
@@ -1552,7 +1587,7 @@ mod tests {
     #[test]
     fn a_saved_host_target_that_ssh_would_read_as_an_option_is_refused() {
         let refused = restored_browser_mode(
-            BrowserSpawnMode::Local(None),
+            local_mode(None),
             Some(crate::runtime_state::BrowserHostState {
                 ssh_target: "-oProxyCommand=evil".to_string(),
                 profile: None,
@@ -1564,7 +1599,7 @@ mod tests {
     #[test]
     fn a_saved_page_of_a_local_profile_keeps_its_profile() {
         let shared = restored_browser_mode(
-            BrowserSpawnMode::Local(Some("profile-page-1".to_string())),
+            local_mode(Some("profile-page-1")),
             Some(crate::runtime_state::BrowserHostState {
                 ssh_target: "browser-vm".to_string(),
                 profile: None,
@@ -1572,7 +1607,13 @@ mod tests {
         )
         .expect("the mode of a restored shared page");
         assert!(
-            matches!(shared, BrowserSpawnMode::Local(Some(id)) if id == "profile-page-1"),
+            matches!(
+                shared,
+                BrowserSpawnMode::Local {
+                    session_id: Some(id),
+                    ..
+                } if id == "profile-page-1"
+            ),
             "a shared local page never moves to a host"
         );
     }
@@ -1603,10 +1644,10 @@ mod tests {
             "a create of an agent asks for no browser host"
         );
 
-        let mode = browser_spawn_mode(BrowserSpawnMode::Local(None), Some(&host), options.follows_browser_host)
+        let mode = browser_spawn_mode(local_mode(None), Some(&host), options.follows_browser_host)
             .expect("the agent path never refuses");
         assert!(
-            matches!(mode, BrowserSpawnMode::Local(None)),
+            matches!(mode, BrowserSpawnMode::Local { session_id: None, .. }),
             "the page of an agent stays on the browser of this computer"
         );
 
@@ -1622,7 +1663,7 @@ mod tests {
     #[test]
     fn a_target_that_ssh_would_read_as_an_option_never_reaches_a_panel() {
         let host = browser_host("-oProxyCommand=touch /tmp/horizon-spawn-test", None);
-        let error = browser_spawn_mode(BrowserSpawnMode::Local(None), Some(&host), true)
+        let error = browser_spawn_mode(local_mode(None), Some(&host), true)
             .err()
             .expect("a target that ssh reads as an option is refused");
         assert!(error.to_string().contains("one SSH name"), "{error}");
@@ -1631,7 +1672,7 @@ mod tests {
     #[test]
     fn retry_and_restart_of_a_panel_of_a_browser_host_keep_that_host() {
         let host = browser_host("browser-vm", Some("mail"));
-        let mode = browser_spawn_mode(BrowserSpawnMode::Local(None), Some(&host), true).expect("the route");
+        let mode = browser_spawn_mode(local_mode(None), Some(&host), true).expect("the route");
         let mut panel = spawn_routed_browser(mode, Some("https://example.test/".to_string()));
         let browser = panel.browser_mut().expect("a browser panel");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);

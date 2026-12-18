@@ -230,16 +230,7 @@ impl HorizonApp {
             }
             Some(PanelCommand::Close | PanelCommand::StartRename) | None => {}
         }
-        if outcome.duplicate_browser {
-            match self.board.duplicate_browser_panel(panel_id) {
-                Ok(duplicate) => {
-                    self.reveal_selected_panel(ctx, duplicate);
-                    self.mark_runtime_dirty();
-                    ctx.request_repaint();
-                }
-                Err(error) => tracing::warn!(%error, "could not duplicate browser panel"),
-            }
-        }
+        self.apply_browser_panel_outcome(ctx, panel_id, snapshot.current_workspace_id, outcome);
         if let Some(workspace_id) = outcome.workspace_assignment {
             self.workspace_assignments.push((panel_id, workspace_id));
         }
@@ -251,6 +242,28 @@ impl HorizonApp {
         }
 
         matches!(outcome.command, Some(PanelCommand::Close))
+    }
+
+    fn apply_browser_panel_outcome(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        workspace_id: WorkspaceId,
+        outcome: &PanelUiOutcome,
+    ) {
+        if outcome.duplicate_browser {
+            match self.board.duplicate_browser_panel(panel_id) {
+                Ok(duplicate) => {
+                    self.reveal_selected_panel(ctx, duplicate);
+                    self.mark_runtime_dirty();
+                    ctx.request_repaint();
+                }
+                Err(error) => tracing::warn!(%error, "could not duplicate browser panel"),
+            }
+        }
+        if outcome.new_isolated_browser {
+            let _ = self.open_isolated_browser_in_workspace(ctx, workspace_id);
+        }
     }
 }
 
@@ -407,5 +420,87 @@ mod tests {
         assert!(committed_waiting.0 < goal_only.rows);
 
         app.board.shutdown_terminal_panels();
+    }
+
+    #[test]
+    fn context_menu_and_command_palette_open_isolated_browser_with_per_panel_profile() {
+        let ctx = Context::default();
+        let canvas_rect = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let (tmp, mut app) = test_app();
+        app.template_config.browser.command = Some(tmp.path().join("missing-chrome").to_string_lossy().into_owned());
+        app.template_config.browser.profile_root = Some(tmp.path().join("profiles"));
+        app.template_config.browser.backend = horizon_core::browser::BackendKind::ChromiumCdp;
+
+        let ws = app.board.create_workspace("web");
+        app.board.active_workspace = Some(ws);
+        let default_panel_id = app
+            .board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Browser,
+                    browser_config: Some(app.template_config.browser.clone()),
+                    ..PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("default browser panel");
+        assert_eq!(
+            app.board
+                .panel(default_panel_id)
+                .and_then(horizon_core::Panel::browser)
+                .and_then(horizon_core::browser::BrowserPanelState::shared_profile_id),
+            Some(horizon_core::browser::DEFAULT_BROWSER_PROFILE_ID)
+        );
+
+        let snapshot = app
+            .panel_snapshot(default_panel_id, canvas_rect)
+            .expect("browser snapshot");
+        let outcome = PanelUiOutcome {
+            new_isolated_browser: true,
+            ..PanelUiOutcome::default()
+        };
+        let _ = app.apply_panel_outcome(&ctx, default_panel_id, &snapshot, &outcome, &[ws], None);
+
+        let menu_isolated_id = app
+            .board
+            .panels
+            .iter()
+            .find(|panel| panel.kind == PanelKind::Browser && panel.id != default_panel_id)
+            .map(|panel| panel.id)
+            .expect("context menu opened isolated browser");
+        let menu_isolated = app.board.panel(menu_isolated_id).expect("menu isolated panel");
+        assert_eq!(menu_isolated.workspace_id, ws);
+        let menu_profile = menu_isolated
+            .browser()
+            .and_then(horizon_core::browser::BrowserPanelState::shared_profile_id)
+            .expect("menu isolated profile")
+            .to_string();
+        assert_eq!(menu_profile, menu_isolated.local_id);
+        assert!(!horizon_core::browser::is_persistent_profile(&menu_profile));
+
+        app.execute_command(&ctx, &crate::command_registry::CommandId::NewIsolatedBrowser);
+        let palette_isolated_id = app
+            .board
+            .panels
+            .iter()
+            .find(|panel| {
+                panel.kind == PanelKind::Browser && panel.id != default_panel_id && panel.id != menu_isolated_id
+            })
+            .map(|panel| panel.id)
+            .expect("command palette opened isolated browser");
+        let palette_isolated = app.board.panel(palette_isolated_id).expect("palette isolated panel");
+        assert_eq!(palette_isolated.workspace_id, ws);
+        let palette_profile = palette_isolated
+            .browser()
+            .and_then(horizon_core::browser::BrowserPanelState::shared_profile_id)
+            .expect("palette isolated profile")
+            .to_string();
+        assert_eq!(palette_profile, palette_isolated.local_id);
+        assert!(!horizon_core::browser::is_persistent_profile(&palette_profile));
+        assert_ne!(palette_profile, menu_profile);
+
+        app.close_panel(palette_isolated_id);
+        app.close_panel(menu_isolated_id);
+        app.close_panel(default_panel_id);
     }
 }

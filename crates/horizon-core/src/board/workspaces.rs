@@ -343,15 +343,19 @@ impl Board {
     }
 
     pub fn close_panel(&mut self, id: PanelId) {
-        if let Some(signal) = self.close_panel_returning_teardown(id) {
-            self.retired_browser_shutdown_signals.push(signal);
+        if let Some((signal, guard)) = self.close_panel_returning_teardown_inner(id, true) {
+            self.retired_browser_shutdown_signals
+                .push(super::shutdown::RetiredBrowserShutdown {
+                    signal,
+                    _profile_guard: guard,
+                });
         }
     }
 
     /// Keep waiting on a browser teardown the caller stopped observing, so
     /// application exit still joins it.
     pub fn retire_browser_shutdown_signal(&mut self, signal: crate::browser::BrowserShutdownSignal) {
-        self.retired_browser_shutdown_signals.push(signal);
+        self.retired_browser_shutdown_signals.push(signal.into());
     }
 
     /// Close a panel and hand back its browser teardown signal instead of
@@ -361,6 +365,18 @@ impl Board {
     /// once it stops observing.
     #[must_use]
     pub fn close_panel_returning_teardown(&mut self, id: PanelId) -> Option<crate::browser::BrowserShutdownSignal> {
+        self.close_panel_returning_teardown_inner(id, false)
+            .map(|(signal, _)| signal)
+    }
+
+    fn close_panel_returning_teardown_inner(
+        &mut self,
+        id: PanelId,
+        track_persistent_signal: bool,
+    ) -> Option<(
+        crate::browser::BrowserShutdownSignal,
+        Option<crate::browser::PersistentProfileShutdownGuard>,
+    )> {
         self.hidden_for_disposal.remove(&id);
         self.pending_starts.retain(|pending| pending.id != id);
         let removed_panel = self
@@ -413,7 +429,11 @@ impl Board {
             terminal.close_holder();
         }
         if let Some(browser) = panel.browser_mut() {
-            return Some(browser.close_permanently());
+            return Some(if track_persistent_signal {
+                browser.close_permanently_tracked()
+            } else {
+                (browser.close_permanently(), None)
+            });
         }
         if panel.kind.is_agent() {
             panel.request_shutdown();

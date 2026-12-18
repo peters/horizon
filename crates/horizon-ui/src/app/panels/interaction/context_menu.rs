@@ -19,29 +19,10 @@ impl HorizonApp {
             let _timing = crate::desktop_profile::menu("panel");
             ui.set_min_width(180.0);
             if kind == PanelKind::Browser {
-                let supported = self
-                    .board
-                    .panel(panel_id)
-                    .and_then(|panel| panel.browser())
-                    .is_some_and(horizon_core::browser::BrowserPanelState::can_duplicate);
-                if ui
-                    .add_enabled(supported, egui::Button::new("Duplicate panel"))
-                    .on_hover_text(
-                        "Open the same URL in a new panel, sharing login and website storage. Works on local Chromium and Firefox, and on a page of a browser host, which shares the profile of that host.",
-                    )
-                    .clicked()
-                {
-                    outcome.duplicate_browser = true;
-                    ui.close();
-                }
-                if let Some(browser) = self.board.panel_mut(panel_id).and_then(horizon_core::Panel::browser_mut)
-                    && crate::browser_widget::route_picker::menu(ui, browser, &self.template_config.browser_routes)
-                {
-                    ui.close();
-                }
-                ui.separator();
+                self.show_browser_panel_menu_items(ui, panel_id, outcome);
             }
-            if let Some(workspace) = self.show_workspace_destination(ui, drag_response, panel_id, current_workspace_id) {
+            if let Some(workspace) = self.show_workspace_destination(ui, drag_response, panel_id, current_workspace_id)
+            {
                 outcome.workspace_assignment = Some(workspace);
             }
 
@@ -108,6 +89,44 @@ impl HorizonApp {
             }
             self.show_sync_mirror_panel_menu_items(ui, panel_id, outcome);
         });
+    }
+
+    fn show_browser_panel_menu_items(&mut self, ui: &mut egui::Ui, panel_id: PanelId, outcome: &mut PanelUiOutcome) {
+        let supported = self
+            .board
+            .panel(panel_id)
+            .and_then(|panel| panel.browser())
+            .is_some_and(horizon_core::browser::BrowserPanelState::can_duplicate);
+        if ui
+            .add_enabled(supported, egui::Button::new("Duplicate panel"))
+            .on_hover_text(
+                "Open the same URL in a new panel, sharing login and website storage. Works on local Chromium and Firefox, and on a page of a browser host, which shares the profile of that host.",
+            )
+            .clicked()
+        {
+            outcome.duplicate_browser = true;
+            ui.close();
+        }
+        if !self.sync.is_mirror_panel(panel_id)
+            && ui
+                .button("New isolated browser")
+                .on_hover_text(
+                    "Open a fresh local browser panel with isolated cookies and site storage that are cleared when closed.",
+                )
+                .clicked()
+        {
+            outcome.new_isolated_browser = true;
+            ui.close();
+        }
+        if let Some(browser) = self
+            .board
+            .panel_mut(panel_id)
+            .and_then(horizon_core::Panel::browser_mut)
+            && crate::browser_widget::route_picker::menu(ui, browser, &self.template_config.browser_routes)
+        {
+            ui.close();
+        }
+        ui.separator();
     }
 
     fn show_sync_mirror_panel_menu_items(&self, ui: &mut egui::Ui, panel_id: PanelId, outcome: &mut PanelUiOutcome) {
