@@ -1279,8 +1279,15 @@ until validated.
   untruncated fallback with a valid counter, choices and final hints.
   Check the adjacent queue marker and the existing turn and fence
   rules. Keep unmatched previews. A convincing imitation can affect
-  presentation. This recognition gives no authority to send input or
-  approve an action. Inspect the original rows in **Terminal**.
+  presentation. Make a question card with choices only for a form with
+  no links, the bold submit hint, a bold reverse-video selection on a
+  listed choice, `Other` as the last choice and at most 9 choices.
+  Each other complete form stays a read-only card. The card omits
+  `Other`, because a digit is text while the selection is there. A
+  choice writes one digit, and only after a click of the person. Not
+  guaranteed: output that imitates the form and its styles can make a
+  card, and the digit then goes to that program. The card approves no
+  action. Inspect the original rows in **Terminal**.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, environment, agent description, diff,
   structured fields, plan Markdown, path, title, option labels) is untrusted

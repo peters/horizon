@@ -2643,7 +2643,8 @@ open. A blocking choice card would take keys that belong to a new message.
   of the terminal, so a reader of the document must not find the notice
   from its words. A remaining partial preview, a fence,
   tool output and a plain-text copy keep their text.
-  A fully opened form has the title **Question in Terminal**.
+  A fully opened form is a question card with its listed choices, or
+  a read-only card with the title **Question in Terminal** (CONV-128).
 - A Device Sync client without a terminal keyboard cannot press the
   shortcut of the notice (SYNC-170). The home sends the count in
   `ConversationBlock.waiting_questions` (field `7`) on the divider block.
@@ -2712,9 +2713,40 @@ checks.
 
 #### The open Codex form (CONV-128)
 
-The open form already has a read-only card with **Open terminal view**.
-Copying its choices into the preceding reply changes who appears to have
-said them. Keep that card and stop the reply at the queue marker.
+Copying the choices of the open form into the preceding reply changes
+who appears to have said them. Stop the reply at the queue marker and
+show the form in a card.
+
+A person without a terminal keyboard could read the open form but could
+not answer it. Thus a form that the reader reads completely becomes a
+question card with the listed choices. Each other complete form keeps
+the read-only card **Question in Terminal** with **Open terminal view**.
+
+The reader makes the question card only when all these conditions are
+true:
+
+- The rows of the form have no links.
+- The `enter` hint of the submit row is bold, as the program draws it.
+- The selected row is bold with reverse video, and it is a listed choice.
+- The last choice is `Other`, which Codex adds to each form.
+- The form has at most 9 choices, so each choice is one digit.
+
+Measured on Codex 0.179.0: with the selection on a listed choice, the
+digit of a listed choice selects it and submits it at once. The next
+question of the group then opens by itself. The digit of `Other` only
+moves the selection there, and each later key, digits included, is text
+of the answer. Thus the card omits `Other`, and a selection on `Other`
+keeps the read-only card. The prompt of the card is
+`For another answer, use Terminal.` For one question of several it starts
+with `Question N of M.` A typed answer and skip stay in **Terminal**:
+their keys have no proof at program speed.
+
+The card uses the existing `conversation-v1` question fields and the
+existing card and input rules of the desktop. A choice on the desktop
+writes one digit to the local terminal. An away device sends
+`AnswerOpenQuestion` and the home makes a live check before it writes
+(SYNC-171). A desktop that mirrors a home sends the digit as terminal
+input, as for each other question card.
 
 Read the original rows before menu cleanup removes a selected option.
 Require an exact, uncut match to the trailing fallback text, a valid
@@ -2729,7 +2761,9 @@ empty and shows only the submit, skip and main prompt hints. Accept this
 form with two empty rows below the queue marker. A question text that
 contains ` of ` is not a position. A cut menu or different shortcuts
 can still leave extra text in the reply. The terminal stays available
-for answering. The reader adds no buttons, input bytes or wire fields.
+for answering. Text of the program that imitates the complete form and
+its styles can make a card. The card then writes only one digit, which
+the person chose, to that program.
 
 #### One send at a time in each composer (CONV-23)
 
@@ -3853,8 +3887,14 @@ the reader finishes in a later frame. They check the exact bytes and
 the draft, including a digit typed during the check.
 
 For CONV-128, follow [CV-133](../testing/procedures/conversation-view.md).
-Compare the reply before and after the form opens. Check the fallback
-card, a changed selection, a mismatched preview and the next reply.
+Compare the reply before and after the form opens. Check the question
+card and its choices, the read-only card for a selection on `Other`, a
+changed selection, a mismatched preview and the next reply.
+`cargo nextest run -p horizon-conversation -- codex_open_form_choices codex_question_once`
+covers the normal case (`a_single_open_form_is_a_card_with_its_listed_choices`)
+and the boundary cases
+(`the_selection_on_the_other_row_keeps_the_read_only_prompt`,
+`a_form_without_the_marks_of_the_program_keeps_the_read_only_prompt`).
 Compare incremental reads with a full read after each change.
 
 1. **Fixture tests.** The crate has recorded terminal text for each agent kind

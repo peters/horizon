@@ -109,6 +109,14 @@ pub const CAPABILITY_PANEL_RESTART_V1: &str = "panel-restart-v1";
 /// A home node with this capability marks the notice that Codex shows only the count of its waiting
 /// questions, and opens the question form for an `OpenWaitingQuestions` input after it reads the terminal.
 pub const CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1: &str = "conversation-waiting-questions-v1";
+/// A home node with this capability sends the open question form of Codex as a question card with
+/// its listed choices, and writes the digit of a choice for an `AnswerOpenQuestion` input after it
+/// reads the terminal.
+pub const CAPABILITY_CONVERSATION_ANSWER_OPEN_QUESTION_V1: &str = "conversation-answer-open-question-v1";
+/// The length of `AnswerOpenQuestion.digest`.
+pub const OPEN_QUESTION_DIGEST_BYTES: usize = 32;
+/// The largest `AnswerOpenQuestion.option`: Codex selects a listed choice with one digit.
+pub const MAX_OPEN_QUESTION_OPTION: u32 = 9;
 pub const CAPABILITY_PANEL_FILE_TRANSFER_V1: &str = "panel-file-transfer-v1";
 pub const CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1: &str = "panel-file-upload-window-v1";
 /// A home node accepts any regular file of up to [`MAX_PANEL_UPLOAD_BYTES`] on a panel file upload.

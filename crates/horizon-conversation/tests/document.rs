@@ -910,6 +910,7 @@ fn assert_tool_and_question_limits() {
                         })
                         .collect(),
                 }),
+                position: None,
             })),
         }],
         ..RawDocument::default()

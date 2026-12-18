@@ -903,6 +903,9 @@ pub struct RawQuestionForm {
     /// or `None` when the cursor row cannot be determined with certainty.
     pub cursor_number: Option<usize>,
     pub review: Option<RawQuestionReview>,
+    /// One-based position and count when the program shows one question of a
+    /// group at a time and does not name the other questions (CONV-128).
+    pub position: Option<(usize, usize)>,
 }
 
 fn sgr_to_token_class(fg: TerminalColor, attributes: CellAttributes) -> Option<TokenClass> {

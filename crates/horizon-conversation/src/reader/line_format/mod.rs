@@ -45,7 +45,7 @@ mod codex_tool_header;
 mod codex_tool_rows;
 mod hook_notice;
 
-use codex_queue::QuestionTail;
+use codex_queue::{PromptEffect, QuestionTail};
 use codex_tool_rows::codex_tool_header;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
@@ -204,8 +204,13 @@ fn apply_line_format_tail_state(
         if recognized || body_out.doc.has_conversation_form {
             if recognized {
                 body_out.doc.has_conversation_form = true;
-            } else if let Some(title) = body_out.prompt_title {
-                title.clone_into(&mut prompt.title);
+            } else {
+                match body_out.prompt_effect {
+                    PromptEffect::Keep => {}
+                    PromptEffect::Title(title) => title.clone_into(&mut prompt.title),
+                    // The question card owns the form and its choices.
+                    PromptEffect::Replaced => return perm_start,
+                }
             }
             body_out.doc.permission_prompt = Some(prompt);
         }
@@ -548,7 +553,7 @@ struct LineFormatBodyOutput {
     has_open_fence: bool,
     has_early_option_lookback: bool,
     ended_with_completed_marker: bool,
-    prompt_title: Option<&'static str>,
+    prompt_effect: PromptEffect,
 }
 
 fn ends_with_line_format_completed_marker(
@@ -665,7 +670,7 @@ fn parse_line_format(
             has_open_fence: false,
             has_early_option_lookback: false,
             ended_with_completed_marker,
-            prompt_title: None,
+            prompt_effect: PromptEffect::Keep,
         };
     }
 
@@ -698,13 +703,13 @@ fn parse_line_format(
     let first_row = cut_prompt.map_or(body_start, |cut| {
         state.start_cut_prompt(cut, terminal_slice, plain_slice)
     });
-    let mut prompt_title = None;
+    let mut prompt_effect = PromptEffect::Keep;
     for idx in first_row..body_end {
         if widgets.as_mut().is_some_and(|tail| tail.finish_at(idx, &mut state)) {
             break;
         }
         if let Some(group) = queued.filter(|group| group.matches(idx, &state.builder, window.base)) {
-            prompt_title = group.append(&mut state.builder, window.base);
+            prompt_effect = group.append(&mut state.builder, window.base);
             break;
         }
         if live_status_idx == Some(idx)
@@ -728,7 +733,7 @@ fn parse_line_format(
         has_open_fence,
         has_early_option_lookback,
         ended_with_completed_marker,
-        prompt_title,
+        prompt_effect,
     }
 }
 

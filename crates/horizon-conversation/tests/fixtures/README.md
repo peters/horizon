@@ -70,7 +70,9 @@ second screen is the last rows of the same capture, without the
 preview. The third screen shows the form after `Shift+Left`. The two
 status rows of the footer with the model and the folder are omitted.
 One unrelated agent row and its empty row are omitted from the first
-screen. See `CONV-127` and `CONV-128`.
+screen. See `CONV-127` and `CONV-128`. The bold reverse-video selected
+row and the bold `enter` hint of the third screen are the styles that
+the choice card of `CONV-128` requires.
 
 ## Claude Code 2.1.351 question form
 

@@ -231,6 +231,7 @@ fn build_review_state(
         is_multi_select: false,
         cursor_number,
         review: confirmed,
+        position: None,
     })
 }
 
@@ -396,6 +397,7 @@ fn parse_strict(
         is_multi_select,
         cursor_number: cursor,
         review: None,
+        position: None,
     })
 }
 

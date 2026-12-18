@@ -14,6 +14,14 @@ use super::{
 const RECORDING: &str = include_str!("../../../../../horizon-conversation/tests/fixtures/codex-queued.pty");
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
 
+/// The open form of the recording is a card with the listed choices, not the waiting group.
+fn is_open_form(question: &horizon_conversation::Question) -> bool {
+    matches!(
+        QuestionCardForm::from_question(question),
+        QuestionCardForm::SingleSelect { option_count: 2, .. }
+    )
+}
+
 const WITHOUT_PREVIEWS: &str = concat!(
     "\x1b[?2004h• Garden badges.\r\n\r\n",
     "◦ Checking colors (9s • \x1b[1mesc\x1b[0m to interrupt)\r\n\r\n",
@@ -137,10 +145,11 @@ fn codex_queue_keeps_the_message_and_open_key_separate_across_redraws() {
     let output = wait_for_conversation(&ctx, &mut app, id, "open form", |source| {
         source
             .current()
-            .is_some_and(|doc| active_question(Some(&doc)).is_none())
+            .is_some_and(|doc| active_question(Some(&doc)).is_some_and(is_open_form))
     });
     let labels = collect_texts(&output);
-    assert_eq!(labels.iter().filter(|(s, _)| s == "Question in Terminal").count(), 1);
+    assert!(labels.iter().any(|(s, _)| s.contains("Gold")), "{labels:?}");
+    assert!(!labels.iter().any(|(s, _)| s == "Question in Terminal"));
     assert!(!labels.iter().any(|(s, _)| s == "Unrecognized prompt"));
     app.execute_composer_actions(&ctx, id, vec![ComposerAction::OpenQueuedQuestions], QUEUED);
     assert!(take_writes(&writes).is_empty(), "a stale click must send nothing");
@@ -242,7 +251,7 @@ fn codex_queue_cancels_the_delayed_message_key_on_interrupt_or_open() {
             let _ = wait_for_conversation(&ctx, &mut app, id, "open form", |source| {
                 source
                     .current()
-                    .is_some_and(|doc| active_question(Some(&doc)).is_none())
+                    .is_some_and(|doc| active_question(Some(&doc)).is_some_and(is_open_form))
             });
         }
         let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
@@ -469,7 +478,7 @@ fn codex_queue_drops_a_redraw_click_on_new_output_new_input_or_timeout() {
             let doc = source.current();
             let q = active_question(doc.as_deref());
             match case {
-                "opened" => q.is_none(),
+                "opened" => q.is_some_and(is_open_form),
                 "replaced" => q.is_some_and(|q| q.tabs.iter().any(|t| t.title == "Which drink?")),
                 _ => q.is_some_and(|q| q.prompt.as_deref() == Some("19s remaining")),
             }

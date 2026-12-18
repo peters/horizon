@@ -2421,25 +2421,50 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-133** Check the open Codex form (CONV-128).
   1. Follow steps 1 to 5 of CV-132 with the stand-in at 120 columns.
      After **Answer**, read the end of the reply in **Conversation**.
-     The reply ends before the queue. **Question in Terminal** has `1 of 2`,
-     `Which color?`, `2. Gold` and the submit row. Scroll within the
-     card if necessary. There are no clickable choices.
+     Result: the reply ends before the queue. A question card has the
+     title `Which color?`, the prompt
+     `Question 1 of 2. For another answer, use Terminal.` and the
+     choices **Blue** and **Gold**. `Other` is not a choice.
   2. Select **Open terminal view**. Check the position, choices and
      selected row against the card. The draft stays in the composer
      when you return to **Conversation**.
-  3. Repeat with the invented badge questions in step 9 of CV-132.
-     Answer the first in **Terminal**. Check that the submitted answer
-     survives and the next numbered form stays inside its card.
+  3. Select **Gold** on the card.
+     Result: the stand-in gets only the byte `32` (hexadecimal). The
+     reply shows the answer `Gold`. The next card has the title
+     `Which shape?`, the prompt `For another answer, use Terminal.` and
+     the choices **Round** and **Square**.
+  4. Select **Round**.
+     Result: the stand-in gets only the byte `31`. The card goes away.
+     The reply shows the two answers and `The badge is ready.` The
+     draft stays in the composer.
+  5. Repeat with the invented badge questions in step 9 of CV-132 and
+     real Codex. Answer the first on its card and the second in
+     **Terminal**. Check that the submitted answers survive.
      Finish the questions. Check the next reply and unsent draft.
-  4. Repeat step 17 of CV-132 and click **Answer**.
-     Result: **Question in Terminal** has `Which fruit?`, the choices and
-     the submit row without a position. The reply contains no queue,
-     question or status.
-  5. Run both regression checks.
+  6. Open a new form with real Codex. In **Terminal**, press Up until
+     the selection is on `Other`. Go back to **Conversation**.
+     Result: the read-only card **Question in Terminal** replaces the
+     choices, because a digit is now text of a typed answer. Type an
+     answer in **Terminal**.
+  7. Repeat step 17 of CV-132 and click **Answer**.
+     Result: a question card has the title `Which fruit?`, the prompt
+     `For another answer, use Terminal.` and one choice for each listed
+     answer. The reply contains no queue, question or status.
+  8. On a Device Sync client that shows the choices of this card
+     (SYNC-171), select one choice with **Full access**.
+     Result: the home writes one digit and Codex takes the answer. Open
+     a form on the client, then answer it in the terminal of the home
+     so that the next question opens. Before the client gets the new
+     document, send the choice from the old card.
+     Result: the home writes nothing and the client gets a stale
+     result. The client shows the live question.
+  9. Run the regression checks.
 
      ```sh
      cargo test -p horizon-conversation --test codex_question_once
+     cargo test -p horizon-conversation --test codex_open_form_choices
      cargo nextest run -p horizon-core -- codex_queue
+     cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- open_question
      ```
 
      A complete form keeps the same reply as the waiting frame. A cut

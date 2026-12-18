@@ -309,6 +309,13 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `authorize_input_for_role` permits the payload only for `DeviceRole::Full`, and
   `sanitize_client_input` refuses a count of `0` or above `64`. The hub does not check the
   queue. The home does that.
+- **Answers to an open question use the same gate.** A `ClientInput` with
+  `AnswerOpenQuestion` needs `CAPABILITY_CONVERSATION_ANSWER_OPEN_QUESTION_V1`
+  (`"conversation-answer-open-question-v1"`) on the node session. For a node without it, the
+  hub records `InputOutcome::Refused` with detail `"home does not answer an open question"`.
+  `authorize_input_for_role` permits the payload only for `DeviceRole::Full`, and
+  `sanitize_client_input` refuses a digest that is not 32 bytes and a choice of `0` or above
+  `9`. The hub does not check the digest. The home does that.
 - **The hub keeps input results until the subscriber confirms receipt.**
   On upgrade, the hub clears the delivery flags that the earlier hub set on enqueue.
   On reconnect, it offers retained results for the authenticated device in sequence order.

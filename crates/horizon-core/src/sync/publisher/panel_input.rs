@@ -23,6 +23,7 @@ use super::{SessionCtx, send_payload};
 use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
+mod open_question;
 mod waiting_questions;
 
 /// The longest time that a model change holds the input of its panel. A model change ends in about 40 seconds at
@@ -213,6 +214,7 @@ impl HeldPanelInputs {
                 ClientInputPayload::RawBytes(_)
                     | ClientInputPayload::PromptAction(_)
                     | ClientInputPayload::OpenWaitingQuestions(_)
+                    | ClientInputPayload::AnswerOpenQuestion(_)
             )
         );
         if !is_terminal_input {
@@ -717,6 +719,17 @@ pub(super) struct PanelInputEvaluation {
     pub(super) delayed_submit: Option<(String, crate::SyncTerminalHandle, Vec<u8>)>,
 }
 
+impl PanelInputEvaluation {
+    /// An evaluation that carries only its outcome.
+    fn outcome_only(outcome: InputOutcome) -> Self {
+        Self {
+            outcome,
+            detail: None,
+            delayed_submit: None,
+        }
+    }
+}
+
 /// Deliver one terminal, browser or device input to `panel`, checked against the home time `now_ms`. Returns the
 /// outcome, any refusal detail, and for a prompt answer that ends with Enter, the Enter to send later.
 pub(super) fn evaluate_panel_input(
@@ -734,11 +747,7 @@ pub(super) fn evaluate_panel_input(
         if oc == InputOutcome::Delivered && !browser.is_some_and(|b| b.dispatch_action(action)) {
             oc = InputOutcome::TargetMissing;
         }
-        return PanelInputEvaluation {
-            outcome: oc,
-            detail: None,
-            delayed_submit: None,
-        };
+        return PanelInputEvaluation::outcome_only(oc);
     }
     if let Some(ClientInputPayload::DeviceAction(action)) = &inp.payload {
         let oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, true, None);
@@ -750,11 +759,8 @@ pub(super) fn evaluate_panel_input(
             };
         }
         let device = panel.and_then(|p| p.device.as_ref());
-        return PanelInputEvaluation {
-            outcome: device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action)),
-            detail: None,
-            delayed_submit: None,
-        };
+        let outcome = device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action));
+        return PanelInputEvaluation::outcome_only(outcome);
     }
     let term = panel.and_then(|p| p.terminal.as_ref());
     let prompt = panel.and_then(SyncPanelRegistration::current_prompt);
@@ -768,11 +774,7 @@ pub(super) fn evaluate_panel_input(
         held_inputs.purge_expired_pastes(now);
         let busy = pending_submit || held_inputs.active_pastes.contains_key(&inp.target_panel_id);
         let outcome = screen_decision(inp, now_ms, busy, action, permission, terminal);
-        return PanelInputEvaluation {
-            outcome,
-            detail: None,
-            delayed_submit: None,
-        };
+        return PanelInputEvaluation::outcome_only(outcome);
     }
     if let Some(ClientInputPayload::OpenWaitingQuestions(open)) = &inp.payload {
         if oc == InputOutcome::Delivered {
@@ -780,11 +782,15 @@ pub(super) fn evaluate_panel_input(
             let busy = pending_submit || held_inputs.active_pastes.contains_key(&inp.target_panel_id);
             oc = waiting_questions::open(inp, now_ms, busy, open.count, panel, term);
         }
-        return PanelInputEvaluation {
-            outcome: oc,
-            detail: None,
-            delayed_submit: None,
-        };
+        return PanelInputEvaluation::outcome_only(oc);
+    }
+    if let Some(ClientInputPayload::AnswerOpenQuestion(answer)) = &inp.payload {
+        if oc == InputOutcome::Delivered {
+            held_inputs.purge_expired_pastes(now);
+            let busy = pending_submit || held_inputs.active_pastes.contains_key(&inp.target_panel_id);
+            oc = open_question::answer(inp, now_ms, busy, answer, panel, term);
+        }
+        return PanelInputEvaluation::outcome_only(oc);
     }
     if oc == InputOutcome::Delivered
         && let Some(detail) = check_remote_permission_guard(inp, panel, term, held_inputs, now)
@@ -928,7 +934,11 @@ pub(super) fn deliver_panel_input(ctx: &mut SessionCtx<'_>, inp: ClientInput, at
     let now = Instant::now();
     let pending_submit = matches!(
         inp.payload,
-        Some(ClientInputPayload::PromptAction(_) | ClientInputPayload::OpenWaitingQuestions(_))
+        Some(
+            ClientInputPayload::PromptAction(_)
+                | ClientInputPayload::OpenWaitingQuestions(_)
+                | ClientInputPayload::AnswerOpenQuestion(_)
+        )
     ) && ctx
         .rt
         .pending_prompt_submits

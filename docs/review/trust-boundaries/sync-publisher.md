@@ -391,6 +391,25 @@ input.
   the check. The key selects no answer and approves nothing. The home
   advertises `conversation-waiting-questions-v1` in its `Hello` when it
   publishes conversations.
+- **An answer to an open question gets one digit after a live check (SYNC-171).**
+  `AnswerOpenQuestion` carries an untrusted `digest` and `option` and no key
+  bytes. The hub forwards it only from a **Full access** device.
+  `open_question::answer` returns `Expired` when `created_at_ms` is `0`, in
+  the future or more than `MAX_AGE_MS` (5 seconds) old. It returns
+  `TargetMissing` without a panel or terminal, and `Refused` for a panel that
+  is not Codex and during a paste or a delayed submit of that panel. It then
+  reads the terminal again and builds the conversation. It returns
+  `PromptStale` unless the last block is a question with one choice list, a
+  selection on a listed choice and no typed answer, no permission prompt is
+  open, `open_question_digest` of that block equals `digest` and `option`
+  is in the list. Only then it writes the digit of `option`. The document of
+  the device never authorizes the digit. The model hold applies as for
+  terminal input. Not guaranteed: the timestamp is the clock of the device,
+  the program can redraw between the check and the write, and a perfect copy
+  of the Codex form and its styles in program output can pass the check. The
+  digit approves no permission prompt. The home advertises
+  `conversation-answer-open-question-v1` in its `Hello` when it publishes
+  conversations.
 - **Remote browser engine switches accept only live local browser panels and available engines.**
   `SetBrowserEngineAction` carries an untrusted `panel_id` and `engine`.
   The home requires a concrete engine (`Chromium` or `Firefox`) whose backend

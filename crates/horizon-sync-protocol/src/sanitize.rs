@@ -593,6 +593,17 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
             )?;
             ClientInputPayload::OpenWaitingQuestions(open)
         }
+        Some(ClientInputPayload::AnswerOpenQuestion(answer)) => {
+            ensure(
+                answer.digest.len() == crate::OPEN_QUESTION_DIGEST_BYTES,
+                VErr::InvalidPayload("answer_open_question.digest"),
+            )?;
+            ensure(
+                (1..=crate::MAX_OPEN_QUESTION_OPTION).contains(&answer.option),
+                VErr::InvalidPayload("answer_open_question.option"),
+            )?;
+            ClientInputPayload::AnswerOpenQuestion(answer)
+        }
         None => return Err(VErr::InvalidPayload("client_input.payload")),
     });
     input.direct_terminal_input &= matches!(input.payload, Some(ClientInputPayload::RawBytes(_)));

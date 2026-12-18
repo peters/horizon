@@ -19,12 +19,25 @@ pub(crate) fn convert_question(state: &RawQuestionState) -> Question {
 }
 
 const QUEUED_TITLE: &str = "The agent asks ";
+const TYPED_ANSWER_HINT: &str = "For another answer, use Terminal.";
 
 fn question_unit(count: usize) -> &'static str {
     if count == 1 { "question" } else { "questions" }
 }
 
 impl Question {
+    /// The prompt of a card for an open form that shows one question of
+    /// `count` at a time and takes a typed answer in the terminal only
+    /// (CONV-128). `position` starts at 1.
+    #[must_use]
+    pub fn open_form_prompt(position: usize, count: usize) -> String {
+        if count == 1 {
+            TYPED_ANSWER_HINT.to_owned()
+        } else {
+            format!("Question {position} of {count}. {TYPED_ANSWER_HINT}")
+        }
+    }
+
     /// Check the reserved shape on both local and received documents. A
     /// title alone must never turn a fallback into an actionable card.
     pub(crate) fn is_queued(&self) -> bool {
@@ -152,7 +165,9 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
 
     Question {
         title,
-        prompt: None,
+        prompt: form
+            .position
+            .map(|(position, count)| Question::open_form_prompt(position, count)),
         options,
         multi_select: form.is_multi_select,
         tabs,

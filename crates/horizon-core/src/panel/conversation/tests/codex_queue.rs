@@ -52,16 +52,36 @@ fn codex_queue_replays_the_recorded_wait_tick_expiry_and_open_form() {
     terminal.feed_test_bytes(frames.next().expect("open form").as_bytes());
     let lines = extract_terminal_lines(&terminal, &mut tracker);
     let opened = document::build(AgentKind::Codex, &lines, previous.as_ref());
-    assert!(!opened.blocks.iter().any(|b| matches!(b.body, BlockBody::Question(_))));
-    let prompt = opened.permission_prompt.as_ref().expect("open form");
-    assert_eq!(prompt.kind, horizon_conversation::PermissionPromptKind::Unknown);
-    assert_eq!(prompt.options, []);
-    let card = &prompt.code.as_ref().expect("form text").text;
-    for part in ["1 of 2", "Which color?", "2. Gold", "enter submit"] {
-        assert!(card.contains(part), "{card}");
-    }
+    assert!(opened.permission_prompt.is_none(), "{opened:?}");
+    let Some(BlockBody::Question(card)) = opened.blocks.last().map(|b| &b.body) else {
+        panic!("expected the open form as a question card in {opened:?}");
+    };
+    assert_eq!(card.title, "Which color?");
+    assert_eq!(
+        card.prompt.as_deref(),
+        Some("Question 1 of 2. For another answer, use Terminal.")
+    );
+    assert_eq!(
+        card.options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(),
+        ["Blue", "Gold"]
+    );
+    assert!(matches!(
+        QuestionCardForm::from_question(card),
+        QuestionCardForm::SingleSelect {
+            option_count: 2,
+            free_text_option: None,
+            tab_count: 0,
+            has_cursor: true,
+            ..
+        }
+    ));
+    assert!(opened.validate().is_ok());
     let previous = previous.expect("waiting group");
-    assert_eq!(opened.blocks, previous.blocks[..1], "{opened:?}");
+    assert_eq!(
+        opened.blocks[..opened.blocks.len() - 1],
+        previous.blocks[..1],
+        "{opened:?}"
+    );
     assert!(frames.next().is_none());
 }
 

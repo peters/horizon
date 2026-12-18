@@ -884,6 +884,7 @@ message ClientInput {
     BoardAction board_action = 10;
     DeviceAction device_action = 11;
     OpenWaitingQuestions open_waiting_questions = 13;
+    AnswerOpenQuestion answer_open_question = 14;
   }
   // Set by an away device for raw_bytes that the user typed or pasted in the Terminal view of a mirror. The home
   // writes such bytes as direct terminal input and does not apply the conversation-composer paste guard to them.
@@ -896,6 +897,17 @@ message ClientInput {
 // the terminal shows the notice with `count` waiting questions. The request never answers a question.
 message OpenWaitingQuestions {
   uint32 count = 1;
+}
+
+// Ask the home to choose one listed choice of the question form that Codex shows open in the
+// terminal of the target panel. The home reads the live terminal first. It writes the digit of
+// the choice only when the open form has the digest of the question card that the device shows.
+// `digest` is SHA-256 over the text "horizon-open-question-v1", a zero byte, and then these
+// values, each as a 4-byte big-endian length and its UTF-8 bytes: the title, the prompt (empty
+// when the card has none) and each choice label in order. `option` starts at 1.
+message AnswerOpenQuestion {
+  bytes digest = 1;
+  uint32 option = 2;
 }
 
 // Durable hub watermark acknowledging receipt up to `acked_input_seq` for `device_id`.

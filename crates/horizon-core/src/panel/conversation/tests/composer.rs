@@ -278,6 +278,7 @@ fn raw_review_question() -> RawQuestionState {
                 value: "Blue".to_owned(),
             }],
         }),
+        position: None,
     })
 }
 
@@ -305,6 +306,7 @@ fn raw_custom_other_question(other_option_number: Option<usize>) -> RawQuestionS
         is_multi_select: false,
         cursor_number: Some(1),
         review: None,
+        position: None,
     })
 }
 

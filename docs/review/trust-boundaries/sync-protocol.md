@@ -386,6 +386,25 @@ action.
 The count grants nothing. The home checks the live terminal before it writes
 the one fixed key (see the publisher boundary).
 
+## Answer to an open question
+
+`AnswerOpenQuestion.digest` and `AnswerOpenQuestion.option` (field `14` of
+`ClientInput`) are untrusted.
+
+- `sanitize_client_input` refuses a digest that is not
+  `OPEN_QUESTION_DIGEST_BYTES` (`32`) bytes and an option of `0` or above
+  `MAX_OPEN_QUESTION_OPTION` (`9`). `authorize_input_for_role` permits the
+  payload only for `DeviceRole::Full`. The payload holds no key bytes.
+- The digest is SHA-256 over `horizon-open-question-v1`, one zero byte, then
+  the title, the prompt and each choice label of the question block, each as
+  a 4-byte big-endian length and its UTF-8 bytes. The length prefix keeps two
+  different cards from the same byte sequence.
+- A peer that does not know field `14` decodes an input without a payload,
+  and validation refuses it.
+
+The digest grants nothing. The home compares it with the form in the live
+terminal before it writes one digit (see the publisher boundary).
+
 ## Prompt detail
 
 `PanelSummary.prompt_detail` (field `32`), `PanelSummary.prompt_tool` (field

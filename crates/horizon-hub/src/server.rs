@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     BoardAction, BoardActionKind, BrowserEngine, BrowserWatchDemand, CAPABILITY_BROWSER_ENGINE_V1,
-    CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1, CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload,
-    DeviceRole, DeviceWatchDemand, EnvelopePayload, InputOutcome, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS,
-    MAX_SYNC_TOTAL_PANELS, PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
+    CAPABILITY_CONVERSATION_ANSWER_OPEN_QUESTION_V1, CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1,
+    CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload, DeviceRole, DeviceWatchDemand, EnvelopePayload,
+    InputOutcome, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS, PanelSyncCursor,
+    PanelSyncRequest, ScreenSnapshot, SetSubscription,
 };
 
 use crate::auth::AuthRateLimiter;
@@ -49,6 +50,7 @@ const WAKE_TOKEN: mio::Token = mio::Token(usize::MAX);
 const UNSUPPORTED_BROWSER_ENGINE_DETAIL: &str = "home does not support browser engine choice";
 const UNSUPPORTED_PANEL_RESTART_DETAIL: &str = "home does not support panel restart";
 const UNSUPPORTED_WAITING_QUESTIONS_DETAIL: &str = "home does not open waiting questions";
+const UNSUPPORTED_ANSWER_OPEN_QUESTION_DETAIL: &str = "home does not answer an open question";
 
 pub(crate) struct HubState {
     pub(crate) store: HubStore,
@@ -855,6 +857,12 @@ fn required_node_capability(inp: &ClientInput) -> Option<(&'static str, &'static
             return Some((
                 CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1,
                 UNSUPPORTED_WAITING_QUESTIONS_DETAIL,
+            ));
+        }
+        Some(ClientInputPayload::AnswerOpenQuestion(_)) => {
+            return Some((
+                CAPABILITY_CONVERSATION_ANSWER_OPEN_QUESTION_V1,
+                UNSUPPORTED_ANSWER_OPEN_QUESTION_DETAIL,
             ));
         }
         _ => return None,

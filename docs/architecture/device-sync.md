@@ -1803,6 +1803,53 @@ program can change its screen between the check and the write. The fixed key
 cannot answer a question in that case. The desktops keep the divider without
 an action, because they have the terminal.
 
+### 24. Answer an open question from an away device (`SYNC-171`)
+
+After decision 23 a device can open the question form of Codex, but the form
+was a read-only card. The person could read the question and could not answer
+it without a terminal keyboard. The home now sends a form that it reads
+completely as a question block with the listed choices (CONV-128).
+
+Codex takes the digit of a listed choice as the answer and submits it at once.
+It then opens the next question of the group by itself. A digit that arrives
+late would thus answer a different question. With the selection on `Other`, a
+digit is text of a typed answer.
+
+**Decision.** A device asks the home to choose, and the home proves the
+question before it writes:
+
+- `AnswerOpenQuestion` (field `14` of `ClientInput`) holds a 32-byte digest and
+  a choice from `1` to `9`. It holds no key bytes. Only a **Full access**
+  device can send it.
+- The digest is SHA-256 over the bytes `horizon-open-question-v1`, one zero
+  byte, then the title, the prompt (empty when there is none) and each choice
+  label in order. Each text is a 4-byte big-endian length and its UTF-8 bytes.
+  The prompt holds the position of the question in its group. One digest thus
+  names the question, its position and its choices, and the request needs no
+  separate position or count.
+- The home reads the live terminal when the request arrives. It writes the
+  digit of the choice only when the request is at most 5 seconds old, the
+  panel is a Codex panel, no paste or delayed submit is in progress, the
+  conversation ends with an open form that has its selection on a listed
+  choice, the digest of that form equals the digest of the request and the
+  choice is in the list.
+- In each other case the home writes nothing and returns `Expired`,
+  `TargetMissing`, `Refused` or `PromptStale`. The next document shows the
+  live question, and the person answers that question with a new request.
+- The capability `conversation-answer-open-question-v1` is in the `Hello` of a
+  home that publishes conversations and in the `Welcome` of the hub. A device
+  offers the choices only when `Welcome` has the capability. The hub refuses
+  the request for a home without the capability.
+
+**Limits.** The age check uses the clock of the device, as in decision 23. The
+program can change its screen between the check and the write. Output of the
+program that imitates the complete form and its styles can pass the check;
+the digit then goes to that program as one key. The card has no typed answer
+and no skip: those keys have no proof at program speed, so the person uses
+the terminal for them. A desktop that mirrors a home does not send this
+request. It sends the digit as terminal input, as for each other question
+card, without the live check.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -2015,6 +2062,32 @@ and [CV-132](../testing/procedures/conversation-view.md).
   shows the refusal for an older home. The protocol tests refuse a count on a
   block that is not a divider, a count of `0` or above `64`, and a device
   without **Full access**.
+
+### Answer an open question from an away device (`SYNC-171`)
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- open_question`
+and [CV-133](../testing/procedures/conversation-view.md).
+
+- Normal case:
+  `sync_answer_open_question_writes_one_digit_when_the_terminal_shows_that_form`
+  feeds a recorded Codex screen with the open form to a terminal. A request
+  with the digest of that card and the choice `2` returns `Delivered`, and the
+  program gets only the byte `32`.
+  `sync_open_question_digest_has_the_documented_encoding` holds one digest
+  value that each implementation must give.
+- Failure and boundary cases:
+  `sync_answer_open_question_writes_nothing_when_the_terminal_does_not_prove_the_request`
+  shows that a different title, different labels, a choice outside the list,
+  an old request, a pending submit, a form that is gone and a panel of another
+  agent write nothing.
+  `sync_answer_open_question_writes_nothing_when_a_digit_would_be_text` covers
+  the selection on `Other`.
+  `sync_answer_open_question_is_refused_during_a_paste_and_held_during_a_model_change`
+  covers the two input holds of the panel.
+  `sync_hub_refuses_answer_open_question_when_node_lacks_capability_and_forwards_it_otherwise`
+  shows the refusal for an older home. The protocol tests refuse a digest that
+  is not 32 bytes, a choice of `0` or above `9`, and a device without
+  **Full access**.
 
 ### Mandatory verification for changes
 

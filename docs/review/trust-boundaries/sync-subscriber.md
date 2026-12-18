@@ -1092,6 +1092,14 @@ enabled.
   client that offers the action sends only `OpenWaitingQuestions` with the
   count, and only when the hub lists `conversation-waiting-questions-v1`. The
   count proves nothing about the queue. The home makes that check.
+- **Open question card (SYNC-171).** The question block of an open Codex
+  form is untrusted, as each other block. The desktop draws the card with
+  the existing question rules and sends a choice as terminal input, without
+  `AnswerOpenQuestion`. A Device Sync client that sends `AnswerOpenQuestion`
+  sends only the digest of the card that it shows and the number of the
+  choice, and only when the hub lists
+  `conversation-answer-open-question-v1`. The digest proves nothing about the
+  live form. The home makes that check.
 - **Waiting question opener (CONV-127, SYNC-121).** Only a person with Full
   access can ask to open the form. Require a live node, the same panel,
   stream epoch and current document, no resync and no earlier pending

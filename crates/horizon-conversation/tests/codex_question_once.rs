@@ -3,7 +3,7 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, PermissionPrompt, PermissionPromptKind};
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, PermissionPromptKind};
 
 fn build_from_screen(kind: AgentKind, screen: &str) -> ConversationDocument {
     let lines: Vec<&str> = screen.split('\n').collect();
@@ -411,35 +411,29 @@ const OPEN_ONE: &str = include_str!("fixtures/codex-queue-opened-one.txt");
 const FORM_QUESTION: &str = "  \x1b[38;2;99;168;248mWhich fruit?";
 
 #[test]
-fn an_opened_single_question_stays_in_the_fallback_card() {
-    let doc = build_from_screen(AgentKind::Codex, OPEN_ONE);
-    let prompt = doc.permission_prompt.as_ref().expect("fallback");
-    assert_eq!(prompt.title, "Question in Terminal");
-    assert!(prompt.is_terminal_question());
-    for part in ["Which fruit?", "1. Apple", "3. Other", "enter submit"] {
-        assert!(card_text(&doc).contains(part), "{doc:?}");
+fn an_opened_single_question_leaves_the_reply() {
+    // The card with the choices is in `codex_open_form_choices.rs`.
+    for screen in [OPEN_ONE.to_owned(), OPEN_ONE.replace("Which fruit?", "Which of these?")] {
+        let doc = build_from_screen(AgentKind::Codex, &screen);
+        assert!(doc.permission_prompt.is_none(), "{doc:?}");
+        assert!(matches!(
+            doc.blocks.last().map(|b| &b.body),
+            Some(BlockBody::Question(_))
+        ));
+        let reply = agent_text(&doc);
+        assert!(reply.contains("Context compacted"), "{reply}");
+        assert!(doc.status.is_none(), "{doc:?}");
+        for part in [
+            "Queued follow-up",
+            "Which fruit?",
+            "Which of these?",
+            "enter submit",
+            "Working (",
+            "background terminal",
+        ] {
+            assert!(!reply.contains(part), "{part:?} in {reply}");
+        }
     }
-    let reply = agent_text(&doc);
-    assert!(reply.contains("Context compacted"), "{reply}");
-    assert!(doc.status.is_none(), "{doc:?}");
-    for part in [
-        "Queued follow-up",
-        "Which fruit?",
-        "enter submit",
-        "Working (",
-        "background terminal",
-    ] {
-        assert!(!reply.contains(part), "{part:?} in {reply}");
-    }
-    // The question text can contain the word "of".
-    let of = OPEN_ONE.replace("Which fruit?", "Which of these?");
-    let doc = build_from_screen(AgentKind::Codex, &of);
-    assert!(
-        doc.permission_prompt
-            .as_ref()
-            .is_some_and(PermissionPrompt::is_terminal_question)
-    );
-    assert!(!agent_text(&doc).contains("Which of these?"), "{doc:?}");
 }
 
 #[test]

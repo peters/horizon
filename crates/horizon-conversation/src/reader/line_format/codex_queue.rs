@@ -1,5 +1,6 @@
 //! CONV-127 and CONV-128. A waiting group owns a question card. An open
-//! group already has a read-only fallback, so it only ends the reply.
+//! group whose form the program drew completely owns a card with choices.
+//! Any other open group keeps its read-only fallback and only ends the reply.
 
 use super::codex_status::{MAX_DETAIL_ROWS, detail_rows, live_status_rows, status_text};
 use super::codex_tool_rows::is_program_bold;
@@ -7,8 +8,8 @@ use crate::model::{AgentKind, DocumentLimits, PermissionPrompt, PermissionPrompt
 use crate::reader::agent_common::TranscriptBuilder;
 use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
 use crate::reader::common::ActiveBlock;
-use crate::reader::input::{ReaderLimits, TerminalLine};
-use crate::reader::raw::{RawBlock, RawBlockContent, RawQuestionState, RawStatus};
+use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine};
+use crate::reader::raw::{RawBlock, RawBlockContent, RawQuestionForm, RawQuestionOption, RawQuestionState, RawStatus};
 use crate::reader::timing::is_duration_token;
 use crate::reader::wrap::str_display_width;
 
@@ -32,6 +33,17 @@ struct Previews {
     start: usize,
     questions: Vec<String>,
     program_colored: bool,
+}
+
+/// What a group does to the trailing prompt of an unknown kind.
+#[derive(Clone, Copy, Default)]
+pub(super) enum PromptEffect {
+    #[default]
+    Keep,
+    /// A complete form outside a fence names the read-only prompt.
+    Title(&'static str),
+    /// A card with the choices of the form replaces the prompt.
+    Replaced,
 }
 
 pub(super) struct QuestionTail {
@@ -166,10 +178,18 @@ impl QuestionTail {
             Some(_) => (queue, false),
             None => standalone_activity(terminal, lines, queue, last + 1).map_or((queue, false), |idx| (idx, true)),
         };
+        let form = choice_form(
+            terminal,
+            question_row,
+            question,
+            &options[1..options.len() - 1],
+            last,
+            (position + 1, count),
+        );
         Some(Self {
             start,
             after_activity,
-            waiting: None,
+            waiting: form.map(|form| RawBlockContent::Question(RawQuestionState::Parsed(form))),
             status: None,
         })
     }
@@ -247,8 +267,8 @@ impl QuestionTail {
             }
     }
 
-    /// Only a complete form outside a fence can name the existing read-only prompt.
-    pub fn append(&self, builder: &mut TranscriptBuilder<'_, '_>, base: u64) -> Option<&'static str> {
+    /// Only a complete form outside a fence can name or replace the read-only prompt.
+    pub fn append(&self, builder: &mut TranscriptBuilder<'_, '_>, base: u64) -> PromptEffect {
         builder.flush();
         // A count notice keeps the proved status row, so Stop and Escape keep
         // their usual path. A card owns the input field instead.
@@ -258,9 +278,13 @@ impl QuestionTail {
                 id: base.saturating_add(self.start as u64),
                 content: waiting.clone(),
             });
-            None
+            if matches!(waiting, RawBlockContent::Question(RawQuestionState::Parsed(_))) {
+                PromptEffect::Replaced
+            } else {
+                PromptEffect::Keep
+            }
         } else {
-            Some(PermissionPrompt::TERMINAL_QUESTION_TITLE)
+            PromptEffect::Title(PermissionPrompt::TERMINAL_QUESTION_TITLE)
         }
     }
 }
@@ -346,6 +370,88 @@ fn has_choices(rows: &[String]) -> bool {
         }
     }
     selected == 1
+}
+
+/// The label of the last row. Codex adds it to each form for a typed answer.
+const OTHER_LABEL: &str = "Other";
+
+/// Read the choices of an open form for a card (CONV-128). A digit selects
+/// and submits a listed choice only while the selection is on a listed
+/// choice: on the `Other` row Codex takes a digit as typed text. The card
+/// therefore needs the selection that the program draws in bold reverse
+/// video, the bold `enter` key of the footer and an unedited `Other` row.
+/// Any other form stays in the read-only prompt.
+fn choice_form(
+    terminal: &[TerminalLine],
+    question_row: usize,
+    question: &[String],
+    choices: &[String],
+    footer_row: usize,
+    position: (usize, usize),
+) -> Option<RawQuestionForm> {
+    let first_choice = question_row + question.len() + 1;
+    let rows = terminal.get(question_row..=footer_row)?;
+    if rows.iter().any(TerminalLine::has_links)
+        || !is_program_bold(terminal.get(footer_row)?, 2, 2 + "enter".len())
+        || choices.len() > 9
+    {
+        return None;
+    }
+    let (other, listed) = choices.split_last()?;
+    let mut cursor_number = None;
+    let mut options = Vec::with_capacity(listed.len());
+    for (index, row) in listed.iter().enumerate() {
+        let number = index + 1;
+        let text = match row.strip_prefix("  › ") {
+            Some(text) if is_program_selection(terminal.get(first_choice + index)?) => {
+                cursor_number = Some(number);
+                text
+            }
+            Some(_) => return None,
+            None => row.strip_prefix("    ")?,
+        };
+        let label = text.split_once(". ")?.1.trim_end();
+        if label.len() > ReaderLimits::MAX_TEXT_BYTES {
+            return None;
+        }
+        options.push(RawQuestionOption {
+            number,
+            label: label.to_owned(),
+            description: String::new(),
+            is_checked: false,
+        });
+    }
+    let other_label = other.strip_prefix("    ")?.split_once(". ")?.1;
+    let question = question.iter().map(|row| row.trim()).collect::<Vec<_>>().join(" ");
+    if cursor_number.is_none() || other_label != OTHER_LABEL || question.len() > ReaderLimits::MAX_TEXT_BYTES {
+        return None;
+    }
+    Some(RawQuestionForm {
+        tabs: Vec::new(),
+        active_tab: None,
+        question,
+        options,
+        // A typed answer needs several keys that have no proof at program
+        // speed, so the card offers the listed choices only.
+        other_option_number: None,
+        submit_option_number: None,
+        is_multi_select: false,
+        cursor_number,
+        review: None,
+        position: Some(position),
+    })
+}
+
+/// Codex draws the selected row of a form in bold reverse video.
+fn is_program_selection(line: &TerminalLine) -> bool {
+    let marker = "  ".len();
+    line.has_ansi()
+        && line.runs.iter().any(|run| {
+            run.start <= marker
+                && run.end > marker
+                && run.link_uri.is_none()
+                && run.attributes.contains(CellAttributes::BOLD | CellAttributes::INVERSE)
+        })
 }
 
 fn parse_count(row: &str) -> Option<(usize, Option<u16>)> {
