@@ -1627,6 +1627,13 @@ the single S3 scroll-anchor path (`CONV-69`):
   same, only the offset changes. At the live bottom there is no position
   to restore.
 
+  A network break can leave the subscriber with more text than the
+  terminal mirror. To keep the current paragraph on screen, use the exact
+  loaded page the view painted in this board session. Keep only a weak
+  reference so the view cannot extend the life of a released page. A new
+  connection or a change to the page ends this use. The normal restore
+  then applies. See [the sync decision](device-sync.md).
+
   At a new epoch, the view searches each new document once for the saved
   message. Output during a disconnect can add many pages after that
   message. Thus the old distance from the end cannot bound the search.
@@ -4142,6 +4149,11 @@ Focus reports at a change of view (`CONV-03`):
   `tab_click_in_the_focused_panel_sends_no_focus_report`.
 - Real window: `CV-02` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+For `CONV-111`, run `sync_offline_reader_keeps_the_painted_older_page_until_unsubscribed`.
+The same earlier reply lines stay on screen during the interruption and leave
+when the subscriber drops the panel. [CV-60a](../testing/procedures/conversation-view.md)
+also checks the visible lines, the draft and the single deliberate send.
 
 For `CONV-111`, the tests use a home service and a mirrored panel. The
 restart tests reconnect to the same address. The same part of the

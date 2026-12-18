@@ -230,6 +230,7 @@ pub(super) fn on_session_disconnected(shared: &SharedSub) {
         let fl_wakes = m.folder_list.disconnected();
         let rc_wakes = m.repo_clone.disconnected();
         m.conversation.disconnected();
+        m.invalidate_offline_history_on_failure();
         (
             m.browser_mirrors
                 .values_mut()

@@ -1491,6 +1491,23 @@ receiver keeps the extent of the current tail so the view can ask for them.
 The home still decides whether it has older history, including after a
 `/clear`.
 
+**Read a loaded page during a network break (`SYNC-156`).** The subscriber
+keeps complete pages in memory when it closes the connection. The terminal
+mirror can contain only the latest rows. Reading those rows again can put
+a different reply on screen until the home reconnects.
+
+The view records the live board session and a weak reference to the page
+it painted. Until reconnection, the subscriber may supply that exact page
+for the same role, node and panel. The page must still belong to the subscription.
+The last board must list the source as online. A board reporting that
+the source went offline ends this display. So does a stop, a refusal,
+an ended panel, a new board session or a different page. A retry cannot restore a rejected session. The view
+does not restore a question, a permission prompt or a download from the page.
+The rule changes no capabilities and sends no input. Text selection and
+local code copying remain available. Removing a device ends use of the
+older page. The terminal mirror has its own copy of rows it already
+received. Those rows can still appear in the fallback view.
+
 The reader can put earlier and later commands in the same block when
 it reads more rows. The home keeps the source lines of the commands with
 the page. It sends only the calls that start before the requested line.
@@ -1763,6 +1780,14 @@ the next parse.
   cross-machine checks below are mandatory.
 
 ## Verification
+
+### An older page during a network break
+
+Run `cargo nextest run -p horizon-core -p horizon-ui -- sync_offline_reader_`.
+A loaded page stays visible when the test link drops with the home still
+running. A final board that marks the source offline must block reuse.
+A different panel, a revoked device or an old home cannot reuse it. Check the visible lines in
+[CV-60a](../testing/procedures/conversation-view.md) while the link is down.
 
 ### Classified mirror input
 

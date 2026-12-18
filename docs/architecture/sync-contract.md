@@ -382,6 +382,11 @@ line must leave the new history available. Check
 `sync_history_end_for_an_earlier_tail_does_not_hide_newly_available_lines`
 and `sync_history_reply_for_another_line_cannot_end_or_repeat_the_request`.
 
+For `SYNC-156`, an interrupted desktop may keep painting a loaded page
+while its board session, subscription and page still match. No write,
+request or transfer follows from this display. Check `sync_offline_reader_`
+and [CV-60a](../testing/procedures/conversation-view.md).
+
 ### Conversation pictures
 
 | ID | Requirement | Check | Status |

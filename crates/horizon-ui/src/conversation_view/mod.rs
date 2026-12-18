@@ -28,6 +28,7 @@ pub mod image_cache;
 mod inline;
 mod lane_row;
 mod nav_keys;
+mod offline_history;
 mod outline;
 mod premeasure;
 mod question;
@@ -332,6 +333,7 @@ pub struct ConversationView {
     cache: BlockLayoutCache,
     virtual_list: VirtualListState,
     paging_state: ConversationPagingState,
+    painted_history: Option<offline_history::PaintedHistory>,
     why_strip: why_strip::WhyStripState,
     outline: outline::TurnOutlineState,
     toggled_tool_runs: HashSet<BlockId>,
@@ -391,6 +393,7 @@ impl ConversationView {
             cache: BlockLayoutCache::with_limits(cache_capacity, max_bytes),
             virtual_list: VirtualListState::default(),
             paging_state: ConversationPagingState::default(),
+            painted_history: None,
             why_strip: why_strip::WhyStripState::default(),
             outline: outline::TurnOutlineState::default(),
             toggled_tool_runs: HashSet::new(),

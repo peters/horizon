@@ -119,21 +119,24 @@ impl HorizonApp {
         }
 
         if let Some(sub) = self.sync.subscriber()
-            && sub.hub_supports_conversation()
             && let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id)
+            && let Some(display) = ConversationView::remote_display(
+                self.panel_render_caches.conversation_views.get(&panel_id),
+                sub,
+                &node_id,
+                &remote_panel_id,
+            )
         {
-            let remote_doc = sub
-                .remote_conversation(&node_id, &remote_panel_id)
-                .and_then(|snap| match snap.status {
-                    RemoteConversationStatus::Document(doc) => Some(PreparedRemoteDoc {
-                        doc,
-                        tail_omits_older: snap.has_more_above || snap.history_document.is_some(),
-                        stream_epoch: snap.stream_epoch,
-                        full_generation: snap.full_generation,
-                        unobserved_since: snap.unobserved_since,
-                    }),
-                    RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
-                });
+            let remote_doc = display.snapshot.and_then(|snap| match snap.status {
+                RemoteConversationStatus::Document(doc) => Some(PreparedRemoteDoc {
+                    doc,
+                    tail_omits_older: snap.has_more_above || snap.history_document.is_some(),
+                    stream_epoch: snap.stream_epoch,
+                    full_generation: snap.full_generation,
+                    unobserved_since: snap.unobserved_since,
+                }),
+                RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+            });
             let summary = remote_doc.as_ref().and_then(|prepared| {
                 let agent_active = prepared.doc.status.as_ref().is_some_and(StatusLine::is_active_work);
                 let view = self
@@ -150,6 +153,11 @@ impl HorizonApp {
                 );
                 (!resolved.is_empty()).then_some(resolved)
             });
+            // The body may see a new connection before it paints. Never pass a
+            // disconnected tail to that connection as a live composer document.
+            if !display.live {
+                return (summary, PreparedConversationDoc::Unchecked);
+            }
             return (summary, PreparedConversationDoc::RemoteSnapshot(remote_doc));
         }
 

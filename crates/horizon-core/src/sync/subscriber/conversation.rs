@@ -577,6 +577,8 @@ pub(super) fn apply_conversation_history_page(ctx: &mut SubRun<'_>, msg: Convers
 
 #[cfg(test)]
 mod tests {
+    mod offline;
+
     use horizon_sync_protocol::{CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1};
 
     use horizon_sync_protocol::{

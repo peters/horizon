@@ -12,6 +12,7 @@ pub use self::home_settings::{HomeSettingsError, HomeSettingsPending};
 mod input_receipt;
 use self::input_receipt::enqueue_mem_raw_chunks;
 pub use self::input_receipt::{SyncInputDelivery, SyncInputDispatch, SyncInputReceipt};
+mod offline_history;
 mod panel_files;
 mod queued_questions;
 mod repo_clone;
@@ -706,6 +707,7 @@ fn record_connect_error(shared: &SharedSub, err: &SyncError, using_pairing_code:
         );
     if !keep_auth {
         m.last_failure = Some(failure);
+        m.invalidate_offline_history_on_failure();
     }
     m.last_error = Some(err.to_string());
     terminal_auth
