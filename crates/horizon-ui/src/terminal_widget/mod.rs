@@ -10,6 +10,7 @@ mod render;
 mod resize_budget;
 mod scroll_state;
 mod scrollbar;
+mod text_style;
 mod zoom_boost;
 
 use std::time::{Duration, Instant};
@@ -51,6 +52,11 @@ use self::resize_budget::resize_within_frame_budget;
 pub(crate) use self::scroll_state::{TerminalScrollState, scroll_terminal_to_search_match};
 use self::scroll_state::{reset_scrollback_for_input, vertical_to_combined};
 use self::scrollbar::{render_horizontal_scrollbar, render_scrollbar};
+pub(crate) use self::text_style::register_terminal_faces;
+#[cfg(test)]
+pub(crate) use self::text_style::{
+    TERMINAL_BOLD_FACE, TERMINAL_BOLD_ITALIC_FACE, TERMINAL_ITALIC_FACE, bold_family, bold_italic_family, italic_family,
+};
 use super::primary_selection::PrimarySelection;
 
 pub(super) const FONT_SIZE: f32 = 13.0;

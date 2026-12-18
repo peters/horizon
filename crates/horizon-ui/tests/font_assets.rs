@@ -9,6 +9,9 @@ const FONT_NAMES: &[&str] = &[
     "InterVariable.ttf",
     "InterVariable-Italic.ttf",
     "JetBrainsMono-Regular.ttf",
+    "JetBrainsMono-Bold.ttf",
+    "JetBrainsMono-Italic.ttf",
+    "JetBrainsMono-BoldItalic.ttf",
     "NotoSansCJKsc-Regular.otf",
     "NotoSansSymbols2-Regular.ttf",
 ];
