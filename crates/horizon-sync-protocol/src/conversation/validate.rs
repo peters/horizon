@@ -354,7 +354,21 @@ pub(super) fn divider_label(block: &ConversationBlock) -> VResult<&str> {
     Ok(label)
 }
 
+/// The count of a waiting-questions notice, or `None` for an ordinary block.
+/// Only a divider can carry a count, and the count must fit the question form.
+pub(super) fn waiting_questions(block: &ConversationBlock) -> VResult<Option<u8>> {
+    if block.waiting_questions == 0 {
+        return Ok(None);
+    }
+    let count = u8::try_from(block.waiting_questions)
+        .ok()
+        .filter(|count| block.divider && usize::from(*count) <= DocumentLimits::MAX_QUESTION_TABS)
+        .ok_or(VErr::InvalidPayload("conversation_block.waiting_questions"))?;
+    Ok(Some(count))
+}
+
 pub(crate) fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
+    waiting_questions(block)?;
     let kind = ConversationBlockKind::try_from(block.kind).unwrap_or(ConversationBlockKind::Unspecified);
     match kind {
         ConversationBlockKind::Person | ConversationBlockKind::Agent => {

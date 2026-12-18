@@ -1086,6 +1086,12 @@ enabled.
   payload, even across a fast reconnect. The home checks its own proof
   and consumes it once. A change at the home can invalidate the click
   before delivery. A user must inspect the request in the live terminal.
+- **Count of waiting questions (SYNC-170).** `ConversationBlock.waiting_questions`
+  is untrusted. Validation keeps it only on a divider block and at most `64`.
+  The desktop draws the divider for it and offers no action. A Device Sync
+  client that offers the action sends only `OpenWaitingQuestions` with the
+  count, and only when the hub lists `conversation-waiting-questions-v1`. The
+  count proves nothing about the queue. The home makes that check.
 - **Waiting question opener (CONV-127, SYNC-121).** Only a person with Full
   access can ask to open the form. Require a live node, the same panel,
   stream epoch and current document, no resync and no earlier pending

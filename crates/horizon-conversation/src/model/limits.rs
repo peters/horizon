@@ -416,6 +416,16 @@ fn validate_block(block: &Block) -> Result<usize, DocumentError> {
             check_text_len("divider.label", label, DocumentLimits::MAX_STATUS_BYTES)?;
             Ok(0)
         }
+        BlockBody::QuestionsWaiting(count) => {
+            let count = usize::from(*count);
+            if count == 0 || count > DocumentLimits::MAX_QUESTION_TABS {
+                return Err(DocumentError::TooManyQuestionTabs {
+                    count,
+                    max: DocumentLimits::MAX_QUESTION_TABS,
+                });
+            }
+            Ok(0)
+        }
     }
 }
 

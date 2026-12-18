@@ -194,7 +194,7 @@ fn property_every_real_claude_recording_has_no_banner_chrome_or_doubled_prompts(
                         );
                     }
                 }
-                BlockBody::Question(_) | BlockBody::Divider(_) => {}
+                BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => {}
             }
         }
 
@@ -2387,7 +2387,7 @@ fn collect_all_doc_text(doc: &ConversationDocument) -> String {
                 out.push('\n');
                 out.push_str(label);
             }
-            BlockBody::Question(_) => {}
+            BlockBody::Question(_) | BlockBody::QuestionsWaiting(_) => {}
         }
     }
     out

@@ -1,9 +1,10 @@
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockId, CodeToken, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem,
     Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
+    questions_waiting_label,
 };
 
-use super::validate::divider_label;
+use super::validate::{divider_label, waiting_questions};
 use crate::{
     ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationEmbed, ConversationInline,
     ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionOption,
@@ -68,6 +69,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             tool_calls: Vec::new(),
             question: None,
             divider: false,
+            waiting_questions: 0,
         },
         BlockBody::Agent(nodes) => ConversationBlock {
             id: block.id.line(),
@@ -76,6 +78,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             tool_calls: Vec::new(),
             question: None,
             divider: false,
+            waiting_questions: 0,
         },
         BlockBody::ToolRun(calls) => ConversationBlock {
             id: block.id.line(),
@@ -91,6 +94,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
                 .collect(),
             question: None,
             divider: false,
+            waiting_questions: 0,
         },
         BlockBody::Question(q) => ConversationBlock {
             id: block.id.line(),
@@ -99,23 +103,33 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             tool_calls: Vec::new(),
             question: Some(question_from_model(q)),
             divider: false,
+            waiting_questions: 0,
         },
-        BlockBody::Divider(label) => ConversationBlock {
-            id: block.id.line(),
-            kind: ConversationBlockKind::Agent as i32,
-            nodes: vec![ConversationNode {
-                kind: ConversationNodeKind::Paragraph as i32,
-                inlines: vec![ConversationInline {
-                    text: label.clone(),
-                    style_bits: u32::from(InlineStyle::ITALIC.bits()),
-                    link: None,
-                }],
-                ..Default::default()
+        BlockBody::Divider(label) => divider_block(block.id, label.clone(), 0),
+        BlockBody::QuestionsWaiting(count) => {
+            divider_block(block.id, questions_waiting_label(*count), u32::from(*count))
+        }
+    }
+}
+
+/// A peer that does not know `waiting_questions` shows the label as a divider.
+fn divider_block(id: BlockId, label: String, waiting_questions: u32) -> ConversationBlock {
+    ConversationBlock {
+        id: id.line(),
+        kind: ConversationBlockKind::Agent as i32,
+        nodes: vec![ConversationNode {
+            kind: ConversationNodeKind::Paragraph as i32,
+            inlines: vec![ConversationInline {
+                text: label,
+                style_bits: u32::from(InlineStyle::ITALIC.bits()),
+                link: None,
             }],
-            tool_calls: Vec::new(),
-            question: None,
-            divider: true,
-        },
+            ..Default::default()
+        }],
+        tool_calls: Vec::new(),
+        question: None,
+        divider: true,
+        waiting_questions,
     }
 }
 
@@ -125,8 +139,15 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
 /// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, divider, or required submessage is invalid.
 pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, ProtocolValidationError> {
     let kind = ConversationBlockKind::try_from(pb.kind).unwrap_or(ConversationBlockKind::Unspecified);
+    let waiting = waiting_questions(pb)?;
     let body = match kind {
-        _ if pb.divider => BlockBody::Divider(divider_label(pb)?.to_owned()),
+        _ if pb.divider => {
+            let label = divider_label(pb)?;
+            match waiting {
+                Some(count) => BlockBody::QuestionsWaiting(count),
+                None => BlockBody::Divider(label.to_owned()),
+            }
+        }
         ConversationBlockKind::Person => BlockBody::Person(
             pb.nodes
                 .iter()
@@ -170,10 +191,14 @@ pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, Prot
 /// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, divider, or required submessage is invalid.
 pub fn conversation_block_into_model(mut pb: ConversationBlock) -> Result<Block, ProtocolValidationError> {
     let kind = ConversationBlockKind::try_from(pb.kind).unwrap_or(ConversationBlockKind::Unspecified);
+    let waiting = waiting_questions(&pb)?;
     let body = match kind {
         _ if pb.divider => {
             divider_label(&pb)?;
-            BlockBody::Divider(std::mem::take(&mut pb.nodes[0].inlines[0].text))
+            match waiting {
+                Some(count) => BlockBody::QuestionsWaiting(count),
+                None => BlockBody::Divider(std::mem::take(&mut pb.nodes[0].inlines[0].text)),
+            }
         }
         ConversationBlockKind::Person => BlockBody::Person(
             pb.nodes

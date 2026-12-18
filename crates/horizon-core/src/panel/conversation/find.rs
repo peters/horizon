@@ -6,7 +6,9 @@
 use std::ops::Range;
 
 use horizon_conversation::lane::lane_row_at;
-use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Inline, Node};
+use horizon_conversation::{
+    Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Inline, Node, questions_waiting_label,
+};
 use horizon_terminal::{SearchOptions, search_lines};
 use thiserror::Error;
 
@@ -143,6 +145,9 @@ pub fn block_lines(block: &Block, lane_rows: bool, out: &mut BlockLines) {
             }
         }
         BlockBody::Divider(label) => push_split_lines(label, FindRole::DIVIDER_LABEL, out),
+        BlockBody::QuestionsWaiting(count) => {
+            push_split_lines(&questions_waiting_label(*count), FindRole::DIVIDER_LABEL, out);
+        }
         BlockBody::Question(_) => {}
     }
 }

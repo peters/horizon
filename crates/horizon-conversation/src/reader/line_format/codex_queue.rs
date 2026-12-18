@@ -60,7 +60,7 @@ impl QuestionTail {
             program_colored,
         }) = Self::previews(terminal, lines, end - 3, end, count, lines.get(box_start)?)
         else {
-            return Self::terminal_only(terminal, lines, end);
+            return Self::terminal_only(terminal, lines, end, count);
         };
         Some(Self {
             start,
@@ -78,7 +78,7 @@ impl QuestionTail {
     // An activity update can displace the preview. Require the program's
     // styled keys as well as a colored counter. The notice must not
     // take over the input field or change how Stop handles Escape.
-    fn terminal_only(terminal: &[TerminalLine], lines: &[String], end: usize) -> Option<Self> {
+    fn terminal_only(terminal: &[TerminalLine], lines: &[String], end: usize, count: usize) -> Option<Self> {
         let queue = end.checked_sub(3)?;
         let [header, counter, hint] = terminal.get(queue..end)? else {
             return None;
@@ -98,9 +98,7 @@ impl QuestionTail {
         Some(Self {
             start,
             after_activity: true,
-            waiting: Some(RawBlockContent::Divider(format!(
-                "{label} waiting. Use Shift+Left in Terminal."
-            ))),
+            waiting: Some(RawBlockContent::QuestionsWaiting(u8::try_from(count).ok()?)),
             status: status_text(lines, start),
         })
     }
@@ -238,7 +236,11 @@ impl QuestionTail {
                 Some(ActiveBlock::Tool { closed: true, .. } | ActiveBlock::Result { .. }) => self.after_activity,
                 None => match builder.blocks.last().map(|b| &b.content) {
                     Some(RawBlockContent::Person { .. }) => true,
-                    Some(RawBlockContent::Tool { .. } | RawBlockContent::Divider(_)) => self.after_activity,
+                    Some(
+                        RawBlockContent::Tool { .. }
+                        | RawBlockContent::Divider(_)
+                        | RawBlockContent::QuestionsWaiting(_),
+                    ) => self.after_activity,
                     _ => false,
                 },
                 _ => false,
@@ -248,7 +250,7 @@ impl QuestionTail {
     /// Only a complete form outside a fence can name the existing read-only prompt.
     pub fn append(&self, builder: &mut TranscriptBuilder<'_, '_>, base: u64) -> Option<&'static str> {
         builder.flush();
-        // A divider keeps the proved status row, so Stop and Escape keep
+        // A count notice keeps the proved status row, so Stop and Escape keep
         // their usual path. A card owns the input field instead.
         builder.latest_status.clone_from(&self.status);
         if let Some(waiting) = &self.waiting {

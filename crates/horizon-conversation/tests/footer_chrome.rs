@@ -1614,6 +1614,9 @@ fn collect_document_texts(doc: &ConversationDocument) -> Vec<String> {
             BlockBody::Divider(label) => {
                 out.push(label.clone());
             }
+            BlockBody::QuestionsWaiting(count) => {
+                out.push(horizon_conversation::questions_waiting_label(*count));
+            }
         }
     }
     out

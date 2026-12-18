@@ -39,7 +39,7 @@ pub(super) fn estimate_block_height(
             let opts = (q.options.len() as f32) * (metrics.question_option_min_height + 8.0 * metrics.zoom);
             header + opts
         }
-        BlockBody::Divider(_) => divider_min_height(metrics),
+        BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => divider_min_height(metrics),
     }
 }
 

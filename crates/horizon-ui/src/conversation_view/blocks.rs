@@ -2,7 +2,7 @@
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use horizon_conversation::lane::is_lane_row_candidate;
-use horizon_conversation::{Block, BlockBody, BlockId, ListItem, Node};
+use horizon_conversation::{Block, BlockBody, BlockId, ListItem, Node, questions_waiting_label};
 
 use crate::theme;
 use crate::typeface::Weight;
@@ -68,7 +68,7 @@ pub(super) fn block_node_root<'a>(
             person_bubble_horizontal_metrics(column_width, metrics).1,
         )),
         BlockBody::Agent(nodes) => Some((nodes.as_slice(), column_width)),
-        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => None,
+        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => None,
     }
 }
 
@@ -141,6 +141,7 @@ pub fn render_block(ui: &mut Ui, block: &Block, ctx: &mut BlockRenderCtx<'_, '_,
         BlockBody::ToolRun(calls) => render_tool_run(ui, calls, ctx, None),
         BlockBody::Question(question) => render_question_card(ui, question, ctx),
         BlockBody::Divider(label) => render_divider(ui, label, ctx),
+        BlockBody::QuestionsWaiting(count) => render_divider(ui, &questions_waiting_label(*count), ctx),
     }
 }
 

@@ -375,6 +375,22 @@ input.
   and **Reconnect** on the home, so the program, its arguments, its folder and
   the resumed conversation come from the stored panel of the home only. The home
   advertises `panel-restart-v1` in its `Hello`.
+- **A request to open waiting questions gets one fixed key after a live check (SYNC-170).**
+  `OpenWaitingQuestions` carries an untrusted `count` and no key bytes. The hub
+  forwards it only from a **Full access** device. `waiting_questions::open`
+  returns `Expired` when `created_at_ms` is `0`, in the future or more than
+  `MAX_AGE_MS` (5 seconds) old. It returns `TargetMissing` without a panel or
+  terminal, and `Refused` for a panel that is not Codex and during a paste or a
+  delayed submit of that panel. It then reads the terminal again and builds
+  the conversation. It returns `PromptStale` unless the last block is the
+  notice for the same count. Only then it writes `OPEN_QUEUED_QUESTIONS`
+  (`Shift+Left`). The document of the device never authorizes the key. The
+  model hold applies as for terminal input. Not guaranteed: the timestamp is
+  the clock of the device, the program can redraw between the check and the
+  write, and a perfect copy of the Codex controls in program output can pass
+  the check. The key selects no answer and approves nothing. The home
+  advertises `conversation-waiting-questions-v1` in its `Hello` when it
+  publishes conversations.
 - **Remote browser engine switches accept only live local browser panels and available engines.**
   `SetBrowserEngineAction` carries an untrusted `panel_id` and `engine`.
   The home requires a concrete engine (`Chromium` or `Firefox`) whose backend

@@ -23,6 +23,8 @@ use super::{SessionCtx, send_payload};
 use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
+mod waiting_questions;
+
 /// The longest time that a model change holds the input of its panel. A model change ends in about 40 seconds at
 /// most (settings capture, three confirmations and the settings restore each have a deadline), so this limit applies
 /// only when its outcome never comes back.
@@ -207,7 +209,11 @@ impl HeldPanelInputs {
     pub(super) fn try_hold_at(&mut self, input: ClientInput, now: Instant) -> Hold {
         let is_terminal_input = matches!(
             input.payload,
-            Some(ClientInputPayload::RawBytes(_) | ClientInputPayload::PromptAction(_))
+            Some(
+                ClientInputPayload::RawBytes(_)
+                    | ClientInputPayload::PromptAction(_)
+                    | ClientInputPayload::OpenWaitingQuestions(_)
+            )
         );
         if !is_terminal_input {
             return Hold::Deliver(input);
@@ -768,6 +774,18 @@ pub(super) fn evaluate_panel_input(
             delayed_submit: None,
         };
     }
+    if let Some(ClientInputPayload::OpenWaitingQuestions(open)) = &inp.payload {
+        if oc == InputOutcome::Delivered {
+            held_inputs.purge_expired_pastes(now);
+            let busy = pending_submit || held_inputs.active_pastes.contains_key(&inp.target_panel_id);
+            oc = waiting_questions::open(inp, now_ms, busy, open.count, panel, term);
+        }
+        return PanelInputEvaluation {
+            outcome: oc,
+            detail: None,
+            delayed_submit: None,
+        };
+    }
     if oc == InputOutcome::Delivered
         && let Some(detail) = check_remote_permission_guard(inp, panel, term, held_inputs, now)
     {
@@ -908,12 +926,14 @@ pub(super) fn deliver_panel_input(ctx: &mut SessionCtx<'_>, inp: ClientInput, at
         .as_ref()
         .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
     let now = Instant::now();
-    let pending_submit = matches!(inp.payload, Some(ClientInputPayload::PromptAction(_)))
-        && ctx
-            .rt
-            .pending_prompt_submits
-            .iter()
-            .any(|entry| entry.panel_id == inp.target_panel_id);
+    let pending_submit = matches!(
+        inp.payload,
+        Some(ClientInputPayload::PromptAction(_) | ClientInputPayload::OpenWaitingQuestions(_))
+    ) && ctx
+        .rt
+        .pending_prompt_submits
+        .iter()
+        .any(|entry| entry.panel_id == inp.target_panel_id);
     let eval = evaluate_panel_input(&inp, panel, at_ms, &mut ctx.rt.held_inputs, pending_submit, now);
     if eval.outcome == InputOutcome::Delivered {
         for ready in ctx.rt.held_inputs.note_delivered(&inp, Instant::now()) {

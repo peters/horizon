@@ -366,6 +366,26 @@ Older peers ignore field `39`. A missing field means that the home sends no
 why for the panel. The value is display text only and grants no input or
 action.
 
+## Count of waiting questions
+
+`ConversationBlock.waiting_questions` (field `7`) and
+`OpenWaitingQuestions.count` are untrusted numbers.
+
+- `sanitize_block` refuses a `waiting_questions` value on a block that is not
+  a divider and a value above `MAX_QUESTION_TABS` (`64`). `0` means no count.
+  The decoder gives `BlockBody::QuestionsWaiting` for a count and makes its
+  words from the count, so the label of the peer is validated and then not
+  used.
+- `sanitize_client_input` refuses an `OpenWaitingQuestions` count of `0` or
+  above `64`. `authorize_input_for_role` permits it only for
+  `DeviceRole::Full`. The payload holds no key bytes.
+- A peer that does not know field `7` shows the divider. A peer that does not
+  know field `13` decodes an input without a payload, and validation refuses
+  it.
+
+The count grants nothing. The home checks the live terminal before it writes
+the one fixed key (see the publisher boundary).
+
 ## Prompt detail
 
 `PanelSummary.prompt_detail` (field `32`), `PanelSummary.prompt_tool` (field

@@ -430,7 +430,7 @@ fn count_doc_embeds(doc: &ConversationDocument) -> usize {
 fn count_block_embeds(block: &Block) -> usize {
     match &block.body {
         BlockBody::Person(nodes) | BlockBody::Agent(nodes) => count_nodes_embeds(nodes),
-        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => 0,
+        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => 0,
     }
 }
 

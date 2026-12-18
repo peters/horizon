@@ -312,7 +312,7 @@ pub fn derive_lane_summary(doc: &ConversationDocument) -> Option<LaneSummary> {
                     break;
                 }
             }
-            BlockBody::ToolRun(_) | BlockBody::Question(_) => {}
+            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::QuestionsWaiting(_) => {}
         }
     }
 

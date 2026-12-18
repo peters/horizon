@@ -57,6 +57,10 @@ fn collect_all_text(doc: &ConversationDocument) -> String {
                 out.push_str(text);
                 out.push('\n');
             }
+            BlockBody::QuestionsWaiting(count) => {
+                out.push_str(&horizon_conversation::questions_waiting_label(*count));
+                out.push('\n');
+            }
             BlockBody::Question(q) => {
                 out.push_str(&q.title);
                 out.push('\n');

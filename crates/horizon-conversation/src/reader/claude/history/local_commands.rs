@@ -726,6 +726,7 @@ mod tests {
         doc.blocks.iter().any(|block| match &block.body {
             BlockBody::Person(nodes) | BlockBody::Agent(nodes) => nodes_contain(nodes, needle),
             BlockBody::Divider(label) => label.contains(needle),
+            BlockBody::QuestionsWaiting(_) => false,
             BlockBody::Question(question) => question.prompt.as_deref().is_some_and(|p| p.contains(needle)),
             BlockBody::ToolRun(calls) => calls.iter().any(|c| {
                 c.name.contains(needle) || c.argument.contains(needle) || c.preview.iter().any(|p| p.contains(needle))

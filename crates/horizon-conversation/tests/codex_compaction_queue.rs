@@ -8,7 +8,6 @@ use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, Increment
 const PREVIEWS: &str = include_str!("fixtures/codex-compaction-queue-previews.txt");
 const HIDDEN: &str = include_str!("fixtures/codex-compaction-queue-hidden.txt");
 const DETAIL: &str = "\x1b[2m  └ Making room to continue.\x1b[0m\n";
-const NOTICE: &str = "1 question waiting. Use Shift+Left in Terminal.";
 
 fn lines(screen: &str) -> TerminalLines {
     TerminalLines::from_raw_lines(0, screen.lines())
@@ -21,7 +20,7 @@ fn read(screen: &str) -> ConversationDocument {
 fn has_card_or_notice(doc: &ConversationDocument) -> bool {
     doc.blocks.iter().any(|b| match &b.body {
         BlockBody::Question(_) => true,
-        BlockBody::Divider(text) => text == NOTICE,
+        BlockBody::QuestionsWaiting(count) => *count == 1,
         _ => false,
     })
 }
@@ -83,7 +82,7 @@ fn codex_compaction_above_the_queue_keeps_the_terminal_notice() {
         let doc = read(screen);
         assert_eq!(doc.validate(), Ok(()));
         let (last, earlier) = doc.blocks.split_last().expect("notice");
-        assert_eq!(last.body, BlockBody::Divider(NOTICE.to_owned()), "{doc:?}");
+        assert_eq!(last.body, BlockBody::QuestionsWaiting(1), "{doc:?}");
         assert!(earlier.iter().all(|b| !matches!(b.body, BlockBody::Question(_))));
         assert!(doc.permission_prompt.is_none());
         assert_no_live_rows(&doc);

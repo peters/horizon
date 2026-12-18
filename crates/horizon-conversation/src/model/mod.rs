@@ -110,7 +110,9 @@ impl ConversationDocument {
     pub fn has_embeds(&self) -> bool {
         self.blocks.iter().any(|block| match &block.body {
             BlockBody::Person(nodes) | BlockBody::Agent(nodes) => nodes_contain_embed(nodes, 0),
-            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => false,
+            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => {
+                false
+            }
         })
     }
 }
@@ -193,6 +195,26 @@ pub enum BlockBody {
     Question(Question),
     /// A quiet session boundary divider (for example `"Conversation cleared"` or `"Conversation compacted"`).
     Divider(String),
+    /// Codex shows only the count of its waiting questions and not their text (CONV-127).
+    ///
+    /// Only the reader makes this block, after it proves the notice of the program. A divider
+    /// with the same words proves nothing, because an agent can write them.
+    QuestionsWaiting(u8),
+}
+
+impl BlockBody {
+    /// Whether this block reads as a quiet divider.
+    #[must_use]
+    pub fn is_divider(&self) -> bool {
+        matches!(self, Self::Divider(_) | Self::QuestionsWaiting(_))
+    }
+}
+
+/// The words of a [`BlockBody::QuestionsWaiting`] block, which reads as a divider.
+#[must_use]
+pub fn questions_waiting_label(count: u8) -> String {
+    let unit = if count == 1 { "question" } else { "questions" };
+    format!("{count} {unit} waiting. Use Shift+Left in Terminal.")
 }
 
 /// Canonical [`ToolCall::name`] used for background command or task completion

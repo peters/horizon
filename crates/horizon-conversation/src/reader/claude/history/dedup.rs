@@ -163,9 +163,10 @@ fn block_signature(block: &RawBlock) -> BlockSignature {
             arg: argument.clone(),
         },
         RawBlockContent::Result { plain_lines, .. } => BlockSignature::Result(plain_lines.clone()),
-        RawBlockContent::Person { .. } | RawBlockContent::Question(_) | RawBlockContent::Divider(_) => {
-            BlockSignature::Other
-        }
+        RawBlockContent::Person { .. }
+        | RawBlockContent::Question(_)
+        | RawBlockContent::Divider(_)
+        | RawBlockContent::QuestionsWaiting(_) => BlockSignature::Other,
     }
 }
 

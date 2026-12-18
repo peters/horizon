@@ -12,7 +12,6 @@ const WORKING_DETAIL: &str = include_str!("fixtures/codex-themed-working-detail.
 const QUEUE: &str = include_str!("fixtures/codex-themed-queue.txt");
 const QUEUE_DETAIL: &str = include_str!("fixtures/codex-themed-queue-detail.txt");
 const ALL: [&str; 5] = [WORKING, WORKING_RULE, WORKING_DETAIL, QUEUE, QUEUE_DETAIL];
-const NOTICE: &str = "3 questions waiting. Use Shift+Left in Terminal.";
 const THEMED_KEY: &str = "\x1b[0;1;38;2;224;230;241m";
 const LIVE_TEXT: [&str; 6] = [
     "esc to interrupt",
@@ -37,7 +36,7 @@ fn text(doc: &ConversationDocument) -> String {
 
 fn reply_blocks(doc: &ConversationDocument) -> &[Block] {
     match doc.blocks.last().map(|b| &b.body) {
-        Some(BlockBody::Divider(_)) => &doc.blocks[..doc.blocks.len() - 1],
+        Some(BlockBody::QuestionsWaiting(_)) => &doc.blocks[..doc.blocks.len() - 1],
         _ => &doc.blocks,
     }
 }
@@ -89,15 +88,18 @@ fn codex_themed_count_only_queue_points_to_terminal() {
     for screen in [QUEUE, QUEUE_DETAIL] {
         let doc = read(screen);
         let last = doc.blocks.last().expect("notice");
-        assert_eq!(last.body, BlockBody::Divider(NOTICE.to_owned()), "{doc:?}");
+        assert_eq!(last.body, BlockBody::QuestionsWaiting(3), "{doc:?}");
         assert!(!doc.blocks.iter().any(|b| matches!(b.body, BlockBody::Question(_))));
         // Any count of questions gives the same notice.
-        for count in ["1 question", "12 questions"] {
-            let changed = read(&screen.replace("3 questions", count));
-            let notice = format!("{count} waiting. Use Shift+Left in Terminal.");
+        for (label, count) in [("1 question", 1), ("12 questions", 12)] {
+            let changed = read(&screen.replace("3 questions", label));
             assert_eq!(
                 changed.blocks.last().map(|b| &b.body),
-                Some(&BlockBody::Divider(notice))
+                Some(&BlockBody::QuestionsWaiting(count))
+            );
+            assert_eq!(
+                horizon_conversation::questions_waiting_label(count),
+                format!("{label} waiting. Use Shift+Left in Terminal.")
             );
             assert_eq!(changed.blocks.last().map(|b| b.id), Some(last.id));
         }
@@ -131,10 +133,7 @@ fn codex_themed_rows_need_program_styles() {
     ] {
         let changed = screen.replace(THEMED_KEY, &change);
         let doc = read(&changed);
-        assert!(
-            !doc.blocks.iter().any(|b| matches!(b.body, BlockBody::Divider(_))),
-            "{change:?}"
-        );
+        assert!(!doc.blocks.iter().any(|b| b.body.is_divider()), "{change:?}");
         assert!(text(&doc).contains("shift+←"), "{doc:?}");
     }
     // A detail row that is not dim stays in the reply.
@@ -222,7 +221,7 @@ fn codex_themed_queue_reads_any_neutral_key_color_and_field() {
                 assert_eq!(reply_blocks(&doc), reference.blocks, "{variant}");
                 assert_eq!(
                     doc.blocks.last().map(|b| &b.body),
-                    Some(&BlockBody::Divider(NOTICE.to_owned())),
+                    Some(&BlockBody::QuestionsWaiting(3)),
                     "{variant}"
                 );
                 assert!(doc.status.as_ref().is_some_and(StatusLine::is_active_work));

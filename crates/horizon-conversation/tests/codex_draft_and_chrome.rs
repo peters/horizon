@@ -9,7 +9,9 @@ use std::path::PathBuf;
 
 use horizon_conversation::build_paged_document;
 use horizon_conversation::document::{IncrementalDocumentBuilder, build};
-use horizon_conversation::model::{AgentKind, BlockBody, ConversationDocument, Node, PermissionPromptKind};
+use horizon_conversation::model::{
+    AgentKind, BlockBody, ConversationDocument, Node, PermissionPromptKind, questions_waiting_label,
+};
 use horizon_conversation::reader::{AgentInputField, TerminalLines, extract_agent_input_field};
 
 fn load_draft_fixture(file: &str) -> TerminalLines {
@@ -59,6 +61,10 @@ fn all_document_text(doc: &ConversationDocument) -> String {
             }
             BlockBody::Divider(label) => {
                 out.push_str(label);
+                out.push('\n');
+            }
+            BlockBody::QuestionsWaiting(count) => {
+                out.push_str(&questions_waiting_label(*count));
                 out.push('\n');
             }
         }
@@ -138,7 +144,9 @@ fn total_embeds(doc: &ConversationDocument) -> usize {
         .iter()
         .map(|block| match &block.body {
             BlockBody::Person(nodes) | BlockBody::Agent(nodes) => count_nodes(nodes),
-            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => 0,
+            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => {
+                0
+            }
         })
         .sum()
 }

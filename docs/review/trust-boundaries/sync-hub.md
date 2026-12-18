@@ -302,6 +302,13 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   that status to the submitting device, so an older home never gets a board action that it
   cannot read and the action is not dispatched again. The role check for board actions
   (`DeviceRole::Full`) applies before this gate.
+- **Requests to open waiting questions use the same gate.** A `ClientInput` with
+  `OpenWaitingQuestions` needs `CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1`
+  (`"conversation-waiting-questions-v1"`) on the node session. For a node without it, the
+  hub records `InputOutcome::Refused` with detail `"home does not open waiting questions"`.
+  `authorize_input_for_role` permits the payload only for `DeviceRole::Full`, and
+  `sanitize_client_input` refuses a count of `0` or above `64`. The hub does not check the
+  queue. The home does that.
 - **The hub keeps input results until the subscriber confirms receipt.**
   On upgrade, the hub clears the delivery flags that the earlier hub set on enqueue.
   On reconnect, it offers retained results for the authenticated device in sequence order.
