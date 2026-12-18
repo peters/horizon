@@ -81,6 +81,11 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 - **Conversation view is on by default.** `features.conversation_view` defaults
   to `true`, so agent panels stream as structured conversations over
   `conversation-v1` with **Terminal** one click away in the title bar.
+  Canvas zoom keeps the line breaks in conversation blocks. On desktop
+  the letters follow the display resolution from 50 % to 200 %. For
+  larger type in the same panel use **Text size**. This can change the
+  line breaks. To check a blurry reply, compare the same words at the
+  original screen resolution with **Text size** unchanged.
   Escape closes the toolbar **Menu** without sending the key to the panel.
   In a local board panel, the active tab follows the visible content as soon as
   it changes. **Find** and **Text size** return with **Conversation** where

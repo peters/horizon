@@ -1098,6 +1098,19 @@ the full document in each frame and has no block model.
   block and keeps the scroll position when a height changes.
 - The renderer keeps the text layout of a block. The key is the block ID, the
   content, the wrap width, the zoom and the theme.
+- Canvas zoom scales the whole panel. Magnifying the original letter
+  textures can blur a reply even when its line breaks are right. For
+  conversation blocks, measure in panel points and sample the letters
+  at the display size. Use the actual canvas layer scale from 50 % to
+  200 %. At 100 % and outside that interval use the ordinary layout.
+  This preserves the panel's **Text size**, indents, selection, link
+  bounds, Find results and measured heights.
+- On a cache miss the renderer may lay out the text once more at the
+  display size. It takes only the pixels for matching glyphs. It keeps
+  the original rows even if the second layout wrapped elsewhere.
+  Keep the original pixels for color glyphs, shortened text or a
+  mismatch. A change of scale drops the cached block text. At steady
+  scale reuse that text within the same cache limits.
 - A terminal can paint a growing reply again at a different absolute
   line. Measuring the last reply can use the previous reply's shaped
   text from the same panel to avoid shaping every line again. Keep one
@@ -3420,6 +3433,16 @@ zoom, a short mirror with **View & approve** still shows the question
 and one **Reply** field. A click on its draft focuses that field. Resizing
 with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
+
+For [CV-22](../testing/procedures/conversation-view.md#63-drawing),
+run `cargo nextest run -p horizon-ui -- inline::canvas_tests`.
+At 50 % canvas zoom ordinary letters use the spacing of the smaller
+display type. At 150 % and 200 % each letter samples more pixels.
+The measured lines, indents, links and selection positions stay fixed
+in panel points. Hold the zoom to check reuse, then return to 100 %
+and compare the letter and its hit area with the initial frame.
+Blank lines and explicit breaks keep their size. Check the original
+layout at 25 % and 300 %, and when text ends in an ellipsis.
 
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and

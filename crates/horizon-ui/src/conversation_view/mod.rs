@@ -732,6 +732,7 @@ impl ConversationView {
         if self.cache.sync_atlas_epoch(atlas_epoch) {
             self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
         }
+        self.cache.sync_canvas_scale(inline::raster::scale(ui));
 
         embed_painter.begin_frame(ui.ctx());
         embed_painter.set_document_revision(doc.revision);
