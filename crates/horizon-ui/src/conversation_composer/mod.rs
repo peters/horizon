@@ -91,7 +91,7 @@ pub use self::paint::FieldText;
 use self::paint::{COMPOSER_MARGIN, SECTION_GAP};
 pub use self::recovery::RecoveryStash;
 use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
-use self::slash_popup::SlashPopupState;
+use self::slash_popup::{SlashPopupState, slash_popup_blocked};
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ComposerInlineRefusal {
     message: String,
@@ -631,6 +631,8 @@ pub struct ComposerProps<'a> {
     pub agent_kind: Option<AgentKind>,
     /// Current agent activity state (`Idle`, `Working`, or `Asking`).
     pub agent_state: AgentState,
+    /// The agent works behind the card of waiting questions: Stop shows beside Send.
+    pub stop_behind_card: bool,
     /// Whether the panel's write rule allows the slash-command popup to open.
     pub slash_popup_allowed: bool,
     /// Observed lifecycle of the underlying agent program.
@@ -700,6 +702,7 @@ impl<'a> ComposerProps<'a> {
             id_salt,
             agent_kind: None,
             agent_state: AgentState::Idle,
+            stop_behind_card: false,
             slash_popup_allowed: true,
             process_life: horizon_core::AgentProcessLife::Alive,
             remote_fallback: None,
@@ -768,7 +771,7 @@ pub struct ComposerOutput {
     pub field_height: f32,
     /// Whether the text field content exceeds the 8-line height cap and scrolls.
     pub is_scrolling: bool,
-    /// Whether the primary action button was rendered as the Stop button (`AgentState::Working`).
+    /// Whether the primary action button was rendered as the Stop button.
     pub stop_button_visible: bool,
     /// `true` when the person edited the draft text on this frame (typed,
     /// inserted a newline, stepped history, or clicked the `/` button).
@@ -802,14 +805,6 @@ pub struct ComposerOutput {
     /// Rendered attachment remove-button rectangles, aligned with [`ComposerDraft::attachments`].
     #[cfg(test)]
     pub(crate) attachment_remove_rects: Vec<Option<Rect>>,
-}
-
-/// True while the slash command popup must stay closed.
-fn slash_popup_blocked(state: &ComposerWidgetState, props: &ComposerProps<'_>, panel_state: PanelAgentState) -> bool {
-    !props.slash_popup_allowed
-        || !panel_state.allows_slash_popup()
-        || props.model_change_pending
-        || state.model_picker.is_open()
 }
 
 /// Render the conversation composer and collect [`ComposerAction`]s.

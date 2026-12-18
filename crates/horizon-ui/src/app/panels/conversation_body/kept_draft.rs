@@ -274,6 +274,7 @@ fn show_docked_composer(
             id_salt: &id_salt,
             composer_kbd_id: conversation_composer::composer_text_edit_id(&id_salt),
             agent_state,
+            stop_behind_card: false,
             composer_active,
             composer_enabled,
             sending_hint: None,

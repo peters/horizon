@@ -34,7 +34,12 @@ fn codex_queue_background_note_keeps_the_waiting_card() {
     let titles: Vec<_> = card.tabs.iter().map(|tab| tab.title.as_str()).collect();
     assert_eq!(titles, ["Which fruit?", "Which drink?"]);
     assert_eq!(card.prompt.as_deref(), Some("14s remaining"));
-    assert!(doc.status.is_none() && doc.permission_prompt.is_none());
+    assert!(
+        doc.status
+            .as_ref()
+            .is_some_and(horizon_conversation::StatusLine::is_active_work)
+            && doc.permission_prompt.is_none()
+    );
 
     // The note changes nothing that the earlier layout gave.
     for note in [

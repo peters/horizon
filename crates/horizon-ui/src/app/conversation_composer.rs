@@ -405,6 +405,7 @@ impl HorizonApp {
         let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
             action,
             effective_state: agent_state,
+            status_active: active_status_text(current_doc).is_some(),
         });
         // The waiting card keeps the ordinary paste-and-Enter sequence.
         // An interrupt between these two writes cancels its pending Enter.
@@ -582,6 +583,7 @@ impl HorizonApp {
                 if let Some(path) = classify_interrupt_like_action(OutgoingPanelAction::Composer {
                     action: &select_action,
                     effective_state: agent_state,
+                    status_active: active_status_text(current_doc).is_some(),
                 }) && self.apply_stop_guard(Some(ctx), panel_id, path, current_doc, now)
                     == InterruptDecision::Swallow
                 {

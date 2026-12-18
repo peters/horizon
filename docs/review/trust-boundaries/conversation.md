@@ -1193,7 +1193,10 @@ until validated.
   the agent works and after it returns to idle. A key that writes zero bytes
   does not move the window. `Esc` or `Ctrl+C` to an open permission card,
   question card, or agent overlay (`InterruptPath::CardOrOverlay`) is written
-  at once, and keys that are not interrupt-like are not changed. (b) The
+  at once, and keys that are not interrupt-like are not changed. The card of
+  waiting Codex questions takes no key: a composer key uses the working path
+  when the document has an active status and the idle path when it has none.
+  (b) The
   **Send** button is painted disabled and ignores clicks, so a click on the
   place of **Stop** cannot send a restored prompt. (c) `Enter` sends, unless
   Stop restored the stopped prompt in that window. A text edit by the person
@@ -1248,7 +1251,13 @@ until validated.
   prompt only after its full menu passes the checks outside a fence.
   That title changes no permissions.
   The complete waiting card leaves the main input box available for
-  ordinary messages. The terminal input guard and the
+  ordinary messages. A status row with the bold `esc` of the program
+  between the previews and the queue stays the document status with
+  the card. A copy of that row can look the same. It adds only the
+  **Stop** control and the Stop path for Esc in the message field: one
+  interrupt key and the usual Stop window. It does not change the
+  state, the card, Send or **Answer**. A status row without that proof
+  adds nothing. The terminal input guard and the
   delayed Enter check still apply. Reject a submit or its delayed Enter
   if the original group is no longer current or the local reader has
   unread bytes. Question labels are plain text with

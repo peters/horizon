@@ -2264,7 +2264,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      `crates/horizon-conversation/tests/fixtures/codex-queued.pty`.
      Result: one card shows **The agent asks 2 questions**, **Which color?**,
      **Which shape?** and one **Answer** button. The reply above the card
-     has no second copy of the questions, queue or `Working` row.
+     has no second copy of the questions, queue or `Working` row. The
+     status line above the composer shows the `Working` status, and
+     **Stop** shows to the left of Send (step 20).
   2. Type `2 ideas` in the composer.
      Result: the text stays in the field. The digit selects no option.
   3. Examine the card as the stand-in changes the count of seconds.
@@ -2398,6 +2400,33 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       text. Run
       `cargo nextest run -p horizon-conversation -- codex_queue_after_a_tool_result codex_themed_queue`
       for the synthetic screens.
+  20. Stop the agent while the card shows. Start a fresh stand-in panel
+      with `--stop`. The stand-in counts each Esc key that it gets.
+      1. Examine the composer while the card shows.
+         Result: the card and **Answer** show as in step 1. The status
+         line shows `Working`. **Stop** shows to the left of Send.
+      2. Type `Draft`. Click **Stop**.
+         Result: the stand-in removes the questions and the queue and
+         shows `Interrupt keys received: 1`. The card, the status line
+         and **Stop** go away. `Draft` stays in the field.
+      3. Start a fresh stand-in panel with `--stop`. Type `Draft`.
+         Push Esc two times in less than 300 ms.
+         Result: the count is 1. `Draft` stays in the field.
+      4. Repeat step 3 with an empty field.
+         Result: the count is 1.
+      5. Start a fresh stand-in panel with `--stop`. Type `2 ideas` and
+         click **Answer**.
+         Result: the form opens as in step 5 of this check. The stand-in
+         shows no interrupt count. `2 ideas` stays in the field.
+      6. Run the boundary check. A card whose status row the program
+         does not prove must show no **Stop**, and Esc must follow the
+         earlier rule.
+
+         ```sh
+         cargo nextest run -p horizon-ui -- codex_queue_card
+         ```
+
+         Result: the two tests pass.
 - **CV-142** Open a waiting group during a local redraw (CONV-137).
   1. Follow CV-132 steps 9 and 10 on a local desktop with a fresh test
      panel. Type `Draft 23` while the questions wait. Click **Answer**

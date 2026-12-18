@@ -451,6 +451,8 @@ pub(super) fn paint_option_indicator(painter: &egui::Painter, center: Pos2, sele
 /// Inputs for painting the bottom control row.
 pub(super) struct ActionRowProps<'a> {
     pub(super) agent_state: AgentState,
+    /// Stop shows beside Send: the agent works behind the card of waiting questions.
+    pub(super) stop_behind_card: bool,
     pub(super) process_life: AgentProcessLife,
     pub(super) has_draft: bool,
     pub(super) draft_button: super::unsent::DraftButton,
@@ -556,10 +558,11 @@ pub(super) fn show_action_row(
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if props.agent_state == AgentState::Working {
+            let working = props.agent_state == AgentState::Working;
+            if working || props.stop_behind_card {
                 stop_visible = true;
-                if props.has_draft {
-                    let (clicked, pressed, rect) = paint_send_button(ui, props, true);
+                if props.has_draft || props.stop_behind_card {
+                    let (clicked, pressed, rect) = paint_send_button(ui, props, working);
                     send_button_rect = Some(rect);
                     send_pressed = pressed;
                     if clicked {
@@ -617,7 +620,7 @@ fn command_button(ui: &mut Ui, enabled: bool, width: f32) -> (bool, Rect) {
 }
 
 fn reserve_right_buttons(ui: &mut Ui, props: &ActionRowProps<'_>, row_width: f32, count_width: f32) -> f32 {
-    let buttons = if props.agent_state == AgentState::Working && props.has_draft {
+    let buttons = if props.stop_behind_card || (props.agent_state == AgentState::Working && props.has_draft) {
         2.0
     } else {
         1.0

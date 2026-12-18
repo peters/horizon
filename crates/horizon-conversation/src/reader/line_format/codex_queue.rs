@@ -32,6 +32,9 @@ struct Previews {
     start: usize,
     questions: Vec<String>,
     program_colored: bool,
+    /// The live status between the previews and the queue, when the
+    /// program's bold `esc` proves it.
+    status: Option<RawStatus>,
 }
 
 pub(super) struct QuestionTail {
@@ -58,6 +61,7 @@ impl QuestionTail {
             start,
             questions,
             program_colored,
+            status,
         }) = Self::previews(terminal, lines, end - 3, end, count, lines.get(box_start)?)
         else {
             return Self::terminal_only(terminal, lines, end, count);
@@ -71,7 +75,9 @@ impl QuestionTail {
                 questions,
                 seconds_left,
             })),
-            status: None,
+            // The card owns the input field. A proved status row only
+            // tells the composer that Stop and Escape have work to stop.
+            status,
         })
     }
 
@@ -186,7 +192,11 @@ impl QuestionTail {
         let mut rows = lines.get(base..queue)?;
         let mut preview = take_paragraph(&mut rows)?;
         let preview_start = base + rows.len();
+        let mut status = None;
         if activity_rows(terminal, lines, preview_start, input_rule) == Some(preview.len()) {
+            if live_status_rows(terminal, lines, preview_start, queue - 1) == Some(preview.len()) {
+                status = status_text(lines, preview_start);
+            }
             preview = take_paragraph(&mut rows)?;
         }
 
@@ -220,6 +230,7 @@ impl QuestionTail {
             start,
             questions,
             program_colored,
+            status,
         })
     }
 
@@ -251,7 +262,8 @@ impl QuestionTail {
     pub fn append(&self, builder: &mut TranscriptBuilder<'_, '_>, base: u64) -> Option<&'static str> {
         builder.flush();
         // A count notice keeps the proved status row, so Stop and Escape keep
-        // their usual path. A card owns the input field instead.
+        // their usual path. A card owns the input field. Its status row,
+        // when proved, lets the composer offer Stop beside Send.
         builder.latest_status.clone_from(&self.status);
         if let Some(waiting) = &self.waiting {
             builder.blocks.push(RawBlock {

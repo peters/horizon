@@ -1,7 +1,7 @@
 //! Every composer action and every terminal byte encoding against the
 //! interrupt-like classifier.
 
-use horizon_conversation::{ComposerAction, ForwardedKey, ImageAttachmentData};
+use horizon_conversation::{ComposerAction, ForwardedKey, ImageAttachmentData, QuestionCardForm};
 
 use crate::panel::conversation::composer::PanelAgentState;
 use crate::panel::conversation::stop_guard::{
@@ -25,6 +25,7 @@ fn assert_composer_action_classification() {
             classify_interrupt_like_action(OutgoingPanelAction::Composer {
                 action,
                 effective_state: PanelAgentState::Working,
+                status_active: false,
             }),
             Some(InterruptPath::ComposerWhileWorking)
         );
@@ -32,6 +33,7 @@ fn assert_composer_action_classification() {
             classify_interrupt_like_action(OutgoingPanelAction::Composer {
                 action,
                 effective_state: PanelAgentState::WaitingForInput,
+                status_active: false,
             }),
             Some(InterruptPath::ComposerWhileIdle)
         );
@@ -39,9 +41,25 @@ fn assert_composer_action_classification() {
             classify_interrupt_like_action(OutgoingPanelAction::Composer {
                 action,
                 effective_state: PanelAgentState::OverlayOpen,
+                status_active: false,
             }),
             Some(InterruptPath::CardOrOverlay)
         );
+        // The card of waiting questions takes no key. An active work status
+        // makes the key a Stop, and no status leaves the idle path.
+        for (status_active, path) in [
+            (true, InterruptPath::ComposerWhileWorking),
+            (false, InterruptPath::ComposerWhileIdle),
+        ] {
+            assert_eq!(
+                classify_interrupt_like_action(OutgoingPanelAction::Composer {
+                    action,
+                    effective_state: PanelAgentState::QuestionOpen(QuestionCardForm::Queued),
+                    status_active,
+                }),
+                Some(path)
+            );
+        }
     }
 
     let non_interrupt_actions = [
@@ -79,6 +97,7 @@ fn assert_composer_action_classification() {
             classify_interrupt_like_action(OutgoingPanelAction::Composer {
                 action,
                 effective_state: PanelAgentState::Working,
+                status_active: false,
             }),
             None,
             "non-interrupt composer action {action:?} must not classify as interrupt-like"

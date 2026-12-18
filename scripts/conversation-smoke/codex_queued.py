@@ -26,7 +26,15 @@ def hide_previews(expired: bytes) -> bytes:
     return expired + clear + summary
 
 
-def replay(fd: int, ignore_first: bool, activity: bool, no_preview: bool, busy: bool = False) -> None:
+def interrupted(count: int) -> bytes:
+    """Replace the previews, the status and the queue with the interrupt count."""
+    clear = b"".join(f"\x1b[{row};1H\x1b[2K".encode() for row in range(11, 26))
+    return clear + f"\x1b[21;1H\x1b[2KInterrupt keys received: {count}\x1b[27;3H".encode()
+
+
+def replay(
+    fd: int, ignore_first: bool, activity: bool, no_preview: bool, busy: bool = False, stop: bool = False
+) -> None:
     waiting, tick, expired, opened = RECORDING.read_bytes().removesuffix(FRAME_END).split(FRAME_END)
     if activity:
         waiting = waiting.replace(b"Working", b"Checking colors    ", 1)
@@ -45,11 +53,19 @@ def replay(fd: int, ignore_first: bool, activity: bool, no_preview: bool, busy: 
     # A PTY can split one key across several reads. An extra byte before or
     # after the key fails the check. Never echo the person's input.
     received = b""
+    interrupts = 0
     drafts = (b"Draft\r", b"\x1b[200~Draft\x1b[201~\r") if no_preview else ()
     while chunk := os.read(fd, 64):
         if chunk == b"\x03":
             return
         received += chunk
+        # Esc alone is the interrupt key. The opener starts with Esc, but
+        # its other bytes come in the same write.
+        if stop and received == b"\x1b" and not select.select([fd], [], [], 0.2)[0]:
+            interrupts += 1
+            emit(interrupted(interrupts))
+            received = b""
+            continue
         if any(draft.startswith(received) for draft in drafts):
             if received in drafts:
                 emit(b"\x1b[1;1HOne message received.\x1b[27;3H")
@@ -75,6 +91,7 @@ def main() -> None:
     parser.add_argument("--activity", action="store_true", help="change the activity label between frames")
     parser.add_argument("--no-preview", action="store_true", help="replace the previews when the timer expires")
     parser.add_argument("--busy", action="store_true", help="show the interrupt footer with --no-preview")
+    parser.add_argument("--stop", action="store_true", help="count each Esc key and remove the waiting group")
     args = parser.parse_args()
     if args.busy and not args.no_preview:
         parser.error("--busy requires --no-preview")
@@ -82,7 +99,7 @@ def main() -> None:
     saved = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
-        replay(fd, args.ignore_first, args.activity, args.no_preview, args.busy)
+        replay(fd, args.ignore_first, args.activity, args.no_preview, args.busy, args.stop)
     finally:
         termios.tcsetattr(fd, termios.TCSANOW, saved)
 

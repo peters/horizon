@@ -66,7 +66,13 @@ fn codex_compaction_above_the_queue_keeps_the_waiting_card() {
     assert_eq!(card.title, "The agent asks 1 question");
     let titles: Vec<_> = card.tabs.iter().map(|tab| tab.title.as_str()).collect();
     assert_eq!(titles, ["Which fruit?"]);
-    assert!(doc.status.is_none() && doc.permission_prompt.is_none());
+    // The proved status stays with the card, so that Stop and Escape work.
+    assert!(
+        doc.status
+            .as_ref()
+            .is_some_and(horizon_conversation::StatusLine::is_active_work)
+            && doc.permission_prompt.is_none()
+    );
     assert_no_live_rows(&doc);
 
     // A one-row status gives the same card.

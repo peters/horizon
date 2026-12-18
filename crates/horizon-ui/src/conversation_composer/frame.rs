@@ -705,6 +705,8 @@ fn build_action_row_props<'a>(
     let model_enabled = enabled && click_state == ModelChipClickState::CanOpen;
     ActionRowProps {
         agent_state: props.agent_state,
+        stop_behind_card: props.stop_behind_card
+            && panel_state == PanelAgentState::QuestionOpen(QuestionCardForm::Queued),
         process_life: props.process_life,
         has_draft: !state.draft.is_empty(),
         draft_button: state.draft_button((enabled || props.editing_local_draft()) && !props.model_change_pending),

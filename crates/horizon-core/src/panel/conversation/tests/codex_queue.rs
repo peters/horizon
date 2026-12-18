@@ -43,7 +43,13 @@ fn codex_queue_replays_the_recorded_wait_tick_expiry_and_open_form() {
         );
         assert_eq!(card.options, []);
         assert_eq!(QuestionCardForm::from_question(card), QuestionCardForm::Queued);
-        assert!(doc.status.is_none() && doc.permission_prompt.is_none());
+        // The recorded status has the bold `esc` of the program.
+        assert!(
+            doc.status
+                .as_ref()
+                .is_some_and(horizon_conversation::StatusLine::is_active_work)
+                && doc.permission_prompt.is_none()
+        );
         assert!(doc.validate().is_ok());
         let wire = conversation_block_from_model(block);
         assert_eq!(conversation_block_into_model(wire).as_ref(), Ok(block));

@@ -63,6 +63,37 @@ fn codex_queue_accepts_one_wrapped_question_and_keeps_the_reply() {
 }
 
 #[test]
+fn codex_queue_keeps_a_proved_live_status_with_the_card() {
+    let plain = read(&waiting());
+    assert!(plain.status.is_none());
+    // The program writes the `esc` of the interrupt hint in bold. The card
+    // stays the same, and the status tells the composer that Stop has work.
+    let bold = "esc to interrupt)".replace("esc", "\x1b[1mesc\x1b[0m");
+    for status in [
+        WORK.replace("esc to interrupt)", &bold),
+        format!(
+            "{}\n\x1b[2m  └ Making room to continue.\x1b[0m",
+            "◦ Compacting context (4s • esc to interrupt)".replace("esc to interrupt)", &bold)
+        ),
+    ] {
+        let doc = read(&waiting().replace(WORK, &status));
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(doc.blocks, plain.blocks, "{status}");
+        assert!(doc.permission_prompt.is_none());
+        let live = doc.status.as_ref().expect("live status");
+        assert!(live.is_active_work(), "{live:?}");
+        assert!(live.text.ends_with("esc to interrupt)"), "{live:?}");
+    }
+    // A cut hint has no complete `esc to interrupt)`: no status, same card.
+    let cut = read(&waiting().replace(WORK, "◦ Working (3s • \x1b[1mesc\x1b[0m to int…"));
+    assert!(cut.status.is_none(), "{cut:?}");
+    // Without the status row the card has no status.
+    let idle = read(&waiting().replace(&format!("{WORK}\n\n"), ""));
+    assert_eq!(idle.blocks, plain.blocks);
+    assert!(idle.status.is_none());
+}
+
+#[test]
 fn codex_queue_keeps_the_same_card_across_activity_updates() {
     let queue = QUEUE
         .replace(
