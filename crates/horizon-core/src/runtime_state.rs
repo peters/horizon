@@ -301,6 +301,7 @@ impl RuntimeState {
                 }
                 if let Some(profile) = &mut panel.browser_profile
                     && let Some(session_id) = &mut profile.session_id
+                    && !crate::browser::is_persistent_profile(session_id)
                 {
                     session_id.clone_from(groups.entry(session_id.clone()).or_insert_with(new_local_id));
                 }

@@ -14,6 +14,9 @@ impl HorizonApp {
         if request.duplicate_from.is_none() {
             return Ok(None);
         }
+        if request.isolated {
+            return Err(("invalid_input", "cannot combine isolated with duplicate_from"));
+        }
         let options = self.duplicate_browser_options(request, actor, source_manifest)?;
         request.url.clone_from(&options.command);
         request.backend = options.browser_config.as_ref().map(|config| config.backend);
@@ -30,6 +33,9 @@ impl HorizonApp {
         source_manifest: Option<&manifest::BrowserManifest>,
     ) -> Result<PanelOptions, (&'static str, &'static str)> {
         let refuse = |code, message| Err((code, message));
+        if request.isolated {
+            return refuse("invalid_input", "cannot combine isolated with duplicate_from");
+        }
         if request.target.is_some() || request.backend.is_some() || request.url.is_some() || request.route.is_some() {
             return refuse(
                 "invalid_request",
@@ -214,6 +220,32 @@ mod tests {
                 .expect("URL override")
                 .0,
             "invalid_request"
+        );
+    }
+
+    #[test]
+    fn isolated_flag_cannot_be_combined_with_duplicate_from() {
+        use horizon_core::PanelId;
+        let (_temp, mut app) = crate::app::test_support::test_app();
+        let workspace = app.board.create_workspace("source");
+        let mut request = BrowserCreateRequest::for_tests("agent");
+        request.duplicate_from = Some("source-panel".into());
+        request.isolated = true;
+        let actor = ActorPanel {
+            panel_id: PanelId(9003),
+            workspace_id: workspace,
+        };
+        assert_eq!(
+            app.prepare_browser_duplicate(&mut request, actor, None)
+                .err()
+                .expect("isolated duplicate refused"),
+            ("invalid_input", "cannot combine isolated with duplicate_from")
+        );
+        assert_eq!(
+            app.duplicate_browser_options(&request, actor, None)
+                .err()
+                .expect("isolated duplicate options refused"),
+            ("invalid_input", "cannot combine isolated with duplicate_from")
         );
     }
 }

@@ -425,10 +425,13 @@ pub fn list_profiles(
         let profile_id = decode_profile_dir_name(&dir_name);
         let backends = detect_backends(&path);
         let (size_bytes, entry_count) = measure_dir_contents(&path);
+        let active = active_profile_dirs.contains(&path)
+            || crate::browser::shared_session::is_profile_dir_closing(&path)
+            || crate::browser::shared_session::is_profile_locked_across_processes(profile_root, &profile_id);
         summaries.push(BrowserProfileSummary {
             profile_id,
             backends,
-            active: active_profile_dirs.contains(&path),
+            active,
             has_session_state: entry_count > 0,
             size_bytes,
         });
@@ -451,9 +454,12 @@ pub fn clear_profile_state(
 ) -> Result<(usize, u64), BrowserProfileError> {
     validate_profile_id(profile_id).map_err(BrowserProfileError::InvalidInput)?;
     let profile_dir = resolve_existing_profile_dir(profile_root, profile_id)?;
-    if active_profile_dirs.contains(&profile_dir) {
+    if active_profile_dirs.contains(&profile_dir)
+        || crate::browser::shared_session::is_profile_dir_closing(&profile_dir)
+    {
         return Err(BrowserProfileError::ProfileInUse(profile_id.to_owned()));
     }
+    let _profile_locks = acquire_profile_mutation_locks(profile_root, profile_id)?;
 
     let mut cleared_entries = 0usize;
     let mut removed_bytes = 0u64;
@@ -516,12 +522,32 @@ pub fn delete_profile(
 ) -> Result<u64, BrowserProfileError> {
     validate_profile_id(profile_id).map_err(BrowserProfileError::InvalidInput)?;
     let profile_dir = resolve_existing_profile_dir(profile_root, profile_id)?;
-    if active_profile_dirs.contains(&profile_dir) {
+    if active_profile_dirs.contains(&profile_dir)
+        || crate::browser::shared_session::is_profile_dir_closing(&profile_dir)
+    {
         return Err(BrowserProfileError::ProfileInUse(profile_id.to_owned()));
     }
+    let _profile_locks = acquire_profile_mutation_locks(profile_root, profile_id)?;
     let (removed_bytes, _) = measure_dir_contents(&profile_dir);
     std::fs::remove_dir_all(&profile_dir)?;
     Ok(removed_bytes)
+}
+
+fn acquire_profile_mutation_locks(
+    profile_root: &Path,
+    profile_id: &str,
+) -> Result<crate::browser::shared_session::ProfileMutationLocks, BrowserProfileError> {
+    crate::browser::shared_session::try_lock_existing_profile_locks(profile_root, profile_id).map_err(|error| {
+        match error {
+            crate::browser::shared_session::ProfileMutationLockError::Busy => {
+                BrowserProfileError::ProfileInUse(profile_id.to_owned())
+            }
+            crate::browser::shared_session::ProfileMutationLockError::SymlinkRefused(path) => {
+                BrowserProfileError::SymlinkRefused(path)
+            }
+            crate::browser::shared_session::ProfileMutationLockError::Io(io_error) => BrowserProfileError::Io(io_error),
+        }
+    })
 }
 
 fn resolve_existing_profile_dir(profile_root: &Path, profile_id: &str) -> Result<PathBuf, BrowserProfileError> {
@@ -884,5 +910,175 @@ mod tests {
 
         drop(guard);
         assert!(!is_profile_mutation_pending(&target));
+    }
+
+    #[test]
+    fn default_profile_list_clear_and_delete_refuse_while_active_and_succeed_when_closed() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HorizonHome::from_root(temp.path().join("home"));
+        let root = default_profile_root(&home);
+        let default_dir = create_profile_fixture(&root, crate::browser::DEFAULT_BROWSER_PROFILE_ID);
+        let config = BrowserConfig {
+            command: Some(temp.path().join("missing-chrome").to_string_lossy().into_owned()),
+            profile_root: Some(root.clone()),
+            ..BrowserConfig::default()
+        };
+
+        let mut board = Board::new();
+        let ws = board.create_workspace("web");
+        let panel_id = board
+            .create_panel(
+                crate::panel::PanelOptions {
+                    kind: PanelKind::Browser,
+                    local_id: Some("panel-default".into()),
+                    browser_config: Some(config.clone()),
+                    ..crate::panel::PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("default browser panel");
+
+        let active = active_profile_dirs_for_board(&board, &home, &config);
+        assert!(active.contains(&default_dir));
+
+        let listed = list_profiles(&root, &active).expect("list active");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].profile_id, crate::browser::DEFAULT_BROWSER_PROFILE_ID);
+        assert!(listed[0].active);
+
+        let err = clear_profile_state(&root, crate::browser::DEFAULT_BROWSER_PROFILE_ID, None, &active)
+            .expect_err("refuse clear while active");
+        assert_eq!(err.code(), "profile_in_use");
+        let err = delete_profile(&root, crate::browser::DEFAULT_BROWSER_PROFILE_ID, &active)
+            .expect_err("refuse delete while active");
+        assert_eq!(err.code(), "profile_in_use");
+
+        // Close the panel and wait for its driver teardown to settle.
+        board.close_panel(panel_id);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while board.has_pending_browser_cleanup() && std::time::Instant::now() < deadline {
+            let _ = board.process_output();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!board.has_pending_browser_cleanup());
+
+        let active_after_close = active_profile_dirs_for_board(&board, &home, &config);
+        assert!(active_after_close.is_empty());
+
+        let listed = list_profiles(&root, &active_after_close).expect("list closed");
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].active);
+
+        let (entries, bytes) = clear_profile_state(
+            &root,
+            crate::browser::DEFAULT_BROWSER_PROFILE_ID,
+            None,
+            &active_after_close,
+        )
+        .expect("clear closed default profile");
+        assert_eq!(entries, 2);
+        assert!(bytes > 0);
+        assert!(default_dir.is_dir());
+
+        delete_profile(&root, crate::browser::DEFAULT_BROWSER_PROFILE_ID, &active_after_close)
+            .expect("delete closed default profile");
+        assert!(!default_dir.exists());
+    }
+
+    #[test]
+    fn cross_process_lock_marks_profile_active_and_refuses_offline_clear_and_delete() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("browser-profiles");
+        let default_dir = create_profile_fixture(&root, crate::browser::DEFAULT_BROWSER_PROFILE_ID);
+
+        let lock_path = crate::browser::shared_session::lock_file_path(
+            &root,
+            crate::browser::DEFAULT_BROWSER_PROFILE_ID,
+            "chromium",
+        );
+        let external_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .expect("open lock file");
+        external_lock.try_lock().expect("acquire external lock");
+
+        // Simulate an offline `browser_profile` call (`live_host_notified: false`)
+        // with no in-process active panel dirs while another Horizon process holds `default`.
+        let listed = execute_profile_operation(&root, &BrowserProfileOperation::List, &BTreeSet::new(), false, false);
+        assert!(listed.ok);
+        assert!(!listed.live_host_notified);
+        let profiles = listed.profiles.expect("profiles");
+        assert_eq!(profiles.len(), 1, "hidden .lock file must not appear as a profile");
+        assert_eq!(profiles[0].profile_id, crate::browser::DEFAULT_BROWSER_PROFILE_ID);
+        assert!(
+            profiles[0].active,
+            "profile locked by another Horizon process must report active: true"
+        );
+
+        let cleared = execute_profile_operation(
+            &root,
+            &BrowserProfileOperation::Clear {
+                profile_id: crate::browser::DEFAULT_BROWSER_PROFILE_ID.to_owned(),
+                backend: None,
+            },
+            &BTreeSet::new(),
+            false,
+            false,
+        );
+        assert!(!cleared.ok);
+        assert_eq!(cleared.code.as_deref(), Some("profile_in_use"));
+        assert!(default_dir.join("chromium/Default/Cookies").exists());
+
+        let deleted = execute_profile_operation(
+            &root,
+            &BrowserProfileOperation::Delete {
+                profile_id: crate::browser::DEFAULT_BROWSER_PROFILE_ID.to_owned(),
+            },
+            &BTreeSet::new(),
+            false,
+            false,
+        );
+        assert!(!deleted.ok);
+        assert_eq!(deleted.code.as_deref(), Some("profile_in_use"));
+        assert!(default_dir.exists());
+
+        // Dropping the external lock unblocks listing, clearing, and deletion.
+        drop(external_lock);
+
+        let listed_after =
+            execute_profile_operation(&root, &BrowserProfileOperation::List, &BTreeSet::new(), false, false);
+        assert!(listed_after.ok);
+        let profiles_after = listed_after.profiles.expect("profiles after unlock");
+        assert_eq!(profiles_after.len(), 1);
+        assert!(!profiles_after[0].active);
+
+        let cleared_after = execute_profile_operation(
+            &root,
+            &BrowserProfileOperation::Clear {
+                profile_id: crate::browser::DEFAULT_BROWSER_PROFILE_ID.to_owned(),
+                backend: None,
+            },
+            &BTreeSet::new(),
+            false,
+            false,
+        );
+        assert!(cleared_after.ok);
+        assert_eq!(cleared_after.cleared_entries, Some(2));
+        assert!(default_dir.is_dir());
+
+        let deleted_after = execute_profile_operation(
+            &root,
+            &BrowserProfileOperation::Delete {
+                profile_id: crate::browser::DEFAULT_BROWSER_PROFILE_ID.to_owned(),
+            },
+            &BTreeSet::new(),
+            false,
+            false,
+        );
+        assert!(deleted_after.ok);
+        assert!(!default_dir.exists());
     }
 }

@@ -34,6 +34,10 @@ pub mod remote_usage;
 pub mod route;
 mod route_switch;
 mod shared_session;
+pub(crate) use shared_session::PersistentProfileShutdownGuard;
+pub use shared_session::{
+    DEFAULT_BROWSER_PROFILE_ID, LocalBrowserSessionOptions, is_persistent_profile, prune_idle_closing_profiles,
+};
 mod sync_mirror;
 pub use sync_mirror::{
     MirrorEngineOffer, available_sync_browser_engines, backend_from_sync_browser_engine,
@@ -131,6 +135,7 @@ pub struct BrowserPanelState {
     persisted_config_changed: bool,
     config: BrowserConfig,
     shared_session: Option<Arc<shared_session::ProfileSession>>,
+    retiring_profile_guard: Option<shared_session::PersistentProfileShutdownGuard>,
     teach: Option<TeachMode>,
 }
 
@@ -198,6 +203,7 @@ impl BrowserPanelState {
             persisted_config_changed: false,
             config: BrowserConfig::default(),
             shared_session: None,
+            retiring_profile_guard: None,
             teach: None,
         }
     }
@@ -213,10 +219,15 @@ impl BrowserPanelState {
         config: &BrowserConfig,
         initial_url: Option<String>,
     ) -> crate::error::Result<Self> {
-        Self::start_with_session(panel_local_id.into(), config, initial_url, None)
+        Self::start_local(
+            panel_local_id.into(),
+            config,
+            initial_url,
+            LocalBrowserSessionOptions::default(),
+        )
     }
 
-    /// Restore a profile group or create an isolated browser panel.
+    /// Restore a profile group or open a browser panel on the default profile.
     ///
     /// # Errors
     /// Invalid launch paths cannot be resolved.
@@ -226,14 +237,37 @@ impl BrowserPanelState {
         initial_url: Option<String>,
         session_id: Option<&str>,
     ) -> crate::error::Result<Self> {
+        Self::start_local(
+            panel_local_id,
+            config,
+            initial_url,
+            LocalBrowserSessionOptions {
+                session_id,
+                ..LocalBrowserSessionOptions::default()
+            },
+        )
+    }
+
+    /// Start a local browser panel with explicit session, isolation, and
+    /// restore semantics.
+    ///
+    /// # Errors
+    /// Invalid launch paths or conflicting shared-profile routes are rejected.
+    pub fn start_local(
+        panel_local_id: String,
+        config: &BrowserConfig,
+        initial_url: Option<String>,
+        options: LocalBrowserSessionOptions<'_>,
+    ) -> crate::error::Result<Self> {
         let mut config = route::managed(config).map_err(|error| crate::error::Error::State(error.to_string()))?;
         config = config.resolved_for_launch()?;
         let home = crate::horizon_home::HorizonHome::resolve();
         let profile_root_resolved = retain_effective_profile_root(&mut config, &home.root().join("browser-profiles"));
         let initial_url = initial_url.map(|url| normalize_navigation_target(&url));
         let shared_session = if matches!(config.backend, BackendKind::ChromiumCdp | BackendKind::FirefoxBidi) {
+            let profile_id = shared_session::resolve_profile_id(&config, &home, &panel_local_id, options);
             Some(
-                shared_session::acquire(&config, session_id.unwrap_or(&panel_local_id))
+                shared_session::acquire_for_panel(&config, profile_id, &panel_local_id)
                     .map_err(|error| crate::error::Error::State(error.to_string()))?,
             )
         } else {
@@ -274,6 +308,7 @@ impl BrowserPanelState {
             persisted_config_changed: profile_root_resolved,
             config,
             shared_session,
+            retiring_profile_guard: None,
             teach: None,
         };
         state.launch_session(initial_url);
@@ -425,7 +460,7 @@ impl BrowserPanelState {
         };
         let recovery = session_config.remote.as_ref().map(|request| request.recovery.clone());
         let started = if let Some(group) = &self.shared_session {
-            session::start_shared_session(session_config, group.as_ref().clone())
+            session::start_shared_session(session_config, group.shared_group())
         } else {
             session::start_session(session_config)
         };
@@ -637,33 +672,6 @@ impl BrowserPanelState {
             .is_none_or(|signal| signal.wait(timeout) || signal.force_cleanup(FORCED_CHROME_SHUTDOWN_WAIT))
     }
 
-    /// Permanently close this panel and remove its persistent Chrome profile
-    /// only after the driver has released the profile lock.
-    ///
-    /// The returned signal is what actually starts the profile deletion: it
-    /// must be polled or waited on (see [`BrowserShutdownSignal`]). Dropping
-    /// it leaves the profile on disk permanently.
-    #[must_use = "profile cleanup only starts when the returned signal is polled or waited on"]
-    pub(crate) fn close_permanently(&mut self) -> BrowserShutdownSignal {
-        self.request_shutdown();
-        let profile_id = self.shared_profile_id().unwrap_or(&self.panel_local_id).to_string();
-        let group = self.shared_session.take();
-        let last_panel = group.as_ref().is_none_or(|group| Arc::strong_count(group) == 1);
-        let profile_dir = profile_dir_for_home(&self.config, &crate::horizon_home::HorizonHome::resolve(), &profile_id);
-        let signal = self
-            .take_shutdown_signal()
-            .unwrap_or_else(BrowserShutdownSignal::completed);
-        if !last_panel {
-            return signal;
-        }
-        let signal = signal.with_profile_cleanup(profile_dir);
-        if let Some(group) = group {
-            signal.with_shared_profile_cleanup(group)
-        } else {
-            signal
-        }
-    }
-
     /// Whether a failed/stopped session has fully released its Chrome
     /// process and profile, making Retry safe. Polling is non-blocking so the
     /// recovery placeholder cannot freeze the UI.
@@ -673,12 +681,15 @@ impl BrowserPanelState {
                 return false;
             }
             self.teardown_signal = None;
+            self.retiring_profile_guard = None;
         }
         if !self.is_remote() {
             let home = crate::horizon_home::HorizonHome::resolve();
             let profile_id = self.shared_profile_id().unwrap_or(&self.panel_local_id);
             let profile_dir = profile_dir_for_home(&self.config, &home, profile_id);
-            if manifest::profile::is_profile_mutation_pending(&profile_dir) {
+            if manifest::profile::is_profile_mutation_pending(&profile_dir)
+                || shared_session::is_profile_closing(&self.config, profile_id)
+            {
                 return false;
             }
         }
@@ -1082,6 +1093,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         assert!(!state.submit_navigation("typed.example/page"));
@@ -1135,6 +1147,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         assert!(!state.retry_ready());
@@ -1182,6 +1195,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         state.switch_backend(BackendKind::FirefoxBidi);
@@ -1237,6 +1251,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
         let completion = std::thread::spawn(move || {
             let _ = start_rx.recv();
@@ -1312,6 +1327,7 @@ mod tests {
             },
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         assert!(!state.continue_pending_relaunch());
@@ -1409,6 +1425,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         state.hand_back();
@@ -1458,6 +1475,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         let output = state.drain_events();
@@ -1506,6 +1524,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         assert_eq!(state.display_url(), "https://example.com/requested");
@@ -1557,6 +1576,7 @@ mod tests {
             config: BrowserConfig::default(),
             teach: None,
             shared_session: None,
+            retiring_profile_guard: None,
         };
 
         state.clear_agent_state_for_relaunch();

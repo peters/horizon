@@ -346,6 +346,62 @@ fn copying_a_standalone_browser_preserves_its_profile_owner_identity() {
 }
 
 #[test]
+fn copying_a_session_preserves_the_default_persistent_browser_profile_identity() {
+    let mut state = RuntimeState {
+        workspaces: vec![WorkspaceState {
+            panels: vec![
+                PanelState {
+                    local_id: "default-panel".into(),
+                    kind: PanelKind::Browser,
+                    browser_profile: Some(BrowserProfileState {
+                        session_id: Some(crate::browser::DEFAULT_BROWSER_PROFILE_ID.into()),
+                        ..BrowserProfileState::default()
+                    }),
+                    ..PanelState::default()
+                },
+                PanelState {
+                    local_id: "isolated-panel".into(),
+                    kind: PanelKind::Browser,
+                    browser_profile: Some(BrowserProfileState {
+                        session_id: Some("isolated-panel".into()),
+                        ..BrowserProfileState::default()
+                    }),
+                    ..PanelState::default()
+                },
+            ],
+            ..WorkspaceState::default()
+        }],
+        ..RuntimeState::default()
+    };
+
+    state.regenerate_browser_local_ids();
+
+    let default_panel = &state.workspaces[0].panels[0];
+    let isolated_panel = &state.workspaces[0].panels[1];
+    assert_ne!(default_panel.local_id, "default-panel");
+    assert_eq!(
+        default_panel
+            .browser_profile
+            .as_ref()
+            .expect("default profile")
+            .session_id
+            .as_deref(),
+        Some(crate::browser::DEFAULT_BROWSER_PROFILE_ID),
+        "persistent default profile identity stays stable across session copies"
+    );
+    assert_ne!(isolated_panel.local_id, "isolated-panel");
+    assert_eq!(
+        isolated_panel
+            .browser_profile
+            .as_ref()
+            .expect("isolated profile")
+            .session_id
+            .as_deref(),
+        Some(isolated_panel.local_id.as_str())
+    );
+}
+
+#[test]
 fn work_continuation_is_opt_in_and_independent_of_conversation_restore() {
     let legacy: PanelState = serde_yaml::from_str("kind: claude\nresume: last\n").expect("legacy panel");
     assert!(!legacy.work_resume.enabled);

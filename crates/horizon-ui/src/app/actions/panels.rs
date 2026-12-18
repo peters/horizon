@@ -137,9 +137,7 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn close_panel(&mut self, panel_id: PanelId) {
-        if let Some(signal) = self.close_panel_returning_teardown(panel_id) {
-            self.board.retire_browser_shutdown_signal(signal);
-        }
+        let _ = self.close_panel_inner(panel_id, true);
     }
 
     /// Close a panel and hand back its browser teardown signal so the caller
@@ -150,6 +148,14 @@ impl HorizonApp {
         &mut self,
         panel_id: PanelId,
     ) -> Option<horizon_core::browser::BrowserShutdownSignal> {
+        self.close_panel_inner(panel_id, false)
+    }
+
+    fn close_panel_inner(
+        &mut self,
+        panel_id: PanelId,
+        retire_tracked: bool,
+    ) -> Option<horizon_core::browser::BrowserShutdownSignal> {
         self.refresh_remote_recovery_scope();
         self.panel_starts.cancel(panel_id);
         self.panel_restarts.cancel(panel_id);
@@ -159,7 +165,12 @@ impl HorizonApp {
             let transcript = PanelTranscript::for_panel(panel.kind, self.transcript_root.clone(), &panel.local_id)?;
             Some((panel.local_id.clone(), transcript))
         });
-        let teardown = self.board.close_panel_returning_teardown(panel_id);
+        let teardown = if retire_tracked {
+            self.board.close_panel(panel_id);
+            None
+        } else {
+            self.board.close_panel_returning_teardown(panel_id)
+        };
         self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
         self.panel_render_caches.terminal_scroll_state.remove(&panel_id);
         self.panel_render_caches.browser_ui_state.remove(&panel_id);
@@ -297,6 +308,46 @@ impl HorizonApp {
             self.mark_runtime_dirty();
         } else {
             self.open_panel_dir_picker(workspace_id, preset, canvas_pos);
+        }
+    }
+
+    pub(in crate::app) fn open_isolated_browser_in_workspace(
+        &mut self,
+        ctx: &egui::Context,
+        workspace_id: WorkspaceId,
+    ) -> Option<PanelId> {
+        if self.sync.remote_workspace_key(workspace_id).is_some() {
+            self.sync.set_notice(
+                "Isolated local browsers can only be opened in a local workspace.".into(),
+                Instant::now(),
+            );
+            ctx.request_repaint();
+            return None;
+        }
+        let options = PanelOptions {
+            kind: horizon_core::PanelKind::Browser,
+            browser_config: Some(self.template_config.browser.clone()),
+            browser_isolated: true,
+            follows_browser_host: false,
+            ..PanelOptions::default()
+        };
+        match self.create_panel_with_options(options, workspace_id) {
+            Ok(panel_id) => {
+                self.reveal_new_panel(ctx, workspace_id, panel_id);
+                self.mark_runtime_dirty();
+                ctx.request_repaint();
+                Some(panel_id)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not open isolated browser panel");
+                self.sync.set_notice(
+                    "Could not open the isolated browser panel. Check the browser settings on this computer and try again."
+                        .into(),
+                    Instant::now(),
+                );
+                ctx.request_repaint();
+                None
+            }
         }
     }
 

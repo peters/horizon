@@ -108,6 +108,7 @@ struct PanelUiOutcome {
     commit_terminal_resize: bool,
     workspace_assignment: Option<WorkspaceId>,
     duplicate_browser: bool,
+    new_isolated_browser: bool,
     session_rebind_and_restart: Option<AgentSessionBinding>,
     command: Option<PanelCommand>,
     rename_action: RenameEditAction,

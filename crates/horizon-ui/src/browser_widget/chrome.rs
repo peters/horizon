@@ -21,6 +21,9 @@ const CHROME_HEIGHT: f32 = 30.0;
 /// present on a narrow panel.
 const URL_MIN_WIDTH: f32 = 120.0;
 const VIDEO_QUEUE_REJECTED: &str = "browser command queue is full; video command was not queued";
+const ISOLATED_BADGE_LABEL: &str = "Isolated";
+const ISOLATED_BADGE_TOOLTIP: &str =
+    "Isolated browser profile: cookies and site data are isolated to this panel and cleared when closed.";
 
 /// Draw the top strip. Returns whether the URL bar has focus and whether
 /// any chrome widget was clicked this frame (for panel-focus requests).
@@ -81,6 +84,7 @@ pub fn show(
         } else {
             clicked |= zoom_picker(ui, browser, state, interactive);
         }
+        isolated_profile_badge(ui, browser);
         // Measure after the nav buttons so the cap fits the real remainder.
         // The owner name is an unrestricted external string: cap the chip to
         // what the row can spare while keeping the URL bar a usable minimum
@@ -140,6 +144,36 @@ pub fn show(
     }
     clicked |= crate::browser_widget::teach::show(ui, browser, interactive);
     (url_focused, clicked)
+}
+
+/// Whether this panel is a local Chromium or Firefox panel using an isolated
+/// non-persistent profile (not the shared persistent default profile).
+fn is_isolated_local_panel(browser: &BrowserPanelState) -> bool {
+    !browser.is_remote()
+        && !browser.is_remote_host()
+        && !browser.is_sync_mirror()
+        && matches!(browser.backend(), BackendKind::ChromiumCdp | BackendKind::FirefoxBidi)
+        && browser
+            .shared_profile_id()
+            .is_some_and(|id| !horizon_core::browser::is_persistent_profile(id))
+}
+
+fn isolated_profile_badge(ui: &mut Ui, browser: &BrowserPanelState) {
+    if !is_isolated_local_panel(browser) {
+        return;
+    }
+    let inner = egui::Frame::new()
+        .fill(theme::PANEL_BG_ALT())
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(RichText::new(ISOLATED_BADGE_LABEL).size(10.5).color(theme::FG_SOFT()))
+                    .selectable(false),
+            )
+        });
+    inner.inner.on_hover_text_at_pointer(ISOLATED_BADGE_TOOLTIP);
 }
 
 fn zoom_picker(ui: &mut Ui, browser: &BrowserPanelState, state: &mut BrowserUiState, interactive: bool) -> bool {
@@ -1259,5 +1293,72 @@ mod tests {
             "a remote host panel renders the Upload button: {remote_labels:?}"
         );
         remote.stop();
+    }
+
+    #[test]
+    fn isolated_profile_badge_appears_only_for_non_persistent_local_panels() {
+        let mut default_panel =
+            BrowserPanelState::inert_shared_session("p-default", horizon_core::browser::DEFAULT_BROWSER_PROFILE_ID);
+        assert!(
+            !super::is_isolated_local_panel(&default_panel),
+            "default persistent profile must not show the Isolated indicator"
+        );
+        assert!(
+            !notes_of(&mut default_panel)
+                .iter()
+                .any(|note| note == super::ISOLATED_BADGE_LABEL),
+            "default profile chrome must stay uncluttered"
+        );
+
+        let mut isolated_panel = BrowserPanelState::inert_shared_session("p-iso", "p-iso");
+        assert!(
+            super::is_isolated_local_panel(&isolated_panel),
+            "non-persistent local panel must show the Isolated indicator"
+        );
+        assert!(
+            notes_of(&mut isolated_panel)
+                .iter()
+                .any(|note| note == super::ISOLATED_BADGE_LABEL),
+            "isolated profile chrome must render the Isolated pill"
+        );
+        assert!(
+            hover_shows_status(isolated_panel, "isolated to this panel", 720.0),
+            "hovering the Isolated pill must show its explanatory tooltip"
+        );
+
+        let plain_inert = BrowserPanelState::inert();
+        assert!(!super::is_isolated_local_panel(&plain_inert));
+
+        let mut remote = BrowserPanelState::inert_remote("ios_phone", "browserstack");
+        assert!(!super::is_isolated_local_panel(&remote));
+        assert!(
+            !notes_of(&mut remote)
+                .iter()
+                .any(|note| note == super::ISOLATED_BADGE_LABEL)
+        );
+
+        let backend = horizon_core::browser::RemoteHostBackend::new("browser-vm", Some("mail".to_string()))
+            .expect("one SSH name");
+        let mut remote_host = BrowserPanelState::start_remote_host(
+            "panel-iso-remote-host",
+            &horizon_core::browser::BrowserConfig::default(),
+            None,
+            &backend,
+        );
+        assert!(!super::is_isolated_local_panel(&remote_host));
+        assert!(
+            !notes_of(&mut remote_host)
+                .iter()
+                .any(|note| note == super::ISOLATED_BADGE_LABEL)
+        );
+        remote_host.stop();
+
+        let (mut mirror, _link) = BrowserPanelState::synced_mirror("mirror-iso", None, super::SyncDeviceRole::Full);
+        assert!(!super::is_isolated_local_panel(&mirror));
+        assert!(
+            !notes_of(&mut mirror)
+                .iter()
+                .any(|note| note == super::ISOLATED_BADGE_LABEL)
+        );
     }
 }

@@ -140,6 +140,73 @@ fn delete_session_removes_browser_profiles_from_the_saved_profile_root() {
 }
 
 #[test]
+fn delete_session_preserves_default_persistent_profile_while_removing_ephemeral_profiles() {
+    let root_dir = test_root("delete-preserves-default-profile");
+    let root = root_dir.path().to_path_buf();
+    let home = HorizonHome::from_root(root.clone());
+    let store = SessionStore::new(home.clone(), home.config_path());
+    let profile_root = root.join("browser-profiles");
+    let runtime_state = RuntimeState {
+        browser: crate::browser::BrowserConfig {
+            profile_root: Some(profile_root.clone()),
+            ..crate::browser::BrowserConfig::default()
+        },
+        workspaces: vec![WorkspaceState {
+            panels: vec![
+                PanelState {
+                    local_id: "panel-default".to_string(),
+                    name: "Default Browser".to_string(),
+                    kind: PanelKind::Browser,
+                    browser_profile: Some(BrowserProfileState {
+                        root: Some(profile_root.clone()),
+                        session_id: Some(crate::browser::DEFAULT_BROWSER_PROFILE_ID.to_string()),
+                        ..BrowserProfileState::default()
+                    }),
+                    ..PanelState::default()
+                },
+                PanelState {
+                    local_id: "panel-isolated".to_string(),
+                    name: "Isolated Browser".to_string(),
+                    kind: PanelKind::Browser,
+                    browser_profile: Some(BrowserProfileState {
+                        root: Some(profile_root.clone()),
+                        session_id: Some("panel-isolated".to_string()),
+                        ..BrowserProfileState::default()
+                    }),
+                    ..PanelState::default()
+                },
+            ],
+            ..WorkspaceState::default()
+        }],
+        ..RuntimeState::default()
+    };
+    let session = store
+        .create_session_from_runtime(runtime_state)
+        .expect("create session");
+    let config = crate::browser::BrowserConfig {
+        profile_root: Some(profile_root),
+        ..crate::browser::BrowserConfig::default()
+    };
+    let default_dir = crate::browser::profile_dir_for_home(&config, &home, crate::browser::DEFAULT_BROWSER_PROFILE_ID);
+    let isolated_dir = crate::browser::profile_dir_for_home(&config, &home, "panel-isolated");
+    std::fs::create_dir_all(&default_dir).expect("default profile dir");
+    std::fs::write(default_dir.join("Cookies"), b"keep-me").expect("default cookies");
+    std::fs::create_dir_all(&isolated_dir).expect("isolated profile dir");
+    std::fs::write(isolated_dir.join("Cookies"), b"remove-me").expect("isolated cookies");
+
+    store.delete_session(&session.session_id).expect("delete session");
+
+    assert!(
+        default_dir.join("Cookies").exists(),
+        "deleting a saved session must preserve the persistent default browser profile"
+    );
+    assert!(
+        !isolated_dir.exists(),
+        "deleting a saved session must still remove ephemeral isolated profiles"
+    );
+}
+
+#[test]
 #[cfg(unix)]
 fn a_delete_that_fails_keeps_the_newest_board_that_is_not_written() {
     let root_dir = test_root("failed-delete");

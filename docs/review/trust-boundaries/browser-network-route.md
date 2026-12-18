@@ -44,9 +44,15 @@ handler in `crates/horizon-ui/src/app/browser_route_requests.rs`.
    routes never opens it as a direct panel. A saved panel restores behind the
    proxy that it saved. A backend switch keeps the route or is refused.
 4. **One route for each browser process.** One browser process serves every
-   page of a profile group. `shared_session::acquire` refuses a page whose
-   route differs from the route of the running browser (`shared_profile`), and
-   `switch_route` refuses a panel that shares its browser.
+   page of a profile group. Local direct panels use the shared persistent
+   `default` profile, while a routed create uses an isolated panel profile
+   (`panel_local_id`) behind its proxy. `shared_session::acquire` refuses a
+   page whose route differs from the route of the active browser
+   (`shared_profile`). When a `default` panel changes to a route,
+   `switch_route` stops its old tab and driver first and detaches that panel to
+   an isolated routed profile. Sibling direct `default` panels stay untouched.
+   Non-default duplicated shared sessions still refuse `switch_route` with
+   `shared_profile`.
 5. **The old browser stops first.** `switch_route` waits until the previous
    browser of the profile is gone before the replacement starts, so no request
    of the replacement leaves before its proxy applies.

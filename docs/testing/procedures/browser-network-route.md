@@ -125,7 +125,9 @@ apply instead of opening the panel direct.
 
 2. Call `browser_list`.
 
-   Result: The panel shows `route: fixture`.
+   Result: The panel shows `route: fixture`. Because `route` is set, the panel
+   uses an isolated profile instead of the shared `default` profile, so the
+   direct `Browser` panel stays separate.
 
 ### 6.3 R03 — Keep a direct panel direct
 

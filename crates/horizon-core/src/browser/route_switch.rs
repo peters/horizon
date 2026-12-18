@@ -15,8 +15,9 @@ impl BrowserPanelState {
         let mut config = self.config.clone();
         config.backend = backend;
         route::apply(&mut config, self.route().as_ref())?;
+        let profile_id = self.shared_profile_id().unwrap_or(&self.panel_local_id);
         let group = matches!(backend, BackendKind::ChromiumCdp | BackendKind::FirefoxBidi)
-            .then(|| shared_session::acquire(&config, &self.panel_local_id))
+            .then(|| shared_session::acquire_for_panel(&config, profile_id, &self.panel_local_id))
             .transpose()?;
         Ok((config, group))
     }
@@ -46,12 +47,7 @@ impl BrowserPanelState {
         if self.teach.is_some() {
             return Some(route::RouteError::TeachMode);
         }
-        self.shared_session
-            .as_ref()
-            .is_some_and(|session| {
-                shared_session::has_shared_members(&self.config, session) || session.profile_id() != self.panel_local_id
-            })
-            .then_some(route::RouteError::SharedProfile)
+        self.is_shared_session().then_some(route::RouteError::SharedProfile)
     }
 
     /// Stop the exact current driver and start a replacement behind `route`,
@@ -76,15 +72,34 @@ impl BrowserPanelState {
         }
         let mut config = self.config.clone();
         route::apply(&mut config, route)?;
-        if let Some(session) = &self.shared_session {
-            self.shared_session = Some(shared_session::renew(&config, session)?);
-        }
+        let next_session = match &self.shared_session {
+            Some(session) if shared_session::is_persistent_profile(session.profile_id()) => {
+                // Detach from the shared direct persistent profile into an
+                // isolated panel-owned profile behind the requested route so
+                // sibling direct panels stay undisturbed and one browser
+                // process never mixes routes.
+                Some(shared_session::acquire(&config, &self.panel_local_id)?)
+            }
+            Some(session) => Some(shared_session::renew(&config, session)?),
+            None => None,
+        };
         let target = self.relaunch_target();
-        self.config = config;
+        let old_config = std::mem::replace(&mut self.config, config);
+        let old_group = std::mem::replace(&mut self.shared_session, next_session);
         self.persisted_config_changed = true;
         self.frame_slot.clear();
         self.frame_slot.clear_backend_capabilities();
         self.launch_session(target);
+        if let Some(group) = old_group
+            && shared_session::is_persistent_profile(group.profile_id())
+            && Arc::strong_count(&group) == 1
+        {
+            let hold_guard = self
+                .teardown_signal
+                .as_ref()
+                .is_some_and(|signal| !signal.is_complete());
+            self.retiring_profile_guard = shared_session::register_closing(&old_config, group, hold_guard);
+        }
         Ok(())
     }
 }
