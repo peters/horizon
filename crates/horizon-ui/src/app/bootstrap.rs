@@ -328,6 +328,7 @@ pub(crate) fn configure_fonts() -> egui::FontDefinitions {
     monospace.insert(2, FONT_NOTO_SYMBOLS.to_owned());
 
     crate::typeface::register_italic_face(&mut fonts);
+    crate::terminal_widget::register_terminal_faces(&mut fonts);
 
     fonts
 }
@@ -387,6 +388,41 @@ mod tests {
         assert_eq!(monospace.get(2).map(String::as_str), Some(FONT_NOTO_SYMBOLS));
         assert!(fonts.font_data.contains_key(FONT_NOTO_CJK));
         assert!(fonts.font_data.contains_key(FONT_NOTO_SYMBOLS));
+    }
+
+    #[test]
+    fn configure_fonts_registers_terminal_style_families_with_monospace_fallbacks() {
+        let fonts = configure_fonts();
+        let monospace = fonts
+            .families
+            .get(&FontFamily::Monospace)
+            .expect("monospace font family");
+
+        for (face_name, family) in [
+            (
+                crate::terminal_widget::TERMINAL_BOLD_FACE,
+                crate::terminal_widget::bold_family(),
+            ),
+            (
+                crate::terminal_widget::TERMINAL_ITALIC_FACE,
+                crate::terminal_widget::italic_family(),
+            ),
+            (
+                crate::terminal_widget::TERMINAL_BOLD_ITALIC_FACE,
+                crate::terminal_widget::bold_italic_family(),
+            ),
+        ] {
+            assert!(
+                fonts.font_data.contains_key(face_name),
+                "terminal face {face_name} must be registered"
+            );
+            let chain = fonts
+                .families
+                .get(&family)
+                .expect("terminal style family must be registered");
+            assert_eq!(chain.first().map(String::as_str), Some(face_name));
+            assert_eq!(&chain[1..], monospace.as_slice());
+        }
     }
 
     #[test]

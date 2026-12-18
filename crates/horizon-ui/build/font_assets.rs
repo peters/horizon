@@ -2,11 +2,15 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-// These paths must match the fonts embedded by src/app/bootstrap.rs and src/typeface.rs.
+// These paths must match the fonts embedded by src/app/bootstrap.rs,
+// src/typeface.rs, and src/terminal_widget/text_style.rs.
 const REQUIRED_FONTS: &[&str] = &[
     "assets/fonts/InterVariable.ttf",
     "assets/fonts/InterVariable-Italic.ttf",
     "assets/fonts/JetBrainsMono-Regular.ttf",
+    "assets/fonts/JetBrainsMono-Bold.ttf",
+    "assets/fonts/JetBrainsMono-Italic.ttf",
+    "assets/fonts/JetBrainsMono-BoldItalic.ttf",
     "assets/fonts/NotoSansCJKsc-Regular.otf",
     "assets/fonts/NotoSansSymbols2-Regular.ttf",
 ];

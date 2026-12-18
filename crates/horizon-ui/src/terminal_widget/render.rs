@@ -8,6 +8,7 @@ use horizon_core::sync::PredictedChar;
 use crate::theme;
 
 use super::grid_viewport::GridViewport;
+use super::text_style::{TerminalFace, TerminalFaces, append_cell_decoration, has_cell_decoration};
 
 struct TextRun {
     line: usize,
@@ -15,6 +16,7 @@ struct TextRun {
     x: f32,
     y: f32,
     fg: Color32,
+    face: TerminalFace,
     text: String,
 }
 
@@ -125,14 +127,20 @@ pub(super) fn render_grid(
 }
 
 #[profiling::function]
-fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, viewport: &GridViewport) -> Vec<Shape> {
+pub(super) fn build_grid_shapes(
+    ui: &egui::Ui,
+    rect: Rect,
+    content: RenderableContent<'_>,
+    viewport: &GridViewport,
+) -> Vec<Shape> {
     // Text runs can legitimately span cells whose background changes later in the line.
     // Keep backgrounds in a separate layer so those later fills never paint over glyphs.
     let mut background_shapes = Vec::new();
     let mut foreground_shapes = Vec::new();
-    let font_id = viewport.font_id();
+    let font_size = viewport.font_size;
 
     ui.fonts_mut(|fonts| {
+        let faces = TerminalFaces::from_definitions(fonts.definitions());
         let mut text_run: Option<TextRun> = None;
         let mut background_run: Option<BackgroundRun> = None;
 
@@ -146,7 +154,7 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
                 1
             };
             let Some(cell_rect) = viewport.cell_span_rect(rect, point.line, point.column.0, width_cells) else {
-                flush_text_run(fonts, &mut foreground_shapes, &font_id, &mut text_run);
+                flush_text_run(fonts, &mut foreground_shapes, faces, font_size, &mut text_run);
                 flush_background_run(&mut background_shapes, &mut background_run);
                 continue;
             };
@@ -156,6 +164,7 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
                 .selection
                 .is_some_and(|selection| selection.contains_cell(&indexed, content.cursor.point, content.cursor.shape));
             let (fg, bg) = cell_colors(indexed.cell, selected, content.colors);
+            let face = TerminalFace::of(indexed.cell.flags);
             let batchable_char = batchable_cell_char(indexed.cell).filter(|_| !has_cell_decoration(indexed.cell));
 
             if cell_is_spacer(indexed.cell) {
@@ -173,9 +182,9 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
             }
 
             if let Some(ch) = batchable_char {
-                let can_continue = text_run
-                    .as_ref()
-                    .is_some_and(|run| run.line == point.line && run.next_column == point.column.0 && run.fg == fg);
+                let can_continue = text_run.as_ref().is_some_and(|run| {
+                    run.line == point.line && run.next_column == point.column.0 && run.fg == fg && run.face == face
+                });
 
                 if can_continue {
                     if let Some(run) = &mut text_run {
@@ -185,7 +194,7 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
                     continue;
                 }
 
-                flush_text_run(fonts, &mut foreground_shapes, &font_id, &mut text_run);
+                flush_text_run(fonts, &mut foreground_shapes, faces, font_size, &mut text_run);
                 if ch != ' ' {
                     let mut text = String::with_capacity(64);
                     text.push(ch);
@@ -195,13 +204,14 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
                         x,
                         y,
                         fg,
+                        face,
                         text,
                     });
                 }
                 continue;
             }
 
-            flush_text_run(fonts, &mut foreground_shapes, &font_id, &mut text_run);
+            flush_text_run(fonts, &mut foreground_shapes, faces, font_size, &mut text_run);
 
             if let Some(text) = cell_text(indexed.cell)
                 && !text.is_empty()
@@ -211,7 +221,7 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
                     Pos2::new(x, y),
                     egui::Align2::LEFT_TOP,
                     text,
-                    font_id.clone(),
+                    faces.font_id(face, font_size),
                     fg,
                 ));
             }
@@ -219,7 +229,7 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
             append_cell_decoration(&mut foreground_shapes, cell_rect, indexed.cell, content.colors, fg);
         }
 
-        flush_text_run(fonts, &mut foreground_shapes, &font_id, &mut text_run);
+        flush_text_run(fonts, &mut foreground_shapes, faces, font_size, &mut text_run);
         flush_background_run(&mut background_shapes, &mut background_run);
     });
 
@@ -414,7 +424,8 @@ fn cell_is_spacer(cell: &Cell) -> bool {
 fn flush_text_run(
     fonts: &mut egui::epaint::text::FontsView<'_>,
     shapes: &mut Vec<Shape>,
-    font_id: &egui::FontId,
+    faces: TerminalFaces,
+    font_size: f32,
     run: &mut Option<TextRun>,
 ) {
     let Some(run) = run.take() else {
@@ -429,7 +440,7 @@ fn flush_text_run(
         Pos2::new(run.x, run.y),
         egui::Align2::LEFT_TOP,
         run.text,
-        font_id.clone(),
+        faces.font_id(run.face, font_size),
         run.fg,
     ));
 }
@@ -478,50 +489,6 @@ fn flush_background_run(shapes: &mut Vec<Shape>, run: &mut Option<BackgroundRun>
 fn merge_shape_layers(mut background_shapes: Vec<Shape>, foreground_shapes: Vec<Shape>) -> Vec<Shape> {
     background_shapes.extend(foreground_shapes);
     background_shapes
-}
-
-fn has_cell_decoration(cell: &Cell) -> bool {
-    cell.flags.intersects(
-        Flags::UNDERLINE
-            | Flags::DOUBLE_UNDERLINE
-            | Flags::UNDERCURL
-            | Flags::DOTTED_UNDERLINE
-            | Flags::DASHED_UNDERLINE
-            | Flags::STRIKEOUT,
-    )
-}
-
-fn append_cell_decoration(
-    shapes: &mut Vec<Shape>,
-    cell_rect: Rect,
-    cell: &Cell,
-    colors: &alacritty_terminal::term::color::Colors,
-    color: egui::Color32,
-) {
-    if cell.flags.intersects(
-        Flags::UNDERLINE
-            | Flags::DOUBLE_UNDERLINE
-            | Flags::UNDERCURL
-            | Flags::DOTTED_UNDERLINE
-            | Flags::DASHED_UNDERLINE,
-    ) {
-        let underline_color = cell
-            .underline_color()
-            .map_or(color, |underline| theme::terminal_color_to_egui(underline, colors));
-        let y = cell_rect.max.y - 1.5;
-        shapes.push(Shape::line_segment(
-            [Pos2::new(cell_rect.min.x, y), Pos2::new(cell_rect.max.x, y)],
-            egui::Stroke::new(1.0_f32, underline_color),
-        ));
-    }
-
-    if cell.flags.contains(Flags::STRIKEOUT) {
-        let y = cell_rect.center().y;
-        shapes.push(Shape::line_segment(
-            [Pos2::new(cell_rect.min.x, y), Pos2::new(cell_rect.max.x, y)],
-            egui::Stroke::new(1.0_f32, color),
-        ));
-    }
 }
 
 #[cfg(test)]
