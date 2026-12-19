@@ -874,6 +874,10 @@ impl HorizonApp {
                                     terminal_selection_drag,
                                     terminal_grid_cache: grid_cache,
                                     terminal_scroll_state: scroll_state,
+                                    terminal_find_highlights: self
+                                        .search_overlay
+                                        .as_ref()
+                                        .and_then(|overlay| overlay.find_highlights_for(panel_id)),
                                     browser_ui_state: browser_state,
                                     device_ui_state: device_state,
                                     browser_shortcuts: browser_shortcuts.as_ref(),

@@ -1,4 +1,5 @@
 mod clipboard_paste;
+mod find_highlight;
 mod grid_viewport;
 mod ime;
 mod input;
@@ -22,6 +23,8 @@ use alacritty_terminal::index::{Column, Line, Point};
 use egui::{Context, FontId, Vec2};
 use horizon_core::{Panel, TerminalGridSize};
 
+use self::find_highlight::paint_find_highlights;
+pub(crate) use self::find_highlight::{FindStep, FindTarget, TerminalFindHighlights, TerminalFindState};
 #[cfg(test)]
 pub(crate) use self::grid_viewport::forbidden_grid_mapping_lines;
 use self::grid_viewport::{
@@ -53,7 +56,9 @@ pub(crate) use self::pty_size::{
 pub(crate) use self::render::TerminalGridCache;
 use self::render::{render_cursor, render_grid, render_predictions};
 use self::resize_budget::resize_within_frame_budget;
-pub(crate) use self::scroll_state::{TerminalScrollState, scroll_terminal_to_search_match};
+pub(crate) use self::scroll_state::{
+    TerminalScrollState, scroll_terminal_to_rows_from_bottom, scroll_terminal_to_search_match,
+};
 use self::scroll_state::{reset_scrollback_for_input, vertical_to_combined};
 use self::scrollbar::{render_horizontal_scrollbar, render_scrollbar};
 pub(crate) use self::text_style::register_terminal_faces;
@@ -107,6 +112,8 @@ pub struct TerminalView<'a> {
     /// Another input of this panel holds the keyboard. The agent keeps its
     /// focus report, and the terminal takes no keys.
     panel_input_has_focus: bool,
+    /// Active find-mode matches for this panel, if any.
+    find_highlights: Option<TerminalFindHighlights<'a>>,
 }
 
 /// Candidate local file paths captured from a terminal `Event::Paste` on a
@@ -161,6 +168,7 @@ impl<'a> TerminalView<'a> {
             conversation_pty_policy: ConversationPtyPolicy::default(),
             canvas_zoom: None,
             panel_input_has_focus: false,
+            find_highlights: None,
         }
     }
 
@@ -199,6 +207,11 @@ impl<'a> TerminalView<'a> {
     /// terminal. The terminal takes no keys in that state.
     pub const fn with_panel_input_focus(mut self, panel_input_has_focus: bool) -> Self {
         self.panel_input_has_focus = panel_input_has_focus;
+        self
+    }
+
+    pub(crate) const fn with_find_highlights(mut self, find_highlights: Option<TerminalFindHighlights<'a>>) -> Self {
+        self.find_highlights = find_highlights;
         self
     }
 
@@ -327,6 +340,14 @@ impl<'a> TerminalView<'a> {
             && let Some(terminal) = self.panel.terminal_mut()
         {
             let history_size = terminal.history_size();
+            let visible_find_highlights = self.find_highlights.map(|find| {
+                terminal.visible_search_highlights(
+                    find.result,
+                    find.current_match,
+                    usize::from(viewport.first.row0),
+                    usize::from(viewport.visible.rows),
+                )
+            });
             let scrollbar_highlighted = interaction.scrollbar.hovered() || interaction.scrollbar.dragged();
             let h_scrollbar_highlighted = interaction
                 .horizontal_scrollbar
@@ -351,6 +372,9 @@ impl<'a> TerminalView<'a> {
                     grid_cache.as_deref_mut(),
                     allow_grid_cache,
                 );
+                if let Some(highlights) = &visible_find_highlights {
+                    paint_find_highlights(ui, interaction.layout.body, highlights, &viewport);
+                }
                 if let Some(span) = hovered_link.as_ref() {
                     link_hover::paint_hover_underline(ui, interaction.layout.body, &viewport, span);
                 }

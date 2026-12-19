@@ -673,11 +673,15 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   scrollbar layout; `terminal_widget/scroll_state.rs` owns per-panel horizontal
   and vertical viewport scroll offsets (`col0`, `row0`), combined scrollback
   plus `row0` navigation (`scroll_rows`, `set_rows`,
-  `reset_scrollback_for_input`, `scroll_terminal_to_search_match`), pure cursor
+  `reset_scrollback_for_input`, `scroll_terminal_to_search_match`,
+  `scroll_terminal_to_rows_from_bottom`), pure cursor
   follow transitions (`follow_step`, `vertical_follow_step`, `band_move`), and
   the two-slot measured cell cache stored in
   `PanelRenderCaches::terminal_scroll_state` as a sibling of
-  `terminal_grid_cache`; the source guard in `terminal_widget/grid_viewport.rs`
+  `terminal_grid_cache`; `terminal_widget/find_highlight.rs` owns single-panel
+  find state (`TerminalFindState`), count formatting, and the separate
+  post-grid highlight paint pass (`paint_find_highlights`) through
+  `GridViewport::cell_span_rect`; the source guard in `terminal_widget/grid_viewport.rs`
   and `app/panels/conversation_pty_width_tests.rs` prevents other production
   modules under `terminal_widget/` or `app/` from performing direct
   cell-to-pixel arithmetic or bypassing `scroll_state.rs` for vertical
