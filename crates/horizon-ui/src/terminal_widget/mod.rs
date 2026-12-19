@@ -4,6 +4,8 @@ mod ime;
 mod input;
 mod keyboard_target;
 mod layout;
+mod link_hover;
+pub(crate) mod open_gate;
 mod open_target;
 mod pty_size;
 mod render;
@@ -219,7 +221,7 @@ impl<'a> TerminalView<'a> {
             interaction.body.request_focus();
         }
         // 2. Pointer input maps with pre-follow offsets and may scroll manually.
-        if pointer_interactive {
+        let hovered_link = if pointer_interactive {
             handle_terminal_pointer_input(
                 ui,
                 self.panel,
@@ -232,8 +234,10 @@ impl<'a> TerminalView<'a> {
                     input_blocked: keyboard.input_blocked,
                     input_blocked_triggered: keyboard.input_blocked_triggered,
                 },
-            );
-        }
+            )
+        } else {
+            None
+        };
         if !is_active_panel && interaction.body.has_focus() && !interaction.body.clicked() {
             interaction.body.surrender_focus();
         }
@@ -343,6 +347,9 @@ impl<'a> TerminalView<'a> {
                     grid_cache.as_deref_mut(),
                     allow_grid_cache,
                 );
+                if let Some(span) = hovered_link.as_ref() {
+                    link_hover::paint_hover_underline(ui, interaction.layout.body, &viewport, span);
+                }
                 if predictive_echo.is_some() {
                     terminal.with_mirror_visible_predictions(|predictions| {
                         if let Some((pred_row, pred_col)) =

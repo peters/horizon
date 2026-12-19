@@ -592,6 +592,23 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: protection of the volume against other code on a pod
     that has it, or an examination of an archive before the restore. This
     boundary was added after the audit of 2026-10-24.
+- [`terminal-click-targets`](trust-boundaries/terminal-click-targets.md) (added
+  after this audit)
+  - Untrusted: terminal text and OSC 8 URIs from any local program, log, or
+    remote host.
+  - Guarantees: `open_gate::decide` classifies targets by text alone, allowing
+    only `http://`, `https://`, local `file:` URLs (empty host or `localhost`),
+    and local paths; other URI schemes are refused and logged by scheme only;
+    relative paths resolve only for local panels with `local_working_directory`
+    and are filtered on synced mirrors; `open_gate::check_file` runs on a named
+    worker thread (`terminal-open-target`), requires a regular file, passes
+    canonical absolute paths, and reveals files with execute bits or launcher
+    extensions (`desktop`, `command`, `app`, `exe`, `appimage`, `jar`, `terminal`,
+    `workflow`, `action`, `scpt`) instead of
+    executing them; hover underlines do no file I/O.
+  - Does not guarantee: what the default desktop program does with a file or
+    web page, that a relative path printed inside a nested `ssh` session names
+    a local file, or that a hovered path exists on disk.
 - [`window-wake`](trust-boundaries/window-wake.md)
   - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
   - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`

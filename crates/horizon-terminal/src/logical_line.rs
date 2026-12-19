@@ -61,6 +61,8 @@ enum Joint {
 
 pub(crate) struct LogicalLine {
     pub(crate) chars: Vec<char>,
+    /// Grid coordinate of each entry in `chars`.
+    pub(crate) points: Vec<Point>,
     /// Index of the clicked cell within `chars`.
     pub(crate) column: usize,
     /// Whether any hard-wrapped rows were joined, so the text differs from
@@ -82,6 +84,7 @@ pub(crate) fn logical_line_at<T>(term: &Term<T>, point: Point, join: RowJoin) ->
     let (first, joints) = logical_line_rows(grid, cols, clicked, join);
 
     let mut chars = Vec::with_capacity(cols * (joints.len() + 1));
+    let mut points = Vec::with_capacity(cols * (joints.len() + 1));
     let mut column = None;
     let mut line = first;
     for index in 0..=joints.len() {
@@ -97,18 +100,32 @@ pub(crate) fn logical_line_at<T>(term: &Term<T>, point: Point, join: RowJoin) ->
             cols
         };
 
-        if line == clicked {
-            if !(start..end).contains(&col) {
-                return None;
-            }
-            column = Some(chars.len() + col - start);
+        if line == clicked && !(start..end).contains(&col) {
+            return None;
         }
-        chars.extend(row_chars(cells, start..end));
+        for cell_col in start..end {
+            let cell = &cells[Column(cell_col)];
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                if line == clicked && cell_col == col {
+                    column = chars.len().checked_sub(1);
+                }
+                continue;
+            }
+            if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            if line == clicked && cell_col == col {
+                column = Some(chars.len());
+            }
+            chars.push(cell.c);
+            points.push(Point::new(line, Column(cell_col)));
+        }
         line += 1;
     }
 
     Some(LogicalLine {
         chars,
+        points,
         column: column?,
         joins_hard_wraps: joints.contains(&Joint::Hard),
     })

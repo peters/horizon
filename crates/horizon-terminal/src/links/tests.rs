@@ -6,7 +6,7 @@ use alacritty_terminal::vte::ansi;
 use super::{find_file_path_at_column, find_url_at_column, hyperlink_at};
 use crate::logical_line::{RowJoin, logical_line_at};
 use crate::test_size::TestSize;
-use crate::{Target, target_at};
+use crate::{Target, TargetSpan, target_at, target_span_at};
 
 fn test_term(rows: usize, cols: usize, bytes: &[u8]) -> Term<VoidListener> {
     let config = term::Config {
@@ -56,7 +56,7 @@ fn target_at_joins_hard_wrapped_url_rows_but_not_paths() {
     assert_eq!(target_at(&term, at(0, 79)), Some(Target::Url(url.clone())));
     assert_eq!(text(target_at(&term, at(1, 3))), Some(url));
     assert_eq!(target_at(&term, at(2, 10)), Some(Target::Path(path)));
-    assert_eq!(target_at(&term, at(3, 3)), None);
+    assert_eq!(target_at(&term, at(3, 3)), Some(Target::Path("c/file.rs".to_string())));
     assert_eq!(text(target_at(&term, at(4, 30))), Some(row_filling_url));
     assert_eq!(text(target_at(&term, at(5, 3))), Some("/tmp/file.rs".to_string()));
 }
@@ -261,4 +261,105 @@ fn sync_pairing_link_preserves_the_target_for_confirmation() {
     let url = format!("https://example.org/?next={link}");
     let term = test_term(4, 80, url.as_bytes());
     assert_eq!(text(target_at(&term, at(0, 32))), Some(url));
+}
+
+#[test]
+fn relative_paths_detected_and_line_col_stripped() {
+    for (input, col, expected) in [
+        ("see crates/x/y.rs:12 here", 6, "crates/x/y.rs"),
+        ("open ./a.txt now", 7, "./a.txt"),
+        ("check ../a/b!", 8, "../a/b"),
+        ("edit Cargo.toml.", 6, "Cargo.toml"),
+        ("at (src/main.rs:10:5)", 8, "src/main.rs"),
+        ("main.c:12:5: error: no", 3, "main.c"),
+        ("src/lib.rs: warning", 2, "src/lib.rs"),
+    ] {
+        let chars: Vec<char> = input.chars().collect();
+        assert_eq!(
+            find_file_path_at_column(&chars, col),
+            Some(expected.to_string()),
+            "input: {input}"
+        );
+    }
+}
+
+#[test]
+fn non_path_tokens_not_detected_as_relative_paths() {
+    for (input, col) in [
+        ("version 1.5 ok", 9),
+        ("tag v2.3.1 ok", 6),
+        ("use e.g. this", 5),
+        ("copy user@host:dir/x now", 7),
+        ("copy user@host:dir/x now", 16),
+        ("set key:value now", 6),
+        ("this and that", 6),
+        ("wait ... done", 6),
+    ] {
+        let chars: Vec<char> = input.chars().collect();
+        assert_eq!(find_file_path_at_column(&chars, col), None, "input: {input}");
+    }
+
+    let term = test_term(4, 80, b"visit https://example.com/a/b.rs now");
+    assert_eq!(
+        target_at(&term, at(0, 12)),
+        Some(Target::Url("https://example.com/a/b.rs".to_string()))
+    );
+}
+
+#[test]
+fn target_span_of_soft_wrapped_url_covers_both_rows() {
+    let url = "https://example.com/very/long";
+    let term = test_term(4, 20, url.as_bytes());
+
+    let span = target_span_at(&term, at(0, 5)).expect("wrapped url span");
+    assert_eq!(
+        span,
+        TargetSpan {
+            target: Target::Url(url.to_string()),
+            cells: vec![(Line(0), 0..=19), (Line(1), 0..=8)],
+        }
+    );
+}
+
+#[test]
+fn target_span_of_path_excludes_line_suffix() {
+    let term = test_term(4, 80, b"at crates/x/y.rs:12 done");
+
+    let span = target_span_at(&term, at(0, 6)).expect("relative path span");
+    assert_eq!(
+        span,
+        TargetSpan {
+            target: Target::Path("crates/x/y.rs".to_string()),
+            cells: vec![(Line(0), 3..=15)],
+        }
+    );
+}
+
+#[test]
+fn target_span_of_osc8_covers_exact_linked_cells() {
+    let term = test_term(4, 40, b"Read \x1b]8;;https://x.ai/terms\x07Terms\x1b]8;;\x07 now");
+
+    let span = target_span_at(&term, at(0, 7)).expect("osc8 span");
+    assert_eq!(
+        span,
+        TargetSpan {
+            target: Target::Hyperlink("https://x.ai/terms".to_string()),
+            cells: vec![(Line(0), 5..=9)],
+        }
+    );
+}
+
+#[test]
+fn target_span_covers_wide_character_and_spacer() {
+    let term = test_term(4, 40, "open /tmp/\u{4e2d}\u{6587}.txt ok".as_bytes());
+
+    // "open " is cols 0..5, "/tmp/" is cols 5..10, '\u{4e2d}' is 10..=11, '\u{6587}' is 12..=13, ".txt" is 14..=17.
+    let span_lead = target_span_at(&term, at(0, 10)).expect("wide char lead cell");
+    let span_spacer = target_span_at(&term, at(0, 11)).expect("wide char spacer cell");
+    let expected = TargetSpan {
+        target: Target::Path("/tmp/\u{4e2d}\u{6587}.txt".to_string()),
+        cells: vec![(Line(0), 5..=17)],
+    };
+    assert_eq!(span_lead, expected);
+    assert_eq!(span_spacer, expected);
 }

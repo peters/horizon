@@ -16,8 +16,12 @@ mod search;
 mod test_size;
 pub mod wrapped_path;
 
-use alacritty_terminal::index::Point;
+use std::ops::RangeInclusive;
+
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Line, Point};
 use alacritty_terminal::term::Term;
+use alacritty_terminal::term::cell::Flags;
 
 pub use links::hyperlink_at;
 pub use search::{MAX_MATCHES, SearchMatch, SearchOptions, search_lines};
@@ -31,7 +35,7 @@ pub enum Target {
     Hyperlink(String),
     /// An `https://`, `http://`, `file://` or `horizon://` URL in the text.
     Url(String),
-    /// An absolute or home-relative file path in the text.
+    /// An absolute, home-relative or working-directory-relative file path in the text.
     Path(String),
 }
 
@@ -45,26 +49,52 @@ impl Target {
     }
 }
 
+/// The cells of a target: one inclusive column range per grid row, in top-to-bottom order.
+pub type CellRanges = Vec<(Line, RangeInclusive<usize>)>;
+
+/// A click target and the grid cells it occupies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TargetSpan {
+    pub target: Target,
+    pub cells: CellRanges,
+}
+
 /// The target under the cell at `point`. OSC 8 hyperlinks take priority over URL or path text. URL
 /// text may continue across rows that a program hard-wrapped; paths follow only the terminal's own
 /// soft wraps.
 #[must_use]
 pub fn target_at<T>(term: &Term<T>, point: Point) -> Option<Target> {
-    if let Some(hyperlink) = hyperlink_at(term, point) {
-        return Some(Target::Hyperlink(hyperlink.uri().to_owned()));
+    target_span_at(term, point).map(|span| span.target)
+}
+
+/// The target and grid cell ranges under the cell at `point`.
+#[must_use]
+pub fn target_span_at<T>(term: &Term<T>, point: Point) -> Option<TargetSpan> {
+    if let Some((uri, cells)) = links::hyperlink_span_at(term, point) {
+        return Some(TargetSpan {
+            target: Target::Hyperlink(uri),
+            cells,
+        });
     }
     // Hard-wrap joints only ever drop blank cells, so a click they leave without a position has no
     // path under it either.
     let line = logical_line_at(term, point, RowJoin::UrlHardWraps)?;
-    if let Some(url) = links::find_url_at_column(&line.chars, line.column) {
-        return Some(Target::Url(url));
+    if let Some((url, range)) = links::find_url_range_at_column(&line.chars, line.column) {
+        return Some(TargetSpan {
+            target: Target::Url(url),
+            cells: spans_from_points(term, &line.points[range]),
+        });
     }
     let line = if line.joins_hard_wraps {
         logical_line_at(term, point, RowJoin::SoftWraps)?
     } else {
         line
     };
-    links::find_file_path_at_column(&line.chars, line.column).map(Target::Path)
+    let (path, range) = links::find_file_path_range_at_column(&line.chars, line.column)?;
+    Some(TargetSpan {
+        target: Target::Path(path),
+        cells: spans_from_points(term, &line.points[range]),
+    })
 }
 
 /// The file path under the cell at `point` in a grid that does not record soft wraps, such as the
@@ -75,9 +105,42 @@ pub fn target_at<T>(term: &Term<T>, point: Point) -> Option<Target> {
 /// [`wrapped_path`]. Text that the join makes part of a URL is not a path.
 #[must_use]
 pub fn path_at_joining_full_rows<T>(term: &Term<T>, point: Point) -> Option<String> {
+    path_span_at_joining_full_rows(term, point).map(|span| span.target.into_text())
+}
+
+/// As [`path_at_joining_full_rows`], also returning the grid cell ranges of the path.
+#[must_use]
+pub fn path_span_at_joining_full_rows<T>(term: &Term<T>, point: Point) -> Option<TargetSpan> {
     let line = logical_line_at(term, point, RowJoin::FullRows)?;
-    if links::find_url_at_column(&line.chars, line.column).is_some() {
+    if links::find_url_range_at_column(&line.chars, line.column).is_some() {
         return None;
     }
-    links::find_file_path_at_column(&line.chars, line.column)
+    let (path, range) = links::find_file_path_range_at_column(&line.chars, line.column)?;
+    Some(TargetSpan {
+        target: Target::Path(path),
+        cells: spans_from_points(term, &line.points[range]),
+    })
+}
+
+fn spans_from_points<T>(term: &Term<T>, points: &[Point]) -> CellRanges {
+    let grid = term.grid();
+    let max_col = grid.columns().saturating_sub(1);
+    let mut spans = CellRanges::new();
+    for &pt in points {
+        let start = pt.column.0;
+        let end = if grid[pt.line][pt.column].flags.contains(Flags::WIDE_CHAR) {
+            (start + 1).min(max_col)
+        } else {
+            start
+        };
+        if let Some((last_line, last_range)) = spans.last_mut()
+            && *last_line == pt.line
+            && start <= last_range.end().saturating_add(1)
+        {
+            *last_range = *last_range.start()..=end.max(*last_range.end());
+        } else {
+            spans.push((pt.line, start..=end));
+        }
+    }
+    spans
 }

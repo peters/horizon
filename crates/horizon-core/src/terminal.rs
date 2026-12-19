@@ -34,6 +34,7 @@ pub(crate) use self::ansi_export::{
     GridScrollTracker, is_trailing_blank_cell, map_cell_attributes, map_cell_color, row_ptr_token,
 };
 pub use self::ansi_export::{SyncInputObserver, SyncTerminalHandle};
+pub use self::content::ClickableSpan;
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
 pub use self::mirror::{MirrorInputKind, SyncMirrorHandle, SyncMirrorInputSink};
@@ -47,8 +48,8 @@ pub use self::resize::{
 use self::resize::{queue_debounced_pty_resize, should_debounce_pty_resize};
 #[cfg(test)]
 use self::support::default_terminal_rgb;
-pub use self::support::open_url;
 use self::support::{ColorLookup, current_cwd_for_pid, replay_live_bytes, replay_terminal_bytes};
+pub use self::support::{file_url_to_path, open_url, reveal_path};
 use self::wake::OutputWakeState;
 pub(crate) use self::wake::SyncWakeFn;
 pub use self::wake::{OutputWake, Wake};
@@ -718,7 +719,7 @@ mod tests {
         assert_eq!(terminal.clickable_at_point(0, 79), Some(url.clone()));
         assert_eq!(terminal.clickable_at_point(1, 3), Some(url));
         assert_eq!(terminal.clickable_at_point(2, 10), Some(path));
-        assert_eq!(terminal.clickable_at_point(3, 3), None);
+        assert_eq!(terminal.clickable_at_point(3, 3), Some("c/file.rs".to_string()));
         assert_eq!(terminal.clickable_at_point(4, 30), Some(row_filling_url));
         assert_eq!(terminal.clickable_at_point(5, 3), Some("/tmp/file.rs".to_string()));
         assert!(terminal.shutdown_with_timeout(Duration::from_secs(2)));

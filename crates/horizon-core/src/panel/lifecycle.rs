@@ -11,6 +11,16 @@ use super::spawn::{
 use super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, Panel, PanelContent, PanelKind, PanelResume};
 
 impl Panel {
+    /// The working directory of this panel on this computer, or `None` for
+    /// remote panels and synced mirrors.
+    #[must_use]
+    pub fn local_working_directory(&self) -> Option<&std::path::Path> {
+        if !super::panel_runs_a_local_process(self.kind) || self.terminal().is_some_and(Terminal::is_synced_mirror) {
+            return None;
+        }
+        self.launch_cwd.as_deref()
+    }
+
     pub(crate) fn work_owner_token(&self) -> Option<&str> {
         self.terminal()
             .and_then(|terminal| terminal.work_owner.as_deref())

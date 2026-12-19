@@ -5,6 +5,15 @@ use super::{
     current_cwd_for_pid, viewport_to_point,
 };
 
+/// A clickable terminal target and its visible cell ranges in viewport
+/// coordinates (`row`, `start_col..=end_col`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClickableSpan {
+    pub text: String,
+    pub is_hyperlink: bool,
+    pub rows: Vec<(usize, std::ops::RangeInclusive<usize>)>,
+}
+
 impl Terminal {
     #[must_use]
     pub fn scrollback(&self) -> usize {
@@ -299,20 +308,55 @@ impl Terminal {
     /// URL text may continue across rows a program hard-wrapped; paths follow
     /// only the terminal's own soft wraps. A mirror does not record the soft
     /// wraps of its source, so there a path also continues after a row that
-    /// has text in its last column.
+    /// has text in its last column, and relative paths are filtered out so a
+    /// path of the home never resolves on this computer.
     #[must_use]
     pub fn clickable_at_point(&self, row: usize, col: usize) -> Option<String> {
+        self.clickable_span_at_point(row, col).map(|span| span.text)
+    }
+
+    /// Return a clickable target and its visible viewport cell ranges at the
+    /// given viewport-relative row and column. Rows scrolled out of the
+    /// viewport are dropped.
+    #[must_use]
+    pub fn clickable_span_at_point(&self, row: usize, col: usize) -> Option<ClickableSpan> {
         use horizon_terminal::Target;
         let term = self.term.lock();
         let point = grid_point(&term, usize::from(self.cols), row, col)?;
-        let target = horizon_terminal::target_at(&*term, point);
-        if self.is_synced_mirror()
-            && !matches!(target, Some(Target::Hyperlink(_) | Target::Url(_)))
-            && let Some(path) = horizon_terminal::path_at_joining_full_rows(&*term, point)
-        {
-            return Some(path);
+        let mut span = horizon_terminal::target_span_at(&*term, point);
+        if self.is_synced_mirror() {
+            if !matches!(
+                span.as_ref().map(|entry| &entry.target),
+                Some(Target::Hyperlink(_) | Target::Url(_))
+            ) && let Some(full_row_span) = horizon_terminal::path_span_at_joining_full_rows(&*term, point)
+            {
+                span = Some(full_row_span);
+            }
+            if let Some(Target::Path(path)) = span.as_ref().map(|entry| &entry.target)
+                && !path.starts_with('/')
+                && !path.starts_with("~/")
+            {
+                return None;
+            }
         }
-        target.map(Target::into_text)
+        let span = span?;
+        let is_hyperlink = matches!(span.target, Target::Hyperlink(_));
+        let grid = term.grid();
+        let screen_lines = grid.screen_lines();
+        let offset = i32::try_from(grid.display_offset()).unwrap_or(i32::MAX);
+        let rows = span
+            .cells
+            .into_iter()
+            .filter_map(|(line, cols)| {
+                let viewport_row = usize::try_from(line.0.saturating_add(offset)).ok()?;
+                (viewport_row < screen_lines).then_some((viewport_row, cols))
+            })
+            .collect();
+        Some(ClickableSpan {
+            text: span.target.into_text(),
+            is_hyperlink,
+            rows,
+        })
     }
 
     /// Return the OSC 8 hyperlink URI at the given viewport-relative cell.

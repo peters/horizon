@@ -169,9 +169,9 @@ pub use session_store::{
 pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
 pub use terminal::{
-    CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, ClipboardTarget, ClipboardWrite, OutputWake, PtySizePolicy,
-    SyncInputObserver, SyncTerminalHandle, Terminal, TerminalGridSize, TerminalSpawnOptions, Wake, open_url,
-    resolve_pty_grid_size,
+    CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, ClickableSpan, ClipboardTarget, ClipboardWrite, OutputWake,
+    PtySizePolicy, SyncInputObserver, SyncTerminalHandle, Terminal, TerminalGridSize, TerminalSpawnOptions, Wake,
+    file_url_to_path, open_url, resolve_pty_grid_size, reveal_path,
 };
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;
