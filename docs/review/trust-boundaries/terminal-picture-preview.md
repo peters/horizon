@@ -23,8 +23,9 @@ shell can print any path or link.
 - **Panels of this computer only.** Only a panel that is not a mirror, is not
   an SSH panel, has no SSH connection and is not on a machine
   (`shows_this_computer` in `open_target.rs`) uses this path. A mirrored panel
-  keeps the Device Sync home file path. The other panels keep the desktop
-  opener.
+  keeps the Device Sync home file path. The other panels and the other
+  targets go on to the click gate, whose boundary is in
+  `docs/review/trust-boundaries/terminal-click-targets.md`.
 - **Plain local picture paths only.** `open_target.rs` accepts only a plain
   path that starts with `/` (not `//`) or `~/` and whose final extension
   matches `horizon_conversation::SUPPORTED_IMAGE_EXTENSIONS` (ASCII

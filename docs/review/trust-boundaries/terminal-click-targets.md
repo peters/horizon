@@ -14,7 +14,7 @@ This page states what is untrusted, what Horizon guarantees, and what it does no
 
 ## What the code guarantees
 
-1. **Text-only classification.** `open_gate::decide` in `crates/horizon-ui/src/terminal_widget/open_gate.rs` classifies every target by its text alone, never by which detector produced it. Only `http://`, `https://`, local `file:` URLs (empty host or `localhost`), and local paths pass.
+1. **Text-only classification.** `open_gate::decide` in `crates/horizon-ui/src/terminal_widget/open_gate.rs` classifies every target by its text alone, never by which detector produced it. Only `http://`, `https://`, local `file:` URLs (empty host or `localhost`), and local paths pass. One target does not reach this gate: a plain picture path in a panel of this computer goes to the preview window in the application, and that click starts no desktop program. Its boundary is in `docs/review/trust-boundaries/terminal-picture-preview.md`.
 2. **Unsupported URI schemes are refused.** Any other RFC 3986 URI scheme is refused. The warning log records only the scheme name, never the full target.
 3. **Relative paths stay local.** Relative paths resolve only when `Panel::local_working_directory` returns `Some` (local panels only, never SSH panels or synced mirrors). `Terminal::clickable_span_at_point` also filters out relative paths on synced mirrors.
 4. **Regular files only, checked off the UI thread.** `open_gate::spawn_local_open` runs `open_gate::check_file` on a named worker thread (`terminal-open-target`). `std::fs::metadata` (follows symlinks) must report a regular file; missing paths, directories, sockets, FIFOs, and devices open nothing.
