@@ -862,7 +862,7 @@ fn compute_logical_window(
 
 /// Fast non-allocating FNV-1a 64-bit fingerprint of a single terminal row's
 /// characters and flags for scrollback anchor verification.
-pub(super) fn row_content_hash(row: &Row<Cell>, cols: usize, grid_cols: usize) -> u64 {
+pub(crate) fn row_content_hash(row: &Row<Cell>, cols: usize, grid_cols: usize) -> u64 {
     let wrapped = row_is_wrapped(row, grid_cols);
     let end = if wrapped { cols } else { trimmed_row_end(row, cols) };
     let mut hash = FNV_OFFSET ^ (end as u64) ^ (u64::from(wrapped) << 63);

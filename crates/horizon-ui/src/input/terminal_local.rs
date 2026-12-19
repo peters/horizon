@@ -1,10 +1,12 @@
-//! Chords a terminal serves itself: the clipboard and the scrollback.
+//! Chords a terminal serves itself: the clipboard, the scrollback, and input-line jumps.
 //!
 //! A terminal sends most keys to the program in the PTY, but the clipboard
-//! chords and the scrollback chords belong to the terminal window. The set
-//! below is the one GNOME Terminal and xterm ship, so a user who knows one of
-//! them finds the same keys here. The toolkit also owns some of these chords;
-//! the ones it does not classify as clipboard commands reach this module.
+//! chords, the scrollback chords, and the input-line jump chords
+//! (`Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`) belong to the terminal window.
+//! The clipboard and scrollback set below is the one GNOME Terminal and xterm
+//! ship, so a user who knows one of them finds the same keys here. The toolkit
+//! also owns some of these chords; the ones it does not classify as clipboard
+//! commands reach this module.
 use egui::{Key, Modifiers};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +23,8 @@ pub(crate) enum TerminalLocalCommand {
     ScrollToTop,
     /// Return to the newest output.
     ScrollToBottom,
+    /// Jump to the previous (`older: true`) or next (`older: false`) submitted input line.
+    JumpToInputLine { older: bool },
 }
 
 /// The terminal command this chord runs, or `None` to send the key on to the
@@ -60,6 +64,12 @@ pub(crate) fn terminal_local_command(
             }
             if matches(Key::ArrowDown) {
                 return Some(TerminalLocalCommand::ScrollLines(-1));
+            }
+            if matches(Key::PageUp) {
+                return Some(TerminalLocalCommand::JumpToInputLine { older: true });
+            }
+            if matches(Key::PageDown) {
+                return Some(TerminalLocalCommand::JumpToInputLine { older: false });
             }
         }
         return None;
@@ -168,11 +178,53 @@ mod tests {
             command(Key::C, Modifiers::ALT | Modifiers::CTRL | Modifiers::SHIFT),
             None
         );
-        assert_eq!(command(Key::PageUp, Modifiers::CTRL | Modifiers::SHIFT), None);
+        assert_eq!(command(Key::PageUp, Modifiers::CTRL), None);
+        assert_eq!(command(Key::PageDown, Modifiers::CTRL), None);
         assert_eq!(command(Key::Home, Modifiers::CTRL | Modifiers::SHIFT), None);
         assert_eq!(command(Key::Home, Modifiers::CTRL), None);
         assert_eq!(command(Key::Insert, Modifiers::CTRL | Modifiers::SHIFT), None);
         assert_eq!(command(Key::Insert, Modifiers::ALT | Modifiers::SHIFT), None);
+    }
+
+    #[test]
+    fn input_line_jump_chords_use_ctrl_shift_page_keys() {
+        for modifiers in [
+            Modifiers::CTRL | Modifiers::SHIFT,
+            Modifiers::COMMAND | Modifiers::SHIFT,
+        ] {
+            assert_eq!(
+                command(Key::PageUp, modifiers),
+                Some(TerminalLocalCommand::JumpToInputLine { older: true }),
+                "{modifiers:?}"
+            );
+            assert_eq!(
+                command(Key::PageDown, modifiers),
+                Some(TerminalLocalCommand::JumpToInputLine { older: false }),
+                "{modifiers:?}"
+            );
+        }
+        assert_eq!(
+            command(Key::PageUp, Modifiers::ALT | Modifiers::CTRL | Modifiers::SHIFT),
+            None
+        );
+        assert_eq!(
+            command(Key::PageDown, Modifiers::ALT | Modifiers::CTRL | Modifiers::SHIFT),
+            None
+        );
+    }
+
+    #[test]
+    fn macos_command_shift_page_keys_keep_the_page_scroll() {
+        // macOS reports the Command key as `MAC_CMD | COMMAND`.
+        let command_shift = Modifiers::MAC_CMD | Modifiers::COMMAND | Modifiers::SHIFT;
+        assert_eq!(
+            command(Key::PageUp, command_shift),
+            Some(TerminalLocalCommand::ScrollPage(1))
+        );
+        assert_eq!(
+            command(Key::PageDown, command_shift),
+            Some(TerminalLocalCommand::ScrollPage(-1))
+        );
     }
 
     #[test]

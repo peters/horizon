@@ -1,7 +1,7 @@
 use crate::config::ConversationPtyWidthMode;
 use crate::panel::PanelView;
 
-use super::{Msg, TermMode, Terminal, TerminalDimensions, WindowSize};
+use super::{Msg, TermMode, Terminal, WindowSize};
 
 /// Minimum PTY column count kept for agent panels in Conversation view so
 /// agent programs do not hard-wrap banners, cards, or tables into narrow rows
@@ -152,13 +152,14 @@ impl Terminal {
             return;
         }
 
+        let old_cols = self.cols;
         self.rows = rows;
         self.cols = cols;
         self.cell_width = cell_width;
         self.cell_height = cell_height;
 
         // Resize the terminal grid immediately for smooth visual feedback.
-        self.term.lock().resize(TerminalDimensions::new(self.rows, self.cols));
+        self.resize_grid_locked(old_cols, self.rows, self.cols);
         self.output_wake.bump_generation();
 
         if immediate || !should_debounce_pty_resize(self.pty_resized, mode) {

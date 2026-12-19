@@ -3,6 +3,7 @@ mod content;
 mod events;
 mod input_modes;
 mod lifecycle;
+mod line_marks;
 mod mirror;
 mod replay;
 mod resize;
@@ -37,6 +38,8 @@ pub use self::ansi_export::{SyncInputObserver, SyncTerminalHandle};
 pub use self::content::ClickableSpan;
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
+use self::line_marks::LineMarks;
+pub use self::line_marks::{LineMarkJump, LineMarkStep};
 pub use self::mirror::{MirrorInputKind, SyncMirrorHandle, SyncMirrorInputSink};
 pub(crate) use self::mirror::{MirrorStateStamp, MirrorUpdate, MirrorUpdateOutcome, WeakMirrorHandle};
 pub(crate) use self::replay::ReplayStart;
@@ -242,6 +245,7 @@ pub struct Terminal {
     scrollback_limit: usize,
     title: RuntimeTitle,
     pending_clipboard: PendingClipboard,
+    line_marks: std::sync::Mutex<LineMarks>,
     pending_pty_resize: Option<std::time::Instant>,
     pty_resized: bool,
     pty_resize_count: u64,
@@ -287,9 +291,10 @@ impl Terminal {
 
     #[cfg(test)]
     pub(crate) fn resize_test_grid(&mut self, rows: u16, cols: u16) {
+        let old_cols = self.cols;
         self.rows = rows.max(1);
         self.cols = cols.max(2);
-        self.term.lock().resize(TerminalDimensions::new(self.rows, self.cols));
+        self.resize_grid_locked(old_cols, self.rows, self.cols);
         self.output_wake.bump_generation();
     }
 }

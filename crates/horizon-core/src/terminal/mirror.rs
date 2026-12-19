@@ -506,6 +506,7 @@ impl Terminal {
             scrollback_limit,
             title: RuntimeTitle::default(),
             pending_clipboard: PendingClipboard::default(),
+            line_marks: std::sync::Mutex::new(super::LineMarks::default()),
             pending_pty_resize: None,
             pty_resized: false,
             pty_resize_count: 0,

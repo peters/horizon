@@ -2,6 +2,7 @@ mod clipboard_paste;
 mod grid_viewport;
 mod ime;
 mod input;
+mod input_marks;
 mod keyboard_target;
 mod layout;
 mod link_hover;
@@ -332,10 +333,12 @@ impl<'a> TerminalView<'a> {
                 .as_ref()
                 .is_some_and(|sb| sb.hovered() || sb.dragged());
             let mut grid_cache = self.grid_cache.take();
+            let mut rendered_display_offset = 0;
             terminal.with_renderable_content(|content| {
                 let mirror_revision = terminal.mirror_revision();
                 let mut cursor = content.cursor;
                 let display_offset = content.display_offset;
+                rendered_display_offset = display_offset;
                 // Pointer reporting does not change grid pixels. Output and selection
                 // refresh the grid; cursor and scrollbar feedback are painted separately.
                 let allow_grid_cache = !had_recent_output && content.selection.is_none() && !drag_active;
@@ -390,6 +393,18 @@ impl<'a> TerminalView<'a> {
                     );
                 }
             });
+            if let Some(scroll_state) = self.scroll_state.as_deref_mut() {
+                let marks = scroll_state.input_marks_mut();
+                input_marks::render_active_mark_highlight(
+                    ui,
+                    interaction.layout.body,
+                    terminal,
+                    rendered_display_offset,
+                    &viewport,
+                    marks,
+                );
+                input_marks::render_scrollbar_marks(ui, interaction.layout.scrollbar, terminal, marks);
+            }
             self.grid_cache = grid_cache;
             if let Some(frame) = predictive_echo
                 && let Some(delay) = terminal.mirror_prediction_repaint_after(frame.now, frame.max_age)

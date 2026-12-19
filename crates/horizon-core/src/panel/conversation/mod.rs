@@ -30,6 +30,9 @@ pub mod write_machine;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use self::grid_copy::row_is_wrapped;
+pub(crate) use self::scroll_tracker::row_content_hash;
+
 use std::path::PathBuf;
 use std::time::Instant;
 
