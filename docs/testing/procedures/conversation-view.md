@@ -953,8 +953,26 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Keep a paragraph in view during the drag. Check both themes. Repeat at
   80 % and 200 % text size. The column grows from 40 em to at most 54 em
   after the outline appears. It stays within the view.
-- **CV-22** Set the canvas zoom to 50 %, 100 %, 150 % and 200 %. Result: text
-  is sharp at each zoom.
+- **CV-22** Use an isolated desktop at native resolution. In a panel of
+  744 × 584 points, show a synthetic reply with an inline link, a numbered
+  list and two short lines. For example, end with “Meet at the north pier.”
+  followed by “Beacon 24 marks the way.” Keep the whole panel on screen.
+  1. Set **Text size** to **Auto**. Check **canvas** zoom at 50 %, 100 %,
+     150 % and 200 %. Confirm the actual zoom on the canvas display.
+     Save original pixels of the same words at each level.
+  2. At 100 % canvas zoom compare the words with **Text size** at 150 %
+     and 200 %. At 50 % canvas zoom compare 200 % text with 100 % and
+     **Auto**. Use similar visible letter heights. The letter edges stay
+     distinct. Width can differ when the font size changes.
+  3. At each canvas zoom select one line, find “Beacon”, close Find,
+     scroll up and wait. Return to the latest reply. Check the original
+     indents, line endings, link extent, selection and highlighted word.
+     The same line stays in place during the wait. The latest reply
+     returns to its former position. The receiver gets no input.
+  4. In the same window zoom in, stop, and return to 100 %. Check that
+     the original text returns. Repeat with monospaced text and a blank
+     line. Run `cargo nextest run -p horizon-ui -- inline::canvas_tests`
+     for the font pixels, link bounds, blank lines and steady frame.
 - **CV-23** Check a closed tool run row `N tool calls`. Result: the row has no
   box, shows the chevron at the left column edge and a subtle rule to the right
   column edge, highlights by text and chevron color on hover, and ignores a

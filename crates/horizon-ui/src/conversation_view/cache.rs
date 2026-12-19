@@ -328,6 +328,7 @@ pub struct BlockLayoutCache {
     max_bytes: usize,
     approx_bytes_used: usize,
     atlas_epoch: u64,
+    canvas_scale_bits: u32,
     entries: HashMap<BlockId, CacheEntry>,
     measured_reply_tail: Option<BlockId>,
     stats: LayoutCacheStats,
@@ -356,9 +357,18 @@ impl BlockLayoutCache {
             max_bytes: max_bytes.max(1),
             approx_bytes_used: 0,
             atlas_epoch: 0,
+            canvas_scale_bits: 1.0_f32.to_bits(),
             entries: HashMap::with_capacity(cap.min(256)),
             measured_reply_tail: None,
             stats: LayoutCacheStats::default(),
+        }
+    }
+
+    /// Changing the sampled glyph resolution preserves the measured block heights.
+    pub(super) fn sync_canvas_scale(&mut self, scale: f32) {
+        if self.canvas_scale_bits != scale.to_bits() {
+            self.clear();
+            self.canvas_scale_bits = scale.to_bits();
         }
     }
 

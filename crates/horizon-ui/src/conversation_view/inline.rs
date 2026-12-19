@@ -17,6 +17,8 @@ use super::cache::{CachedTextGalley, LayoutInputs, LinkSpan};
 use super::style::ConversationMetrics;
 use crate::mono_text::reinforce_thin_mono_glyphs;
 
+pub(super) mod raster;
+
 /// Provides pre-shaped galleys on a cache hit or builds and records them on a miss.
 pub enum GalleyPool<'a> {
     Hit {
@@ -181,7 +183,7 @@ impl<'a> GalleyPool<'a> {
                 let inputs = make_inputs();
                 let (job, links) = build();
                 CachedTextGalley {
-                    galley: ui.painter().layout_job(job),
+                    galley: raster::layout(ui, job, None),
                     links: (!links.is_empty()).then(|| Arc::from(links)),
                     inputs,
                     chunk_count: 1,
@@ -208,8 +210,7 @@ impl<'a> GalleyPool<'a> {
                 {
                     Arc::clone(&existing.galley)
                 } else {
-                    *shaped_count = shaped_count.saturating_add(1);
-                    ui.painter().layout_job(job)
+                    raster::layout(ui, job, Some(shaped_count))
                 };
                 let entry = CachedTextGalley {
                     galley,
@@ -622,3 +623,6 @@ fn link_at_char_index(links: &[LinkSpan], index: usize) -> Option<&LinkSpan> {
         .iter()
         .find(|span| index >= span.char_start && index < span.char_end)
 }
+
+#[cfg(test)]
+mod canvas_tests;

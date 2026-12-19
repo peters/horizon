@@ -688,6 +688,11 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   `ConversationDocument`, also a document that fails `validate`. It ignores
   out-of-bounds, inverted or mid-character token ranges, clamps heading levels
   and limits nesting depth and table columns.
+- **Canvas zoom (`CONV-16`).** Only the local layer sets the scale.
+  For visible and overscan blocks, a text cache miss may add one
+  layout of the same text at display size. Reuse the measured glyph
+  positions, links and hit rectangles. Reject a shortened or mismatched
+  second layout. Keep the existing cache bounds and eviction rules.
 - **Bounded work per frame.** The virtual list lays out and draws only the
   blocks in view and an overscan band. Slot prefix sums accumulate in `f64`
   without allocating per frame. Before paint, `premeasure.rs` measures only
