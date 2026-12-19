@@ -10,11 +10,27 @@ use crate::theme;
 use super::{BADGE_FONT, DETAIL_FONT, LABEL_FONT, ROW_HEIGHT, SECTION_HEADER_HEIGHT};
 
 const TOOLBAR_INPUT_MARGIN: Margin = Margin::symmetric(42, 9);
+const FIND_COUNT_RIGHT_PADDING: f32 = 12.0;
 
-pub(super) fn toolbar_search_text_edit(query: &mut String, id: Id) -> egui::TextEdit<'_> {
+pub(super) fn toolbar_search_text_edit<'a>(
+    query: &'a mut String,
+    id: Id,
+    count_label: Option<&str>,
+) -> egui::TextEdit<'a> {
+    let margin = match count_label {
+        Some(label) => {
+            let extra = label.len().saturating_mul(7).saturating_add(24).min(112);
+            let right = i8::try_from(extra).unwrap_or(112).max(TOOLBAR_INPUT_MARGIN.right);
+            Margin {
+                right,
+                ..TOOLBAR_INPUT_MARGIN
+            }
+        }
+        None => TOOLBAR_INPUT_MARGIN,
+    };
     egui::TextEdit::singleline(query)
         .id(id)
-        .frame(egui::Frame::NONE.inner_margin(TOOLBAR_INPUT_MARGIN))
+        .frame(egui::Frame::NONE.inner_margin(margin))
         .font(egui::FontId::monospace(13.0))
         .text_color(theme::FG())
         .align(egui::Align2::LEFT_CENTER)
@@ -23,6 +39,16 @@ pub(super) fn toolbar_search_text_edit(query: &mut String, id: Id) -> egui::Text
                 .color(theme::FG_DIM())
                 .size(12.5),
         )
+}
+
+pub(super) fn paint_toolbar_find_count(ui: &egui::Ui, rect: Rect, label: &str) {
+    ui.painter_at(rect).text(
+        Pos2::new(rect.max.x - FIND_COUNT_RIGHT_PADDING, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        label,
+        DETAIL_FONT,
+        theme::FG_SOFT(),
+    );
 }
 
 pub(super) fn paint_toolbar_search_input(ui: &egui::Ui, rect: Rect, focused: bool, hovered: bool, has_query: bool) {
@@ -376,7 +402,7 @@ mod tests {
                             UiBuilder::new()
                                 .max_rect(input_rect)
                                 .layout(Layout::centered_and_justified(Direction::TopDown)),
-                            |ui| toolbar_search_text_edit(&mut query, ui.scope_id()).show(ui),
+                            |ui| toolbar_search_text_edit(&mut query, ui.scope_id(), None).show(ui),
                         )
                         .inner;
                     response_rect = output.response.rect;

@@ -590,6 +590,27 @@ pub(crate) fn scroll_terminal_to_search_match(
     );
 }
 
+/// Restore a combined vertical scroll position (`0..=history + max_row0`)
+/// saved before a search jump.
+pub(crate) fn scroll_terminal_to_rows_from_bottom(
+    terminal: &mut Terminal,
+    scroll_state: Option<&mut TerminalScrollState>,
+    rows_from_bottom: usize,
+) {
+    let (visible_rows, max_row0) = scroll_state
+        .as_deref()
+        .and_then(|state| state.last)
+        .map_or((terminal.rows(), 0), |vp| (vp.visible.rows, vp.max_row0));
+    let _ = set_rows_raw(
+        terminal,
+        scroll_state,
+        visible_rows,
+        max_row0,
+        rows_from_bottom,
+        VerticalReattach::IfLandedOnTarget,
+    );
+}
+
 struct VerticalWriteOutcome {
     moved: bool,
     next_row0: Option<u16>,

@@ -1,4 +1,8 @@
-use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
+use alacritty_terminal::term::cell::{Flags, Hyperlink};
+
+use crate::search::{
+    PanelSearchResult, VisibleSearchHighlight, append_cell_text, extract_grid_lines, visible_search_highlights_in_grid,
+};
 
 use super::{
     Column, Dimensions, PathBuf, Point, RenderableContent, Scroll, Term, Terminal, TerminalEventProxy,
@@ -174,47 +178,29 @@ impl Terminal {
     #[must_use]
     pub fn full_text_lines(&self, max_lines: usize) -> (Vec<String>, usize) {
         let term = self.term.lock();
-        let grid = term.grid();
-        let cols = grid.columns();
-        let total = grid.total_lines().min(max_lines);
-        let screen_lines = grid.screen_lines();
+        extract_grid_lines(term.grid(), max_lines)
+    }
 
-        let mut lines: Vec<String> = Vec::with_capacity(total);
-
-        for raw_line_idx in 0..total {
-            // Grid line indexing: 0 is top of screen, negative indices
-            // are scrollback history. We iterate from oldest to newest.
-            let history_offset = total.saturating_sub(screen_lines);
-            let line_idx = if raw_line_idx < history_offset {
-                // Scrollback region: negative line indices.
-                // Line -(history_offset - raw_line_idx) in grid coords.
-                #[allow(clippy::cast_possible_wrap)]
-                let idx = -(i32::try_from(history_offset - raw_line_idx).unwrap_or(i32::MAX));
-                alacritty_terminal::index::Line(idx)
-            } else {
-                // Screen region: 0..screen_lines.
-                #[allow(clippy::cast_possible_wrap)]
-                let idx = i32::try_from(raw_line_idx - history_offset).unwrap_or(i32::MAX);
-                alacritty_terminal::index::Line(idx)
-            };
-
-            let mut line = String::with_capacity(cols);
-            let mut occupied_columns = 0;
-            for col in 0..cols {
-                let cell = &grid[line_idx][Column(col)];
-                append_cell_text(&mut line, &mut occupied_columns, col, cell);
-            }
-            let trimmed_len = line.trim_end().len();
-            line.truncate(trimmed_len);
-            lines.push(line);
-        }
-
-        // Drop empty trailing lines.
-        while lines.last().is_some_and(String::is_empty) {
-            lines.pop();
-        }
-
-        (lines, total)
+    /// Resolve the visible cell highlights for the matches of `result`, an
+    /// earlier search snapshot of this terminal. See
+    /// [`visible_search_highlights_in_grid`] for the rules after new output.
+    #[must_use]
+    pub fn visible_search_highlights(
+        &self,
+        result: &PanelSearchResult,
+        current_match: usize,
+        first_row0: usize,
+        visible_rows: usize,
+    ) -> Vec<VisibleSearchHighlight> {
+        let term = self.term.lock();
+        visible_search_highlights_in_grid(
+            term.grid(),
+            &result.lines,
+            &result.matches,
+            current_match,
+            first_row0,
+            visible_rows,
+        )
     }
 
     #[must_use]
@@ -451,32 +437,6 @@ fn screen_row_texts(term: &Term<TerminalEventProxy>, rows: usize, max_rows: usiz
             (text, columns)
         })
         .collect()
-}
-
-fn append_cell_text(line: &mut String, occupied_columns: &mut usize, target_column: usize, cell: &Cell) {
-    if cell
-        .flags
-        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-        || (cell.c == ' ' && cell.zerowidth().is_none())
-    {
-        return;
-    }
-
-    // Terminal columns are not the same as UTF-8 bytes, so track occupied
-    // columns separately to preserve spacing after multibyte and wide glyphs.
-    while *occupied_columns < target_column {
-        line.push(' ');
-        *occupied_columns += 1;
-    }
-
-    line.push(cell.c);
-    if let Some(chars) = cell.zerowidth() {
-        for ch in chars {
-            line.push(*ch);
-        }
-    }
-
-    *occupied_columns = target_column + if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
 }
 
 #[cfg(test)]

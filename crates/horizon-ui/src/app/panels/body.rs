@@ -16,8 +16,8 @@ use crate::conversation_view::ConversationView;
 use crate::input::TerminalInputEvent;
 use crate::primary_selection::PrimarySelection;
 use crate::terminal_widget::{
-    ConversationPtyPolicy, PastedPathOut, PredictiveEchoFrame, TerminalGridCache, TerminalKeyboardContext,
-    TerminalScrollState, TerminalSelectionDragState, TerminalView,
+    ConversationPtyPolicy, PastedPathOut, PredictiveEchoFrame, TerminalFindHighlights, TerminalGridCache,
+    TerminalKeyboardContext, TerminalScrollState, TerminalSelectionDragState, TerminalView,
 };
 use crate::theme;
 
@@ -47,6 +47,7 @@ pub(super) struct PanelBodyContext<'a> {
     pub(super) terminal_selection_drag: &'a mut TerminalSelectionDragState,
     pub(super) terminal_grid_cache: Option<&'a mut TerminalGridCache>,
     pub(super) terminal_scroll_state: Option<&'a mut TerminalScrollState>,
+    pub(super) terminal_find_highlights: Option<TerminalFindHighlights<'a>>,
     pub(super) browser_ui_state: Option<&'a mut crate::browser_widget::BrowserUiState>,
     pub(super) device_ui_state: Option<&'a mut crate::device_widget::DeviceUiState>,
     pub(super) browser_shortcuts: Option<&'a AppShortcuts>,
@@ -429,6 +430,7 @@ fn show_terminal_body(
     .with_pointer_blocked(body_context.pointer_blocked)
     .with_canvas_zoom(body_context.canvas_zoom_for_text_boost)
     .with_panel_input_focus(panel_input_has_focus)
+    .with_find_highlights(body_context.terminal_find_highlights)
     .show(
         ui,
         is_focused,
@@ -715,6 +717,10 @@ impl HorizonApp {
                                     terminal_selection_drag: &mut self.terminal_selection_drag,
                                     terminal_grid_cache: None,
                                     terminal_scroll_state,
+                                    terminal_find_highlights: self
+                                        .search_overlay
+                                        .as_ref()
+                                        .and_then(|overlay| overlay.find_highlights_for(panel_id)),
                                     browser_ui_state: browser_state,
                                     device_ui_state: device_state,
                                     browser_shortcuts: browser_shortcuts.as_ref(),

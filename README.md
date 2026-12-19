@@ -284,7 +284,7 @@ Most app shortcuts use **Ctrl+Shift** so they do not steal shell chords (Ctrl+C,
 | **Ctrl+Shift+M** | Toggle minimap |
 | **Ctrl+Shift+A** | Tidy the board: arrange the panels of each workspace with its layout (Grid if you placed them by hand), then line up the workspaces in a row in sidebar order |
 | **Ctrl+Shift+,** | Open settings editor |
-| **Ctrl+Shift+F** | Focus the terminal search bar |
+| **Ctrl+Shift+F** | Focus the terminal search bar. Pick a result to find in that panel: **Enter** goes to the next match, **Shift+Enter** to the previous one, and **Esc** ends the search and scrolls back |
 | **Ctrl+0** | Reset canvas zoom to 100% |
 | **Ctrl+Plus** | Zoom canvas in |
 | **Ctrl+Minus** | Zoom canvas out |
