@@ -228,7 +228,7 @@ fn local_click_id() -> egui::Id {
 
 #[cfg(test)]
 mod tests {
-    use horizon_core::{PanelContent, PanelKind, WorkspaceId};
+    use horizon_core::{PanelContent, PanelKind, PanelOptions, WorkspaceId};
 
     use super::*;
 
@@ -335,12 +335,29 @@ mod tests {
 
         let mut remote_shell = terminal_panel(PanelKind::Shell, false);
         remote_shell.ssh_connection = Some(horizon_core::SshConnection::default());
-        for (ssh, target) in [
+        // Only the machine name makes this panel remote: its kind is a shell and it has no SSH connection.
+        let machine_shell = Panel::spawn_waiting(
+            PanelId(7),
+            WorkspaceId(1),
+            PanelOptions {
+                kind: PanelKind::Shell,
+                machine: Some("gpu-box".to_owned()),
+                ..PanelOptions::default()
+            },
+        )
+        .expect("waiting panel on a machine");
+        assert_eq!(machine_shell.kind, PanelKind::Shell);
+        assert!(machine_shell.ssh_connection.is_none());
+        assert_eq!(machine_shell.machine(), Some("gpu-box"));
+        for (remote, target) in [
             (&terminal_panel(PanelKind::Ssh, false), "/tmp/a.png"),
             (&terminal_panel(PanelKind::Ssh, false), "~/a.png"),
             (&remote_shell, "/tmp/a.png"),
+            (&machine_shell, "/tmp/a.png"),
+            (&machine_shell, "~/a.png"),
         ] {
-            open_terminal_target(&ctx, ssh, target);
+            assert!(!shows_this_computer(remote), "{target}");
+            open_terminal_target(&ctx, remote, target);
             assert!(take_local_picture_click(&ctx).is_none(), "{target}");
             assert!(take_home_file_click(&ctx).is_none(), "{target}");
             assert_eq!(OpenTargetCaptureGuard::take(), vec![target.to_owned()], "{target}");
