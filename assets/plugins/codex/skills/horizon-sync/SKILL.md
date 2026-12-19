@@ -1469,13 +1469,14 @@ on `https://ubuntu.com/pro`.
 
    ```sh
    log="$HOME/.cache/pro-attach.log"
-   sudo -n script -qfc 'pro attach' "$log"
+   sudo -n script -qfc 'pro attach' "$log" >/dev/null 2>&1 &
    ```
 
 3. Read the link (`https://ubuntu.com/pro/attach`) and the code from the
    log, and give them to the person. The person opens the link, signs in
    with their own Ubuntu account and types the code. The command then
-   enables ESM and Livepatch, and stops. Delete the log.
+   enables ESM and Livepatch, and stops. Delete the log with
+   `sudo -n rm -f "$log"`.
 4. Read the Livepatch state:
 
    ```sh
