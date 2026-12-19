@@ -310,7 +310,7 @@ Most app shortcuts use **Ctrl+Shift** so they do not steal shell chords (Ctrl+C,
 | **Shift+Click/drag** | Select terminal text while the app has mouse reporting |
 | **Middle-click** a terminal (Linux) | Paste the primary selection |
 | **Click** an OSC 8 hyperlink | Open the link in the default handler |
-| **Ctrl+Click** | Open URL, file path, or hyperlink under cursor |
+| **Ctrl+Click** | Open http/https URL, local file path (absolute, home, or relative), or hyperlink under cursor; executables open their folder |
 | **Ctrl+double-click** canvas | Open the preset picker (creates a workspace and its first panel) |
 | **Ctrl+double-click** inside a workspace | Open the preset picker to add a panel |
 

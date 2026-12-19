@@ -251,6 +251,42 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     spawn_reaped(command).map(|_| ())
 }
 
+/// Reveal `path` in the platform file manager without executing it.
+///
+/// # Errors
+///
+/// Returns the process spawn error when the platform handler cannot start.
+pub fn reveal_path(path: &std::path::Path) -> std::io::Result<()> {
+    spawn_reaped(reveal_path_command(path)).map(|_| ())
+}
+
+/// Convert a local `file:` URL (empty host or `localhost`) into a filesystem path.
+#[must_use]
+pub fn file_url_to_path(target: &str) -> Option<PathBuf> {
+    let parsed = url::Url::parse(target).ok()?;
+    if !parsed.scheme().eq_ignore_ascii_case("file") {
+        return None;
+    }
+    match parsed.host_str() {
+        None | Some("") => parsed.to_file_path().ok(),
+        Some(host) if host.eq_ignore_ascii_case("localhost") => parsed.to_file_path().ok(),
+        Some(_) => None,
+    }
+}
+
+fn reveal_path_command(path: &std::path::Path) -> std::process::Command {
+    if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("open");
+        command.arg("-R").arg(path);
+        command
+    } else {
+        let parent = path.parent().unwrap_or(path);
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(parent);
+        command
+    }
+}
+
 /// Starts `command` without input or output and collects its exit status on a
 /// thread, so the ended handler does not stay in the process table. Returns
 /// the process id of the handler.

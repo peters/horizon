@@ -30,6 +30,7 @@ use self::viewport_scroll::{
 };
 use super::grid_viewport::GridViewport;
 use super::layout::{SCROLLBAR_HIT_PADDING, TerminalInteraction};
+use super::link_hover::{HoveredLinkSpan, hover_link_span};
 use super::open_target::open_terminal_target;
 use super::scroll_state::{TerminalScrollState, VerticalReattach, scroll_rows, set_rows};
 use super::scrollbar::{
@@ -66,7 +67,7 @@ pub(super) fn handle_terminal_pointer_input(
     panel: &mut Panel,
     interaction: &TerminalInteraction,
     support: PointerSupport<'_>,
-) {
+) -> Option<HoveredLinkSpan> {
     let panel_id = panel.id;
     let PointerSupport {
         viewport,
@@ -86,7 +87,7 @@ pub(super) fn handle_terminal_pointer_input(
     let pointer_gesture_active =
         selection_drag.active_for(panel_id) || selection_drag.has_primary_gesture_for(panel_id);
     if !should_handle_terminal_pointer(ui, interaction, from_global, pointer_gesture_active) {
-        return;
+        return None;
     }
 
     // Only clone events for the panel that actually needs pointer processing.
@@ -96,9 +97,7 @@ pub(super) fn handle_terminal_pointer_input(
         has_primary_release(&events),
         events.iter().any(|event| matches!(event, egui::Event::PointerMoved(_))),
     );
-    let Some(terminal_mode) = panel.terminal_mut().map(|terminal| terminal.mode()) else {
-        return;
-    };
+    let terminal_mode = panel.terminal_mut().map(|terminal| terminal.mode())?;
     let frame_events = PointerFrameEvents::collect(&events, from_global, interaction.body_hit_rect(), terminal_mode);
     let pointer_buttons = ui.input(|input| input::PointerButtons {
         primary: input.pointer.primary_down(),
@@ -165,24 +164,19 @@ pub(super) fn handle_terminal_pointer_input(
         scroll_state.as_deref_mut(),
     );
     handle_horizontal_scrollbar_drag(ui, interaction, &mut pointer_context.viewport, scroll_state);
-    update_hyperlink_hover_cursor(ui, panel, &pointer_context);
+    let hovered_link = update_hyperlink_hover_cursor(ui, panel, &pointer_context);
     *viewport = pointer_context.viewport;
+    hovered_link
 }
 
-fn update_hyperlink_hover_cursor(ui: &egui::Ui, panel: &Panel, pointer: &PointerContext<'_>) {
-    // OSC 8 hyperlinks are plain-clickable; URLs and paths still need Ctrl/Cmd.
-    if let Some(point) = pointer.hovered_point
-        && let Some(terminal) = panel.terminal()
-    {
-        let modifiers = ui.input(|input| input.modifiers);
-        let has_hyperlink = terminal.has_hyperlink_at_point(point.line, point.column);
-        if (pointer_button_opens_osc8_hyperlink(PointerButton::Primary, modifiers) && has_hyperlink)
-            || ((modifiers.ctrl || modifiers.command)
-                && (has_hyperlink || terminal.clickable_at_point(point.line, point.column).is_some()))
-        {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-    }
+fn update_hyperlink_hover_cursor(
+    ui: &egui::Ui,
+    panel: &Panel,
+    pointer: &PointerContext<'_>,
+) -> Option<HoveredLinkSpan> {
+    let modifiers = ui.input(|input| input.modifiers);
+    let osc8_plain = pointer_button_opens_osc8_hyperlink(PointerButton::Primary, modifiers);
+    hover_link_span(ui, panel, pointer.hovered_point, modifiers, osc8_plain)
 }
 
 pub(super) fn terminal_may_claim_tab(ui: &egui::Ui, interaction: &TerminalInteraction, is_active_panel: bool) -> bool {

@@ -7,6 +7,8 @@ use egui::{Context, ViewportId};
 use horizon_core::sync::PairingLink;
 use horizon_core::{Panel, PanelId, Terminal};
 
+use super::open_gate::{Decision, decide, passes_text_gate, spawn_local_open, uri_scheme};
+
 const FILE_SCHEME: &str = "file:";
 
 /// A click on a target that names a file of the home, kept until the application takes it.
@@ -28,7 +30,8 @@ pub(crate) fn take_pairing_click(ctx: &Context) -> Option<PairingClick> {
         .flatten()
 }
 
-pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
+/// Whether Device Sync handles the target as a pairing link.
+fn is_pairing_target(target: &str) -> bool {
     let trimmed = target.trim_ascii_start();
     let horizon_url = trimmed
         .split_once(':')
@@ -37,7 +40,19 @@ pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
     let clipped_pair = trimmed
         .get(.."//pair?".len())
         .is_some_and(|s| s.eq_ignore_ascii_case("//pair?"));
-    if horizon_url || clipped_pair {
+    horizon_url || clipped_pair
+}
+
+/// Whether a click on `target` in `panel` can do something. This is a text check for the hover feedback: it does
+/// not examine a file.
+pub(super) fn target_is_clickable(panel: &Panel, target: &str) -> bool {
+    is_pairing_target(target)
+        || (panel.terminal().is_some_and(Terminal::is_synced_mirror) && names_file(target))
+        || passes_text_gate(target, panel.local_working_directory().is_some())
+}
+
+pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
+    if is_pairing_target(target) {
         let click = match PairingLink::parse(target) {
             Ok(link) => PairingClick::Confirm(link),
             Err(_) => PairingClick::Invalid,
@@ -46,18 +61,36 @@ pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
         ctx.request_repaint_of(ViewportId::ROOT);
         return;
     }
-    #[cfg(test)]
-    if record_open_target_for_test(target) {
-        return;
-    }
     if panel.terminal().is_some_and(Terminal::is_synced_mirror) && names_file(target) {
         let click = HomeFileClick(panel.id, target.to_owned(), ctx.viewport_id());
         ctx.data_mut(|data| data.insert_temp(click_id(), Some(click)));
         ctx.request_repaint();
         return;
     }
-    if let Err(error) = horizon_core::open_url(target) {
-        tracing::warn!(%error, %target, "failed to open terminal target");
+
+    let home = horizon_core::user_home_dir();
+    match decide(target, panel.local_working_directory(), home.as_deref()) {
+        Decision::OpenUrl(url) => {
+            #[cfg(test)]
+            if record_open_target_for_test(&url) {
+                return;
+            }
+            if let Err(error) = horizon_core::open_url(&url) {
+                tracing::warn!(%error, "failed to open terminal URL");
+            }
+        }
+        Decision::LocalPath(path) => {
+            #[cfg(test)]
+            if record_open_target_for_test(target) {
+                return;
+            }
+            spawn_local_open(path);
+        }
+        Decision::Refuse => {
+            if let Some(scheme) = uri_scheme(target) {
+                tracing::warn!(scheme, "refused terminal target with unsupported URI scheme");
+            }
+        }
     }
 }
 
