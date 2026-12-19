@@ -16,7 +16,8 @@ This procedure tests find mode in a terminal panel after a person picks a
 result from the toolbar board search. It proves match highlights, keyboard
 navigation, count labels, live output updates, alternate screen behavior,
 scroll restore on `Esc`, and readability in dark and light themes. It also
-proves that the keys of the search field do not go to the program in the panel.
+proves that the keys of the search field do not go to the program in the panel,
+and that find mode ends when its panel closes.
 
 ## 2. Applicability
 
@@ -281,9 +282,37 @@ proves that the keys of the search field do not go to the program in the panel.
 
    Result: The count label shows `3 of 13` and the stronger highlight moves to the second `row-` line. After `Esc`, the highlights go away and the search field clears.
 
+### 6.11 CLOSE - Close the panel during find mode
+
+Do this task last, because it closes the terminal panel.
+
+1. In the terminal panel, run `echo close_marker`.
+
+   Result: The terminal prints `close_marker`.
+
+2. Press `Ctrl+Shift+F`, type `close_marker`, and press `Enter`.
+
+   Result: Find mode starts. The count label shows `1 of 2`: the command line and its output.
+
+3. Click the close button of the terminal panel.
+
+   Result: The panel closes. In less than one second, the count label goes away. The query `close_marker` stays in the search field.
+
+4. Click in the search field.
+
+   Result: The dropdown shows `No matches found`, because no panel has the text.
+
+5. Press `Enter`.
+
+   Result: Find mode does not start and no count label shows. The dropdown closes and the query stays.
+
+6. Press `Ctrl+Shift+F`, then press `Esc`.
+
+   Result: The search field clears.
+
 ## 7. Pass criteria
 
-- Every step in tasks 6.1 through 6.10 produces its stated result.
+- Every step in tasks 6.1 through 6.11 produces its stated result.
 - No key that the search field uses goes to the program in the panel (tasks 6.4 and 6.9).
 - Both dark and light themes keep text under match highlights legible.
 

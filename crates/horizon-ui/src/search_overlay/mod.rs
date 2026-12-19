@@ -200,6 +200,7 @@ impl SearchOverlay {
         board: &Board,
         panel_visible: impl Fn(PanelId) -> bool,
     ) -> SearchAction {
+        self.end_find_without_panel(|panel_id| board.panel(panel_id).is_some() && panel_visible(panel_id));
         let terminal_output_changed = self.should_refresh_for_terminal_output(board);
         self.maybe_refresh_results_filtered(ui.ctx(), board, terminal_output_changed, Instant::now(), &panel_visible);
 
@@ -337,6 +338,16 @@ impl SearchOverlay {
 
     fn should_refresh_for_terminal_output(&self, board: &Board) -> bool {
         !self.query.is_empty() && board.panels.iter().any(horizon_core::Panel::had_recent_output)
+    }
+
+    /// End find mode when its panel closed or left the visible board. A
+    /// closed panel prints no output, so the live refresh does not see this.
+    fn end_find_without_panel(&mut self, panel_open: impl Fn(PanelId) -> bool) {
+        if self.find.is_some_and(|find| !panel_open(find.panel_id())) {
+            self.find = None;
+            // The cached results still hold the rows of that panel.
+            self.pending_terminal_refresh = true;
+        }
     }
 
     fn note_query_changed(&mut self, now: Instant) {
@@ -1009,6 +1020,43 @@ mod tests {
         assert!(overlay.query.is_empty());
         assert!(overlay.find.is_none());
     }
+
+    #[test]
+    fn find_mode_ends_without_terminal_output_when_its_panel_is_gone() {
+        // The panel is open: find mode stays and the results stay.
+        let mut overlay = overlay_with_matches(PanelId(7), &[1, 4, 9], 12);
+        let _ = overlay.enter_find_from_row(1);
+        overlay.end_find_without_panel(|panel_id| panel_id == PanelId(7));
+        assert!(overlay.find.is_some());
+        assert!(!overlay.pending_terminal_refresh);
+
+        // The board of the frame has no panel and no panel printed output.
+        let ctx = Context::default();
+        let action = toolbar_frame(&ctx, &mut overlay, &[]);
+        assert!(matches!(action, super::SearchAction::None));
+        assert!(overlay.find.is_none(), "find mode must end with its panel");
+        assert!(overlay.find_highlights_for(PanelId(7)).is_none());
+        assert_eq!(overlay.query, "needle", "the query stays");
+        assert!(
+            overlay.cached_results.panels.is_empty() && overlay.display_rows.is_empty(),
+            "the rows of the closed panel must leave the results"
+        );
+
+        // A step key now starts nothing for the closed panel.
+        let action = press_key(&mut overlay, egui::Key::ArrowDown, egui::Modifiers::NONE);
+        assert!(!matches!(
+            action,
+            Some(super::SearchAction::StepFind(_) | super::SearchAction::ExitFind { .. })
+        ));
+
+        // A panel that is open but not shown on the board also ends find mode.
+        let mut hidden = overlay_with_matches(PanelId(3), &[2], 4);
+        let _ = hidden.enter_find_from_row(0);
+        hidden.end_find_without_panel(|_| false);
+        assert!(hidden.find.is_none());
+        assert!(hidden.pending_terminal_refresh);
+    }
+
     #[test]
     fn find_mode_takes_its_keys_out_of_the_frame_input() {
         use egui::{Key, Modifiers};

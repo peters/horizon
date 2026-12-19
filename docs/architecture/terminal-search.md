@@ -44,10 +44,16 @@ and no second shortcut.
   focus to that terminal panel.
 - **Live output refresh.** When terminal output arrives, the overlay refreshes
   results on its existing 250 ms interval. Find mode reads the new matches and
-  clamps the current index. If the panel disappears or has zero matches, find
-  mode ends and the dropdown can show again. The refresh keeps the index, not
-  the text: when the oldest lines leave the history, the current match can
-  become a different occurrence.
+  clamps the current index. If the panel has zero matches, find mode ends and
+  the dropdown can show again. The refresh keeps the index, not the text: when
+  the oldest lines leave the history, the current match can become a different
+  occurrence.
+- **Find mode ends with its panel.** A closed panel prints no output, so the
+  live refresh cannot see that it is gone. Each frame that draws the search
+  field examines whether the find panel is still on the board and visible. If
+  it is not, find mode ends and the overlay asks for one refresh, which removes
+  the rows of that panel from the results. The query stays. The cost is one
+  panel lookup for each frame, and only while find mode is active.
 - **Separate highlight pass.** `Terminal::visible_search_highlights` maps only
   matches on visible rows with `partition_point` over the line-ordered match
   slice, using the same cell-width rules as `append_cell_text` (wide cells take
@@ -96,6 +102,9 @@ Unit tests cover the normal flow and the boundary cases:
 - Live output clamping and zero-match exit:
   `search_overlay::tests::find_mode_live_refresh_clamps_index_and_ends_when_empty`
   and `terminal_widget::find_highlight::tests::clamp_to_matches_clamps_or_ends_when_empty`.
+- A closed or hidden find panel ends find mode without terminal output, and
+  an open panel keeps it:
+  `search_overlay::tests::find_mode_ends_without_terminal_output_when_its_panel_is_gone`.
 - Alternate screen isolation:
   `horizon_core::search::tests::alternate_screen_searches_only_active_grid`.
 - Output after the search (the highlight moves with its text, and a row with
@@ -120,4 +129,4 @@ program in the panel: task `KEYS` of
 [the terminal search test procedure](../testing/procedures/terminal-search.md)
 runs `cat -v` in the panel. The other tasks of the procedure cover the
 highlights, the count, scroll restore, soft wrap, live output, the alternate
-screen, no match and the light theme.
+screen, no match, the light theme and a panel that closes during find mode.
