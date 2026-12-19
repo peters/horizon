@@ -1438,14 +1438,15 @@ Obey these rules:
    `"false"` or have no line (the default is off). The log shows a run of
    the last 24 hours with no error.
 
-2. If the automatic updates are off, turn them on with the default settings
-   of the distribution:
+2. If the automatic updates or a timer are off, turn them on with the
+   default settings of the distribution:
 
    ```sh
    sudo -n apt-get install -y unattended-upgrades
    echo 'unattended-upgrades unattended-upgrades/enable_auto_updates boolean true' \
      | sudo -n debconf-set-selections
    sudo -n dpkg-reconfigure -f noninteractive unattended-upgrades
+   sudo -n systemctl enable --now apt-daily.timer apt-daily-upgrade.timer
    ```
 
    Do not add other package sources to the allowed origins, and do not set
