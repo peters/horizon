@@ -19,8 +19,8 @@ marks on the vertical scrollbar.
 ## 2. Applicability
 
 - Candidate: a Horizon build with terminal input-line marks.
-- Platforms: Linux (X11 and Wayland) and macOS. On macOS, use Command in place
-  of Control for the jump chords.
+- Platforms: Linux (X11 and Wayland) and macOS. On macOS, use the Control key
+  for the jump chords, as on Linux. The Command key does not do a jump.
 - This procedure does not test: mirror panels, browser panels or device panels.
 
 ## 3. Equipment and preconditions
@@ -156,6 +156,25 @@ marks on the vertical scrollbar.
    Result: the vertical scrollbar looks identical to the baseline with no extra
    marks.
 
+### 5.8 T8 — `clear` in a panel with no history
+
+1. Open a new local Shell panel. Run `echo FIRST` and then `echo SECOND`.
+
+   Result: all lines fit on the screen and the scrollbar shows two marks.
+
+2. Run `clear`.
+
+   Result: the screen is empty and the scrollbar shows no marks.
+
+3. Press `Ctrl+Shift+PageUp`.
+
+   Result: the panel does not scroll and shows no highlight.
+
+4. Run `echo THIRD` and press `Ctrl+Shift+PageUp`.
+
+   Result: the scrollbar shows one mark and the highlight is on the `echo THIRD`
+   line.
+
 ## 6. Pass criteria
 
 - `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown` jump between submitted lines and
@@ -165,6 +184,7 @@ marks on the vertical scrollbar.
 - Resize narrower and wider keeps marks on the first row of each logical line.
 - Alternate screen hides marks, ignores Enter and clears marks on resize.
 - Restart clears marks.
+- `clear` in a panel with no history removes all marks.
 
 ## 7. Cleanup
 

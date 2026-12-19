@@ -214,6 +214,20 @@ mod tests {
     }
 
     #[test]
+    fn macos_command_shift_page_keys_keep_the_page_scroll() {
+        // macOS reports the Command key as `MAC_CMD | COMMAND`.
+        let command_shift = Modifiers::MAC_CMD | Modifiers::COMMAND | Modifiers::SHIFT;
+        assert_eq!(
+            command(Key::PageUp, command_shift),
+            Some(TerminalLocalCommand::ScrollPage(1))
+        );
+        assert_eq!(
+            command(Key::PageDown, command_shift),
+            Some(TerminalLocalCommand::ScrollPage(-1))
+        );
+    }
+
+    #[test]
     fn physical_key_serves_layouts_without_a_latin_letter() {
         assert_eq!(
             terminal_local_command(Key::PageUp, Some(Key::C), Modifiers::CTRL | Modifiers::SHIFT),

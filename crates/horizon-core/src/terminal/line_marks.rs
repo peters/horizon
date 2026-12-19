@@ -23,11 +23,22 @@ pub enum LineMarkJump {
     Bottom,
 }
 
+/// Witness of the rows above the screen at the last sync.
+///
+/// History rows are immutable, so the newest one carries a content hash. With
+/// no history every row can still change, and only the pointer token of the
+/// top screen row is stable.
+#[derive(Clone, Copy)]
+pub(super) enum Probe {
+    History { ptr_tok: usize, content_hash: u64 },
+    ScreenTop { ptr_tok: usize },
+}
+
 pub(super) struct LineMarks {
     marks: VecDeque<u64>,
     screen_top: u64,
     history: usize,
-    probe: Option<(usize, u64)>,
+    probe: Probe,
     active: Option<u64>,
     generation: u64,
     has_non_newline_input: bool,
@@ -41,7 +52,7 @@ impl LineMarks {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    fn clear_marks(&mut self, history_now: usize, probe: Option<(usize, u64)>) {
+    fn clear_marks(&mut self, history_now: usize, probe: Probe) {
         let had_marks = !self.marks.is_empty();
         self.marks.clear();
         self.active = None;
@@ -78,18 +89,22 @@ impl LineMarks {
         let history_now = grid.history_size();
         if self.marks.is_empty() {
             self.history = history_now;
-            self.probe = newest_history_probe(grid);
+            self.probe = grid_probe(grid);
             return;
         }
 
         let scrolled = match self.probe {
-            Some((ptr_tok, content_hash)) => find_probe_in_history(grid, history_now, ptr_tok, content_hash),
-            None if history_now < scrollback_limit => Some(history_now),
-            None => None,
+            Probe::History { ptr_tok, content_hash } => find_probe_in_history(grid, history_now, ptr_tok, content_hash),
+            // The old top screen row is the oldest stored row while the history
+            // only grew. Another row there means that the program cleared the
+            // scrollback, or that the history rotated the row out.
+            Probe::ScreenTop { ptr_tok } => (history_now < scrollback_limit
+                && oldest_row_ptr_token(grid, history_now) == ptr_tok)
+                .then_some(history_now),
         };
 
         let Some(scrolled) = scrolled else {
-            self.clear_marks(history_now, newest_history_probe(grid));
+            self.clear_marks(history_now, grid_probe(grid));
             return;
         };
 
@@ -107,7 +122,7 @@ impl LineMarks {
             self.active = None;
         }
         self.history = history_now;
-        self.probe = newest_history_probe(grid);
+        self.probe = grid_probe(grid);
         if changed {
             self.bump_generation();
         }
@@ -250,7 +265,7 @@ impl LineMarks {
         match snapshot {
             ResizeSnapshot::Empty | ResizeSnapshot::Cleared => {
                 self.history = history_now;
-                self.probe = newest_history_probe(grid);
+                self.probe = grid_probe(grid);
             }
             ResizeSnapshot::RowsOnly { probe, probe_abs } => {
                 self.finish_rows_only_resize(grid, history_now, screen_lines, probe, probe_abs);
@@ -270,13 +285,13 @@ impl LineMarks {
         grid: &Grid<Cell>,
         history_now: usize,
         screen_lines: usize,
-        probe: Option<(usize, u64)>,
+        probe: Probe,
         probe_abs: u64,
     ) {
         let new_screen_top = match probe {
-            Some((ptr_tok, content_hash)) => {
+            Probe::History { ptr_tok, content_hash } => {
                 let Some(found) = find_probe_anywhere(grid, history_now, screen_lines, ptr_tok, content_hash) else {
-                    self.clear_marks(history_now, newest_history_probe(grid));
+                    self.clear_marks(history_now, grid_probe(grid));
                     return;
                 };
                 if found.0 >= 0 {
@@ -285,14 +300,14 @@ impl LineMarks {
                     probe_abs.saturating_add(u64::from(found.0.unsigned_abs()))
                 }
             }
-            None => self.screen_top.saturating_add(usize_to_u64(history_now)),
+            Probe::ScreenTop { .. } => self.screen_top.saturating_add(usize_to_u64(history_now)),
         };
 
         let mut changed = new_screen_top != self.screen_top;
         self.screen_top = new_screen_top;
         changed |= self.trim_to_bounds(history_now, screen_lines);
         self.history = history_now;
-        self.probe = newest_history_probe(grid);
+        self.probe = grid_probe(grid);
         if changed {
             self.bump_generation();
         }
@@ -362,7 +377,7 @@ impl LineMarks {
         }
         self.active = next_active;
         self.history = history_now;
-        self.probe = newest_history_probe(grid);
+        self.probe = grid_probe(grid);
         self.bump_generation();
     }
 }
@@ -373,7 +388,7 @@ impl Default for LineMarks {
             marks: VecDeque::new(),
             screen_top: Self::INITIAL_SCREEN_TOP,
             history: 0,
-            probe: None,
+            probe: Probe::ScreenTop { ptr_tok: 0 },
             active: None,
             generation: 0,
             has_non_newline_input: false,
@@ -385,7 +400,7 @@ pub(super) enum ResizeSnapshot {
     Empty,
     Cleared,
     RowsOnly {
-        probe: Option<(usize, u64)>,
+        probe: Probe,
         probe_abs: u64,
     },
     Reflow {
@@ -562,13 +577,22 @@ fn abs_to_line_index(screen_top: u64, history: usize, abs_row: u64) -> Option<us
         .and_then(|offset| usize::try_from(offset).ok())
 }
 
-fn newest_history_probe(grid: &Grid<Cell>) -> Option<(usize, u64)> {
-    if grid.history_size() == 0 {
-        return None;
-    }
+fn grid_probe(grid: &Grid<Cell>) -> Probe {
     let cols = grid.columns();
+    if grid.history_size() == 0 {
+        return Probe::ScreenTop {
+            ptr_tok: row_ptr_token(&grid[Line(0)], cols),
+        };
+    }
     let row = &grid[Line(-1)];
-    Some((row_ptr_token(row, cols), row_content_hash(row, cols, cols)))
+    Probe::History {
+        ptr_tok: row_ptr_token(row, cols),
+        content_hash: row_content_hash(row, cols, cols),
+    }
+}
+
+fn oldest_row_ptr_token(grid: &Grid<Cell>, history_now: usize) -> usize {
+    row_ptr_token(&grid[Line(history_top_line(history_now))], grid.columns())
 }
 
 fn find_probe_in_history(grid: &Grid<Cell>, history_now: usize, ptr_tok: usize, content_hash: u64) -> Option<usize> {
@@ -728,6 +752,37 @@ mod tests {
         let mut rows = Vec::new();
         let _ = terminal.line_mark_rows(&mut rows);
         assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn clear_with_empty_history_drops_marks() {
+        // `clear` sends `CSI H`, `CSI 2 J` and `CSI 3 J` in one write.
+        const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
+
+        for output_after_clear in [0, 12] {
+            let terminal = static_terminal(6, 40, 50);
+            terminal.feed_test_bytes(b"$ cmd-a");
+            terminal.note_test_line_mark_input(b"cmd-a\r");
+            terminal.feed_test_bytes(b"\r\nout-a\r\n$ clear");
+            terminal.note_test_line_mark_input(b"clear\r");
+            terminal.feed_test_bytes(b"\r\n");
+            assert_eq!(mark_texts(&terminal), vec!["$ cmd-a", "$ clear"]);
+            assert_eq!(terminal.with_term_lock(|term| term.grid().history_size()), 0);
+
+            terminal.feed_test_bytes(CLEAR);
+            for i in 0..output_after_clear {
+                terminal.feed_test_bytes(format!("new-{i}\r\n").as_bytes());
+            }
+
+            let mut rows = Vec::new();
+            let _ = terminal.line_mark_rows(&mut rows);
+            assert!(rows.is_empty(), "{output_after_clear} rows after clear: {rows:?}");
+
+            terminal.feed_test_bytes(b"$ cmd-b");
+            terminal.note_test_line_mark_input(b"cmd-b\r");
+            terminal.feed_test_bytes(b"\r\n");
+            assert_eq!(mark_texts(&terminal), vec!["$ cmd-b"]);
+        }
     }
 
     #[test]
