@@ -255,7 +255,7 @@ fn meta_line(preview: &Preview) -> String {
         PreviewState::DecodingLocal { .. } => "Loading picture…".to_owned(),
         PreviewState::Failed(_) => match preview.origin {
             PreviewOrigin::HomeFile => format!("On the home · {path}"),
-            PreviewOrigin::ComposerAttachment => path.clone(),
+            PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => path.clone(),
         },
         PreviewState::Ready(ready) => {
             let size = megabytes(ready.byte_len);
@@ -422,7 +422,7 @@ fn failed(ui: &mut Ui, body: Rect, origin: PreviewOrigin, failure: &Failure) {
         ui.add_space(10.0);
         let heading_text = match origin {
             PreviewOrigin::HomeFile => "The home did not send this file",
-            PreviewOrigin::ComposerAttachment => "Horizon could not show this picture",
+            PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => "Horizon could not show this picture",
         };
         let heading = RichText::new(heading_text).size(15.0).strong().color(theme::FG());
         ui.label(heading);
@@ -461,52 +461,60 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
             ui.set_min_height(BUTTON_HEIGHT);
             if let Some(ready) = ready {
                 let idle = ready.pending.is_none();
-                if preview.origin == PreviewOrigin::HomeFile {
-                    let saved = ready.saved.is_some();
-                    let save = if saved {
-                        "Saved"
-                    } else if compact {
-                        "Save"
-                    } else {
-                        "Save to Downloads"
-                    };
-                    if ui.add_enabled(idle && !saved, button(save, true)).clicked() {
-                        *action = Some(Action::Save);
+                match preview.origin {
+                    PreviewOrigin::HomeFile => {
+                        let saved = ready.saved.is_some();
+                        let save = if saved {
+                            "Saved"
+                        } else if compact {
+                            "Save"
+                        } else {
+                            "Save to Downloads"
+                        };
+                        if ui.add_enabled(idle && !saved, button(save, true)).clicked() {
+                            *action = Some(Action::Save);
+                        }
+                        let open = if compact {
+                            "Open"
+                        } else if ready.kind == FileKind::Pdf {
+                            "Open in the PDF viewer"
+                        } else {
+                            "Open in the image viewer"
+                        };
+                        if ui.add_enabled(idle, button(open, false)).clicked() {
+                            *action = Some(Action::Open);
+                        }
+                        if saved
+                            && ui
+                                .add_enabled(idle, button(if compact { "Folder" } else { "Show in folder" }, false))
+                                .clicked()
+                        {
+                            *action = Some(Action::ShowFolder);
+                        }
                     }
-                    let open = if compact {
-                        "Open"
-                    } else if ready.kind == FileKind::Pdf {
-                        "Open in the PDF viewer"
-                    } else {
-                        "Open in the image viewer"
-                    };
-                    if ui.add_enabled(idle, button(open, false)).clicked() {
-                        *action = Some(Action::Open);
-                    }
-                    if saved
-                        && ui
-                            .add_enabled(idle, button(if compact { "Folder" } else { "Show in folder" }, false))
+                    PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => {
+                        if ui
+                            .add_enabled(
+                                idle,
+                                button(if compact { "Open" } else { "Open in the image viewer" }, false),
+                            )
                             .clicked()
-                    {
-                        *action = Some(Action::ShowFolder);
+                        {
+                            *action = Some(Action::Open);
+                        }
                     }
-                } else if ui
-                    .add_enabled(
-                        idle,
-                        button(if compact { "Open" } else { "Open in the image viewer" }, false),
-                    )
-                    .clicked()
-                {
-                    *action = Some(Action::Open);
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let copy = if preview.copied {
                     "Copied"
-                } else if !compact && preview.origin == PreviewOrigin::HomeFile {
-                    "Copy the home path"
                 } else {
-                    "Copy path"
+                    match preview.origin {
+                        PreviewOrigin::HomeFile if !compact => "Copy the home path",
+                        PreviewOrigin::HomeFile | PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => {
+                            "Copy path"
+                        }
+                    }
                 };
                 if ui.add(button(copy, false)).clicked() {
                     *action = Some(Action::Copy);
@@ -528,20 +536,22 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
 }
 
 fn note(preview: &Preview, ready: Option<&ReadyFile>) -> (String, Color32) {
-    if preview.origin == PreviewOrigin::ComposerAttachment {
-        return match ready.and_then(|ready| ready.problem.as_ref()) {
-            Some(problem) => (problem.clone(), theme::PALETTE_RED()),
-            None => (String::new(), theme::FG_DIM()),
-        };
-    }
-    match (&preview.state, ready) {
-        (_, Some(ready)) => match (&ready.problem, &ready.saved) {
-            (Some(problem), _) => (problem.clone(), theme::PALETTE_RED()),
-            (None, Some(saved)) => (format!("Saved as {}", short_path(saved)), theme::PALETTE_GREEN()),
-            (None, None) => (TEMPORARY_COPY.to_owned(), theme::FG_DIM()),
+    match preview.origin {
+        PreviewOrigin::ComposerAttachment | PreviewOrigin::TerminalPath => {
+            match ready.and_then(|ready| ready.problem.as_ref()) {
+                Some(problem) => (problem.clone(), theme::PALETTE_RED()),
+                None => (String::new(), theme::FG_DIM()),
+            }
+        }
+        PreviewOrigin::HomeFile => match (&preview.state, ready) {
+            (_, Some(ready)) => match (&ready.problem, &ready.saved) {
+                (Some(problem), _) => (problem.clone(), theme::PALETTE_RED()),
+                (None, Some(saved)) => (format!("Saved as {}", short_path(saved)), theme::PALETTE_GREEN()),
+                (None, None) => (TEMPORARY_COPY.to_owned(), theme::FG_DIM()),
+            },
+            (PreviewState::Failed(_), None) => (NOTHING_SAVED.to_owned(), theme::FG_DIM()),
+            _ => (String::new(), theme::FG_DIM()),
         },
-        (PreviewState::Failed(_), None) => (NOTHING_SAVED.to_owned(), theme::FG_DIM()),
-        _ => (String::new(), theme::FG_DIM()),
     }
 }
 

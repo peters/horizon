@@ -594,3 +594,122 @@ fn picture_frames<'a>(
         (rect, out.viewport_output[&ViewportId::ROOT].repaint_delay)
     }
 }
+
+fn local_shell_panel(app: &mut HorizonApp) -> PanelId {
+    let ws = app
+        .board
+        .active_workspace
+        .unwrap_or_else(|| app.board.create_workspace("local"));
+    let terminal = horizon_core::Terminal::new_static(24, 80, 100, false, &[], false);
+    let next_id = app.board.panels.iter().map(|p| p.id.0).max().unwrap_or(0) + 1;
+    let panel_id = PanelId(next_id);
+    let panel = horizon_core::Panel::from_content(
+        panel_id,
+        ws,
+        horizon_core::PanelKind::Shell,
+        horizon_core::PanelContent::Terminal(terminal),
+    );
+    app.board.panels.push(panel);
+    app.board.workspace_mut(ws).expect("workspace").add_panel(panel_id);
+    panel_id
+}
+
+#[test]
+fn local_terminal_picture_click_reaches_ready_with_local_wording() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let panel_id = local_shell_panel(&mut app);
+    let png_path = tmp.path().join("chart.png");
+    std::fs::write(&png_path, png(48, 24)).expect("write png");
+
+    crate::terminal_widget::put_local_picture_click_for_test(&ctx, panel_id, &png_path.to_string_lossy());
+    app.poll_sync(&ctx, false);
+    assert!(
+        app.home_file_preview_open(),
+        "local click must open preview with sync off"
+    );
+    settle(&mut app, &ctx);
+
+    assert_eq!(
+        app.sync.file_opens.preview.as_ref().map(|p| p.origin),
+        Some(PreviewOrigin::TerminalPath)
+    );
+    let Some(PreviewState::Ready(ready)) = state(&app) else {
+        panic!("the local terminal picture preview is not ready");
+    };
+    assert_eq!(ready.picture_size, Some([48, 24]));
+
+    let texts = draw(&mut app, &ctx);
+    for part in ["PNG", "PNG picture · 48 × 24", "Open in the image viewer", "Copy path"] {
+        assert!(shows(&texts, part), "{part}: {texts:?}");
+    }
+    for forbidden in [
+        "Copy the home path",
+        "Save to Downloads",
+        "This copy is temporary",
+        "On the home",
+    ] {
+        assert!(!shows(&texts, forbidden), "{forbidden}: {texts:?}");
+    }
+}
+
+#[test]
+fn local_terminal_picture_click_reports_missing_and_oversized_files() {
+    use horizon_core::conversation_assets::MAX_CONVERSATION_ASSET_BYTES;
+
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let panel_id = local_shell_panel(&mut app);
+
+    let missing = tmp.path().join("missing.png");
+    crate::terminal_widget::put_local_picture_click_for_test(&ctx, panel_id, &missing.to_string_lossy());
+    app.advance_mirror_file_opens(&ctx);
+    settle(&mut app, &ctx);
+    assert!(matches!(
+        state(&app),
+        Some(PreviewState::Failed(Failure::Other(msg))) if msg.contains("could not find missing.png")
+    ));
+    let texts = draw(&mut app, &ctx);
+    assert!(shows(&texts, "Horizon could not show this picture"), "{texts:?}");
+    assert!(!shows(&texts, "The home did not send"), "{texts:?}");
+    assert!(!shows(&texts, "On the home"), "{texts:?}");
+    assert!(!shows(&texts, "Nothing was saved"), "{texts:?}");
+
+    let oversized = tmp.path().join("huge.png");
+    std::fs::File::create(&oversized)
+        .expect("create oversized")
+        .set_len(MAX_CONVERSATION_ASSET_BYTES + 1)
+        .expect("set_len");
+    crate::terminal_widget::put_local_picture_click_for_test(&ctx, panel_id, &oversized.to_string_lossy());
+    app.advance_mirror_file_opens(&ctx);
+    settle(&mut app, &ctx);
+    assert!(matches!(
+        state(&app),
+        Some(PreviewState::Failed(Failure::Other(msg))) if msg.contains("larger than the preview limit")
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn local_terminal_picture_click_refuses_symlink_outside_parent() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let panel_id = local_shell_panel(&mut app);
+
+    let outside = tmp.path().join("outside");
+    let inside = tmp.path().join("inside");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    std::fs::create_dir_all(&inside).expect("inside dir");
+    let target = outside.join("secret.png");
+    std::fs::write(&target, png(16, 16)).expect("write target png");
+    let link = inside.join("escape.png");
+    std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+    crate::terminal_widget::put_local_picture_click_for_test(&ctx, panel_id, &link.to_string_lossy());
+    app.advance_mirror_file_opens(&ctx);
+    settle(&mut app, &ctx);
+    assert!(matches!(
+        state(&app),
+        Some(PreviewState::Failed(Failure::Other(msg))) if msg.contains("cannot open escape.png for preview")
+    ));
+}
