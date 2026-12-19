@@ -254,6 +254,10 @@ described in
 [Keep the agent programs up to date](../SKILL.md#keep-the-agent-programs-up-to-date).
 Run its verification steps before you continue.
 
+Then check the automatic security updates of the VM, and offer Ubuntu Pro
+with Livepatch to the person, as described in
+[Keep the operating system up to date](../SKILL.md#keep-the-operating-system-up-to-date).
+
 Finally, give the person:
 - the home name (`$NAME`) and tailnet address (`$TS_DNS` / `$TS_IP`),
 - the 8-character single-use pairing code (valid 10 minutes) and

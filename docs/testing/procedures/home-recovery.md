@@ -170,6 +170,7 @@ These names apply in the steps:
 | | **Update** | | |
 | `REC-20` | Update from a main build | The home service only, for seconds | None |
 | `REC-21` | Rollback to the executable before the update | The home service only, for seconds | None |
+| `REC-22` | Automatic security updates | No | None |
 | | **Away devices** | | |
 | `REC-30` | New pairing of a known away device | No | None |
 | `REC-31` | Two homes | Only the second home | None |
@@ -183,6 +184,7 @@ the setup of a cloud home. After a change, do these tasks again:
 | unlock change | The Clevis binding, a Tang partner, the disk passphrase, the firmware, the Secure Boot keys | `REC-01` to `REC-06` |
 | backup change | The snapshot schedule, a disk, the machine type, the zone, the cloud project | `REC-10` to `REC-13`, `REC-15` |
 | A new zone, a new machine type or a new Tang partner | | `REC-14` too |
+| An operating system update that needs a restart | `/var/run/reboot-required` exists | `REC-01`, `REC-06`, `REC-22` |
 | A Horizon update that changes the pairing | | `REC-30` |
 | An away device joins or leaves | | `REC-32` |
 | A second home | | `REC-31` |
@@ -198,6 +200,8 @@ In the week before the operator leaves, do these tasks again:
 - `REC-10`, `REC-13`, and `REC-11` or `REC-12`,
 - `REC-15`, on the devices that the operator takes along,
 - `REC-32`,
+- `REC-22`, and if it shows a waiting restart, do the restart before the
+  operator leaves (`REC-01` and `REC-06`),
 - `REC-20` and `REC-21`, if the home must get an update in the absence.
 
 ### 6.1 REC-01: Restart of the same VM
@@ -1038,7 +1042,59 @@ second download.
 Evidence: the two SHA-256 values, the seconds of the restart, the state of
 the setting, and the count of agent programs before and after.
 
-### 6.15 REC-30: New pairing of a known away device
+### 6.15 REC-22: Automatic security updates
+
+This task changes nothing. It reads the update state of the home. The steps
+are in [Keep the operating system up to date](../../../assets/plugins/claude-code/skills/horizon-sync/SKILL.md#keep-the-operating-system-up-to-date)
+of the `horizon-sync` skill.
+
+1. On a Linux home, read the state of the automatic updates.
+
+   ```sh
+   systemctl is-enabled apt-daily.timer apt-daily-upgrade.timer
+   apt-config dump APT::Periodic::Unattended-Upgrade Unattended-Upgrade::Automatic-Reboot
+   sudo -n tail -n 3 /var/log/unattended-upgrades/unattended-upgrades.log
+   ```
+
+   Result: The two timers are `enabled`. `APT::Periodic::Unattended-Upgrade`
+   is `"1"`. `Automatic-Reboot` is `"false"` or has no line. The log shows a
+   run of the last 24 hours with `All upgrades installed` or no packages,
+   and no error.
+
+2. If the operator chose Ubuntu Pro, read the Livepatch state.
+
+   ```sh
+   pro status
+   canonical-livepatch status
+   ```
+
+   Result: `pro status` shows `esm-infra`, `esm-apps` and `livepatch` as
+   `enabled`. Livepatch shows `supported: supported`, `checkState: checked`,
+   and a `patchState` of `applied` or `nothing-to-apply`.
+
+3. Read the restart request.
+
+   ```sh
+   ls -l /var/run/reboot-required 2>/dev/null && cat /var/run/reboot-required.pkgs
+   ```
+
+   Result: No file, or a file that the agent reported to the operator with
+   its date and its packages. A file is not a failure of this task. A file
+   that is older than 7 days and that the operator did not hear about is a
+   failure.
+
+4. On a macOS home, read the update settings.
+
+   ```sh
+   defaults read /Library/Preferences/com.apple.SoftwareUpdate
+   ```
+
+   Result: `AutomaticCheckEnabled`, `AutomaticDownload` and
+   `CriticalUpdateInstall` are `1`.
+
+Evidence: the outputs of the steps, with no account name or e-mail address.
+
+### 6.16 REC-30: New pairing of a known away device
 
 > **CAUTION:** THIS TASK CHANGES THE ACCESS OF ONE AWAY DEVICE. Use a device
 > that the operator can touch. Do not record the pairing code.
@@ -1111,7 +1167,7 @@ a test home, with the token of the earlier pairing.
 Evidence: the count of rows before and after, and the three results. Use a
 generic device name.
 
-### 6.16 REC-31: Two homes
+### 6.17 REC-31: Two homes
 
 > **CAUTION:** THE SECOND HOME IS A DIFFERENT COMPUTER WITH ITS OWN TAILNET
 > NAME AND ITS OWN HORIZON STATE. Do not use a restored copy of the first
@@ -1234,7 +1290,7 @@ Evidence: the state of each home in **Show in this window** after steps 3, 6, 9,
 In one run, a selected home connected in less than 5 seconds. After a restart
 of the home service, the away device connected again in about 1 second.
 
-### 6.17 REC-32: Steps for a lost away device
+### 6.18 REC-32: Steps for a lost away device
 
 > **CAUTION:** STEP 6 REMOVES THE ACCESS OF ONE AWAY DEVICE. Make sure that you
 > name the device of this test, and not a device that the operator uses.
@@ -1333,6 +1389,9 @@ revoke.
 - `REC-20` and `REC-21`, with the setting off: each agent session continues
   after its message (`REC-06`). The record says that the agent programs
   ended.
+- `REC-22`: the security updates run each night with no automatic restart,
+  Livepatch is on where the operator chose it, and each waiting restart was
+  reported to the operator.
 - `REC-30` to `REC-32`: the results of the pairing, the two homes and the
   revoke are as the steps give them.
 - No time of the run had two homes with one Tailscale identity.

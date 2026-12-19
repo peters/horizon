@@ -5,8 +5,8 @@ description: >-
   Tailscale. Use when the person asks to rent a cloud Horizon home, turn a Linux or macOS
   machine into a home (horizon home), move a desktop home with its agent memory to a
   private encrypted cloud home, test the recovery of a cloud home (restart, unlock,
-  restore drill, update) or prepare a planned absence, keep the coding agents of a home
-  up to date, connect devices over Tailscale,
+  restore drill, update) or prepare a planned absence, keep the coding agents and the
+  operating system of a home up to date, connect devices over Tailscale,
   pair an away device from a
   shell (horizon home join), generate or revoke pairing codes, or fix Device Sync
   discovery and Tailscale ACL issues. Works with
@@ -478,6 +478,7 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 | Make sure that the person can get back to a cloud home after the loss of a laptop, a phone or the rescue computer (keys, sign-ins, paper copy, recovery contact) | Follow [Recovery of access](#recovery-of-access) below |
 | Test that a cloud home comes back after a restart, a lost disk, a bad update or a lost device, or prepare a planned absence | Follow [Recovery testing](#recovery-testing) below |
 | Update the coding agent programs (Claude Code, Codex, Agy, Pi) of a home each night, or find agent panels that run an older program | Follow [Keep the agent programs up to date](#keep-the-agent-programs-up-to-date) below |
+| Keep the operating system of a home up to date (automatic security updates, Ubuntu Pro and Livepatch, a restart that an update needs) | Follow [Keep the operating system up to date](#keep-the-operating-system-up-to-date) below |
 
 ## Set up an existing machine as a home
 
@@ -525,6 +526,8 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
      not stop their desktop session unasked.
    - Install the nightly update of the agent programs, as described in
      [Keep the agent programs up to date](#keep-the-agent-programs-up-to-date).
+   - Check the automatic security updates of the operating system, as
+     described in [Keep the operating system up to date](#keep-the-operating-system-up-to-date).
 4. **Verify reachability from this computer before handing over the code.**
    - Extract the remote Tailscale IPv4 (`<ts-ip>`) and port (`<port>`, default
      `8787`) and probe it from this computer:
@@ -1399,6 +1402,129 @@ unit files. On macOS, run
 `launchctl bootout "gui/$(id -u)/io.horizon.update-agents"` and remove the
 property list. Then remove `~/.local/bin/horizon-update-agents`.
 
+## Keep the operating system up to date
+
+A home runs for weeks with no person at its screen. Use the update tools of
+the operating system. Do not write an update script or a timer of your own.
+Do these steps when you set up a home ([Set up an existing machine as a home](#set-up-an-existing-machine-as-a-home),
+[cloud-home](references/cloud-home.md) or [move-home](references/move-home.md)),
+and when the person asks if the home is up to date.
+
+Obey these rules:
+
+- **Install the security updates automatically each night.** Use only the
+  security sources of the distribution. A security update seldom changes how
+  a program works.
+- **Never restart the home automatically.** A restart ends each agent
+  program on the home. The person selects the time of each restart.
+- **Ask the person first** before you change the update settings of a
+  computer that they also use as a desktop.
+- **Never ask for an account password, a subscription token or an e-mail
+  address.** The person signs in to a vendor account on their own device.
+
+### Linux: automatic security updates
+
+1. Read the state. These commands change nothing.
+
+   ```sh
+   systemctl is-enabled apt-daily.timer apt-daily-upgrade.timer
+   apt-config dump APT::Periodic::Unattended-Upgrade Unattended-Upgrade::Automatic-Reboot
+   sudo -n tail -n 3 /var/log/unattended-upgrades/unattended-upgrades.log
+   ls -l /var/run/reboot-required 2>/dev/null && cat /var/run/reboot-required.pkgs
+   ```
+
+   Expect `enabled` for the two timers and
+   `APT::Periodic::Unattended-Upgrade "1";`. `Automatic-Reboot` must be
+   `"false"` or have no line (the default is off). The log shows a run of
+   the last 24 hours with no error.
+
+2. If the automatic updates are off, turn them on with the default settings
+   of the distribution:
+
+   ```sh
+   sudo -n apt-get install -y unattended-upgrades
+   echo 'unattended-upgrades unattended-upgrades/enable_auto_updates boolean true' \
+     | sudo -n debconf-set-selections
+   sudo -n dpkg-reconfigure -f noninteractive unattended-upgrades
+   ```
+
+   Do not add other package sources to the allowed origins, and do not set
+   `Unattended-Upgrade::Automatic-Reboot` to `"true"`. Then do step 1 again.
+
+### Ubuntu: Ubuntu Pro and Livepatch
+
+On an Ubuntu LTS home, offer Ubuntu Pro to the person. Ubuntu Pro adds
+security updates for more packages (ESM), and Livepatch. Livepatch applies
+the fixes for high and critical kernel vulnerabilities while the home runs,
+so a restart is necessary less frequently. Ubuntu Pro is free for personal
+use on a small number of machines. Tell the person to read the current terms
+on `https://ubuntu.com/pro`.
+
+1. Read the state: `pro status`. If it shows an attached subscription and
+   `livepatch` is `enabled`, go to step 4.
+2. When the person agrees, start the attach in the background. With no
+   token, `pro attach` shows a link and a short code, and then waits until
+   the person signs in. Without a terminal the command holds its output, so
+   run it through `script`:
+
+   ```sh
+   log="$HOME/.cache/pro-attach.log"
+   sudo -n script -qfc 'pro attach' "$log"
+   ```
+
+3. Read the link (`https://ubuntu.com/pro/attach`) and the code from the
+   log, and give them to the person. The person opens the link, signs in
+   with their own Ubuntu account and types the code. The command then
+   enables ESM and Livepatch, and stops. Delete the log.
+4. Read the Livepatch state:
+
+   ```sh
+   canonical-livepatch status
+   ```
+
+   Expect `supported: supported` and `checkState: checked`. A
+   `patchState` of `applied` or `nothing-to-apply` is correct. If the kernel
+   is not supported, tell the person. The nightly updates still apply.
+5. Install the new ESM updates now, or let the nightly run do it:
+   `sudo -n unattended-upgrade -v`.
+
+Livepatch does not replace each restart. A new kernel, the C library and
+`dbus` become active only after a restart.
+
+### When a restart is necessary
+
+After such an update, `/var/run/reboot-required` exists, and
+`/var/run/reboot-required.pkgs` names the packages.
+
+- Tell the person which packages wait, and the date of the file. With
+  Livepatch on, the kernel fixes of high urgency are already active.
+- Propose a time when the person can help if the home does not come back.
+  Do not restart the home just before or during an absence of the person.
+  An encrypted cloud home needs an unlock partner or the person to unlock its
+  disk.
+- Before the restart, obey the rules of [Recovery testing](#recovery-testing):
+  ask first, tell each agent session, and on an encrypted cloud home make
+  sure that one unlock partner answers (`REC-02`). Do the restart as
+  `REC-01`, and then `REC-06`.
+- After the restart, `uname -r` shows the new kernel, and
+  `/var/run/reboot-required` is gone.
+
+### macOS: automatic security responses
+
+1. Read the state:
+
+   ```sh
+   defaults read /Library/Preferences/com.apple.SoftwareUpdate
+   ```
+
+   Expect `AutomaticCheckEnabled = 1`, `AutomaticDownload = 1` and
+   `CriticalUpdateInstall = 1`.
+2. If a value is `0` or missing, ask the person to open **System Settings →
+   General → Software Update → Automatic Updates** and turn on **Download new
+   updates when available** and **Install Security Responses and system
+   files**. A security response does not restart the Mac. A full macOS update
+   restarts it, so the person selects its time.
+
 ## Recovery testing
 
 After an authorized restart or full restore, reconnect to the recovered home
@@ -1446,6 +1572,7 @@ gives each test with its commands, its expected result and its evidence.
 | `REC-15` | Access of the person to a restore while the home is down | No |
 | `REC-20` | Update from a main build | The home service only |
 | `REC-21` | Rollback to the executable before the update | The home service only |
+| `REC-22` | Automatic security updates, Livepatch and a waiting restart | No |
 | `REC-30` | New pairing of a known away device | No |
 | `REC-31` | Two homes on one away device | Only the second home |
 | `REC-32` | Steps for a lost away device | No |

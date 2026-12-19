@@ -87,7 +87,30 @@ release inputs, and keeps it for 7 days
 The home installs this main build. The home keeps the executable that it
 replaces, so a rollback needs no download.
 
-### 6. A recovery matrix that must pass
+### 6. Operating system updates from the distribution, with no automatic restart
+
+The operating system of the home installs its security updates each night
+with its own tools: `unattended-upgrades` on Ubuntu and Debian, and the
+automatic security responses on macOS. On Ubuntu LTS, the operator can add
+Ubuntu Pro with Livepatch. Livepatch applies the fixes for high and critical
+kernel vulnerabilities while the home runs. The operator attaches the
+subscription with the short code of `pro attach` on their own device, so the
+agent gets no account credential. The `horizon-sync` skill gives the steps.
+
+The reason: the tools of the distribution already do this work. A Horizon
+script or timer for it would be more code to keep correct, and it would not
+make the home safer.
+
+The home never restarts automatically, because a restart ends each agent
+program on the home. When an update needs a restart, the agent tells the
+operator and proposes a time when the operator can help. The restart is then
+`REC-01` and `REC-06`.
+
+The limits: Livepatch does not cover each kernel fix, and it does not
+replace a restart for a new kernel, the C library or `dbus`. A home without
+Ubuntu Pro gets these fixes only at the next restart.
+
+### 7. A recovery matrix that must pass
 
 The procedure has one test for each event that the design must survive:
 
@@ -107,6 +130,7 @@ The procedure has one test for each event that the design must survive:
 | `REC-15` | Access of the operator | The operator can start a restore and unlock the disk while the home is down. |
 | `REC-20` | Update from a main build | With `features.keep_agents_through_restart` on, an update ends no agent program. |
 | `REC-21` | Rollback | The executable before the update comes back with no download. |
+| `REC-22` | Automatic security updates | The operating system installs its security updates each night with no restart, Livepatch is on where the operator chose it, and a waiting restart is reported. |
 | `REC-30` | New pairing of a known away device | A device ID that the home holds pairs again with a new pairing code (`SYNC-68`). |
 | `REC-31` | Two homes | An away device with two homes keeps its work on one home while the other home is down. |
 | `REC-32` | Steps for a lost away device | The operator can remove one device at once, and the other devices keep their access. |
@@ -150,6 +174,8 @@ interval is too long for the operator.
   device does not change to another home: a person selects the other home in
   **Device Sync**. No command on the away device lists, selects or removes a
   saved home.
+- A security update that needs a restart waits for the operator. In that
+  time the home runs the old kernel, with only the Livepatch fixes.
 - The home depends on CI for updates. A main build stays for 7 days, and a
   commit that changes only documentation has no main build.
 - A change to the unlock, to the backups or to the zone of the home makes the

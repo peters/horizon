@@ -971,6 +971,9 @@ The move is complete only when each item has a proof:
 - [ ] **Agent updates.** `horizon-update-agents --status` shows each agent,
   one update ran with `ok`, and the timer shows its next run
   ([Keep the agent programs up to date](../SKILL.md#keep-the-agent-programs-up-to-date)).
+- [ ] **OS updates.** The automatic security updates run each night with no
+  automatic restart, and Livepatch is on or the person said no to it
+  ([Keep the operating system up to date](../SKILL.md#keep-the-operating-system-up-to-date)).
 
 ## Safety summary
 
