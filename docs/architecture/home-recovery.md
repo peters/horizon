@@ -147,6 +147,30 @@ The matrix must pass at these times:
 An agent does the tests with the `horizon-sync` skill. The operator agrees to
 each restart, each stop of the home and each paid step first.
 
+## Verification
+
+[The home recovery procedure](../testing/procedures/home-recovery.md) gives
+the steps and the expected result of each row of the recovery matrix.
+
+- **Unlock and restart (decision 4).** `REC-01` to `REC-06`. Normal
+  case: the disk unlocks and the user services start with no person.
+  Boundary case: with only one unlock partner on, the disk still unlocks
+  (`REC-02`), and with no partner the disk passphrase opens it (`REC-03`).
+- **Backups and restore (decisions 2 and 3).** `REC-10` to `REC-15`. Normal
+  case: the newest snapshots are younger than one interval. Boundary case:
+  a VM starts from them in another zone and in another region.
+- **Updates from main builds (decision 5).** `REC-20` and `REC-21`. Normal
+  case: an update ends no agent program. Boundary case: the rollback brings
+  back the old executable with no download.
+- **Operating system updates (decision 6).** `REC-22`, on the home, with no
+  restart. Normal case: the update timers are `enabled`,
+  `APT::Periodic::Unattended-Upgrade` is `"1"`, the log shows a run of the
+  last 24 hours with no error, and Livepatch shows `supported` where the
+  operator chose Ubuntu Pro. Boundary case: `Unattended-Upgrade::Automatic-Reboot`
+  is not `"true"`, and a `/var/run/reboot-required` file that is older than 7
+  days and that the operator did not hear about fails the task.
+- **One home and the away devices (decision 1).** `REC-30` to `REC-32`, with `SYNC-68` for the new pairing.
+
 ## Alternatives that this decision does not use now
 
 | Alternative | What it gives | Why not now |
