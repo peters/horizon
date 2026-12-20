@@ -17,7 +17,7 @@ fn delay_cancels_quick_answers_and_sends_once_after_20s() {
     assert!(sched.record_prompt(prompt("p1", "a1"), 1000, away).expect("record"));
     assert!(!sched.record_prompt(prompt("p1", "a1"), 1005, away).expect("dedupe"));
     assert!(sched.poll(1019, away).is_empty());
-    assert!(sched.resolve_prompt("p1", 1019).is_none());
+    assert!(sched.resolve_prompt("p1", 1019).is_empty());
     assert!(sched.poll(1050, away).is_empty());
     assert_eq!(sched.unhandled_count(), 0);
 
@@ -94,9 +94,10 @@ fn alert_cap_bundles_digest_without_dropping_and_clears_stay_separate() {
 
     // Silent clear/badge updates still work under the separate 60/hour ceiling.
     // Unnotified p12/p13 are not included in outbound push badge counts yet.
-    let clear = sched.resolve_prompt("p0", 10_260).expect("clear allowed");
-    assert!(clear.remove);
-    assert_eq!(clear.badge, 11);
+    let clears = sched.resolve_prompt("p0", 10_260);
+    assert_eq!(clears.len(), 1);
+    assert!(clears[0].remove);
+    assert_eq!(clears[0].badge, 11);
 
     // Once the earliest alert ages out of the 1-hour window, one digest carries both waiting prompts.
     let digest = sched.poll(10_020 + RATE_WINDOW_SECS, away);
@@ -104,6 +105,21 @@ fn alert_cap_bundles_digest_without_dropping_and_clears_stay_separate() {
     assert_eq!(digest[0].digest_count, 2);
     assert_eq!(digest[0].prompt_label, "Multiple prompts waiting");
     assert_eq!(digest[0].badge, 13);
+    // panel_unhandled_count reports only the named panel (p12 on a12), not the total across panels.
+    assert_eq!(digest[0].panel_unhandled_count, 1);
+
+    // Resolving p12 updates the badge while keeping the digest banner until p13 resolves.
+    let first_digest_clear = sched.resolve_prompt("p12", 10_021 + RATE_WINDOW_SECS);
+    assert_eq!(first_digest_clear.len(), 1);
+    assert_ne!(first_digest_clear[0].panel_collapse_id, digest[0].panel_collapse_id);
+    assert_eq!(first_digest_clear[0].badge, 12);
+
+    // Resolving the last digest prompt emits a clear matching the digest's collapse key.
+    let last_digest_clear = sched.resolve_prompt("p13", 10_022 + RATE_WINDOW_SECS);
+    assert_eq!(last_digest_clear.len(), 1);
+    assert_eq!(last_digest_clear[0].panel_collapse_id, digest[0].panel_collapse_id);
+    assert_eq!(last_digest_clear[0].panel_unhandled_count, 0);
+    assert_eq!(last_digest_clear[0].badge, 11);
 }
 
 #[test]
@@ -120,14 +136,15 @@ fn unsent_prompt_is_excluded_from_push_badge_and_panel_count() {
     assert_eq!(sent[0].panel_unhandled_count, 1);
 
     // Resolving unsent p2 needs no clear and leaves p1's badge at 1.
-    assert!(sched.resolve_prompt("p2", 1030).is_none());
+    assert!(sched.resolve_prompt("p2", 1030).is_empty());
     assert_eq!(sched.unhandled_count(), 1);
 
     // Resolving notified p1 emits a clear dropping badge and panel count to 0.
-    let clear = sched.resolve_prompt("p1", 1040).expect("clear p1");
-    assert!(clear.remove);
-    assert_eq!(clear.badge, 0);
-    assert_eq!(clear.panel_unhandled_count, 0);
+    let clears = sched.resolve_prompt("p1", 1040);
+    assert_eq!(clears.len(), 1);
+    assert!(clears[0].remove);
+    assert_eq!(clears[0].badge, 0);
+    assert_eq!(clears[0].panel_unhandled_count, 0);
 }
 
 #[test]
@@ -160,9 +177,10 @@ fn snooze_scopes_wake_and_expiry_renotify_and_persist_across_reload() {
     assert_eq!(reloaded.poll(2500, away).len(), 2);
 
     // Explicit mark_handled removes the item and emits a clear update.
-    let handled = reloaded.mark_handled("p1", 2600).expect("mark handled");
-    assert!(handled.remove);
-    assert_eq!(handled.badge, 1);
+    let handled = reloaded.mark_handled("p1", 2600);
+    assert_eq!(handled.len(), 1);
+    assert!(handled[0].remove);
+    assert_eq!(handled[0].badge, 1);
     assert_eq!(reloaded.unhandled_count(), 1);
 }
 
@@ -212,7 +230,7 @@ fn pending_clears_coalesce_per_panel_and_stay_bounded() {
     for idx in 0..70 {
         let id = format!("quiet-{idx}");
         sched.record_prompt(prompt(&id, "pq"), 900, away).expect("record");
-        assert!(sched.resolve_prompt(&id, 905).is_none());
+        assert!(sched.resolve_prompt(&id, 905).is_empty());
     }
     for idx in 0..REMOVES_PER_HOUR {
         let id = format!("r-{idx}");
@@ -224,11 +242,12 @@ fn pending_clears_coalesce_per_panel_and_stay_bounded() {
             let mut snap = sched.snapshot();
             let entry = snap.unhandled.get_mut(&id).expect("item present");
             entry.notified_generation = Some(entry.alert_generation);
+            entry.notified_single = true;
             sched = PushAlertScheduler::from_snapshot(snap);
         }
-        assert!(sched.resolve_prompt(&id, t + ALERT_DELAY_SECS).is_some());
+        assert_eq!(sched.resolve_prompt(&id, t + ALERT_DELAY_SECS).len(), 1);
     }
-    // Further resolves of notified prompts coalesce to one pending clear per panel.
+    // Further resolves of notified prompts coalesce to one pending clear per collapse key.
     for idx in 0..20 {
         let id = format!("c-{idx}");
         let panel = if idx % 2 == 0 { "pa" } else { "pb" };
@@ -236,8 +255,9 @@ fn pending_clears_coalesce_per_panel_and_stay_bounded() {
         let mut snap = sched.snapshot();
         let entry = snap.unhandled.get_mut(&id).expect("item present");
         entry.notified_generation = Some(entry.alert_generation);
+        entry.notified_single = true;
         sched = PushAlertScheduler::from_snapshot(snap);
-        assert!(sched.resolve_prompt(&id, 1201).is_none());
+        assert!(sched.resolve_prompt(&id, 1201).is_empty());
     }
     assert_eq!(sched.snapshot().pending_clears.len(), 2);
 
@@ -249,8 +269,9 @@ fn pending_clears_coalesce_per_panel_and_stay_bounded() {
         let mut snap = sched.snapshot();
         let entry = snap.unhandled.get_mut(&id).expect("item present");
         entry.notified_generation = Some(entry.alert_generation);
+        entry.notified_single = true;
         sched = PushAlertScheduler::from_snapshot(snap);
-        assert!(sched.resolve_prompt(&id, 1301).is_none());
+        assert!(sched.resolve_prompt(&id, 1301).is_empty());
     }
     assert_eq!(sched.snapshot().pending_clears.len(), MAX_PENDING_CLEARS);
 }

@@ -28,8 +28,10 @@ pub const MAX_ID_BYTES: usize = 128;
 pub const MAX_UNHANDLED: usize = 256;
 /// Maximum number of active snooze entries retained durably.
 pub const MAX_SNOOZES: usize = 256;
-/// Maximum number of coalesced per-panel clear updates retained when the clear ceiling is full.
+/// Maximum number of coalesced per-collapse-key clear updates retained when the clear ceiling is full.
 pub const MAX_PENDING_CLEARS: usize = 256;
+/// Fixed home-wide collapse key used for rate-limit summary digests so clears can remove them.
+const DIGEST_COLLAPSE_KEY: &str = "digest:home";
 
 /// Preset snooze durations exposed to callers alongside custom target timestamps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +134,10 @@ pub struct UnhandledPrompt {
     pub alert_generation: u32,
     /// Highest generation already delivered (or folded into a digest).
     pub notified_generation: Option<u32>,
+    /// Whether this prompt has been delivered in an individual panel alert.
+    pub notified_single: bool,
+    /// Whether this prompt has been folded into a home-wide digest alert.
+    pub notified_digest: bool,
     /// Whether this prompt is currently waiting for a rate-limit slot or digest.
     pub deferred_by_rate: bool,
 }
@@ -161,6 +167,14 @@ pub struct SnoozeEntry {
     pub until: u64,
 }
 
+/// One coalesced silent clear waiting for a slot under the 60/hour clear ceiling.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingClear {
+    collapse_key: String,
+    panel_id: String,
+    seq: u64,
+}
+
 /// Serializable state preserved across home restarts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushAlertSnapshot {
@@ -170,7 +184,7 @@ pub struct PushAlertSnapshot {
     remove_times: Vec<u64>,
     last_sound_at: Option<u64>,
     remove_seq: u64,
-    pending_clears: Vec<(String, u64)>,
+    pending_clears: Vec<PendingClear>,
 }
 
 /// Deterministic scheduler managing durable unhandled prompts, snooze, and pacing.
@@ -237,6 +251,8 @@ impl PushAlertScheduler {
             eligible_at,
             alert_generation: 1,
             notified_generation: None,
+            notified_single: false,
+            notified_digest: false,
             deferred_by_rate: false,
         };
         self.state.unhandled.insert(input.prompt_id, item);
@@ -244,12 +260,12 @@ impl PushAlertScheduler {
     }
 
     /// Remove a prompt once answered or closed on any device.
-    pub fn resolve_prompt(&mut self, prompt_id: &str, now: u64) -> Option<OutboundPush> {
+    pub fn resolve_prompt(&mut self, prompt_id: &str, now: u64) -> Vec<OutboundPush> {
         self.clear_prompt(prompt_id, now)
     }
 
     /// Explicitly mark a prompt handled from the app UI.
-    pub fn mark_handled(&mut self, prompt_id: &str, now: u64) -> Option<OutboundPush> {
+    pub fn mark_handled(&mut self, prompt_id: &str, now: u64) -> Vec<OutboundPush> {
         self.clear_prompt(prompt_id, now)
     }
 
@@ -395,49 +411,75 @@ impl PushAlertScheduler {
         out
     }
 
-    fn clear_prompt(&mut self, prompt_id: &str, now: u64) -> Option<OutboundPush> {
-        let removed = self.state.unhandled.remove(prompt_id)?;
+    fn clear_prompt(&mut self, prompt_id: &str, now: u64) -> Vec<OutboundPush> {
+        let Some(removed) = self.state.unhandled.remove(prompt_id) else {
+            return Vec::new();
+        };
         let prompt_scope = SnoozeScope::Prompt(prompt_id.to_owned());
         self.state.snoozes.retain(|entry| entry.scope != prompt_scope);
-        removed.notified_generation?;
-        self.prune_rate_windows(now);
-        self.state.remove_seq = self.state.remove_seq.saturating_add(1);
-        let seq = self.state.remove_seq;
-        if self.state.remove_times.len() >= REMOVES_PER_HOUR {
-            if let Some(entry) = self
-                .state
-                .pending_clears
-                .iter_mut()
-                .find(|(id, _)| id == &removed.panel_id)
-            {
-                entry.1 = seq;
-            } else if self.state.pending_clears.len() < MAX_PENDING_CLEARS {
-                self.state.pending_clears.push((removed.panel_id, seq));
-            }
-            return None;
+        if removed.notified_generation.is_none() {
+            return Vec::new();
         }
-        self.state.remove_times.push(now);
-        Some(self.build_clear(&removed.panel_id, seq))
+        let clears_digest = removed.notified_digest && !self.state.unhandled.values().any(|item| item.notified_digest);
+        let mut targets = Vec::new();
+        if removed.notified_single || !clears_digest {
+            targets.push((format!("panel:{}", removed.panel_id), removed.panel_id));
+        }
+        if clears_digest {
+            targets.push((DIGEST_COLLAPSE_KEY.to_owned(), String::new()));
+        }
+        self.prune_rate_windows(now);
+        let mut out = Vec::new();
+        for (collapse_key, panel_id) in targets {
+            self.state.remove_seq = self.state.remove_seq.saturating_add(1);
+            let seq = self.state.remove_seq;
+            if self.state.remove_times.len() >= REMOVES_PER_HOUR {
+                if let Some(entry) = self
+                    .state
+                    .pending_clears
+                    .iter_mut()
+                    .find(|entry| entry.collapse_key == collapse_key)
+                {
+                    entry.panel_id = panel_id;
+                    entry.seq = seq;
+                } else if self.state.pending_clears.len() < MAX_PENDING_CLEARS {
+                    self.state.pending_clears.push(PendingClear {
+                        collapse_key,
+                        panel_id,
+                        seq,
+                    });
+                }
+                continue;
+            }
+            self.state.remove_times.push(now);
+            out.push(self.build_clear(&collapse_key, &panel_id, seq));
+        }
+        out
     }
 
     fn drain_pending_clears(&mut self, now: u64) -> Vec<OutboundPush> {
         let mut out = Vec::new();
         while self.state.remove_times.len() < REMOVES_PER_HOUR && !self.state.pending_clears.is_empty() {
-            let (panel_id, seq) = self.state.pending_clears.remove(0);
+            let pending = self.state.pending_clears.remove(0);
             self.state.remove_times.push(now);
-            out.push(self.build_clear(&panel_id, seq));
+            out.push(self.build_clear(&pending.collapse_key, &pending.panel_id, pending.seq));
         }
         out
     }
 
-    fn build_clear(&self, panel_id: &str, seq: u64) -> OutboundPush {
+    fn build_clear(&self, collapse_key: &str, panel_id: &str, seq: u64) -> OutboundPush {
+        let panel_unhandled_count = if collapse_key == DIGEST_COLLAPSE_KEY {
+            0
+        } else {
+            self.notified_panel_unhandled_count(panel_id)
+        };
         OutboundPush {
-            push_id: hash16(&format!("clear:{panel_id}:{seq}")),
-            panel_collapse_id: hash16(&format!("panel:{panel_id}")),
+            push_id: hash16(&format!("clear:{collapse_key}:{seq}")),
+            panel_collapse_id: hash16(collapse_key),
             panel_label: String::new(),
             workspace_label: None,
             prompt_label: "",
-            panel_unhandled_count: self.notified_panel_unhandled_count(panel_id),
+            panel_unhandled_count,
             badge: self.notified_badge_count(),
             sound: false,
             remove: true,
@@ -449,6 +491,7 @@ impl PushAlertScheduler {
         let (panel_id, panel_label, workspace_label, prompt_label, alert_generation) = {
             let item = self.state.unhandled.get_mut(prompt_id)?;
             item.notified_generation = Some(item.alert_generation);
+            item.notified_single = true;
             item.deferred_by_rate = false;
             (
                 item.panel_id.clone(),
@@ -458,13 +501,17 @@ impl PushAlertScheduler {
                 item.alert_generation,
             )
         };
+        let panel_key = format!("panel:{panel_id}");
+        self.state
+            .pending_clears
+            .retain(|entry| entry.collapse_key != panel_key);
         let badge = self.notified_badge_count();
         let panel_unhandled_count = self.notified_panel_unhandled_count(&panel_id);
         let sound = self.take_sound(now);
         self.state.alert_times.push(now);
         Some(OutboundPush {
             push_id: hash16(&format!("alert:{prompt_id}:{alert_generation}")),
-            panel_collapse_id: hash16(&format!("panel:{panel_id}")),
+            panel_collapse_id: hash16(&panel_key),
             panel_label,
             workspace_label,
             prompt_label,
@@ -483,6 +530,7 @@ impl PushAlertScheduler {
         for id in due_ids {
             if let Some(item) = self.state.unhandled.get_mut(id) {
                 item.notified_generation = Some(item.alert_generation);
+                item.notified_digest = true;
                 item.deferred_by_rate = false;
                 digest_key.push_str(id);
                 digest_key.push(':');
@@ -490,16 +538,20 @@ impl PushAlertScheduler {
                 digest_key.push(',');
             }
         }
+        self.state
+            .pending_clears
+            .retain(|entry| entry.collapse_key != DIGEST_COLLAPSE_KEY);
         let badge = self.notified_badge_count();
+        let panel_unhandled_count = self.notified_panel_unhandled_count(&first.panel_id);
         let sound = self.take_sound(now);
         self.state.alert_times.push(now);
         Some(OutboundPush {
             push_id: hash16(&digest_key),
-            panel_collapse_id: hash16(&format!("digest:{}", first.panel_id)),
+            panel_collapse_id: hash16(DIGEST_COLLAPSE_KEY),
             panel_label: first.panel_label,
             workspace_label: first.workspace_label,
             prompt_label: "Multiple prompts waiting",
-            panel_unhandled_count: count,
+            panel_unhandled_count,
             badge,
             sound,
             remove: false,

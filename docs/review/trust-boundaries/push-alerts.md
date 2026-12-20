@@ -43,9 +43,10 @@ transport seals and signs them.
 5. **Clear updates have their own ceiling.** Outbound `badge` and
    `panel_unhandled_count` count only notified prompts, so silent clear/badge
    updates (`remove = true`) are emitted only for prompts that were previously
-   sent to the device and use a separate 60/hour sliding window so resolving a
-   prompt after an alert burst can still request banner removal and a badge
-   update.
+   sent to the device (targeting `panel:<id>` for individual alerts and
+   `digest:home` when the last prompt in a digest resolves) and use a separate
+   60/hour sliding window so resolving a prompt after an alert burst can still
+   request banner removal and a badge update.
 6. **Disabled until configured.** No alert leaves the home unless an away
    device registers a push target.
 
