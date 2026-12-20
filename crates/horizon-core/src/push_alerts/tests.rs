@@ -17,7 +17,7 @@ fn delay_cancels_quick_answers_and_sends_once_after_20s() {
     assert!(sched.record_prompt(prompt("p1", "a1"), 1000, away).expect("record"));
     assert!(!sched.record_prompt(prompt("p1", "a1"), 1005, away).expect("dedupe"));
     assert!(sched.poll(1019, away).is_empty());
-    assert!(sched.resolve_prompt("p1", 1019).is_some());
+    assert!(sched.resolve_prompt("p1", 1019).is_none());
     assert!(sched.poll(1050, away).is_empty());
     assert_eq!(sched.unhandled_count(), 0);
 
@@ -183,17 +183,36 @@ fn validates_bounds_sanitizes_labels_and_refuses_eviction() {
 fn pending_clears_coalesce_per_panel_and_stay_bounded() {
     let mut sched = PushAlertScheduler::new();
     let away = Presence::default();
+    // Unnotified prompts answered quickly do not emit clears or spend the clear budget.
+    for idx in 0..70 {
+        let id = format!("quiet-{idx}");
+        sched.record_prompt(prompt(&id, "pq"), 900, away).expect("record");
+        assert!(sched.resolve_prompt(&id, 905).is_none());
+    }
     for idx in 0..REMOVES_PER_HOUR {
         let id = format!("r-{idx}");
-        sched.record_prompt(prompt(&id, "p0"), 1000, away).expect("record");
-        assert!(sched.resolve_prompt(&id, 1000).is_some());
+        let t = 1000 + u64::try_from(idx).expect("idx");
+        sched.record_prompt(prompt(&id, "p0"), t, away).expect("record");
+        let sent = sched.poll(t + ALERT_DELAY_SECS, away);
+        if sent.is_empty() {
+            // Rate cap on alerts after 12: force a notified generation for the clear-budget test.
+            let mut snap = sched.snapshot();
+            let entry = snap.unhandled.get_mut(&id).expect("item present");
+            entry.notified_generation = Some(entry.alert_generation);
+            sched = PushAlertScheduler::from_snapshot(snap);
+        }
+        assert!(sched.resolve_prompt(&id, t + ALERT_DELAY_SECS).is_some());
     }
-    // Further resolves coalesce to one pending clear per panel.
+    // Further resolves of notified prompts coalesce to one pending clear per panel.
     for idx in 0..20 {
         let id = format!("c-{idx}");
         let panel = if idx % 2 == 0 { "pa" } else { "pb" };
-        sched.record_prompt(prompt(&id, panel), 1001, away).expect("record");
-        assert!(sched.resolve_prompt(&id, 1001).is_none());
+        sched.record_prompt(prompt(&id, panel), 1200, away).expect("record");
+        let mut snap = sched.snapshot();
+        let entry = snap.unhandled.get_mut(&id).expect("item present");
+        entry.notified_generation = Some(entry.alert_generation);
+        sched = PushAlertScheduler::from_snapshot(snap);
+        assert!(sched.resolve_prompt(&id, 1201).is_none());
     }
     assert_eq!(sched.snapshot().pending_clears.len(), 2);
 
@@ -201,8 +220,12 @@ fn pending_clears_coalesce_per_panel_and_stay_bounded() {
     for idx in 0..(MAX_PENDING_CLEARS + 20) {
         let id = format!("cap-{idx}");
         let panel = format!("panel-{idx}");
-        sched.record_prompt(prompt(&id, &panel), 1002, away).expect("record");
-        assert!(sched.resolve_prompt(&id, 1002).is_none());
+        sched.record_prompt(prompt(&id, &panel), 1300, away).expect("record");
+        let mut snap = sched.snapshot();
+        let entry = snap.unhandled.get_mut(&id).expect("item present");
+        entry.notified_generation = Some(entry.alert_generation);
+        sched = PushAlertScheduler::from_snapshot(snap);
+        assert!(sched.resolve_prompt(&id, 1301).is_none());
     }
     assert_eq!(sched.snapshot().pending_clears.len(), MAX_PENDING_CLEARS);
 }

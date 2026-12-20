@@ -37,13 +37,17 @@ Device Sync transport follow in a separate change.
   target times such as tomorrow 09:00 or custom). Snoozing pauses alerts while
   keeping items in the unhandled queue and badge count. When the snooze ends
   and the prompt is still unhandled, `alert_generation` increments and a fresh
-  alert is scheduled after the settle delay (or at the next open rate slot).
-  `wake` clears a snooze immediately.
+  alert becomes due immediately (no second 20-second settle delay, because the
+  prompt was already open when snoozed). `wake` clears a snooze and likewise
+  makes matching prompts due immediately (incrementing `alert_generation` only
+  when the current generation was already notified).
 - **Durable handling:** every open prompt stays persisted in
   `PushAlertSnapshot` until `resolve_prompt` (answered/closed from any device)
   or `mark_handled` (explicit user action). Snapshot reload preserves open
   items, generations, snoozes, and rate timestamps. Swiping away a banner on a
-  client or hitting the hourly cap never removes an unhandled item.
+  client or hitting the hourly cap never removes an unhandled item. Resolving
+  or marking handled a prompt that was never sent to the device removes it
+  without emitting a silent clear or spending the 60/hour clear budget.
 - **Sanitized metadata only:** outbound `OutboundPush` descriptors contain only
   cleaned single-line labels (max `60` characters, control chars removed), a
   fixed prompt kind label, collapse key, badge count, `sound`, `remove`, and

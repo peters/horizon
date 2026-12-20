@@ -399,6 +399,7 @@ impl PushAlertScheduler {
         let removed = self.state.unhandled.remove(prompt_id)?;
         let prompt_scope = SnoozeScope::Prompt(prompt_id.to_owned());
         self.state.snoozes.retain(|entry| entry.scope != prompt_scope);
+        removed.notified_generation?;
         self.prune_rate_windows(now);
         self.state.remove_seq = self.state.remove_seq.saturating_add(1);
         let seq = self.state.remove_seq;
