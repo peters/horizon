@@ -1,6 +1,7 @@
 //! Row marks that only Agy draws.
 
 use crate::model::AgentKind;
+use crate::reader::agent_common::is_heavy_rail;
 use crate::reader::common::trim_spaces;
 
 /// Agy draws a running tool with a dot that blinks between `●` and `○`.
@@ -22,4 +23,29 @@ pub(super) fn is_agy_person_start(plain: &str) -> bool {
         .strip_prefix("> ")
         .or_else(|| plain.strip_prefix(">\u{00A0}"))
         .is_some_and(|rest| !trim_spaces(rest).is_empty())
+}
+
+pub(super) fn strip_agy_dismiss_tips(plain_slice: &mut [String], body_end: usize) -> Option<usize> {
+    let mut trailing_rail_start = None;
+    let mut row = 0;
+    while row < body_end {
+        let run = plain_slice[row..body_end]
+            .iter()
+            .take_while(|line| is_heavy_rail(line))
+            .count();
+        if run > 0 {
+            if plain_slice[row..row + run]
+                .iter()
+                .any(|line| line.ends_with("esc to dismiss"))
+            {
+                for line in &mut plain_slice[row..row + run] {
+                    line.clear();
+                }
+            } else if row + run >= body_end {
+                trailing_rail_start = Some(row);
+            }
+        }
+        row += run.max(1);
+    }
+    trailing_rail_start
 }

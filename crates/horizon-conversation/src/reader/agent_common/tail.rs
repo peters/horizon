@@ -116,51 +116,141 @@ pub(crate) fn drop_agent_tail(terminal_slice: &[TerminalLine], plain_slice: &[St
     trim_blanks(cut)
 }
 
+pub(crate) fn has_live_agy_composer(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> bool {
+    let Some(span) = paired_composer_span(terminal_slice, plain_slice, AgentKind::Agy) else {
+        return false;
+    };
+    let inner_has_option = ((span.upper + 1)..span.inner_lower)
+        .filter(|&i| !plain_slice[i].is_empty())
+        .any(|i| starts_with_numbered_option(&plain_slice[i]));
+    if inner_has_option {
+        return false;
+    }
+    let footer = &plain_slice[(span.footer_lower + 1)..span.tail];
+    let has_prompt_nav = footer.iter().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("enter to select")
+            || lower.contains("to navigate")
+            || lower.contains("enter to confirm")
+            || lower.contains("press enter to confirm")
+    });
+    if has_prompt_nav {
+        return false;
+    }
+    footer.iter().any(|line| {
+        trim_spaces(line).split("  ").flat_map(|col| col.split('·')).any(|seg| {
+            let s = trim_spaces(seg);
+            s.eq_ignore_ascii_case("? for shortcuts") || s.eq_ignore_ascii_case("esc to cancel")
+        })
+    })
+}
+
+fn starts_with_numbered_option(plain: &str) -> bool {
+    let trimmed = trim_spaces(plain);
+    let rest = trimmed.strip_prefix('>').map_or(trimmed, trim_spaces);
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    (1..=2).contains(&digits) && rest.get(digits..).is_some_and(|after| after.starts_with(". "))
+}
+
+struct ComposerSpan {
+    upper: usize,
+    inner_lower: usize,
+    footer_lower: usize,
+    tail: usize,
+}
+
 fn paired_composer_start(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
     tail: usize,
     kind: AgentKind,
 ) -> Option<usize> {
+    paired_composer_span_with_tail(terminal_slice, plain_slice, tail, kind).map(|span| span.upper)
+}
+
+fn paired_composer_span(
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    kind: AgentKind,
+) -> Option<ComposerSpan> {
+    let tail = plain_slice
+        .iter()
+        .rposition(|line| !line.is_empty())
+        .map_or(0, |i| i + 1);
+    (tail > 0)
+        .then(|| paired_composer_span_with_tail(terminal_slice, plain_slice, tail, kind))
+        .flatten()
+}
+
+fn paired_composer_span_with_tail(
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    tail: usize,
+    kind: AgentKind,
+) -> Option<ComposerSpan> {
     if kind == AgentKind::Grok
         && let Some(box_start) = grok_boxed_composer_start(plain_slice, tail)
     {
-        return Some(box_start);
+        return Some(ComposerSpan {
+            upper: box_start,
+            inner_lower: box_start,
+            footer_lower: box_start,
+            tail,
+        });
     }
     let lower_min = tail.saturating_sub(12);
-    let lower = (lower_min..tail)
+    let footer_lower = (lower_min..tail)
         .rev()
         .find(|&i| is_composer_rule(&plain_slice[i], kind))?;
-    let footer_non_empty = ((lower + 1)..tail).filter(|&i| !plain_slice[i].is_empty()).count();
+    let footer_non_empty = ((footer_lower + 1)..tail)
+        .filter(|&i| !plain_slice[i].is_empty())
+        .count();
     if footer_non_empty > 4 {
         return None;
     }
-    let lower = if kind == AgentKind::Agy {
-        agy_task_strip_top(plain_slice, lower).unwrap_or(lower)
+    let inner_lower = if kind == AgentKind::Agy {
+        agy_task_strip_top(plain_slice, footer_lower).unwrap_or(footer_lower)
     } else {
-        lower
+        footer_lower
     };
-    let upper_min = lower.saturating_sub(14);
-    for upper in (upper_min..lower).rev() {
+    let upper_min = inner_lower.saturating_sub(14);
+    for upper in (upper_min..inner_lower).rev() {
         if !is_composer_rule(&plain_slice[upper], kind) {
             continue;
         }
-        let inner: Vec<usize> = ((upper + 1)..lower).filter(|&i| !plain_slice[i].is_empty()).collect();
+        let inner: Vec<usize> = ((upper + 1)..inner_lower)
+            .filter(|&i| !plain_slice[i].is_empty())
+            .collect();
         if kind == AgentKind::Pi {
             return inner
                 .iter()
                 .all(|&i| full_row_band_bg(&terminal_slice[i]).is_none())
-                .then_some(upper);
+                .then_some(ComposerSpan {
+                    upper,
+                    inner_lower,
+                    footer_lower,
+                    tail,
+                });
         }
         if inner.is_empty() {
-            return Some(upper);
+            return Some(ComposerSpan {
+                upper,
+                inner_lower,
+                footer_lower,
+                tail,
+            });
         }
         let first = trim_spaces(&plain_slice[inner[0]]);
         let ok_lead = (kind == AgentKind::Agy && first.starts_with('>'))
             || (kind == AgentKind::Grok && (first.starts_with('❯') || first.starts_with('>')))
             || (kind == AgentKind::Codex && first.starts_with('›'));
         let wrapped_ok = inner[1..].iter().all(|&i| plain_slice[i].starts_with("  "));
-        return (ok_lead && wrapped_ok).then_some(upper);
+        return (ok_lead && wrapped_ok).then_some(ComposerSpan {
+            upper,
+            inner_lower,
+            footer_lower,
+            tail,
+        });
     }
     None
 }

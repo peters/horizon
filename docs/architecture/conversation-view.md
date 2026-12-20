@@ -885,6 +885,32 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   most two leading spaces, an optional `●` or `○`, a clock with two digits
   for each part in square brackets, and text. Stated limit: the reader
   accepts at most four task rows, and a longer strip stays in the reply.
+- **Agy 1.6.1 working footer and live activity tail (`CONV-147`).** While
+  Agy 1.6.1 runs a tool, its paired composer footer shows `esc to cancel`
+  instead of `? for shortcuts`, and the rows directly above the composer can
+  stack a braille live status row (with no blank line above it), an indented
+  `└ Tip: ...` row, and one or more wrapped queued entries
+  `▸ ... (alt+m to send immediately)`. The unknown-prompt check in
+  `reader/permission/mod.rs` treated `esc to cancel` as an unrecognized
+  prompt and emitted `ConversationFallbackReason::Unavailable`, while the
+  reader emitted the status, tip, and queued rows as reply prose. Now
+  `has_live_agy_composer` (`reader/agent_common/tail.rs`) exempts a paired
+  Agy composer whose inner rows hold no numbered options (`1. ...`) and
+  whose footer holds `? for shortcuts` or `esc to cancel` with no
+  prompt-navigation hints (`enter to select`, `to navigate`,
+  `enter to confirm`, `press enter to confirm`). Directly above a proved
+  live Agy composer, `reader/line_format/agy_activity.rs` reads up to 24
+  tail rows (inside the 26-row mutable tail, and clamped in
+  `ReaderStability`): it moves queued entries (`▸ ... (alt+m to send immediately)`,
+  joining wrapped `-`/`/` path breaks cleanly without extra spaces) into
+  `queued_previews`, strips `└ Tip: ...` (and up to two indented
+  continuation rows) only when a proved Agy live status row sits directly
+  above it, and records that status row in `doc.status` even when no blank
+  line precedes it. `strip_agy_dismiss_tips` moved to `agy_rows.rs` to keep
+  `line_format/mod.rs` below the line guardrail. Stated limits: a queued
+  entry longer than 8 rows or a tail older than 24 rows stays in the reply,
+  and a standalone `└ Tip:` without a live status row directly above it is
+  not removed.
 - **Muted words in a paragraph are not inline code (`CONV-142`).** In a
   prose row, the reader marks a run as inline code when its color is not the
   prose color of the row. Claude Code shows some program notices in gray
@@ -3474,6 +3500,17 @@ without the state word give the same blocks. A clock with a missing or
 short part, or a task row with six leading spaces, stays in the reply. A
 `○` row without a tool is not a tool call. The incremental builder gives the
 same document as a full build.
+
+For `CONV-147`, run
+`cargo nextest run -p horizon-conversation --test agy_live_tail`. The test
+checks that an Agy 1.6.1 working screen with a paired composer and
+`esc to cancel` stays in Conversation with no permission prompt, moves
+wrapped queued entries (including `-`/`/` path breaks and split shimmer
+text) into `queued_previews`, moves the braille status row into `doc.status`
+with or without a preceding blank line, strips `└ Tip:` only directly below
+a live status row, keeps unboxed `esc to cancel` prompts, numbered options
+inside rules, prompt-navigation footers, and standalone prose examples
+guarded or visible, and matches the incremental builder across transitions.
 
 For the background terminal rows of `CONV-107`, run
 `cargo nextest run -p horizon-conversation --test codex_tool_rows`. A

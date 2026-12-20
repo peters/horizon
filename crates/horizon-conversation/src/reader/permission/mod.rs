@@ -12,6 +12,7 @@ use crate::model::{
     PermissionPromptOption,
 };
 use crate::reader::agent_common::codex::{has_live_codex_composer, is_proved_codex_person_line};
+use crate::reader::agent_common::has_live_agy_composer;
 use crate::reader::claude::history::ClaudeLinePositions;
 use crate::reader::claude::input_box_span;
 use crate::reader::common::{STATUS_GLYPHS, is_border, is_hint_line, trim_spaces};
@@ -61,6 +62,7 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
         .rposition(|l| !l.trim().is_empty() && !is_border(l))?;
     if (kind == AgentKind::Codex && has_live_codex_composer(terminal_slice, plain_slice))
         || (kind == AgentKind::Claude && input_box_span(plain_slice, terminal_slice).is_some())
+        || (kind == AgentKind::Agy && has_live_agy_composer(terminal_slice, plain_slice))
     {
         return None;
     }
