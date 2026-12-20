@@ -1,0 +1,180 @@
+use super::*;
+
+fn prompt(id: &str, panel: &str) -> PromptInput {
+    PromptInput {
+        prompt_id: id.to_owned(),
+        panel_id: panel.to_owned(),
+        panel_label: "Agent One".to_owned(),
+        workspace_label: Some("Main".to_owned()),
+        kind: PromptKindLabel::Question,
+    }
+}
+
+#[test]
+fn delay_cancels_quick_answers_and_sends_once_after_20s() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    assert!(sched.record_prompt(prompt("p1", "a1"), 1000, away).expect("record"));
+    assert!(!sched.record_prompt(prompt("p1", "a1"), 1005, away).expect("dedupe"));
+    assert!(sched.poll(1019, away).is_empty());
+    assert!(sched.resolve_prompt("p1", 1019).is_some());
+    assert!(sched.poll(1050, away).is_empty());
+    assert_eq!(sched.unhandled_count(), 0);
+
+    sched.record_prompt(prompt("p2", "a1"), 2000, away).expect("record");
+    assert!(sched.poll(2019, away).is_empty());
+    let sent = sched.poll(2020, away);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].sound);
+    assert!(!sent[0].remove);
+    assert_eq!(sent[0].badge, 1);
+    assert!(sched.poll(2100, away).is_empty());
+}
+
+#[test]
+fn presence_defers_without_dropping_and_releases_once_inactive() {
+    let mut sched = PushAlertScheduler::new();
+    let fg = Presence {
+        app_foreground_connected: true,
+        last_local_input_at: None,
+    };
+    sched.record_prompt(prompt("p1", "a1"), 1000, fg).expect("record");
+    assert!(sched.poll(1060, fg).is_empty());
+    assert_eq!(sched.unhandled_count(), 1);
+
+    let local = Presence {
+        app_foreground_connected: false,
+        last_local_input_at: Some(1100),
+    };
+    assert!(sched.poll(1219, local).is_empty());
+    assert!(sched.poll(1220, local).is_empty());
+    assert!(sched.poll(1239, local).is_empty());
+    let sent = sched.poll(1240, local);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].badge, 1);
+}
+
+#[test]
+fn sound_mutes_inside_five_minutes_and_resumes_after() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    sched.record_prompt(prompt("p1", "a1"), 1000, away).expect("p1");
+    let first = sched.poll(1020, away);
+    assert!(first[0].sound);
+
+    sched.record_prompt(prompt("p2", "a2"), 1100, away).expect("p2");
+    let second = sched.poll(1120, away);
+    assert!(!second[0].sound);
+    assert_eq!(second[0].badge, 2);
+
+    sched.record_prompt(prompt("p3", "a3"), 1300, away).expect("p3");
+    let third = sched.poll(1320, away);
+    assert!(third[0].sound);
+    assert_eq!(third[0].badge, 3);
+}
+
+#[test]
+fn alert_cap_bundles_digest_without_dropping_and_clears_stay_separate() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    for idx in 0..ALERTS_PER_HOUR {
+        let t = 10_000 + u64::try_from(idx).expect("idx") * 10;
+        sched
+            .record_prompt(prompt(&format!("p{idx}"), &format!("a{idx}")), t, away)
+            .expect("record");
+        let sent = sched.poll(t + ALERT_DELAY_SECS, away);
+        assert_eq!(sent.len(), 1);
+    }
+
+    // Two more prompts exceed 12/hour: deferred, never dropped.
+    sched.record_prompt(prompt("p12", "a12"), 10_200, away).expect("p12");
+    sched.record_prompt(prompt("p13", "a13"), 10_205, away).expect("p13");
+    assert!(sched.poll(10_250, away).is_empty());
+    assert_eq!(sched.unhandled_count(), 14);
+
+    // Silent clear/badge updates still work under the separate 60/hour ceiling.
+    let clear = sched.resolve_prompt("p0", 10_260).expect("clear allowed");
+    assert!(clear.remove);
+    assert_eq!(clear.badge, 13);
+
+    // Once the earliest alert ages out of the 1-hour window, one digest carries both waiting prompts.
+    let digest = sched.poll(10_020 + RATE_WINDOW_SECS, away);
+    assert_eq!(digest.len(), 1);
+    assert_eq!(digest[0].digest_count, 2);
+    assert_eq!(digest[0].prompt_label, "Multiple prompts waiting");
+    assert_eq!(digest[0].badge, 13);
+}
+
+#[test]
+fn snooze_scopes_wake_and_expiry_renotify_and_persist_across_reload() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    sched.record_prompt(prompt("p1", "a1"), 1000, away).expect("p1");
+    sched.record_prompt(prompt("p2", "a2"), 1000, away).expect("p2");
+    assert_eq!(sched.poll(1020, away).len(), 2);
+
+    let until = sched
+        .snooze_preset(&SnoozeScope::Prompt("p1".to_owned()), SnoozePreset::Minutes15, 1030)
+        .expect("snooze prompt");
+    let reloaded_json = serde_json::to_string(&sched.snapshot()).expect("serialize");
+    let mut reloaded = PushAlertScheduler::from_snapshot(serde_json::from_str(&reloaded_json).expect("deserialize"));
+    assert_eq!(reloaded.unhandled_count(), 2);
+    assert!(reloaded.poll(until - 1, away).is_empty());
+
+    // Snooze expiry increments alert_generation and sends a fresh alert.
+    let expired = reloaded.poll(until, away);
+    assert_eq!(expired.len(), 1);
+    assert_eq!(expired[0].badge, 2);
+
+    // Panel and home snooze suppress and Wake resumes immediately.
+    reloaded
+        .snooze_preset(&SnoozeScope::Home, SnoozePreset::Hour1, 2000)
+        .expect("snooze home");
+    assert!(reloaded.poll(2500, away).is_empty());
+    assert!(reloaded.wake(&SnoozeScope::Home, 2500));
+    assert_eq!(reloaded.poll(2500, away).len(), 2);
+
+    // Explicit mark_handled removes the item and emits a clear update.
+    let handled = reloaded.mark_handled("p1", 2600).expect("mark handled");
+    assert!(handled.remove);
+    assert_eq!(handled.badge, 1);
+    assert_eq!(reloaded.unhandled_count(), 1);
+}
+
+#[test]
+fn validates_bounds_sanitizes_labels_and_refuses_eviction() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    assert_eq!(
+        sched.snooze_until(&SnoozeScope::Home, 1000, 1000),
+        Err(PushAlertError::InvalidSnoozeTime)
+    );
+    assert_eq!(
+        sched.snooze_until(&SnoozeScope::Home, 1000 + MAX_SNOOZE_SECS + 1, 1000),
+        Err(PushAlertError::InvalidSnoozeTime)
+    );
+
+    let dirty = PromptInput {
+        prompt_id: "p-dirty".to_owned(),
+        panel_id: "panel-1".to_owned(),
+        panel_label: "  Hello\n\x07\tworld   ".to_owned() + &"x".repeat(80),
+        workspace_label: Some("\x1b[31mws\nname".to_owned()),
+        kind: PromptKindLabel::Permission,
+    };
+    sched.record_prompt(dirty, 1000, away).expect("dirty ok");
+    let item = sched.unhandled_items()[0];
+    assert_eq!(item.panel_label.chars().count(), MAX_LABEL_CHARS);
+    assert!(!item.panel_label.contains('\n') && !item.panel_label.contains('\x07'));
+    assert_eq!(item.workspace_label.as_deref(), Some("[31mws name"));
+
+    for idx in 1..MAX_UNHANDLED {
+        sched
+            .record_prompt(prompt(&format!("fill-{idx}"), "p"), 1000, away)
+            .expect("fill");
+    }
+    assert_eq!(
+        sched.record_prompt(prompt("overflow", "p"), 1000, away),
+        Err(PushAlertError::QueueFull)
+    );
+    assert_eq!(sched.unhandled_count(), MAX_UNHANDLED);
+}

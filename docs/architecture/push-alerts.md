@@ -1,0 +1,71 @@
+# Away-device push alerts, snooze and durable handling
+
+## Context
+
+Paired away devices may want optional alerts when an agent panel enters
+`NeedsYou` with a `prompt_id` while the owner is away. Alerts must avoid noise
+during active work, support snoozing across times and scopes, and never drop an
+open prompt silently.
+
+This record covers the pure scheduling and durable queue engine in
+`crates/horizon-core/src/push_alerts/`. Relay registration, sealing, and
+Device Sync transport follow in a separate change.
+
+## Decision
+
+- **Single trigger:** only entering `NeedsYou` with a non-empty `prompt_id`
+  creates an unhandled item. Finished turns, started turns, ordinary output,
+  and errors do not enqueue alerts.
+- **Balance constants (Unix seconds):**
+  - `ALERT_DELAY_SECS = 20`: wait 20 seconds after eligibility before sending;
+    answering or resolving within that window cancels the alert.
+  - `LOCAL_PRESENCE_SECS = 120`: suppress alerts while the device is in the
+    foreground and connected, or the home recorded local keyboard/pointer input
+    within the last 2 minutes. Held prompts stay in the unhandled queue and
+    become eligible for the 20-second delay once the owner is no longer active.
+  - `SOUND_WINDOW_SECS = 300`: send sound on the first alert in a 5-minute
+    window; subsequent alerts inside that window set `sound = false`.
+  - `ALERTS_PER_HOUR = 12` (window `3600 s`): alert pushes above 12/hour are
+    deferred (never dropped) and bundled into one summary digest alert once
+    the window opens.
+  - `REMOVES_PER_HOUR = 60` (window `3600 s`): silent clear/badge updates
+    (`remove = true`) use a separate sliding window so resolving prompts after
+    an alert burst can still request banner removal and badge updates.
+- **Snooze across times and scopes:** `SnoozeScope::{Prompt, Panel, Home}`
+  accepts any future timestamp (bounded by `MAX_SNOOZE_SECS = 30 days`), with
+  preset durations for 15 min, 30 min, 1 h, and 4 h (plus caller-supplied local
+  target times such as tomorrow 09:00 or custom). Snoozing pauses alerts while
+  keeping items in the unhandled queue and badge count. When the snooze ends
+  and the prompt is still unhandled, `alert_generation` increments and a fresh
+  alert is scheduled after the settle delay (or at the next open rate slot).
+  `wake` clears a snooze immediately.
+- **Durable handling:** every open prompt stays persisted in
+  `PushAlertSnapshot` until `resolve_prompt` (answered/closed from any device)
+  or `mark_handled` (explicit user action). Snapshot reload preserves open
+  items, generations, snoozes, and rate timestamps. Swiping away a banner on a
+  client or hitting the hourly cap never removes an unhandled item.
+- **Sanitized metadata only:** outbound `OutboundPush` descriptors contain only
+  cleaned single-line labels (max `60` characters, control chars removed), a
+  fixed prompt kind label, collapse key, badge count, `sound`, `remove`, and
+  `digest_count`. No terminal, prompt body, or tool text enters the queue.
+- **Limits:** `MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`. When the unhandled
+  queue reaches capacity, `record_prompt` reports `PushAlertError::QueueFull`
+  without evicting existing unhandled items.
+
+## Verification
+
+Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
+
+- Delay cancellation when answered inside 20 seconds, and single send after 20
+  seconds.
+- Presence suppression for both foreground connected clients and recent home
+  input, followed by deferred release once inactive.
+- Sound suppression inside 5 minutes and sound restored after 5 minutes.
+- 12/hour alert cap deferring open prompts and emitting one summary digest when
+  the window opens, while silent clear/badge updates pass under the separate
+  60/hour ceiling.
+- Snooze scopes (`Prompt`, `Panel`, `Home`), wake, expiry re-alert with a new
+  `alert_generation`, invalid/oversized snooze bounds, and durable snapshot
+  round-trip.
+- Label sanitization stripping control characters, newlines, and excess length.
+- Queue-full boundary refusing to evict existing unhandled items.

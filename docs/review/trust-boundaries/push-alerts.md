@@ -1,0 +1,56 @@
+---
+applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-core/src/push_alerts.rs"
+---
+
+# Trust boundary of away-device push alerts
+
+Horizon can deliver optional push alerts to a paired away device through a
+user-configured push relay when an agent panel enters `NeedsYou` with a
+`prompt_id`. The scheduler (`crates/horizon-core/src/push_alerts/`) keeps a
+durable queue of unhandled prompts, enforces pacing and presence rules, tracks
+snoozes, and prepares minimal outbound alert descriptors before any relay
+transport seals and signs them.
+
+## What is untrusted
+
+- **Panel names, workspace names, and prompt labels.** An agent controls its
+  terminal title and prompt text. Strings can contain control characters, line
+  breaks, ANSI escapes, markup, or arbitrary length.
+- **Incoming snooze and handling commands from an away device.** Times can be
+  far in the future, in the past, or overflow integer arithmetic; prompt IDs
+  can be oversized or unknown.
+
+## What the code guarantees
+
+1. **No terminal, prompt body, or tool content.** Outbound alert descriptors
+   carry only a cleaned single-line panel label, workspace label (when
+   present), short fixed prompt category label, collapse hash, badge count, and
+   delivery flags (`sound`, `remove`, `digest_count`). Transcripts, tool
+   arguments, paths, and raw prompts never enter the outbound descriptor.
+2. **Clean bounded strings.** Panel and workspace labels strip control
+   characters and line breaks, collapse whitespace to ASCII spaces, and cap at
+   `MAX_LABEL_CHARS` (`60` characters).
+3. **Bounded durable state.** The unhandled queue, snooze table, idempotency
+   keys, and sliding-window timestamp logs all enforce fixed upper bounds and
+   saturating timestamp arithmetic.
+4. **Never silently drops open prompts.** Delay, local/foreground presence,
+   snooze, and the 12/hour alert cap defer delivery and keep the prompt in the
+   unhandled queue. Once presence ends, a snooze expires, or a rate-limit
+   window opens, unhandled prompts resume or bundle into a summary digest. Only
+   answering/resolving the prompt or explicitly marking it handled removes it.
+5. **Clear updates have their own ceiling.** Silent clear/badge updates
+   (`remove = true`) use a separate 60/hour sliding window so resolving a
+   prompt after an alert burst can still request banner removal and a badge
+   update.
+6. **Disabled until configured.** No alert leaves the home unless an away
+   device registers a push target.
+
+## What the code does not guarantee
+
+- **Background delivery on mobile OSes.** Mobile operating systems deliver
+  silent background updates on a best-effort basis; the authoritative badge
+  and cleared list reconcile on the next connected session.
+- **Truthfulness of agent-set titles.** An agent may set a misleading title up
+  to `60` characters.
+- **Relay availability.** While the relay is unreachable, the queue persists
+  locally and retries once eligible.
