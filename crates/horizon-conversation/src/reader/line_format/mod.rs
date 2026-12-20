@@ -1,10 +1,11 @@
 //! Terminal conversation reader for the line-format agent family
 //! (Codex, Agy, and Grok).
 
+mod agy_activity;
 mod agy_rows;
 mod unknown_prompt;
 
-use agy_rows::{is_agy_blink_frame, is_agy_person_start, strip_agy_dot};
+use agy_rows::{is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot};
 
 use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
 use crate::reader::agent_common::codex::{
@@ -14,7 +15,7 @@ use crate::reader::agent_common::codex::{
 };
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg, has_bold_text,
-    is_agent_empty_prompt, is_heavy_rail, parse_result_hook, split_verb_arg,
+    is_agent_empty_prompt, parse_result_hook, split_verb_arg,
 };
 use crate::reader::claude::is_known_tool_name;
 use crate::reader::common::{
@@ -173,6 +174,7 @@ pub(crate) fn read_with_stability_with_min_width(
             unstripped_menu_start,
             perm_start,
             unproved_plain_tail_cut,
+            body_out.agy_live_tail_start,
         ],
         body_out.last_active_start_line,
     );
@@ -237,31 +239,6 @@ fn resolve_line_format_body_end(
         return (trim.body_end, None);
     }
     (drop_agent_tail(terminal_slice, plain_slice, kind), None)
-}
-
-fn strip_agy_dismiss_tips(plain_slice: &mut [String], body_end: usize) -> Option<usize> {
-    let mut trailing_rail_start = None;
-    let mut row = 0;
-    while row < body_end {
-        let run = plain_slice[row..body_end]
-            .iter()
-            .take_while(|line| is_heavy_rail(line))
-            .count();
-        if run > 0 {
-            if plain_slice[row..row + run]
-                .iter()
-                .any(|line| line.ends_with("esc to dismiss"))
-            {
-                for line in &mut plain_slice[row..row + run] {
-                    line.clear();
-                }
-            } else if row + run >= body_end {
-                trailing_rail_start = Some(row);
-            }
-        }
-        row += run.max(1);
-    }
-    trailing_rail_start
 }
 
 struct LineFormatState<'a, 'b> {
@@ -549,6 +526,7 @@ struct LineFormatBodyOutput {
     has_early_option_lookback: bool,
     ended_with_completed_marker: bool,
     prompt_title: Option<&'static str>,
+    agy_live_tail_start: Option<usize>,
 }
 
 fn ends_with_line_format_completed_marker(
@@ -620,6 +598,36 @@ fn find_line_format_body_start(
     })
 }
 
+fn has_line_format_marker(
+    kind: AgentKind,
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    body_end: usize,
+    tail_live_status: Option<usize>,
+) -> bool {
+    (0..body_end).any(|idx| {
+        parse_line_person(
+            &plain_slice[idx],
+            &terminal_slice[idx],
+            plain_slice,
+            idx,
+            body_end,
+            kind,
+        )
+        .is_some()
+            || parse_line_bullet(
+                &plain_slice[idx],
+                &terminal_slice[idx],
+                plain_slice,
+                idx,
+                body_end,
+                kind,
+            )
+            .is_some_and(|_| kind != AgentKind::Codex || !is_codex_model_change_notice(&plain_slice[idx]))
+            || (kind == AgentKind::Codex && tail_live_status == Some(idx))
+    })
+}
+
 fn parse_line_format(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
@@ -630,35 +638,22 @@ fn parse_line_format(
 ) -> LineFormatBodyOutput {
     let kind = state.kind;
     let mut widgets = codex_activity::LiveTail::read(kind, terminal_slice, plain_slice, body_end);
-    let status_end = widgets.as_ref().map_or(body_end, |tail| tail.start);
     let ended_with_completed_marker =
         ends_with_line_format_completed_marker(kind, terminal_slice, plain_slice, body_end);
+    let mut agy_tail =
+        agy_activity::AgyLiveTail::read(kind, terminal_slice, plain_slice, body_end, ended_with_completed_marker);
+    let agy_live_tail_start = agy_tail.as_ref().map(|tail| tail.start);
+    let status_end = widgets
+        .as_ref()
+        .map(|tail| tail.start)
+        .or(agy_live_tail_start)
+        .unwrap_or(body_end);
     let tail_live_status = line_format_live_status_index(kind, plain_slice, 0, status_end, ended_with_completed_marker);
     // The whole reader input counts: a long reply keeps its one marker far
     // above the tail (CONV-06).
-    let has_marker = window.open_reply.is_some()
-        || (0..body_end).any(|idx| {
-            parse_line_person(
-                &plain_slice[idx],
-                &terminal_slice[idx],
-                plain_slice,
-                idx,
-                body_end,
-                kind,
-            )
-            .is_some()
-                || parse_line_bullet(
-                    &plain_slice[idx],
-                    &terminal_slice[idx],
-                    plain_slice,
-                    idx,
-                    body_end,
-                    kind,
-                )
-                .is_some_and(|_| kind != AgentKind::Codex || !is_codex_model_change_notice(&plain_slice[idx]))
-                || (kind == AgentKind::Codex && tail_live_status == Some(idx))
-        });
-    if !has_marker {
+    if window.open_reply.is_none()
+        && !has_line_format_marker(kind, terminal_slice, plain_slice, body_end, tail_live_status)
+    {
         return LineFormatBodyOutput {
             doc: RawDocument::no_conversation_form(),
             last_active_start_line: None,
@@ -666,6 +661,7 @@ fn parse_line_format(
             has_early_option_lookback: false,
             ended_with_completed_marker,
             prompt_title: None,
+            agy_live_tail_start,
         };
     }
 
@@ -700,7 +696,9 @@ fn parse_line_format(
     });
     let mut prompt_title = None;
     for idx in first_row..body_end {
-        if widgets.as_mut().is_some_and(|tail| tail.finish_at(idx, &mut state)) {
+        if widgets.as_mut().is_some_and(|tail| tail.finish_at(idx, &mut state))
+            || agy_tail.as_mut().is_some_and(|tail| tail.finish_at(idx, &mut state))
+        {
             break;
         }
         if let Some(group) = queued.filter(|group| group.matches(idx, &state.builder, window.base)) {
@@ -729,6 +727,7 @@ fn parse_line_format(
         has_early_option_lookback,
         ended_with_completed_marker,
         prompt_title,
+        agy_live_tail_start,
     }
 }
 
