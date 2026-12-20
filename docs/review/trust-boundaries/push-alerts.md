@@ -40,10 +40,12 @@ transport seals and signs them.
    unhandled queue. Once presence ends, a snooze expires, or a rate-limit
    window opens, unhandled prompts resume or bundle into a summary digest. Only
    answering/resolving the prompt or explicitly marking it handled removes it.
-5. **Clear updates have their own ceiling.** Silent clear/badge updates
-   (`remove = true`) are emitted only for prompts that were previously sent to
-   the device and use a separate 60/hour sliding window so resolving a prompt
-   after an alert burst can still request banner removal and a badge update.
+5. **Clear updates have their own ceiling.** Outbound `badge` and
+   `panel_unhandled_count` count only notified prompts, so silent clear/badge
+   updates (`remove = true`) are emitted only for prompts that were previously
+   sent to the device and use a separate 60/hour sliding window so resolving a
+   prompt after an alert burst can still request banner removal and a badge
+   update.
 6. **Disabled until configured.** No alert leaves the home unless an away
    device registers a push target.
 

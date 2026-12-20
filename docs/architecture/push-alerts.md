@@ -45,9 +45,14 @@ Device Sync transport follow in a separate change.
   `PushAlertSnapshot` until `resolve_prompt` (answered/closed from any device)
   or `mark_handled` (explicit user action). Snapshot reload preserves open
   items, generations, snoozes, and rate timestamps. Swiping away a banner on a
-  client or hitting the hourly cap never removes an unhandled item. Resolving
-  or marking handled a prompt that was never sent to the device removes it
-  without emitting a silent clear or spending the 60/hour clear budget.
+  client or hitting the hourly cap never removes an unhandled item. Outbound
+  `badge` and `panel_unhandled_count` count only prompts with
+  `notified_generation.is_some()` (the prompts actually sent to the device,
+  including prompts marked notified as part of the current alert or digest),
+  while `unhandled_count()` and `PushAlertSnapshot` retain every open prompt
+  durably for state sync. Resolving or marking handled a prompt that was never
+  sent to the device therefore leaves the device badge accurate and emits no
+  silent clear, spending zero slots of the 60/hour clear budget.
 - **Sanitized metadata only:** outbound `OutboundPush` descriptors contain only
   cleaned single-line labels (max `60` characters, control chars removed), a
   fixed prompt kind label, collapse key, badge count, `sound`, `remove`, and

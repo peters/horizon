@@ -93,9 +93,10 @@ fn alert_cap_bundles_digest_without_dropping_and_clears_stay_separate() {
     assert_eq!(sched.unhandled_count(), 14);
 
     // Silent clear/badge updates still work under the separate 60/hour ceiling.
+    // Unnotified p12/p13 are not included in outbound push badge counts yet.
     let clear = sched.resolve_prompt("p0", 10_260).expect("clear allowed");
     assert!(clear.remove);
-    assert_eq!(clear.badge, 13);
+    assert_eq!(clear.badge, 11);
 
     // Once the earliest alert ages out of the 1-hour window, one digest carries both waiting prompts.
     let digest = sched.poll(10_020 + RATE_WINDOW_SECS, away);
@@ -103,6 +104,30 @@ fn alert_cap_bundles_digest_without_dropping_and_clears_stay_separate() {
     assert_eq!(digest[0].digest_count, 2);
     assert_eq!(digest[0].prompt_label, "Multiple prompts waiting");
     assert_eq!(digest[0].badge, 13);
+}
+
+#[test]
+fn unsent_prompt_is_excluded_from_push_badge_and_panel_count() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    sched.record_prompt(prompt("p1", "a1"), 1000, away).expect("p1");
+    sched.record_prompt(prompt("p2", "a1"), 1015, away).expect("p2");
+
+    // At t=1020 only p1 is due; p2 is still inside its 20s settle delay.
+    let sent = sched.poll(1020, away);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].badge, 1);
+    assert_eq!(sent[0].panel_unhandled_count, 1);
+
+    // Resolving unsent p2 needs no clear and leaves p1's badge at 1.
+    assert!(sched.resolve_prompt("p2", 1030).is_none());
+    assert_eq!(sched.unhandled_count(), 1);
+
+    // Resolving notified p1 emits a clear dropping badge and panel count to 0.
+    let clear = sched.resolve_prompt("p1", 1040).expect("clear p1");
+    assert!(clear.remove);
+    assert_eq!(clear.badge, 0);
+    assert_eq!(clear.panel_unhandled_count, 0);
 }
 
 #[test]

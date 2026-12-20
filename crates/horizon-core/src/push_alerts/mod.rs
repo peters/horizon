@@ -437,8 +437,8 @@ impl PushAlertScheduler {
             panel_label: String::new(),
             workspace_label: None,
             prompt_label: "",
-            panel_unhandled_count: self.panel_unhandled_count(panel_id),
-            badge: self.badge_count(),
+            panel_unhandled_count: self.notified_panel_unhandled_count(panel_id),
+            badge: self.notified_badge_count(),
             sound: false,
             remove: true,
             digest_count: 0,
@@ -446,21 +446,29 @@ impl PushAlertScheduler {
     }
 
     fn emit_single(&mut self, prompt_id: &str, now: u64) -> Option<OutboundPush> {
-        let badge = self.badge_count();
+        let (panel_id, panel_label, workspace_label, prompt_label, alert_generation) = {
+            let item = self.state.unhandled.get_mut(prompt_id)?;
+            item.notified_generation = Some(item.alert_generation);
+            item.deferred_by_rate = false;
+            (
+                item.panel_id.clone(),
+                item.panel_label.clone(),
+                item.workspace_label.clone(),
+                item.kind.as_str(),
+                item.alert_generation,
+            )
+        };
+        let badge = self.notified_badge_count();
+        let panel_unhandled_count = self.notified_panel_unhandled_count(&panel_id);
         let sound = self.take_sound(now);
-        let panel_id = self.state.unhandled.get(prompt_id)?.panel_id.clone();
-        let panel_count = self.panel_unhandled_count(&panel_id);
-        let item = self.state.unhandled.get_mut(prompt_id)?;
-        item.notified_generation = Some(item.alert_generation);
-        item.deferred_by_rate = false;
         self.state.alert_times.push(now);
         Some(OutboundPush {
-            push_id: hash16(&format!("alert:{prompt_id}:{}", item.alert_generation)),
+            push_id: hash16(&format!("alert:{prompt_id}:{alert_generation}")),
             panel_collapse_id: hash16(&format!("panel:{panel_id}")),
-            panel_label: item.panel_label.clone(),
-            workspace_label: item.workspace_label.clone(),
-            prompt_label: item.kind.as_str(),
-            panel_unhandled_count: panel_count,
+            panel_label,
+            workspace_label,
+            prompt_label,
+            panel_unhandled_count,
             badge,
             sound,
             remove: false,
@@ -470,8 +478,6 @@ impl PushAlertScheduler {
 
     fn emit_digest(&mut self, due_ids: &[String], now: u64) -> Option<OutboundPush> {
         let first = self.state.unhandled.get(due_ids.first()?)?.clone();
-        let badge = self.badge_count();
-        let sound = self.take_sound(now);
         let count = u32::try_from(due_ids.len()).unwrap_or(u32::MAX);
         let mut digest_key = String::from("digest:");
         for id in due_ids {
@@ -484,6 +490,8 @@ impl PushAlertScheduler {
                 digest_key.push(',');
             }
         }
+        let badge = self.notified_badge_count();
+        let sound = self.take_sound(now);
         self.state.alert_times.push(now);
         Some(OutboundPush {
             push_id: hash16(&digest_key),
@@ -565,18 +573,24 @@ impl PushAlertScheduler {
         is_snoozed_in(&self.state.snoozes, prompt_id, panel_id, now)
     }
 
-    fn panel_unhandled_count(&self, panel_id: &str) -> u32 {
+    fn notified_panel_unhandled_count(&self, panel_id: &str) -> u32 {
         let count = self
             .state
             .unhandled
             .values()
-            .filter(|item| item.panel_id == panel_id)
+            .filter(|item| item.panel_id == panel_id && item.notified_generation.is_some())
             .count();
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
-    fn badge_count(&self) -> u32 {
-        u32::try_from(self.state.unhandled.len()).unwrap_or(u32::MAX)
+    fn notified_badge_count(&self) -> u32 {
+        let count = self
+            .state
+            .unhandled
+            .values()
+            .filter(|item| item.notified_generation.is_some())
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
     }
 }
 
