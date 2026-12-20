@@ -36,6 +36,7 @@ pub mod pasted_paths;
 pub mod picture;
 pub mod place;
 mod process;
+pub mod push_alerts;
 pub mod recent_folders;
 pub mod remote_browser_credential;
 mod remote_hosts;

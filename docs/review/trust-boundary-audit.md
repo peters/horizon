@@ -253,6 +253,16 @@ guarantee that the code gives, and what the code does not guarantee.
     mutes the notice, literal `&amp;`/`&lt;`/`&gt;` display on non-markup Linux
     servers, truthfulness of agent-chosen titles within `60` chars, or notices
     sent directly by other same-user processes.
+- [`push-alerts`](trust-boundaries/push-alerts.md) (added after this audit)
+  - Untrusted: agent-controlled panel/workspace labels and incoming snooze or
+    handling commands for away-device push alerts.
+  - Guarantees: sanitized single-line labels capped at `MAX_LABEL_CHARS` (`60`),
+    no terminal/prompt/tool content, bounded durable state (`MAX_UNHANDLED`,
+    `MAX_SNOOZES`, `MAX_PENDING_CLEARS` all `256`, coalesced per panel),
+    separate `12/h` alert digest cap and `60/h` silent clear/badge ceiling, and
+    disabled until a push target is registered.
+  - Does not guarantee: mobile OS background push delivery, truthfulness of
+    agent-chosen titles within `60` chars, or relay reachability.
 - [`device-panel`](trust-boundaries/device-panel.md) (added after this audit,
   with #2084)
   - Untrusted: the `device_panel` requests of a caller (`endpoint`, `ssh` route,

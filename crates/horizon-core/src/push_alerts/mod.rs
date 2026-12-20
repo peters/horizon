@@ -1,0 +1,697 @@
+//! Durable away-device push alert scheduler with presence suppression, snooze,
+//! rate-limited digest bundling, and separate silent clear/badge updates.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// Wait after eligibility before sending an alert so quick desktop answers stay silent.
+pub const ALERT_DELAY_SECS: u64 = 20;
+/// Suppress alerts while the home recorded local keyboard/pointer input within this window.
+pub const LOCAL_PRESENCE_SECS: u64 = 120;
+/// Send sound on the first alert in this window; subsequent alerts arrive quietly.
+pub const SOUND_WINDOW_SECS: u64 = 300;
+/// Maximum alert pushes per hour per device before deferring into a digest summary.
+pub const ALERTS_PER_HOUR: usize = 12;
+/// Separate ceiling per hour for silent clear/badge updates (`remove = true`).
+pub const REMOVES_PER_HOUR: usize = 60;
+/// Sliding window duration in seconds for both alert and clear/badge ceilings.
+pub const RATE_WINDOW_SECS: u64 = 3600;
+/// Maximum duration of a single snooze request (30 days).
+pub const MAX_SNOOZE_SECS: u64 = 30 * 24 * 3600;
+/// Maximum single-line length (in Unicode scalar values) of panel/workspace labels.
+pub const MAX_LABEL_CHARS: usize = 60;
+/// Maximum length (in bytes) of identifiers stored in the scheduler.
+pub const MAX_ID_BYTES: usize = 128;
+/// Maximum number of simultaneously unhandled prompts retained durably.
+pub const MAX_UNHANDLED: usize = 256;
+/// Maximum number of active snooze entries retained durably.
+pub const MAX_SNOOZES: usize = 256;
+/// Maximum number of coalesced per-collapse-key clear updates retained when the clear ceiling is full.
+pub const MAX_PENDING_CLEARS: usize = 256;
+/// Fixed home-wide collapse key used for rate-limit summary digests so clears can remove them.
+const DIGEST_COLLAPSE_KEY: &str = "digest:home";
+
+/// Preset snooze durations exposed to callers alongside custom target timestamps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SnoozePreset {
+    Minutes15,
+    Minutes30,
+    Hour1,
+    Hours4,
+}
+
+impl SnoozePreset {
+    #[must_use]
+    pub const fn duration_secs(self) -> u64 {
+        match self {
+            Self::Minutes15 => 15 * 60,
+            Self::Minutes30 => 30 * 60,
+            Self::Hour1 => 3600,
+            Self::Hours4 => 4 * 3600,
+        }
+    }
+}
+
+/// Target scope of a snooze rule.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SnoozeScope {
+    Prompt(String),
+    Panel(String),
+    Home,
+}
+
+/// Fixed category label carried in an outbound alert (no raw prompt text).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PromptKindLabel {
+    Question,
+    Permission,
+}
+
+impl PromptKindLabel {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Question => "Question waiting",
+            Self::Permission => "Permission needed",
+        }
+    }
+}
+
+/// Input describing a panel entering `NeedsYou` with a `prompt_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptInput {
+    pub prompt_id: String,
+    pub panel_id: String,
+    pub panel_label: String,
+    pub workspace_label: Option<String>,
+    pub kind: PromptKindLabel,
+}
+
+/// Current user activity signals controlling presence deferral.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Presence {
+    pub app_foreground_connected: bool,
+    pub last_local_input_at: Option<u64>,
+}
+
+impl Presence {
+    #[must_use]
+    pub fn is_active(self, now: u64) -> bool {
+        self.app_foreground_connected
+            || self
+                .last_local_input_at
+                .is_some_and(|at| now.saturating_sub(at) < LOCAL_PRESENCE_SECS)
+    }
+}
+
+/// Errors returned when validating untrusted prompt or snooze inputs.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PushAlertError {
+    #[error("identifier is empty or exceeds {MAX_ID_BYTES} bytes")]
+    InvalidId,
+    #[error("unhandled queue is full ({MAX_UNHANDLED} items)")]
+    QueueFull,
+    #[error("snooze table is full ({MAX_SNOOZES} entries)")]
+    SnoozeLimitReached,
+    #[error("snooze target must be in the future and at most {MAX_SNOOZE_SECS} seconds ahead")]
+    InvalidSnoozeTime,
+}
+
+/// Persisted record for an open, unhandled prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnhandledPrompt {
+    pub prompt_id: String,
+    pub panel_id: String,
+    pub panel_label: String,
+    pub workspace_label: Option<String>,
+    pub kind: PromptKindLabel,
+    pub opened_at: u64,
+    /// Earliest time the current alert generation becomes eligible after settle delay.
+    pub eligible_at: Option<u64>,
+    /// Increments on each snooze wake-up so every generation notifies at most once.
+    pub alert_generation: u32,
+    /// Highest generation already delivered (or folded into a digest).
+    pub notified_generation: Option<u32>,
+    /// Whether this prompt has been delivered in an individual panel alert.
+    pub notified_single: bool,
+    /// Whether this prompt has been folded into a home-wide digest alert.
+    pub notified_digest: bool,
+    /// Whether this prompt is currently waiting for a rate-limit slot or digest.
+    pub deferred_by_rate: bool,
+}
+
+/// Sanitized outbound push descriptor ready for sealing by the relay transport.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundPush {
+    /// Deterministic idempotency key (`16` bytes, suitable for `b64u` encoding).
+    pub push_id: [u8; 16],
+    /// Deterministic panel collapse key (`16` bytes).
+    pub panel_collapse_id: [u8; 16],
+    pub panel_label: String,
+    pub workspace_label: Option<String>,
+    pub prompt_label: &'static str,
+    pub panel_unhandled_count: u32,
+    pub badge: u32,
+    pub sound: bool,
+    pub remove: bool,
+    /// Number of distinct prompts folded into this alert when > 1.
+    pub digest_count: u32,
+}
+
+/// One persisted snooze entry (stored as a list so JSON serialization stays simple).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnoozeEntry {
+    pub scope: SnoozeScope,
+    pub until: u64,
+}
+
+/// One coalesced silent clear waiting for a slot under the 60/hour clear ceiling.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingClear {
+    collapse_key: String,
+    panel_id: String,
+    seq: u64,
+}
+
+/// Serializable state preserved across home restarts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushAlertSnapshot {
+    unhandled: BTreeMap<String, UnhandledPrompt>,
+    snoozes: Vec<SnoozeEntry>,
+    alert_times: Vec<u64>,
+    remove_times: Vec<u64>,
+    last_sound_at: Option<u64>,
+    remove_seq: u64,
+    pending_clears: Vec<PendingClear>,
+}
+
+/// Deterministic scheduler managing durable unhandled prompts, snooze, and pacing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PushAlertScheduler {
+    state: PushAlertSnapshot,
+}
+
+impl PushAlertScheduler {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn from_snapshot(state: PushAlertSnapshot) -> Self {
+        Self { state }
+    }
+
+    #[must_use]
+    pub fn snapshot(&self) -> PushAlertSnapshot {
+        self.state.clone()
+    }
+
+    #[must_use]
+    pub fn unhandled_count(&self) -> usize {
+        self.state.unhandled.len()
+    }
+
+    #[must_use]
+    pub fn unhandled_items(&self) -> Vec<&UnhandledPrompt> {
+        self.state.unhandled.values().collect()
+    }
+
+    /// Record a prompt entering `NeedsYou`. Re-recording an existing `prompt_id`
+    /// is idempotent and never creates a duplicate alert.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PushAlertError::InvalidId`] for empty or oversized IDs, or
+    /// [`PushAlertError::QueueFull`] when `MAX_UNHANDLED` items are already open.
+    pub fn record_prompt(&mut self, input: PromptInput, now: u64, presence: Presence) -> Result<bool, PushAlertError> {
+        validate_id(&input.prompt_id)?;
+        validate_id(&input.panel_id)?;
+        if self.state.unhandled.contains_key(&input.prompt_id) {
+            return Ok(false);
+        }
+        if self.state.unhandled.len() >= MAX_UNHANDLED {
+            return Err(PushAlertError::QueueFull);
+        }
+        let snoozed = self.is_snoozed_at(&input.prompt_id, &input.panel_id, now);
+        let eligible_at = (!presence.is_active(now) && !snoozed).then(|| now.saturating_add(ALERT_DELAY_SECS));
+        let item = UnhandledPrompt {
+            prompt_id: input.prompt_id.clone(),
+            panel_id: input.panel_id,
+            panel_label: clean_label(&input.panel_label),
+            workspace_label: input
+                .workspace_label
+                .as_deref()
+                .map(clean_label)
+                .filter(|s| !s.is_empty()),
+            kind: input.kind,
+            opened_at: now,
+            eligible_at,
+            alert_generation: 1,
+            notified_generation: None,
+            notified_single: false,
+            notified_digest: false,
+            deferred_by_rate: false,
+        };
+        self.state.unhandled.insert(input.prompt_id, item);
+        Ok(true)
+    }
+
+    /// Remove a prompt once answered or closed on any device.
+    pub fn resolve_prompt(&mut self, prompt_id: &str, now: u64) -> Vec<OutboundPush> {
+        self.clear_prompt(prompt_id, now)
+    }
+
+    /// Explicitly mark a prompt handled from the app UI.
+    pub fn mark_handled(&mut self, prompt_id: &str, now: u64) -> Vec<OutboundPush> {
+        self.clear_prompt(prompt_id, now)
+    }
+
+    /// Apply a preset snooze duration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PushAlertError`] if the scope identifier is invalid, the
+    /// snooze table is full, or the computed deadline overflows bounds.
+    pub fn snooze_preset(
+        &mut self,
+        scope: &SnoozeScope,
+        preset: SnoozePreset,
+        now: u64,
+    ) -> Result<u64, PushAlertError> {
+        let until = now.saturating_add(preset.duration_secs());
+        self.snooze_until(scope, until, now)?;
+        Ok(until)
+    }
+
+    /// Snooze a prompt, panel, or whole home until `until` (Unix seconds).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PushAlertError::InvalidId`] for invalid identifiers,
+    /// [`PushAlertError::InvalidSnoozeTime`] when `until` is not strictly ahead
+    /// of `now` or exceeds `MAX_SNOOZE_SECS`, or
+    /// [`PushAlertError::SnoozeLimitReached`] when `MAX_SNOOZES` entries exist.
+    pub fn snooze_until(&mut self, scope: &SnoozeScope, until: u64, now: u64) -> Result<(), PushAlertError> {
+        match scope {
+            SnoozeScope::Prompt(id) | SnoozeScope::Panel(id) => validate_id(id)?,
+            SnoozeScope::Home => {}
+        }
+        if until <= now || until.saturating_sub(now) > MAX_SNOOZE_SECS {
+            return Err(PushAlertError::InvalidSnoozeTime);
+        }
+        if let Some(entry) = self.state.snoozes.iter_mut().find(|entry| &entry.scope == scope) {
+            entry.until = until;
+        } else {
+            if self.state.snoozes.len() >= MAX_SNOOZES {
+                return Err(PushAlertError::SnoozeLimitReached);
+            }
+            self.state.snoozes.push(SnoozeEntry {
+                scope: scope.clone(),
+                until,
+            });
+        }
+        for item in self.state.unhandled.values_mut() {
+            if scope_matches(scope, &item.prompt_id, &item.panel_id) {
+                item.eligible_at = None;
+                item.deferred_by_rate = false;
+            }
+        }
+        Ok(())
+    }
+
+    /// Cancel a snooze immediately so any still-open matching prompts re-enter scheduling.
+    pub fn wake(&mut self, scope: &SnoozeScope, now: u64) -> bool {
+        let before = self.state.snoozes.len();
+        self.state.snoozes.retain(|entry| &entry.scope != scope);
+        let removed = self.state.snoozes.len() < before;
+        if removed {
+            let matching_ids: Vec<(String, String)> = self
+                .state
+                .unhandled
+                .values()
+                .filter(|item| scope_matches(scope, &item.prompt_id, &item.panel_id))
+                .map(|item| (item.prompt_id.clone(), item.panel_id.clone()))
+                .collect();
+            for (pid, panel_id) in matching_ids {
+                if self.is_snoozed_at(&pid, &panel_id, now) {
+                    continue;
+                }
+                if let Some(item) = self.state.unhandled.get_mut(&pid) {
+                    if item.notified_generation == Some(item.alert_generation) {
+                        item.alert_generation = item.alert_generation.saturating_add(1);
+                    }
+                    item.eligible_at = Some(now);
+                    item.deferred_by_rate = false;
+                }
+            }
+        }
+        removed
+    }
+
+    /// Advance the clock, expire snoozes, honor presence deferral, apply the
+    /// 12/hour alert cap with summary digest bundling, and emit due pushes.
+    pub fn poll(&mut self, now: u64, presence: Presence) -> Vec<OutboundPush> {
+        self.prune_rate_windows(now);
+        self.expire_snoozes(now);
+        self.reconcile_presence(now, presence);
+
+        let mut out = self.drain_pending_clears(now);
+        if presence.is_active(now) {
+            return out;
+        }
+
+        let due_ids: Vec<String> = self
+            .state
+            .unhandled
+            .values()
+            .filter(|item| {
+                !self.is_snoozed_at(&item.prompt_id, &item.panel_id, now)
+                    && item.notified_generation != Some(item.alert_generation)
+                    && item.eligible_at.is_some_and(|at| at <= now)
+            })
+            .map(|item| item.prompt_id.clone())
+            .collect();
+        if due_ids.is_empty() {
+            return out;
+        }
+
+        if self.state.alert_times.len() >= ALERTS_PER_HOUR {
+            for id in due_ids {
+                if let Some(item) = self.state.unhandled.get_mut(&id) {
+                    item.deferred_by_rate = true;
+                }
+            }
+            return out;
+        }
+
+        let had_rate_deferred = due_ids
+            .iter()
+            .any(|id| self.state.unhandled.get(id).is_some_and(|item| item.deferred_by_rate));
+        if had_rate_deferred && due_ids.len() > 1 {
+            if let Some(digest) = self.emit_digest(&due_ids, now) {
+                out.push(digest);
+            }
+            return out;
+        }
+
+        for id in due_ids {
+            if self.state.alert_times.len() >= ALERTS_PER_HOUR {
+                if let Some(item) = self.state.unhandled.get_mut(&id) {
+                    item.deferred_by_rate = true;
+                }
+                continue;
+            }
+            if let Some(push) = self.emit_single(&id, now) {
+                out.push(push);
+            }
+        }
+        out
+    }
+
+    fn clear_prompt(&mut self, prompt_id: &str, now: u64) -> Vec<OutboundPush> {
+        let Some(removed) = self.state.unhandled.remove(prompt_id) else {
+            return Vec::new();
+        };
+        let prompt_scope = SnoozeScope::Prompt(prompt_id.to_owned());
+        self.state.snoozes.retain(|entry| entry.scope != prompt_scope);
+        if removed.notified_generation.is_none() {
+            return Vec::new();
+        }
+        let clears_digest = removed.notified_digest && !self.state.unhandled.values().any(|item| item.notified_digest);
+        let mut targets = Vec::new();
+        if removed.notified_single || !clears_digest {
+            targets.push((format!("panel:{}", removed.panel_id), removed.panel_id));
+        }
+        if clears_digest {
+            targets.push((DIGEST_COLLAPSE_KEY.to_owned(), String::new()));
+        }
+        self.prune_rate_windows(now);
+        let mut out = Vec::new();
+        for (collapse_key, panel_id) in targets {
+            self.state.remove_seq = self.state.remove_seq.saturating_add(1);
+            let seq = self.state.remove_seq;
+            if self.state.remove_times.len() >= REMOVES_PER_HOUR {
+                if let Some(entry) = self
+                    .state
+                    .pending_clears
+                    .iter_mut()
+                    .find(|entry| entry.collapse_key == collapse_key)
+                {
+                    entry.panel_id = panel_id;
+                    entry.seq = seq;
+                } else if self.state.pending_clears.len() < MAX_PENDING_CLEARS {
+                    self.state.pending_clears.push(PendingClear {
+                        collapse_key,
+                        panel_id,
+                        seq,
+                    });
+                }
+                continue;
+            }
+            self.state.remove_times.push(now);
+            out.push(self.build_clear(&collapse_key, &panel_id, seq));
+        }
+        out
+    }
+
+    fn drain_pending_clears(&mut self, now: u64) -> Vec<OutboundPush> {
+        let mut out = Vec::new();
+        while self.state.remove_times.len() < REMOVES_PER_HOUR && !self.state.pending_clears.is_empty() {
+            let pending = self.state.pending_clears.remove(0);
+            self.state.remove_times.push(now);
+            out.push(self.build_clear(&pending.collapse_key, &pending.panel_id, pending.seq));
+        }
+        out
+    }
+
+    fn build_clear(&self, collapse_key: &str, panel_id: &str, seq: u64) -> OutboundPush {
+        let panel_unhandled_count = if collapse_key == DIGEST_COLLAPSE_KEY {
+            0
+        } else {
+            self.notified_panel_unhandled_count(panel_id)
+        };
+        OutboundPush {
+            push_id: hash16(&format!("clear:{collapse_key}:{seq}")),
+            panel_collapse_id: hash16(collapse_key),
+            panel_label: String::new(),
+            workspace_label: None,
+            prompt_label: "",
+            panel_unhandled_count,
+            badge: self.notified_badge_count(),
+            sound: false,
+            remove: true,
+            digest_count: 0,
+        }
+    }
+
+    fn emit_single(&mut self, prompt_id: &str, now: u64) -> Option<OutboundPush> {
+        let (panel_id, panel_label, workspace_label, prompt_label, alert_generation) = {
+            let item = self.state.unhandled.get_mut(prompt_id)?;
+            item.notified_generation = Some(item.alert_generation);
+            item.notified_single = true;
+            item.deferred_by_rate = false;
+            (
+                item.panel_id.clone(),
+                item.panel_label.clone(),
+                item.workspace_label.clone(),
+                item.kind.as_str(),
+                item.alert_generation,
+            )
+        };
+        let panel_key = format!("panel:{panel_id}");
+        self.state
+            .pending_clears
+            .retain(|entry| entry.collapse_key != panel_key);
+        let badge = self.notified_badge_count();
+        let panel_unhandled_count = self.notified_panel_unhandled_count(&panel_id);
+        let sound = self.take_sound(now);
+        self.state.alert_times.push(now);
+        Some(OutboundPush {
+            push_id: hash16(&format!("alert:{prompt_id}:{alert_generation}")),
+            panel_collapse_id: hash16(&panel_key),
+            panel_label,
+            workspace_label,
+            prompt_label,
+            panel_unhandled_count,
+            badge,
+            sound,
+            remove: false,
+            digest_count: 1,
+        })
+    }
+
+    fn emit_digest(&mut self, due_ids: &[String], now: u64) -> Option<OutboundPush> {
+        let first = self.state.unhandled.get(due_ids.first()?)?.clone();
+        let count = u32::try_from(due_ids.len()).unwrap_or(u32::MAX);
+        let mut digest_key = String::from("digest:");
+        for id in due_ids {
+            if let Some(item) = self.state.unhandled.get_mut(id) {
+                item.notified_generation = Some(item.alert_generation);
+                item.notified_digest = true;
+                item.deferred_by_rate = false;
+                digest_key.push_str(id);
+                digest_key.push(':');
+                digest_key.push_str(&item.alert_generation.to_string());
+                digest_key.push(',');
+            }
+        }
+        self.state
+            .pending_clears
+            .retain(|entry| entry.collapse_key != DIGEST_COLLAPSE_KEY);
+        let badge = self.notified_badge_count();
+        let panel_unhandled_count = self.notified_panel_unhandled_count(&first.panel_id);
+        let sound = self.take_sound(now);
+        self.state.alert_times.push(now);
+        Some(OutboundPush {
+            push_id: hash16(&digest_key),
+            panel_collapse_id: hash16(DIGEST_COLLAPSE_KEY),
+            panel_label: first.panel_label,
+            workspace_label: first.workspace_label,
+            prompt_label: "Multiple prompts waiting",
+            panel_unhandled_count,
+            badge,
+            sound,
+            remove: false,
+            digest_count: count,
+        })
+    }
+
+    fn take_sound(&mut self, now: u64) -> bool {
+        let quiet = self
+            .state
+            .last_sound_at
+            .is_some_and(|at| now.saturating_sub(at) < SOUND_WINDOW_SECS);
+        if quiet {
+            false
+        } else {
+            self.state.last_sound_at = Some(now);
+            true
+        }
+    }
+
+    fn prune_rate_windows(&mut self, now: u64) {
+        let cutoff = now.saturating_sub(RATE_WINDOW_SECS);
+        self.state.alert_times.retain(|&t| t > cutoff);
+        self.state.remove_times.retain(|&t| t > cutoff);
+    }
+
+    fn expire_snoozes(&mut self, now: u64) {
+        let expired: Vec<SnoozeScope> = self
+            .state
+            .snoozes
+            .iter()
+            .filter(|entry| entry.until <= now)
+            .map(|entry| entry.scope.clone())
+            .collect();
+        if expired.is_empty() {
+            return;
+        }
+        self.state.snoozes.retain(|entry| entry.until > now);
+        for item in self.state.unhandled.values_mut() {
+            if expired
+                .iter()
+                .any(|scope| scope_matches(scope, &item.prompt_id, &item.panel_id))
+            {
+                if item.notified_generation == Some(item.alert_generation) {
+                    item.alert_generation = item.alert_generation.saturating_add(1);
+                }
+                item.eligible_at = Some(now);
+                item.deferred_by_rate = false;
+            }
+        }
+    }
+
+    fn reconcile_presence(&mut self, now: u64, presence: Presence) {
+        let active = presence.is_active(now);
+        let snoozes = &self.state.snoozes;
+        for item in self.state.unhandled.values_mut() {
+            if active {
+                if item.notified_generation != Some(item.alert_generation) {
+                    item.eligible_at = None;
+                }
+            } else if item.eligible_at.is_none()
+                && item.notified_generation != Some(item.alert_generation)
+                && !is_snoozed_in(snoozes, &item.prompt_id, &item.panel_id, now)
+            {
+                item.eligible_at = Some(now.saturating_add(ALERT_DELAY_SECS));
+            }
+        }
+    }
+
+    fn is_snoozed_at(&self, prompt_id: &str, panel_id: &str, now: u64) -> bool {
+        is_snoozed_in(&self.state.snoozes, prompt_id, panel_id, now)
+    }
+
+    fn notified_panel_unhandled_count(&self, panel_id: &str) -> u32 {
+        let count = self
+            .state
+            .unhandled
+            .values()
+            .filter(|item| item.panel_id == panel_id && item.notified_generation.is_some())
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    fn notified_badge_count(&self) -> u32 {
+        let count = self
+            .state
+            .unhandled
+            .values()
+            .filter(|item| item.notified_generation.is_some())
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+}
+
+fn is_snoozed_in(snoozes: &[SnoozeEntry], prompt_id: &str, panel_id: &str, now: u64) -> bool {
+    snoozes
+        .iter()
+        .any(|entry| entry.until > now && scope_matches(&entry.scope, prompt_id, panel_id))
+}
+
+fn scope_matches(scope: &SnoozeScope, prompt_id: &str, panel_id: &str) -> bool {
+    match scope {
+        SnoozeScope::Prompt(id) => id == prompt_id,
+        SnoozeScope::Panel(id) => id == panel_id,
+        SnoozeScope::Home => true,
+    }
+}
+
+fn validate_id(id: &str) -> Result<(), PushAlertError> {
+    if id.is_empty() || id.len() > MAX_ID_BYTES {
+        Err(PushAlertError::InvalidId)
+    } else {
+        Ok(())
+    }
+}
+
+fn clean_label(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_space = true;
+    for ch in raw.chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    let trimmed = out.trim();
+    trimmed.chars().take(MAX_LABEL_CHARS).collect()
+}
+
+fn hash16(input: &str) -> [u8; 16] {
+    let digest = Sha256::digest(input.as_bytes());
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&digest[..16]);
+    out
+}
+
+#[cfg(test)]
+mod tests;
