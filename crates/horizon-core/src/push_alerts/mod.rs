@@ -28,6 +28,8 @@ pub const MAX_ID_BYTES: usize = 128;
 pub const MAX_UNHANDLED: usize = 256;
 /// Maximum number of active snooze entries retained durably.
 pub const MAX_SNOOZES: usize = 256;
+/// Maximum number of coalesced per-panel clear updates retained when the clear ceiling is full.
+pub const MAX_PENDING_CLEARS: usize = 256;
 
 /// Preset snooze durations exposed to callers alongside custom target timestamps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -401,7 +403,16 @@ impl PushAlertScheduler {
         self.state.remove_seq = self.state.remove_seq.saturating_add(1);
         let seq = self.state.remove_seq;
         if self.state.remove_times.len() >= REMOVES_PER_HOUR {
-            self.state.pending_clears.push((removed.panel_id, seq));
+            if let Some(entry) = self
+                .state
+                .pending_clears
+                .iter_mut()
+                .find(|(id, _)| id == &removed.panel_id)
+            {
+                entry.1 = seq;
+            } else if self.state.pending_clears.len() < MAX_PENDING_CLEARS {
+                self.state.pending_clears.push((removed.panel_id, seq));
+            }
             return None;
         }
         self.state.remove_times.push(now);

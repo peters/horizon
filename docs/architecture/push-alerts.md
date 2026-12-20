@@ -48,9 +48,11 @@ Device Sync transport follow in a separate change.
   cleaned single-line labels (max `60` characters, control chars removed), a
   fixed prompt kind label, collapse key, badge count, `sound`, `remove`, and
   `digest_count`. No terminal, prompt body, or tool text enters the queue.
-- **Limits:** `MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`. When the unhandled
-  queue reaches capacity, `record_prompt` reports `PushAlertError::QueueFull`
-  without evicting existing unhandled items.
+- **Limits:** `MAX_UNHANDLED = 256`, `MAX_SNOOZES = 256`, and
+  `MAX_PENDING_CLEARS = 256` (coalesced to one pending clear per panel when the
+  60/hour clear ceiling is reached). When the unhandled queue reaches capacity,
+  `record_prompt` reports `PushAlertError::QueueFull` without evicting existing
+  unhandled items.
 
 ## Verification
 

@@ -178,3 +178,31 @@ fn validates_bounds_sanitizes_labels_and_refuses_eviction() {
     );
     assert_eq!(sched.unhandled_count(), MAX_UNHANDLED);
 }
+
+#[test]
+fn pending_clears_coalesce_per_panel_and_stay_bounded() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    for idx in 0..REMOVES_PER_HOUR {
+        let id = format!("r-{idx}");
+        sched.record_prompt(prompt(&id, "p0"), 1000, away).expect("record");
+        assert!(sched.resolve_prompt(&id, 1000).is_some());
+    }
+    // Further resolves coalesce to one pending clear per panel.
+    for idx in 0..20 {
+        let id = format!("c-{idx}");
+        let panel = if idx % 2 == 0 { "pa" } else { "pb" };
+        sched.record_prompt(prompt(&id, panel), 1001, away).expect("record");
+        assert!(sched.resolve_prompt(&id, 1001).is_none());
+    }
+    assert_eq!(sched.snapshot().pending_clears.len(), 2);
+
+    // Across more than MAX_PENDING_CLEARS distinct panels, the buffer never exceeds the cap.
+    for idx in 0..(MAX_PENDING_CLEARS + 20) {
+        let id = format!("cap-{idx}");
+        let panel = format!("panel-{idx}");
+        sched.record_prompt(prompt(&id, &panel), 1002, away).expect("record");
+        assert!(sched.resolve_prompt(&id, 1002).is_none());
+    }
+    assert_eq!(sched.snapshot().pending_clears.len(), MAX_PENDING_CLEARS);
+}

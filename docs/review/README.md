@@ -63,7 +63,7 @@ the guarantee and the limit of each boundary.
    `casting`, `checkout-search`, `claude-live-sessions`, `conversation`, `desktop-notifications`, `device-panel`,
    `device-video-library`,
    `machine-port-forwarding`, `machine-watch`, `mobile-session`, `named-secrets`,
-   `panel-holder`, `pty-socket`, `recent-folders`, `remote-browser-sessions`, `remote-machine-panels`,
+   `panel-holder`, `pty-socket`, `push-alerts`, `recent-folders`, `remote-browser-sessions`, `remote-machine-panels`,
    `repo-clone`, `sync-device`,
    `sync-folder-list`, `sync-hub`, `sync-link-simulator`, `sync-protocol`, `sync-publisher`, `sync-repo-clone`, `sync-subscriber`, `terminal-click-targets`,
    `terminal-picture-preview`, `window-wake`.

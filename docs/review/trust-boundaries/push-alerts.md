@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-core/src/push_alerts.rs"
+applyTo: "crates/horizon-core/src/push_alerts/**"
 ---
 
 # Trust boundary of away-device push alerts
@@ -30,9 +30,11 @@ transport seals and signs them.
 2. **Clean bounded strings.** Panel and workspace labels strip control
    characters and line breaks, collapse whitespace to ASCII spaces, and cap at
    `MAX_LABEL_CHARS` (`60` characters).
-3. **Bounded durable state.** The unhandled queue, snooze table, idempotency
-   keys, and sliding-window timestamp logs all enforce fixed upper bounds and
-   saturating timestamp arithmetic.
+3. **Bounded durable state.** The unhandled queue, snooze table, pending clear
+   buffer (coalesced per panel), idempotency keys, and sliding-window timestamp
+   logs all enforce fixed upper bounds (`MAX_UNHANDLED = 256`,
+   `MAX_SNOOZES = 256`, `MAX_PENDING_CLEARS = 256`) and saturating timestamp
+   arithmetic.
 4. **Never silently drops open prompts.** Delay, local/foreground presence,
    snooze, and the 12/hour alert cap defer delivery and keep the prompt in the
    unhandled queue. Once presence ends, a snooze expires, or a rate-limit
