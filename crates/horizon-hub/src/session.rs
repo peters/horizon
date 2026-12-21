@@ -528,6 +528,7 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
     if let Some(reply) = slot.settings.take_reply() {
         out.push(env_of(EnvelopePayload::HomeSettingsReply(reply)));
     }
+    crate::push_target::retry_snapshot_if_needed(slot, st.config.push_target.as_ref());
     if let Some(state) = slot.push_target.take_outbound() {
         out.push(env_of(crate::push_target::wrap_state(state)));
     }

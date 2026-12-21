@@ -81,6 +81,7 @@ pub(crate) struct PushTargetSlot {
     waker: Arc<mio::Waker>,
     pending_call: Option<(Instant, Receiver<PushAlertState>)>,
     snapshot_pending: Option<(Instant, Receiver<PushAlertState>)>,
+    snapshot_needed: bool,
     broadcast: Option<PushAlertState>,
     last_state: Option<PushAlertState>,
 }
@@ -91,12 +92,14 @@ impl PushTargetSlot {
             waker,
             pending_call: None,
             snapshot_pending: None,
+            snapshot_needed: false,
             broadcast: None,
             last_state: None,
         }
     }
 
     pub(crate) fn set_broadcast(&mut self, state: PushAlertState) {
+        self.snapshot_needed = false;
         self.last_state = Some(state.clone());
         self.broadcast = Some(state);
         let _ = self.waker.wake();
@@ -105,15 +108,18 @@ impl PushTargetSlot {
     pub(crate) fn take_outbound(&mut self) -> Option<PushAlertState> {
         if let Some(state) = take_slot(&mut self.pending_call) {
             self.snapshot_pending = None;
+            self.snapshot_needed = false;
             self.last_state = Some(state.clone());
             return Some(state);
         }
         if let Some(state) = self.broadcast.take() {
             self.snapshot_pending = None;
+            self.snapshot_needed = false;
             self.last_state = Some(state.clone());
             return Some(state);
         }
         if let Some(state) = take_slot(&mut self.snapshot_pending) {
+            self.snapshot_needed = false;
             self.last_state = Some(state.clone());
             return Some(state);
         }
@@ -163,6 +169,21 @@ pub(crate) fn request_initial_snapshot(st: &mut HubState, conn_id: u64) {
     request_snapshot_slot(slot, local_node, tx);
 }
 
+pub(crate) fn retry_snapshot_if_needed(
+    slot: &mut SessionSlot,
+    push_target: Option<&(String, mpsc::SyncSender<PushTargetCall>)>,
+) {
+    let Some((local_node, tx)) = push_target else {
+        return;
+    };
+    if slot.push_target.snapshot_needed
+        && slot.push_target.snapshot_pending.is_none()
+        && slot.push_target.last_state.is_none()
+    {
+        request_snapshot_slot(slot, local_node, tx);
+    }
+}
+
 fn request_snapshot_slot(slot: &mut SessionSlot, local_node: &str, tx: &mpsc::SyncSender<PushTargetCall>) {
     if !allowed(slot) {
         return;
@@ -179,6 +200,10 @@ fn request_snapshot_slot(slot: &mut SessionSlot, local_node: &str, tx: &mpsc::Sy
     };
     if tx.try_send(call).is_ok() {
         slot.push_target.snapshot_pending = Some((Instant::now(), rx));
+        slot.push_target.snapshot_needed = false;
+    } else {
+        slot.push_target.snapshot_needed = true;
+        tracing::warn!(device_id = %slot.device_id, "push-target channel full or closed; retrying initial snapshot later");
     }
 }
 
@@ -387,5 +412,41 @@ mod tests {
         assert!(dispatch_slot(&mut slot, "home", &tx, reg));
         assert!(slot.push_target.pending_call.is_none());
         assert_eq!(slot.control_queue.len(), 1);
+    }
+
+    #[test]
+    fn initial_snapshot_retries_after_full_channel() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut slot = test_slot(DeviceRole::ViewAndApprove, "away-2");
+        let (filler_tx, _filler_rx) = mpsc::sync_channel(1);
+        tx.try_send(PushTargetCall {
+            request: PushTargetRequest::Snapshot { node_id: "home".into() },
+            reply: filler_tx,
+            disconnected: Arc::new(AtomicBool::new(false)),
+            waker: Arc::clone(&slot.push_target.waker),
+            started: Instant::now(),
+        })
+        .expect("fill channel");
+
+        // Initial snapshot fails when channel is full and records snapshot_needed.
+        request_snapshot_slot(&mut slot, "home", &tx);
+        assert!(slot.push_target.snapshot_pending.is_none());
+        assert!(slot.push_target.snapshot_needed);
+
+        // Once space opens, retry_snapshot_if_needed queues the snapshot and clears the flag.
+        let _ = rx.try_recv().expect("drain filler");
+        let cfg = ("home".to_owned(), tx);
+        retry_snapshot_if_needed(&mut slot, Some(&cfg));
+        assert!(slot.push_target.snapshot_pending.is_some());
+        assert!(!slot.push_target.snapshot_needed);
+        let retried = rx.try_recv().expect("retried snapshot");
+        let snap = PushAlertState {
+            node_id: "home".into(),
+            target_configured: true,
+            ..Default::default()
+        };
+        retried.finish(snap.clone());
+        assert_eq!(slot.push_target.take_outbound(), Some(snap.clone()));
+        assert_eq!(slot.push_target.last_state, Some(snap));
     }
 }
