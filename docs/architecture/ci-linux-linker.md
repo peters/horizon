@@ -31,7 +31,13 @@ runners for the Linux test and release-artifact jobs:
   `!env.LOCALCI && matrix.os == 'ubuntu-latest'`.
 - Place both steps before `Swatinem/rust-cache@v2` so the cache key reflects
   the active `RUSTFLAGS` and `main` saves a warm generation built with `mold`.
-  Superseded generations are retired by `.github/workflows/cache-prune.yml`.
+  Because `RUSTFLAGS` is part of the `rust-cache` environment hash (which sits
+  inside the restore key that `scripts/prune-actions-caches.py` compares),
+  enabling `mold` incurs one cold build per Linux lane (`linux-test`,
+  `linux-test-libs`, and `linux-artifacts`) until `main` saves the new
+  generations, and `cache-prune.yml` does not retire the pre-mold entries: they
+  remain against the 10 GB cache budget until GitHub's 7-day idle eviction or
+  manual deletion after `main` saves the new entries.
 - Leave `Clippy` unchanged because `cargo clippy` emits metadata rather than
   linking final test or release binaries. Leave macOS jobs on their platform
   linker and leave `.github/workflows/release.yml` (published tag builds)
