@@ -220,3 +220,4 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   classification in `horizon-ui`. Run:
   `cargo nextest run --locked -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- push`
   and `cargo nextest run --locked -p horizon-ui --test background_work_guard`.
+  See [the push-alerts test procedure](../testing/procedures/push-alerts.md).
