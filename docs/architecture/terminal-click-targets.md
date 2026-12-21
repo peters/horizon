@@ -8,7 +8,7 @@ Terminal output comes from local tools, remote shells, logs, and AI agents. Befo
 
 ## Decision
 
-1. **Classify clicked targets strictly by text.** After Device Sync handles pairing links and mirrored home files, and after the picture preview takes a plain picture path in a panel of this computer ([terminal picture preview](terminal-picture-preview.md)), `open_gate::decide` in `crates/horizon-ui/src/terminal_widget/open_gate.rs` classifies the target string by its text alone, never by which detector found it.
+1. **Classify clicked targets strictly by text.** After Device Sync handles pairing links and mirrored home files, and after the picture preview takes a plain picture path in a panel of this computer (a relative picture path only when the panel has a local working directory) ([terminal picture preview](terminal-picture-preview.md)), `open_gate::decide` in `crates/horizon-ui/src/terminal_widget/open_gate.rs` classifies the target string by its text alone, never by which detector found it.
    - `http://` and `https://` (ASCII case-insensitive) open with `horizon_core::open_url`.
    - `file:` URLs with an empty host or `localhost` convert to a local path with `horizon_core::file_url_to_path` (`url::Url`) and follow the local path rule below. Any `file:` URL with a different host is refused.
    - Paths that start with `/` or `~/` follow the local path rule. `~/` expands with `horizon_core::user_home_dir`.

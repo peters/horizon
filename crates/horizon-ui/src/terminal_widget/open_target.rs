@@ -2,8 +2,11 @@
 //!
 //! A mirrored panel shows a terminal of the home, so a file that it names is on the home. The click on such a file
 //! goes to the application, which gets the file from the home. A local panel that runs a process on this computer
-//! routes a plain path with a supported picture extension to the preview window of the application. Device Sync
-//! handles pairing links locally.
+//! routes a plain path with a supported picture extension to the preview window of the application. A relative picture
+//! path resolves against the working directory of the panel. Device Sync handles pairing links locally.
+
+use std::borrow::Cow;
+use std::path::Path;
 
 use egui::{Context, ViewportId};
 use horizon_conversation::is_supported_image_extension;
@@ -81,8 +84,11 @@ pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
         ctx.request_repaint();
         return;
     }
-    if !is_synced_mirror && shows_this_computer(panel) && is_local_picture_path(target) {
-        let click = LocalPictureClick(panel.id, target.to_owned(), ctx.viewport_id());
+    if !is_synced_mirror
+        && shows_this_computer(panel)
+        && let Some(picture) = local_picture_target(target, panel.local_working_directory())
+    {
+        let click = LocalPictureClick(panel.id, picture.into_owned(), ctx.viewport_id());
         ctx.data_mut(|data| data.insert_temp(local_click_id(), Some(click)));
         ctx.request_repaint();
         return;
@@ -204,11 +210,29 @@ fn names_file(target: &str) -> bool {
     target.starts_with('/') || target.starts_with("~/") || is_file_url(target)
 }
 
-fn is_local_picture_path(target: &str) -> bool {
-    let plain_path = (target.starts_with('/') && !target.starts_with("//")) || target.starts_with("~/");
-    if !plain_path {
-        return false;
+/// The path that a click on `target` opens in the local picture preview, or `None` when the click goes on to the
+/// click gate. A path that starts with `/` (not `//`) or `~/` stays as it is. A relative path joins the absolute
+/// working directory of the panel, with `.` and `..` folded from the text alone: the UI thread does no file I/O.
+/// Without a working directory, or with one that is not UTF-8, a relative path goes on to the click gate.
+fn local_picture_target<'a>(target: &'a str, working_directory: Option<&Path>) -> Option<Cow<'a, str>> {
+    if !has_picture_file_name(target) {
+        return None;
     }
+    if target.starts_with('/') {
+        return (!target.starts_with("//")).then_some(Cow::Borrowed(target));
+    }
+    if target.starts_with("~/") {
+        return Some(Cow::Borrowed(target));
+    }
+    if target.starts_with('~') || uri_scheme(target).is_some() {
+        return None;
+    }
+    let directory = working_directory.filter(|directory| directory.is_absolute())?;
+    let resolved = horizon_core::lexical_folder_identity(&directory.join(target));
+    resolved.into_os_string().into_string().ok().map(Cow::Owned)
+}
+
+fn has_picture_file_name(target: &str) -> bool {
     let Some(file_name) = target.rsplit('/').next() else {
         return false;
     };
@@ -228,6 +252,8 @@ fn local_click_id() -> egui::Id {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use horizon_core::{PanelContent, PanelKind, PanelOptions, WorkspaceId};
 
     use super::*;
@@ -327,7 +353,7 @@ mod tests {
             assert_eq!(OpenTargetCaptureGuard::take(), vec![target.to_owned()], "{target}");
         }
 
-        // A relative name is not a plain path. Without a working directory the click gate refuses it.
+        // Without a working directory a relative name has no local path, and the click gate refuses it.
         open_terminal_target(&ctx, &shell, "a.png");
         assert!(take_local_picture_click(&ctx).is_none());
         assert!(take_home_file_click(&ctx).is_none());
@@ -371,5 +397,79 @@ mod tests {
             take_home_file_click(&ctx),
             Some((PanelId(7), "/tmp/a.png".to_owned(), ViewportId::ROOT))
         );
+    }
+
+    #[test]
+    fn local_picture_click_resolves_relative_paths_against_the_working_directory() {
+        let _guard = OpenTargetCaptureGuard::start();
+        let ctx = Context::default();
+        let mut shell = terminal_panel(PanelKind::Shell, false);
+        shell.launch_cwd = Some(PathBuf::from("/work/sub"));
+
+        for (target, expected) in [
+            ("shot.png", "/work/sub/shot.png"),
+            ("./shot.png", "/work/sub/shot.png"),
+            ("../shot.png", "/work/shot.png"),
+            ("img/./a/../shot.PNG", "/work/sub/img/shot.PNG"),
+            ("../../../../shot.jpg", "/shot.jpg"),
+            ("/tmp/a.png", "/tmp/a.png"),
+            ("~/a.png", "~/a.png"),
+        ] {
+            open_terminal_target(&ctx, &shell, target);
+            assert_eq!(
+                take_local_picture_click(&ctx),
+                Some((PanelId(7), expected.to_owned(), ViewportId::ROOT)),
+                "{target}"
+            );
+            assert!(take_home_file_click(&ctx).is_none(), "{target}");
+            assert!(OpenTargetCaptureGuard::take().is_empty(), "{target}");
+        }
+
+        // A relative path that is not a picture keeps the click gate, which joins the working directory.
+        for target in ["notes.txt", "./notes", "~user/a.png", "img/"] {
+            open_terminal_target(&ctx, &shell, target);
+            assert!(take_local_picture_click(&ctx).is_none(), "{target}");
+            assert_eq!(OpenTargetCaptureGuard::take(), vec![target.to_owned()], "{target}");
+        }
+        // A target with a URI scheme is not a relative path.
+        open_terminal_target(&ctx, &shell, "data:a.png");
+        assert!(take_local_picture_click(&ctx).is_none());
+        assert!(OpenTargetCaptureGuard::take().is_empty());
+    }
+
+    #[test]
+    fn local_picture_target_keeps_the_click_gate_without_a_usable_working_directory() {
+        assert_eq!(local_picture_target("shot.png", None), None);
+        assert_eq!(local_picture_target("../shot.png", None), None);
+        assert_eq!(local_picture_target("shot.png", Some(Path::new("work"))), None);
+        assert_eq!(
+            local_picture_target("/tmp/a.png", None),
+            Some(Cow::Borrowed("/tmp/a.png"))
+        );
+        assert_eq!(local_picture_target("~/a.png", None), Some(Cow::Borrowed("~/a.png")));
+        assert_eq!(local_picture_target("notes.txt", Some(Path::new("/work"))), None);
+        assert_eq!(local_picture_target("//host/a.png", Some(Path::new("/work"))), None);
+        assert_eq!(local_picture_target("C:/a.png", Some(Path::new("/work"))), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let not_utf8 = Path::new(std::ffi::OsStr::from_bytes(b"/work/\xff"));
+            assert_eq!(local_picture_target("shot.png", Some(not_utf8)), None);
+            assert_eq!(
+                local_picture_target("/tmp/a.png", Some(not_utf8)),
+                Some(Cow::Borrowed("/tmp/a.png"))
+            );
+        }
+    }
+
+    #[test]
+    fn local_picture_click_keeps_the_click_gate_for_a_relative_path_on_a_remote_panel() {
+        let _guard = OpenTargetCaptureGuard::start();
+        let ctx = Context::default();
+        let mut ssh = terminal_panel(PanelKind::Ssh, false);
+        ssh.launch_cwd = Some(PathBuf::from("/work"));
+        open_terminal_target(&ctx, &ssh, "shot.png");
+        assert!(take_local_picture_click(&ctx).is_none());
+        assert!(take_home_file_click(&ctx).is_none());
     }
 }
