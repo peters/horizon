@@ -129,7 +129,8 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   `PushAlertState` broadcasts, immediate register while the initial snapshot is
   in flight (dropping the stale snapshot once a newer reply or broadcast is
   sent), initial snapshot retry after connecting while the channel is full,
-  concurrent busy call keeping the session open with last known state, and
-  full-channel backpressure staying connected in
+  concurrent busy call keeping the session open with `resend_last` inside
+  `PushTargetSlot` (dropped if a newer reply or broadcast arrives before
+  draining), and full-channel backpressure staying connected in
   `horizon-hub::push_target`. Run
   `cargo nextest run -p horizon-hub push_target`.

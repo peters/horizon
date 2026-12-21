@@ -84,6 +84,7 @@ pub(crate) struct PushTargetSlot {
     snapshot_needed: bool,
     broadcast: Option<PushAlertState>,
     last_state: Option<PushAlertState>,
+    resend_last: bool,
 }
 
 impl PushTargetSlot {
@@ -95,33 +96,49 @@ impl PushTargetSlot {
             snapshot_needed: false,
             broadcast: None,
             last_state: None,
+            resend_last: false,
         }
     }
 
     pub(crate) fn set_broadcast(&mut self, state: PushAlertState) {
         self.snapshot_needed = false;
+        self.resend_last = false;
         self.last_state = Some(state.clone());
         self.broadcast = Some(state);
         let _ = self.waker.wake();
+    }
+
+    pub(crate) fn request_resend_last(&mut self) {
+        if self.last_state.is_some() {
+            self.resend_last = true;
+            let _ = self.waker.wake();
+        }
     }
 
     pub(crate) fn take_outbound(&mut self) -> Option<PushAlertState> {
         if let Some(state) = take_slot(&mut self.pending_call) {
             self.snapshot_pending = None;
             self.snapshot_needed = false;
+            self.resend_last = false;
             self.last_state = Some(state.clone());
             return Some(state);
         }
         if let Some(state) = self.broadcast.take() {
             self.snapshot_pending = None;
             self.snapshot_needed = false;
+            self.resend_last = false;
             self.last_state = Some(state.clone());
             return Some(state);
         }
         if let Some(state) = take_slot(&mut self.snapshot_pending) {
             self.snapshot_needed = false;
+            self.resend_last = false;
             self.last_state = Some(state.clone());
             return Some(state);
+        }
+        if self.resend_last {
+            self.resend_last = false;
+            return self.last_state.clone();
         }
         None
     }
@@ -228,9 +245,7 @@ fn dispatch_slot(
     }
     if slot.push_target.pending_call.is_some() {
         tracing::debug!(device_id = %slot.device_id, "push-target request skipped while previous call is pending");
-        if let Some(prev) = slot.push_target.last_state.clone() {
-            let _ = slot.try_push_control(wrap_state(prev));
-        }
+        slot.push_target.request_resend_last();
         return true;
     }
     let (reply, rx) = mpsc::sync_channel(1);
@@ -246,9 +261,7 @@ fn dispatch_slot(
         slot.push_target.pending_call = Some((started, rx));
     } else {
         tracing::warn!(device_id = %slot.device_id, "push-target channel full or closed; dropping call");
-        if let Some(prev) = slot.push_target.last_state.clone() {
-            let _ = slot.try_push_control(wrap_state(prev));
-        }
+        slot.push_target.request_resend_last();
     }
     true
 }
@@ -391,15 +404,25 @@ mod tests {
         assert_eq!(slot.push_target.take_outbound(), None);
         assert_eq!(slot.push_target.last_state, Some(newer_state));
 
-        // A second client call while the first is pending keeps the session open and queues last_state.
+        // A second client call while the first is pending stays inside PushTargetSlot; when the
+        // first reply arrives before draining, the stale resend_last copy is dropped.
         assert!(dispatch_slot(&mut slot, "home", &tx, reg.clone()));
         assert!(dispatch_slot(&mut slot, "home", &tx, reg.clone()));
-        assert_eq!(slot.control_queue.len(), 1);
-        let _reg_call = rx.try_recv().expect("register call queued");
+        assert!(slot.control_queue.is_empty());
+        assert!(slot.push_target.resend_last);
+        let in_flight = rx.try_recv().expect("register call queued");
+        let fresh = PushAlertState {
+            node_id: "home".into(),
+            target_configured: false,
+            ..Default::default()
+        };
+        in_flight.finish(fresh.clone());
+        assert_eq!(slot.push_target.take_outbound(), Some(fresh));
+        assert_eq!(slot.push_target.take_outbound(), None);
+        assert!(!slot.push_target.resend_last);
 
-        // When the bounded channel is full, dispatch keeps the session open and leaves pending_call empty.
-        slot.push_target.pending_call = None;
-        slot.control_queue.clear();
+        // When the bounded channel is full, dispatch keeps the session open, clears pending_call,
+        // and schedules resend_last inside PushTargetSlot (not control_queue).
         let (filler_tx, _filler_rx) = mpsc::sync_channel(1);
         let filler_call = PushTargetCall {
             request: reg.clone(),
@@ -411,7 +434,9 @@ mod tests {
         tx.try_send(filler_call).expect("fill channel");
         assert!(dispatch_slot(&mut slot, "home", &tx, reg));
         assert!(slot.push_target.pending_call.is_none());
-        assert_eq!(slot.control_queue.len(), 1);
+        assert!(slot.control_queue.is_empty());
+        assert!(slot.push_target.take_outbound().is_some());
+        assert_eq!(slot.push_target.take_outbound(), None);
     }
 
     #[test]
