@@ -100,6 +100,7 @@ pub(crate) struct SessionSlot {
     pub(crate) outbound_paused: bool,
     waker: Arc<mio::Waker>,
     pub(crate) settings: crate::home_settings::SettingsSlot,
+    pub(crate) push_target: crate::push_target::PushTargetSlot,
 }
 
 impl SessionSlot {
@@ -136,6 +137,7 @@ impl SessionSlot {
             pending_file_chunk: None,
             outbound_paused: false,
             settings: crate::home_settings::SettingsSlot::new(Arc::clone(&waker)),
+            push_target: crate::push_target::PushTargetSlot::new(Arc::clone(&waker)),
             waker,
         }
     }
@@ -367,6 +369,7 @@ fn register_session(
         waker,
     );
     crate::home_settings::negotiate(&mut slot, &mut caps, st.config.home_settings.is_some());
+    crate::push_target::negotiate(&mut slot, &mut caps, st.config.push_target.is_some());
     client_info::log_connected(&slot);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
@@ -386,6 +389,7 @@ fn register_session(
         slot.push_control(EnvelopePayload::PanelSyncRequest(PanelSyncRequest { cursors }));
     }
     st.sessions.insert(conn_id, slot);
+    crate::push_target::request_initial_snapshot(&mut st, conn_id);
     shared.refresh_online_devices(&st);
     broadcast_board_summary(&mut st);
     if let Some(nid) = &node_opt {
@@ -523,6 +527,9 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
     }
     if let Some(reply) = slot.settings.take_reply() {
         out.push(env_of(EnvelopePayload::HomeSettingsReply(reply)));
+    }
+    if let Some(state) = slot.push_target.take_outbound() {
+        out.push(env_of(crate::push_target::wrap_state(state)));
     }
     let drained_node_id = slot.node_id.clone();
     let mut drained_control = false;
@@ -684,6 +691,27 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         }
         if let EnvelopePayload::HomeSettingsRequest(request) = payload {
             return crate::home_settings::dispatch(&mut st, conn_id, request);
+        }
+        if let EnvelopePayload::PushTargetRegister(request) = payload {
+            return crate::push_target::dispatch(
+                &mut st,
+                conn_id,
+                crate::push_target::PushTargetRequest::Register(request),
+            );
+        }
+        if let EnvelopePayload::PushTargetClear(request) = payload {
+            return crate::push_target::dispatch(
+                &mut st,
+                conn_id,
+                crate::push_target::PushTargetRequest::Clear(request),
+            );
+        }
+        if let EnvelopePayload::PushAlertCommand(request) = payload {
+            return crate::push_target::dispatch(
+                &mut st,
+                conn_id,
+                crate::push_target::PushTargetRequest::Command(request),
+            );
         }
         if matches!(payload, EnvelopePayload::DeviceSelfRevoke(_)) {
             return crate::self_revoke::handle_device_self_revoke(ws, shared, st, conn_id, now_ms);

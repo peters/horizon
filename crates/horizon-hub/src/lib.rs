@@ -21,6 +21,7 @@ mod home_settings;
 mod network_share;
 mod panel_file;
 mod probe;
+mod push_target;
 mod queue;
 pub mod recovery;
 mod repo_clone;
@@ -46,6 +47,7 @@ use zeroize::Zeroizing;
 
 pub use self::home_settings::HomeSettingsCall;
 pub use self::network_share::{NetworkShareStatus, NetworkStream, NetworkStreamOpenError};
+pub use self::push_target::{PushTargetCall, PushTargetRequest};
 pub use self::self_revoke::{HOME_LOCAL_DEVICE_ID, is_internal_home_publisher};
 pub use self::server::{HubHandle, start_hub};
 pub use self::store::HubStore;
@@ -128,6 +130,8 @@ pub struct HubConfig {
     pub repo_clone_max_requests_per_window: usize,
     /// Only the embedded home supplies this bounded channel and its own node ID.
     pub home_settings: Option<(String, std::sync::mpsc::SyncSender<HomeSettingsCall>)>,
+    /// Only the embedded home supplies this bounded channel for `push-target-v1`.
+    pub push_target: Option<(String, std::sync::mpsc::SyncSender<PushTargetCall>)>,
     #[cfg(any(test, feature = "test-support"))]
     pub welcome_capabilities_override: Option<Vec<String>>,
 }
@@ -156,6 +160,7 @@ impl HubConfig {
             repo_clone_rate_window: Duration::from_millis(DEFAULT_REPO_CLONE_RATE_WINDOW_MS),
             repo_clone_max_requests_per_window: DEFAULT_REPO_CLONE_MAX_REQUESTS_PER_WINDOW,
             home_settings: None,
+            push_target: None,
             #[cfg(any(test, feature = "test-support"))]
             welcome_capabilities_override: None,
         }

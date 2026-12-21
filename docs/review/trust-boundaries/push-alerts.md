@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-sync-protocol/src/push_target.rs"
+applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-sync-protocol/src/push_target.rs,crates/horizon-hub/src/push_target.rs"
 ---
 
 # Trust boundary of away-device push alerts
@@ -58,6 +58,10 @@ transport seals and signs them.
    the home's Ed25519 seed (`0600` atomic store), and posted only over
    `https://`. Silent clears omit `enc`/`ct`, and temporary relay responses
    (`409`/`429`/`5xx`) keep the bounded delivery queue intact for retry.
+9. **Hub capability gating.** `horizon-hub` advertises `push-target-v1` only
+   when the embedded home supplies a bounded channel, accepts requests only from
+   non-publisher away sessions (`Full` or `ViewAndApprove` without a node
+   grant), and drops replies if the requesting session disconnects.
 
 ## What the code does not guarantee
 
