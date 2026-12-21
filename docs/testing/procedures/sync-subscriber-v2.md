@@ -21,7 +21,7 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
 
 ## Scenarios Covered
 
-1. **Pairing-code redemption, multi-node board, and visibility-scoped mirrors (`sync_subscriber_e2e`):**
+1. **Pairing-code redemption, multi-node board, and visibility-scoped mirrors (`sync::subscriber_e2e`):**
    Starts two live `SyncPublisher` nodes (`node-a`, `node-b`) backed by real
    `/bin/sh` PTYs against an in-process `horizon-hub` behind `FaultProxy`, redeems
    a single-use pairing code over HTTP 101 into a persistent bearer token, verifies

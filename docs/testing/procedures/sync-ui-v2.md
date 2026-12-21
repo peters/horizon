@@ -246,7 +246,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 ### 6.15 `SYNC-UI-15` — Slow and broken networks
 
-1. Run [the Sync v2 qualification procedure](sync-v2-qualification.md) with `scripts/qualify-sync-netem.sh` or `sync_netem_qualification`.
+1. Run [the Sync v2 qualification procedure](sync-v2-qualification.md) with `scripts/qualify-sync-netem.sh` or `sync` (`netem_qualification::`).
 
    Result: Reconnect, screen recovery, input deduplication, and scrollback paging pass at `300 ms` RTT, `2%` loss, and `5 s` blackout.
 
@@ -275,7 +275,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 | 3. Live terminal mirroring | `SYNC-10`..`SYNC-16` | `SYNC-UI-02`, `RIG-03`..`RIG-05` | `horizon-core/tests/sync/subscriber_e2e.rs` |
 | 4. Scrollback & history paging | `SYNC-17`, `SYNC-18` | `SYNC-UI-03`, `RIG-06` | `horizon-core/tests/sync/subscriber_e2e.rs` |
 | 5. Global search in mirrors | `SYNC-19` | `RIG-07` | `horizon-ui/src/app/search.rs` |
-| 6. Non-ASCII & interactive input | `SYNC-21`..`SYNC-24` | `SYNC-UI-13`, `RIG-08` | `horizon-ui/src/terminal_widget/input/keyboard.rs`, `sync_subscriber_e2e.rs` |
+| 6. Non-ASCII & interactive input | `SYNC-21`..`SYNC-24` | `SYNC-UI-13`, `RIG-08` | `horizon-ui/src/terminal_widget/input/keyboard.rs`, `horizon-core/tests/sync/subscriber_e2e.rs` |
 | 7. Mirrored agent sidebar rows | `SYNC-41` | `SYNC-UI-10` | `horizon-ui/src/app/sync/prompt_tests.rs` |
 | 8. Agent attention badges | `SYNC-42` | `SYNC-UI-10` | `horizon-ui/src/app/sync/prompt_tests.rs` |
 | 9. View & approve role | `SYNC-28` | `SYNC-UI-12` | `horizon-core/tests/sync/subscriber_e2e.rs`, `prompt_tests.rs`, `keyboard.rs` |

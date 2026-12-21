@@ -19,7 +19,7 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
 
 ## Scenarios Covered
 
-1. **Real PTY mid-output sever, scrollback rotation, and overrun recovery (`sync_publisher_pty`):**
+1. **Real PTY mid-output sever, scrollback rotation, and overrun recovery (`sync::publisher_pty`):**
    Spawns a real `/bin/sh` PTY (`8x60`, `scrollback_limit = 50`) behind a
    loopback `FaultProxy` connected to `horizon-hub`, severs the socket mid-stream
    while styled SGR lines rotate past `scrollback_limit`, verifies
