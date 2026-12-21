@@ -1,0 +1,139 @@
+---
+procedure: push-alerts
+feature: Away-device push alerts runtime and scheduling
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Away-device push alerts test procedure
+
+## 1. Purpose
+
+This procedure makes sure that the home push-alert scheduler, sealed relay
+client, `0600` state store, `push-target-v1` hub routing, background runtime
+worker, and `HorizonApp` bridge operate correctly. It checks key creation,
+away-device registration and commands, presence and quiet-hours deferral,
+restart persistence, and relay error handling.
+
+## 2. Applicability
+
+- Candidate: a source build that includes `crates/horizon-core/src/push_alerts/`,
+  `crates/horizon-hub/src/push_target.rs`, `crates/horizon-core/src/sync/home.rs`,
+  and `crates/horizon-ui/src/app/sync/home_ctrl.rs`.
+- Platforms: Linux and macOS.
+- This procedure does not test delivery through an external hosted push relay.
+
+## 3. Equipment and preconditions
+
+- Rust stable 1.95 or newer and the system libraries listed in `AGENTS.md`.
+- `cargo-nextest` installed in `PATH`.
+- A clean checkout of the repository.
+
+## 4. Setup
+
+1. Open a shell in the repository root.
+
+   Result: `Cargo.toml` is in the current directory.
+
+## 5. Tasks
+
+### 5.1 PA-01 — Check wire validation and hub `push-target-v1` routing
+
+1. Run the protocol and hub push-target tests.
+
+   ```sh
+   cargo nextest run --locked -p horizon-sync-protocol -p horizon-hub -- push
+   ```
+
+   Result: All tests pass. Invalid URLs, oversized lists, and non-canonical
+   signing keys fail validation. Both away roles negotiate `push-target-v1`,
+   publishers do not, pipelined calls complete in FIFO order, and stale
+   broadcasts do not overwrite newer replies.
+
+### 5.2 PA-02 — Check scheduler, quiet hours, sealing, and `0600` persistence
+
+1. Run the scheduler, quiet-hours, relay, and store tests in `horizon-core`.
+
+   ```sh
+   cargo nextest run --locked -p horizon-core -- push_alerts
+   ```
+
+   Result: All tests pass:
+   - Starting the home runtime creates `<horizon_root>/push-alerts.json` with
+     mode `0600` on Unix and keeps the same `home_key_id` and
+     `home_signing_public_key` after reload.
+   - `Register` accepts a valid 32-byte sealing key and valid IANA quiet hours,
+     rejects an unknown timezone, and keeps existing `unhandled` items.
+   - `Clear` removes the registered target and pending deliveries while keeping
+     `unhandled` items.
+   - `Snooze`, `Wake`, and `MarkHandled` execute once per `request_id`, report
+     the `request_id` in `acked_request_ids`, record open handled prompts in
+     `handled_open_prompt_ids` until resolved, and send silent clear updates.
+   - An online away device or recent local keyboard/pointer input defers alerts
+     without dropping them, and releases them after inactivity plus the
+     20-second settle delay.
+   - Quiet hours defer alerts across overnight, same-day, and DST windows and
+     bundle waiting prompts into one digest when quiet hours end.
+   - `RetryLater` applies bounded backoff, `TokenGone` clears the target and
+     broadcasts `target_configured = false` while keeping `unhandled` items, and
+     a live `SyncHomeService` WebSocket session completes `Snapshot`,
+     `Register`, `Command`, and `Clear` round-trips and stops cleanly.
+
+### 5.3 PA-03 — Check active-blocked `prompt_id` filtering and worker guards
+
+1. Run the attention `prompt_id` filter test and the UI background-work guard.
+
+   ```sh
+   cargo nextest run --locked -p horizon-core -- needs_you_prompt_id
+   cargo nextest run --locked -p horizon-ui --test background_work_guard
+   ```
+
+   Result: Both commands pass. `needs_you_prompt_id` returns `Some(id)` only for
+   active `TurnState::Blocked` prompts and returns `None` for unseen
+   `TurnState::Failed` turns and empty IDs. `PushAlertRuntime::start` passes as
+   `SpawnClass::NotWindow`, and `HorizonApp::sync_push_alerts` adds zero G3
+   wall-clock hits.
+
+### 5.4 PA-04 — Check Device Sync regression suite and strict Clippy
+
+1. Run the Device Sync suite across the four sync crates.
+
+   ```sh
+   cargo nextest run --locked -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync
+   ```
+
+   Result: All sync tests pass with zero failures.
+
+2. Run strict Clippy on library, binary, and example targets.
+
+   ```sh
+   cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
+   ```
+
+   Result: The command exits with status `0` and zero warnings.
+
+## 6. Pass criteria
+
+- Tasks `PA-01`, `PA-02`, `PA-03`, and `PA-04` exit with status `0`.
+- `<horizon_root>/push-alerts.json` uses mode `0600` on Unix and keeps
+  unhandled prompts across reload.
+- Outbound pushes stay off until an away device sends `PushTargetRegister`.
+
+## 7. Cleanup
+
+1. Examine `git status` in the repository root.
+
+   ```sh
+   git status --short
+   ```
+
+   Result: Temporary test directories leave no files in the checkout.
+
+## 8. Record of results
+
+If the run must be kept, write a report in `docs/testing/reports/` with
+[the report template](../reports/TEMPLATE.md). If not, put the results in the
+pull request. Keep private evidence out of the repository.

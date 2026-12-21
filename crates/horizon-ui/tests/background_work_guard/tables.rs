@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 83;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 148;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 84;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 150;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 29;
 
 /// Raw thread starts in all other workspace files:
@@ -500,6 +500,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         2,
         SpawnClass::NotWindow,
         "one-time process start-time cache warm with no UI wake",
+    ),
+    (
+        "crates/horizon-core/src/push_alerts/runtime.rs",
+        "impl PushAlertRuntime / fn start",
+        2,
+        SpawnClass::NotWindow,
+        "Device Sync home away-device push alert scheduler and relay delivery worker",
     ),
     (
         "crates/horizon-core/src/recent_folders/worker.rs",

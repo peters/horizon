@@ -898,6 +898,18 @@ impl AttentionBoard {
         let proved = !held.hooked && self.title_permission(panel).is_some();
         held.blocked_cause.or(proved.then_some(BlockedCause::Permission))
     }
+
+    /// The non-empty prompt identifier of `panel` while it is actively blocked
+    /// in [`Attention::NeedsYou`]. Excludes failed turns, reconciled panels,
+    /// and non-blocked states.
+    #[must_use]
+    pub fn needs_you_prompt_id(&self, panel: &str) -> Option<&str> {
+        let held = self.panels.get(panel)?;
+        if held.state != TurnState::Blocked || held.attention() != Attention::NeedsYou {
+            return None;
+        }
+        held.prompt_id.as_deref().filter(|id| !id.is_empty())
+    }
 }
 
 fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {

@@ -8,11 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::Context;
+use horizon_core::push_alerts::{PromptInput, PromptKindLabel};
 use horizon_core::sync::{
     AgentModelReader, HomeTailnetDiscovery, SyncDeviceRole, SyncHomeService, SyncInputOutcome, TailscaleRecoveryAction,
     TailscaleRecoveryOutcome,
 };
-use horizon_core::{Config, SyncConfig, SyncMode};
+use horizon_core::{BlockedCause, Config, SyncConfig, SyncMode, current_unix_millis};
 
 #[cfg(test)]
 pub(in crate::app::sync) use self::state::HomeStartOverrides;
@@ -635,6 +636,98 @@ impl HorizonApp {
         if due {
             self.sync.dispatch_probe_tailscale(ctx);
         }
+    }
+
+    /// Feeds local input presence and open `NeedsYou` prompts to the active
+    /// home push-alert runtime across windowed, headless, and undrawn passes.
+    pub(in crate::app) fn sync_push_alerts(&self, ctx: &Context) {
+        let Some(home) = self.sync.home_service.as_ref() else {
+            return;
+        };
+        let Ok(svc) = home.try_lock() else {
+            return;
+        };
+        let had_local_input = ctx.input(|input| {
+            input.raw.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key { pressed: true, .. }
+                        | egui::Event::PointerButton { pressed: true, .. }
+                        | egui::Event::PointerMoved(_)
+                        | egui::Event::MouseWheel { .. }
+                        | egui::Event::Text(_)
+                )
+            })
+        });
+        if had_local_input {
+            let epoch = u64::try_from(current_unix_millis().max(0)).unwrap_or(0) / 1_000;
+            svc.record_local_input(epoch);
+        }
+        if self.startup_receiver.is_some() || self.attention.reads() {
+            return;
+        }
+        let stamp = self.push_alert_prompt_stamp();
+        svc.sync_push_prompts(stamp, || self.collect_push_alert_prompts());
+    }
+
+    fn push_alert_prompt_stamp(&self) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        let mut hasher = DefaultHasher::new();
+        self.attention.version().hash(&mut hasher);
+        let board = self.attention.board();
+        for panel in &self.board.panels {
+            if !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) || panel.child_exited() {
+                continue;
+            }
+            if let Some(prompt_id) = board.needs_you_prompt_id(&panel.local_id) {
+                panel.local_id.hash(&mut hasher);
+                prompt_id.hash(&mut hasher);
+                (board.needs_you_cause(&panel.local_id) == Some(BlockedCause::Permission)).hash(&mut hasher);
+                panel.title.hash(&mut hasher);
+                if let Some(ws_name) = self
+                    .board
+                    .panel_workspace_id(panel.id)
+                    .and_then(|ws| self.board.workspace(ws))
+                    .map(|ws| ws.name.as_str())
+                {
+                    ws_name.hash(&mut hasher);
+                }
+            }
+        }
+        let stamp = hasher.finish();
+        if stamp == u64::MAX { u64::MAX - 1 } else { stamp }
+    }
+
+    fn collect_push_alert_prompts(&self) -> Vec<PromptInput> {
+        let board = self.attention.board();
+        let mut prompts = Vec::new();
+        for panel in &self.board.panels {
+            if !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) || panel.child_exited() {
+                continue;
+            }
+            let Some(prompt_id) = board.needs_you_prompt_id(&panel.local_id) else {
+                continue;
+            };
+            let kind = match board.needs_you_cause(&panel.local_id) {
+                Some(BlockedCause::Permission) => PromptKindLabel::Permission,
+                Some(BlockedCause::Question) | None => PromptKindLabel::Question,
+            };
+            let workspace_label = self
+                .board
+                .panel_workspace_id(panel.id)
+                .and_then(|ws| self.board.workspace(ws))
+                .map(|ws| ws.name.clone());
+            prompts.push(PromptInput {
+                prompt_id: prompt_id.to_owned(),
+                panel_id: panel.local_id.clone(),
+                panel_label: self.sidebar_panel_label(panel, &panel.title),
+                workspace_label,
+                kind,
+            });
+        }
+        prompts
     }
 }
 

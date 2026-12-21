@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-sync-protocol/src/push_target.rs,crates/horizon-hub/src/push_target.rs"
+applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-sync-protocol/src/push_target.rs,crates/horizon-hub/src/push_target.rs,crates/horizon-core/src/sync/home.rs,crates/horizon-ui/src/app/sync/home_ctrl.rs"
 ---
 
 # Trust boundary of away-device push alerts
@@ -74,6 +74,16 @@ transport seals and signs them.
    bounded per-session FIFO queue (`16`), sequences call replies and broadcasts
    monotonically so stale broadcasts never overwrite newer replies, and drops
    replies if the requesting session disconnects.
+10. **Non-blocking home runtime isolation.** `PushAlertRuntime` (`runtime.rs`),
+    started by `SyncHomeService` (`sync/home.rs`) and fed by `HorizonApp`
+    (`home_ctrl.rs`), keeps all disk persistence (`0600`) and relay HTTP I/O on
+    its dedicated background worker thread, filters incoming prompts to valid
+    sync IDs from active blocked `NeedsYou` turns (excluding failed turns and
+    reconciled panels), validates `Register` sealing keys and IANA quiet-hours
+    timezones (`QuietHours::from_proto`) and `Command` snooze bounds before
+    mutating state, drops stale sealed deliveries when the registered target
+    changes or clears, and skips prompt reconciliation during startup and
+    in-flight ledger reads so durable unhandled prompts survive restarts.
 
 ## What the code does not guarantee
 

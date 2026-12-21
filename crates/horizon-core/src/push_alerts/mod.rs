@@ -3,6 +3,7 @@
 
 mod quiet_hours;
 pub mod relay;
+pub mod runtime;
 pub mod store;
 
 use std::collections::BTreeMap;

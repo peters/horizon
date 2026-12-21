@@ -482,3 +482,38 @@ fn a_main_agent_tool_call_after_stop_shows_working_until_the_next_stop() {
     step(&mut hooked, &mut board, "Interrupt", None, false, 80);
     assert_eq!(snap(&board).0, Attention::Done, "an interrupt ends the continued turn");
 }
+
+#[test]
+fn needs_you_prompt_id_only_reports_active_blocked_prompts() {
+    let mut board = AttentionBoard::default();
+    assert_eq!(board.needs_you_prompt_id("missing"), None);
+
+    // Failed turn reports Attention::NeedsYou while unseen, but must not produce a prompt_id.
+    let working_before_fail = ledger(TurnState::Working, LAUNCH + 5);
+    board.observe_ledger("failed", &working_before_fail, LAUNCH + 5);
+    let mut failed = ledger(TurnState::Failed, LAUNCH + 10);
+    failed.prompt_id = Some("err-prompt".into());
+    board.observe_ledger("failed", &failed, LAUNCH + 10);
+    assert_eq!(board.state("failed"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_prompt_id("failed"), None);
+
+    // Blocked turn with empty prompt_id returns None.
+    let mut empty = ledger(TurnState::Blocked, LAUNCH + 10);
+    empty.prompt_id = Some(String::new());
+    board.observe_ledger("empty", &empty, LAUNCH + 10);
+    assert_eq!(board.state("empty"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_prompt_id("empty"), None);
+
+    // Active blocked turn with non-empty prompt_id returns Some(id).
+    let mut blocked = ledger(TurnState::Blocked, LAUNCH + 10);
+    blocked.prompt_id = Some("prompt-42".into());
+    blocked.blocked_cause = Some(BlockedCause::Permission);
+    board.observe_ledger("blocked", &blocked, LAUNCH + 10);
+    assert_eq!(board.state("blocked"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_prompt_id("blocked"), Some("prompt-42"));
+
+    // Transitioning out of Blocked clears the prompt_id immediately.
+    let working = ledger(TurnState::Working, LAUNCH + 20);
+    board.observe_ledger("blocked", &working, LAUNCH + 20);
+    assert_eq!(board.needs_you_prompt_id("blocked"), None);
+}
