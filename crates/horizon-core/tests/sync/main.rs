@@ -15,8 +15,21 @@ mod discovery;
 mod echo_latency_profile;
 mod folder_list_client;
 #[cfg(unix)]
+mod home_service;
+#[cfg(unix)]
 mod input_latency;
 #[cfg(unix)]
 mod model_switch_input_hold;
+#[cfg(unix)]
+mod netem_qualification;
 mod network_proxy;
+mod panel_file;
+mod panel_file_discard;
+mod panel_file_window;
+#[cfg(unix)]
+mod publisher_pty;
 mod repo_clone_client;
+#[cfg(unix)]
+mod simulated_link;
+#[cfg(unix)]
+mod subscriber_e2e;

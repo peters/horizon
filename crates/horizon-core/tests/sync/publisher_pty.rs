@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};

@@ -482,7 +482,7 @@ After the check, stop the away candidate and start it again with `--blank`.
 1. Run the Home service integration tests of `horizon-core`.
 
    ```bash
-   cargo test -p horizon-core --test sync_home_service
+   cargo test -p horizon-core --test sync home_service::
    ```
 
    Result: Two tests pass. `SyncHomeService::start` refuses `0.0.0.0` and `::`,

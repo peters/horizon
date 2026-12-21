@@ -268,7 +268,7 @@ concurrent edits. They cannot test a change of destination.
 Run the focused checks from the repository root.
 
 ```sh
-cargo test --locked -p horizon-core --lib --test sync_home_service sync_home_settings
+cargo test --locked -p horizon-core --lib --test sync sync_home_settings
 cargo test --locked -p horizon-ui --bin horizon sync_home_settings
 cargo test --locked -p horizon-core --lib named_secrets
 cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync

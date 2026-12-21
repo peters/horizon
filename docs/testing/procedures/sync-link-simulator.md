@@ -137,7 +137,7 @@ simulate slow and unstable links repeatably between a home and an away device.
    and `lossy-mobile`:
 
    ```bash
-   cargo nextest run -p horizon-core --test sync_netem_qualification
+   cargo nextest run -p horizon-core --test sync -E 'test(netem_qualification::)'
    ```
 
    Result: All four integration tests pass with zero lost or duplicated

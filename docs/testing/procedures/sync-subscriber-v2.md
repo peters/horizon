@@ -12,7 +12,7 @@ and an in-process `horizon-hub`.
 ```bash
 cargo fmt --all -- --check
 ./scripts/check-maintainability.sh
-RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync_subscriber_e2e --test sync_publisher_pty --test sync -E 'test(browser::) | test(device::) | binary(sync_subscriber_e2e) | binary(sync_publisher_pty)'
+RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync -E 'test(subscriber_e2e::) | test(publisher_pty::) | test(browser::) | test(device::)'
 HORIZON_CI_SHARD=libs bash scripts/ci-cargo-test-shard.sh
 cargo clippy --locked --all-targets --features trace-profiling -- -D warnings
 cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
@@ -75,7 +75,7 @@ They cover result recovery for the input path in `RIG-08` (SYNC-21 through SYNC-
 1. Run the connection-cut test.
 
    ```sh
-   cargo test --locked -p horizon-core --test sync_subscriber_e2e sync_recovers_64_lost_results_and_accepts_write_65
+   cargo test --locked -p horizon-core --test sync subscriber_e2e::input_status::sync_recovers_64_lost_results_and_accepts_write_65
    ```
 
    Result: The hub acknowledges 64 separate mirror writes before the publisher starts.
@@ -89,7 +89,7 @@ They cover result recovery for the input path in `RIG-08` (SYNC-21 through SYNC-
 2. Run the same-store history test.
 
    ```sh
-   cargo test --locked -p horizon-core --test sync_subscriber_e2e sync_same_store_reconciles_legacy_results
+   cargo test --locked -p horizon-core --test sync subscriber_e2e::input_status::sync_same_store_reconciles_legacy_results
    ```
 
    Result: The away device recovers a retained failure and its original detail.
@@ -108,7 +108,7 @@ They cover result recovery for the input path in `RIG-08` (SYNC-21 through SYNC-
 4. Run the separate-hub compatibility test for SYNC-53.
 
    ```sh
-   cargo test --locked -p horizon-core --test sync_subscriber_e2e sync_old_hub_watermark
+   cargo test --locked -p horizon-core --test sync subscriber_e2e::input_status::sync_old_hub_watermark
    ```
 
    Result: An earlier hub can send the receipt watermark and use the normal heartbeat.

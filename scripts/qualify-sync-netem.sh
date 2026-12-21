@@ -148,7 +148,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
             "$PROFILE" "$TOTAL_SECS"
     fi
     run_cmd ip netns exec "$EDGE_NS" cargo test -p horizon-core \
-        --test sync_netem_qualification external_hub_netem_qualification_harness -- --ignored --nocapture
+        --test sync netem_qualification::external_hub_netem_qualification_harness -- --ignored --nocapture
     exit 0
 fi
 
@@ -181,4 +181,4 @@ HORIZON_SYNC_QUALIFY_TOKEN_B="$TOK_B" \
 HORIZON_SYNC_QUALIFY_PAIRING_CODE="$PAIR_CODE" \
 HORIZON_SYNC_QUALIFY_SECS="$TOTAL_SECS" \
     ip netns exec "$EDGE_NS" cargo test -p horizon-core \
-    --test sync_netem_qualification external_hub_netem_qualification_harness -- --ignored --nocapture
+    --test sync netem_qualification::external_hub_netem_qualification_harness -- --ignored --nocapture

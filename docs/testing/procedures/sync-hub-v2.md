@@ -81,7 +81,7 @@ granted-role adoption.
    cargo test --locked -p horizon-sync-protocol
    cargo test --locked -p horizon-hub --test short_pairing_codes
    cargo test --locked -p horizon-core --lib sync::pairing_link
-   cargo test --locked -p horizon-core --test sync_subscriber_e2e short_pairing_code_and_pairing_link_redeem_via_subscriber
+   cargo test --locked -p horizon-core --test sync subscriber_e2e::short_pairing_code_and_pairing_link_redeem_via_subscriber
    ```
 
    Result: 40-bit `XXXX-XXXX` short-code roundtrips, lowercase and hyphenless
@@ -95,7 +95,7 @@ granted-role adoption.
 
    ```bash
    cargo test --locked -p horizon-hub --test short_pairing_codes http_101_upgrade_sets_device_role_header_for_pairing_and_bearer_auth
-   cargo test --locked -p horizon-core --test sync_subscriber_e2e adopt_granted_role_adopts_hub_role_before_hello_and_explicit_mode_keeps_strict_role
+   cargo test --locked -p horizon-core --test sync subscriber_e2e::adopt_granted_role_adopts_hub_role_before_hello_and_explicit_mode_keeps_strict_role
    ```
 
    Result: Each accepted HTTP `101` upgrade sets `X-Horizon-Device-Role` to
