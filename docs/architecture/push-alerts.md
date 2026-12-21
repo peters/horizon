@@ -7,9 +7,10 @@ Paired away devices may want optional alerts when an agent panel enters
 during active work, support snoozing across times and scopes, and never drop an
 open prompt silently.
 
-This record covers the pure scheduling and durable queue engine in
-`crates/horizon-core/src/push_alerts/`. Relay registration, sealing, and
-Device Sync transport follow in a separate change.
+This record covers the scheduling engine, sealed relay transport, `0600`
+persistence, `push-target-v1` hub routing, background home runtime
+(`crates/horizon-core/src/push_alerts/runtime.rs`), and `SyncHomeService` /
+`HorizonApp` wiring.
 
 ## Decision
 
@@ -99,6 +100,42 @@ Device Sync transport follow in a separate change.
   stamps every call completion and `set_broadcast` update with a monotonic
   sequence number so `take_outbound` never delivers a stale broadcast or
   snapshot after a newer reply.
+- **Home runtime worker and UI wiring:** `push_alerts::runtime::PushAlertRuntime`
+  runs on a dedicated `horizon-push-alerts` background thread
+  (`SpawnClass::NotWindow` in `background_work_guard`) started by
+  `SyncHomeService` whenever home mode starts, wiring a bounded `64`-slot
+  `HubConfig::push_target` channel so `horizon-hub` automatically negotiates
+  `push-target-v1` on every home. On startup, the runtime loads
+  `<horizon_root>/push-alerts.json` or atomically generates and persists a fresh
+  `0600` state (durable 16-byte `home_key_id` and 32-byte Ed25519 signing seed)
+  before any away session connects so the first `PushAlertState` snapshot
+  already advertises a stable signing identity. Outbound push delivery stays off
+  until an away device registers a target (suppressing outbound scheduling while
+  unconfigured so rate-limit budgets are never spent while still expiring
+  snoozes and retaining durable `unhandled`). `Register` validates the 32-byte
+  sealing key and `QuietHours::from_proto` before mutating state and drops
+  pending deliveries sealed for a prior target while preserving durable
+  `unhandled` and `snoozes`; `Clear` clears the target and pending deliveries
+  while preserving `unhandled`; `Command` enforces snooze bounds
+  (`now < until <= now + MAX_PUSH_SNOOZE_SECS`), applies idempotent `Snooze`,
+  `Wake`, and `MarkHandled` via `seen_command_ids` (surfaced as
+  `acked_request_ids`), tracks handled-while-open prompt IDs until resolved, and
+  emits silent clears. Delivery retries `RetryLater` with bounded backoff
+  (capped at `300 s`, `12` attempts max), clears the target and broadcasts
+  `target_configured = false` on `TokenGone` while preserving `unhandled`, and
+  drops only the single rejected attempt on `Rejected`.
+- **Non-blocking UI bridge across windowed, headless, and undrawn modes:**
+  `AttentionBoard::needs_you_prompt_id` reports a non-empty `prompt_id` only for
+  actively blocked `NeedsYou` panels (excluding failed turns and reconciled
+  panels). `HorizonApp::sync_push_alerts` runs at the end of
+  `refresh_attention(ctx)`—covering windowed, headless `horizon home`, and
+  minimized/undrawn modes—recording local keyboard/pointer events via a
+  lock-free `AtomicU64` (remaining `0`/`None` in headless and undrawn modes so
+  alerts are never falsely suppressed), guarding prompt reconciliation while
+  `startup_receiver.is_some() || attention.reads()` so persisted `unhandled`
+  prompts survive restart until the first ledger read finishes, and passing an
+  atomic stamp to `SyncHomeService::sync_push_prompts` so steady-state frames do
+  zero allocations and never block the UI thread.
 - **Durable handling:** every open prompt stays persisted in
   `PushAlertSnapshot` until `resolve_prompt` (answered/closed from any device)
   or `mark_handled` (explicit user action). Snapshot reload preserves open
@@ -173,3 +210,13 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   full (and stopping retries on a closed channel) in
   `horizon-hub::push_target`. Run
   `cargo nextest run -p horizon-hub push_target`.
+- Home runtime worker startup `0600` key persistence, `Snapshot` / `Register` /
+  `Clear` / idempotent `Command` round-trips, handled-while-open suppression and
+  cleanup on resolve, foreground and local-input presence suppression and
+  release, `RetryLater` backoff, `TokenGone` target clearing with durable
+  `unhandled` preservation, and clean live-hub shutdown in
+  `horizon-core::push_alerts::runtime`, plus active-blocked `needs_you_prompt_id`
+  filtering in `horizon-core::attention` and `background_work_guard`
+  classification in `horizon-ui`. Run:
+  `cargo nextest run --locked -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- push`
+  and `cargo nextest run --locked -p horizon-ui --test background_work_guard`.

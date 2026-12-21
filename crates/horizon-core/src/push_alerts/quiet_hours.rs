@@ -27,6 +27,36 @@ fn valid_timezone_token(tz: &str) -> bool {
 }
 
 impl QuietHours {
+    /// Converts a `push-target-v1` wire [`horizon_sync_protocol::QuietHours`]
+    /// into a validated local [`QuietHours`] schedule.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PushAlertError::InvalidQuietHours`] when enabled with
+    /// out-of-range or equal start/end minutes, an unknown/oversized IANA
+    /// timezone, or when disabled with malformed non-empty timezone syntax.
+    pub fn from_proto(wire: &horizon_sync_protocol::QuietHours) -> Result<Self, PushAlertError> {
+        let (start_minute, end_minute) = if wire.enabled {
+            (
+                u16::try_from(wire.start_minute).map_err(|_| PushAlertError::InvalidQuietHours)?,
+                u16::try_from(wire.end_minute).map_err(|_| PushAlertError::InvalidQuietHours)?,
+            )
+        } else {
+            (
+                u16::try_from(wire.start_minute).unwrap_or(0),
+                u16::try_from(wire.end_minute).unwrap_or(0),
+            )
+        };
+        let qh = Self {
+            enabled: wire.enabled,
+            start_minute,
+            end_minute,
+            timezone: wire.timezone.clone(),
+        };
+        qh.validate()?;
+        Ok(qh)
+    }
+
     /// Validate minute bounds and verify the IANA timezone resolves cleanly.
     /// When disabled, allows an empty timezone or validates non-empty timezone syntax
     /// consistently with `horizon-sync-protocol`.
@@ -177,5 +207,48 @@ mod tests {
             timezone: "A".repeat(MAX_TIMEZONE_BYTES + 1),
         };
         assert_eq!(disabled_oversized_tz.validate(), Err(PushAlertError::InvalidQuietHours));
+
+        let wire_ok = horizon_sync_protocol::QuietHours {
+            enabled: true,
+            start_minute: 22 * 60,
+            end_minute: 7 * 60,
+            timezone: "Europe/Oslo".into(),
+        };
+        assert_eq!(
+            QuietHours::from_proto(&wire_ok),
+            Ok(QuietHours {
+                enabled: true,
+                start_minute: 22 * 60,
+                end_minute: 7 * 60,
+                timezone: "Europe/Oslo".into(),
+            })
+        );
+
+        let wire_unknown_tz = horizon_sync_protocol::QuietHours {
+            enabled: true,
+            start_minute: 60,
+            end_minute: 120,
+            timezone: "Mars/Olympus".into(),
+        };
+        assert_eq!(
+            QuietHours::from_proto(&wire_unknown_tz),
+            Err(PushAlertError::InvalidQuietHours)
+        );
+
+        let wire_disabled_overflow = horizon_sync_protocol::QuietHours {
+            enabled: false,
+            start_minute: u32::MAX,
+            end_minute: u32::MAX,
+            timezone: String::new(),
+        };
+        assert_eq!(
+            QuietHours::from_proto(&wire_disabled_overflow),
+            Ok(QuietHours {
+                enabled: false,
+                start_minute: 0,
+                end_minute: 0,
+                timezone: String::new(),
+            })
+        );
     }
 }

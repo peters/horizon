@@ -414,6 +414,7 @@ impl HorizonApp {
 
         self.notifications.decide(self.board.workspaces.len() > 1, now, ctx);
         self.sync_attention_worker_targets(ctx);
+        self.sync_push_alerts(ctx);
     }
 
     fn sync_attention_worker_targets(&mut self, ctx: &egui::Context) {

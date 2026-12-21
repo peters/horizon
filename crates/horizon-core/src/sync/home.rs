@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub use self::network_proxy::{
@@ -34,6 +34,8 @@ use super::{
     SyncAgentModelCatalog, SyncError, SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPanelKind,
     SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
 };
+use crate::push_alerts::PromptInput;
+use crate::push_alerts::runtime::PushAlertRuntime;
 use crate::{Config, Error as CoreError};
 
 pub const HOME_DB_FILENAME: &str = "sync-home.sqlite";
@@ -243,6 +245,8 @@ pub struct SyncHomeService {
     hub: Arc<HubHandle>,
     settings: std::sync::mpsc::Receiver<horizon_hub::HomeSettingsCall>,
     settings_key: Arc<crypto_box::SecretKey>,
+    push_alerts: PushAlertRuntime,
+    push_prompt_stamp: AtomicU64,
     publisher: SyncPublisher,
     network_proxy: NetworkProxy,
     tailnet: HomeTailnetState,
@@ -267,9 +271,13 @@ impl SyncHomeService {
         };
         let db_path = cfg.horizon_root.join(HOME_DB_FILENAME);
         let (settings_tx, settings) = std::sync::mpsc::sync_channel(4);
+        let (push_tx, push_rx) = std::sync::mpsc::sync_channel(64);
         let settings_key = Arc::new(crypto_box::SecretKey::generate(&mut crypto_box::aead::OsRng));
-        let (hub, tailnet) = start_home_hub(&cfg, &db_path, &display_name, &settings_tx)?;
+        let (hub, tailnet) = start_home_hub(&cfg, &db_path, &display_name, &settings_tx, &push_tx)?;
+        drop(push_tx);
         let hub = Arc::new(hub);
+        let push_alerts = PushAlertRuntime::start(&cfg.horizon_root, cfg.node_id.clone(), Arc::clone(&hub), push_rx)
+            .map_err(|err| SyncError::HomeConfig(err.to_string()))?;
         let token = provision_local_publisher_token(&hub, &cfg.horizon_root, &cfg.node_id, &display_name)?;
         let loopback_url = format!("ws://{}/sync", hub.local_addr());
         let mut pub_cfg =
@@ -301,6 +309,8 @@ impl SyncHomeService {
             hub,
             settings,
             settings_key,
+            push_alerts,
+            push_prompt_stamp: AtomicU64::new(u64::MAX),
             publisher,
             network_proxy,
             tailnet,
@@ -309,6 +319,25 @@ impl SyncHomeService {
             cached_online_away: AtomicUsize::new(0),
             stopped: false,
         })
+    }
+
+    /// Publishes open `NeedsYou` prompts to the push-alert worker when `stamp`
+    /// changes, avoiding work on steady-state frames via a single atomic load.
+    pub fn sync_push_prompts(&self, stamp: u64, prompts: impl FnOnce() -> Vec<PromptInput>) {
+        if self.stopped || self.push_prompt_stamp.load(Ordering::Acquire) == stamp {
+            return;
+        }
+        let next = prompts();
+        if self.push_alerts.sync_prompts(next) {
+            self.push_prompt_stamp.store(stamp, Ordering::Release);
+        }
+    }
+
+    /// Records the latest local keyboard or pointer input timestamp (Unix seconds).
+    pub fn record_local_input(&self, now_unix_secs: u64) {
+        if !self.stopped {
+            self.push_alerts.record_local_input(now_unix_secs);
+        }
     }
 
     /// Take at most one call per pass. The settings worker performs all storage operations.
@@ -575,6 +604,10 @@ impl SyncHomeService {
             let _ = self.publisher.shutdown(timeout);
             let rem = timeout.saturating_sub(started.elapsed()).max(Duration::from_millis(50));
             let _ = self.hub.stop_with_timeout(rem);
+            let push_rem = timeout
+                .saturating_sub(started.elapsed())
+                .max(Duration::from_millis(150));
+            self.push_alerts.stop(push_rem);
         }
     }
 }
@@ -600,10 +633,12 @@ fn start_home_hub(
     db_path: &Path,
     home_name: &str,
     settings_tx: &std::sync::mpsc::SyncSender<horizon_hub::HomeSettingsCall>,
+    push_tx: &std::sync::mpsc::SyncSender<horizon_hub::PushTargetCall>,
 ) -> Result<(HubHandle, HomeTailnetState), SyncError> {
     let start = |addrs| {
         let mut config = build_hub_config(cfg, db_path, home_name, addrs);
         config.home_settings = Some((cfg.node_id.clone(), settings_tx.clone()));
+        config.push_target = Some((cfg.node_id.clone(), push_tx.clone()));
         start_hub(&config)
     };
     if let Some(explicit_ips) = &cfg.tailnet_ips {
