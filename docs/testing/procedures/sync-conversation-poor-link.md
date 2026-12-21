@@ -37,7 +37,7 @@ This procedure proves that a mirrored conversation on an away device stays usabl
 1. Run the `horizon-netsim` profile tests and the conversation qualification suite:
 
    ```bash
-   cargo nextest run --locked -p horizon-netsim -p horizon-core --test sync_conversation_qualification
+   cargo nextest run --locked -p horizon-netsim -p horizon-core --test sync -E 'test(conversation_qualification::)'
    ```
 
    Result: All canonical profiles (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`, `train`, `weak-cell`, `geo-satellite`) match `scripts/netsim-profiles.sh`, and every conversation qualification test passes with exact home-to-away document equality.

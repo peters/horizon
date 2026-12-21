@@ -102,7 +102,7 @@ Run the home publisher and away receiver automated suite before the
 two-machine checks:
 
 ```bash
-cargo nextest run --locked -p horizon-core --test sync_conversation
+cargo nextest run --locked -p horizon-core --test sync -E 'test(conversation::)'
 cargo nextest run --locked -p horizon-core --lib -- sync::conversation
 cargo nextest run --locked -p horizon-core --lib -- sync::subscriber::conversation
 ```

@@ -118,7 +118,7 @@ This procedure checks that an away device measures typing echo, hub delivery tim
 1. Run the ignored stage-latency and `long-haul` measurement tests.
 
    ```bash
-   cargo test -p horizon-core --test sync_echo_latency_profile -- --ignored --nocapture --test-threads=1
+   cargo test -p horizon-core --test sync echo_latency_profile:: -- --ignored --nocapture --test-threads=1
    ```
 
    Result: Both tests pass. On the fixed 75 ms one-way link (150 ms round trip), `horizon_overhead_above_150ms_rtt` `p50_ms` is below `20.0`, and `IDLE_WAKEUPS` for `horizon-sync-sub` and `horizon-sync-pub` are at or below `2.0` per second. On the `long-haul` profile (150 ms +- 20 ms each way, 0.5% loss), `LONG_HAUL typing_echo_p50_ms` and `typing_echo_p95_ms` print with `count=20`.
