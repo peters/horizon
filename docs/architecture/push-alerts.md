@@ -128,7 +128,8 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   and node-grant holders refused), disconnected-reply dropping, coalesced
   `PushAlertState` broadcasts, immediate register while the initial snapshot is
   in flight (dropping the stale snapshot once a newer reply or broadcast is
-  sent), initial snapshot retry after connecting while the channel is full,
+  sent), initial snapshot retry with 1 s backoff after connecting while the
+  channel is full (and stopping retries on a closed channel),
   concurrent busy call keeping the session open with `resend_last` inside
   `PushTargetSlot` (dropped if a newer reply or broadcast arrives before
   draining), and full-channel backpressure staying connected in

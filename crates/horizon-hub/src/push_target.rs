@@ -15,6 +15,7 @@ use crate::{is_internal_home_publisher, server::HubState, session::SessionSlot};
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const REPLY_WAIT_TIMEOUT: Duration = Duration::from_secs(12);
+const SNAPSHOT_RETRY_BACKOFF: Duration = Duration::from_secs(1);
 
 /// Request forwarded from an authenticated away device to the embedded home.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +83,7 @@ pub(crate) struct PushTargetSlot {
     pending_call: Option<(Instant, Receiver<PushAlertState>)>,
     snapshot_pending: Option<(Instant, Receiver<PushAlertState>)>,
     snapshot_needed: bool,
+    snapshot_retry_after: Option<Instant>,
     broadcast: Option<PushAlertState>,
     last_state: Option<PushAlertState>,
     resend_last: bool,
@@ -94,6 +96,7 @@ impl PushTargetSlot {
             pending_call: None,
             snapshot_pending: None,
             snapshot_needed: false,
+            snapshot_retry_after: None,
             broadcast: None,
             last_state: None,
             resend_last: false,
@@ -102,6 +105,7 @@ impl PushTargetSlot {
 
     pub(crate) fn set_broadcast(&mut self, state: PushAlertState) {
         self.snapshot_needed = false;
+        self.snapshot_retry_after = None;
         self.resend_last = false;
         self.last_state = Some(state.clone());
         self.broadcast = Some(state);
@@ -196,6 +200,10 @@ pub(crate) fn retry_snapshot_if_needed(
     if slot.push_target.snapshot_needed
         && slot.push_target.snapshot_pending.is_none()
         && slot.push_target.last_state.is_none()
+        && slot
+            .push_target
+            .snapshot_retry_after
+            .is_none_or(|at| Instant::now() >= at)
     {
         request_snapshot_slot(slot, local_node, tx);
     }
@@ -215,12 +223,24 @@ fn request_snapshot_slot(slot: &mut SessionSlot, local_node: &str, tx: &mpsc::Sy
         waker: Arc::clone(&slot.push_target.waker),
         started: Instant::now(),
     };
-    if tx.try_send(call).is_ok() {
-        slot.push_target.snapshot_pending = Some((Instant::now(), rx));
-        slot.push_target.snapshot_needed = false;
-    } else {
-        slot.push_target.snapshot_needed = true;
-        tracing::warn!(device_id = %slot.device_id, "push-target channel full or closed; retrying initial snapshot later");
+    match tx.try_send(call) {
+        Ok(()) => {
+            slot.push_target.snapshot_pending = Some((Instant::now(), rx));
+            slot.push_target.snapshot_needed = false;
+            slot.push_target.snapshot_retry_after = None;
+        }
+        Err(mpsc::TrySendError::Full(_)) => {
+            if !slot.push_target.snapshot_needed {
+                tracing::warn!(device_id = %slot.device_id, "push-target channel full; will retry initial snapshot");
+            }
+            slot.push_target.snapshot_needed = true;
+            slot.push_target.snapshot_retry_after = Some(Instant::now() + SNAPSHOT_RETRY_BACKOFF);
+        }
+        Err(mpsc::TrySendError::Disconnected(_)) => {
+            tracing::warn!(device_id = %slot.device_id, "push-target channel closed; stopping initial snapshot retries");
+            slot.push_target.snapshot_needed = false;
+            slot.push_target.snapshot_retry_after = None;
+        }
     }
 }
 
@@ -453,17 +473,24 @@ mod tests {
         })
         .expect("fill channel");
 
-        // Initial snapshot fails when channel is full and records snapshot_needed.
+        // Initial snapshot fails when channel is full and schedules a backed-off retry.
         request_snapshot_slot(&mut slot, "home", &tx);
         assert!(slot.push_target.snapshot_pending.is_none());
         assert!(slot.push_target.snapshot_needed);
+        assert!(slot.push_target.snapshot_retry_after.is_some());
 
-        // Once space opens, retry_snapshot_if_needed queues the snapshot and clears the flag.
+        // Before backoff elapses, retry_snapshot_if_needed does not hit the channel again.
         let _ = rx.try_recv().expect("drain filler");
         let cfg = ("home".to_owned(), tx);
         retry_snapshot_if_needed(&mut slot, Some(&cfg));
+        assert!(slot.push_target.snapshot_pending.is_none());
+
+        // Once backoff expires and space is open, retry succeeds and clears the flags.
+        slot.push_target.snapshot_retry_after = Some(Instant::now());
+        retry_snapshot_if_needed(&mut slot, Some(&cfg));
         assert!(slot.push_target.snapshot_pending.is_some());
         assert!(!slot.push_target.snapshot_needed);
+        assert!(slot.push_target.snapshot_retry_after.is_none());
         let retried = rx.try_recv().expect("retried snapshot");
         let snap = PushAlertState {
             node_id: "home".into(),
@@ -473,5 +500,13 @@ mod tests {
         retried.finish(snap.clone());
         assert_eq!(slot.push_target.take_outbound(), Some(snap.clone()));
         assert_eq!(slot.push_target.last_state, Some(snap));
+
+        // Closed channel stops snapshot retries permanently instead of looping.
+        let (closed_tx, closed_rx) = mpsc::sync_channel(1);
+        drop(closed_rx);
+        let mut closed_slot = test_slot(DeviceRole::Full, "away-3");
+        request_snapshot_slot(&mut closed_slot, "home", &closed_tx);
+        assert!(!closed_slot.push_target.snapshot_needed);
+        assert!(closed_slot.push_target.snapshot_retry_after.is_none());
     }
 }
