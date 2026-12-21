@@ -146,7 +146,7 @@ tests use temporary stores and the loopback address only.
 1. Run the proxy integration tests:
 
    ```bash
-   cargo nextest run -p horizon-core --test sync_network_proxy
+   cargo nextest run -p horizon-core --test sync -E 'test(network_proxy::)'
    ```
 
    Result: All tests pass. The tests show that:

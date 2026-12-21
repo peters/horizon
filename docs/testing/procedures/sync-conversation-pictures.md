@@ -135,7 +135,7 @@ work as specified.
 
    ```bash
    cargo nextest run --locked -p horizon-core --lib -- sync::subscriber::conversation_pictures
-   cargo nextest run --locked -p horizon-core --test sync_conversation_pictures
+   cargo nextest run --locked -p horizon-core --test sync -E 'test(conversation_pictures::)'
    cargo nextest run --locked -p horizon-ui --bin horizon -- remote_conversation_images
    ```
 

@@ -154,7 +154,7 @@ transfer of such a file from a home to an away device.
 
    ```bash
    cargo nextest run --locked -p horizon-core -- away_engine
-   cargo nextest run --locked -p horizon-core --test sync_conversation_files
+   cargo nextest run --locked -p horizon-core --test sync -E 'test(conversation_files::)'
    ```
 
    Result: All tests pass, covering consumer-driven acks, queue of 8, timeouts,

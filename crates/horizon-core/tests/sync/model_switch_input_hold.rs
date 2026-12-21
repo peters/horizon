@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! A model change types the agent's own command into the panel on the UI thread. Terminal input that an away device
 //! sends to the same panel while the change runs must wait until the change has an outcome, and then arrive in order.
 
