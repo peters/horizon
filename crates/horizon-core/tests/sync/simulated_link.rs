@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::sleep;

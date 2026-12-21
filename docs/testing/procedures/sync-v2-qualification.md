@@ -58,7 +58,7 @@ This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
 1. Run the deterministic qualification integration test:
 
    ```bash
-   cargo test -p horizon-core --test sync_netem_qualification
+   cargo test -p horizon-core --test sync netem_qualification::
    ```
 
    Result: `two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout`, `browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout`, `device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout` (all using `horizon-netsim`'s `blackout` profile), and `pty_typing_converges_over_long_haul_satellite_and_lossy_mobile_profiles` each complete in `< 20 s` and verify:

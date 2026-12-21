@@ -10,7 +10,7 @@ overruns, epoch resets on terminal resize, and `ClientInput` (`RawBytes` and
 ```bash
 cargo fmt --all -- --check
 ./scripts/check-maintainability.sh
-RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync_publisher_pty --test sync -E 'test(browser::) | test(device::) | binary(sync_publisher_pty)'
+RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync -E 'test(publisher_pty::) | test(browser::) | test(device::)'
 HORIZON_CI_SHARD=libs bash scripts/ci-cargo-test-shard.sh
 cargo clippy --locked --all-targets --features trace-profiling -- -D warnings
 cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
@@ -19,7 +19,7 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
 
 ## Scenarios Covered
 
-1. **Real PTY mid-output sever, scrollback rotation, and overrun recovery (`sync_publisher_pty`):**
+1. **Real PTY mid-output sever, scrollback rotation, and overrun recovery (`sync::publisher_pty`):**
    Spawns a real `/bin/sh` PTY (`8x60`, `scrollback_limit = 50`) behind a
    loopback `FaultProxy` connected to `horizon-hub`, severs the socket mid-stream
    while styled SGR lines rotate past `scrollback_limit`, verifies

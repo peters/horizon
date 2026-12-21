@@ -246,7 +246,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 ### 6.15 `SYNC-UI-15` — Slow and broken networks
 
-1. Run [the Sync v2 qualification procedure](sync-v2-qualification.md) with `scripts/qualify-sync-netem.sh` or `sync_netem_qualification`.
+1. Run [the Sync v2 qualification procedure](sync-v2-qualification.md) with `scripts/qualify-sync-netem.sh` or `sync` (`netem_qualification::`).
 
    Result: Reconnect, screen recovery, input deduplication, and scrollback paging pass at `300 ms` RTT, `2%` loss, and `5 s` blackout.
 
@@ -272,22 +272,22 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 |---|---|---|---|
 | 1. Setup & pairing | `SYNC-36`..`SYNC-40` | `SYNC-UI-01`, `SYNC-UI-06`..`09`, `RIG-11` | `horizon-hub/tests/auth_and_inputs.rs`, `horizon-core/src/config/sync/tests.rs` |
 | 2. Board & workspace layout | `SYNC-01`..`SYNC-07` | `SYNC-UI-02`, `RIG-01`, `RIG-02` | `horizon-ui/src/app/sync/tests.rs` |
-| 3. Live terminal mirroring | `SYNC-10`..`SYNC-16` | `SYNC-UI-02`, `RIG-03`..`RIG-05` | `horizon-core/tests/sync_subscriber_e2e.rs` |
-| 4. Scrollback & history paging | `SYNC-17`, `SYNC-18` | `SYNC-UI-03`, `RIG-06` | `horizon-core/tests/sync_subscriber_e2e.rs` |
+| 3. Live terminal mirroring | `SYNC-10`..`SYNC-16` | `SYNC-UI-02`, `RIG-03`..`RIG-05` | `horizon-core/tests/sync/subscriber_e2e.rs` |
+| 4. Scrollback & history paging | `SYNC-17`, `SYNC-18` | `SYNC-UI-03`, `RIG-06` | `horizon-core/tests/sync/subscriber_e2e.rs` |
 | 5. Global search in mirrors | `SYNC-19` | `RIG-07` | `horizon-ui/src/app/search.rs` |
-| 6. Non-ASCII & interactive input | `SYNC-21`..`SYNC-24` | `SYNC-UI-13`, `RIG-08` | `horizon-ui/src/terminal_widget/input/keyboard.rs`, `sync_subscriber_e2e.rs` |
+| 6. Non-ASCII & interactive input | `SYNC-21`..`SYNC-24` | `SYNC-UI-13`, `RIG-08` | `horizon-ui/src/terminal_widget/input/keyboard.rs`, `horizon-core/tests/sync/subscriber_e2e.rs` |
 | 7. Mirrored agent sidebar rows | `SYNC-41` | `SYNC-UI-10` | `horizon-ui/src/app/sync/prompt_tests.rs` |
 | 8. Agent attention badges | `SYNC-42` | `SYNC-UI-10` | `horizon-ui/src/app/sync/prompt_tests.rs` |
-| 9. View & approve role | `SYNC-28` | `SYNC-UI-12` | `horizon-core/tests/sync_subscriber_e2e.rs`, `prompt_tests.rs`, `keyboard.rs` |
+| 9. View & approve role | `SYNC-28` | `SYNC-UI-12` | `horizon-core/tests/sync/subscriber_e2e.rs`, `prompt_tests.rs`, `keyboard.rs` |
 | 10. Detached mirrors & casting | Detached + Cast | `SYNC-UI-11` | `horizon-ui/src/app/sync/prompt_tests.rs` |
 | 11. Panel & workspace lifecycle | `SYNC-29`..`SYNC-34` | `SYNC-UI-04`, `RIG-10`..`RIG-13` | `horizon-ui/src/app/sync/tests.rs` |
 | 12. Dual-publishing echo loop guard | `SYNC-35`, `SYNC-37` | `SYNC-UI-14`, `RIG-09` | `horizon-ui/src/app/sync/tests.rs` |
 | 13. Browser mirroring | Browser panels | `SYNC-UI-05` | `horizon-hub/src/browser.rs` |
-| 14. Offline & reconnect recovery | `SYNC-31`, `SYNC-32` | `SYNC-UI-04`, `RIG-11` | `horizon-core/tests/sync_subscriber_e2e.rs` |
-| 15. Slow & broken networks | Netem `300 ms` / `2%` / `5 s` | `SYNC-UI-15`, `sync-v2-qualification.md` | `horizon-core/tests/sync_netem_qualification.rs` |
+| 14. Offline & reconnect recovery | `SYNC-31`, `SYNC-32` | `SYNC-UI-04`, `RIG-11` | `horizon-core/tests/sync/subscriber_e2e.rs` |
+| 15. Slow & broken networks | Netem `300 ms` / `2%` / `5 s` | `SYNC-UI-15`, `sync-v2-qualification.md` | `horizon-core/tests/sync/netem_qualification.rs` |
 | 16. Revoke & unpair cleanup | `SYNC-36`, `SYNC-40` | `SYNC-UI-04`, `SYNC-UI-06` | `horizon-hub/tests/auth_and_inputs.rs`, `horizon-ui/src/app/sync/tests.rs` |
 | 17. Panel ownership links | `SYNC-58` | `SYNC-UI-16` | `horizon-sync-protocol/tests/protocol_v2.rs`, `horizon-core/src/sync/publisher.rs`, `horizon-ui/src/app/sync/tests/ownership.rs` |
-| 18. VNC device mirroring | `SYNC-61`..`SYNC-63` | `SYNC-UI-17`, `QUAL-02` | `horizon-ui/src/device_widget/mirror.rs`, `horizon-ui/src/app/sync/tests/lifecycle.rs`, `horizon-core/tests/sync_netem_qualification.rs` |
+| 18. VNC device mirroring | `SYNC-61`..`SYNC-63` | `SYNC-UI-17`, `QUAL-02` | `horizon-ui/src/device_widget/mirror.rs`, `horizon-ui/src/app/sync/tests/lifecycle.rs`, `horizon-core/tests/sync/netem_qualification.rs` |
 
 ### 6.18 `SYNC-UI-17` — Mirrored VNC device panels, safe View only default, and visibility watches (`SYNC-61`, `SYNC-62`, `SYNC-63`)
 
@@ -309,7 +309,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 ## 7. Pass criteria
 
-- Automated tests in `crates/horizon-core/src/config/sync/tests.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, `crates/horizon-ui/src/app/sync.rs`, `crates/horizon-ui/src/app/sync/prompt_tests.rs`, and `crates/horizon-ui/src/terminal_widget/input/keyboard.rs` pass.
+- Automated tests in `crates/horizon-core/src/config/sync/tests.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync/subscriber_e2e.rs`, `crates/horizon-core/tests/sync/netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, `crates/horizon-ui/src/app/sync.rs`, `crates/horizon-ui/src/app/sync/prompt_tests.rs`, and `crates/horizon-ui/src/terminal_widget/input/keyboard.rs` pass.
 - Default `SyncConfig` (`enabled = true`, `hub_url = ""`) and upgraded untouched `v13` stores enable the toolbar **Sync** control at `version = 14` while spawning zero `horizon-sync-*` threads and creating zero `sync-*` files until a Hub URL is configured, whereas configured `v13` paused stores and `v14` opt-outs keep `sync.enabled = false`.
 - Redeemed bearer tokens are stored only in `0600` `<horizon_root>/sync-bearer-token` and never in `settings.sqlite` or `runtime_state.yaml`.
 - Tasks `SYNC-UI-01` through `SYNC-UI-17` match all expected results on the frozen candidate binary.

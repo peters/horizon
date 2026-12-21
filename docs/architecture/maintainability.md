@@ -138,7 +138,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `deploy/horizon-hub/` holds the loopback `horizon-hub.service` `systemd` unit,
   TLS `443` `/sync` `Caddyfile`, idempotent `install-hub.sh`, and `--dry-run`
   `provision-hetzner.sh` helper, while `scripts/qualify-sync-netem.sh` and
-  `crates/horizon-core/tests/sync_netem_qualification.rs` cover `300 ms` RTT,
+  `crates/horizon-core/tests/sync/netem_qualification.rs` cover `300 ms` RTT,
   `2%` loss, and `5 s` blackout qualification.
 
 ### `horizon-netsim`

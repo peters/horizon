@@ -256,7 +256,7 @@ in step. A test of a disabled button alone cannot verify the server.
 | Direction of traffic | `sync_home_settings_hub_cannot_inspect_or_remove_away_secrets` | The hub receives any reply to a reverse operation, or the subscriber keeps the connection. |
 | New reply field or access role | `sync_home_settings_full_inspect_returns_metadata_only_on_the_wire` and `sync_home_settings_limited_inspect_is_refused_by_the_hub_itself` | A pre-existing value crosses the wire, or a limited request reaches the worker. |
 | New write format | `sync_home_settings_sealed_write_is_bound_to_the_name_revision_intent_and_key` | The value is clear in the sealed field or a changed binding opens the box. |
-| Pairing, role, cache or target | `sync_home_settings_*` in `sync_home_service` and HS-04 | A wrong target, separate hub, revoked or stale session changes a store. |
+| Pairing, role, cache or target | `sync_home_settings_*` in `sync` (`home_service::settings`) and HS-04 | A wrong target, separate hub, revoked or stale session changes a store. |
 | Switch between paired homes | [HS-06](../testing/procedures/home-settings.md#66-hs-06--switch-between-two-paired-homes), `two_real_homes_pair_switch_toggle_board_and_unpair_cleanly` and `sync_home_settings_clear_draft_and_metadata_on_disconnect_or_change_of_home` | A draft, name, permission or write moves to another home. A loss of the connection changes the destination. |
 | Editor or storage | HS-01, HS-02 and HS-05 | A value appears on the other computer, a name leaves the away profile or replacement starts with the stored value. |
 | Concurrent changes | `sync_home_settings_local_saves_on_either_side_of_commit_preserve_the_change` and HS-03 | A successful write disappears, or the store and runtime disagree. |
@@ -268,7 +268,7 @@ concurrent edits. They cannot test a change of destination.
 Run the focused checks from the repository root.
 
 ```sh
-cargo test --locked -p horizon-core --lib --test sync_home_service sync_home_settings
+cargo test --locked -p horizon-core --lib --test sync sync_home_settings
 cargo test --locked -p horizon-ui --bin horizon sync_home_settings
 cargo test --locked -p horizon-core --lib named_secrets
 cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync

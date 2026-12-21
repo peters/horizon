@@ -91,7 +91,7 @@ hub refuse all disallowed requests.
 1. Run the end-to-end subscriber integration tests:
 
    ```bash
-   cargo nextest run -p horizon-core --test sync_panel_file
+   cargo nextest run -p horizon-core --test sync -E 'test(panel_file::)'
    ```
 
    Result: The away device fetches a multi-chunk image and a PDF from a live
@@ -102,7 +102,7 @@ hub refuse all disallowed requests.
 ### 5.6 PFILE-06 Panel upload and preview
 
 1. Run `cargo nextest run -p horizon-sync-protocol -- sync_upload_any_capability_media_type_and_2gib_bounds`.
-2. Run `cargo nextest run -p horizon-core --test sync_panel_file sync_transfer_uploads_in_order_and_previews_only_panel_files`.
+2. Run `cargo nextest run -p horizon-core --test sync panel_file::sync_transfer_uploads_in_order_and_previews_only_panel_files`.
 3. Run `cargo nextest run -p horizon-core --lib sync_scope_rejects_a_sibling_upload_and_relative_parent sync_upload_saves_any_type_with_extension_rule_mode_0600_and_streaming_part_cleanup sync_upload_refuses_when_free_space_after_file_is_below_1gib sync_upload_client_`.
 4. Run `cargo nextest run -p horizon-core --lib sync_preview_serves_sibling_worktree_and_temp_files_for_working_folder_panel sync_preview_and_fetch_share_root_matrix`.
 5. Run `cargo nextest run -p horizon-hub --test panel_file_relay hub_allows_long_active_upload_past_old_total_timeout_and_times_out_idle_upload`.
@@ -128,8 +128,8 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
 
    ```bash
    cargo nextest run -p horizon-core --lib sync_upload_client_pipelines_up_to_window_and_refills_in_order
-   cargo nextest run -p horizon-core --test sync_panel_file_window
-   cargo test -p horizon-core --test sync_panel_file_window sync_upload_latency_measurement -- --nocapture
+   cargo nextest run -p horizon-core --test sync -E 'test(panel_file_window::)'
+   cargo test -p horizon-core --test sync panel_file_window::sync_upload_latency_measurement -- --nocapture
    ```
 
    Result: All tests pass. A device with `panel-file-upload-window-v1` pipelines up to 8 chunks in order, a 9th unacknowledged chunk or out-of-order chunk is refused, a legacy device without the capability is limited to 1 chunk in flight, and a legacy home node without the capability receives chunks paced 1-in-flight. The hub session loop drains frames already buffered in `tungstenite` without waiting for a new readiness event, handles a waker and a readable socket in the same turn, and notices peer close promptly. The measurement prints loopback timing for 4 MiB and 16 MiB uploads.
@@ -141,7 +141,7 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
    ```bash
    cargo nextest run -p horizon-sync-protocol -- sync_discard
    cargo nextest run -p horizon-core --lib sync_discard
-   cargo nextest run -p horizon-core --test sync_panel_file_discard
+   cargo nextest run -p horizon-core --test sync -E 'test(panel_file_discard::)'
    ```
 
    Result: All tests pass. A **Full access** device deletes a saved upload in that panel's private upload folder below `horizon/panel-files/node-<digest>/` in the user cache folder (or the legacy `~/.horizon-panel-files/panel-<digest>/` folder of the same panel) and receives `Deleted`; a second discard returns `NotFound`. Symlinks, `..`, other panels' folders, directories, outside paths, `.part` files, and non-upload filenames return `Refused`. A **View & approve** device receives `Refused`. A home with `sync.allow_panel_file_fetch` off returns `Disabled`. Discarding an in-progress upload cancels it and frees the transfer slot (including with several chunks in flight in the upload window or buffered for an older home). If a cancel or device disconnect races the final chunk after it is forwarded, the hub keeps the relay cancel-pending, swallows upload replies, deletes the saved file on the home when the final reply returns `saved_path`, and replies `Deleted` (or the mapped non-OK outcome / `TimedOut` / `Unavailable`). Disconnecting mid-upload causes the hub to notify a capable home node to drop the partial upload. A home without `panel-file-discard-v1` receives no `PanelFileDiscard` frame and the hub returns `Unavailable`.

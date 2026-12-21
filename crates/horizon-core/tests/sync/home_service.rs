@@ -1,6 +1,3 @@
-#![cfg(unix)]
-
-#[path = "sync_home_service/settings.rs"]
 mod settings;
 
 use std::collections::HashMap;

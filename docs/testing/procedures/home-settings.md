@@ -188,7 +188,7 @@ that have no access to a service.
 5. Run the tests for changes of the home and concurrent edits.
 
    ```sh
-   cargo test --locked -p horizon-core --test sync_home_service sync_home_settings
+   cargo test --locked -p horizon-core --test sync home_service::settings::
    ```
 
    Result: A stale write, a wrong destination and a revoked session cannot change the home.

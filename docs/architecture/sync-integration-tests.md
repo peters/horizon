@@ -36,9 +36,10 @@ Rules and conventions:
   a submodule file selects `--test <target>` filtered to that module path, and
   editing a helper directory without `main.rs` (such as `tests/common/mod.rs`
   or `tests/support/mod.rs`) still selects `--tests`.
-- Migrate the existing `sync_*.rs` files in serial PRs that respect the
-  repository pull-request size thresholds (at most 10 source or test files per
-  PR).
+- All 24 former `sync_*.rs` integration test binaries now live under
+  `crates/horizon-core/tests/sync/main.rs` (including nested submodule trees
+  `home_service/` and `subscriber_e2e/`). No top-level `sync_*.rs` binaries
+  remain in `crates/horizon-core/tests/`.
 
 Limits and consequences:
 
@@ -57,5 +58,6 @@ Run the following checks on Linux or macOS.
 |---|---|---|
 | SIT-1 | Normal case (consolidated binary builds and passes): All consolidated modules under `crates/horizon-core/tests/sync/` compile with `-D warnings` and pass. | `RUSTFLAGS="-D warnings" cargo nextest run -p horizon-core --test sync` |
 | SIT-2 | Normal case (focused test selection for directory-based integration targets): `scripts/test-focus.py` maps `tests/sync/main.rs` to `--test sync`, `tests/sync/<mod>.rs` to `--test sync` with `<mod>::`, nested submodules to their full module path, and helper directories without `main.rs` to `--tests`. | `python3 -B scripts/test_test_focus.py -v` |
-| SIT-3 | Boundary case (Unix-only gating and Clippy strictness): `#[cfg(unix)]` modules (including `conversation`, `conversation_qualification`, `dead_link_probe`, `echo_latency_profile`, `input_latency`, and `model_switch_input_hold`) compile cleanly under blocking Clippy with `trace-profiling` enabled and zero warnings. | `cargo clippy -p horizon-core --test sync --features trace-profiling -- -D warnings` |
-| SIT-4 | Normal case (module-scoped execution): Individual consolidated suites run via nextest module filter without compiling separate binaries. | `RUSTFLAGS="-D warnings" cargo nextest run -p horizon-core --test sync -E 'test(conversation_files::) \| test(network_proxy::) \| test(repo_clone_client::)'` |
+| SIT-3 | Boundary case (Unix-only gating and Clippy strictness): All `#[cfg(unix)]` modules (`conversation`, `conversation_qualification`, `dead_link_probe`, `echo_latency_profile`, `home_service`, `input_latency`, `model_switch_input_hold`, `netem_qualification`, `publisher_pty`, `simulated_link`, and `subscriber_e2e`) compile cleanly under blocking Clippy with `trace-profiling` enabled and zero warnings. | `cargo clippy -p horizon-core --test sync --features trace-profiling -- -D warnings` |
+| SIT-4 | Normal case (module-scoped execution and nested submodules): Individual consolidated suites and nested submodule trees (`home_service::settings::*`, `subscriber_e2e::input_status::*`) run via nextest module filter without compiling separate binaries. | `RUSTFLAGS="-D warnings" cargo nextest run -p horizon-core --test sync -E 'test(home_service::settings::) \| test(subscriber_e2e::input_status::) \| test(panel_file::)'` |
+| SIT-5 | Normal case (netem qualification script): `scripts/qualify-sync-netem.sh --dry-run` emits `--test sync netem_qualification::external_hub_netem_qualification_harness` rather than a retired `--test sync_netem_qualification` target. | `bash scripts/qualify-sync-netem.sh --dry-run \| grep -F -- '--test sync netem_qualification::external_hub_netem_qualification_harness'` |

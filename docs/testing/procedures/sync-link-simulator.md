@@ -19,7 +19,7 @@ simulate slow and unstable links repeatably between a home and an away device.
 
 - Candidate: builds that change `crates/horizon-netsim/**`,
   `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
-  `crates/horizon-core/tests/sync_netem_qualification.rs`,
+  `crates/horizon-core/tests/sync/netem_qualification.rs`,
   `scripts/netsim-profiles.sh`, `scripts/netsim-shape.sh`, or
   `scripts/qualify-sync-netem.sh`.
 - Platforms:
@@ -137,7 +137,7 @@ simulate slow and unstable links repeatably between a home and an away device.
    and `lossy-mobile`:
 
    ```bash
-   cargo nextest run -p horizon-core --test sync_netem_qualification
+   cargo nextest run -p horizon-core --test sync -E 'test(netem_qualification::)'
    ```
 
    Result: All four integration tests pass with zero lost or duplicated

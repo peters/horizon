@@ -1,6 +1,3 @@
-#![cfg(unix)]
-
-#[path = "sync_subscriber_e2e/input_status.rs"]
 mod input_status;
 
 use std::collections::HashMap;
