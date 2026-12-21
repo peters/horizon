@@ -104,10 +104,12 @@ impl PushTargetSlot {
 
     pub(crate) fn take_outbound(&mut self) -> Option<PushAlertState> {
         if let Some(state) = take_slot(&mut self.pending_call) {
+            self.snapshot_pending = None;
             self.last_state = Some(state.clone());
             return Some(state);
         }
         if let Some(state) = self.broadcast.take() {
+            self.snapshot_pending = None;
             self.last_state = Some(state.clone());
             return Some(state);
         }
@@ -342,12 +344,30 @@ mod tests {
 
         // Initial snapshot uses its own slot, so an immediate register succeeds without disconnecting.
         request_snapshot_slot(&mut slot, "home", &tx);
-        let _snap_call = rx.try_recv().expect("snapshot call queued");
+        let snap_call = rx.try_recv().expect("snapshot call queued");
         let reg = PushTargetRequest::Clear(PushTargetClear { node_id: "home".into() });
         assert!(dispatch_slot(&mut slot, "home", &tx, reg.clone()));
         assert!(slot.push_target.pending_call.is_some());
 
+        // When both replies arrive before draining, the newer register reply drops the stale snapshot.
+        let reg_call_first = rx.try_recv().expect("register call queued");
+        snap_call.finish(PushAlertState {
+            node_id: "home".into(),
+            target_configured: false,
+            ..Default::default()
+        });
+        let newer_state = PushAlertState {
+            node_id: "home".into(),
+            target_configured: true,
+            ..Default::default()
+        };
+        reg_call_first.finish(newer_state.clone());
+        assert_eq!(slot.push_target.take_outbound(), Some(newer_state.clone()));
+        assert_eq!(slot.push_target.take_outbound(), None);
+        assert_eq!(slot.push_target.last_state, Some(newer_state));
+
         // A second client call while the first is pending keeps the session open and queues last_state.
+        assert!(dispatch_slot(&mut slot, "home", &tx, reg.clone()));
         assert!(dispatch_slot(&mut slot, "home", &tx, reg.clone()));
         assert_eq!(slot.control_queue.len(), 1);
         let _reg_call = rx.try_recv().expect("register call queued");

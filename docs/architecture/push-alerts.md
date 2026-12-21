@@ -127,7 +127,8 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
 - Hub `push-target-v1` capability gating (both away roles allowed, publishers
   and node-grant holders refused), disconnected-reply dropping, coalesced
   `PushAlertState` broadcasts, immediate register while the initial snapshot is
-  in flight, concurrent busy call keeping the session open with last known
+  in flight (dropping the stale snapshot once a newer reply or broadcast is
+  sent), concurrent busy call keeping the session open with last known
   state, and full-channel backpressure staying connected in
   `horizon-hub::push_target`. Run
   `cargo nextest run -p horizon-hub push_target`.
