@@ -26,11 +26,19 @@ shell can print any path or link.
   keeps the Device Sync home file path. The other panels and the other
   targets go on to the click gate, whose boundary is in
   `docs/review/trust-boundaries/terminal-click-targets.md`.
-- **Plain local picture paths only.** `open_target.rs` accepts only a plain
-  path that starts with `/` (not `//`) or `~/` and whose final extension
-  matches `horizon_conversation::SUPPORTED_IMAGE_EXTENSIONS` (ASCII
-  case-insensitive). A `file:` URL, a network path or an OSC 8 hyperlink with a
-  scheme never enters the local preview path.
+- **Plain local picture paths only.** `local_picture_target` in
+  `open_target.rs` accepts only a plain path whose final extension matches
+  `horizon_conversation::SUPPORTED_IMAGE_EXTENSIONS` (ASCII case-insensitive).
+  The path starts with `/` (not `//`) or `~/`, or it is a relative path that
+  starts with no `~` and no URI scheme. A `file:` URL, a network path or an
+  OSC 8 hyperlink with a scheme never enters the local preview path.
+- **Relative paths need a working directory of this computer.** A relative
+  path joins `Panel::local_working_directory` only when that directory is
+  absolute. That method gives no directory for an SSH panel or a mirror.
+  `horizon_core::lexical_folder_identity` folds `.` and `..` from the text
+  alone, so the UI thread does no file I/O and the resolver gets an absolute
+  path without `..`. Without a usable directory, the target goes on to the
+  click gate as before.
 - **Confined regular file and size cap.** `file_open/local.rs` submits the
   expanded path through the shared
   `horizon_core::conversation_assets::ConversationImageWorker` with
@@ -53,6 +61,15 @@ shell can print any path or link.
   local shell panel and a remote program prints a path, Horizon reads the file
   at that path on this computer. The preview window shows the path in its
   header so the person sees which file Horizon opened.
+- **Folder of a relative path.** A relative path names a file in the
+  working directory that Horizon has for the panel. A remote program inside
+  a local shell, or a program that changed its own directory without output,
+  can print a relative path that names another file on this computer. A
+  working directory from the configuration that ends in a symbolic link can
+  make a lexical `..` name another folder than the shell does, and so can a
+  `..` after a symbolic link in the printed path. The resolver
+  examines that file as for an absolute path, and the preview header shows the
+  absolute path that Horizon opened.
 - **Content truthfulness.** A valid local picture file can contain arbitrary
   pixels within the decode bounds.
 - **System viewer behavior.** If the person clicks **Open in the image viewer**

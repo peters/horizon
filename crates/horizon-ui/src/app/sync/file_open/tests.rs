@@ -654,6 +654,31 @@ fn local_terminal_picture_click_reaches_ready_with_local_wording() {
 }
 
 #[test]
+fn local_terminal_picture_click_opens_a_relative_path_from_the_working_directory() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let panel_id = local_shell_panel(&mut app);
+    let working_directory = tmp.path().join("project");
+    std::fs::create_dir(&working_directory).expect("working directory");
+    std::fs::write(tmp.path().join("chart.png"), png(32, 16)).expect("write png");
+    let panel = app.board.panel_mut(panel_id).expect("panel");
+    panel.launch_cwd = Some(working_directory);
+
+    let panel = app.board.panel(panel_id).expect("panel");
+    crate::terminal_widget::open_terminal_target(&ctx, panel, "../chart.png");
+    app.poll_sync(&ctx, false);
+    settle(&mut app, &ctx);
+
+    let preview = app.sync.file_opens.preview.as_ref().expect("preview");
+    assert_eq!(preview.origin, PreviewOrigin::TerminalPath);
+    assert_eq!(Path::new(&preview.home_path), tmp.path().join("chart.png"));
+    let Some(PreviewState::Ready(ready)) = state(&app) else {
+        panic!("the relative terminal picture preview is not ready");
+    };
+    assert_eq!(ready.picture_size, Some([32, 16]));
+}
+
+#[test]
 fn local_terminal_picture_click_reports_missing_and_oversized_files() {
     use horizon_core::conversation_assets::MAX_CONVERSATION_ASSET_BYTES;
 

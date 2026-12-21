@@ -13,7 +13,8 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that Ctrl+click (Cmd+click on macOS) on a picture path in
-a local terminal panel opens the in-app preview window. It also proves that
+a local terminal panel opens the in-app preview window. The path can be
+absolute or relative to the current folder of the shell. It also proves that
 missing files, oversized files, non-picture paths and mirrored panels keep the
 required behavior.
 
@@ -23,8 +24,7 @@ required behavior.
 - Platforms: Linux and macOS. On macOS, use Cmd where a step says Ctrl.
 - This procedure does not test: mirrored panel file fetch
   ([the mirrored panel file open procedure](sync-mirror-file-open.md) tests
-  that), relative paths, inline terminal graphics protocols or PDF preview in a
-  local panel.
+  that), inline terminal graphics protocols or PDF preview in a local panel.
 
 ## 3. Equipment and preconditions
 
@@ -132,7 +132,47 @@ required behavior.
 
    Result: No preview window opens. `$T/opened.log` contains `$T/notes.txt`.
 
-### 5.6 TPP-06 Mirrored panel unchanged
+### 5.6 TPP-07 Relative picture path
+
+1. In the Shell panel, make a subfolder, go into it and print three relative
+   paths.
+
+   ```sh
+   mkdir -p "$T/sub" && cd "$T/sub" && cp ../sample.png shot.png && printf '%s\n' shot.png ./shot.png ../sample.png
+   ```
+
+   Result: The Shell panel shows `shot.png`, `./shot.png` and `../sample.png`
+   on separate lines.
+
+2. Hold Ctrl and click `shot.png`.
+
+   Result: The preview window opens and shows the blue picture. The header
+   shows `shot.png` and the absolute path `$T/sub/shot.png`.
+   `$T/opened.log` does not exist.
+
+3. Push Esc. Hold Ctrl and click `./shot.png`.
+
+   Result: The preview window opens with the same picture and the same
+   absolute path `$T/sub/shot.png`.
+
+4. Push Esc. Hold Ctrl and click `../sample.png`.
+
+   Result: The preview window opens with the blue picture. The header shows
+   `sample.png` and the absolute path `$T/sample.png`, without `..`.
+   `$T/opened.log` does not exist.
+
+5. Push Esc. Run `cd "$T"` and then `printf 'sub/shot.png\n'`. Hold Ctrl and
+   click `sub/shot.png`.
+
+   Result: The preview window opens with the absolute path `$T/sub/shot.png`.
+   This proves that Horizon uses the current folder of the shell, not the
+   folder where the panel started.
+
+6. Push Esc to close the preview window.
+
+   Result: The preview window closes.
+
+### 5.7 TPP-06 Mirrored panel unchanged
 
 1. Follow task `FOPEN-01` in
    [the mirrored panel file open procedure](sync-mirror-file-open.md).
@@ -142,8 +182,8 @@ required behavior.
 
 ## 6. Pass criteria
 
-- Tasks `TPP-01` to `TPP-06` give the expected results.
-- `cargo nextest run -p horizon-ui -- local_picture_click local_terminal_picture_click`
+- Tasks `TPP-01` to `TPP-07` give the expected results.
+- `cargo nextest run -p horizon-ui -- local_picture_click local_picture_target local_terminal_picture_click`
   passes.
 
 ## 7. Cleanup
