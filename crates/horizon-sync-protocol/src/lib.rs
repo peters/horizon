@@ -32,6 +32,7 @@ mod pairing_code;
 mod panel_file;
 mod panel_upload;
 mod prompt_detail;
+mod push_target;
 mod repo_clone;
 mod sanitize;
 mod state;
@@ -70,6 +71,7 @@ pub use self::pb::{
     home_settings_request::Action as HomeSettingsAction, sync_envelope::Payload as EnvelopePayload, *,
 };
 pub use self::prompt_detail::*;
+pub use self::push_target::*;
 pub use self::repo_clone::*;
 pub use self::sanitize::*;
 pub use self::state::*;

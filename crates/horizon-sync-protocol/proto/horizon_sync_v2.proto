@@ -1769,6 +1769,79 @@ message HomeSettingsReply {
   HomeSettingsSnapshot snapshot = 3;
 }
 
+// Target scope for a push alert snooze rule.
+enum PushSnoozeScopeKind {
+  PUSH_SNOOZE_SCOPE_KIND_UNSPECIFIED = 0;
+  PUSH_SNOOZE_SCOPE_KIND_PROMPT = 1;
+  PUSH_SNOOZE_SCOPE_KIND_PANEL = 2;
+  PUSH_SNOOZE_SCOPE_KIND_HOME = 3;
+}
+
+// Command kind sent by an away device to control push alerts on a home.
+enum PushAlertCommandKind {
+  PUSH_ALERT_COMMAND_KIND_UNSPECIFIED = 0;
+  PUSH_ALERT_COMMAND_KIND_SNOOZE = 1;
+  PUSH_ALERT_COMMAND_KIND_WAKE = 2;
+  PUSH_ALERT_COMMAND_KIND_MARK_HANDLED = 3;
+}
+
+// Optional per-home quiet hours schedule in local wall-clock minutes of day.
+message QuietHours {
+  bool enabled = 1;
+  uint32 start_minute = 2;
+  uint32 end_minute = 3;
+  string timezone = 4;
+}
+
+// Away-device registration of an outbound push relay target for this home.
+message PushTargetRegister {
+  string node_id = 1;
+  string relay_url = 2;
+  string relay_device_id = 3;
+  bytes sealing_public_key = 4;
+  string home_id = 5;
+  QuietHours quiet_hours = 6;
+}
+
+// Away-device request to remove the registered outbound push target for this home.
+message PushTargetClear {
+  string node_id = 1;
+}
+
+// Idempotent snooze, wake, or mark-handled command for push alerts on a home.
+message PushAlertCommand {
+  string node_id = 1;
+  string request_id = 2;
+  PushAlertCommandKind kind = 3;
+  PushSnoozeScopeKind scope_kind = 4;
+  string scope_id = 5;
+  uint64 until_unix_secs = 6;
+}
+
+// One open unhandled prompt entry reported in `PushAlertState`.
+message PushAlertUnhandledEntry {
+  string prompt_id = 1;
+  string panel_id = 2;
+  uint32 alert_generation = 3;
+}
+
+// One active snooze entry reported in `PushAlertState`.
+message PushAlertSnoozeEntry {
+  PushSnoozeScopeKind scope_kind = 1;
+  string scope_id = 2;
+  uint64 until_unix_secs = 3;
+}
+
+// Authoritative push-alert state snapshot sent by a home after subscribe or change.
+message PushAlertState {
+  string node_id = 1;
+  repeated PushAlertUnhandledEntry unhandled = 2;
+  repeated PushAlertSnoozeEntry snoozes = 3;
+  repeated string handled_open_prompt_ids = 4;
+  QuietHours quiet_hours = 5;
+  bool target_configured = 6;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -1851,5 +1924,10 @@ message SyncEnvelope {
 
     HomeSettingsRequest home_settings_request = 113;
     HomeSettingsReply home_settings_reply = 114;
+
+    PushTargetRegister push_target_register = 115;
+    PushTargetClear push_target_clear = 116;
+    PushAlertCommand push_alert_command = 117;
+    PushAlertState push_alert_state = 118;
   }
 }

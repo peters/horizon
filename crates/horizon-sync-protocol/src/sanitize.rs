@@ -413,6 +413,28 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         EnvelopePayload::RepoCloneStart(m) => EnvelopePayload::RepoCloneStart(sanitize_repo_clone_start(m)?),
         EnvelopePayload::RepoCloneEvent(m) => EnvelopePayload::RepoCloneEvent(sanitize_repo_clone_event(m)?),
         EnvelopePayload::RepoCloneCancel(m) => EnvelopePayload::RepoCloneCancel(sanitize_repo_clone_cancel(m)?),
+        other => sanitize_push_target_payload(other)?,
+    })
+}
+
+fn sanitize_push_target_payload(payload: EnvelopePayload) -> VResult<EnvelopePayload> {
+    Ok(match payload {
+        EnvelopePayload::PushTargetRegister(m) => {
+            m.validate()?;
+            EnvelopePayload::PushTargetRegister(m)
+        }
+        EnvelopePayload::PushTargetClear(m) => {
+            m.validate()?;
+            EnvelopePayload::PushTargetClear(m)
+        }
+        EnvelopePayload::PushAlertCommand(m) => {
+            m.validate()?;
+            EnvelopePayload::PushAlertCommand(m)
+        }
+        EnvelopePayload::PushAlertState(m) => {
+            m.validate()?;
+            EnvelopePayload::PushAlertState(m)
+        }
         other => other,
     })
 }

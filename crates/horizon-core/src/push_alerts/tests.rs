@@ -275,3 +275,54 @@ fn pending_clears_coalesce_per_panel_and_stay_bounded() {
     }
     assert_eq!(sched.snapshot().pending_clears.len(), MAX_PENDING_CLEARS);
 }
+
+#[test]
+fn quiet_hours_defer_bundle_digest_and_let_longer_snooze_win() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    sched
+        .set_quiet_hours(Some(QuietHours {
+            enabled: true,
+            start_minute: 22 * 60,
+            end_minute: 7 * 60,
+            timezone: "UTC".into(),
+        }))
+        .expect("valid quiet hours");
+
+    let parse = |iso: &str| -> u64 {
+        let ts: jiff::Timestamp = iso.parse().expect("iso");
+        u64::try_from(ts.as_second()).expect("secs")
+    };
+    let during = parse("2026-06-01T23:00:00Z");
+    let end = parse("2026-06-02T07:00:00Z");
+    let after_snooze = parse("2026-06-02T08:00:00Z");
+
+    // Two prompts enter during quiet hours; a third is snoozed past quiet-hours end.
+    sched.record_prompt(prompt("q1", "a1"), during, away).expect("q1");
+    sched.record_prompt(prompt("q2", "a2"), during + 60, away).expect("q2");
+    sched.record_prompt(prompt("q3", "a3"), during + 120, away).expect("q3");
+    sched
+        .snooze_until(&SnoozeScope::Prompt("q3".into()), after_snooze, during + 120)
+        .expect("snooze q3 past quiet end");
+
+    // Wake inside quiet hours keeps q1 deferred until quiet hours end.
+    sched
+        .snooze_until(&SnoozeScope::Prompt("q1".into()), end - 300, during + 180)
+        .expect("snooze q1");
+    assert!(sched.wake(&SnoozeScope::Prompt("q1".into()), during + 200));
+    assert!(sched.poll(during + 300, away).is_empty());
+    assert!(sched.poll(end - 1, away).is_empty());
+    assert_eq!(sched.unhandled_count(), 3);
+
+    // At quiet-hours end, q1 and q2 release bundled into one digest; q3 stays snoozed.
+    let digest = sched.poll(end, away);
+    assert_eq!(digest.len(), 1);
+    assert_eq!(digest[0].digest_count, 2);
+    assert_eq!(digest[0].badge, 2);
+
+    // Later snooze timestamp wins for q3.
+    assert!(sched.poll(after_snooze - 1, away).is_empty());
+    let late = sched.poll(after_snooze, away);
+    assert_eq!(late.len(), 1);
+    assert_eq!(late[0].badge, 3);
+}
