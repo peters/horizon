@@ -78,6 +78,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           lfs: true
+      # Configure mold before rust-cache so the cache key hashes the active
+      # RUSTFLAGS and main saves a matching cache generation.
+      - name: Install the mold linker on Linux
+        if: ${{ !env.LOCALCI && matrix.os == 'ubuntu-latest' }}
+        run: bash scripts/install-ci-ubuntu-dependencies.sh mold
+      - name: Use the mold linker on Linux
+        if: ${{ !env.LOCALCI && matrix.os == 'ubuntu-latest' }}
+        shell: bash
+        run: |
+          mold --version
+          echo "RUSTFLAGS=${RUSTFLAGS} -C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:

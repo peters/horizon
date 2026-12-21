@@ -172,41 +172,106 @@ class InstallerTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_ubuntu_dependency_sites_use_the_helper_with_expected_packages(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S))
         prefix = "bash scripts/install-ci-ubuntu-dependencies.sh "
-        expected = {
-            "rust-test": [["openssh-server"]],
+        workflows = {
+            ".github/workflows/ci.yml": {
+                "rust-test": [
+                    (
+                        "matrix.os == 'ubuntu-latest'",
+                        ["mold"],
+                    ),
+                    (
+                        "matrix.os == 'ubuntu-latest' && matrix.shard == 'libs'",
+                        ["openssh-server"],
+                    ),
+                ],
+            },
+            ".github/workflows/release-artifacts.yml": {
+                "rust-artifacts": [
+                    (
+                        "matrix.os == 'ubuntu-latest'",
+                        ["mold"],
+                    ),
+                ],
+            },
         }
-        sites = sum(len(commands) for commands in expected.values())
-        self.assertEqual(workflow.count(prefix), sites)
-        self.assertNotIn("apt-get", workflow)
-        # localci runs the workflow on a developer computer; the installer must not run there.
-        guarded = re.findall(r"- if: \$\{\{ !env\.LOCALCI[^\n]*\n\s+run: " + re.escape(prefix), workflow)
-        self.assertEqual(len(guarded), sites)
-        for name, packages in expected.items():
-            with self.subTest(job=name):
-                commands = re.findall(r"run: " + re.escape(prefix) + r"([^\n]+)", jobs[name])
-                self.assertEqual([shlex.split(command) for command in commands], packages)
-                self.assertIn(
-                    "- if: ${{ !env.LOCALCI && matrix.os == 'ubuntu-latest' && matrix.shard == 'libs' }}\n"
-                    "        run: " + prefix,
-                    jobs[name],
-                )
-        self.assertIn(
-            "python3 -B scripts/test_install_ci_ubuntu_dependencies.py -v", jobs["repo-checks"]
+        guarded_pattern = re.compile(
+            r"(?:- name: [^\n]+\n\s+if:|- if:) \$\{\{ !env\.LOCALCI[^\n]*\n\s+run: " + re.escape(prefix)
         )
+        for workflow_path, expected in workflows.items():
+            with self.subTest(workflow=workflow_path):
+                workflow = (ROOT / workflow_path).read_text()
+                jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S))
+                sites = sum(len(entries) for entries in expected.values())
+                self.assertEqual(workflow.count(prefix), sites)
+                self.assertNotIn("apt-get", workflow)
+                # localci runs the workflow on a developer computer; the installer must not run there.
+                self.assertEqual(len(guarded_pattern.findall(workflow)), sites)
+                for name, entries in expected.items():
+                    with self.subTest(job=name):
+                        commands = re.findall(r"run: " + re.escape(prefix) + r"([^\n]+)", jobs[name])
+                        self.assertEqual(
+                            [shlex.split(command) for command in commands],
+                            [packages for _, packages in entries],
+                        )
+                        for condition, packages in entries:
+                            package_args = " ".join(packages)
+                            step_pattern = re.compile(
+                                r"(?:- name: [^\n]+\n\s+if:|- if:) \$\{\{ !env\.LOCALCI && "
+                                + re.escape(condition)
+                                + r" \}\}\n\s+run: "
+                                + re.escape(prefix + package_args)
+                                + r"\b"
+                            )
+                            self.assertRegex(jobs[name], step_pattern)
+                if workflow_path == ".github/workflows/ci.yml":
+                    self.assertIn(
+                        "python3 -B scripts/test_install_ci_ubuntu_dependencies.py -v",
+                        jobs["repo-checks"],
+                    )
+
+    def test_linux_mold_linker_runs_before_rust_cache_and_skips_localci(self):
+        targets = [
+            (".github/workflows/ci.yml", "rust-test"),
+            (".github/workflows/release-artifacts.yml", "rust-artifacts"),
+        ]
+        install_step = (
+            "- name: Install the mold linker on Linux\n"
+            "        if: ${{ !env.LOCALCI && matrix.os == 'ubuntu-latest' }}\n"
+            "        run: bash scripts/install-ci-ubuntu-dependencies.sh mold"
+        )
+        configure_step = (
+            "- name: Use the mold linker on Linux\n"
+            "        if: ${{ !env.LOCALCI && matrix.os == 'ubuntu-latest' }}\n"
+            "        shell: bash\n"
+            "        run: |\n"
+            "          mold --version\n"
+            '          echo "RUSTFLAGS=${RUSTFLAGS} -C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"'
+        )
+        for workflow_path, job_name in targets:
+            with self.subTest(workflow=workflow_path, job=job_name):
+                workflow = (ROOT / workflow_path).read_text()
+                jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S))
+                job = jobs[job_name]
+                install_pos = job.find(install_step)
+                configure_pos = job.find(configure_step)
+                cache_pos = job.find("uses: Swatinem/rust-cache@v2")
+                self.assertGreaterEqual(install_pos, 0)
+                self.assertGreater(configure_pos, install_pos)
+                self.assertGreater(cache_pos, configure_pos)
 
     def test_video_tool_installers_skip_local_runs(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        sites = workflow.count("run: bash scripts/install-ci-video-build-tools.sh")
-        guarded = re.findall(
-            r"- name: Install video assembler\n\s+if: \$\{\{ !env\.LOCALCI \}\}\n(?:\s+shell: bash\n)?"
-            r"\s+run: bash scripts/install-ci-video-build-tools\.sh",
-            workflow,
-        )
-        self.assertGreater(sites, 0)
-        self.assertEqual(len(guarded), sites)
+        for workflow_path in [".github/workflows/ci.yml", ".github/workflows/release-artifacts.yml"]:
+            with self.subTest(workflow=workflow_path):
+                workflow = (ROOT / workflow_path).read_text()
+                sites = workflow.count("run: bash scripts/install-ci-video-build-tools.sh")
+                guarded = re.findall(
+                    r"- name: Install video assembler\n\s+if: \$\{\{ !env\.LOCALCI \}\}\n(?:\s+shell: bash\n)?"
+                    r"\s+run: bash scripts/install-ci-video-build-tools\.sh",
+                    workflow,
+                )
+                self.assertGreater(sites, 0)
+                self.assertEqual(len(guarded), sites)
 
 if __name__ == "__main__":
     unittest.main()
