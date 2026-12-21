@@ -45,7 +45,22 @@ Device Sync transport follow in a separate change.
   alert becomes due immediately (no second 20-second settle delay, because the
   prompt was already open when snoozed). `wake` clears a snooze and likewise
   makes matching prompts due immediately (incrementing `alert_generation` only
-  when the current generation was already notified).
+  when the current generation was already notified), still honoring quiet hours.
+- **Quiet hours:** optional per-home `QuietHours` (`enabled`, `start_minute`,
+  `end_minute` in `0..1440`, distinct start/end, and IANA timezone evaluated
+  via `jiff`). Prompts arriving during quiet hours stay in the durable
+  unhandled queue and defer until quiet hours end. When quiet hours end, all
+  unsnoozed prompts that waited release immediately, bundling into one digest
+  if more than one waited. If a snooze extends past the end of quiet hours, the
+  later snooze timestamp wins.
+- **Wire contract (`push-target-v1`):** `horizon-sync-protocol` adds additive
+  `SyncEnvelope` fields `115`–`118`: `PushTargetRegister` (https relay URL,
+  device ID, 32-byte sealing key, home ID, optional `QuietHours`),
+  `PushTargetClear`, `PushAlertCommand` (`Snooze`, `Wake`, `MarkHandled` with
+  client request ID), and `PushAlertState` (bounded snapshot of unhandled
+  entries, active snoozes, handled-but-open prompt IDs, quiet hours, and
+  target-configured flag). Hub relay and sealing transport follow in a
+  separate change.
 - **Durable handling:** every open prompt stays persisted in
   `PushAlertSnapshot` until `resolve_prompt` (answered/closed from any device)
   or `mark_handled` (explicit user action). Snapshot reload preserves open
@@ -87,3 +102,9 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   round-trip.
 - Label sanitization stripping control characters, newlines, and excess length.
 - Queue-full boundary refusing to evict existing unhandled items.
+- Quiet hours overnight/same-day/DST evaluation, invalid minute/timezone
+  rejection, deferral without dropping, digest bundling at quiet-hours end,
+  `wake` staying deferred inside quiet hours, and later snooze winning past
+  quiet-hours end.
+- `push-target-v1` wire round-trip and validation bounds in
+  `horizon-sync-protocol::push_target`.

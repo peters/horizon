@@ -1,10 +1,14 @@
 //! Durable away-device push alert scheduler with presence suppression, snooze,
 //! rate-limited digest bundling, and separate silent clear/badge updates.
 
+mod quiet_hours;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+pub use self::quiet_hours::QuietHours;
 
 /// Wait after eligibility before sending an alert so quick desktop answers stay silent.
 pub const ALERT_DELAY_SECS: u64 = 20;
@@ -117,6 +121,8 @@ pub enum PushAlertError {
     SnoozeLimitReached,
     #[error("snooze target must be in the future and at most {MAX_SNOOZE_SECS} seconds ahead")]
     InvalidSnoozeTime,
+    #[error("quiet hours must use distinct minutes in 0..1440 and a valid IANA timezone")]
+    InvalidQuietHours,
 }
 
 /// Persisted record for an open, unhandled prompt.
@@ -140,6 +146,9 @@ pub struct UnhandledPrompt {
     pub notified_digest: bool,
     /// Whether this prompt is currently waiting for a rate-limit slot or digest.
     pub deferred_by_rate: bool,
+    /// Whether this prompt is currently held back by quiet hours.
+    #[serde(default)]
+    pub deferred_by_quiet: bool,
 }
 
 /// Sanitized outbound push descriptor ready for sealing by the relay transport.
@@ -185,6 +194,8 @@ pub struct PushAlertSnapshot {
     last_sound_at: Option<u64>,
     remove_seq: u64,
     pending_clears: Vec<PendingClear>,
+    #[serde(default)]
+    quiet_hours: Option<QuietHours>,
 }
 
 /// Deterministic scheduler managing durable unhandled prompts, snooze, and pacing.
@@ -219,6 +230,25 @@ impl PushAlertScheduler {
         self.state.unhandled.values().collect()
     }
 
+    #[must_use]
+    pub fn quiet_hours(&self) -> Option<&QuietHours> {
+        self.state.quiet_hours.as_ref()
+    }
+
+    /// Replace or clear the per-home quiet-hours schedule.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PushAlertError::InvalidQuietHours`] when enabled with invalid
+    /// minutes or an unknown/oversized IANA timezone name.
+    pub fn set_quiet_hours(&mut self, quiet_hours: Option<QuietHours>) -> Result<(), PushAlertError> {
+        if let Some(qh) = &quiet_hours {
+            qh.validate()?;
+        }
+        self.state.quiet_hours = quiet_hours;
+        Ok(())
+    }
+
     /// Record a prompt entering `NeedsYou`. Re-recording an existing `prompt_id`
     /// is idempotent and never creates a duplicate alert.
     ///
@@ -236,7 +266,9 @@ impl PushAlertScheduler {
             return Err(PushAlertError::QueueFull);
         }
         let snoozed = self.is_snoozed_at(&input.prompt_id, &input.panel_id, now);
-        let eligible_at = (!presence.is_active(now) && !snoozed).then(|| now.saturating_add(ALERT_DELAY_SECS));
+        let active = presence.is_active(now);
+        let quiet = self.is_quiet_at(now);
+        let eligible_at = (!active && !snoozed && !quiet).then(|| now.saturating_add(ALERT_DELAY_SECS));
         let item = UnhandledPrompt {
             prompt_id: input.prompt_id.clone(),
             panel_id: input.panel_id,
@@ -254,6 +286,7 @@ impl PushAlertScheduler {
             notified_single: false,
             notified_digest: false,
             deferred_by_rate: false,
+            deferred_by_quiet: quiet && !active && !snoozed,
         };
         self.state.unhandled.insert(input.prompt_id, item);
         Ok(true)
@@ -317,6 +350,7 @@ impl PushAlertScheduler {
             if scope_matches(scope, &item.prompt_id, &item.panel_id) {
                 item.eligible_at = None;
                 item.deferred_by_rate = false;
+                item.deferred_by_quiet = false;
             }
         }
         Ok(())
@@ -351,15 +385,28 @@ impl PushAlertScheduler {
         removed
     }
 
-    /// Advance the clock, expire snoozes, honor presence deferral, apply the
-    /// 12/hour alert cap with summary digest bundling, and emit due pushes.
+    /// Advance the clock, expire snoozes, honor presence and quiet-hours deferral,
+    /// apply the 12/hour alert cap with summary digest bundling, and emit due pushes.
     pub fn poll(&mut self, now: u64, presence: Presence) -> Vec<OutboundPush> {
         self.prune_rate_windows(now);
         self.expire_snoozes(now);
-        self.reconcile_presence(now, presence);
+        let quiet = self.is_quiet_at(now);
+        self.reconcile_presence(now, presence, quiet);
 
         let mut out = self.drain_pending_clears(now);
         if presence.is_active(now) {
+            return out;
+        }
+        if quiet {
+            let snoozes = &self.state.snoozes;
+            for item in self.state.unhandled.values_mut() {
+                if item.notified_generation != Some(item.alert_generation)
+                    && !is_snoozed_in(snoozes, &item.prompt_id, &item.panel_id, now)
+                {
+                    item.eligible_at = None;
+                    item.deferred_by_quiet = true;
+                }
+            }
             return out;
         }
 
@@ -370,7 +417,7 @@ impl PushAlertScheduler {
             .filter(|item| {
                 !self.is_snoozed_at(&item.prompt_id, &item.panel_id, now)
                     && item.notified_generation != Some(item.alert_generation)
-                    && item.eligible_at.is_some_and(|at| at <= now)
+                    && (item.deferred_by_quiet || item.eligible_at.is_some_and(|at| at <= now))
             })
             .map(|item| item.prompt_id.clone())
             .collect();
@@ -382,15 +429,19 @@ impl PushAlertScheduler {
             for id in due_ids {
                 if let Some(item) = self.state.unhandled.get_mut(&id) {
                     item.deferred_by_rate = true;
+                    item.deferred_by_quiet = false;
                 }
             }
             return out;
         }
 
-        let had_rate_deferred = due_ids
-            .iter()
-            .any(|id| self.state.unhandled.get(id).is_some_and(|item| item.deferred_by_rate));
-        if had_rate_deferred && due_ids.len() > 1 {
+        let should_digest = due_ids.iter().any(|id| {
+            self.state
+                .unhandled
+                .get(id)
+                .is_some_and(|item| item.deferred_by_rate || item.deferred_by_quiet)
+        });
+        if should_digest && due_ids.len() > 1 {
             if let Some(digest) = self.emit_digest(&due_ids, now) {
                 out.push(digest);
             }
@@ -493,6 +544,7 @@ impl PushAlertScheduler {
             item.notified_generation = Some(item.alert_generation);
             item.notified_single = true;
             item.deferred_by_rate = false;
+            item.deferred_by_quiet = false;
             (
                 item.panel_id.clone(),
                 item.panel_label.clone(),
@@ -532,6 +584,7 @@ impl PushAlertScheduler {
                 item.notified_generation = Some(item.alert_generation);
                 item.notified_digest = true;
                 item.deferred_by_rate = false;
+                item.deferred_by_quiet = false;
                 digest_key.push_str(id);
                 digest_key.push(':');
                 digest_key.push_str(&item.alert_generation.to_string());
@@ -604,21 +657,28 @@ impl PushAlertScheduler {
         }
     }
 
-    fn reconcile_presence(&mut self, now: u64, presence: Presence) {
+    fn reconcile_presence(&mut self, now: u64, presence: Presence, quiet: bool) {
         let active = presence.is_active(now);
         let snoozes = &self.state.snoozes;
         for item in self.state.unhandled.values_mut() {
             if active {
                 if item.notified_generation != Some(item.alert_generation) {
                     item.eligible_at = None;
+                    item.deferred_by_quiet = false;
                 }
-            } else if item.eligible_at.is_none()
+            } else if !quiet
+                && !item.deferred_by_quiet
+                && item.eligible_at.is_none()
                 && item.notified_generation != Some(item.alert_generation)
                 && !is_snoozed_in(snoozes, &item.prompt_id, &item.panel_id, now)
             {
                 item.eligible_at = Some(now.saturating_add(ALERT_DELAY_SECS));
             }
         }
+    }
+
+    fn is_quiet_at(&self, now: u64) -> bool {
+        self.state.quiet_hours.as_ref().is_some_and(|qh| qh.is_active(now))
     }
 
     fn is_snoozed_at(&self, prompt_id: &str, panel_id: &str, now: u64) -> bool {

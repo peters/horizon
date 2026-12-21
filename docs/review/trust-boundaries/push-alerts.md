@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/push_alerts/**"
+applyTo: "crates/horizon-core/src/push_alerts/**,crates/horizon-sync-protocol/src/push_target.rs"
 ---
 
 # Trust boundary of away-device push alerts
@@ -49,6 +49,10 @@ transport seals and signs them.
    request banner removal and a badge update.
 6. **Disabled until configured.** No alert leaves the home unless an away
    device registers a push target.
+7. **Strict wire validation.** `push-target-v1` messages require HTTPS relay
+   URLs, 32-byte sealing keys, bounded IDs, valid snooze scopes, bounded state
+   lists (`256`), and valid quiet-hours ranges and IANA timezone names before
+   entering application state.
 
 ## What the code does not guarantee
 
