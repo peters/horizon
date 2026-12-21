@@ -5,9 +5,8 @@
 //! offers a choice that the home cannot carry out. A failed or missing command publishes no catalog for that kind.
 
 mod claude_catalog;
+mod command;
 
-use std::collections::HashMap;
-use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,16 +18,14 @@ use horizon_sync_protocol::{
 };
 use serde::Deserialize;
 
+use command::{MAX_COMMAND_OUTPUT_BYTES, run_agent_command};
+
 /// Agent kinds whose model and effort a home can change for an away device.
 pub const MODEL_SWITCH_KINDS: [SyncPanelKind; 3] = [SyncPanelKind::Claude, SyncPanelKind::Codex, SyncPanelKind::Agy];
 
 const REFRESH_EVERY: Duration = Duration::from_hours(6);
 const CLAUDE_CATALOG_CHECK_EVERY: Duration = Duration::from_mins(1);
 const RETRY_AFTER_FAILURE: Duration = Duration::from_mins(10);
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
-const COMMAND_POLL: Duration = Duration::from_millis(20);
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
-const MAX_COMMAND_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const EFFORT_ORDER: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_MODELS: [(&str, &str); 4] = [
@@ -178,12 +175,13 @@ impl Drop for AgentModelCache {
 /// Read every catalog, then read Claude Code's again whenever it writes a new model list, so a new model or a new
 /// tag reaches the away devices within a minute and not only at the next full refresh.
 fn refresh_loop(shared: &Mutex<AgentModelSnapshot>, stop: &AtomicBool) {
+    let mut schedule = RefreshSchedule::default();
     while !stop.load(Ordering::Acquire) {
         let mut claude_stamp = claude_catalog::stamp();
-        let catalogs = read_all_catalogs();
+        let catalogs = read_all_catalogs(stop);
         let complete = catalogs.len() == MODEL_SWITCH_KINDS.len();
         store(shared, catalogs);
-        let until = Instant::now() + if complete { REFRESH_EVERY } else { RETRY_AFTER_FAILURE };
+        let until = Instant::now() + schedule.after_read(complete);
         let mut next_check = Instant::now() + CLAUDE_CATALOG_CHECK_EVERY;
         while Instant::now() < until && !stop.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_secs(1));
@@ -195,9 +193,34 @@ fn refresh_loop(shared: &Mutex<AgentModelSnapshot>, stop: &AtomicBool) {
             if stamp != claude_stamp {
                 claude_stamp = stamp;
                 let current = shared.lock().unwrap_or_else(PoisonError::into_inner).catalogs.clone();
-                store(shared, replace_kind(&current, read_catalog(SyncPanelKind::Claude)));
+                store(
+                    shared,
+                    replace_kind(&current, read_catalog(SyncPanelKind::Claude, stop)),
+                );
             }
         }
+    }
+}
+
+/// The wait after each full read: [`REFRESH_EVERY`] after a complete read, and after reads in a row that missed a
+/// catalog [`RETRY_AFTER_FAILURE`], doubled for each further miss up to [`REFRESH_EVERY`]. A command that fails each
+/// time thus runs a few times a day and not every few minutes.
+#[derive(Debug, Default)]
+struct RefreshSchedule {
+    failures_in_a_row: u32,
+}
+
+impl RefreshSchedule {
+    fn after_read(&mut self, complete: bool) -> Duration {
+        if complete {
+            self.failures_in_a_row = 0;
+            return REFRESH_EVERY;
+        }
+        let doublings = self.failures_in_a_row.min(u32::BITS - 1);
+        self.failures_in_a_row = self.failures_in_a_row.saturating_add(1);
+        RETRY_AFTER_FAILURE
+            .saturating_mul(1_u32 << doublings)
+            .min(REFRESH_EVERY)
     }
 }
 
@@ -218,18 +241,18 @@ fn replace_kind(current: &[AgentModelCatalog], fresh: Option<AgentModelCatalog>)
     catalogs
 }
 
-fn read_all_catalogs() -> Vec<AgentModelCatalog> {
+fn read_all_catalogs(stop: &AtomicBool) -> Vec<AgentModelCatalog> {
     MODEL_SWITCH_KINDS
         .iter()
-        .filter_map(|&kind| read_catalog(kind))
+        .filter_map(|&kind| read_catalog(kind, stop))
         .collect()
 }
 
-fn read_catalog(kind: SyncPanelKind) -> Option<AgentModelCatalog> {
+fn read_catalog(kind: SyncPanelKind, stop: &AtomicBool) -> Option<AgentModelCatalog> {
     Some(AgentModelCatalog {
         node_id: String::new(),
         kind: kind as i32,
-        models: read_models(kind)?,
+        models: read_models(kind, stop)?,
         fetched_at_ms: u64::try_from(crate::current_unix_millis()).unwrap_or(0),
     })
 }
@@ -244,61 +267,17 @@ pub(super) fn claude_config_dir() -> Option<PathBuf> {
     }
 }
 
-fn read_models(kind: SyncPanelKind) -> Option<Vec<AgentModelOption>> {
+fn read_models(kind: SyncPanelKind, stop: &AtomicBool) -> Option<Vec<AgentModelOption>> {
     let models = match kind {
         SyncPanelKind::Claude => match claude_catalog::read() {
             Some(models) => models,
-            None => run_agent_command("claude --version").map(|_| claude_models())?,
+            None => run_agent_command("claude --version", stop).map(|_| claude_models())?,
         },
-        SyncPanelKind::Codex => parse_codex_models(&run_agent_command("codex debug models")?),
-        SyncPanelKind::Agy => parse_agy_models(&run_agent_command("agy models")?),
+        SyncPanelKind::Codex => parse_codex_models(&run_agent_command("codex debug models", stop)?),
+        SyncPanelKind::Agy => parse_agy_models(&run_agent_command("agy models", stop)?),
         _ => return None,
     };
     (!models.is_empty()).then_some(models)
-}
-
-/// Run an agent command through the person's interactive shell, the same way that an agent panel starts, so that
-/// the command finds the agent on the `PATH` of the panels. The shell gets its own pseudo-terminal: an interactive
-/// shell takes the controlling terminal that it starts on, and the terminal of `horizon home run` must stay with
-/// Horizon. The command writes to a private temporary file, so terminal output never mixes into the catalog.
-fn run_agent_command(command: &str) -> Option<Vec<u8>> {
-    let output = tempfile::NamedTempFile::new().ok()?;
-    let script = format!("exec {command} > {}", shell_quote(output.path().to_str()?));
-    let mut shell = crate::Terminal::spawn(crate::terminal::TerminalSpawnOptions {
-        program: crate::panel::default_shell(),
-        args: vec!["-ic".into(), script],
-        cwd: None,
-        rows: 24,
-        cols: 80,
-        cell_width: 8,
-        cell_height: 16,
-        scrollback_limit: 0,
-        window_id: 0,
-        replay_bytes: Vec::new(),
-        env: HashMap::new(),
-        kitty_keyboard: false,
-    })
-    .ok()?;
-    let deadline = Instant::now() + COMMAND_TIMEOUT;
-    while !shell.child_exited() && Instant::now() < deadline {
-        shell.process_events();
-        std::thread::sleep(COMMAND_POLL);
-    }
-    let success = shell.child_exit_status().is_some_and(|status| status.success());
-    if !shell.shutdown_with_timeout(SHUTDOWN_TIMEOUT) || !success {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    output
-        .as_file()
-        .take(MAX_COMMAND_OUTPUT_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (bytes.len() <= MAX_COMMAND_OUTPUT_BYTES).then_some(bytes)
-}
-
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 fn claude_models() -> Vec<AgentModelOption> {
@@ -538,6 +517,25 @@ bad id\tBroken\n";
         assert!(agy[0].label.chars().count() <= MAX_LABEL_CHARS);
         assert!(!agy[0].label.chars().any(char::is_control));
         assert_eq!(agy[0].efforts, ["high"]);
+    }
+
+    #[test]
+    fn failed_reads_back_off_by_doubling_up_to_the_full_refresh_and_a_complete_read_resets() {
+        let mut schedule = RefreshSchedule::default();
+        let minutes: Vec<u64> = (0..8).map(|_| schedule.after_read(false).as_secs() / 60).collect();
+        assert_eq!(minutes, [10, 20, 40, 80, 160, 320, 360, 360]);
+        assert_eq!(schedule.after_read(true), REFRESH_EVERY);
+        assert_eq!(schedule.after_read(false), RETRY_AFTER_FAILURE);
+        assert_eq!(schedule.after_read(false), RETRY_AFTER_FAILURE * 2);
+    }
+
+    #[test]
+    fn a_long_run_of_failed_reads_stays_at_the_full_refresh() {
+        let mut schedule = RefreshSchedule {
+            failures_in_a_row: u32::MAX - 1,
+        };
+        assert_eq!(schedule.after_read(false), REFRESH_EVERY);
+        assert_eq!(schedule.after_read(false), REFRESH_EVERY);
     }
 
     #[test]

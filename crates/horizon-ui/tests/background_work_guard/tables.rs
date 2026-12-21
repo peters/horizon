@@ -867,8 +867,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 210;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 351;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 209;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 350;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1041,12 +1041,6 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "fn refresh_loop",
         2,
         "sync agent-model refresh loop interval (PR 3)",
-    ),
-    (
-        "crates/horizon-core/src/sync/agent_models.rs",
-        "fn run_agent_command",
-        1,
-        "single agent CLI command timeout",
     ),
     (
         "crates/horizon-core/src/sync/discover.rs",

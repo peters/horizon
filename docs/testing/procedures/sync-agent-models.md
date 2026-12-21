@@ -19,6 +19,7 @@ change the model of a home agent.
 ## 2. Applicability
 
 - Candidate: a Horizon build that has `SYNC-69`. MODEL-04 needs `SYNC-123`.
+  MODEL-05 needs the end of the process group of a model-list command.
 - Platforms: Linux and macOS.
 - This procedure does not test: the model list on an away device screen.
 
@@ -232,6 +233,46 @@ This task needs the home and the away client of MODEL-02.
 
    Result: all tests pass.
 
+### 6.5 MODEL-05 — A model-list command that hangs leaves no process
+
+This task uses the private folder of the setup. It does not need an away
+client.
+
+1. Stop the test home. Replace the fake `agy` command with a command that
+   hangs. The command and its helper ignore the hangup and `SIGTERM`:
+
+   ```sh
+   kill "$(cat "$T/home.pid")"
+   cp "$(command -v sleep)" "$T/bin/agy-helper"
+   printf '#!/bin/sh\ntrap "" HUP TERM\n"%s/bin/agy-helper" 600 &\n"%s/bin/agy-helper" 601\n' "$T" "$T" > "$T/bin/agy"
+   chmod +x "$T/bin/agy"
+   ```
+
+   Result: `pgrep -c -x agy-helper` gives `0`.
+
+2. Start the test home again, as in setup step 2. Wait 10 seconds. Then count
+   the helpers:
+
+   ```sh
+   pgrep -c -x agy-helper
+   ```
+
+   Result: `2`. The command runs and has not reached its timeout.
+
+3. Wait 20 seconds more. Then count the helpers again.
+
+   Result: `0`. The home ended the command and the helper that it started.
+   The query of MODEL-01 step 1 gives no row for kind `6`.
+
+4. Wait 11 minutes. Then count the helpers once a second for 30 seconds:
+
+   ```sh
+   for i in $(seq 30); do pgrep -c -x agy-helper; sleep 1; done | sort -n | tail -1
+   ```
+
+   Result: the highest count is `2` or less. Each read starts at most 2
+   helpers, and no helper of the first read stays.
+
 ## 7. Pass criteria
 
 - MODEL-01 step 1 gives the three kinds.
@@ -243,6 +284,8 @@ This task needs the home and the away client of MODEL-02.
   `0|1` for Codex, and the new model after the change.
 - MODEL-04 gives the model command lines and the text on separate lines, with
   `Delivered` for the text after the outcome of the model change.
+- MODEL-05 gives `2` while the command runs and `0` after its timeout, and no
+  helper stays after the second read.
 
 ## 8. Cleanup
 

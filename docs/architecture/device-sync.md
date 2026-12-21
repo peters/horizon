@@ -826,11 +826,36 @@ descriptions, which models are in the main list and which are further models,
 the tags and notes, and the levels of each model with their names and tags.
 When there is no such file, the home publishes the fixed model names (`opus`,
 `fable`, `sonnet`, `haiku`) when `claude --version` succeeds. The worker reads
-the lists when the home starts and then every six hours, or after ten minutes
-when a command failed. It reads the Claude Code file again within a minute
+the lists when the home starts and then every six hours. After a read that
+did not give a catalog for each kind, the next read comes after ten minutes,
+and the wait doubles after each further read without a full result
+(20, 40, 80, 160 and 320 minutes), up to six hours. A full read sets the wait
+back to six hours. A command that fails each time thus runs a few times a day,
+not 144 times a day. It reads the Claude Code file again within a minute
 after Claude Code writes a new one. A command that fails, runs for more than 20 seconds or
 writes more than 4 MiB gives no catalog for that kind. The worker never blocks
-the publisher or the UI thread. In Device Sync home mode, the UI and remote
+the publisher or the UI thread.
+
+A model-list command can start helper processes. When the command hangs, a
+close of its pseudo-terminal alone does not end them: the close sends a hangup
+only to the command and then waits for it, and a command or a helper that
+ignores the hangup stays. Each retry then added processes that accumulated.
+The command leads its own process group, because its pseudo-terminal starts it
+in a new session. Thus the worker ends that whole group before the terminal
+closes: when the command runs past its 20 seconds, when the worker stops, and
+also after the command ends on its own, for a helper that it left behind. The
+worker sends `SIGTERM` to the group, and `SIGKILL` when a member is still
+there after 1.5 seconds (`ProcessGroup::end`). The worker never signals the
+process group of Horizon itself. The limits:
+
+- A helper that starts its own process group or session is outside the
+  group, and the worker does not end it.
+- The worker signals the group only while the group has a member. The system
+  does not give a group id to a new process while a member lives.
+- When the Horizon process itself ends during a command, nothing ends the
+  group of that command.
+
+In Device Sync home mode, the UI and remote
 `SetAgentModel` paths read the home publisher's `AgentModelCache` through its
 lock-isolated `AgentModelReader` handle outside `Mutex<SyncHomeService>`, so a
 contended home-service lock is never read as an absent catalog and stopping the
@@ -1877,6 +1902,20 @@ on an isolated Linux or macOS desktop with two test homes. Run
 | Select the live board (`SYNC-49`) | The new board opens even if it has no workspaces. A refused code leaves the previous home available. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, [AWAY-LINK](../testing/procedures/sync-away-screens.md#68-away-link--confirm-a-link-and-open-the-correct-board) |
 | Report success (`SYNC-50`) | The green message names the connected home for five seconds. It clears on a switch. It does not appear if the token write fails. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, `pairing_again_uses_the_new_role_once_and_leaving_the_board_clears_the_message`, `no_green_confirmation_when_the_home_token_cannot_be_saved` |
 | Keep feedback visible (`SYNC-50`) | A previous notice cannot hide the new message. A name of 128 characters and **Dismiss** fit next to the sidebar at 800 × 600. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, `pairing_feedback_fits_beside_the_sidebar_with_a_long_home_name` |
+
+### Model-list commands that hang (SYNC-69)
+
+Run `cargo nextest run -p horizon-core -- agent_models process_group` on Linux
+and macOS. In `a_command_past_its_timeout_leaves_no_process_of_its_group`, a
+script and its background child ignore the hangup and `SIGTERM`. After the
+timeout, the run fails within its bound, and the child ended.
+`a_command_that_ends_leaves_no_helper_of_its_group` checks the same for a
+command that ends with success and leaves the child behind.
+`a_stop_ends_the_command_before_its_timeout` checks a stop of the worker.
+`failed_reads_back_off_by_doubling_up_to_the_full_refresh_and_a_complete_read_resets`
+checks the waits 10, 20, 40, 80, 160, 320 and 360 minutes and the reset after
+a full read. `the_group_of_this_process_and_init_are_never_a_target` checks
+that the group of Horizon and process 1 are never a target.
 
 ### Picture preview (SYNC-94)
 
