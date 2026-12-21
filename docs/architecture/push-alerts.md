@@ -67,8 +67,12 @@ Device Sync transport follow in a separate change.
   and `410` to token-gone. `push_alerts::store` persists the signing seed,
   registered target, snapshot, pending deliveries (capped at `256`),
   handled-while-open prompt IDs, and idempotent command IDs (capped at `256`)
-  atomically with `0600` permissions. Hub routing and `AttentionBoard` wiring
-  follow in a separate change.
+  atomically with `0600` permissions. `horizon-hub::push_target` negotiates
+  `push-target-v1` only when the embedded home supplies a bounded channel,
+  routes `PushTargetRegister`, `PushTargetClear`, and `PushAlertCommand` from
+  authenticated `Full` and `ViewAndApprove` away devices (refusing node
+  publishers and node-grant holders), requests an initial snapshot on connect,
+  and coalesces `PushAlertState` broadcasts per session.
 - **Durable handling:** every open prompt stays persisted in
   `PushAlertSnapshot` until `resolve_prompt` (answered/closed from any device)
   or `mark_handled` (explicit user action). Snapshot reload preserves open
@@ -120,3 +124,14 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   signature verification, `remove: true` omitting `enc`/`ct`, HTTPS enforcement,
   HTTP status mapping (`202`, `409`, `429`, `503`, `410`, `401`), and atomic
   `0600` store persistence with bounded queues in `push_alerts::{relay,store}`.
+- Hub `push-target-v1` capability gating (both away roles allowed, publishers
+  and node-grant holders refused), disconnected-reply dropping, coalesced
+  `PushAlertState` broadcasts, immediate register while the initial snapshot is
+  in flight (dropping the stale snapshot once a newer reply or broadcast is
+  sent), initial snapshot retry with 1 s backoff after connecting while the
+  channel is full (and stopping retries on a closed channel),
+  concurrent busy call keeping the session open with `resend_last` inside
+  `PushTargetSlot` (dropped if a newer reply or broadcast arrives before
+  draining), and full-channel backpressure staying connected in
+  `horizon-hub::push_target`. Run
+  `cargo nextest run -p horizon-hub push_target`.

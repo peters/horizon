@@ -333,6 +333,13 @@ impl HubHandle {
         open_network_stream_impl(&self.shared, host, port)
     }
 
+    /// Coalesces and broadcasts an updated `PushAlertState` to every connected
+    /// away session that negotiated `push-target-v1`.
+    pub fn broadcast_push_alert_state(&self, state: &horizon_sync_protocol::PushAlertState) -> usize {
+        let mut st = self.shared.lock();
+        crate::push_target::broadcast(&mut st, state)
+    }
+
     pub fn stop_with_timeout(&self, timeout: Duration) -> bool {
         let started = Instant::now();
         self.signal_and_join_listeners();
