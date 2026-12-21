@@ -76,41 +76,61 @@ impl PushTargetCall {
     }
 }
 
-/// Per-session outbound reply and coalesced state broadcast slot.
+/// Per-session outbound reply, initial snapshot, and coalesced state broadcast slot.
 pub(crate) struct PushTargetSlot {
     waker: Arc<mio::Waker>,
-    pending: Option<(Instant, Receiver<PushAlertState>)>,
+    pending_call: Option<(Instant, Receiver<PushAlertState>)>,
+    snapshot_pending: Option<(Instant, Receiver<PushAlertState>)>,
     broadcast: Option<PushAlertState>,
+    last_state: Option<PushAlertState>,
 }
 
 impl PushTargetSlot {
     pub(crate) const fn new(waker: Arc<mio::Waker>) -> Self {
         Self {
             waker,
-            pending: None,
+            pending_call: None,
+            snapshot_pending: None,
             broadcast: None,
+            last_state: None,
         }
     }
 
     pub(crate) fn set_broadcast(&mut self, state: PushAlertState) {
+        self.last_state = Some(state.clone());
         self.broadcast = Some(state);
         let _ = self.waker.wake();
     }
 
     pub(crate) fn take_outbound(&mut self) -> Option<PushAlertState> {
-        if let Some((started, rx)) = self.pending.as_ref() {
-            match rx.try_recv() {
-                Ok(state) => {
-                    self.pending = None;
-                    return Some(state);
-                }
-                Err(TryRecvError::Empty) if started.elapsed() < REPLY_WAIT_TIMEOUT => {}
-                Err(_) => {
-                    self.pending = None;
-                }
-            }
+        if let Some(state) = take_slot(&mut self.pending_call) {
+            self.last_state = Some(state.clone());
+            return Some(state);
         }
-        self.broadcast.take()
+        if let Some(state) = self.broadcast.take() {
+            self.last_state = Some(state.clone());
+            return Some(state);
+        }
+        if let Some(state) = take_slot(&mut self.snapshot_pending) {
+            self.last_state = Some(state.clone());
+            return Some(state);
+        }
+        None
+    }
+}
+
+fn take_slot(slot: &mut Option<(Instant, Receiver<PushAlertState>)>) -> Option<PushAlertState> {
+    let (started, rx) = slot.as_ref()?;
+    match rx.try_recv() {
+        Ok(state) => {
+            *slot = None;
+            Some(state)
+        }
+        Err(TryRecvError::Empty) if started.elapsed() < REPLY_WAIT_TIMEOUT => None,
+        Err(_) => {
+            *slot = None;
+            None
+        }
     }
 }
 
@@ -138,13 +158,17 @@ pub(crate) fn request_initial_snapshot(st: &mut HubState, conn_id: u64) {
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
         return;
     };
+    request_snapshot_slot(slot, local_node, tx);
+}
+
+fn request_snapshot_slot(slot: &mut SessionSlot, local_node: &str, tx: &mpsc::SyncSender<PushTargetCall>) {
     if !allowed(slot) {
         return;
     }
     let (reply, rx) = mpsc::sync_channel(1);
     let call = PushTargetCall {
         request: PushTargetRequest::Snapshot {
-            node_id: local_node.clone(),
+            node_id: local_node.to_owned(),
         },
         reply,
         disconnected: Arc::clone(&slot.disconnect),
@@ -152,7 +176,7 @@ pub(crate) fn request_initial_snapshot(st: &mut HubState, conn_id: u64) {
         started: Instant::now(),
     };
     if tx.try_send(call).is_ok() {
-        slot.push_target.pending = Some((Instant::now(), rx));
+        slot.push_target.snapshot_pending = Some((Instant::now(), rx));
     }
 }
 
@@ -163,8 +187,24 @@ pub(crate) fn dispatch(st: &mut HubState, conn_id: u64, request: PushTargetReque
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
         return false;
     };
-    if !allowed(slot) || request.node_id() != local_node || slot.push_target.pending.is_some() {
+    dispatch_slot(slot, local_node, tx, request)
+}
+
+fn dispatch_slot(
+    slot: &mut SessionSlot,
+    local_node: &str,
+    tx: &mpsc::SyncSender<PushTargetCall>,
+    request: PushTargetRequest,
+) -> bool {
+    if !allowed(slot) || request.node_id() != local_node {
         return false;
+    }
+    if slot.push_target.pending_call.is_some() {
+        tracing::debug!(device_id = %slot.device_id, "push-target request skipped while previous call is pending");
+        if let Some(prev) = slot.push_target.last_state.clone() {
+            let _ = slot.try_push_control(wrap_state(prev));
+        }
+        return true;
     }
     let (reply, rx) = mpsc::sync_channel(1);
     let started = Instant::now();
@@ -176,7 +216,12 @@ pub(crate) fn dispatch(st: &mut HubState, conn_id: u64, request: PushTargetReque
         started,
     };
     if tx.try_send(call).is_ok() {
-        slot.push_target.pending = Some((started, rx));
+        slot.push_target.pending_call = Some((started, rx));
+    } else {
+        tracing::warn!(device_id = %slot.device_id, "push-target channel full or closed; dropping call");
+        if let Some(prev) = slot.push_target.last_state.clone() {
+            let _ = slot.try_push_control(wrap_state(prev));
+        }
     }
     true
 }
@@ -282,5 +327,45 @@ mod tests {
         slot.push_target.set_broadcast(second.clone());
         assert_eq!(slot.push_target.take_outbound(), Some(second));
         assert_eq!(slot.push_target.take_outbound(), None);
+    }
+
+    #[test]
+    fn connect_snapshot_does_not_block_register_and_busy_or_full_stay_connected() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut slot = test_slot(DeviceRole::Full, "away-1");
+        let cached = PushAlertState {
+            node_id: "home".into(),
+            target_configured: true,
+            ..Default::default()
+        };
+        slot.push_target.last_state = Some(cached);
+
+        // Initial snapshot uses its own slot, so an immediate register succeeds without disconnecting.
+        request_snapshot_slot(&mut slot, "home", &tx);
+        let _snap_call = rx.try_recv().expect("snapshot call queued");
+        let reg = PushTargetRequest::Clear(PushTargetClear { node_id: "home".into() });
+        assert!(dispatch_slot(&mut slot, "home", &tx, reg.clone()));
+        assert!(slot.push_target.pending_call.is_some());
+
+        // A second client call while the first is pending keeps the session open and queues last_state.
+        assert!(dispatch_slot(&mut slot, "home", &tx, reg.clone()));
+        assert_eq!(slot.control_queue.len(), 1);
+        let _reg_call = rx.try_recv().expect("register call queued");
+
+        // When the bounded channel is full, dispatch keeps the session open and leaves pending_call empty.
+        slot.push_target.pending_call = None;
+        slot.control_queue.clear();
+        let (filler_tx, _filler_rx) = mpsc::sync_channel(1);
+        let filler_call = PushTargetCall {
+            request: reg.clone(),
+            reply: filler_tx,
+            disconnected: Arc::new(AtomicBool::new(false)),
+            waker: Arc::clone(&slot.push_target.waker),
+            started: Instant::now(),
+        };
+        tx.try_send(filler_call).expect("fill channel");
+        assert!(dispatch_slot(&mut slot, "home", &tx, reg));
+        assert!(slot.push_target.pending_call.is_none());
+        assert_eq!(slot.control_queue.len(), 1);
     }
 }
