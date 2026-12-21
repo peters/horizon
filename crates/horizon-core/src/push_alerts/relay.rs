@@ -78,6 +78,8 @@ pub enum DeliveryOutcome {
 pub enum RelayError {
     #[error("relay URL must use https://")]
     InsecureUrl,
+    #[error("relay URL must not contain a query string or fragment")]
+    InvalidUrl,
     #[error("relay device ID is invalid")]
     InvalidDeviceId,
     #[error("home signing key is invalid")]
@@ -255,11 +257,15 @@ impl RelayClient {
         body: &[u8],
         now_unix_secs: u64,
     ) -> Result<DeliveryOutcome, RelayError> {
-        let base = target.relay_url.trim_end_matches('/');
-        let is_https = base.starts_with("https://");
-        let is_loopback = self.allow_loopback_http && base.starts_with("http://127.0.0.1:");
+        let mut parsed = url::Url::parse(target.relay_url.trim()).map_err(|_| RelayError::InvalidUrl)?;
+        let is_https = parsed.scheme() == "https";
+        let is_loopback =
+            self.allow_loopback_http && parsed.scheme() == "http" && parsed.host_str() == Some("127.0.0.1");
         if !is_https && !is_loopback {
             return Err(RelayError::InsecureUrl);
+        }
+        if parsed.host_str().is_none() || parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(RelayError::InvalidUrl);
         }
         if target.relay_device_id.is_empty()
             || !target
@@ -269,8 +275,10 @@ impl RelayClient {
         {
             return Err(RelayError::InvalidDeviceId);
         }
-        let path = format!("/v1/phones/{}/pushes", target.relay_device_id);
-        let url = format!("{base}{path}");
+        let prefix = parsed.path().trim_end_matches('/');
+        let path = format!("{prefix}/v1/phones/{}/pushes", target.relay_device_id);
+        parsed.set_path(&path);
+        let url = parsed.to_string();
         let auth = sign_request(signing_seed, home_key_id, "POST", &path, now_unix_secs, body)?;
         let resp = self
             .agent
@@ -394,6 +402,75 @@ mod tests {
             client.send_signed(&target, &[1; 32], &[2; 16], b"{}", 100),
             Err(RelayError::InsecureUrl)
         );
+        let with_query = PushTarget {
+            relay_url: "https://relay.example?x=1".into(),
+            ..target.clone()
+        };
+        assert_eq!(
+            client.send_signed(&with_query, &[1; 32], &[2; 16], b"{}", 100),
+            Err(RelayError::InvalidUrl)
+        );
+        let with_fragment = PushTarget {
+            relay_url: "https://relay.example#frag".into(),
+            ..target.clone()
+        };
+        assert_eq!(
+            client.send_signed(&with_fragment, &[1; 32], &[2; 16], b"{}", 100),
+            Err(RelayError::InvalidUrl)
+        );
+    }
+
+    #[test]
+    fn relay_client_signs_full_prefixed_path() {
+        let target = PushTarget {
+            relay_url: "https://relay.example".into(),
+            relay_device_id: "d1".into(),
+            sealing_public_key: [0; 32],
+            home_id: "h1".into(),
+        };
+        // Path-prefixed relay URL signs the exact full path sent on the wire.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind prefix");
+        let addr = listener.local_addr().expect("addr prefix");
+        let seed = [3u8; 32];
+        let key_id = [4u8; 16];
+        let body = b"{}";
+        let expected_path = "/prefix/v1/phones/d1/pushes";
+        let expected_auth = sign_request(&seed, &key_id, "POST", expected_path, 100, body).expect("expected auth");
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).expect("read");
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            stream
+                .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .expect("write");
+            req
+        });
+        let prefix_target = PushTarget {
+            relay_url: format!("http://{addr}/prefix/"),
+            ..target.clone()
+        };
+        let got = RelayClient::with_loopback_http()
+            .send_signed(&prefix_target, &seed, &key_id, body, 100)
+            .expect("send prefix");
+        let req_text = handle.join().expect("join");
+        assert_eq!(got, DeliveryOutcome::Delivered);
+        assert!(req_text.starts_with(&format!("POST {expected_path} HTTP/1.1")));
+        assert!(req_text.to_ascii_lowercase().contains(&format!(
+            "{}: {}",
+            AUTH_HEADER.to_ascii_lowercase(),
+            expected_auth.to_ascii_lowercase()
+        )));
+    }
+
+    #[test]
+    fn relay_client_maps_http_status_codes() {
+        let target = PushTarget {
+            relay_url: "https://relay.example".into(),
+            relay_device_id: "d1".into(),
+            sealing_public_key: [0; 32],
+            home_id: "h1".into(),
+        };
 
         for (status, extra_hdr, expected) in [
             (202, "", DeliveryOutcome::Delivered),
