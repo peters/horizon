@@ -86,6 +86,7 @@ apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
 # Used by the macOS keychain adapter to classify locked-keychain OSStatus values.
 security-framework = "3.7.0"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
+jiff = "1.0.3"
 rmcp = { version = "3.5.0", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1.2.2"
 # Pin past 0.26.0 for upstream commit 5421470 (alacritty#9071), which fixes
