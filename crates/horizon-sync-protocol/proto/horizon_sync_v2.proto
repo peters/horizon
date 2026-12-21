@@ -1840,6 +1840,9 @@ message PushAlertState {
   repeated string handled_open_prompt_ids = 4;
   QuietHours quiet_hours = 5;
   bool target_configured = 6;
+  string home_key_id = 7;
+  string home_signing_public_key = 8;
+  repeated string acked_request_ids = 9;
 }
 
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.

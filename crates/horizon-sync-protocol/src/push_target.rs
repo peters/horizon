@@ -9,11 +9,46 @@ use crate::{
 pub const CAPABILITY_PUSH_TARGET_V1: &str = "push-target-v1";
 pub const MAX_PUSH_RELAY_URL_BYTES: usize = 256;
 pub const PUSH_SEALING_KEY_BYTES: usize = 32;
+pub const HOME_KEY_ID_B64U_LEN: usize = 22;
+pub const HOME_SIGNING_PUBLIC_KEY_B64U_LEN: usize = 43;
 pub const MAX_QUIET_HOURS_TIMEZONE_BYTES: usize = 64;
 pub const MINUTES_PER_DAY: u32 = 24 * 60;
 pub const MAX_PUSH_STATE_ITEMS: usize = 256;
 /// Maximum allowed snooze horizon (30 days in seconds).
 pub const MAX_PUSH_SNOOZE_SECS: u64 = 30 * 24 * 3600;
+
+fn b64u_index(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => None,
+    }
+}
+
+fn valid_canonical_b64u_exact(raw: &str, expected_len: usize, trailing_zero_mask: u8) -> bool {
+    let bytes = raw.as_bytes();
+    if bytes.len() != expected_len {
+        return false;
+    }
+    let Some(&last) = bytes.last() else {
+        return false;
+    };
+    let Some(last_idx) = b64u_index(last) else {
+        return false;
+    };
+    (last_idx & trailing_zero_mask) == 0 && bytes.iter().all(|&b| b64u_index(b).is_some())
+}
+
+fn validate_b64u_token(raw: &str, field: &'static str) -> Result<(), Invalid> {
+    let bytes = raw.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_ID_BYTES || !bytes.iter().all(|&b| b64u_index(b).is_some()) {
+        return Err(Invalid::InvalidId(field));
+    }
+    Ok(())
+}
 
 fn valid_timezone_token(tz: &str) -> bool {
     !tz.is_empty()
@@ -24,12 +59,20 @@ fn valid_timezone_token(tz: &str) -> bool {
 }
 
 fn valid_https_url(url: &str) -> bool {
-    url.len() <= MAX_PUSH_RELAY_URL_BYTES
-        && url.starts_with("https://")
-        && url.len() > "https://".len()
-        && url
-            .bytes()
-            .all(|b| b.is_ascii_graphic() && !matches!(b, b'\\' | b'"' | b'\''))
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    if url.len() > MAX_PUSH_RELAY_URL_BYTES || rest.is_empty() {
+        return false;
+    }
+    if !url
+        .bytes()
+        .all(|b| b.is_ascii_graphic() && !matches!(b, b'\\' | b'"' | b'\'' | b'?' | b'#'))
+    {
+        return false;
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    !authority.is_empty() && !authority.contains('@')
 }
 
 fn valid_scope(kind: i32, scope_id: &str, field: &'static str) -> Result<(), Invalid> {
@@ -45,7 +88,8 @@ fn valid_scope(kind: i32, scope_id: &str, field: &'static str) -> Result<(), Inv
 
 impl QuietHours {
     /// # Errors
-    /// Returns [`Invalid::InvalidPayload`] if enabled quiet hours have invalid minutes or timezone syntax.
+    /// Returns [`Invalid::InvalidPayload`] if enabled quiet hours have invalid minutes or timezone syntax,
+    /// or if disabled quiet hours carry malformed non-empty timezone syntax.
     pub fn validate(&self) -> Result<(), Invalid> {
         if !self.enabled {
             if !self.timezone.is_empty() && !valid_timezone_token(&self.timezone) {
@@ -71,7 +115,7 @@ impl PushTargetRegister {
     /// Returns [`Invalid`] when identifiers, relay URL, sealing key length, or quiet hours are out of bounds.
     pub fn validate(&self) -> Result<(), Invalid> {
         validate_sync_id(&self.node_id, "push_target_register.node_id")?;
-        validate_sync_id(&self.relay_device_id, "push_target_register.relay_device_id")?;
+        validate_b64u_token(&self.relay_device_id, "push_target_register.relay_device_id")?;
         validate_sync_id(&self.home_id, "push_target_register.home_id")?;
         if !valid_https_url(&self.relay_url) {
             return Err(Invalid::InvalidPayload("push_target_register.relay_url"));
@@ -129,14 +173,26 @@ impl PushAlertCommand {
 
 impl PushAlertState {
     /// # Errors
-    /// Returns [`Invalid`] when identifiers, list sizes, entries, or quiet hours exceed bounds.
+    /// Returns [`Invalid`] when identifiers, list sizes, entries, signing identity, or quiet hours exceed bounds.
     pub fn validate(&self) -> Result<(), Invalid> {
         validate_sync_id(&self.node_id, "push_alert_state.node_id")?;
         if self.unhandled.len() > MAX_PUSH_STATE_ITEMS
             || self.snoozes.len() > MAX_PUSH_STATE_ITEMS
             || self.handled_open_prompt_ids.len() > MAX_PUSH_STATE_ITEMS
+            || self.acked_request_ids.len() > MAX_PUSH_STATE_ITEMS
         {
             return Err(Invalid::InvalidPayload("push_alert_state.len"));
+        }
+        if self.home_key_id.is_empty() != self.home_signing_public_key.is_empty() {
+            return Err(Invalid::InvalidPayload("push_alert_state.home_signing_key"));
+        }
+        if !self.home_key_id.is_empty() {
+            if !valid_canonical_b64u_exact(&self.home_key_id, HOME_KEY_ID_B64U_LEN, 0x0f) {
+                return Err(Invalid::InvalidPayload("push_alert_state.home_key_id"));
+            }
+            if !valid_canonical_b64u_exact(&self.home_signing_public_key, HOME_SIGNING_PUBLIC_KEY_B64U_LEN, 0x03) {
+                return Err(Invalid::InvalidPayload("push_alert_state.home_signing_public_key"));
+            }
         }
         for PushAlertUnhandledEntry {
             prompt_id, panel_id, ..
@@ -161,6 +217,9 @@ impl PushAlertState {
                 return Err(Invalid::InvalidPayload("push_alert_state.handled_open_prompt_ids"));
             }
             validate_sync_id(id, "push_alert_state.handled_open_prompt_ids")?;
+        }
+        for id in &self.acked_request_ids {
+            validate_sync_id(id, "push_alert_state.acked_request_ids")?;
         }
         if let Some(qh) = &self.quiet_hours {
             qh.validate()?;
@@ -187,7 +246,7 @@ mod tests {
         let reg = PushTargetRegister {
             node_id: "home-1".into(),
             relay_url: "https://relay.example/v1".into(),
-            relay_device_id: "dev-1".into(),
+            relay_device_id: "-dev_1-abc".into(),
             sealing_public_key: vec![7; PUSH_SEALING_KEY_BYTES],
             home_id: "h-1".into(),
             quiet_hours: Some(QuietHours {
@@ -210,15 +269,30 @@ mod tests {
             EnvelopePayload::PushTargetClear(clear)
         );
 
-        let mut bad_url = reg.clone();
-        bad_url.relay_url = "http://relay.example".into();
-        assert!(bad_url.validate().is_err());
+        for bad_url in [
+            "http://relay.example",
+            "https://relay.example?x=1",
+            "https://relay.example#frag",
+            "https://user:pass@relay.example/v1",
+            "https://user@relay.example",
+            "https:///no-host",
+        ] {
+            let mut bad = reg.clone();
+            bad.relay_url = bad_url.into();
+            assert!(bad.validate().is_err(), "expected invalid url: {bad_url}");
+        }
+
+        for bad_dev_id in ["", "dev.1", "dev:1", "dev 1", "dev\n1"] {
+            let mut bad = reg.clone();
+            bad.relay_device_id = bad_dev_id.into();
+            assert!(bad.validate().is_err(), "expected invalid device id: {bad_dev_id:?}");
+        }
 
         let mut bad_key = reg.clone();
         bad_key.sealing_public_key = vec![1; 31];
         assert!(bad_key.validate().is_err());
 
-        let mut bad_qh = reg;
+        let mut bad_qh = reg.clone();
         bad_qh.quiet_hours = Some(QuietHours {
             enabled: true,
             start_minute: 600,
@@ -226,6 +300,34 @@ mod tests {
             timezone: "Europe/Oslo".into(),
         });
         assert!(bad_qh.validate().is_err());
+
+        // Disabled quiet hours allow empty or syntactically valid timezone, and reject bad syntax.
+        let mut disabled_empty = reg.clone();
+        disabled_empty.quiet_hours = Some(QuietHours {
+            enabled: false,
+            start_minute: 0,
+            end_minute: 0,
+            timezone: String::new(),
+        });
+        assert!(disabled_empty.validate().is_ok());
+
+        let mut disabled_valid_tz = reg.clone();
+        disabled_valid_tz.quiet_hours = Some(QuietHours {
+            enabled: false,
+            start_minute: 0,
+            end_minute: 0,
+            timezone: "Europe/Oslo".into(),
+        });
+        assert!(disabled_valid_tz.validate().is_ok());
+
+        let mut disabled_bad_tz = reg;
+        disabled_bad_tz.quiet_hours = Some(QuietHours {
+            enabled: false,
+            start_minute: 0,
+            end_minute: 0,
+            timezone: "bad tz\n".into(),
+        });
+        assert!(disabled_bad_tz.validate().is_err());
     }
 
     #[test]
@@ -254,6 +356,10 @@ mod tests {
         bad_mark.until_unix_secs = 0;
         assert!(bad_mark.validate().is_err());
 
+        // Canonical b64u for 16 bytes (all 0x04 -> 22 chars ending in 'A'/'Q'/'g'/'w')
+        // and 32 bytes (RFC 7748 public key -> 43 chars ending in index with bottom 2 bits == 0).
+        let valid_key_id = "BAQEBBAQEBBAQEBBAQEBAQ";
+        let valid_pub_key = "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo";
         let state = PushAlertState {
             node_id: "home-1".into(),
             unhandled: vec![PushAlertUnhandledEntry {
@@ -269,11 +375,45 @@ mod tests {
             handled_open_prompt_ids: vec!["pr-handled".into()],
             quiet_hours: None,
             target_configured: true,
+            home_key_id: valid_key_id.into(),
+            home_signing_public_key: valid_pub_key.into(),
+            acked_request_ids: vec!["req-1".into(), "req-2".into()],
         };
         assert_eq!(
             round_trip(EnvelopePayload::PushAlertState(state.clone())),
             EnvelopePayload::PushAlertState(state.clone())
         );
+
+        // Paired presence: both empty is valid; only one present is rejected.
+        let mut both_empty = state.clone();
+        both_empty.home_key_id.clear();
+        both_empty.home_signing_public_key.clear();
+        assert!(both_empty.validate().is_ok());
+
+        let mut only_key_id = state.clone();
+        only_key_id.home_signing_public_key.clear();
+        assert!(only_key_id.validate().is_err());
+
+        let mut only_pub_key = state.clone();
+        only_pub_key.home_key_id.clear();
+        assert!(only_pub_key.validate().is_err());
+
+        // Non-canonical trailing bits must be rejected (last char 'B' has index 1: 1 & 0x0f != 0; 1 & 0x03 != 0).
+        let mut non_canon_id = state.clone();
+        non_canon_id.home_key_id = "BAQEBBAQEBBAQEBBAQEBAB".into();
+        assert!(non_canon_id.validate().is_err());
+
+        let mut non_canon_pub = state.clone();
+        non_canon_pub.home_signing_public_key = "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmp".into();
+        assert!(non_canon_pub.validate().is_err());
+
+        let mut bad_ack_id = state.clone();
+        bad_ack_id.acked_request_ids = vec!["-bad-leading-dash".into()];
+        assert!(bad_ack_id.validate().is_err());
+
+        let mut oversized_acked = state.clone();
+        oversized_acked.acked_request_ids = (0..=MAX_PUSH_STATE_ITEMS).map(|i| format!("ack-{i}")).collect();
+        assert!(oversized_acked.validate().is_err());
 
         let mut oversized = state;
         oversized.handled_open_prompt_ids = (0..=MAX_PUSH_STATE_ITEMS).map(|i| format!("id-{i}")).collect();

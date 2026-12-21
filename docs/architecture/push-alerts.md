@@ -32,47 +32,73 @@ Device Sync transport follow in a separate change.
   - `REMOVES_PER_HOUR = 60` (window `3600 s`): silent clear/badge updates
     (`remove = true`) use a separate sliding window so resolving prompts after
     an alert burst can still request banner removal and badge updates.
+    Clearing a prompt on a panel targets `panel:<id>` (`panel_collapse_id =
+    Some(...)`) only when it was the last individually notified prompt on that
+    panel; if another unhandled prompt on the same panel still has
+    `notified_single = true`, the scheduler emits a silent badge-only update
+    (`remove = true`, `panel_collapse_id = None`, updated `badge` and
+    `panel_unhandled_count`) so the remaining prompt's banner stays visible.
     Resolving the last prompt that was folded into a digest emits a clear
-    targeting `digest:home` (and also clears `panel:<id>` when that prompt had
-    an individual alert earlier). Any new alert or digest drops a stale queued
-    clear for that same collapse key.
+    targeting `digest:home` (and also clears `panel:<id>` when that prompt was
+    the last individually notified prompt on its panel). Any new alert or
+    digest drops a stale queued clear for that same collapse key.
 - **Snooze across times and scopes:** `SnoozeScope::{Prompt, Panel, Home}`
   accepts any future timestamp (bounded by `MAX_SNOOZE_SECS = 30 days`), with
   preset durations for 15 min, 30 min, 1 h, and 4 h (plus caller-supplied local
   target times such as tomorrow 09:00 or custom). Snoozing pauses alerts while
-  keeping items in the unhandled queue and badge count. When the snooze ends
-  and the prompt is still unhandled, `alert_generation` increments and a fresh
-  alert becomes due immediately (no second 20-second settle delay, because the
-  prompt was already open when snoozed). `wake` clears a snooze and likewise
-  makes matching prompts due immediately (incrementing `alert_generation` only
-  when the current generation was already notified), still honoring quiet hours.
+  keeping items in the unhandled queue and badge count. When a snooze expires
+  and no other covering snooze (panel or home) remains active on the prompt,
+  `alert_generation` increments and a fresh alert becomes due immediately (no
+  second 20-second settle delay, because the prompt was already open when
+  snoozed). While a covering outer snooze is still active, an expiring narrower
+  snooze does not bump `alert_generation` or mark the prompt eligible. `wake`
+  clears a snooze and likewise makes matching unsnoozed prompts due immediately
+  (incrementing `alert_generation` only when the current generation was already
+  notified), still honoring quiet hours.
 - **Quiet hours:** optional per-home `QuietHours` (`enabled`, `start_minute`,
   `end_minute` in `0..1440`, distinct start/end, and IANA timezone evaluated
-  via `jiff`). Prompts arriving during quiet hours stay in the durable
-  unhandled queue and defer until quiet hours end. When quiet hours end, all
-  unsnoozed prompts that waited release immediately, bundling into one digest
-  if more than one waited. If a snooze extends past the end of quiet hours, the
-  later snooze timestamp wins.
+  via `jiff`; when disabled, both `horizon-sync-protocol` and `horizon-core`
+  allow an empty timezone or validate non-empty timezone syntax consistently).
+  Prompts arriving during quiet hours stay in the durable unhandled queue and
+  defer until quiet hours end. When quiet hours end, all unsnoozed prompts that
+  waited release immediately, bundling into one digest if more than one waited.
+  If a snooze extends past the end of quiet hours, the later snooze timestamp
+  wins.
 - **Wire contract (`push-target-v1`):** `horizon-sync-protocol` adds additive
-  `SyncEnvelope` fields `115`–`118`: `PushTargetRegister` (https relay URL,
-  device ID, 32-byte sealing key, home ID, optional `QuietHours`),
+  `SyncEnvelope` fields `115`–`118`: `PushTargetRegister` (https relay URL
+  rejecting query, fragment, and userinfo; base64url `relay_device_id` allowing
+  leading `-`; 32-byte sealing key; home ID; optional `QuietHours`),
   `PushTargetClear`, `PushAlertCommand` (`Snooze`, `Wake`, `MarkHandled` with
   client request ID), and `PushAlertState` (bounded snapshot of unhandled
-  entries, active snoozes, handled-but-open prompt IDs, quiet hours, and
-  target-configured flag). `push_alerts::relay` seals alert payloads with
-  `crypto_box::seal`, splits ephemeral key (`enc`) and ciphertext (`ct`) in
-  base64url, signs requests with Ed25519 (`Horizon-Push-Auth` over
-  `horizon-push/v1`), enforces `https://` URLs (loopback only in unit tests),
-  and maps `2xx` to delivered, `409`/`429`/`5xx`/transport failures to retry,
-  and `410` to token-gone. `push_alerts::store` persists the signing seed,
-  registered target, snapshot, pending deliveries (capped at `256`),
-  handled-while-open prompt IDs, and idempotent command IDs (capped at `256`)
-  atomically with `0600` permissions. `horizon-hub::push_target` negotiates
-  `push-target-v1` only when the embedded home supplies a bounded channel,
-  routes `PushTargetRegister`, `PushTargetClear`, and `PushAlertCommand` from
-  authenticated `Full` and `ViewAndApprove` away devices (refusing node
-  publishers and node-grant holders), requests an initial snapshot on connect,
-  and coalesces `PushAlertState` broadcasts per session.
+  entries, active snoozes, handled-but-open prompt IDs, quiet hours,
+  target-configured flag, paired canonical base64url `home_key_id` (22 chars,
+  16 bytes) and `home_signing_public_key` (43 chars, 32 bytes), and bounded
+  `acked_request_ids`). `push_alerts::relay` seals alert payloads using
+  ephemeral X25519 key agreement (`ring`), HKDF-SHA256 (`salt =
+  "horizon-push-seal/v1"`, `info = ephemeral_pub || recipient_sealing_key`),
+  and ChaCha20-Poly1305 with a random 12-byte nonce and `aad = ephemeral_pub`,
+  encoding `enc = b64u(ephemeral_pub)` and `ct = b64u(nonce || ciphertext ||
+  tag)`. Requests are signed with Ed25519 (`Horizon-Push-Auth` over
+  `horizon-push/v1`), enforce `https://` URLs with no userinfo/query/fragment
+  (loopback only in unit tests), disable HTTP redirects (`max_redirects(0)` so
+  `307`/`308` cannot downgrade HTTPS or leak `Horizon-Push-Auth`), and map
+  `2xx` to delivered, `409`/`429`/`5xx`/transport failures to retry, `410` to
+  token-gone, and `3xx`/`4xx` refusals to rejected. `push_alerts::store`
+  persists the signing seed, registered target, snapshot, pending deliveries
+  (capped at `256`), handled-while-open prompt IDs, and idempotent command IDs
+  (capped at `256`) atomically by creating a unique sibling temp file with
+  `create_new(true)` and mode `0600` on Unix (plus defense-in-depth
+  `set_permissions(0o600)` and cleanup on write/rename error).
+  `horizon-hub::push_target` negotiates `push-target-v1` only when the embedded
+  home supplies a bounded channel, routes `PushTargetRegister`,
+  `PushTargetClear`, and `PushAlertCommand` from authenticated `Full` and
+  `ViewAndApprove` away devices (refusing node publishers and node-grant
+  holders) through a bounded per-session FIFO queue (`MAX_PENDING_PUSH_CALLS =
+  16`, falling back to `request_resend_last` only when the queue itself is full
+  or the channel is closed), requests an initial snapshot on connect, and
+  stamps every call completion and `set_broadcast` update with a monotonic
+  sequence number so `take_outbound` never delivers a stale broadcast or
+  snapshot after a newer reply.
 - **Durable handling:** every open prompt stays persisted in
   `PushAlertSnapshot` until `resolve_prompt` (answered/closed from any device)
   or `mark_handled` (explicit user action). Snapshot reload preserves open
@@ -110,28 +136,40 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   `digest:home` collapse key, and silent clear/badge updates passing under the
   separate 60/hour ceiling.
 - Snooze scopes (`Prompt`, `Panel`, `Home`), wake, expiry re-alert with a new
-  `alert_generation`, invalid/oversized snooze bounds, and durable snapshot
-  round-trip.
+  `alert_generation`, expiring narrower snoozes not bumping `alert_generation`
+  while an outer panel/home snooze remains active, invalid/oversized snooze
+  bounds, and durable snapshot round-trip.
+- Clearing one notified prompt on a panel while another notified prompt remains
+  emits a silent badge update (`panel_collapse_id = None`), targeting
+  `panel:<id>` only when the last notified prompt on that panel clears.
 - Label sanitization stripping control characters, newlines, and excess length.
 - Queue-full boundary refusing to evict existing unhandled items.
 - Quiet hours overnight/same-day/DST evaluation, invalid minute/timezone
-  rejection, deferral without dropping, digest bundling at quiet-hours end,
-  `wake` staying deferred inside quiet hours, and later snooze winning past
-  quiet-hours end.
+  rejection, consistent disabled-mode timezone syntax validation across
+  protocol and core, deferral without dropping, digest bundling at quiet-hours
+  end, `wake` staying deferred inside quiet hours, and later snooze winning
+  past quiet-hours end.
 - `push-target-v1` wire round-trip and validation bounds in
-  `horizon-sync-protocol::push_target`.
-- Sealed `crypto_box` round-trip, Ed25519 `Horizon-Push-Auth` canonical
-  signature verification, `remove: true` omitting `enc`/`ct`, HTTPS enforcement,
-  HTTP status mapping (`202`, `409`, `429`, `503`, `410`, `401`), and atomic
-  `0600` store persistence with bounded queues in `push_alerts::{relay,store}`.
+  `horizon-sync-protocol::push_target` (including leading-`-` base64url
+  `relay_device_id`, rejection of URL query/fragment/userinfo, paired canonical
+  base64url `home_key_id`/`home_signing_public_key`, and bounded
+  `acked_request_ids`).
+- Sealed `ring` X25519 + HKDF-SHA256 + ChaCha20-Poly1305 round-trip, low-order
+  key rejection, deterministic RFC 7748 interoperability test vector, Ed25519
+  `Horizon-Push-Auth` canonical signature verification, `remove: true` omitting
+  `enc`/`ct` (and badge-only clears omitting `panel_collapse_id`), HTTPS and
+  no-userinfo/no-query/no-fragment enforcement, `max_redirects(0)` refusing
+  `307`/`308` without contacting redirect targets, HTTP status mapping (`202`,
+  `409`, `429`, `503`, `410`, `401`), and atomic mode-`0600` store creation
+  with error temp-file cleanup and bounded queues in
+  `push_alerts::{relay,store}`.
 - Hub `push-target-v1` capability gating (both away roles allowed, publishers
   and node-grant holders refused), disconnected-reply dropping, coalesced
-  `PushAlertState` broadcasts, immediate register while the initial snapshot is
-  in flight (dropping the stale snapshot once a newer reply or broadcast is
-  sent), initial snapshot retry with 1 s backoff after connecting while the
-  channel is full (and stopping retries on a closed channel),
-  concurrent busy call keeping the session open with `resend_last` inside
-  `PushTargetSlot` (dropped if a newer reply or broadcast arrives before
-  draining), and full-channel backpressure staying connected in
+  `PushAlertState` broadcasts, pipelined multi-command bursts delivered in FIFO
+  order through the bounded per-session queue (`16`) with `resend_last`
+  fallback when full or closed, monotonic sequencing preventing stale
+  broadcasts or snapshots from being delivered after a newer call reply, and
+  initial snapshot retry with 1 s backoff after connecting while the channel is
+  full (and stopping retries on a closed channel) in
   `horizon-hub::push_target`. Run
   `cargo nextest run -p horizon-hub push_target`.
