@@ -331,6 +331,21 @@ def build_input_selections(name: str, crate: Path, inner: Path) -> list[Selectio
     return selections
 
 
+def integration_module_filter(relative_parts: tuple[str, ...]) -> str | None:
+    """Return the module filter for a `.rs` file below `tests/<target>/`."""
+    if not relative_parts or not relative_parts[-1].endswith(".rs"):
+        return None
+    stem = Path(relative_parts[-1]).stem
+    if len(relative_parts) == 1 and stem == "main":
+        return None
+    modules = list(relative_parts[:-1])
+    if stem != "mod":
+        modules.append(stem)
+    if not modules:
+        return None
+    return "::".join(modules) + "::"
+
+
 def selection_for(path: Path, crate: Path) -> Selection | list[Selection] | str:
     """Return the selection for one file, or a note when it covers no test."""
     name = crate_name(crate)
@@ -342,10 +357,18 @@ def selection_for(path: Path, crate: Path) -> Selection | list[Selection] | str:
     if not parts or parts[0] == "Cargo.toml":
         return Selection(name, target)
     if parts[0] == "tests":
-        # A file directly below tests/ is its own integration target; a helper
-        # module or a nested directory is not, so cover every target instead.
+        # Cargo discovers `tests/<name>.rs` and `tests/<name>/main.rs` as
+        # integration test targets. A helper directory without `main.rs` may be
+        # shared by several targets, so cover every target instead.
         if len(parts) == 2:
             return Selection(name, ("test", Path(parts[1]).stem))
+        if len(parts) > 2 and (crate / "tests" / parts[1] / "main.rs").is_file():
+            filter_ = integration_module_filter(parts[2:])
+            return Selection(
+                name,
+                ("test", parts[1]),
+                (filter_,) if filter_ is not None else None,
+            )
         return Selection(name, ("tests", None))
     if parts[0] == "examples":
         # Cargo discovers `examples/<name>.rs` and `examples/<name>/main.rs`.

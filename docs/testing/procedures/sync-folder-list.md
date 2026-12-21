@@ -100,7 +100,7 @@ enforce role, capability, routing, rate, timeout, and home-confinement rules.
 2. Run the away client integration tests with the real hub and publisher:
 
    ```bash
-   cargo nextest run -p horizon-core --test sync_folder_list_client
+   cargo nextest run -p horizon-core --test sync -E 'test(folder_list_client::)'
    ```
 
    Result: All tests pass. A **Full access** away subscriber lists the home

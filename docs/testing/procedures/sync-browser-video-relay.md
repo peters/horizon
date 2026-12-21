@@ -84,7 +84,7 @@ JPEG decoder.
 
    ```bash
    cargo test -p horizon-core --lib sync::browser::tests
-   cargo test -p horizon-core --test sync_browser
+   cargo test -p horizon-core --test sync browser::
    ```
 
    Result: All tests pass. `decode_browser_frame_rgb` refuses H.264 frames

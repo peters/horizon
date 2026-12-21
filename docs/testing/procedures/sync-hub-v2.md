@@ -51,7 +51,7 @@ granted-role adoption.
    ```bash
    cargo test --locked -p horizon-hub
    cargo test --locked -p horizon-hub --doc
-   cargo test --locked -p horizon-core --test sync_discovery
+   cargo test --locked -p horizon-core --test sync discovery::
    ```
 
    Result: `half_open_node_times_out_while_sibling_and_offline_reads_survive`,

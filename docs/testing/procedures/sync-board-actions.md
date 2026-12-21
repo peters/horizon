@@ -48,7 +48,7 @@ before away-device UI controls use them.
    actions and machine catalog updates.
 
    ```bash
-   cargo test -p horizon-core --test sync_board_actions
+   cargo test -p horizon-core --test sync board_actions::
    ```
 
    Result: All tests pass. The subscriber receives sanitized home machines and

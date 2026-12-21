@@ -59,7 +59,7 @@ secret exposure and no authentication rate-limit penalty.
 
    ```bash
    cargo test --locked -p horizon-hub --test auth_and_inputs sync_probe_answers_without_leaking_secrets_or_penalizing_auth_limiter
-   cargo test --locked -p horizon-core --test sync_discovery
+   cargo test --locked -p horizon-core --test sync discovery::
    ```
 
    Result: Only the two valid `horizon-hub` listeners appear as
