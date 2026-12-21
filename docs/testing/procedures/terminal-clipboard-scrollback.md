@@ -20,7 +20,10 @@ the scrollback chords do not take keys from the program in the terminal.
 - Candidate: a Horizon build that has the clipboard chords and the scrollback
   chords.
 - Platforms: X11 and Wayland on Linux. macOS uses the same chords with the
-  Command key in place of the Control key.
+  Control key, as on Linux. The Command key does not replace the Control key
+  in these chords. On macOS, Command+C and Command+V also copy and paste, and
+  Command+Shift+PageUp and Command+Shift+PageDown move the scrollback by one
+  page, as Shift+PageUp and Shift+PageDown do.
 - This procedure does not test: the browser panel, the device panel, or a
   remote SSH session.
 
