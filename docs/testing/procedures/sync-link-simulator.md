@@ -19,7 +19,7 @@ simulate slow and unstable links repeatably between a home and an away device.
 
 - Candidate: builds that change `crates/horizon-netsim/**`,
   `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
-  `crates/horizon-core/tests/sync_netem_qualification.rs`,
+  `crates/horizon-core/tests/sync/netem_qualification.rs`,
   `scripts/netsim-profiles.sh`, `scripts/netsim-shape.sh`, or
   `scripts/qualify-sync-netem.sh`.
 - Platforms:
