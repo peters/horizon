@@ -2,6 +2,8 @@
 //! rate-limited digest bundling, and separate silent clear/badge updates.
 
 mod quiet_hours;
+pub mod relay;
+pub mod store;
 
 use std::collections::BTreeMap;
 
@@ -228,6 +230,61 @@ impl PushAlertScheduler {
     #[must_use]
     pub fn unhandled_items(&self) -> Vec<&UnhandledPrompt> {
         self.state.unhandled.values().collect()
+    }
+
+    /// Converts current scheduler state into the `push-target-v1` wire snapshot.
+    #[must_use]
+    pub fn to_wire_state(
+        &self,
+        node_id: &str,
+        target_configured: bool,
+        handled_open_prompt_ids: &[String],
+    ) -> horizon_sync_protocol::PushAlertState {
+        use horizon_sync_protocol::{
+            PushAlertSnoozeEntry, PushAlertState, PushAlertUnhandledEntry, PushSnoozeScopeKind,
+            QuietHours as WireQuietHours,
+        };
+        let unhandled = self
+            .state
+            .unhandled
+            .values()
+            .map(|item| PushAlertUnhandledEntry {
+                prompt_id: item.prompt_id.clone(),
+                panel_id: item.panel_id.clone(),
+                alert_generation: item.alert_generation,
+            })
+            .collect();
+        let snoozes = self
+            .state
+            .snoozes
+            .iter()
+            .map(|entry| {
+                let (scope_kind, scope_id) = match &entry.scope {
+                    SnoozeScope::Prompt(id) => (PushSnoozeScopeKind::Prompt, id.clone()),
+                    SnoozeScope::Panel(id) => (PushSnoozeScopeKind::Panel, id.clone()),
+                    SnoozeScope::Home => (PushSnoozeScopeKind::Home, String::new()),
+                };
+                PushAlertSnoozeEntry {
+                    scope_kind: scope_kind as i32,
+                    scope_id,
+                    until_unix_secs: entry.until,
+                }
+            })
+            .collect();
+        let quiet_hours = self.state.quiet_hours.as_ref().map(|qh| WireQuietHours {
+            enabled: qh.enabled,
+            start_minute: u32::from(qh.start_minute),
+            end_minute: u32::from(qh.end_minute),
+            timezone: qh.timezone.clone(),
+        });
+        PushAlertState {
+            node_id: node_id.to_owned(),
+            unhandled,
+            snoozes,
+            handled_open_prompt_ids: handled_open_prompt_ids.to_vec(),
+            quiet_hours,
+            target_configured,
+        }
     }
 
     #[must_use]

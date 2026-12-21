@@ -53,6 +53,11 @@ transport seals and signs them.
    URLs, 32-byte sealing keys, bounded IDs, valid snooze scopes, bounded state
    lists (`256`), and valid quiet-hours ranges and IANA timezone names before
    entering application state.
+8. **Sealed outbound transport and private local state.** Outbound alert
+   metadata is sealed with `crypto_box` before leaving the home, signed with
+   the home's Ed25519 seed (`0600` atomic store), and posted only over
+   `https://`. Silent clears omit `enc`/`ct`, and temporary relay responses
+   (`409`/`429`/`5xx`) keep the bounded delivery queue intact for retry.
 
 ## What the code does not guarantee
 
