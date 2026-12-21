@@ -18,15 +18,29 @@ pub struct QuietHours {
     pub timezone: String,
 }
 
+fn valid_timezone_token(tz: &str) -> bool {
+    !tz.is_empty()
+        && tz.len() <= MAX_TIMEZONE_BYTES
+        && tz
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
+}
+
 impl QuietHours {
     /// Validate minute bounds and verify the IANA timezone resolves cleanly.
+    /// When disabled, allows an empty timezone or validates non-empty timezone syntax
+    /// consistently with `horizon-sync-protocol`.
     ///
     /// # Errors
     ///
     /// Returns [`PushAlertError::InvalidQuietHours`] when enabled with out-of-range
-    /// or equal start/end minutes, or an unknown/oversized timezone name.
+    /// or equal start/end minutes, an unknown/oversized timezone name, or when
+    /// disabled with malformed non-empty timezone syntax.
     pub fn validate(&self) -> Result<(), PushAlertError> {
         if !self.enabled {
+            if !self.timezone.is_empty() && !valid_timezone_token(&self.timezone) {
+                return Err(PushAlertError::InvalidQuietHours);
+            }
             return Ok(());
         }
         if self.start_minute >= MINUTES_PER_DAY
@@ -35,10 +49,7 @@ impl QuietHours {
         {
             return Err(PushAlertError::InvalidQuietHours);
         }
-        if self.timezone.is_empty()
-            || self.timezone.len() > MAX_TIMEZONE_BYTES
-            || TimeZone::get(&self.timezone).is_err()
-        {
+        if !valid_timezone_token(&self.timezone) || TimeZone::get(&self.timezone).is_err() {
             return Err(PushAlertError::InvalidQuietHours);
         }
         Ok(())
@@ -142,5 +153,29 @@ mod tests {
             timezone: String::new(),
         };
         assert!(disabled.validate().is_ok());
+
+        let disabled_valid_tz = QuietHours {
+            enabled: false,
+            start_minute: 9999,
+            end_minute: 9999,
+            timezone: "Europe/Oslo".into(),
+        };
+        assert!(disabled_valid_tz.validate().is_ok());
+
+        let disabled_bad_tz = QuietHours {
+            enabled: false,
+            start_minute: 0,
+            end_minute: 0,
+            timezone: "bad tz\n".into(),
+        };
+        assert_eq!(disabled_bad_tz.validate(), Err(PushAlertError::InvalidQuietHours));
+
+        let disabled_oversized_tz = QuietHours {
+            enabled: false,
+            start_minute: 0,
+            end_minute: 0,
+            timezone: "A".repeat(MAX_TIMEZONE_BYTES + 1),
+        };
+        assert_eq!(disabled_oversized_tz.validate(), Err(PushAlertError::InvalidQuietHours));
     }
 }

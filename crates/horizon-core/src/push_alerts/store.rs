@@ -1,18 +1,21 @@
 //! Durable `0600` persistence for push target config, home signing key,
 //! scheduler snapshot, pending retry deliveries, and command idempotency IDs.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
-use super::relay::{PushTarget, RelayError, signing_public_key_b64u};
+use super::relay::{PushTarget, RelayError, home_key_id_b64u, signing_public_key_b64u};
 use super::{MAX_UNHANDLED, PushAlertSnapshot};
 
 pub const MAX_PENDING_DELIVERIES: usize = 256;
 pub const MAX_SEEN_COMMANDS: usize = 256;
+
+static SAVE_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// One serialized push body retained durably while awaiting retry delivery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +62,12 @@ impl PersistedPushState {
             handled_open_prompt_ids: Vec::new(),
             seen_command_ids: Vec::new(),
         })
+    }
+
+    /// Returns the home's 16-byte key identifier in base64url for allow-list registration.
+    #[must_use]
+    pub fn home_key_id_b64u(&self) -> String {
+        home_key_id_b64u(&self.home_key_id)
     }
 
     /// Returns the home's Ed25519 public key in base64url for allow-list registration.
@@ -138,19 +147,42 @@ impl PersistedPushState {
         };
         fs::create_dir_all(parent).map_err(|e| PushStoreError::Io(e.to_string()))?;
         let bytes = serde_json::to_vec(self).map_err(|_| PushStoreError::Corrupt)?;
-        let tmp = path.with_extension("tmp");
-        let mut file = File::create(&tmp).map_err(|e| PushStoreError::Io(e.to_string()))?;
+        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("push-alerts");
+        let pid = std::process::id();
+        let seq = SAVE_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut rand_bytes = [0u8; 8];
+        SystemRandom::new()
+            .fill(&mut rand_bytes)
+            .map_err(|_| PushStoreError::Random)?;
+        let suffix = u64::from_le_bytes(rand_bytes);
+        let tmp = parent.join(format!(".{file_name}.tmp.{pid}.{seq}.{suffix:016x}"));
+
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let perm = fs::Permissions::from_mode(0o600);
-            file.set_permissions(perm)
-                .map_err(|e| PushStoreError::Io(e.to_string()))?;
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
         }
-        file.write_all(&bytes).map_err(|e| PushStoreError::Io(e.to_string()))?;
-        file.sync_all().map_err(|e| PushStoreError::Io(e.to_string()))?;
-        fs::rename(&tmp, path).map_err(|e| PushStoreError::Io(e.to_string()))?;
-        Ok(())
+        let mut file = opts.open(&tmp).map_err(|e| PushStoreError::Io(e.to_string()))?;
+        let write_result = (|| -> Result<(), PushStoreError> {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let perm = fs::Permissions::from_mode(0o600);
+                file.set_permissions(perm)
+                    .map_err(|e| PushStoreError::Io(e.to_string()))?;
+            }
+            file.write_all(&bytes).map_err(|e| PushStoreError::Io(e.to_string()))?;
+            file.sync_all().map_err(|e| PushStoreError::Io(e.to_string()))?;
+            drop(file);
+            fs::rename(&tmp, path).map_err(|e| PushStoreError::Io(e.to_string()))?;
+            Ok(())
+        })();
+        if write_result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        write_result
     }
 }
 
@@ -176,7 +208,8 @@ mod tests {
         assert_eq!(PersistedPushState::load(&path).expect("missing"), None);
 
         let mut state = PersistedPushState::generate().expect("gen");
-        assert!(!state.signing_public_key_b64u().expect("pub").is_empty());
+        assert_eq!(state.home_key_id_b64u().len(), 22);
+        assert_eq!(state.signing_public_key_b64u().expect("pub").len(), 43);
         assert!(state.record_command_id("cmd-1"));
         assert!(!state.record_command_id("cmd-1"));
         for idx in 2..(MAX_SEEN_COMMANDS + 10) {
@@ -213,5 +246,16 @@ mod tests {
         }
         let reloaded = PersistedPushState::load(&path).expect("load").expect("present");
         assert_eq!(reloaded, state);
+
+        // No temp files remain after success or after a rename failure.
+        let dir_target = dir.path().join("target-is-dir");
+        fs::create_dir(&dir_target).expect("mkdir");
+        assert!(state.save_atomic(&dir_target).is_err());
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
+            .expect("readdir")
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
     }
 }

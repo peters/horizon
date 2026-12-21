@@ -153,13 +153,20 @@ pub struct UnhandledPrompt {
     pub deferred_by_quiet: bool,
 }
 
+/// Wire-ready Ed25519 signing identity advertised by a home in `PushAlertState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PushHomeIdentity<'a> {
+    pub home_key_id: &'a str,
+    pub home_signing_public_key: &'a str,
+}
+
 /// Sanitized outbound push descriptor ready for sealing by the relay transport.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutboundPush {
     /// Deterministic idempotency key (`16` bytes, suitable for `b64u` encoding).
     pub push_id: [u8; 16],
-    /// Deterministic panel collapse key (`16` bytes).
-    pub panel_collapse_id: [u8; 16],
+    /// Deterministic panel or digest collapse key (`16` bytes); `None` for silent badge-only updates.
+    pub panel_collapse_id: Option<[u8; 16]>,
     pub panel_label: String,
     pub workspace_label: Option<String>,
     pub prompt_label: &'static str,
@@ -184,6 +191,8 @@ struct PendingClear {
     collapse_key: String,
     panel_id: String,
     seq: u64,
+    #[serde(default)]
+    badge_only: bool,
 }
 
 /// Serializable state preserved across home restarts.
@@ -239,9 +248,11 @@ impl PushAlertScheduler {
         node_id: &str,
         target_configured: bool,
         handled_open_prompt_ids: &[String],
+        home_identity: Option<PushHomeIdentity<'_>>,
+        acked_request_ids: &[String],
     ) -> horizon_sync_protocol::PushAlertState {
         use horizon_sync_protocol::{
-            PushAlertSnoozeEntry, PushAlertState, PushAlertUnhandledEntry, PushSnoozeScopeKind,
+            MAX_PUSH_STATE_ITEMS, PushAlertSnoozeEntry, PushAlertState, PushAlertUnhandledEntry, PushSnoozeScopeKind,
             QuietHours as WireQuietHours,
         };
         let unhandled = self
@@ -277,13 +288,22 @@ impl PushAlertScheduler {
             end_minute: u32::from(qh.end_minute),
             timezone: qh.timezone.clone(),
         });
+        let handled_start = handled_open_prompt_ids.len().saturating_sub(MAX_PUSH_STATE_ITEMS);
+        let acked_start = acked_request_ids.len().saturating_sub(MAX_PUSH_STATE_ITEMS);
+        let (home_key_id, home_signing_public_key) = home_identity.map_or_else(
+            || (String::new(), String::new()),
+            |id| (id.home_key_id.to_owned(), id.home_signing_public_key.to_owned()),
+        );
         PushAlertState {
             node_id: node_id.to_owned(),
             unhandled,
             snoozes,
-            handled_open_prompt_ids: handled_open_prompt_ids.to_vec(),
+            handled_open_prompt_ids: handled_open_prompt_ids[handled_start..].to_vec(),
             quiet_hours,
             target_configured,
+            home_key_id,
+            home_signing_public_key,
+            acked_request_ids: acked_request_ids[acked_start..].to_vec(),
         }
     }
 
@@ -528,17 +548,24 @@ impl PushAlertScheduler {
         if removed.notified_generation.is_none() {
             return Vec::new();
         }
+        let other_panel_single = self
+            .state
+            .unhandled
+            .values()
+            .any(|item| item.panel_id == removed.panel_id && item.notified_single);
         let clears_digest = removed.notified_digest && !self.state.unhandled.values().any(|item| item.notified_digest);
-        let mut targets = Vec::new();
-        if removed.notified_single || !clears_digest {
-            targets.push((format!("panel:{}", removed.panel_id), removed.panel_id));
+        let mut targets: Vec<(String, String, bool)> = Vec::new();
+        if removed.notified_single && !other_panel_single {
+            targets.push((format!("panel:{}", removed.panel_id), removed.panel_id, false));
+        } else if !clears_digest {
+            targets.push((format!("badge:{}", removed.panel_id), removed.panel_id, true));
         }
         if clears_digest {
-            targets.push((DIGEST_COLLAPSE_KEY.to_owned(), String::new()));
+            targets.push((DIGEST_COLLAPSE_KEY.to_owned(), String::new(), false));
         }
         self.prune_rate_windows(now);
         let mut out = Vec::new();
-        for (collapse_key, panel_id) in targets {
+        for (collapse_key, panel_id, badge_only) in targets {
             self.state.remove_seq = self.state.remove_seq.saturating_add(1);
             let seq = self.state.remove_seq;
             if self.state.remove_times.len() >= REMOVES_PER_HOUR {
@@ -550,17 +577,19 @@ impl PushAlertScheduler {
                 {
                     entry.panel_id = panel_id;
                     entry.seq = seq;
+                    entry.badge_only = badge_only;
                 } else if self.state.pending_clears.len() < MAX_PENDING_CLEARS {
                     self.state.pending_clears.push(PendingClear {
                         collapse_key,
                         panel_id,
                         seq,
+                        badge_only,
                     });
                 }
                 continue;
             }
             self.state.remove_times.push(now);
-            out.push(self.build_clear(&collapse_key, &panel_id, seq));
+            out.push(self.build_clear(&collapse_key, &panel_id, seq, badge_only));
         }
         out
     }
@@ -570,12 +599,17 @@ impl PushAlertScheduler {
         while self.state.remove_times.len() < REMOVES_PER_HOUR && !self.state.pending_clears.is_empty() {
             let pending = self.state.pending_clears.remove(0);
             self.state.remove_times.push(now);
-            out.push(self.build_clear(&pending.collapse_key, &pending.panel_id, pending.seq));
+            out.push(self.build_clear(
+                &pending.collapse_key,
+                &pending.panel_id,
+                pending.seq,
+                pending.badge_only,
+            ));
         }
         out
     }
 
-    fn build_clear(&self, collapse_key: &str, panel_id: &str, seq: u64) -> OutboundPush {
+    fn build_clear(&self, collapse_key: &str, panel_id: &str, seq: u64, badge_only: bool) -> OutboundPush {
         let panel_unhandled_count = if collapse_key == DIGEST_COLLAPSE_KEY {
             0
         } else {
@@ -583,7 +617,7 @@ impl PushAlertScheduler {
         };
         OutboundPush {
             push_id: hash16(&format!("clear:{collapse_key}:{seq}")),
-            panel_collapse_id: hash16(collapse_key),
+            panel_collapse_id: (!badge_only).then(|| hash16(collapse_key)),
             panel_label: String::new(),
             workspace_label: None,
             prompt_label: "",
@@ -620,7 +654,7 @@ impl PushAlertScheduler {
         self.state.alert_times.push(now);
         Some(OutboundPush {
             push_id: hash16(&format!("alert:{prompt_id}:{alert_generation}")),
-            panel_collapse_id: hash16(&panel_key),
+            panel_collapse_id: Some(hash16(&panel_key)),
             panel_label,
             workspace_label,
             prompt_label,
@@ -657,7 +691,7 @@ impl PushAlertScheduler {
         self.state.alert_times.push(now);
         Some(OutboundPush {
             push_id: hash16(&digest_key),
-            panel_collapse_id: hash16(DIGEST_COLLAPSE_KEY),
+            panel_collapse_id: Some(hash16(DIGEST_COLLAPSE_KEY)),
             panel_label: first.panel_label,
             workspace_label: first.workspace_label,
             prompt_label: "Multiple prompts waiting",
@@ -700,10 +734,12 @@ impl PushAlertScheduler {
             return;
         }
         self.state.snoozes.retain(|entry| entry.until > now);
+        let snoozes = &self.state.snoozes;
         for item in self.state.unhandled.values_mut() {
             if expired
                 .iter()
                 .any(|scope| scope_matches(scope, &item.prompt_id, &item.panel_id))
+                && !is_snoozed_in(snoozes, &item.prompt_id, &item.panel_id, now)
             {
                 if item.notified_generation == Some(item.alert_generation) {
                     item.alert_generation = item.alert_generation.saturating_add(1);

@@ -43,25 +43,37 @@ transport seals and signs them.
 5. **Clear updates have their own ceiling.** Outbound `badge` and
    `panel_unhandled_count` count only notified prompts, so silent clear/badge
    updates (`remove = true`) are emitted only for prompts that were previously
-   sent to the device (targeting `panel:<id>` for individual alerts and
-   `digest:home` when the last prompt in a digest resolves) and use a separate
-   60/hour sliding window so resolving a prompt after an alert burst can still
-   request banner removal and a badge update.
+   sent to the device (targeting `panel:<id>` only when the last individually
+   notified prompt on that panel clears, omitting `panel_collapse_id` for
+   silent badge-only updates when another notified prompt remains on that
+   panel, and targeting `digest:home` when the last prompt in a digest
+   resolves) and use a separate 60/hour sliding window so resolving a prompt
+   after an alert burst can still request banner removal and a badge update.
 6. **Disabled until configured.** No alert leaves the home unless an away
    device registers a push target.
 7. **Strict wire validation.** `push-target-v1` messages require HTTPS relay
-   URLs, 32-byte sealing keys, bounded IDs, valid snooze scopes, bounded state
-   lists (`256`), and valid quiet-hours ranges and IANA timezone names before
-   entering application state.
+   URLs without userinfo, query strings, or fragments, base64url device IDs,
+   32-byte sealing keys, bounded IDs, valid snooze scopes, paired canonical
+   base64url home signing identity fields (`home_key_id`,
+   `home_signing_public_key`), bounded state and acked-command lists (`256`),
+   and consistent quiet-hours ranges and timezone validation before entering
+   application state.
 8. **Sealed outbound transport and private local state.** Outbound alert
-   metadata is sealed with `crypto_box` before leaving the home, signed with
-   the home's Ed25519 seed (`0600` atomic store), and posted only over
-   `https://`. Silent clears omit `enc`/`ct`, and temporary relay responses
+   metadata is sealed with ephemeral X25519 + HKDF-SHA256 (`horizon-push-seal/v1`)
+   + ChaCha20-Poly1305 (`ring`) before leaving the home, signed with the home's
+   Ed25519 seed (persisted via unique `create_new` temp files created with mode
+   `0600` on Unix and atomic rename), and posted only over `https://` with
+   redirects disabled (`max_redirects(0)`) so `3xx` responses cannot downgrade
+   TLS or leak `Horizon-Push-Auth`. Silent clears omit `enc`/`ct` (and
+   badge-only updates omit `panel_collapse_id`), and temporary relay responses
    (`409`/`429`/`5xx`) keep the bounded delivery queue intact for retry.
-9. **Hub capability gating.** `horizon-hub` advertises `push-target-v1` only
-   when the embedded home supplies a bounded channel, accepts requests only from
-   non-publisher away sessions (`Full` or `ViewAndApprove` without a node
-   grant), and drops replies if the requesting session disconnects.
+9. **Hub capability gating and ordered delivery.** `horizon-hub` advertises
+   `push-target-v1` only when the embedded home supplies a bounded channel,
+   accepts requests only from non-publisher away sessions (`Full` or
+   `ViewAndApprove` without a node grant), buffers pipelined client calls in a
+   bounded per-session FIFO queue (`16`), sequences call replies and broadcasts
+   monotonically so stale broadcasts never overwrite newer replies, and drops
+   replies if the requesting session disconnects.
 
 ## What the code does not guarantee
 

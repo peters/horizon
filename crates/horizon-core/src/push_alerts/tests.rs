@@ -111,6 +111,7 @@ fn alert_cap_bundles_digest_without_dropping_and_clears_stay_separate() {
     // Resolving p12 updates the badge while keeping the digest banner until p13 resolves.
     let first_digest_clear = sched.resolve_prompt("p12", 10_021 + RATE_WINDOW_SECS);
     assert_eq!(first_digest_clear.len(), 1);
+    assert!(first_digest_clear[0].panel_collapse_id.is_none());
     assert_ne!(first_digest_clear[0].panel_collapse_id, digest[0].panel_collapse_id);
     assert_eq!(first_digest_clear[0].badge, 12);
 
@@ -325,4 +326,101 @@ fn quiet_hours_defer_bundle_digest_and_let_longer_snooze_win() {
     let late = sched.poll(after_snooze, away);
     assert_eq!(late.len(), 1);
     assert_eq!(late[0].badge, 3);
+}
+
+#[test]
+fn clear_prompt_keeps_panel_banner_while_another_notified_prompt_remains_on_panel() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    sched.record_prompt(prompt("p1", "panel-a"), 1000, away).expect("p1");
+    sched.record_prompt(prompt("p2", "panel-a"), 1000, away).expect("p2");
+    let sent = sched.poll(1020, away);
+    assert_eq!(sent.len(), 2);
+    let expected_collapse = Some(hash16("panel:panel-a"));
+    assert_eq!(sent[0].panel_collapse_id, expected_collapse);
+    assert_eq!(sent[1].panel_collapse_id, expected_collapse);
+
+    // Clearing p1 while p2 is still open & notified emits a silent badge update without panel_collapse_id.
+    let first_clear = sched.resolve_prompt("p1", 1030);
+    assert_eq!(first_clear.len(), 1);
+    assert!(first_clear[0].remove);
+    assert_eq!(first_clear[0].panel_collapse_id, None);
+    assert_eq!(first_clear[0].badge, 1);
+    assert_eq!(first_clear[0].panel_unhandled_count, 1);
+
+    // Clearing the LAST notified prompt on panel-a targets panel:panel-a for banner removal.
+    let last_clear = sched.mark_handled("p2", 1040);
+    assert_eq!(last_clear.len(), 1);
+    assert!(last_clear[0].remove);
+    assert_eq!(last_clear[0].panel_collapse_id, expected_collapse);
+    assert_eq!(last_clear[0].badge, 0);
+    assert_eq!(last_clear[0].panel_unhandled_count, 0);
+}
+
+#[test]
+fn expiring_prompt_snooze_does_not_bump_generation_while_outer_snooze_is_active() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    sched.record_prompt(prompt("p1", "panel-a"), 1000, away).expect("p1");
+    let first = sched.poll(1020, away);
+    assert_eq!(first.len(), 1);
+    assert_eq!(sched.unhandled_items()[0].alert_generation, 1);
+
+    // Prompt snooze expires at 1500; panel snooze lasts until 2000; home snooze lasts until 2500.
+    sched
+        .snooze_until(&SnoozeScope::Prompt("p1".into()), 1500, 1030)
+        .expect("prompt snooze");
+    sched
+        .snooze_until(&SnoozeScope::Panel("panel-a".into()), 2000, 1030)
+        .expect("panel snooze");
+    sched.snooze_until(&SnoozeScope::Home, 2500, 1030).expect("home snooze");
+
+    // Prompt snooze expires while panel + home snoozes remain active: generation stays 1 and eligible_at stays None.
+    assert!(sched.poll(1500, away).is_empty());
+    let item = sched.unhandled_items()[0];
+    assert_eq!(item.alert_generation, 1);
+    assert_eq!(item.eligible_at, None);
+
+    // Panel snooze expires while home snooze remains active: generation still stays 1.
+    assert!(sched.poll(2000, away).is_empty());
+    let item = sched.unhandled_items()[0];
+    assert_eq!(item.alert_generation, 1);
+    assert_eq!(item.eligible_at, None);
+
+    // Home snooze expires at 2500: generation increments once (1 -> 2) and re-alerts immediately.
+    let re_alert = sched.poll(2500, away);
+    assert_eq!(re_alert.len(), 1);
+    assert_eq!(sched.unhandled_items()[0].alert_generation, 2);
+}
+
+#[test]
+fn to_wire_state_populates_signing_identity_and_bounds_acked_request_ids() {
+    let mut sched = PushAlertScheduler::new();
+    let away = Presence::default();
+    sched.record_prompt(prompt("p1", "panel-a"), 1000, away).expect("p1");
+    let persisted = store::PersistedPushState::generate().expect("gen");
+    let key_id = persisted.home_key_id_b64u();
+    let pub_key = persisted.signing_public_key_b64u().expect("pub");
+    let acked: Vec<String> = (0..(horizon_sync_protocol::MAX_PUSH_STATE_ITEMS + 5))
+        .map(|i| format!("req-{i}"))
+        .collect();
+    let wire = sched.to_wire_state(
+        "home-1",
+        true,
+        &["handled-1".into()],
+        Some(PushHomeIdentity {
+            home_key_id: &key_id,
+            home_signing_public_key: &pub_key,
+        }),
+        &acked,
+    );
+    wire.validate().expect("valid wire state");
+    assert_eq!(wire.home_key_id, key_id);
+    assert_eq!(wire.home_signing_public_key, pub_key);
+    assert_eq!(
+        wire.acked_request_ids.len(),
+        horizon_sync_protocol::MAX_PUSH_STATE_ITEMS
+    );
+    assert_eq!(wire.acked_request_ids.first().map(String::as_str), Some("req-5"));
+    assert_eq!(wire.acked_request_ids.last().map(String::as_str), Some("req-260"));
 }
