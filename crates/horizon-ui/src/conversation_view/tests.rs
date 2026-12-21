@@ -452,8 +452,9 @@ fn virtualized_4096_block_document_paints_fast_after_warmup() {
     let avg_ms = start.elapsed().as_secs_f64() * 1000.0 / 20.0;
     assert_eq!(view.layout_stats().misses, 0, "steady-state frames must hit cache");
 
-    // In release/profiling builds this must be well under 4 ms; in opt-level=1 test
-    // builds keep a safe upper bound so slow CI VMs never flake.
+    // In release/profiling builds this must be well under 4 ms; in test builds
+    // (horizon-ui at opt-level=0, egui at opt-level=1) keep a safe upper bound
+    // so slow CI VMs never flake.
     let limit_ms = if cfg!(debug_assertions) { 50.0 } else { 4.0 };
     assert!(
         avg_ms < limit_ms,

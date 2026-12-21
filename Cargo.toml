@@ -158,10 +158,15 @@ strip = true
 # incremental and CI compiles avoid LLVM optimization passes on frequently
 # changed code, while optimizing third-party dependencies that dominate test
 # runtime (egui layout passes, deflate and base64 on frames, crypto).
+# `horizon-conversation` stays at level 1 because its SGR/differential stress
+# tests and downstream conversation paging tests are CPU-bound inside the crate.
 # `ring` and `sha2` stay at level 3 for Ed25519 and hashing hot paths.
 # See docs/architecture/test-profile.md and
 # docs/testing/reports/2026-10-24-test-suite-durations.md.
 [profile.test.package."*"]
+opt-level = 1
+
+[profile.test.package.horizon-conversation]
 opt-level = 1
 
 [profile.test.package.ring]
