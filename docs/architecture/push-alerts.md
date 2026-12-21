@@ -59,8 +59,16 @@ Device Sync transport follow in a separate change.
   `PushTargetClear`, `PushAlertCommand` (`Snooze`, `Wake`, `MarkHandled` with
   client request ID), and `PushAlertState` (bounded snapshot of unhandled
   entries, active snoozes, handled-but-open prompt IDs, quiet hours, and
-  target-configured flag). Hub relay and sealing transport follow in a
-  separate change.
+  target-configured flag). `push_alerts::relay` seals alert payloads with
+  `crypto_box::seal`, splits ephemeral key (`enc`) and ciphertext (`ct`) in
+  base64url, signs requests with Ed25519 (`Horizon-Push-Auth` over
+  `horizon-push/v1`), enforces `https://` URLs (loopback only in unit tests),
+  and maps `2xx` to delivered, `409`/`429`/`5xx`/transport failures to retry,
+  and `410` to token-gone. `push_alerts::store` persists the signing seed,
+  registered target, snapshot, pending deliveries (capped at `256`),
+  handled-while-open prompt IDs, and idempotent command IDs (capped at `256`)
+  atomically with `0600` permissions. Hub routing and `AttentionBoard` wiring
+  follow in a separate change.
 - **Durable handling:** every open prompt stays persisted in
   `PushAlertSnapshot` until `resolve_prompt` (answered/closed from any device)
   or `mark_handled` (explicit user action). Snapshot reload preserves open
@@ -108,3 +116,7 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   quiet-hours end.
 - `push-target-v1` wire round-trip and validation bounds in
   `horizon-sync-protocol::push_target`.
+- Sealed `crypto_box` round-trip, Ed25519 `Horizon-Push-Auth` canonical
+  signature verification, `remove: true` omitting `enc`/`ct`, HTTPS enforcement,
+  HTTP status mapping (`202`, `409`, `429`, `503`, `410`, `401`), and atomic
+  `0600` store persistence with bounded queues in `push_alerts::{relay,store}`.
