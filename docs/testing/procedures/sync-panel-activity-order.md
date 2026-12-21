@@ -77,7 +77,7 @@ sidebar.
 1. Run the core test.
 
    ```bash
-   cargo nextest run -p horizon-core --test sync_board_actions -E 'test(panel_last_activity)'
+   cargo nextest run -p horizon-core --test sync -E 'test(board_actions::panel_last_activity)'
    ```
 
    Result: The test passes. A change of only the activity time reaches each

@@ -87,6 +87,11 @@ class SelectionTests(unittest.TestCase):
                 "src/cloud_runtime/deployment/mod.rs",
                 "tests/session_lifecycle.rs",
                 "tests/common/mod.rs",
+                "tests/sync/main.rs",
+                "tests/sync/browser.rs",
+                "tests/sync/home_service/settings.rs",
+                "tests/sync/home_service/mod.rs",
+                "tests/sync/fixture.txt",
                 "examples/deploy.rs",
                 "examples/navigate.json",
                 "examples/cloud_deploy/main.rs",
@@ -123,6 +128,34 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(
             self.select("crates/demo/tests/common/mod.rs"),
             focus.Selection("demo", ("tests", None)),
+        )
+
+    def test_directory_integration_root_runs_whole_target(self):
+        self.assertEqual(
+            self.select("crates/demo/tests/sync/main.rs"),
+            focus.Selection("demo", ("test", "sync")),
+        )
+
+    def test_directory_integration_submodule_gets_a_filter(self):
+        self.assertEqual(
+            self.select("crates/demo/tests/sync/browser.rs"),
+            focus.Selection("demo", ("test", "sync"), ("browser::",)),
+        )
+
+    def test_directory_integration_nested_submodule_gets_full_filter(self):
+        self.assertEqual(
+            self.select("crates/demo/tests/sync/home_service/settings.rs"),
+            focus.Selection("demo", ("test", "sync"), ("home_service::settings::",)),
+        )
+        self.assertEqual(
+            self.select("crates/demo/tests/sync/home_service/mod.rs"),
+            focus.Selection("demo", ("test", "sync"), ("home_service::",)),
+        )
+
+    def test_directory_integration_fixture_runs_whole_target(self):
+        self.assertEqual(
+            self.select("crates/demo/tests/sync/fixture.txt"),
+            focus.Selection("demo", ("test", "sync")),
         )
 
     def test_example_is_its_own_target(self):

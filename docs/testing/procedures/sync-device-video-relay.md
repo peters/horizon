@@ -80,7 +80,7 @@ plumbing preserves JPEG behavior and refuses H.264 in the JPEG decoder.
 1. Run the core device sync tests:
 
    ```bash
-   cargo test -p horizon-core --test sync_device
+   cargo test -p horizon-core --test sync device::
    ```
 
    Result: All tests pass. `clamp_device_watch_targets` keeps H.264 when

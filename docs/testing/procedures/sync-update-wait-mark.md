@@ -79,7 +79,7 @@ show the `Update` mark and its reason in the sidebar.
 1. Run the core test.
 
    ```bash
-   cargo nextest run -p horizon-core --test sync_board_actions -E 'test(panel_agent_update_wait)'
+   cargo nextest run -p horizon-core --test sync -E 'test(board_actions::panel_agent_update_wait)'
    ```
 
    Result: The test passes. A change of only `agent_update_wait`, including a

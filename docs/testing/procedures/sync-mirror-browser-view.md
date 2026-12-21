@@ -347,7 +347,7 @@ in the browser panel.
 1. On an idle machine, run the frame rate measurement test:
 
    ```sh
-   cargo test -p horizon-core --test sync_browser_frame_rate -- --ignored --nocapture
+   cargo test -p horizon-core --test sync browser_frame_rate:: -- --ignored --nocapture
    ```
 
    Result: The output shows `requested=10 delivered=<x.x>` and

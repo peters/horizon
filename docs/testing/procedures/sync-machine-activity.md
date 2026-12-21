@@ -44,7 +44,7 @@ future values and must never compute billing from them.
    timestamps.
 
    ```bash
-   cargo nextest run -p horizon-core --test sync_board_actions -E 'test(machine_activity)'
+   cargo nextest run -p horizon-core --test sync -E 'test(board_actions::machine_activity)'
    ```
 
    Result: All tests pass. The publisher sends `started_at_ms` and
