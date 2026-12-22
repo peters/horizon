@@ -3049,7 +3049,13 @@ board for the run before and the run after.
   10. At the end of the conversation, type six lines in the composer. Then
       delete them.
       Result: the text moves up when the composer grows. It does not move down
-      when the composer shrinks.
+      when the composer shrinks, if the free space below the last message is at
+      most 20 % of the message area.
+      Then type 20 lines and delete them. Keep the pointer out of the messages.
+      Result: a larger space gets smaller in one smooth move down, and at most
+      20 % of the message area stays free. Do this step again with a word
+      selected in the last reply.
+      Result: the text does not move until you remove the selection.
   11. Set the panel height to a larger value.
       Result: the message area fills with text. No free space stays below the
       last message.

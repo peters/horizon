@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use egui::epaint::{ClippedShape, Shape};
-use egui::{Context, Pos2, RawInput, Rect, Vec2, ViewportId};
+use egui::{Context, Event, Pos2, RawInput, Rect, Vec2, ViewportId};
 use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Node};
 
 use crate::test_egui::DiscardTextures as _;
@@ -55,21 +55,50 @@ pub(super) fn capture_frame(
     options: ConversationViewOptions,
     embed_painter: &mut dyn EmbedPainter,
 ) -> FrameCapture {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        time: Some(clock.next_time()),
+        predicted_dt: 1.0 / 60.0,
+        ..RawInput::default()
+    };
+    capture_input(ctx, input, view, doc, options, embed_painter)
+}
+
+/// [`capture_default`] with the input `events`.
+pub(super) fn capture_with_events(
+    ctx: &Context,
+    clock: &mut SteppedClock,
+    size: Vec2,
+    view: &mut ConversationView,
+    doc: &ConversationDocument,
+    options: ConversationViewOptions,
+    events: Vec<Event>,
+) -> FrameCapture {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        time: Some(clock.next_time()),
+        predicted_dt: 1.0 / 60.0,
+        events,
+        ..RawInput::default()
+    };
+    capture_input(ctx, input, view, doc, options, &mut PlaceholderEmbedPainter)
+}
+
+fn capture_input(
+    ctx: &Context,
+    input: RawInput,
+    view: &mut ConversationView,
+    doc: &ConversationDocument,
+    options: ConversationViewOptions,
+    embed_painter: &mut dyn EmbedPainter,
+) -> FrameCapture {
     let mut output = ConversationViewOutput::default();
     let full = ctx
-        .run_ui(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
-                time: Some(clock.next_time()),
-                predicted_dt: 1.0 / 60.0,
-                ..RawInput::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    output = view.show_with_embed_painter(ui, doc, options, embed_painter);
-                });
-            },
-        )
+        .run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                output = view.show_with_embed_painter(ui, doc, options, embed_painter);
+            });
+        })
         .discard_textures();
     let repaint_delay = full
         .viewport_output

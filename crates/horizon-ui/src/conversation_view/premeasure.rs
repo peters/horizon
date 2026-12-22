@@ -19,7 +19,7 @@ use super::cache::CachedBlockLayout;
 use super::inline::GalleyPool;
 use super::style::ConversationMetrics;
 use super::viewport::block_layout_cache_key;
-use super::virtual_list::{AnchorRestoreMode, ScrollAnchor, VirtualListState};
+use super::virtual_list::{AnchorRestoreMode, ScrollAnchor, SpaceMotion, VirtualListState};
 use super::{ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
 
 /// Bounded number of local pre-measure iterations per frame.
@@ -71,6 +71,12 @@ impl EmbedPainter for SizingEmbedPainter<'_> {
 }
 
 impl ConversationView {
+    /// Whether the view removes the surplus of the space below the end now.
+    #[cfg(test)]
+    pub(crate) const fn is_closing_space(&self) -> bool {
+        self.virtual_list.is_closing_space()
+    }
+
     /// Measure any unmeasured blocks or changed embeds intersecting the viewport
     /// (plus overscan) before `ScrollArea::show_viewport`, keeping the active
     /// anchor or tail-follow position exact in the same frame.
@@ -91,11 +97,11 @@ impl ConversationView {
         content_pad_y: f32,
     ) -> f32 {
         let scroll_pad_top = metrics.scroll_pad_top;
-        let now = ui.input(|input| input.time);
-        let shrink_in = self
+        let motion = SpaceMotion::read(ui);
+        let change_in = self
             .virtual_list
-            .update_tail_slack(viewport_height, content_pad_y, scroll_pad_top, now);
-        if let Some(seconds) = shrink_in {
+            .update_tail_slack(viewport_height, content_pad_y, scroll_pad_top, motion);
+        if let Some(seconds) = change_in {
             ui.ctx().request_repaint_after(Duration::from_secs_f64(seconds));
         }
         let scroll_area_y = VirtualListState::scroll_area_offset_y(ui, self.id_salt);
@@ -166,7 +172,7 @@ impl ConversationView {
             self.virtual_list.flush_offsets(metrics.block_gap);
             let _ = self
                 .virtual_list
-                .update_tail_slack(viewport_height, content_pad_y, scroll_pad_top, now);
+                .update_tail_slack(viewport_height, content_pad_y, scroll_pad_top, motion);
 
             let next_paint_y = self.resolve_premeasure_target_y(
                 paint_y,

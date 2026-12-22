@@ -1433,8 +1433,14 @@ conversation renderer:
   gets taller when the composer shrinks. A view that follows the end exactly
   then moves the text down. `tail_slack.rs` keeps the first visible message in
   its place and leaves the space below the last message free. New text fills
-  that space before the view scrolls again. After 0.2 seconds at rest, the free
-  space is at most 50 % of the message area. A new panel height, a new width
+  that space before the view scrolls again. At rest, the free space is at most
+  20 % of the message area, because a person sees a larger space as an empty
+  panel. One eased move of 190 ms removes the surplus. It goes in one direction,
+  and new text during the move takes the space that is left. The move starts
+  0.2 seconds after the text got shorter. It waits while a pointer button is
+  down, while text is selected, and until the pointer over the text is still for
+  one second. With animation off, the surplus goes away in one frame. A new
+  panel height, a new width
   or a jump to the end removes the space, because the person asked for a new
   layout. The interface rounds each position to 1/32 point. Growth of the space
   of at most 0.1 points in a frame is rounding, not shorter text, and the view
@@ -1550,9 +1556,9 @@ conversation renderer:
 - **Stated limits.** If the anchored block itself is evicted from the loaded
   document and no message near it survives, `restore_anchor` resets the view to
   the top (`0.0`, or the top of loaded content right below any unloaded top
-  reserve). At the end of a conversation, the text moves down one time when the
-  free space is more than 50 % of the message area after 0.2 seconds at rest,
-  and when a redraw takes more than 0.2 seconds. On a live
+  reserve). At the end of a conversation, the text moves down one time, with an
+  eased move, when the free space at rest is more than 20 % of the message area,
+  and without one when a redraw takes more than 0.2 seconds. On a live
   width drag, `LayoutInputs` restores the anchor by `within_fraction` within
   the same block rather than clamping pixel offsets.
 
@@ -3984,7 +3990,9 @@ checks the row above the list, the return to the remembered place, and that a
 person who scrolled in between does not go back. Boundary cases: `cargo nextest run -p horizon-ui -- anchor_tests::changed_ids` checks
 repeated messages, a changed anchor and removed text, and
 `cargo nextest run -p horizon-ui -- anchor_tests::end_space` checks the limits
-of the free space.
+of the free space: the surplus goes away in one move and in one direction, and
+the move waits for the pointer and for a selection. The jump tests count the
+frames of this move separately (`closing_moves`).
 
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and

@@ -36,7 +36,7 @@ mod tail_slack;
 
 pub use scroll_state::ScrollFrameFinish;
 pub use surviving_anchor::PlaceFit;
-pub(super) use tail_slack::REDRAW_SECONDS;
+pub(super) use tail_slack::{REDRAW_SECONDS, SpaceMotion};
 
 use horizon_conversation::BlockId;
 

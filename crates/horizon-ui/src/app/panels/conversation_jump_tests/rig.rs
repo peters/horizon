@@ -46,6 +46,8 @@ pub(super) struct Sample {
     pub(super) viewport: Rect,
     /// Width of the reading column.
     pub(super) column: f32,
+    /// The view removes surplus space below the end in one eased move.
+    pub(super) closing_space: bool,
     pub(super) revision: u64,
     pub(super) generation: u64,
 }
@@ -84,6 +86,8 @@ pub(super) struct Rig {
     pub(super) jumps: Vec<Jump>,
     /// Changes of the column width that no change of the panel width asked for.
     pub(super) column_changes: Vec<f32>,
+    /// Movements of the text while the view removes surplus space below the end.
+    pub(super) closing_moves: Vec<f32>,
     trace: bool,
 }
 
@@ -136,6 +140,7 @@ impl Rig {
             last: None,
             jumps: Vec::new(),
             column_changes: Vec::new(),
+            closing_moves: Vec::new(),
             trace: std::env::var_os("HORIZON_JUMP_TRACE").is_some(),
         };
         rig.settle_unrecorded();
@@ -474,6 +479,7 @@ impl Rig {
             offset: view.scroll_offset_y(),
             viewport,
             column: column.span(),
+            closing_space: view.is_closing_space(),
             revision: doc.revision,
             generation: panel.conversation().history_generation(),
         })
@@ -533,6 +539,9 @@ impl Rig {
             None => push(JumpKind::Lost, now.viewport.height(), ""),
             Some((text, moved)) if !now.following && !last.following && moved.abs() > 1.0 => {
                 push(JumpKind::Anchor, moved, text);
+            }
+            Some((_, moved)) if now.closing_space && now.following && moved >= 0.0 => {
+                self.closing_moves.push(moved);
             }
             Some((text, moved)) if now.following && last.following && moved > 1.0 => {
                 push(JumpKind::Reverse, moved, text);
