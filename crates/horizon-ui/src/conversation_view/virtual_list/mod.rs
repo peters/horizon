@@ -117,6 +117,8 @@ pub struct BlockSlot {
     pub y_start: f32,
     pub height: f32,
     pub measured: bool,
+    /// The height that `virtual_list/estimate.rs` gives for this content.
+    pub estimate: f32,
     pub has_embed: bool,
     pub embed_height_sum: f32,
 }

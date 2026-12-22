@@ -3260,6 +3260,7 @@ board for the run before and the run after.
      Result: the panel stays in **Terminal** after the answer.
   8. Connect with **View & approve** and repeat steps 1 to 3.
      Result: the notice explains that terminal input needs **Full access**.
+     A key in the terminal sends no answer.
   9. Connect with **Full access** again. Send a message that makes the agent
      ask for a permission after some seconds. Keep the keyboard focus in the
      empty field. When the prompt opens, type `yp1` and look at the terminal.
@@ -3270,8 +3271,7 @@ board for the run before and the run after.
      draft again and gives the reason. Type `yp1` again. Result: the text goes
      to the field and the prompt stays open. Click in the terminal and press
      the key for **No**. Result: the prompt closes.
-     A key in the terminal sends no answer.
-  9. Repeat with a complete numbered question form from CV-132, then
+  10. Repeat with a complete numbered question form from CV-132, then
      switch to the permission prompt and back. On both roles the question
      gives **Check Terminal** when space allows. Only the permission
      request gets the approval notice. Check both tooltips at both widths.
@@ -4030,6 +4030,20 @@ board for the run before and the run after.
      of 80 characters with slashes in inline code. Look at Conversation
      during the reply.
      Result: the sentence does not become a code block at any time.
+  4. Ask Agy or Claude Code for a numbered list of 12 items with two lines
+     below each item. Look at Conversation when item 10 arrives.
+     Result: the first digit of the number does not become a paragraph below
+     the list.
+- **CV-190** Check the text above a tall Agy form (`CONV-190`).
+  1. Run `cargo nextest run --locked -p horizon-ui -- conversation_jump_tests::covered`.
+     Result: all tests pass. Each `JUMPS|` line shows a count of 0.
+  2. In an isolated test panel of 100 columns, ask Agy for a reply of 60 lines.
+     Then ask it to run a command of eight lines that needs a permission.
+     Result: the form opens. The full reply is in Conversation, and its text does
+     not move down.
+  3. Scroll up in the reply. Then select an answer.
+     Result: the text does not move when the form closes. No row of the reply is
+     missing, and no row occurs two times.
 
 - **CV-158** Check a Claude start notice without its logo (`CONV-158`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_start_notice`.

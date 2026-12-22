@@ -536,6 +536,7 @@ fn test_multi_card(option_count: usize, free_text_option: Option<usize>, tab_cou
         active_tab: None,
         has_cursor: true,
         focus: QuestionFocus::Choice,
+        is_answered: false,
     })
 }
 

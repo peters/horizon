@@ -286,6 +286,29 @@ fn a_list_marker_without_text_is_an_item() {
     assert_eq!(outline(&answer), ["text:The number of beds:", "text:42."]);
 }
 
+/// A program can draw the first digit of `10.` one step before the rest. Digits
+/// directly below the words of an item can also be more words of that item.
+#[test]
+fn the_first_digits_of_the_next_number_are_not_a_paragraph_below_the_list() {
+    let above: Vec<String> = (1..=9).map(|number| format!("  {number}. bed {number}")).collect();
+    for (kind, marker) in [
+        (AgentKind::Claude, "\x1b[0;38;2;255;255;255m● \x1b[0m"),
+        (AgentKind::Codex, "\x1b[0;2m• \x1b[0m"),
+    ] {
+        for last in ["1", "10", "10."] {
+            let text = format!("{marker}The beds:\n\n{}\n  {last}", above.join("\n"));
+            let document = document(kind, &text);
+            let Some(BlockBody::Agent(nodes)) = document.blocks.last().map(|block| &block.body) else {
+                panic!("{kind:?}: {document:#?}");
+            };
+            assert!(
+                matches!(nodes.as_slice(), [Node::Paragraph(_), Node::List { .. }]),
+                "{kind:?} {last:?}: {nodes:#?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn pages_and_streamed_steps_agree_with_the_full_document() {
     for (kind, reply) in [

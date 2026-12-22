@@ -302,7 +302,7 @@ pub(super) fn show_active_card(
                 actions,
             )
         } else {
-            show_question_card(ui, card, question, enabled, card_notice, actions)
+            show_question_card(ui, card, props.agent_kind, question, enabled, card_notice, actions)
         };
         measure.key = key;
         measure.settle_fixed_heights(ui, with_composer, alone);

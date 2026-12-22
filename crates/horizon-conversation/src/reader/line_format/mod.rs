@@ -2,6 +2,7 @@
 //! (Codex, Agy, and Grok).
 
 mod agy_activity;
+mod agy_covered;
 mod agy_rows;
 mod agy_screen;
 mod tail_card;
@@ -51,6 +52,7 @@ mod codex_tool_header;
 mod codex_tool_rows;
 mod hook_notice;
 
+pub use agy_covered::AgyCoveredRows;
 use codex_queue::QuestionTail;
 pub(in crate::reader) use codex_replay::replay_start;
 use codex_tool_rows::codex_tool_header;

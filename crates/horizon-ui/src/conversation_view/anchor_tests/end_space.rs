@@ -1,12 +1,12 @@
 //! A conversation that gets shorter at its end does not pull the text down.
 
 use egui::{Context, Event, Vec2};
-use horizon_conversation::ConversationDocument;
+use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Node};
 
 use crate::test_egui::with_theme;
 use crate::theme::ResolvedTheme;
 
-use super::super::tests::test_ctx;
+use super::super::tests::{plain, test_ctx};
 use super::super::{ConversationView, ConversationViewOptions};
 use super::{
     FrameCapture, SteppedClock, assert_exact_y, assert_idle_zero_repaints, capture_with_events, find_text_rect,
@@ -305,4 +305,35 @@ fn a_conversation_that_fits_in_the_view_has_no_space() {
     follower.show(&doc_with_end(2, 4, 1));
     follower.show(&doc_with_end(2, 1, 2));
     assert!(follower.slack().abs() < f32::EPSILON);
+}
+
+/// A conversation with a last reply of `lines` code lines and a sentence.
+fn doc_with_script(lines: usize, sentence: &str, revision: u64) -> ConversationDocument {
+    let mut blocks = make_uniform_blocks(100, 4, 1);
+    let script = Node::Code {
+        language: Some("sh".to_owned()),
+        text: vec!["read-gauge --pier 12"; lines].join("\n"),
+        tokens: Vec::new(),
+    };
+    blocks.push(Block {
+        id: BlockId::new(104),
+        body: BlockBody::Agent(vec![script, Node::Paragraph(vec![plain(sentence)])]),
+    });
+    make_doc(blocks, revision)
+}
+
+#[test]
+fn only_a_cut_reply_loses_the_text_at_the_end() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut follower = Follower::new(1306);
+    let base = doc_with_script(140, "The pier is", 1);
+    for _ in 0..4 {
+        follower.show(&base);
+    }
+    let more_words = doc_with_script(140, "The pier is ready now.", 2);
+    assert!(!follower.view.loses_tail_text(&more_words), "one more word");
+    for lines in [100, 40, 10] {
+        let cut = doc_with_script(lines, "The pier is ready now.", 3);
+        assert!(follower.view.loses_tail_text(&cut), "{lines} of 140 lines are left");
+    }
 }

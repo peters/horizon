@@ -112,6 +112,7 @@ fn an_activity_row_without_its_key_hint_is_the_same_tool_row() {
         "Read 1 file",
         "Ran 1 shell command",
         "Searched for 1 pattern, read 2 files, ran 1 shell command",
+        "Read 1 file, listed 1 directory",
         "Reading 2 files…",
         "Called garden 3 times",
         "Called garden",

@@ -5,7 +5,7 @@ use horizon_conversation::{AssetRef, BlockBody, BlockId, ConversationDocument};
 
 use super::super::cache::{LayoutInputs, hash_block_body_meta};
 use super::super::style::ConversationMetrics;
-use super::estimate::estimate_block_height;
+use super::estimate::{estimate_block_height, height_after_change};
 use super::{AnchorRestoreMode, BlockSlot, ScrollPin, VirtualListState};
 
 /// Height delta threshold (in logical points) below which an already-measured
@@ -354,6 +354,7 @@ impl VirtualListState {
                     y_start: 0.0,
                     height: 0.0,
                     measured: true,
+                    estimate: 0.0,
                     has_embed: false,
                     embed_height_sum: 0.0,
                 });
@@ -363,10 +364,11 @@ impl VirtualListState {
             {
                 next_slots.push(BlockSlot { has_embed, ..prev });
             } else {
+                let estimate = estimate_block_height(&block.body, column_width, metrics, known_image_size);
                 let height = known_heights
                     .get(&content_hash)
                     .copied()
-                    .unwrap_or_else(|| estimate_block_height(&block.body, column_width, metrics, known_image_size));
+                    .unwrap_or_else(|| height_after_change(prev_slot.as_ref(), estimate));
                 if idx + 1 >= doc.blocks.len() {
                     tail_changed = true;
                 }
@@ -376,6 +378,7 @@ impl VirtualListState {
                     y_start: 0.0,
                     height,
                     measured: false,
+                    estimate,
                     has_embed,
                     embed_height_sum: 0.0,
                 });

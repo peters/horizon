@@ -1082,6 +1082,14 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   end are the proof. Do not use the text alone: `42.` can be a full reply,
   and a command can have a long colored string on two rows.
   `tests/text_rows.rs` examines these replies and the two opposite cases.
+- **The next number of a list can arrive one digit at a time (`CONV-157`).**
+  Agy draws `1` and, one step later, `10. Text`. The digit was a paragraph
+  below the list for one step, and the rows below it moved up when it became an
+  item. `document/prose/next_number.rs` remembers the last number of each open
+  level. Digits alone on the last row, in the column of these numbers, are an
+  item without text when they are the start of the next number. With a full
+  stop they must be the full number. Other digits stay text, because a reply can
+  end with a number.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When
@@ -1211,6 +1219,19 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   last row of a thought must stand directly below `▸ Thought for` and have its
   muted color, and a stop notice below a tool stays the result of that tool.
   The live row stays the status, and a message on its way stays in the queue.
+- **Rows below a tall Agy form (`CONV-190`).** Agy draws a form in the place of
+  its composer. When the form is higher, Agy writes the last part of its screen
+  again from the first row, and it does not scroll the terminal. The rows above
+  that part are then in no row of the terminal. The conversation lost them while
+  the form was open, and the text moved. `line_format/agy_covered.rs` remembers
+  the transcript rows of the last screen with a composer. It finds the place of
+  the visible rows in them and gives back the rows above. Rows that go into the
+  scrollback leave the memory, so no row occurs two times. For a taller composer,
+  the first three rows of the screen must be equal as proof. `panel/conversation/covered_rows.rs` keeps
+  one memory for each Agy panel and puts the rows between the scrollback and the
+  screen. The memory holds at most one screen. The terminal itself does not
+  change. Limit: a panel that opens while a form is open has no memory of the
+  rows below it.
 - **A long command in an Agy answer (`CONV-180`).** The label of the answer
   that permits a command again contains the command and can use more than one
   row. The reader joined `ls` and `-v` without a space. In a command, a row
@@ -1662,6 +1683,14 @@ conversation renderer:
   write and print them in the next one. If the document between the two writes
   is too short to hold the text, the view keeps the last painted document for at
   most 0.2 seconds.
+  The view compares the height of the new document with the text on the screen.
+  A block that changed has no measured height yet, so `estimate.rs` gives one.
+  An estimate alone is not good enough: the estimate of a reply with a long
+  script was much lower than the reply. Then one more word looked like a loss of
+  text, and new words came late, and the text moved down when the hold ended.
+  Thus `height_after_change` multiplies the last measured height by the ratio of
+  the new estimate to the last one, and the estimate counts each line of code
+  and each table row. A reply that loses most of its lines still starts the hold.
 - **Frame trace.** `RUST_LOG=horizon::conversation_scroll=trace` writes one event
   for each frame (`scroll_trace.rs`): the offset, the heights, the follow state
   and the screen position of each visible message. An event identifies a message
@@ -2829,7 +2858,10 @@ The conversation view has a text field below the conversation.
   method, or with an empty draft when the panel cannot take a message.
   There a plain Enter in the frame of an edit still sends nothing. If the
   field loses the keyboard first, the waiting text goes into the draft and
-  the waiting Enter is dropped. When the app puts a refused draft back, the
+  the waiting Enter is dropped. The field that stays docked under the
+  terminal has the same order. It also takes the keys that wait from the
+  last frame of Conversation view, so a change to the terminal does not
+  move or lose a letter. When the app puts a refused draft back, the
   caret goes to its end.
 
   An empty draft has shortcut keys: an option key of a card, Space or Tab for a
@@ -3665,6 +3697,26 @@ answer.
    waits for its `\r`. The composer keeps the draft until the home accepts
    the `\r`. If the home refused the text, no `\t` or `\r` goes out, and the
    card shows the reason of the home.
+9. agy takes `Enter` without a tick as an empty answer. For agy, **Submit** is
+   thus off until an option has a tick, and `Enter` writes nothing. An own
+   answer from the field still goes out. Claude Code shows its review page
+   first, which says that the question has no answer. **Submit** stays on
+   there.
+10. **Skip** goes to the next page of a form with several questions. agy gets
+    `Right`. Claude Code gets `\t`, and its last question goes to the review
+    page. On the last question of agy, and on an only question, **Skip** is
+    `Escape`, which closes the form without an answer. `Right` and `\t` keep
+    the ticks as the answer. **Skip** is thus off when an option has a tick
+    and the key goes to a next page.
+
+`question_submit_refusal` and `question_skip_refusal` hold rules 9 and 10. The
+card uses them for its buttons, and the plan of the bytes uses them again, at
+home and on an away device. The plan reads the open question at the time of
+the press, so a card that is behind the terminal sends nothing. Tests:
+`a_submit_without_a_tick_is_refused_where_it_sends_an_empty_answer`,
+`a_skip_that_would_keep_the_ticks_is_refused`,
+`submit_and_skip_use_the_keys_of_the_open_question` and
+`submit_and_skip_are_off_when_their_keys_would_give_a_wrong_answer`.
 
 Limits: a device without this rule still writes a `\r` of its own. The home
 checks the row for such a device after an own answer (`SYNC-172`).
@@ -4276,6 +4328,12 @@ repeated messages, a changed anchor and removed text, and
 of the free space: the surplus goes away in one move and in one direction, and
 the move waits for the pointer and for a selection. The jump tests count the
 frames of this move separately (`closing_moves`).
+`only_a_cut_reply_loses_the_text_at_the_end` and
+`a_changed_block_keeps_the_error_of_its_last_estimate` check the height of a
+changed block: one more word below a script of 140 lines shows at once, and a
+cut script starts the hold. `conversation_jump_tests::long_reply` does the same
+with each agent, and `conversation_jump_tests::list_number` checks the first
+digit of the next list number.
 For a check in the window, `scripts/conversation-smoke/replay_fixture.py --live`
 plays the same sequences. `tall-question` stops after a high card goes away, which
 is the largest free space at rest. `long-group` ends with one long tool group and a
@@ -4356,6 +4414,13 @@ permission prompt, a menu or an open text field, also when the form opens
 between the paste and its `Enter`. Rows of a command that look like answers
 stay in the command. A list with a gap, with two cursors or with an unknown
 last answer has no buttons.
+
+For `CONV-190`, run `cargo nextest run -p horizon-conversation -- agy_covered`
+and `cargo nextest run -p horizon-ui -- conversation_jump_tests::covered`. A
+tall form opens and closes, also while a reply is long and while a person reads
+higher up. The covered rows stay in the conversation in their order, and no text
+moves. Boundary cases: rows that went into the scrollback occur one time, and a
+new width or other text removes the remembered rows.
 
 For `CONV-171` to `CONV-181`, run
 `cargo nextest run -p horizon-conversation --test agy_reply --test agy_lists --test agy_working_rows --test agy_forms`.
@@ -4848,6 +4913,9 @@ For `CONV-162`, run `cargo nextest run -p horizon-ui -- enter_order`. The tests
 put a fast text into one frame with an open question, a permission prompt and
 a suggestion. The draft holds the full text and nothing goes to the terminal.
 The boundary case is an option key alone: it answers in its own frame.
+For the docked field, run `cargo nextest run -p horizon-ui -- open_prompt`. An
+approval opens between the two frames of a fast text: the draft holds the text
+in its order, and nothing goes to the prompt.
 
 For `CONV-163`, run `cargo nextest run -p horizon-ui -- refused_delivery`.
 The tests use a real home and a real away session. They open a permission

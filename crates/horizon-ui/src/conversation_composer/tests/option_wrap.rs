@@ -3,7 +3,9 @@
 //! badge.
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
-use horizon_conversation::{AgentState, ComposerAction, PermissionPrompt, Question, QuestionFocus, QuestionOption};
+use horizon_conversation::{
+    AgentKind, AgentState, ComposerAction, PermissionPrompt, Question, QuestionFocus, QuestionOption, QuestionTab,
+};
 
 use super::prompt_card::sample_command_prompt;
 use super::{ComposerProps, ComposerWidgetState, show};
@@ -770,6 +772,48 @@ fn second_click_of_a_double_click_does_not_answer_the_next_card() {
     let allowed = [ComposerAction::AnswerPermission { option: 1 }];
     assert_eq!(click_answer(&ctx, &mut state, &props, allow), allowed);
     assert_eq!(click_answer(&ctx, &mut state, &props, allow), []);
+}
+
+/// agy takes a submit without a tick as an empty answer, and its key to the
+/// next question keeps the ticks. The away device shows the same card.
+#[test]
+fn submit_and_skip_are_off_when_their_keys_would_give_a_wrong_answer() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let tab = |title: &str| QuestionTab {
+        title: title.to_owned(),
+        answered: false,
+    };
+    let submit = [ComposerAction::SubmitQuestion];
+    let skip = [ComposerAction::SkipQuestion];
+    for (kind, has_tick, tabs, submits, skips) in [
+        (AgentKind::Agy, false, 0, false, true),
+        (AgentKind::Agy, true, 0, true, true),
+        (AgentKind::Agy, false, 2, false, true),
+        (AgentKind::Agy, true, 2, true, false),
+        (AgentKind::Claude, false, 2, true, true),
+        (AgentKind::Claude, true, 2, true, false),
+        (AgentKind::Claude, true, 0, true, true),
+    ] {
+        let mut question = long_question();
+        question.multi_select = true;
+        question.options[1].selected = has_tick;
+        if tabs > 0 {
+            question.tabs = vec![tab("Shore"), tab("Tools")];
+            question.active_tab = Some(0);
+        }
+        let mut props = ComposerProps::new("submit_and_skip");
+        props.agent_state = AgentState::Asking;
+        props.agent_kind = Some(kind);
+        props.question = Some(&question);
+        for (label, action, is_on) in [("Submit", &submit, submits), ("Skip", &skip, skips)] {
+            let mut state = ComposerWidgetState::new();
+            let (ctx, texts) = settled(380.0, &mut state, &props);
+            let target = only(&texts, label).rect.center();
+            let clicked = click_answer(&ctx, &mut state, &props, target);
+            let expected = if is_on { action.as_slice() } else { &[] };
+            assert_eq!(clicked, expected, "{label} {kind:?} tick {has_tick} tabs {tabs}");
+        }
+    }
 }
 
 /// A permission needs a pointer click. A key press on an option that has the

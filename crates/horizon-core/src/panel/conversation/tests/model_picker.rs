@@ -62,6 +62,7 @@ fn all_panel_states() -> [PanelAgentState; 14] {
             active_tab: Some(0),
             has_cursor: true,
             focus: QuestionFocus::Choice,
+            is_answered: false,
         }),
         PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
             option_count: 2,
@@ -70,6 +71,7 @@ fn all_panel_states() -> [PanelAgentState; 14] {
             active_tab: Some(0),
             has_cursor: true,
             focus: QuestionFocus::Choice,
+            is_answered: false,
         }),
         PanelAgentState::QuestionOpen(QuestionCardForm::Review {
             option_count: 2,

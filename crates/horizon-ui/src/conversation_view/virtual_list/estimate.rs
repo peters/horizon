@@ -7,6 +7,7 @@ use super::super::blocks::{
 };
 use super::super::embed::image_embed_total_height;
 use super::super::style::{ConversationMetrics, PROSE_CHAR_EM};
+use super::BlockSlot;
 
 /// Fast, zero-allocation height heuristic for blocks not yet scrolled into view.
 ///
@@ -40,6 +41,21 @@ pub(super) fn estimate_block_height(
             header + opts
         }
         BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => divider_min_height(metrics),
+    }
+}
+
+/// The height of a block whose content changed, before it is measured.
+///
+/// `last` is the slot of the block before the change. A reply that grows keeps
+/// most of its content, so the error of the estimate for the last content is the
+/// best correction of `estimate` for the new content. Without it, one more word
+/// under a long reply can look like the loss of many lines.
+pub(super) fn height_after_change(last: Option<&BlockSlot>, estimate: f32) -> f32 {
+    match last {
+        Some(slot) if slot.measured && slot.height > 0.0 && slot.estimate > 0.0 => {
+            slot.height * (estimate / slot.estimate)
+        }
+        _ => estimate,
     }
 }
 
@@ -117,7 +133,7 @@ fn estimate_nodes_height(
                 }
             }
             Node::Code { text, .. } => {
-                let lines = text.lines().count().clamp(1, 40);
+                let lines = text.lines().count().max(1);
                 #[allow(clippy::cast_precision_loss)]
                 {
                     metrics.code_header_height + 20.0 * metrics.zoom + (lines as f32) * metrics.code_line_height
@@ -126,7 +142,7 @@ fn estimate_nodes_height(
             Node::Table { rows, .. } => {
                 #[allow(clippy::cast_precision_loss)]
                 {
-                    ((rows.len() + 1).min(40) as f32) * (metrics.table_text_size * 1.4 + metrics.table_cell_pad_y * 2.0)
+                    ((rows.len() + 1) as f32) * (metrics.table_text_size * 1.4 + metrics.table_cell_pad_y * 2.0)
                 }
             }
             Node::Embed(embed) => match &embed.kind {
@@ -144,9 +160,10 @@ fn estimate_nodes_height(
 #[cfg(test)]
 mod tests {
     use egui::Color32;
-    use horizon_conversation::{BlockBody, Inline, InlineStyle, Node};
+    use horizon_conversation::{BlockBody, BlockId, Inline, InlineStyle, Node};
 
-    use super::{estimate_block_height, estimate_nodes_height};
+    use super::super::BlockSlot;
+    use super::{estimate_block_height, estimate_nodes_height, height_after_change};
     use crate::conversation_view::inline::build_inlines_job;
     use crate::conversation_view::style::ConversationMetrics;
     use crate::conversation_view::tests::test_ctx;
@@ -254,6 +271,39 @@ synlige blokken blir stående når tekststørrelsen endres, og prøvde det i tre
             narrow_person_lines + 1e-4 >= narrow_agent_lines,
             "view_width=476: person bubble ({narrow_person_lines} lines) should be at least agent ({narrow_agent_lines} lines)"
         );
+    }
+
+    #[test]
+    fn a_changed_block_keeps_the_error_of_its_last_estimate() {
+        let slot = BlockSlot {
+            id: BlockId::new(7),
+            content_hash: 1,
+            y_start: 0.0,
+            height: 900.0,
+            measured: true,
+            estimate: 600.0,
+            has_embed: false,
+            embed_height_sum: 0.0,
+        };
+        for (estimate, expected) in [(600.0, 900.0), (620.0, 930.0), (60.0, 90.0)] {
+            assert_eq!(
+                height_after_change(Some(&slot), estimate),
+                expected,
+                "estimate {estimate}"
+            );
+        }
+        let without_proof = [
+            BlockSlot {
+                measured: false,
+                ..slot
+            },
+            BlockSlot { estimate: 0.0, ..slot },
+            BlockSlot { height: 0.0, ..slot },
+        ];
+        for slot in &without_proof {
+            assert_eq!(height_after_change(Some(slot), 620.0), 620.0, "{slot:?}");
+        }
+        assert_eq!(height_after_change(None, 620.0), 620.0);
     }
 
     #[test]
