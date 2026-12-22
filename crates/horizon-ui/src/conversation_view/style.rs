@@ -501,6 +501,16 @@ impl ConversationMetrics {
         theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.10)
     }
 
+    /// Widest person bubble inside `column_width`. In a wide column the bubble
+    /// stops at `person_max_width`.
+    #[must_use]
+    pub(super) fn person_bubble_width(&self, column_width: f32) -> f32 {
+        (column_width * self.person_max_width_ratio)
+            .min(self.person_max_width)
+            .max(80.0)
+            .min(column_width)
+    }
+
     #[must_use]
     pub fn person_bubble_margin(&self, column_width: f32) -> Margin {
         // Both margins together use at most one eighth of the actual column before rounding.
