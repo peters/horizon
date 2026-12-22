@@ -34,6 +34,7 @@ mod place_hold;
 mod premeasure;
 mod question;
 mod scroll_anim;
+mod scroll_trace;
 mod scrollbar_estimate;
 mod selection;
 pub mod style;
@@ -809,6 +810,7 @@ impl ConversationView {
             self.virtual_list
                 .note_painted_place(viewport_height, metrics.scroll_pad_top);
         }
+        self.trace_scroll_frame(ui, doc, rects.scroll_rect, needs_same_frame_discard);
         let outline_has_focus = self.show_outline_for_frame(ui, rects.scroll_rect, atlas_epoch, options, &metrics);
         let chrome = self.paint_frame_chrome(ui, &rects, atlas_epoch, doc, options, &metrics);
         // Paging describes the frame we painted. Arm the new reading position only
