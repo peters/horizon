@@ -134,6 +134,20 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   `conversation_tab_after_a_terminal_tab_shows_the_hidden_composer_again`,
   `fallback_without_draft_or_typing_gives_the_keys_to_the_terminal` and step
   CV-107 of the procedure.
+- One exception applies on an away device. The home sends no document while a
+  permission prompt or a question form is open. The panel then shows the
+  terminal with that prompt, and one letter can choose an option. If the field
+  has keyboard focus at that moment, it keeps the focus, also with an empty
+  draft. It also keeps the focus after a send, because the home can refuse the
+  message and give the draft back. The line above the field says
+  `The agent waits for an approval in the terminal. Your draft is kept.`
+  A click into the terminal or Ctrl+Escape gives the keys to the terminal.
+  Limit: a field without keyboard focus does not take it, thus a person who
+  works in the terminal can answer immediately. The checks are
+  `a_message_typed_after_an_approval_opened_never_answers_it`,
+  `the_next_message_after_a_send_into_an_open_approval_stays_a_draft`,
+  `a_click_into_the_terminal_lets_the_person_answer_the_approval` and step 9 of
+  CV-136.
 
 ### 2. One reader crate, at the home workstation
 

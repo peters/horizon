@@ -10,6 +10,7 @@ use crate::app::test_support::{
     settle_startup_background_work, test_app_with_config_and_startup,
 };
 
+mod open_prompt;
 mod single_reply;
 
 fn add_static_agent_panel(app: &mut HorizonApp, replay: &[u8], cwd: std::path::PathBuf, pos: [f32; 2]) -> PanelId {
@@ -157,6 +158,24 @@ fn publish_panel_lifecycle(
     home.notify_output();
 }
 
+fn spawn_home_terminal(replay: &[u8]) -> Terminal {
+    Terminal::spawn(horizon_core::TerminalSpawnOptions {
+        program: "/bin/sh".to_owned(),
+        args: vec!["-c".to_owned(), "sleep 30".to_owned()],
+        cwd: Some(std::env::temp_dir()),
+        rows: 30,
+        cols: 120,
+        cell_width: 8,
+        cell_height: 17,
+        scrollback_limit: 1000,
+        window_id: 1,
+        replay_bytes: replay.to_vec(),
+        env: std::collections::HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("spawn home terminal")
+}
+
 fn start_home_with_live_agent(
     tmp: &TempDir,
     replay: &[u8],
@@ -178,21 +197,7 @@ fn start_home_with_live_agent(
     home_cfg.enable_conversation_sync = true;
     let home = SyncHomeService::start(home_cfg).expect("start home");
 
-    let home_term = Terminal::spawn(horizon_core::TerminalSpawnOptions {
-        program: "/bin/sh".to_owned(),
-        args: vec!["-c".to_owned(), "sleep 30".to_owned()],
-        cwd: Some(std::env::temp_dir()),
-        rows: 30,
-        cols: 120,
-        cell_width: 8,
-        cell_height: 17,
-        scrollback_limit: 1000,
-        window_id: 1,
-        replay_bytes: replay.to_vec(),
-        env: std::collections::HashMap::new(),
-        kitty_keyboard: false,
-    })
-    .expect("spawn home terminal");
+    let home_term = spawn_home_terminal(replay);
     publish_panel_lifecycle(&home, &home_term, kind, SyncAttention::Unspecified);
 
     let code = home.create_code(role).expect("code");
