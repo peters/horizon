@@ -366,11 +366,7 @@ impl BrowserPanelState {
             return false;
         };
         bridge.live.store(self.status.is_alive(), Ordering::Release);
-        let viewport = self
-            .frame_slot
-            .latest()
-            .filter(|f| f.width > 0 && f.height > 0)
-            .map_or((1_280, 720), |f| (f.width, f.height));
+        let viewport = self.sync_input_viewport();
         let mut dispatched = false;
         while let Some(action) = self.sync_publisher.as_ref().and_then(|b| b.action_rx.try_recv().ok()) {
             if let Some(BrowserActionKind::HandBack(token)) = action.action {
@@ -402,6 +398,29 @@ impl BrowserPanelState {
         self.away_viewport().unwrap_or(DEFAULT_VIEWPORT)
     }
 
+    /// Root-page scroll geometry for the host scrollbar overlay, preferring the
+    /// synced overlay on mirrored panels and the local browser slot otherwise.
+    #[must_use]
+    pub fn page_scroll_state(&self) -> Option<browserctl_core::PageScrollState> {
+        self.sync_mirror
+            .as_ref()
+            .and_then(SyncBrowserMirrorHandle::page_scroll_state)
+            .or_else(|| self.frame_slot.page_scroll_state())
+    }
+
+    /// CSS viewport dimensions used to translate normalized remote pointer and
+    /// wheel coordinates into browser coordinates. Prefers the browser's
+    /// sampled CSS viewport so HiDPI/zoomed screenshots never push `WebDriver`
+    /// wheel or pointer actions out of viewport bounds.
+    fn sync_input_viewport(&self) -> (u32, u32) {
+        resolve_sync_input_viewport(
+            self.page_scroll_state(),
+            self.frame_slot.viewport_override(),
+            self.frame_slot.latest().map(|f| (f.width, f.height)),
+            self.launch_viewport(),
+        )
+    }
+
     fn apply_sync_browser_meta(&mut self, meta: &BrowserPanelMeta) {
         if !meta.url.is_empty() {
             self.url = Some(meta.url.clone());
@@ -421,6 +440,27 @@ impl BrowserPanelState {
             self.config.backend = backend;
         }
     }
+}
+
+fn resolve_sync_input_viewport(
+    page_scroll: Option<browserctl_core::PageScrollState>,
+    viewport_override: Option<[u32; 2]>,
+    latest_frame: Option<(u32, u32)>,
+    launch_viewport: (u32, u32),
+) -> (u32, u32) {
+    if let Some(scroll) = page_scroll.filter(|s| s.is_valid()) {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let w = (scroll.viewport_width.round() as u32).max(1);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let h = (scroll.viewport_height.round() as u32).max(1);
+        return (w, h);
+    }
+    if let Some([w, h]) = viewport_override.filter(|[w, h]| *w > 0 && *h > 0) {
+        return (w, h);
+    }
+    latest_frame
+        .filter(|(w, h)| *w > 0 && *h > 0)
+        .unwrap_or(launch_viewport)
 }
 
 #[cfg(test)]
@@ -599,5 +639,46 @@ mod tests {
             (MIN_BROWSER_VIEWPORT_WIDTH, 800),
             "the stored size has the limits of the protocol"
         );
+    }
+
+    #[test]
+    fn sync_input_viewport_prefers_css_scroll_viewport_over_raw_frame_pixels() {
+        let valid_scroll = browserctl_core::PageScrollState {
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            viewport_width: 640.0,
+            viewport_height: 360.0,
+            client_width: 628.0,
+            client_height: 360.0,
+            content_width: 628.0,
+            content_height: 2_000.0,
+        };
+        assert_eq!(
+            super::resolve_sync_input_viewport(None, None, Some((1_280, 720)), (1_024, 768)),
+            (1_280, 720)
+        );
+        assert_eq!(
+            super::resolve_sync_input_viewport(None, Some([800, 600]), Some((1_280, 720)), (1_024, 768)),
+            (800, 600)
+        );
+        assert_eq!(
+            super::resolve_sync_input_viewport(Some(valid_scroll), Some([800, 600]), Some((1_280, 720)), (1_024, 768)),
+            (640, 360)
+        );
+
+        // Mirrored panels expose synced scroll overlays through BrowserPanelState::page_scroll_state().
+        let (panel, handle) = BrowserPanelState::synced_mirror("mirror-scroll", None, DeviceRole::Full);
+        assert!(panel.page_scroll_state().is_none());
+        handle.apply_scroll_overlay(Some(&horizon_sync_protocol::BrowserScrollOverlay {
+            scroll_x: 0.0,
+            scroll_y: 120.0,
+            viewport_width: 640.0,
+            viewport_height: 360.0,
+            client_width: 628.0,
+            client_height: 360.0,
+            content_width: 628.0,
+            content_height: 2_000.0,
+        }));
+        assert_eq!(panel.sync_input_viewport(), (640, 360));
     }
 }

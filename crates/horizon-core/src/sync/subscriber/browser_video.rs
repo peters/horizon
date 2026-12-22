@@ -384,6 +384,7 @@ impl SessionBrowserVideo {
                 let existing = existing_arc.as_deref().map(|f| (f.width, f.height, f.rgb.as_slice()));
                 if let Some((w, h, rgb)) = decode_browser_frame_rgb(frame, existing) {
                     apply_decoded_rgb_to_handles(handles, w, h, rgb);
+                    apply_scroll_overlay_to_handles(handles, frame.scroll_overlay.as_ref());
                     if watched {
                         self.last_decoded_format.insert(key.clone(), BrowserPictureFormat::Jpeg);
                         apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
@@ -414,6 +415,7 @@ impl SessionBrowserVideo {
                             kf.on_key_frame_decoded();
                         }
                         apply_decoded_rgb_to_handles(handles, decoded.width, decoded.height, decoded.rgb);
+                        apply_scroll_overlay_to_handles(handles, frame.scroll_overlay.as_ref());
                         if watched {
                             self.last_decoded_format.insert(key.clone(), BrowserPictureFormat::H264);
                             apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
@@ -512,6 +514,15 @@ fn apply_decoded_rgb_to_handles(handles: &[SyncBrowserMirrorHandle], width: u32,
             break;
         }
         handle.apply_decoded_rgb(width, height, rgb.clone());
+    }
+}
+
+fn apply_scroll_overlay_to_handles(
+    handles: &[SyncBrowserMirrorHandle],
+    overlay: Option<&horizon_sync_protocol::BrowserScrollOverlay>,
+) {
+    for handle in handles {
+        handle.apply_scroll_overlay(overlay);
     }
 }
 
@@ -618,6 +629,7 @@ mod tests {
             dirty_rect: None,
             key_frame,
             stream_id,
+            scroll_overlay: None,
         }
     }
 
@@ -639,6 +651,7 @@ mod tests {
             dirty_rect: None,
             key_frame: false,
             stream_id: 0,
+            scroll_overlay: None,
         }
     }
 
@@ -1340,6 +1353,7 @@ mod tests {
             dirty_rect: None,
             key_frame: false,
             stream_id: 0,
+            scroll_overlay: None,
         }
     }
 
@@ -1879,5 +1893,34 @@ mod tests {
             Some(AwayBrowserPicture::jpeg(AwayJpegReason::HomeSendsJpeg))
         );
         assert_eq!(handle2.picture(), None);
+    }
+
+    #[test]
+    fn subscriber_applies_and_clears_browser_scroll_overlay_on_mirror_slot() {
+        let handle = test_handle();
+        let factory = FakeDecoderFactory::new([FakeReply::Frame([10, 20, 30]), FakeReply::Frame([40, 50, 60])]);
+        let ready_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
+        let rt = BrowserVideoRuntime::with_test_factory(true, true, ready_lib, Some(factory));
+        let mut session = SessionBrowserVideo::new(true, true);
+        let now = Instant::now();
+
+        let mut frame = h264_frame("br-1", 1, 1, true);
+        frame.scroll_overlay = Some(horizon_sync_protocol::BrowserScrollOverlay {
+            scroll_x: 0.0,
+            scroll_y: 180.0,
+            viewport_width: 390.0,
+            viewport_height: 700.0,
+            client_width: 378.0,
+            client_height: 700.0,
+            content_width: 378.0,
+            content_height: 2_400.0,
+        });
+        session.decode_browser_frame(&rt, &frame, std::slice::from_ref(&handle), now);
+        let published = handle.page_scroll_state().expect("scroll state published");
+        assert!((published.scroll_y - 180.0).abs() < f32::EPSILON);
+
+        let cleared = h264_frame("br-1", 2, 1, false);
+        session.decode_browser_frame(&rt, &cleared, std::slice::from_ref(&handle), now);
+        assert!(handle.page_scroll_state().is_none());
     }
 }
