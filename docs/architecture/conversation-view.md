@@ -644,6 +644,19 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.
+- **Rows of an approval prompt (`CONV-30`).** Claude Code draws a command
+  between two dashed rules, with the gutter ` │` before each row. The reader
+  removes this gutter only when each row between the rules has it. The frame
+  character of a question box between the rules is content. Outside the rules
+  it shows that the prompt is a question. When an option label ends because
+  the first word of the next row had no room, that row is part of the label.
+  A row that had room, such as a key hint, is not. A wrapped command row
+  stays a separate row, because the terminal does not show if a line break is
+  part of the command. The card thus never changes the text that the person
+  approves. A Codex command keeps the indentation of each row. A Codex edit
+  prompt with only `Description:` and `Destination:` shows these as a
+  description and a field. A prompt that also holds diff rows shows the rows
+  as code.
 - **A title can ask for attention (`CONV-130`).** Both a question and an
   approval can set the terminal title to `Action Required`. That title alone
   keeps **Needs you** without a second reply or approval bar. Conversation
@@ -3594,6 +3607,14 @@ with or without a preceding blank line, strips `└ Tip:` only directly below
 a live status row, keeps unboxed `esc to cancel` prompts, numbered options
 inside rules, prompt-navigation footers, and standalone prose examples
 guarded or visible, and matches the incremental builder across transitions.
+
+For the rows of an approval prompt in `CONV-30`, run
+`cargo nextest run -p horizon-conversation --test prompt_rows`. A Claude Code
+command with a gutter gives a typed prompt with the exact command, also when a
+command row starts with `│` or is empty, and no question card. A gutter that
+is missing on one row stays in the command. A frame outside the dashed rules
+gives no approval prompt. A wrapped option label is complete, and a key hint
+below an option stays out of the label.
 
 For the background terminal rows of `CONV-107`, run
 `cargo nextest run -p horizon-conversation --test codex_tool_rows`. A
