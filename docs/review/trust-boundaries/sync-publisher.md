@@ -171,7 +171,7 @@ input.
   `PromptAction` inputs whose `prompt_id` does not match the panel's current
   `active_prompt` return `InputOutcome::PromptStale` without writing to the PTY.
   When a validated `PromptAction` resolves to non-empty bytes with a trailing
-  `\r` (such as `y\r`, `n\r`, or a reply), the publisher writes the prefix to
+  `\r` (such as `y\r` or a reply), the publisher writes the prefix to
   the PTY at once and queues the trailing `\r` in a bounded
   `MAX_PENDING_PROMPT_SUBMITS` (`64`) list with a `PROMPT_SUBMIT_ENTER_DELAY`
   (`250` ms) delay. The list drains during active sessions and offline backoff

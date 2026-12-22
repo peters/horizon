@@ -128,8 +128,8 @@ fn publisher_catalog_emits_attention_timestamp_and_active_prompt_for_needs_you_a
     let prompt = reg.active_prompt.as_ref().expect("active prompt");
     assert_eq!(prompt.prompt_id, "prompt:claude-local-1:1700000123");
     assert_eq!(prompt.label, "Approve agent action?");
-    assert_eq!(prompt.approve_bytes, b"y\r");
-    assert_eq!(prompt.reject_bytes, b"n\r");
+    assert_eq!(prompt.approve_bytes, b"1");
+    assert_eq!(prompt.reject_bytes, b"\x1b");
 
     // Moving back to Working clears active_prompt and emits a fresh catalog.
     let mut working = ledger;
@@ -733,11 +733,11 @@ fn headless_local_panel_renders_goal_line_and_permission_prompt_bar_and_question
     };
     assert_eq!(
         local_prompt.resolve_action_bytes(&SyncPromptAction::approve(&state.prompt_id)),
-        Some(b"y\r".to_vec())
+        Some(b"1".to_vec())
     );
     assert_eq!(
         local_prompt.resolve_action_bytes(&SyncPromptAction::reject(&state.prompt_id)),
-        Some(b"n\r".to_vec())
+        Some(b"\x1b".to_vec())
     );
 
     // Switch local panel to a Question prompt: Allow/Deny disappear and Send shows.

@@ -763,7 +763,12 @@ fn build_sync_panel_registration(
             reg.active_prompt = screen.as_ref().map(TitlePermission::prompt);
             reg.title_permission = screen;
         } else {
-            reg.active_prompt = Some(Config::sync_active_prompt_for_attention(&p.local_id, att_ms, cause));
+            reg.active_prompt = Some(Config::sync_active_prompt_for_attention(
+                p.kind,
+                &p.local_id,
+                att_ms,
+                cause,
+            ));
         }
         if let Some(detail) = inputs.prompt_detail {
             detail.detail.clone_into(&mut reg.summary.prompt_detail);

@@ -1555,7 +1555,23 @@ the total rule for `PermissionOpen`), returning `InputOutcome::Refused` with
 zero PTY bytes. All other raw input (option digits, bare Enter not paired with
 a refused or in-flight paste, Escape, arrow keys, and typed characters in the
 terminal mirror) and explicit hook-based `PromptAction::Approve` and
-`PromptAction::Reject` retain their existing keys.
+`PromptAction::Reject` still reach the panel.
+
+**Keys of Deny and Allow with a permission hook.** The home used to write `n`
+and Enter for **Deny**. Claude Code ignores `n`, and Enter then takes the
+marked row, **Yes**. A refused command thus ran. The home now writes keys that
+do not depend on the marked row. **Deny** is Escape for each agent, and no
+Enter follows. **Allow** is `1` for Claude Code, Codex and agy, also without
+Enter. This is the first row of the form. For a command or a file change it
+allows the request one time. For a plan of Claude Code the first row can also
+start auto mode. The keys were measured with Claude Code 2.1.355 and Codex
+0.179.0. For agy they come from the keys that its form shows. The other agents
+keep `y` and Enter for **Allow**, because their forms are not measured. The local row below a panel and the away devices
+use the same keys (`SYNC-28`).
+
+Verification: `active_prompt_bytes_never_confirm_the_marked_row_on_a_refusal`
+checks the keys for each agent. For a check with the real programs, do
+[`SYNC-UI-12`](../testing/procedures/sync-ui-v2.md) step 5.
 
 **Messages and own answers (`SYNC-172`).** An away device decides from a
 screen that can be old, and a message and its Enter are separate inputs.

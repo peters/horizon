@@ -217,6 +217,7 @@ impl Config {
 
     #[must_use]
     pub fn sync_active_prompt_for_attention(
+        kind: PanelKind,
         panel_local_id: &str,
         since_millis: u64,
         cause: Option<BlockedCause>,
@@ -229,7 +230,11 @@ impl Config {
         slug.truncate(MAX_ID_BYTES.saturating_sub(32));
         let prompt_id = format!("prompt:{slug}:{since_millis}");
         let (label, approve_bytes, reject_bytes) = match cause {
-            Some(BlockedCause::Permission) => (SYNC_PROMPT_LABEL_PERMISSION, b"y\r".to_vec(), b"n\r".to_vec()),
+            Some(BlockedCause::Permission) => (
+                SYNC_PROMPT_LABEL_PERMISSION,
+                permission_approve_bytes(kind).to_vec(),
+                PERMISSION_REJECT_BYTES.to_vec(),
+            ),
             Some(BlockedCause::Question) => (SYNC_PROMPT_LABEL_QUESTION, Vec::new(), Vec::new()),
             None => (SYNC_PROMPT_LABEL_INPUT, Vec::new(), Vec::new()),
         };
@@ -239,5 +244,18 @@ impl Config {
             approve_bytes,
             reject_bytes,
         }
+    }
+}
+
+/// Escape cancels the request whatever row is marked. A letter and Enter do not: Claude
+/// Code ignores the letter `n`, and Enter then takes the marked row, which is "Yes".
+const PERMISSION_REJECT_BYTES: &[u8] = b"\x1b";
+
+/// The first row of the form. The marked row does not change its meaning, so no Enter follows it.
+const fn permission_approve_bytes(kind: PanelKind) -> &'static [u8] {
+    match kind {
+        PanelKind::Claude | PanelKind::Codex | PanelKind::Agy => b"1",
+        // These permission forms are not measured. Enter takes the row that the agent marks first.
+        _ => b"y\r",
     }
 }
