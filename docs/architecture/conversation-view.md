@@ -4139,6 +4139,17 @@ plays the same sequences. `tall-question` stops after a high card goes away, whi
 is the largest free space at rest. `long-group` ends with one long tool group and a
 short reply, which is the boundary case for a high panel.
 
+The synthetic agents write the sequences that a developer knows. A recording of
+a real program finds the other ones. `conversation_jump_tests/replay.rs` shows
+recorded terminal bytes to the same panel body with their own timing. It keeps
+the terminal size of the recording and shows a synchronized update as one change,
+as the terminal does. The test is ignored in the ordinary run, because a recording can hold a
+private conversation: the recordings stay out of the repository and the report
+has no text of them. Write each new kind of movement as a synthetic
+scenario. `cargo nextest run -p horizon-ui -- conversation_jump_tests::replay`
+checks how the replay divides the bytes. The boundary cases are a sequence that
+is cut between two reads and an update without an end.
+
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and
 `cargo nextest run -p horizon-core -- sync_own_uploads`. A Claude Code
