@@ -237,6 +237,7 @@ fn jpeg_frame(node_id: &str, panel_id: &str, rev: u64, size: usize) -> BrowserFr
         dirty_rect: None,
         key_frame: false,
         stream_id: 0,
+        scroll_overlay: None,
     }
 }
 
@@ -558,6 +559,7 @@ fn h264_frame(node_id: &str, panel_id: &str, rev: u64, stream_id: u64, key_frame
         dirty_rect: None,
         key_frame,
         stream_id,
+        scroll_overlay: None,
     }
 }
 

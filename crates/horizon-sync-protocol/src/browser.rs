@@ -3,13 +3,13 @@ use std::collections::HashSet;
 use crate::sanitize::ensure;
 use crate::{
     BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserEngine, BrowserFrame, BrowserFrameAck,
-    BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent, BrowserViewportControl,
-    BrowserViewportResize, BrowserWatch, BrowserWatchDemand, BrowserWatchTarget, BrowserWheelEvent,
-    MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_INSERT_TEXT_BYTES,
-    MAX_BROWSER_KEY_LEN, MAX_BROWSER_PROFILE_LEN, MAX_BROWSER_QUALITY, MAX_BROWSER_SSH_TARGET_LEN, MAX_BROWSER_URL_LEN,
-    MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_COORDINATE_MAGNITUDE,
-    MAX_LABEL_CHARS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH,
-    ProtocolValidationError, sanitize_label, validate_sync_id,
+    BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent, BrowserScrollOverlay,
+    BrowserViewportControl, BrowserViewportResize, BrowserWatch, BrowserWatchDemand, BrowserWatchTarget,
+    BrowserWheelEvent, MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES,
+    MAX_BROWSER_INSERT_TEXT_BYTES, MAX_BROWSER_KEY_LEN, MAX_BROWSER_PROFILE_LEN, MAX_BROWSER_QUALITY,
+    MAX_BROWSER_SSH_TARGET_LEN, MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH,
+    MAX_BROWSER_WATCH_TARGETS, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
+    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, ProtocolValidationError, sanitize_label, validate_sync_id,
 };
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -269,7 +269,35 @@ pub(crate) fn sanitize_browser_frame(frame: BrowserFrame) -> VResult<BrowserFram
         }
         BrowserFrameFormat::Unspecified => return Err(VErr::InvalidPayload("browser_frame.format")),
     }
+    if let Some(overlay) = &frame.scroll_overlay {
+        validate_scroll_overlay(overlay)?;
+    }
     Ok(frame)
+}
+
+fn validate_scroll_overlay(overlay: &BrowserScrollOverlay) -> VResult {
+    let all_finite = [
+        overlay.scroll_x,
+        overlay.scroll_y,
+        overlay.viewport_width,
+        overlay.viewport_height,
+        overlay.client_width,
+        overlay.client_height,
+        overlay.content_width,
+        overlay.content_height,
+    ]
+    .into_iter()
+    .all(f32::is_finite);
+    let ok = all_finite
+        && overlay.scroll_x >= 0.0
+        && overlay.scroll_y >= 0.0
+        && overlay.viewport_width > 0.0
+        && overlay.viewport_height > 0.0
+        && overlay.client_width > 0.0
+        && overlay.client_height > 0.0
+        && overlay.content_width > 0.0
+        && overlay.content_height > 0.0;
+    ensure(ok, VErr::InvalidGeometry("browser_frame.scroll_overlay"))
 }
 
 fn matches_encoded_magic(format: BrowserFrameFormat, data: &[u8]) -> bool {
@@ -420,6 +448,7 @@ mod tests {
             dirty_rect: None,
             key_frame,
             stream_id,
+            scroll_overlay: None,
         }
     }
 
@@ -473,6 +502,7 @@ mod tests {
                         dirty_rect,
                         key_frame,
                         stream_id,
+                        scroll_overlay: None,
                     }
                 },
             )

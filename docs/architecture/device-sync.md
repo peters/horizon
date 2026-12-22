@@ -703,6 +703,24 @@ the library failed and reconnects to JPEG after `3` consecutive decode failures
 on one panel. Setting `sync.device_mirror.video_codec` to `jpeg` on either side
 keeps that side on JPEG and prevents the library download there.
 
+#### Browser scroll overlay and CSS viewport input mapping
+
+`BrowserFrame` carries an optional `BrowserScrollOverlay` at field `12`
+(`scroll_x`, `scroll_y`, `viewport_width`, `viewport_height`, `client_width`,
+`client_height`, `content_width`, `content_height`) whenever the home browser's
+sampled `PageScrollState` is scrollable along either axis. Backends whose
+screenshots omit native scrollbar gutters (such as Firefox WebDriver) therefore
+retain a visible scrollbar indicator on away devices without requiring a
+separate side-channel message; older peers ignore field `12`. When a page
+scrolls over visually identical pixels or becomes non-scrollable, a change in
+`scroll_overlay` triggers a frame update so away overlays stay current and
+clear cleanly. On the home, `BrowserPanelState::drain_sync_publisher_actions`
+maps normalized remote pointer and wheel coordinates against the browser's
+sampled CSS viewport (`page_scroll_state` viewport, falling back to
+`viewport_override`, frame dimensions, or launch viewport) and clamps them
+within `[0, span - 1]` so HiDPI or zoomed frames never push WebDriver
+`input.performActions` outside viewport bounds.
+
 #### Picture format status
 
 Both sides observe which picture format each watched browser panel uses and why
@@ -2074,6 +2092,23 @@ and [CV-132](../testing/procedures/conversation-view.md).
   shows the refusal for an older home. The protocol tests refuse a count on a
   block that is not a divider, a count of `0` or above `64`, and a device
   without **Full access**.
+
+### Browser scroll overlay and CSS viewport input mapping
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- scroll_overlay`
+and `cargo nextest run -p horizon-core -- sync_input_viewport wheel_and_pointer_coords`.
+
+- Normal case: `browser_frame_scroll_overlay_roundtrip_and_validation`,
+  `browser_exporter_emits_scroll_overlay_and_updates_when_scroll_moves`, and
+  `subscriber_applies_and_clears_browser_scroll_overlay_on_mirror_slot` verify
+  protobuf roundtrip, scroll-driven export over identical pixels, and mirror
+  `PageScrollState` publish and clear.
+- Failure and boundary cases: `browser_frame_scroll_overlay_roundtrip_and_validation`
+  rejects negative offsets, zero viewport spans, and `NaN` values;
+  `wheel_and_pointer_coords_stay_within_viewport_bounds` and
+  `sync_input_viewport_prefers_css_scroll_viewport_over_raw_frame_pixels`
+  verify edge clamping at `norm = 1.0` and CSS viewport precedence over raw
+  pixel dimensions.
 
 ### Mandatory verification for changes
 

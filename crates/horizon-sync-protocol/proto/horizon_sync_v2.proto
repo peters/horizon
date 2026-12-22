@@ -583,6 +583,19 @@ message BrowserDirtyRect {
   uint32 height = 4;
 }
 
+// Root-page scrollbar geometry sampled on the home browser for away overlays.
+// Omitted when the page is not scrollable or scroll geometry is unavailable.
+message BrowserScrollOverlay {
+  float scroll_x = 1;
+  float scroll_y = 2;
+  float viewport_width = 3;
+  float viewport_height = 4;
+  float client_width = 5;
+  float client_height = 6;
+  float content_width = 7;
+  float content_height = 8;
+}
+
 // Latest-slot or video-group encoded browser frame (in-memory only, never persisted to SQLite).
 message BrowserFrame {
   string node_id = 1;
@@ -598,6 +611,8 @@ message BrowserFrame {
   bool key_frame = 10;
   // Non-zero H.264 stream generation, changed on encoder restart or size change. Always 0 for JPEG and WebP.
   uint64 stream_id = 11;
+  // Optional root-page scroll geometry when the page is scrollable.
+  BrowserScrollOverlay scroll_overlay = 12;
 }
 
 // Subscriber-to-hub 1-in-flight pacing acknowledgement for `BrowserFrame`.

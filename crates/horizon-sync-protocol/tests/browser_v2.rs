@@ -3,14 +3,15 @@ use prost::Message;
 use horizon_sync_protocol::{
     BROWSER_ACTION_MAX_TTL_MS, BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserEngine, BrowserFrame,
     BrowserFrameAck, BrowserFrameFormat, BrowserHandoff, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta,
-    BrowserPointerEvent, BrowserViewportControl, BrowserViewportResize, BrowserWatch, BrowserWatchTarget,
-    BrowserWheelEvent, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    CAPABILITY_BROWSER_VIDEO_V1, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutbox,
-    InputOutcome, MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_QUALITY,
-    MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
-    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelKind, PanelSummary, ProtocolValidationError,
-    SyncEnvelope, WireCodecError, aggregate_browser_watch_demand, decode_and_sanitize_envelope, decode_envelope,
-    encode_envelope, evaluate_node_input, validate_browser_navigation_url,
+    BrowserPointerEvent, BrowserScrollOverlay, BrowserViewportControl, BrowserViewportResize, BrowserWatch,
+    BrowserWatchTarget, BrowserWheelEvent, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, ClientInput, ClientInputPayload, DeviceRole,
+    EnvelopePayload, InputOutbox, InputOutcome, MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS,
+    MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_QUALITY, MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_WIDTH,
+    MAX_BROWSER_WATCH_TARGETS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
+    MIN_BROWSER_VIEWPORT_WIDTH, PanelKind, PanelSummary, ProtocolValidationError, SyncEnvelope, WireCodecError,
+    aggregate_browser_watch_demand, decode_and_sanitize_envelope, decode_envelope, encode_envelope,
+    evaluate_node_input, validate_browser_navigation_url,
 };
 
 fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
@@ -159,6 +160,7 @@ fn browser_frame_jpeg_webp_dirty_rect_and_ack_roundtrip() {
         }),
         key_frame: false,
         stream_id: 0,
+        scroll_overlay: None,
     };
     assert!(roundtrip(EnvelopePayload::BrowserFrame(jpeg.clone())).is_ok());
 
@@ -192,6 +194,7 @@ fn browser_frame_bounds_magic_and_dirty_rect_are_enforced() {
         dirty_rect: None,
         key_frame: false,
         stream_id: 0,
+        scroll_overlay: None,
     };
 
     // Oversized frame (> 512 KiB)
@@ -729,6 +732,7 @@ fn browser_h264_frame_validation_and_watch_roundtrip() {
         dirty_rect: None,
         key_frame: true,
         stream_id: 7,
+        scroll_overlay: None,
     };
     let EnvelopePayload::BrowserFrame(clean_kf) =
         roundtrip(EnvelopePayload::BrowserFrame(valid_4byte.clone())).expect("4-byte start code")
@@ -818,6 +822,7 @@ fn browser_jpeg_and_webp_reject_h264_metadata() {
         dirty_rect: None,
         key_frame: false,
         stream_id: 0,
+        scroll_overlay: None,
     };
     let webp_base = BrowserFrame {
         format: BrowserFrameFormat::Webp as i32,
@@ -892,4 +897,63 @@ fn browser_h264_watch_demand_and_key_frame_epoch() {
         aggregate_browser_watch_demand("node-a", "br-1", [&t1, &t_webp]).format,
         BrowserFrameFormat::Jpeg as i32
     );
+}
+
+#[test]
+fn browser_frame_scroll_overlay_roundtrip_and_validation() {
+    let overlay = BrowserScrollOverlay {
+        scroll_x: 0.0,
+        scroll_y: 320.0,
+        viewport_width: 390.0,
+        viewport_height: 700.0,
+        client_width: 378.0,
+        client_height: 700.0,
+        content_width: 378.0,
+        content_height: 3_200.0,
+    };
+    let frame = BrowserFrame {
+        node_id: "node-a".into(),
+        panel_id: "br-1".into(),
+        frame_rev: 1,
+        viewport_width: 390,
+        viewport_height: 700,
+        format: BrowserFrameFormat::H264 as i32,
+        data: vec![0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1E],
+        captured_at_ms: 100,
+        dirty_rect: None,
+        key_frame: true,
+        stream_id: 1,
+        scroll_overlay: Some(overlay),
+    };
+    let EnvelopePayload::BrowserFrame(decoded) =
+        roundtrip(EnvelopePayload::BrowserFrame(frame.clone())).expect("valid scroll overlay")
+    else {
+        panic!("expected BrowserFrame");
+    };
+    assert_eq!(decoded.scroll_overlay, Some(overlay));
+
+    for invalid in [
+        BrowserScrollOverlay {
+            scroll_y: -1.0,
+            ..overlay
+        },
+        BrowserScrollOverlay {
+            viewport_width: 0.0,
+            ..overlay
+        },
+        BrowserScrollOverlay {
+            content_height: f32::NAN,
+            ..overlay
+        },
+    ] {
+        assert!(matches!(
+            roundtrip(EnvelopePayload::BrowserFrame(BrowserFrame {
+                scroll_overlay: Some(invalid),
+                ..frame.clone()
+            })),
+            Err(WireCodecError::Validation(ProtocolValidationError::InvalidGeometry(
+                "browser_frame.scroll_overlay"
+            )))
+        ));
+    }
 }

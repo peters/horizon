@@ -4,14 +4,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    BrowserFrame, BrowserFrameFormat, BrowserWatchDemand, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES,
-    MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
-    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH,
+    BrowserFrame, BrowserFrameFormat, BrowserScrollOverlay, BrowserWatchDemand, MAX_BROWSER_FPS,
+    MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MIN_BROWSER_FPS,
+    MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH,
 };
 
 use super::{
     BrowserPictureFormat, HomeBrowserPicture, HomeJpegReason, LibraryJpegReason, SyncBrowserHandle,
-    library_state_jpeg_reason,
+    library_state_jpeg_reason, scroll_overlay_from_page_scroll,
 };
 use crate::config::DeviceMirrorConfig;
 use crate::current_unix_millis;
@@ -68,6 +68,7 @@ struct PanelExportState {
     demand: Option<BrowserWatchDemand>,
     last_frame_seq: u64,
     last_content_hash: u64,
+    last_scroll_overlay: Option<BrowserScrollOverlay>,
     next_rev: u64,
     last_slot: Option<Instant>,
     last_key_frame_epoch: u64,
@@ -244,7 +245,8 @@ impl BrowserFrameExporter {
                 state.force_key_frame,
                 state.h264,
                 state.h264_failures,
-            ) = (None, None, 0, false, None, 0);
+                state.last_scroll_overlay,
+            ) = (None, None, 0, false, None, 0, None);
         }
     }
 
@@ -258,7 +260,13 @@ impl BrowserFrameExporter {
             .is_h264();
         let entry = self.panels.entry(panel_id.clone()).or_default();
         if demand.active_watchers == 0 {
-            (entry.demand, entry.last_slot, entry.h264, entry.force_key_frame) = (None, None, None, false);
+            (
+                entry.demand,
+                entry.last_slot,
+                entry.h264,
+                entry.force_key_frame,
+                entry.last_scroll_overlay,
+            ) = (None, None, None, false, None);
             budget.remove_panel(&panel_id);
             return;
         }
@@ -281,6 +289,7 @@ impl BrowserFrameExporter {
         if bounds_grew || format_changed || epoch_rose {
             entry.last_frame_seq = 0;
             entry.last_content_hash = 0;
+            entry.last_scroll_overlay = None;
             entry.last_slot = None;
         }
         let asked_fps = demand.max_fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS);
@@ -392,12 +401,14 @@ impl BrowserFrameExporter {
             .rgb
             .get(..expected_rgb)
             .filter(|_| frame_data.width > 0 && frame_data.height > 0)?;
-        if !force_key && state.last_frame_seq == frame_data.seq && state.last_frame_seq != 0 {
+        let scroll_overlay = browser.page_scroll_state().and_then(scroll_overlay_from_page_scroll);
+        let scroll_changed = state.last_scroll_overlay != scroll_overlay;
+        if !force_key && !scroll_changed && state.last_frame_seq == frame_data.seq && state.last_frame_seq != 0 {
             return None;
         }
         let hash = frame_content_hash(frame_data.width, frame_data.height, rgb);
         state.last_frame_seq = frame_data.seq;
-        if !force_key && state.last_content_hash == hash && hash != 0 {
+        if !force_key && !scroll_changed && state.last_content_hash == hash && hash != 0 {
             return None;
         }
         let job = BrowserEncodeJob {
@@ -411,6 +422,7 @@ impl BrowserFrameExporter {
         let encoded = self.encode_browser_payload(panel_id, &job, budget)?;
         let state = self.panels.get_mut(panel_id)?;
         state.last_content_hash = hash;
+        state.last_scroll_overlay = scroll_overlay;
         state.last_slot = Some(slot);
         state.next_rev = state.next_rev.saturating_add(1);
         Some(BrowserFrame {
@@ -425,6 +437,7 @@ impl BrowserFrameExporter {
             dirty_rect: None,
             key_frame: encoded.key_frame,
             stream_id: encoded.stream_id,
+            scroll_overlay,
         })
     }
 
@@ -1508,5 +1521,86 @@ mod tests {
             1
         );
         assert_eq!(budget.effective_fps(20), 20);
+    }
+
+    #[test]
+    fn browser_exporter_emits_scroll_overlay_and_updates_when_scroll_moves() {
+        let slot = Arc::new(FrameSlot::new());
+        let scroll_state = Arc::new(std::sync::Mutex::new(None));
+        let scroll_reader = Arc::clone(&scroll_state);
+        let handle = SyncBrowserHandle::new(Arc::clone(&slot), Arc::new(|| true), Arc::new(|_| true))
+            .with_scroll_override(Arc::new(move || {
+                *scroll_reader.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            }));
+        let meta = BrowserPanelMeta {
+            url: "https://example.com".into(),
+            page_title: "Example".into(),
+            loading: false,
+            viewport_width: 160,
+            viewport_height: 120,
+            can_go_back: false,
+            can_go_forward: false,
+            browser_host_ref: None,
+            engine: 0,
+            available_engines: Vec::new(),
+            viewport_control: 0,
+            handoff: None,
+        };
+        let reg = SyncPanelRegistration::new_browser("br-1", "ws-1", "Browser", meta, handle);
+        let mut exporter = BrowserFrameExporter::default();
+        let mut budget = EncodeBudgetController::default();
+        exporter.apply_demand(
+            BrowserWatchDemand {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                active_watchers: 1,
+                max_width: 390,
+                max_height: 700,
+                max_fps: 20,
+                quality: 75,
+                format: BrowserFrameFormat::Jpeg as i32,
+                key_frame_epoch: 0,
+            },
+            &mut budget,
+        );
+
+        let t0 = Instant::now();
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [255, 255, 255]));
+        *scroll_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(browserctl_core::PageScrollState {
+                scroll_x: 0.0,
+                scroll_y: 0.0,
+                viewport_width: 390.0,
+                viewport_height: 700.0,
+                client_width: 378.0,
+                client_height: 700.0,
+                content_width: 378.0,
+                content_height: 2_800.0,
+            });
+        let first = exporter.export_due_frames("node-a", &[&reg], t0, &mut budget);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].scroll_overlay.as_ref().map(|o| o.scroll_y), Some(0.0));
+
+        // Scroll position changes over identical pixels still emit a frame with the new overlay.
+        *scroll_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(browserctl_core::PageScrollState {
+                scroll_x: 0.0,
+                scroll_y: 420.0,
+                viewport_width: 390.0,
+                viewport_height: 700.0,
+                client_width: 378.0,
+                client_height: 700.0,
+                content_width: 378.0,
+                content_height: 2_800.0,
+            });
+        let second = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(80), &mut budget);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].scroll_overlay.as_ref().map(|o| o.scroll_y), Some(420.0));
+
+        // Clearing scroll state clears the overlay on the emitted frame.
+        *scroll_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        let third = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(160), &mut budget);
+        assert_eq!(third.len(), 1);
+        assert!(third[0].scroll_overlay.is_none());
     }
 }

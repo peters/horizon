@@ -376,6 +376,7 @@ mod tests {
             dirty_rect: None,
             key_frame: false,
             stream_id: 0,
+            scroll_overlay: None,
         }
     }
 
@@ -426,6 +427,7 @@ mod tests {
             dirty_rect: None,
             key_frame,
             stream_id,
+            scroll_overlay: None,
         }
     }
 

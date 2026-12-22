@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use browserctl_core::{
     BrowserButton, BrowserCommand, BrowserEventWaker, BrowserInput, BrowserKey, BrowserModifiers, FrameSlot,
+    PageScrollState,
 };
 use horizon_sync_protocol::{
     BrowserAction, BrowserActionKind, BrowserFrame, BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent,
-    BrowserPanelMeta, BrowserPointerEvent, BrowserViewportResize, BrowserWheelEvent, DeviceRole,
+    BrowserPanelMeta, BrowserPointerEvent, BrowserScrollOverlay, BrowserViewportResize, BrowserWheelEvent, DeviceRole,
     MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH,
     validate_browser_navigation_url,
 };
@@ -31,6 +32,8 @@ pub(crate) use self::picture_status::{
 
 pub type SyncBrowserActionSink = Arc<dyn Fn(BrowserAction) -> bool + Send + Sync>;
 pub type SyncBrowserLiveFn = Arc<dyn Fn() -> bool + Send + Sync>;
+#[cfg(test)]
+pub(crate) type SyncBrowserScrollFn = Arc<dyn Fn() -> Option<PageScrollState> + Send + Sync>;
 
 /// Publisher-side handle exposing a local browser panel's `FrameSlot`, liveness,
 /// and interactive action sink to `horizon-sync-pub` off the UI thread.
@@ -39,6 +42,8 @@ pub struct SyncBrowserHandle {
     frame_slot: Arc<FrameSlot>,
     live_check: SyncBrowserLiveFn,
     action_sink: SyncBrowserActionSink,
+    #[cfg(test)]
+    scroll_override: Option<SyncBrowserScrollFn>,
 }
 
 impl SyncBrowserHandle {
@@ -48,12 +53,30 @@ impl SyncBrowserHandle {
             frame_slot,
             live_check,
             action_sink,
+            #[cfg(test)]
+            scroll_override: None,
         }
     }
 
     #[must_use]
     pub fn frame_slot(&self) -> &Arc<FrameSlot> {
         &self.frame_slot
+    }
+
+    #[must_use]
+    pub fn page_scroll_state(&self) -> Option<PageScrollState> {
+        #[cfg(test)]
+        if let Some(reader) = &self.scroll_override {
+            return reader();
+        }
+        self.frame_slot.page_scroll_state()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_scroll_override(mut self, reader: SyncBrowserScrollFn) -> Self {
+        self.scroll_override = Some(reader);
+        self
     }
 
     #[must_use]
@@ -72,6 +95,7 @@ struct SyncBrowserMirrorInner {
     role: DeviceRole,
     meta: Mutex<Option<BrowserPanelMeta>>,
     picture: Mutex<Option<AwayBrowserPicture>>,
+    scroll_overlay: Mutex<Option<PageScrollState>>,
     waker: Mutex<Option<BrowserEventWaker>>,
     action_sink: Mutex<Option<SyncBrowserActionSink>>,
     dirty: AtomicBool,
@@ -99,6 +123,7 @@ impl SyncBrowserMirrorHandle {
             role,
             meta: Mutex::new(initial_meta),
             picture: Mutex::new(None),
+            scroll_overlay: Mutex::new(None),
             waker: Mutex::new(None),
             action_sink: Mutex::new(None),
             dirty: AtomicBool::new(true),
@@ -187,6 +212,22 @@ impl SyncBrowserMirrorHandle {
         let _ = self.0.frame_slot.store_rgb(width, height, rgb);
         self.0.dirty.store(true, Ordering::Release);
         self.wake();
+    }
+
+    pub fn apply_scroll_overlay(&self, overlay: Option<&BrowserScrollOverlay>) {
+        let next = overlay.and_then(page_scroll_from_overlay);
+        let mut guard = self.0.scroll_overlay.lock().unwrap_or_else(PoisonError::into_inner);
+        if *guard != next {
+            *guard = next;
+            self.0.dirty.store(true, Ordering::Release);
+            drop(guard);
+            self.wake();
+        }
+    }
+
+    #[must_use]
+    pub fn page_scroll_state(&self) -> Option<PageScrollState> {
+        *self.0.scroll_overlay.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     #[must_use]
@@ -324,6 +365,47 @@ fn blit_rgb_rect(dst: &mut [u8], dst_w: u32, rect: (u32, u32, u32, u32), src: &[
     Some(())
 }
 
+/// Convert a sampled [`PageScrollState`] into a wire [`BrowserScrollOverlay`]
+/// when the page is scrollable along at least one axis.
+#[must_use]
+pub fn scroll_overlay_from_page_scroll(state: PageScrollState) -> Option<BrowserScrollOverlay> {
+    let scrollable = state.is_vertically_scrollable()
+        || (state.is_valid() && state.content_width > state.client_width + f32::EPSILON);
+    if !scrollable {
+        return None;
+    }
+    Some(BrowserScrollOverlay {
+        scroll_x: state.scroll_x.max(0.0),
+        scroll_y: state.scroll_y.max(0.0),
+        viewport_width: state.viewport_width,
+        viewport_height: state.viewport_height,
+        client_width: state.client_width,
+        client_height: state.client_height,
+        content_width: state.content_width,
+        content_height: state.content_height,
+    })
+}
+
+/// Convert a validated wire [`BrowserScrollOverlay`] back into a [`PageScrollState`].
+#[must_use]
+pub fn page_scroll_from_overlay(overlay: &BrowserScrollOverlay) -> Option<PageScrollState> {
+    let candidate = PageScrollState {
+        scroll_x: overlay.scroll_x,
+        scroll_y: overlay.scroll_y,
+        viewport_width: overlay.viewport_width,
+        viewport_height: overlay.viewport_height,
+        client_width: overlay.client_width,
+        client_height: overlay.client_height,
+        content_width: overlay.content_width,
+        content_height: overlay.content_height,
+    };
+    candidate.is_valid().then_some(candidate)
+}
+
+fn viewport_coord(norm: f32, span: f64) -> f64 {
+    (f64::from(norm.clamp(0.0, 1.0)) * span).min((span - 1.0).max(0.0))
+}
+
 /// Convert a wire [`BrowserAction`] into local [`BrowserCommand`]s for the owning node.
 #[must_use]
 pub fn browser_action_to_commands(action: &BrowserAction, viewport: (u32, u32)) -> Vec<BrowserCommand> {
@@ -331,8 +413,8 @@ pub fn browser_action_to_commands(action: &BrowserAction, viewport: (u32, u32)) 
     match action.action.as_ref() {
         Some(BrowserActionKind::Pointer(p)) => pointer_to_commands(p, vw, vh),
         Some(BrowserActionKind::Wheel(w)) => vec![BrowserCommand::Input(BrowserInput::Wheel {
-            x: f64::from(w.norm_x.clamp(0.0, 1.0)) * vw,
-            y: f64::from(w.norm_y.clamp(0.0, 1.0)) * vh,
+            x: viewport_coord(w.norm_x, vw),
+            y: viewport_coord(w.norm_y, vh),
             delta_x: f64::from(w.delta_x),
             delta_y: f64::from(w.delta_y),
             modifiers: BrowserModifiers::none(),
@@ -441,8 +523,8 @@ pub fn browser_command_to_action(command: &BrowserCommand, viewport: (u32, u32))
 }
 
 fn pointer_to_commands(p: &BrowserPointerEvent, vw: f64, vh: f64) -> Vec<BrowserCommand> {
-    let x = f64::from(p.norm_x.clamp(0.0, 1.0)) * vw;
-    let y = f64::from(p.norm_y.clamp(0.0, 1.0)) * vh;
+    let x = viewport_coord(p.norm_x, vw);
+    let y = viewport_coord(p.norm_y, vh);
     let button = wire_to_button(p.button);
     let modifiers = wire_to_modifiers(p.modifiers);
     match p.phase {
@@ -664,7 +746,57 @@ mod tests {
             dirty_rect: None,
             key_frame: true,
             stream_id: 1,
+            scroll_overlay: None,
         };
         assert!(super::decode_browser_frame_rgb(&frame, None).is_none());
+    }
+
+    #[test]
+    fn wheel_and_pointer_coords_stay_within_viewport_bounds() {
+        let action = horizon_sync_protocol::BrowserAction {
+            action: Some(horizon_sync_protocol::BrowserActionKind::Wheel(
+                horizon_sync_protocol::BrowserWheelEvent {
+                    norm_x: 1.0,
+                    norm_y: 1.0,
+                    delta_x: 0.0,
+                    delta_y: 120.0,
+                },
+            )),
+        };
+        let cmds = super::browser_action_to_commands(&action, (390, 700));
+        assert_eq!(cmds.len(), 1);
+        let browserctl_core::BrowserCommand::Input(browserctl_core::BrowserInput::Wheel { x, y, delta_y, .. }) =
+            &cmds[0]
+        else {
+            panic!("expected wheel input");
+        };
+        assert!((*x - 389.0).abs() < f64::EPSILON);
+        assert!((*y - 699.0).abs() < f64::EPSILON);
+        assert!((*delta_y - 120.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn scroll_overlay_maps_scrollable_pages_and_skips_non_scrollable() {
+        let scrollable = browserctl_core::PageScrollState {
+            scroll_x: -4.0,
+            scroll_y: 240.0,
+            viewport_width: 390.0,
+            viewport_height: 700.0,
+            client_width: 378.0,
+            client_height: 700.0,
+            content_width: 378.0,
+            content_height: 2_800.0,
+        };
+        let overlay = super::scroll_overlay_from_page_scroll(scrollable).expect("scrollable overlay");
+        assert!(overlay.scroll_x.abs() < f32::EPSILON);
+        assert!((overlay.scroll_y - 240.0).abs() < f32::EPSILON);
+        let roundtrip = super::page_scroll_from_overlay(&overlay).expect("roundtrip");
+        assert_eq!(roundtrip.content_height, 2_800.0);
+
+        let non_scrollable = browserctl_core::PageScrollState {
+            content_height: 700.0,
+            ..scrollable
+        };
+        assert!(super::scroll_overlay_from_page_scroll(non_scrollable).is_none());
     }
 }
