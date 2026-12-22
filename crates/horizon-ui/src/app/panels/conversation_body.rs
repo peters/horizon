@@ -545,6 +545,15 @@ pub(super) fn show_conversation_body(
     } else {
         body_rect.height()
     };
+    if clicked_composer_body
+        && !card_open
+        && !find_state.is_open()
+        && !conversation_view.why_strip().is_open()
+        && !composer.wants_focus()
+        && !composer.has_focus(ui.ctx())
+    {
+        composer.request_focus();
+    }
     let mut planned_layout = composer.plan_frame_layout(
         ui,
         ComposerLayoutInput {

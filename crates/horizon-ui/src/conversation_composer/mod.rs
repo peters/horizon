@@ -79,7 +79,7 @@ use self::focus_height::{
     ComposerHeightState, settle_composer_height_after_frame, short_panel_composer_height as focus_short_panel_height,
 };
 use self::frame::{
-    CardInput, dispatch_composer_frame_keys, finalize_composer_frame, hide_composer_frame,
+    CardInput, ComposerFrameFlags, dispatch_composer_frame_keys, finalize_composer_frame, hide_composer_frame,
     process_open_model_picker_keys, resolve_show_frame_layout, show_active_card, show_composer_frame,
     show_floating_popups,
 };
@@ -825,7 +825,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
             option_keys_disabled: false,
             notice: None,
         };
-        show_active_card(ui, state, props, card, &frame_layout, &mut output.actions);
+        let _ = show_active_card(ui, state, props, card, &frame_layout, &mut output.actions);
         return output;
     }
     show_with_editor(ui, state, props, text_edit_id, &frame_layout, enabled)
@@ -897,7 +897,7 @@ fn show_with_editor(
             option_keys_disabled,
             notice: messages.card_notice,
         };
-        show_active_card(ui, state, props, card, frame_layout, &mut output.actions);
+        let card_acted = show_active_card(ui, state, props, card, frame_layout, &mut output.actions);
         if frame_layout.card_owns_body {
             return hide_composer_frame(ui, state, text_edit_id);
         }
@@ -907,9 +907,12 @@ fn show_with_editor(
             props,
             text_edit_id,
             placeholder,
-            messages.show_inline_refusal,
-            enabled,
-            was_focused,
+            ComposerFrameFlags {
+                show_refusal: messages.show_inline_refusal,
+                enabled,
+                was_focused,
+                card_acted,
+            },
             *frame_layout,
             &mut output,
         )
@@ -932,7 +935,7 @@ fn show_with_editor(
     tray_popup::show_tray_popup(ui, state, props, text_edit_id, enabled, &mut output);
     let input_mutated =
         output.user_edited_text || output.focus_released || slash_accepted || !output.actions.is_empty();
-    settle_composer_height_after_frame(ui, state, frame_layout, input_mutated);
+    settle_composer_height_after_frame(ui, state, text_edit_id, frame_layout, input_mutated);
     state.last_drop_rect = Some(composer_rect);
     output.drop_rect = Some(composer_rect);
     output.model_picker_active = picker_was_open || state.model_picker.is_open();

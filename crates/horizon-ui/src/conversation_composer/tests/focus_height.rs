@@ -140,6 +140,7 @@ fn focus_in_focus_out_and_blur_with_draft_in_dark_and_light() {
     for body_size in TEST_BODY_SIZES {
         let field_text = FieldText::for_body_size(body_size, 1.0);
         let rest_h = field_text.line_height;
+        let focused_min_h = 3.0 * field_text.line_height;
         for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
             let _guard = with_theme(theme);
             let tag = format!("{theme:?} body={body_size}");
@@ -159,14 +160,14 @@ fn focus_in_focus_out_and_blur_with_draft_in_dark_and_light() {
             assert!(!rest.is_scrolling);
             assert_eq!(rest_delay, Duration::MAX, "{theme:?}: idle unfocused must not repaint");
 
-            // Focus in: the empty field stays 1 line on the first focused frame.
+            // Focus in: grows immediately to 3 lines on the first focused frame (no animation loop).
             props.active = true;
             state.request_focus();
             clock += 0.25;
             let (focused, _) =
                 run_frame_with_repaint(&ctx, input_at(clock, [720.0, 800.0], Vec::new()), &mut state, &props);
             assert!(focused.has_focus);
-            assert_field_height(&focused, rest_h, &tag, "focus must keep the empty field at 1 line");
+            assert_field_height(&focused, focused_min_h, &tag, "focus must grow empty field to 3 lines");
             let (_, focused_delay) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
             assert!(
                 !focused_delay.is_zero(),
@@ -179,29 +180,39 @@ fn focus_in_focus_out_and_blur_with_draft_in_dark_and_light() {
                 "{theme:?}: action row height must stay fixed"
             );
 
-            // Focus out while empty: stays 1 line and stops repainting.
+            // Focus out while empty: returns immediately to 1 line and stops repainting.
             state.release_focus(&ctx);
             props.active = false;
             clock += 0.25;
             let (blurred_now, _) =
                 run_frame_with_repaint(&ctx, input_at(clock, [720.0, 800.0], Vec::new()), &mut state, &props);
-            assert_field_height(&blurred_now, rest_h, &tag, "empty blur must stay 1 line");
+            assert_field_height(&blurred_now, rest_h, &tag, "empty blur must return to 1 line");
             let (blurred_empty, empty_delay) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
             assert!(!blurred_empty.has_focus);
             assert_eq!(empty_delay, Duration::MAX, "{theme:?}: settled blur must not repaint");
 
-            // Focus in, write 1-line draft, then blur: 1 line with and without focus.
+            // Focus in, write 1-line draft, then blur: keeps 3-line height until cleared.
             props.active = true;
             state.request_focus();
             state.draft.set_text("keep this draft").expect("valid");
             let (focused_draft, _) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
             assert!(focused_draft.has_focus);
-            assert_field_height(&focused_draft, rest_h, &tag, "focused 1-line draft must be 1 line");
+            assert_field_height(
+                &focused_draft,
+                focused_min_h,
+                &tag,
+                "focused 1-line draft must be 3 lines",
+            );
             state.release_focus(&ctx);
             props.active = false;
             let (blurred_draft, draft_delay) = settle_frames(&ctx, &mut clock, [720.0, 800.0], &mut state, &props);
             assert!(!blurred_draft.has_focus);
-            assert_field_height(&blurred_draft, rest_h, &tag, "blur with 1-line draft must keep 1 line");
+            assert_field_height(
+                &blurred_draft,
+                focused_min_h,
+                &tag,
+                "blur with 1-line draft must keep 3 lines",
+            );
             assert_eq!(
                 draft_delay,
                 Duration::MAX,
@@ -307,11 +318,11 @@ fn very_short_panel_clamps_focused_and_draft_height_safely() {
             state.request_focus();
             let focused = run_frame(&ctx, input_with_size([500.0, 140.0], Vec::new()), &mut state, &props);
             assert!(
-                (focused.field_height - rest_h).abs() < 0.5,
-                "{theme:?} body={body_size}: focus must keep the empty field at {rest_h}, got {}",
+                (focused.field_height - expected_cap).abs() < 0.5,
+                "{theme:?} body={body_size}: short focused field must clamp to {expected_cap}, got {}",
                 focused.field_height
             );
-            assert!(focused.field_height < expected_cap);
+            assert!(focused.field_height < 3.0 * field_text.line_height);
             assert!(
                 !focused.is_scrolling,
                 "empty focused field on short panel must not scroll"
@@ -664,9 +675,14 @@ fn press_release_on_stop_and_send_never_moves_control_mid_click() {
                 );
                 assert_eq!(release.has_focus, start_focused);
 
-                // After release, the empty composer is 1 line with and without focus.
+                // After release, focused empty composer stays at 3 lines; unfocused returns to 1 line.
                 let after = run_frame(&ctx, input_with_size([720.0, 600.0], Vec::new()), &mut state, &props);
-                assert!((after.field_height - props.field_text.line_height).abs() < 0.5);
+                let expected_after = if start_focused {
+                    3.0 * props.field_text.line_height
+                } else {
+                    props.field_text.line_height
+                };
+                assert!((after.field_height - expected_after).abs() < 0.5);
             }
         }
     }

@@ -104,6 +104,15 @@ fn click_group(fx: &mut AwayMirrorFixture, pos: egui::Pos2) {
     let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![Event::PointerGone]);
 }
 
+fn blur_focused_widget(fx: &mut AwayMirrorFixture) {
+    fx.ctx.memory_mut(|mem| {
+        if let Some(id) = mem.focused() {
+            mem.surrender_focus(id);
+        }
+    });
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+}
+
 fn load_aisles(replies: usize) -> AwayMirrorFixture {
     use std::fmt::Write as _;
 
@@ -117,7 +126,13 @@ fn load_aisles(replies: usize) -> AwayMirrorFixture {
     }
     replay.push_str(&"\r\n".repeat(908));
     replay.push_str("\r\n● Sorted.\r\n");
-    load_prefix(setup_away_with_replay(replay.into_bytes()))
+    let mut fx = setup_away_with_replay(replay.into_bytes());
+    if replies > 0 {
+        // Keep the composer at its 1-line resting height so clicking the group does not
+        // also change composer height and expand the scroll viewport mid-click.
+        blur_focused_widget(&mut fx);
+    }
+    load_prefix(fx)
 }
 
 #[test]
