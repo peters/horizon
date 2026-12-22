@@ -381,6 +381,7 @@ pub(super) fn show_conversation_body(
         history_paging_supported,
         history_start: super::conversation_paging::history_start_for_panel(panel, is_remote),
         lane_rows: why_goal.why_strip_enabled,
+        panel_height: Some(body_rect.height()),
         ..ConversationViewOptions::default()
     };
     let id_salt = format!("panel_{}", panel.id.0);

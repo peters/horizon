@@ -25,9 +25,11 @@ mod scroll_pins;
 mod scroll_state;
 mod slots;
 mod surviving_anchor;
+mod tail_slack;
 
 pub use scroll_state::ScrollFrameFinish;
 pub use surviving_anchor::PlaceFit;
+pub(super) use tail_slack::REDRAW_SECONDS;
 
 use horizon_conversation::BlockId;
 
@@ -140,6 +142,7 @@ pub struct VirtualListState {
     last_hide_trailing_question: bool,
     last_expand_tool_runs_by_default: bool,
     loaded_height: f32,
+    tail_slack: tail_slack::TailSlack,
     follow_tail: bool,
     scroll_offset_y: f32,
     last_actual_scroll_y: Option<f32>,
@@ -173,6 +176,7 @@ impl Default for VirtualListState {
             last_hide_trailing_question: false,
             last_expand_tool_runs_by_default: false,
             loaded_height: 0.0,
+            tail_slack: tail_slack::TailSlack::default(),
             follow_tail: true,
             scroll_offset_y: 0.0,
             last_actual_scroll_y: None,
@@ -258,12 +262,12 @@ impl VirtualListState {
         self.loaded_height
     }
 
-    /// Combined virtual content height (`top_reserve_height + loaded_height`).
+    /// Combined virtual content height (`top_reserve_height + loaded_height + tail_slack`).
     #[must_use]
     pub fn total_height(&self) -> f32 {
         #[allow(clippy::cast_possible_truncation)]
         {
-            (f64::from(self.top_reserve_height()) + f64::from(self.loaded_height)) as f32
+            (f64::from(self.top_reserve_height()) + f64::from(self.loaded_height) + f64::from(self.tail_slack())) as f32
         }
     }
 

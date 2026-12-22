@@ -25,6 +25,7 @@ use crate::conversation_view::{ConversationView, PlaceFit};
 
 const PANEL: PanelId = PanelId(1);
 const PANEL_HEIGHT: f32 = 760.0;
+const FRAME_TIME: f64 = 1.0 / 60.0;
 const SETTLE_LIMIT: Duration = Duration::from_secs(20);
 
 /// One panel size and text size of the matrix.
@@ -73,6 +74,7 @@ pub(super) struct Rig {
     ctx: egui::Context,
     pub(super) app: HorizonApp,
     clock: f64,
+    frame_time: f64,
     screen: [f32; 2],
     focused: bool,
     frame_index: usize,
@@ -110,6 +112,7 @@ impl Rig {
             ctx,
             app,
             clock: 1.0,
+            frame_time: FRAME_TIME,
             screen: [shape.width + 260.0, PANEL_HEIGHT + 800.0],
             focused: true,
             frame_index: 0,
@@ -147,7 +150,7 @@ impl Rig {
     }
 
     fn frame(&mut self, events: Vec<Event>) -> FullOutput {
-        self.clock += 1.0 / 60.0;
+        self.clock += self.frame_time;
         let mut input = raw_input(self.screen, None);
         input.time = Some(self.clock);
         input.focused = self.focused;
@@ -167,6 +170,22 @@ impl Rig {
     pub(super) fn write(&mut self, bytes: &str) {
         self.feed(bytes);
         self.run_to_rest();
+    }
+
+    /// Write one part of a redraw and record the four frames that show it. The
+    /// frame clock stands still while the reader thread works, so a slow test
+    /// computer does not make the redraw longer.
+    pub(super) fn write_part(&mut self, bytes: &str) {
+        self.feed(bytes);
+        let deadline = Instant::now() + SETTLE_LIMIT;
+        self.frame_time = 0.0;
+        while !self.panel().conversation_is_settled() {
+            self.step(Vec::new());
+            assert!(Instant::now() < deadline, "the conversation did not come to rest");
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        self.frame_time = FRAME_TIME;
+        self.run_frames(4);
     }
 
     /// Show and record frames until the conversation and the view are at rest.

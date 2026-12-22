@@ -36,6 +36,11 @@ pub(super) fn apply(panel: &Panel, view: &mut ConversationView, docs: &mut Local
     if view.is_following_tail() {
         view.place_hold.release();
     }
+    let loses_text = !view.place_hold.is_shown(&docs.render_doc) && view.loses_tail_text(&docs.render_doc);
+    if view.place_hold.hold_tail(loses_text) {
+        show_held(view, docs);
+        return;
+    }
     let source = panel.conversation();
     if view.place_hold.active().is_some() {
         let waits = source.is_awaiting_post_reset_tail();
@@ -52,14 +57,21 @@ pub(super) fn apply(panel: &Panel, view: &mut ConversationView, docs: &mut Local
         }
         if !waits && may_release(panel, view) {
             view.place_hold.release();
-        } else if let Some(held) = view.place_hold.held() {
-            docs.render_doc = Arc::clone(&held.document);
-            docs.history_generation = held.extent.history_generation;
+        } else if show_held(view, docs) {
             return;
         }
     }
     view.place_hold
         .note_shown(&docs.render_doc, history_extent_input(panel, None, false));
+}
+
+fn show_held(view: &ConversationView, docs: &mut LocalConversationDocs) -> bool {
+    let Some(held) = view.place_hold.held() else {
+        return false;
+    };
+    docs.render_doc = Arc::clone(&held.document);
+    docs.history_generation = held.extent.history_generation;
+    true
 }
 
 fn may_release(panel: &Panel, view: &ConversationView) -> bool {

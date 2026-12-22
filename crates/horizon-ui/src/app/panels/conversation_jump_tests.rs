@@ -386,9 +386,9 @@ fn half_drawn(agent: &mut Agent, rig: &mut Rig) {
         let bytes = agent.draw(&live(step));
         let erased = bytes.find("\x1b[J").map_or(0, |at| at + 3);
         let middle = erased + bytes[erased..].find("point 004").unwrap_or(0);
-        for part in [&bytes[..erased], &bytes[erased..middle], &bytes[middle..]] {
-            rig.write(part);
-        }
+        rig.write_part(&bytes[..erased]);
+        rig.write_part(&bytes[erased..middle]);
+        rig.write(&bytes[middle..]);
     }
 }
 

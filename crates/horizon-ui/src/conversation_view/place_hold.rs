@@ -11,7 +11,7 @@ use horizon_conversation::ConversationDocument;
 
 use super::scrollbar_estimate::HistoryExtentInput;
 use super::style::ConversationMetrics;
-use super::virtual_list::PlaceFit;
+use super::virtual_list::{PlaceFit, REDRAW_SECONDS};
 
 /// Document and history extent of one painted frame.
 #[derive(Clone)]
@@ -38,17 +38,53 @@ pub(crate) struct ActivePlaceHold {
     checked: Option<Arc<ConversationDocument>>,
 }
 
+/// A short hold at the end of the conversation, while the agent is between the
+/// removal of its live rows and the new copy of them.
+#[derive(Clone, Copy, Default)]
+struct TailHold {
+    /// Frame time, in seconds, of the first frame with the hold.
+    since: Option<f64>,
+    is_over: bool,
+}
+
 /// Last painted document of a view and its hold.
 #[derive(Default)]
 pub(crate) struct PlaceHold {
     shown: Option<ShownDocument>,
     metrics: Option<ConversationMetrics>,
     active: Option<ActivePlaceHold>,
+    tail: Option<TailHold>,
 }
 
 impl PlaceHold {
-    pub(crate) fn note_metrics(&mut self, metrics: ConversationMetrics) {
+    /// Record the metrics and the time of a frame. Returns the seconds until
+    /// the hold at the end of the conversation is over.
+    pub(crate) fn note_frame(&mut self, metrics: ConversationMetrics, now: f64) -> Option<f64> {
         self.metrics = Some(metrics);
+        let tail = self.tail.as_mut()?;
+        let left = REDRAW_SECONDS - (now - *tail.since.get_or_insert(now));
+        tail.is_over = left <= 0.0;
+        Some(left.max(0.0))
+    }
+
+    /// Hold the last painted document at the end of the conversation while
+    /// `loses_text`, but not longer than one redraw takes.
+    pub(crate) fn hold_tail(&mut self, loses_text: bool) -> bool {
+        let is_over = self.tail.is_some_and(|tail| tail.is_over);
+        if loses_text && !is_over && self.shown.is_some() {
+            self.tail.get_or_insert_default();
+            true
+        } else {
+            self.tail = None;
+            false
+        }
+    }
+
+    /// The next document belongs to another conversation.
+    pub(crate) fn forget(&mut self) {
+        self.shown = None;
+        self.active = None;
+        self.tail = None;
     }
 
     pub(crate) const fn metrics(&self) -> Option<ConversationMetrics> {
@@ -60,6 +96,12 @@ impl PlaceHold {
             document: Arc::clone(document),
             extent,
         });
+    }
+
+    pub(crate) fn is_shown(&self, document: &Arc<ConversationDocument>) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| Arc::ptr_eq(&shown.document, document))
     }
 
     /// Hold the last painted document. Returns `false` when there is none.
@@ -94,7 +136,11 @@ impl PlaceHold {
 
     /// The held document, or `None` without an active hold.
     pub(crate) fn held(&self) -> Option<&ShownDocument> {
-        self.active.as_ref().and(self.shown.as_ref())
+        if self.active.is_some() || self.tail.is_some() {
+            self.shown.as_ref()
+        } else {
+            None
+        }
     }
 }
 

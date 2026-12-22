@@ -149,6 +149,18 @@ struct Place {
     same_block: bool,
 }
 
+/// Whether the sum of `heights` is `needed` or more.
+fn reaches(heights: &mut dyn Iterator<Item = f32>, needed: f32) -> bool {
+    let mut sum = 0.0;
+    while sum + FIT_EPSILON < needed {
+        let Some(height) = heights.next() else {
+            return false;
+        };
+        sum += height;
+    }
+    true
+}
+
 impl VirtualListState {
     /// Move `pin` to the block of `doc` that holds the same text.
     ///
@@ -182,6 +194,17 @@ impl VirtualListState {
         }
     }
 
+    /// `anchor` on the block of `doc` that holds the same text, if any.
+    pub(super) fn surviving_anchor(
+        &self,
+        anchor: ScrollAnchor,
+        doc: &ConversationDocument,
+        scroll_pad_top: f32,
+    ) -> Option<ScrollAnchor> {
+        self.surviving_place(anchor, AnchorRestoreMode::ExactPx, doc, scroll_pad_top)
+            .map(|place| place.anchor)
+    }
+
     /// Whether `doc` can show the text at the reading position at the same
     /// place on the screen.
     #[must_use]
@@ -207,27 +230,41 @@ impl VirtualListState {
         };
         let within = self.pixels_within(place.anchor, mode, height(place.index));
         let needed_below = within + self.last_viewport_height.unwrap_or(0.0) - metrics.scroll_pad_bottom;
-        let mut below = 0.0;
-        for index in place.index..doc.blocks.len() {
-            if below + FIT_EPSILON >= needed_below {
-                break;
-            }
-            below += height(index) + metrics.block_gap;
-        }
-        let needed_above = -within - pad;
-        let mut above = 0.0;
-        for index in (0..place.index).rev() {
-            if above + FIT_EPSILON >= needed_above {
-                break;
-            }
-            above += height(index) + metrics.block_gap;
-        }
+        let mut below = (place.index..doc.blocks.len()).map(|index| height(index) + metrics.block_gap);
+        let mut above = (0..place.index)
+            .rev()
+            .map(|index| height(index) + metrics.block_gap);
         // The gap after the last block is not content.
-        if below + FIT_EPSILON >= needed_below && above + FIT_EPSILON >= needed_above {
+        if reaches(&mut below, needed_below) && reaches(&mut above, -within - pad) {
             PlaceFit::Kept
         } else {
             PlaceFit::Partial
         }
+    }
+
+    /// Whether `doc` holds the text of `anchor` and `needed` points below it.
+    pub(super) fn holds_text_below(
+        &self,
+        anchor: ScrollAnchor,
+        needed: f32,
+        doc: &ConversationDocument,
+        metrics: &ConversationMetrics,
+    ) -> bool {
+        let Some(place) = self.surviving_place(anchor, AnchorRestoreMode::ExactPx, doc, metrics.scroll_pad_top) else {
+            return false;
+        };
+        let mut below = doc.blocks[place.index..].iter().map(|block| {
+            let (hash, _) = hash_block_body_meta(&block.body);
+            let known = self
+                .find_slot(block.id)
+                .filter(|slot| slot.measured && slot.content_hash == hash);
+            let height = known.map_or_else(
+                || estimate_block_height(&block.body, metrics.column_width, metrics, &|_| None),
+                |slot| slot.height,
+            );
+            height + metrics.block_gap
+        });
+        reaches(&mut below, place.anchor.within_px + needed)
     }
 
     /// Ids of `blocks` in `doc`. A block that is not in `doc` keeps its id.

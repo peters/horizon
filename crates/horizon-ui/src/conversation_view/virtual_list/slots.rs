@@ -95,6 +95,12 @@ impl VirtualListState {
         };
 
         let pin_before_sync = pin_before_sync.map(|pin| self.surviving_pin(pin, doc, prev_scroll_pad_top));
+        let tail_place = if geometry_changed {
+            None
+        } else {
+            self.surviving_tail_place(doc, prev_scroll_pad_top)
+        };
+        self.set_tail_place(tail_place);
         let raw_width = f32::from_bits(layout_inputs.wrap_width_bits);
         let column_width = if raw_width.is_finite() && raw_width > 0.0 {
             raw_width

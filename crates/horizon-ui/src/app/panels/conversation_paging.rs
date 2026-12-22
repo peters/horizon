@@ -356,7 +356,7 @@ fn observe_history_generation_change(panel: &Panel, view: &mut ConversationView)
         HistoryGenerationChangeReason::SessionCleared | HistoryGenerationChangeReason::TerminalReset => {
             view.paging_state_mut().reflow_restore = None;
             view.paging_state_mut().last_reading_anchor = None;
-            view.place_hold.release();
+            view.place_hold.forget();
             if !view.is_following_tail() {
                 view.jump_to_latest();
             }

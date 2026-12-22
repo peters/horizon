@@ -177,6 +177,9 @@ pub struct ConversationViewOptions {
     /// Horizontal geometry that the caller computed for this view and also laid
     /// its own chrome out with. `None` lets the view compute it.
     pub columns: Option<style::ViewColumns>,
+    /// Height of the panel body, which only a person changes. `None` when the
+    /// view fills the panel.
+    pub panel_height: Option<f32>,
 }
 
 impl Default for ConversationViewOptions {
@@ -193,6 +196,7 @@ impl Default for ConversationViewOptions {
             history_start: HistoryStart::default(),
             lane_rows: true,
             columns: None,
+            panel_height: None,
         }
     }
 }
@@ -737,12 +741,16 @@ impl ConversationView {
             self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
         }
 
-        self.place_hold.note_metrics(metrics);
+        if let Some(left) = self.place_hold.note_frame(metrics, ui.input(|input| input.time)) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
         embed_painter.begin_frame(ui.ctx());
         embed_painter.set_document_revision(doc.revision);
 
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         self.set_find_open_tool_run(find_paint.as_ref().and_then(|fp| fp.find_open), metrics.scroll_pad_top);
+        self.virtual_list
+            .note_panel_height(options.panel_height.unwrap_or(full_rect.height()));
         self.virtual_list.stage_history_inputs(options.history);
         self.keep_toggled_tool_runs(doc);
         let jumping_to_latest = self.virtual_list.is_jumping_to_latest();
@@ -792,6 +800,10 @@ impl ConversationView {
                 metrics.scroll_pad_top,
             );
 
+        if !needs_same_frame_discard {
+            self.virtual_list
+                .note_painted_place(viewport_height, metrics.scroll_pad_top);
+        }
         let outline_has_focus = self.show_outline_for_frame(ui, rects.scroll_rect, atlas_epoch, options, &metrics);
         let chrome = self.paint_frame_chrome(ui, &rects, atlas_epoch, doc, options, &metrics);
         // Paging describes the frame we painted. Arm the new reading position only
@@ -923,6 +935,13 @@ impl ConversationView {
         self.place_hold
             .metrics()
             .map_or(PlaceFit::Kept, |metrics| self.virtual_list.place_fit(doc, &metrics))
+    }
+
+    /// Whether `doc` is too short to keep the text of a view at the end.
+    pub(crate) fn loses_tail_text(&self, doc: &ConversationDocument) -> bool {
+        self.place_hold
+            .metrics()
+            .is_some_and(|metrics| self.virtual_list.loses_tail_text(doc, &metrics))
     }
 
     fn toggle_tool_run_choice(&mut self, block_id: BlockId, doc: &ConversationDocument) {

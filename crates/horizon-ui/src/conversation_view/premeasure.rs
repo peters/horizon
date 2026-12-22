@@ -5,6 +5,8 @@
 //! settle heights and restore the active [`super::virtual_list::ScrollAnchor`]
 //! in a single paint pass without one-frame content jumps or extra repaints.
 
+use std::time::Duration;
+
 use egui::{Align, Layout, Pos2, Rect, Sense, Ui, Vec2};
 use horizon_conversation::{BlockBody, BlockId, ConversationDocument, Embed, Node};
 
@@ -89,6 +91,13 @@ impl ConversationView {
         content_pad_y: f32,
     ) -> f32 {
         let scroll_pad_top = metrics.scroll_pad_top;
+        let now = ui.input(|input| input.time);
+        let shrink_in = self
+            .virtual_list
+            .update_tail_slack(viewport_height, content_pad_y, scroll_pad_top, now);
+        if let Some(seconds) = shrink_in {
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(seconds));
+        }
         let scroll_area_y = VirtualListState::scroll_area_offset_y(ui, self.id_salt);
         let mut paint_y =
             self.virtual_list
@@ -155,6 +164,9 @@ impl ConversationView {
             any_unmeasurable_embed |= unmeasurable;
 
             self.virtual_list.flush_offsets(metrics.block_gap);
+            let _ = self
+                .virtual_list
+                .update_tail_slack(viewport_height, content_pad_y, scroll_pad_top, now);
 
             let next_paint_y = self.resolve_premeasure_target_y(
                 paint_y,

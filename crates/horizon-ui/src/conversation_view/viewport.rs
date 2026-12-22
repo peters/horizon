@@ -235,6 +235,7 @@ impl ConversationView {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let top_reserve = self.virtual_list.top_reserve_height();
         let loaded_height = self.virtual_list.loaded_height();
+        let content_height = loaded_height + self.virtual_list.tail_slack();
         let loaded_origin = self.virtual_list.loaded_origin_y(metrics.scroll_pad_top);
         #[allow(clippy::cast_possible_truncation)]
         let adj_min_y = (f64::from(viewport.min.y) - loaded_origin) as f32;
@@ -261,7 +262,7 @@ impl ConversationView {
             self.paint_top_indicator_row(ui, loading_layout, metrics, options, doc.blocks.is_empty());
         if visible.is_empty() {
             self.cache.trim_to_budget(frame);
-            return Self::render_empty_viewport(ui, full_w, loaded_height, top_reserve, metrics, loading_row_rect);
+            return Self::render_empty_viewport(ui, full_w, content_height, top_reserve, metrics, loading_row_rect);
         }
 
         let slot_top_spacer = self
@@ -274,7 +275,7 @@ impl ConversationView {
         let (combined_top, pad_bottom) = combined_vertical_padding(subpixel_residual, top_spacer_f64, metrics);
         let expected_end_y = f64::from(origin_pos.y)
             + f64::from(combined_top)
-            + (f64::from(loaded_height) - f64::from(slot_top_spacer))
+            + (f64::from(content_height) - f64::from(slot_top_spacer))
             + f64::from(pad_bottom);
         if combined_top > 0.0 {
             ui.allocate_exact_size(Vec2::new(full_w, combined_top), Sense::hover());
