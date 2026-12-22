@@ -118,6 +118,21 @@ work as specified.
 
    Result: The two property tests pass.
 
+3. Run the agent output directory and colon-prefixed tool embed checks:
+
+   ```bash
+   cargo nextest run --locked -p horizon-conversation --lib -- tool_call_pictures_skip_patterns_and_bare_result_names
+   cargo nextest run --locked -p horizon-core --lib -- default_agent_output_dirs_scopes_each_agent_kind_to_non_credential_subdirs agent_output_dirs_honors_claude_config_dir_and_codex_home_overrides desktop_and_home_picture_resolver_agent_output_dir_parity
+   ```
+
+   Result: All four tests pass. Supported coding agents resolve inline pictures
+   inside their non-credential artifact/cache subdirectories (honoring absolute
+   `CLAUDE_CONFIG_DIR` and `CODEX_HOME` overrides and ignoring relative
+   overrides), while credential files in the root agent config folder, symlink
+   escapes, non-image files, and transient/synced-mirror panels stay refused in
+   both the desktop view and the home picture server. Colon-prefixed tool output
+   lines (`Wrote:`, `Saved:`, `Created:`, `Generated:`) produce image embeds.
+
 ### 6.3 CONVO-PIC-03: Hub relay and limit checks
 
 1. Run the hub picture relay integration tests on the candidate checkout:
