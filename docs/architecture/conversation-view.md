@@ -952,8 +952,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   joining rule, so the heading can still appear as literal text in
   the previous item. A continuation at the item text column can keep
   the parent. A program can draw a task as `☑` or `☐` without a bullet.
-  Treat that box as a task only on an indented row after a list item.
-  A box alone stays text.
+  Treat that box as a task on an indented row after a list item, or when
+  the box has a color of its own (`CONV-157`). Another box stays text.
   One space keeps the current level.
   A move to the left returns to the nearest earlier column at or to the
   left of the marker. A marker to the left of the first column sets a
@@ -1018,6 +1018,15 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Do not use these rules for an agent that draws code in a different
   form. `tests/text_rows.rs` examines replies of both programs, and it
   examines the document after each streamed row.
+- A block that changes its kind while a reply streams moves the text below
+  it. Real recordings showed three causes (`CONV-157`). Codex paints a task
+  box without a bullet, and the rows below a rule became one code block, also
+  in the complete reply. A list marker without text was a paragraph for one
+  step. A sentence with an inline name on two rows was code until its last
+  word arrived. The color of the marker and the place of the name at the row
+  end are the proof. Do not use the text alone: `42.` can be a full reply,
+  and a command can have a long colored string on two rows.
+  `tests/text_rows.rs` examines these replies and the two opposite cases.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When
