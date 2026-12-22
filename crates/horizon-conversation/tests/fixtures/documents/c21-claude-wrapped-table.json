@@ -8,7 +8,7 @@
           {
             "Paragraph": [
               {
-                "text": "Reply with only a markdown table with columns Worktree and Why, three rows, each Why cell about 15 words, about made-up folders.\nThen run the shell command: sleep 6; echo done",
+                "text": "Reply with only a markdown table with columns Worktree and Why, three rows, each Why cell about 15 words, about made-up folders. Then run the shell command: sleep 6; echo done",
                 "style": 0,
                 "link": null
               }

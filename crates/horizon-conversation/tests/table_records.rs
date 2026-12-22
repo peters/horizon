@@ -185,3 +185,27 @@ fn separate_rows_below_one_rule_stay_separate() {
         assert_eq!(found[0].len(), 3, "{found:?}");
     }
 }
+
+/// A joined record has more columns than the terminal, but the rows below the
+/// table must keep the width of the terminal as their limit.
+#[test]
+fn a_joined_record_does_not_hide_the_width_of_the_terminal() {
+    let mut body = vec!["   Bed                Crop      Next step", HEAVY];
+    body.extend(NORTH);
+    body.push(LIGHT);
+    body.extend(SOUTH);
+    body.extend([
+        "",
+        "  Read the plan in /srv/garden/north-side/beds/",
+        "  water-plan.md before you start.",
+    ]);
+    let nodes = reply(AgentKind::Codex, &body);
+    let Some(Node::Paragraph(text)) = nodes.last() else {
+        panic!("missing paragraph: {nodes:?}");
+    };
+    let text: String = text.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(
+        text,
+        "Read the plan in /srv/garden/north-side/beds/water-plan.md before you start."
+    );
+}

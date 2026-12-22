@@ -318,6 +318,14 @@ the next word with the same column rules as the previous line.
    fit on the row above. `tests/table_records.rs` examines each step of a
    table while it streams, and a drawn box whose rows must stay separate.
 
+   The widest row of the input gives the width of the terminal, and this
+   width shows which rows the program wrapped. The reader measured the
+   records after it joined them. One record could have 500 columns, so no
+   row counted as wrapped when the prompt had no color band. Prompts then had
+   incorrect line breaks and paths had incorrect spaces. A table row now
+   counts with the width that the program drew. The fixture
+   `c21-claude-wrapped-table` has such a prompt above its table.
+
    A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
    applies the link after the Markdown step so the parser cannot change the
    target. The full label must equal the target byte for byte, and the
