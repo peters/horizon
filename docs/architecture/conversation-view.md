@@ -3229,8 +3229,9 @@ answer.
    one `Enter` in this field submits the ticks and the text.
 7. `Question.cursor` is the option under the terminal cursor of a
    multi-select question. The card gives this row a light fill and keeps it in
-   view, because `Space` ticks this row in the terminal. Without a cursor on
-   an option, the card does not forward `Space`.
+   view, because `Space` ticks this row in the terminal. A ticked row gets the
+   light fill on top of its accent color, because `Space` removes its tick.
+   Without a cursor on an option, the card does not forward `Space`.
 
 Limits: a device without this rule still writes a `\r` of its own.
 

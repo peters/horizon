@@ -589,3 +589,51 @@ fn queued_card_scrolls_long_text_without_losing_the_action() {
         [ComposerAction::OpenQueuedQuestions]
     );
 }
+
+/// `Space` changes the tick of the option under the terminal cursor. The
+/// person must see that option, with a tick and without one.
+#[test]
+fn the_cursor_row_of_a_multi_select_question_shows_with_and_without_a_tick() {
+    let mut question = long_question();
+    question.multi_select = true;
+    question.options[1].selected = true;
+    question.options[2].selected = true;
+    let fill_of = |question: &Question, row: usize| {
+        let mut props = ComposerProps::new("cursor_row");
+        props.agent_state = AgentState::Asking;
+        props.question = Some(question);
+        let mut state = ComposerWidgetState::new();
+        let ctx = egui::Context::default();
+        let _ = run(&ctx, 520.0, Vec::new(), &mut state, &props);
+        let shapes = run(&ctx, 520.0, Vec::new(), &mut state, &props).1;
+        let mut texts = Vec::new();
+        for clipped in &shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        let label = only(&texts, &question.options[row].label).rect;
+        // The option box is the smallest filled box around the label.
+        shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape) if shape.rect.contains_rect(label) => Some((shape.rect.area(), shape.fill)),
+                _ => None,
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("the option has a box")
+            .1
+    };
+    for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        let _guard = with_theme(resolved);
+        for row in 0..3 {
+            question.cursor = None;
+            let plain = fill_of(&question, row);
+            question.cursor = Some(row);
+            assert_ne!(fill_of(&question, row), plain, "row {row} ({resolved:?})");
+        }
+        // The mark does not hide the tick.
+        question.cursor = Some(0);
+        let unticked = fill_of(&question, 0);
+        question.cursor = Some(1);
+        assert_ne!(fill_of(&question, 1), unticked, "{resolved:?}");
+    }
+}

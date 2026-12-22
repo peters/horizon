@@ -139,13 +139,17 @@ pub(super) fn show_question_option(
     let origin = pos2(text_left, text_top);
     let choice = ChoiceRect::measured(rect, origin, &layout.label);
     if ui.is_rect_visible(rect) {
-        let fill = if selected {
+        let base = if selected {
             theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.14)
-        } else if enabled && (response.hovered() || marked) {
-            // A marked option has the look of an option under the pointer.
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
         } else {
             theme::PANEL_BG_ALT()
+        };
+        // A marked option has the look of an option under the pointer. A
+        // ticked option shows it too: the next key can remove its tick.
+        let fill = if enabled && (response.hovered() || marked) {
+            theme::blend(base, theme::FG(), 0.06)
+        } else {
+            base
         };
         let border = if selected {
             theme::ACCENT()
