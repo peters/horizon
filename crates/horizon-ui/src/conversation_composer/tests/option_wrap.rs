@@ -2,11 +2,12 @@
 //! card. No part of an approval scope is cut, and no text goes below a key
 //! badge.
 
-use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 use horizon_conversation::{AgentState, ComposerAction, PermissionPrompt, Question, QuestionFocus, QuestionOption};
 
 use super::prompt_card::sample_command_prompt;
 use super::{ComposerProps, ComposerWidgetState, show};
+use crate::conversation_composer::prompt_card::show_prompt_button;
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
@@ -769,4 +770,54 @@ fn second_click_of_a_double_click_does_not_answer_the_next_card() {
     let allowed = [ComposerAction::AnswerPermission { option: 1 }];
     assert_eq!(click_answer(&ctx, &mut state, &props, allow), allowed);
     assert_eq!(click_answer(&ctx, &mut state, &props, allow), []);
+}
+
+/// A permission needs a pointer click. A key press on an option that has the
+/// keyboard focus must not approve it.
+#[test]
+fn a_key_on_a_focused_permission_option_does_not_answer() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = egui::Context::default();
+    let option = |events| {
+        let mut answered = false;
+        let _ = ctx
+            .run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(380.0, PANEL_HEIGHT))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        answered = show_prompt_button(ui, "Allow", Some("1"), true, true, 340.0);
+                    });
+                },
+            )
+            .discard_textures();
+        answered
+    };
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = option(Vec::new());
+    let _ = option(vec![key(Key::Tab)]);
+    let _ = option(Vec::new());
+    let focused = ctx.memory(egui::Memory::focused).expect("the option has the focus");
+    let target = ctx.read_response(focused).expect("painted option").rect.center();
+    for press in [Key::Space, Key::Enter] {
+        assert!(!option(vec![key(press)]), "{press:?} answered the permission");
+    }
+
+    let button = |pressed| Event::PointerButton {
+        pos: target,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = option(vec![Event::PointerMoved(target), button(true)]);
+    assert!(option(vec![button(false)]), "a pointer click answers");
 }

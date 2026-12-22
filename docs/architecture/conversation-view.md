@@ -3051,6 +3051,10 @@ at different places are not a double click, so a fast change of two ticks
 stays possible. The rule is only for choices. A click on **Answer** of a
 waiting question or on **Open terminal view** selects no answer.
 
+A permission needs a click of the primary pointer button. `Enter` or `Space` on
+a permission option that has the keyboard focus does not answer, because the
+person can press that key for another control.
+
 A question card always has text. If the reader proves a question but cannot
 read its rows, the card says `Open Terminal view to answer.` and has the
 button **Open terminal view**.
@@ -4971,6 +4975,9 @@ without readable rows. The review documents in
 `crates/horizon-conversation/tests/fixtures/documents/` have the answers only
 in the review rows. `a_space_in_the_code_colour_stays_outside_the_code_of_a_plan`
 checks a space that Claude Code paints in the code colour.
+`a_key_on_a_focused_permission_option_does_not_answer` gives one option the
+keyboard focus, presses `Space` and `Enter`, and checks that only the pointer
+click answers.
 
 ## Rollout
 
