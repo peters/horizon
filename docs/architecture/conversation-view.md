@@ -749,6 +749,31 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   not cover a header that the terminal wraps, the `Queued follow-up inputs`
   form that Codex shows outside Plan mode, or the question forms of Agy and
   Grok. These keep the earlier behavior.
+  The same rule covers the form `Submit with unanswered questions?`, which
+  Codex 0.179.0 shows before it sends skipped questions.
+- **An open Codex question form is a question card (`CONV-150`).** The
+  person answers the form in the view, not in the terminal. In Codex 0.179.0
+  a digit selects an option and submits it, so a wrong option number gives a
+  wrong answer. The reader thus needs the full form: the dim header, the
+  question, the option rows, the key hints, and nothing below them. The
+  options have the numbers 1 to 9 without a gap, and one option has the
+  cursor. The label and the description are two columns. The description is
+  dim, or not bold on the row of the cursor. The reader uses this style,
+  because the column width changes with the panel and both columns wrap. All
+  rows must be on the screen: a short panel shows `option 1/4`, and that
+  number must agree with the options. A form with an open notes field, hidden
+  options, a wrapped header or no style stays in the fallback card
+  (`CONV-119`). A digit has another function in the form
+  `Submit with unanswered questions?`, so that form also stays there.
+  Typed text goes to the notes of an option, so the card has no free text.
+  The card does not show the description of `None of the above`, which names
+  a key of the terminal. Several questions give one tab each. The terminal
+  shows no titles, so the tabs are `Question 1`, `Question 2` and so on. The
+  color of the question tells if the open question has an answer. The header
+  gives only the number of other answers, and the card marks them from the
+  first tab. If the person skips a question, the marks can be on the wrong
+  tabs until the answers are complete. The rule lives in
+  `reader/line_format/codex_question_form.rs`.
 - **Wrapped continuation rows (`reader/wrap.rs`, `CONV-74`).** Both Claude Code
   and Codex wrap long prose lines with hard newlines (`WRAPLINE = false`) and a
   2-space continuation indent rather than terminal soft wrap. Block kind is
@@ -4237,6 +4262,10 @@ Compare incremental reads with a full read after each change.
    `older_header_and_hint_are_no_proof_for_a_later_guessed_prompt`,
    `header_and_hint_above_a_guessed_prompt_in_one_reply_are_no_proof`,
    `blank_lines_below_the_form_keep_the_proof`).
+   An open Codex question form is one question card with its options, also
+   with wrapped columns and with several questions. A form with an open notes
+   field, hidden options or no style gives no question card
+   (`tests/codex_question_form.rs`).
 2. **Property and limit tests.** Random text keeps its content through the
    Markdown step. Input above each limit is cut and does not stop the reader.
    A reply of 200, 400 and 1,997 lines after one marker stays a conversation
