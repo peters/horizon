@@ -91,7 +91,7 @@ fn a_sentence_below_a_short_item_is_its_own_paragraph() {
 #[test]
 fn a_painted_heading_keeps_its_level() {
     let doc = read(
-        "  \u{1b}[1m Vårplan for bedene \u{1b}[0m\n\n  \u{1b}[1;4m1. Planlegging og oppsett\u{1b}[0m\n\n  Start med \
+        "  \u{1b}[1m Spring plan for the beds \u{1b}[0m\n\n  \u{1b}[1;4m1. Planlegging og oppsett\u{1b}[0m\n\n  Start med \
          \u{1b}[1mjorda\u{1b}[0m.\n\n  \u{1b}[1mVann og næring\u{1b}[0m\n\n  \u{1b}[1mViktig:\u{1b}[0m Sjekk ventilen.\n\n  \
          1. \u{1b}[1mRens\u{1b}[0m\n",
     );
@@ -195,5 +195,54 @@ fn a_rule_below_a_table_is_not_text() {
     assert_eq!(
         outline(&doc),
         ["text:Vekster:", "table", "text:Neste del handler om vann."]
+    );
+}
+
+/// A long path does not fit after its bullet, and Agy starts it on the next row.
+#[test]
+fn a_bullet_alone_on_its_row_starts_an_item() {
+    let doc = read(
+        "  Se på disse filene i mappen for drivhuset:\n\n  • Varm del\n      •\n      \
+         drivhus/varm-del/tomater/plan-for-mars.md\n      • Urter\n  •\n  drivhus/sval-del/salat/plan-for-april-og-mai.md\n  \
+         • Bed\n",
+    );
+    assert_eq!(
+        outline(&doc)[1..],
+        [
+            "text:Varm del",
+            "text:drivhus/varm-del/tomater/plan-for-mars.md",
+            "text:Urter",
+            "text:drivhus/sval-del/salat/plan-for-april-og-mai.md",
+            "text:Bed",
+        ]
+    );
+    let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+        panic!("a reply: {:?}", doc.blocks[1]);
+    };
+    let Some(Node::List { items, .. }) = nodes.last() else {
+        panic!("a list: {nodes:?}");
+    };
+    assert_eq!(items.len(), 3, "{items:?}");
+}
+
+/// Code directly below an item stands deeper than the rows of the item.
+#[test]
+fn code_directly_below_an_item_is_code() {
+    let doc = read(
+        "  • Start pumpen:\n    pumpe --start\n      --vis\n  • Åpne luken\n      • Kjør:\n        luke --opp\n      \
+         Se etter vinden.\n      • Vent\n  • Ferdig\n",
+    );
+    assert_eq!(
+        outline(&doc),
+        [
+            "text:Start pumpen:",
+            "code:pumpe --start\n  --vis",
+            "text:Åpne luken",
+            "text:Kjør:",
+            "code:luke --opp",
+            "text:Se etter vinden.",
+            "text:Vent",
+            "text:Ferdig",
+        ]
     );
 }

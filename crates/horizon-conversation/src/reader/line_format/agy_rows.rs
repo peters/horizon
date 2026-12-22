@@ -24,19 +24,33 @@ pub(super) fn is_agy_blink_frame(kind: AgentKind, lead: &str) -> bool {
 /// full form counts (CONV-143).
 pub(super) fn agy_tool(rest: &str) -> Option<(String, String)> {
     let (verb, arg) = rest.split_once(' ')?;
-    let counts = |noun: &str| {
+    let counts_files = || {
         arg.split_once(' ')
-            .is_some_and(|(count, things)| is_number(count) && things.starts_with(noun))
+            .is_some_and(|(count, files)| is_number(count) && files.starts_with("file"))
     };
     match verb {
         "!" => Some((PERSON_SHELL_TOOL_NAME.to_owned(), arg.to_owned())),
-        "Editing" | "Exploring" if counts("file") => Some((verb.to_owned(), arg.to_owned())),
-        "Spawned" | "Messaged" if counts("subagent") => Some((verb.to_owned(), arg.to_owned())),
+        "Editing" | "Exploring" if counts_files() => Some((verb.to_owned(), arg.to_owned())),
+        "Spawning" | "Spawned" | "Messaging" | "Messaged" if is_count_of(arg, &["subagent"]) => {
+            Some((verb.to_owned(), arg.to_owned()))
+        }
+        "Scheduling" | "Scheduled" if is_count_of(arg, &["timer", "cron"]) => Some((verb.to_owned(), arg.to_owned())),
         "Used" if !arg.is_empty() && arg.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') => {
             Some((arg.to_owned(), String::new()))
         }
         _ => None,
     }
+}
+
+/// `2 subagents` alone or with a detail in parentheses. A sentence goes on.
+fn is_count_of(arg: &str, nouns: &[&str]) -> bool {
+    arg.split_once(' ').is_some_and(|(count, rest)| {
+        let detail = nouns.iter().find_map(|noun| rest.strip_prefix(noun));
+        is_number(count)
+            && detail
+                .map(|rest| rest.strip_prefix('s').unwrap_or(rest))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+    })
 }
 
 pub(super) fn is_number(text: &str) -> bool {

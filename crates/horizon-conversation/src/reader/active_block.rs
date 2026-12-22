@@ -1,5 +1,7 @@
 //! In-progress block assembly shared across conversation readers.
 
+use crate::AgentKind;
+
 use super::common::{
     PrefixKind, cut_line_prefix, strip_left, trim_right, trim_spaces, truncate_argument, update_fence,
 };
@@ -340,7 +342,7 @@ impl ActiveBlock {
         }
     }
 
-    pub(super) fn prepare_list_row(&mut self, plain: &str) -> Option<ProsePosition> {
+    pub(super) fn prepare_list_row(&mut self, plain: &str, kind: AgentKind) -> Option<ProsePosition> {
         let Self::Prose {
             is_person: false,
             paragraphs,
@@ -354,7 +356,7 @@ impl ActiveBlock {
         // A blank row can separate two items. A hard interruption must
         // also win when prose folding joined it to the preceding item.
         if let Some(last) = paragraphs.last()
-            && let Some(start_new) = last.list_boundary(plain)
+            && let Some(start_new) = last.list_boundary(plain, kind)
         {
             *new_para = start_new;
         }
@@ -371,7 +373,7 @@ impl ActiveBlock {
         })
     }
 
-    pub(super) fn record_list_indent(&mut self, plain: &str, before: Option<ProsePosition>, wraps_below_marker: bool) {
+    pub(super) fn record_list_indent(&mut self, plain: &str, before: Option<ProsePosition>, kind: AgentKind) {
         if self.prose_position() == before {
             return;
         }
@@ -383,7 +385,7 @@ impl ActiveBlock {
         } = self
             && let Some(last) = paragraphs.last_mut()
         {
-            last.record_list_indent(plain, wraps_below_marker);
+            last.record_list_indent(plain, kind);
         }
     }
 
@@ -424,8 +426,13 @@ impl ActiveBlock {
                     sink(trimmed, quoted);
                 }
                 let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
+                // Only the Claude reader appends the rows of a reply here.
                 let record = !in_fence && !quoted && !is_wrapped && line_for_para.is_some();
-                let before = if record { self.prepare_list_row(plain) } else { None };
+                let before = if record {
+                    self.prepare_list_row(plain, AgentKind::Claude)
+                } else {
+                    None
+                };
                 self.append_prose(
                     trimmed,
                     line_for_para,
@@ -435,7 +442,7 @@ impl ActiveBlock {
                     colors.linked_tables.get(&index),
                 );
                 if record {
-                    self.record_list_indent(plain, before, false);
+                    self.record_list_indent(plain, before, AgentKind::Claude);
                 }
             }
             Self::PreMarker(lines) => {

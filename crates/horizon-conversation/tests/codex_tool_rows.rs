@@ -1,8 +1,12 @@
 //! The rows of one Codex tool call stay in that tool call (CONV-107).
 
+mod outline;
+
 use horizon_conversation::document::build;
+use horizon_conversation::model::Node;
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, ToolCall};
+use outline::outline;
 
 const PERSON: &str = "\x1b[1;2m› \x1b[0mShow the tide table";
 const REPLY: &str = "\x1b[2m• \x1b[0mDone";
@@ -352,4 +356,30 @@ fn a_reply_that_begins_with_you_ran_stays_a_reply() {
         assert!(agent_text(&doc).contains("You ran"), "{row:?} {doc:#?}");
         assert!(calls(&doc).is_empty(), "{doc:#?}");
     }
+}
+
+/// Codex draws `•` before a reply and a tool. Alone on its row it stays text
+/// and does not become the parent of the next item, as it does for Agy (CONV-173).
+#[test]
+fn a_bullet_alone_on_its_row_does_not_start_an_item() {
+    let before_text = document(&["• Tide notes", "", "  • Pier", "•", "  low water", "", RAN, "  └ a"]);
+    assert_eq!(kinds(&before_text), ["person", "agent", "tools", "agent"]);
+    assert_eq!(
+        outline(&before_text),
+        ["text:Tide notes", "text:Pier • low water", "text:Done"]
+    );
+
+    let before_item = document(&["• Tide notes", "", "  • Pier", "•", "    - low water", "", RAN, "  └ a"]);
+    assert_eq!(kinds(&before_item), ["person", "agent", "tools", "agent"]);
+    let BlockBody::Agent(nodes) = &before_item.blocks[1].body else {
+        panic!("{before_item:#?}");
+    };
+    assert!(
+        matches!(&nodes[..], [Node::Paragraph(_), Node::List { items, .. }] if items.len() == 2),
+        "{before_item:#?}"
+    );
+
+    let before_tool = document(&["• Tide notes", "", "•", RAN, "  └ a"]);
+    assert_eq!(kinds(&before_tool), ["person", "agent", "tools", "agent"]);
+    assert_eq!(calls(&before_tool), [&call("Ran", "printf a", &["a"])]);
 }

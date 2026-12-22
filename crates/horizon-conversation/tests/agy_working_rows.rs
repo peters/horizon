@@ -140,3 +140,26 @@ fn a_reply_that_starts_with_a_tool_word_is_text() {
         assert!(found[1].starts_with("agent "), "{found:?}");
     }
 }
+
+#[test]
+fn the_rows_about_subagents_and_timers_are_tools() {
+    let doc = read(
+        "● Spawned 2 subagents (ctrl+o to expand)\n● Messaged 1 subagent\n● Scheduled 1 timer (check the build in \
+         5m) (ctrl+o to expand)\n● Scheduled 1 cron (every morning)",
+        "? for shortcuts",
+    );
+    let found = blocks(&doc);
+    assert_eq!(found.len(), 2, "{found:?}");
+    for name in [
+        "Spawned 2 subagents",
+        "Messaged 1 subagent",
+        "Scheduled 1 timer",
+        "Scheduled 1 cron",
+    ] {
+        assert!(found[1].contains(name), "{name}: {found:?}");
+    }
+
+    let doc = read("● Scheduled 2 timers for the demo.", "? for shortcuts");
+    let found = blocks(&doc);
+    assert!(found[1].starts_with("agent "), "{found:?}");
+}

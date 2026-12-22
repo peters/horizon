@@ -20,6 +20,8 @@ use super::is_timed_progress_chrome;
 
 const CODE_COLUMN: usize = 4;
 const LIST_STEP: usize = 4;
+/// Code in a list item stands this number of columns after the marker.
+const CODE_STEP: usize = 2;
 /// Agy draws a Markdown rule in a reply with six glyphs at column two. A
 /// table rule has the column of its table and a longer line.
 const REPLY_RULE: &str = "  ──────";
@@ -182,8 +184,10 @@ enum Above {
     Item(usize),
 }
 
-/// The blocks from the code column that are not list items. Agy draws a blank
-/// row above each block. A blank row in a block ends it only when the row below it leaves the code column.
+/// The blocks from the code column that are not list items. A block stands
+/// below a blank row, or directly below an item in the code column of that
+/// item. A blank row in a block ends it only when the row below it leaves the
+/// block.
 fn code_blocks(plain: &[String]) -> Vec<Range<usize>> {
     let mut blocks = Vec::new();
     let mut above = Above::Prose;
@@ -213,9 +217,14 @@ fn code_blocks(plain: &[String]) -> Vec<Range<usize>> {
             }
             Above::Item(parent) if column == parent && (touches || column >= CODE_COLUMN) => above,
             _ if column < CODE_COLUMN => Above::Prose,
-            _ if touches => above,
+            Above::Prose if touches => above,
+            Above::Item(parent) if touches && column != parent + CODE_STEP => above,
             _ => {
-                let end = block_end(plain, idx);
+                let edge = match above {
+                    Above::Item(parent) if touches => parent + CODE_STEP,
+                    _ => CODE_COLUMN,
+                };
+                let end = block_end(plain, idx, edge);
                 blocks.push(idx..end);
                 touches = false;
                 idx = end;
@@ -244,13 +253,13 @@ fn starts_other(plain: &[String], idx: usize) -> bool {
         || (is_table(row) && has_rule_below)
 }
 
-fn block_end(plain: &[String], start: usize) -> usize {
+fn block_end(plain: &[String], start: usize, edge: usize) -> usize {
     let mut end = start + 1;
     for (offset, row) in plain[start + 1..].iter().enumerate() {
         if row.is_empty() {
             continue;
         }
-        if indent(row) < CODE_COLUMN {
+        if indent(row) < edge {
             break;
         }
         end = start + offset + 2;
