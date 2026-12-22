@@ -2400,6 +2400,10 @@ The conversation view has a text field below the conversation.
   without an effort level), the desktop composer uses the transcript-backed
   `AgentModelInUse` value (`horizon_core::agent_work`) as a fallback; a proved
   screen value always takes precedence over an older transcript entry.
+  In a narrow terminal, the agy 1.6.2 status row shows the count of waiting
+  agents (`⚑ 1 needs you · alt+[ agents`) and no model name. The count is
+  never the model. The chip then stays neutral, unless there is other
+  evidence. See `agy_count_of_waiting_agents_is_never_the_model`.
   Keep a final `persistent` in a live status label with a context
   indicator, even when the speed indicator disappears. A model name can
   end in that word. The longest catalog name therefore matches first.
