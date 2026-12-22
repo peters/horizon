@@ -3053,6 +3053,25 @@ board for the run before and the run after.
   11. Set the panel height to a larger value.
       Result: the message area fills with text. No free space stays below the
       last message.
+  12. Make the panel 2,700 points wide. Scroll up 14 wheel steps. Note the
+      first row that is completely in view.
+  13. Drag the right edge slowly to 1,250 points, and then back to 2,700
+      points.
+      Result: the noted message stays at the top of the view. The text size
+      changes in small steps. The outline closes and opens again without a step
+      of the text column. At the end the noted row is at its first position.
+  14. Open an agent that prints text before the person writes, in a panel of
+      1,600 points or more. Scroll up. Send the first message from a different
+      device or with the terminal of the panel.
+      Result: the outline opens one time. The row at the top of the view stays
+      in place.
+  15. Scroll up in a conversation with more than one screen of text. Note the
+      position of a row in the middle of the view. Press Ctrl+F, and then Esc.
+      Result: the find bar covers the upper text. The noted row does not move
+      when the bar opens or closes.
+  16. Scroll to the first message of an away panel.
+      Result: free space separates **No earlier messages** from the first
+      message.
 
 ### 6.7 Away devices
 
