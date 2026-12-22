@@ -3748,9 +3748,9 @@ board for the run before and the run after.
   the two commands. Make the panel narrow and check the same reply.
   Repeat with each available reader and on a paired away device.
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
-  1. Open a local Claude Code, Codex, or Agy panel in Conversation view where
-     the agent waits for input and draws a dim prompt suggestion inside its
-     terminal input box.
+  1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
+     away mirror, `SYNC-171`) in Conversation view where the agent waits for
+     input and draws a dim prompt suggestion inside its terminal input box.
      Result: the empty composer shows the suggestion text as its placeholder
      and displays `Tab or Space to use suggestion · Enter sends` in the action
      row. The terminal receives zero bytes, and the panel requests zero idle

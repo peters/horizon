@@ -1287,6 +1287,8 @@ message ConversationFull {
   uint32 loaded_history_rows = 14;
   // Ordered, inert pending lines from the live tail. Final chunk only.
   repeated string queued_previews = 15;
+  // Sanitized dim prompt suggestion from the agent's empty input box, if any. Final chunk only.
+  string prompt_suggestion = 16;
 }
 
 // Incremental block delta from `base_revision` to `revision` sent from home to away.
@@ -1308,6 +1310,8 @@ message ConversationDelta {
   uint32 loaded_history_rows = 13;
   // Complete replacement, including an empty list when the queue clears.
   repeated string queued_previews = 14;
+  // Complete replacement (empty string clears the suggestion).
+  string prompt_suggestion = 15;
 }
 
 // No-conversation state with fallback reason sent from home (or hub) to away.

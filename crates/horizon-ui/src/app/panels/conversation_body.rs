@@ -856,6 +856,9 @@ pub(super) fn show_conversation_body(
                 composer_active,
                 composer_enabled,
                 sending_hint: sending_hint.as_deref(),
+                remote_prompt_suggestion: remote_conversation_active
+                    .then(|| remote_snap.as_ref().and_then(|s| s.prompt_suggestion.as_deref()))
+                    .flatten(),
                 remote_fallback: None,
                 model_catalog,
                 model_in_use,

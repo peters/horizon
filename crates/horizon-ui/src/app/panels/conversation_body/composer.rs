@@ -56,6 +56,7 @@ pub(super) struct ComposerShowInput<'a> {
     pub(super) composer_active: bool,
     pub(super) composer_enabled: bool,
     pub(super) sending_hint: Option<&'a str>,
+    pub(super) remote_prompt_suggestion: Option<&'a str>,
     pub(super) remote_fallback: Option<horizon_core::ConversationFallback>,
     pub(super) model_catalog: Option<&'a SyncAgentModelCatalog>,
     pub(super) model_in_use: Option<&'a AgentModelInUse>,
@@ -106,15 +107,17 @@ fn resolve_combined_model_label(
 
 fn observed_prompt_suggestion<'a>(
     panel: &'a Panel,
-    input: &ComposerShowInput<'_>,
+    input: &ComposerShowInput<'a>,
     model_change_pending: bool,
 ) -> Option<&'a str> {
     if input.agent_state != PanelAgentState::WaitingForInput || model_change_pending || input.sending_hint.is_some() {
         return None;
     }
-    panel
-        .terminal()
-        .and_then(|term| panel.conversation().observed_prompt_suggestion(term))
+    input.remote_prompt_suggestion.or_else(|| {
+        panel
+            .terminal()
+            .and_then(|term| panel.conversation().observed_prompt_suggestion(term))
+    })
 }
 
 fn composer_inner_rect_and_clip(input: &ComposerShowInput<'_>, plain_editor: bool) -> (Rect, Rect) {

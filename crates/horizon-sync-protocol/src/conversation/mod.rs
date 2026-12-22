@@ -11,7 +11,8 @@ mod pictures;
 mod validate;
 
 pub use self::chunks::{
-    ConversationFullReassembler, conversation_delta_from_diff, conversation_full_chunks_from_document,
+    ConversationFullReassembler, conversation_delta_from_diff, conversation_delta_with_prompt_suggestion,
+    conversation_full_chunks_from_document, conversation_full_chunks_with_prompt_suggestion,
 };
 pub use self::convert::{
     conversation_block_from_model, conversation_block_into_model, conversation_block_to_model,

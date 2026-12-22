@@ -1325,6 +1325,23 @@ with a zero epoch and revision. A resume at the same revision can return
 no frames. With a queue, wait for a complete current reply before showing
 the previews again. Other tails keep the normal delta resume path.
 
+**Prompt suggestion (`SYNC-171`).** Only the final chunk of `ConversationFull`
+carries `prompt_suggestion` (field `16`). Each `ConversationDelta` carries
+`prompt_suggestion` (field `15`) as a complete replacement, where an empty
+string clears the suggestion. The home sends a sanitized suggestion only while
+the agent is live, on the primary screen, has a conversation form, and waits
+for input (`CONV-148`). A change or clear of `prompt_suggestion` alone advances
+the published revision in the same `stream_epoch` and emits a `ConversationDelta`
+so subscribed away devices update without waiting for a block change. Receive
+and encode validation reject non-empty values on non-final full chunks, values
+above `MAX_PROMPT_SUGGESTION_BYTES` (`1024` bytes), whitespace-only non-empty
+strings, C0/DEL/C1 control characters, and deceptive display characters
+(`is_deceptive_display_char`). A fallback clears the suggestion on the away
+receiver, and offline cached pages withhold it. The protocol version and
+capabilities do not change: an older peer that predates fields `16` and `15`
+ignores them on receive and decodes to an empty string (`None`) from an older
+home; an older hub that re-encodes the older schema drops them.
+
 `ConversationFull` carries `agent_sent_files` (field `11`) on its final chunk,
 and `ConversationDelta` carries an optional `ConversationAgentSentFiles`
 submessage (field `10`) only when the list changed from `base_revision` (empty

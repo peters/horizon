@@ -642,8 +642,12 @@ output control every byte on that screen.
   rejects lines with OSC 8 hyperlinks or wrapped messages, strips C0/DEL/C1
   control characters and deceptive display characters (`is_deceptive_display_char`),
   collapses whitespace, filters static placeholders, and bounds the result to
-  `MAX_PROMPT_SUGGESTION_BYTES` (1,024 bytes). The panel withholds the
-  suggestion unless the terminal is live and settled.
+  `MAX_PROMPT_SUGGESTION_BYTES` (1,024 bytes). The local panel withholds the
+  suggestion unless the terminal is live and settled, and `ConversationPublisher`
+  forwards it over `conversation-v1` (`SYNC-171`) only while the panel is live
+  and waiting for input. Both local and away composers treat the suggestion as
+  untrusted display text that copies into the local draft only on explicit
+  `Tab` or `Space` and never writes directly to a PTY or grants access.
 - **Pure read with no side effects.** The parser does no I/O, executes no
   command and sends no bytes to any terminal.
 

@@ -60,6 +60,8 @@ pub struct RemoteConversationSnapshot {
     pub full_generation: u64,
     /// `true` while the fallback says that the agent asks for an approval.
     pub approval_open: bool,
+    /// Sanitized dim prompt suggestion from the home agent's empty input box, if any.
+    pub prompt_suggestion: Option<String>,
     pub unobserved_since: Option<Instant>,
 }
 
@@ -131,6 +133,7 @@ pub struct RemoteConversationState {
     full_generation: u64,
     /// The last fallback said that the agent asks for an approval.
     approval_open: bool,
+    prompt_suggestion: Option<String>,
     unobserved_since: Option<Instant>,
 }
 
@@ -162,6 +165,7 @@ impl RemoteConversationState {
             history_reassembler: ConversationHistoryPageReassembler::new(),
             full_generation: 0,
             approval_open: false,
+            prompt_suggestion: None,
             unobserved_since: None,
         }
     }
@@ -189,6 +193,7 @@ impl RemoteConversationState {
             loading_older,
             full_generation: self.full_generation,
             approval_open: self.approval_open(),
+            prompt_suggestion: self.prompt_suggestion.clone(),
             unobserved_since: self.unobserved_since,
         }
     }
@@ -529,12 +534,14 @@ impl RemoteConversationState {
 
         let incoming_epoch = msg.stream_epoch;
         let extent = (msg.has_more_above, msg.unloaded_older_rows, msg.loaded_history_rows);
+        let prompt_suggestion = (msg.chunk_index + 1 == msg.chunk_count && !msg.prompt_suggestion.is_empty())
+            .then(|| msg.prompt_suggestion.clone());
         if msg.chunk_index == 0 {
             self.clear_partial_full();
         }
 
         match self.reassembler.push(msg) {
-            Ok(Some(doc)) => self.commit_full_document(incoming_epoch, doc, extent),
+            Ok(Some(doc)) => self.commit_full_document(incoming_epoch, doc, extent, prompt_suggestion),
             Ok(None) => Ok(false),
             Err(err) => {
                 self.clear_partial_full();
@@ -549,6 +556,7 @@ impl RemoteConversationState {
         stream_epoch: u64,
         doc: ConversationDocument,
         extent: (bool, u32, u32),
+        prompt_suggestion: Option<String>,
     ) -> Result<bool, ProtocolValidationError> {
         doc.validate().map_err(|_| {
             self.clear_partial_full();
@@ -570,6 +578,7 @@ impl RemoteConversationState {
         self.stream_epoch = Some(stream_epoch);
         self.status = RemoteConversationStatus::Document(Arc::new(doc));
         self.approval_open = false;
+        self.prompt_suggestion = prompt_suggestion;
         self.needs_resync = false;
         if epoch_changed {
             self.older_pages.clear();
@@ -688,6 +697,7 @@ impl RemoteConversationState {
         self.tail_loaded_rows = delta_extent.2;
         self.apply_tail_extent_to_older_pages();
 
+        self.prompt_suggestion = (!msg.prompt_suggestion.is_empty()).then_some(msg.prompt_suggestion);
         self.total_embeds = next_embeds;
         self.clear_partial_full();
         self.needs_resync = false;
@@ -729,6 +739,7 @@ impl RemoteConversationState {
         self.history_generation = self.history_generation.saturating_add(1);
         self.unobserved_since = None;
         self.approval_open = false;
+        self.prompt_suggestion = None;
         self.status = RemoteConversationStatus::Fallback(reason);
     }
 
@@ -1961,5 +1972,137 @@ mod tests {
 
         assert_ne!(second_generation, 0);
         assert_ne!(second_generation, first_generation);
+    }
+
+    fn prompt_suggestion_delta(
+        base: &ConversationDocument,
+        next_rev: u64,
+        suggestion: Option<&str>,
+    ) -> (ConversationDocument, ConversationDelta) {
+        let next = ConversationDocument {
+            revision: next_rev,
+            ..base.clone()
+        };
+        let delta = horizon_sync_protocol::conversation_delta_with_prompt_suggestion(
+            "n1",
+            "p1",
+            0,
+            10,
+            base,
+            &next,
+            &horizon_conversation::BlockDelta::default(),
+            suggestion,
+        )
+        .expect("valid")
+        .expect("fits");
+        (next, delta)
+    }
+
+    #[test]
+    fn receiver_prompt_suggestion_full_delta_clear_fallback_and_absent_field() {
+        use horizon_sync_protocol::conversation_full_chunks_with_prompt_suggestion;
+
+        let mut rx = RemoteConversationState::new();
+        assert_eq!(rx.snapshot().prompt_suggestion, None);
+
+        // 1. Multi-chunk full carries prompt_suggestion on final chunk only.
+        let chunk_text = "x".repeat(120_000);
+        let doc_r1 = ConversationDocument {
+            has_conversation_form: true,
+            blocks: (1..=6u64)
+                .map(|id| Block {
+                    id: BlockId::new(id),
+                    body: BlockBody::Agent(vec![Node::Paragraph(vec![horizon_conversation::Inline {
+                        text: chunk_text.clone(),
+                        style: horizon_conversation::InlineStyle::NONE,
+                        link: None,
+                    }])]),
+                })
+                .collect(),
+            revision: 2,
+            ..ConversationDocument::default()
+        };
+        let chunks = conversation_full_chunks_with_prompt_suggestion(
+            "n1",
+            "p1",
+            0,
+            10,
+            &doc_r1,
+            Some("Check the afternoon tide log"),
+        )
+        .expect("chunks");
+        assert!(chunks.len() >= 2);
+        for (idx, chunk) in chunks.into_iter().enumerate() {
+            let applied = rx.apply_full(chunk).expect("apply chunk");
+            if idx == 0 {
+                assert!(!applied);
+                assert_eq!(rx.snapshot().prompt_suggestion, None);
+            } else if applied {
+                assert_eq!(
+                    rx.snapshot().prompt_suggestion.as_deref(),
+                    Some("Check the afternoon tide log")
+                );
+            }
+        }
+
+        // 2. Stale full of the same epoch does not overwrite prompt_suggestion.
+        let stale_doc = ConversationDocument {
+            revision: 1,
+            ..doc_r1.clone()
+        };
+        let stale_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 10, &stale_doc).expect("stale");
+        assert!(!rx.apply_full(stale_chunks[0].clone()).expect("drop stale"));
+        assert_eq!(
+            rx.snapshot().prompt_suggestion.as_deref(),
+            Some("Check the afternoon tide log")
+        );
+
+        // 3. Delta replaces prompt_suggestion even with zero block changes.
+        let (doc_r2, delta_replace) = prompt_suggestion_delta(&doc_r1, 3, Some("Inspect the north pier"));
+        assert_eq!(
+            rx.apply_delta(delta_replace).expect("replace"),
+            DeltaApplyOutcome::Applied
+        );
+        assert_eq!(
+            rx.snapshot().prompt_suggestion.as_deref(),
+            Some("Inspect the north pier")
+        );
+
+        // 4. Invalid delta with deceptive chars is rejected without mutating prompt_suggestion.
+        let bad_delta = ConversationDelta {
+            node_id: "n1".into(),
+            panel_id: "p1".into(),
+            subscriber_id: 0,
+            base_revision: 3,
+            revision: 4,
+            stream_epoch: 10,
+            prompt_suggestion: "bad\u{202e}spoof".into(),
+            ..Default::default()
+        };
+        assert!(rx.apply_delta(bad_delta).is_err());
+        assert!(rx.needs_resync());
+        assert_eq!(
+            rx.snapshot().prompt_suggestion.as_deref(),
+            Some("Inspect the north pier")
+        );
+
+        // 5. Delta with empty prompt_suggestion clears it; set again, then fallback clears it.
+        let (doc_r3, delta_clear) = prompt_suggestion_delta(&doc_r2, 4, None);
+        assert_eq!(rx.apply_delta(delta_clear).expect("clear"), DeltaApplyOutcome::Applied);
+        assert_eq!(rx.snapshot().prompt_suggestion, None);
+
+        let (_, delta_set) = prompt_suggestion_delta(&doc_r3, 5, Some("Review harbour notes"));
+        assert_eq!(rx.apply_delta(delta_set).expect("set"), DeltaApplyOutcome::Applied);
+        assert_eq!(rx.snapshot().prompt_suggestion.as_deref(), Some("Review harbour notes"));
+
+        rx.apply_fallback(ConversationFallbackReason::AlternateScreen);
+        assert_eq!(rx.snapshot().prompt_suggestion, None);
+
+        // 6. Older home omitting prompt_suggestion decodes to None.
+        let older_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 11, &doc_r1).expect("older");
+        for chunk in older_chunks {
+            let _ = rx.apply_full(chunk).expect("older full");
+        }
+        assert_eq!(rx.snapshot().prompt_suggestion, None);
     }
 }

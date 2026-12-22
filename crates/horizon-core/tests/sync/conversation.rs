@@ -2218,3 +2218,139 @@ fn sync_conversation_deferred_subscribe_while_permission_prompt_open_emits_unava
     assert!(pub2.shutdown(ms(1_500)));
     assert!(term.shutdown_with_timeout(ms(1_500)));
 }
+
+fn claude_prompt_suggestion_screen(suggestion: Option<&str>) -> Vec<u8> {
+    let mut out = String::from(
+        "\x1b[2J\x1b[H\x1b[?2004h\
+        \u{276f} Summarize the morning harbour checks.\r\n\
+        \r\n\
+        \u{25cf} All three morning harbour checks are recorded.\r\n\
+        \r\n\
+        \x1b[38;2;136;136;136m\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\x1b[0m\r\n",
+    );
+    if let Some(text) = suggestion {
+        let mut chars = text.chars();
+        let first = chars.next().expect("non-empty suggestion");
+        let rest: String = chars.collect();
+        let _ = write!(
+            out,
+            "\x1b[38;2;153;153;153m\u{276f}\u{00a0}\x1b[39;7m{first}\x1b[27;2m{rest}\x1b[0m\r\n"
+        );
+    } else {
+        out.push_str("\x1b[38;2;153;153;153m\u{276f}\u{00a0}\x1b[0m\r\n");
+    }
+    out.push_str(
+        "\x1b[38;2;136;136;136m\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\x1b[0m\r\n\
+        \x1b[39m  ? for shortcuts\r\n",
+    );
+    out.into_bytes()
+}
+
+#[test]
+fn sync_conversation_prompt_suggestion_full_delta_change_clear_and_fallback() {
+    let dir = tempdir().expect("tempdir");
+    let (mut term, screen_path) = spawn_screen_driven_terminal(dir.path());
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        &claude_prompt_suggestion_screen(Some("Check the afternoon tide log")),
+        "afternoon tide log",
+    );
+
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let tok_home = issue_tok(&hub, "dev-home", SyncDeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", SyncDeviceRole::Full, "");
+
+    let mut publisher = SyncPublisher::start(fast_pub_cfg(&url, &tok_home, true)).expect("pub");
+    publisher.set_catalog(catalog_for(vec![("p-sugg", SyncPanelKind::Claude, &term)]));
+
+    let mut sub = SyncSubscriber::start(fast_sub_cfg(
+        &url,
+        &tok_away,
+        dir.path().join("away.sqlite"),
+        "dev-away",
+        SyncDeviceRole::Full,
+        true,
+    ))
+    .expect("sub");
+    wait_board_panel(&sub, "p-sugg");
+    sub.set_conversation_subscriptions(vec![panel_ref("p-sugg")]);
+
+    let initial = wait_until(ms(5_000), || {
+        let snap = sub.remote_conversation("node-home", "p-sugg")?;
+        (snap.prompt_suggestion.as_deref() == Some("Check the afternoon tide log")).then_some(snap)
+    });
+    let initial_epoch = initial.stream_epoch;
+    let initial_rev = match initial.status {
+        RemoteConversationStatus::Document(ref doc) => doc.revision,
+        _ => panic!("expected Document"),
+    };
+    assert_ne!(initial_epoch, 0);
+
+    // Changing only the prompt suggestion publishes a delta with higher revision in the same epoch.
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        &claude_prompt_suggestion_screen(Some("Inspect the north pier")),
+        "Inspect the north pier",
+    );
+    publisher.notify_output();
+    let updated = wait_until(ms(5_000), || {
+        let snap = sub.remote_conversation("node-home", "p-sugg")?;
+        (snap.prompt_suggestion.as_deref() == Some("Inspect the north pier")).then_some(snap)
+    });
+    assert_eq!(updated.stream_epoch, initial_epoch);
+    let updated_rev = match updated.status {
+        RemoteConversationStatus::Document(ref doc) => doc.revision,
+        _ => panic!("expected Document"),
+    };
+    assert!(updated_rev > initial_rev);
+
+    // Clearing the prompt suggestion sends "" and clears it on the away subscriber.
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        &claude_prompt_suggestion_screen(None),
+        "? for shortcuts",
+    );
+    publisher.notify_output();
+    let cleared = wait_until(ms(5_000), || {
+        let snap = sub.remote_conversation("node-home", "p-sugg")?;
+        let RemoteConversationStatus::Document(ref doc) = snap.status else {
+            return None;
+        };
+        (doc.revision > updated_rev && snap.prompt_suggestion.is_none()).then_some(snap)
+    });
+    assert_eq!(cleared.stream_epoch, initial_epoch);
+
+    // Setting again, entering alt screen clears it on fallback, leaving restores it.
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        &claude_prompt_suggestion_screen(Some("Log the evening sounding")),
+        "evening sounding",
+    );
+    publisher.notify_output();
+    let _ = wait_until(ms(5_000), || {
+        let snap = sub.remote_conversation("node-home", "p-sugg")?;
+        (snap.prompt_suggestion.as_deref() == Some("Log the evening sounding")).then_some(snap)
+    });
+
+    append_screen_and_wait(&mut term, &screen_path, b"\x1b[?1049hALT_SCREEN\r\n", "ALT_SCREEN");
+    publisher.notify_output();
+    let fallback_snap = wait_fallback(&sub, "p-sugg", SyncConversationFallbackReason::AlternateScreen);
+    assert_eq!(fallback_snap.prompt_suggestion, None);
+
+    append_screen_and_wait(&mut term, &screen_path, b"\x1b[?1049l", "evening sounding");
+    publisher.notify_output();
+    let after_alt = wait_until(ms(5_000), || {
+        let snap = sub.remote_conversation("node-home", "p-sugg")?;
+        (snap.prompt_suggestion.as_deref() == Some("Log the evening sounding")).then_some(snap)
+    });
+    assert!(matches!(after_alt.status, RemoteConversationStatus::Document(_)));
+
+    assert!(sub.shutdown(ms(1_500)));
+    assert!(publisher.shutdown(ms(1_500)));
+    assert!(term.shutdown_with_timeout(ms(1_500)));
+}

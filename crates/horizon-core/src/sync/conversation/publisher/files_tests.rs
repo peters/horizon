@@ -94,7 +94,7 @@ fn make_publisher_with_doc(
     let mut state = PanelConversationState::new(PanelId(1), AgentKind::Claude, 1);
     state.subscribers.insert(SUB, SubscriberSendState::default());
     for doc in docs {
-        state.record_source_document(doc, None);
+        state.record_source_document(doc, None, None);
     }
     let epoch = state.stream_epoch;
     publisher.panels.insert(PANEL.into(), state);

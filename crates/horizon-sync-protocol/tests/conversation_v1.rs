@@ -2,8 +2,8 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockDelta, BlockId, CodeToken, ConversationDocument, DocumentLimits, Embed, EmbedKind,
-    Inline, InlineStyle, ListItem, Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine,
-    TokenClass, ToolCall,
+    Inline, InlineStyle, ListItem, MAX_PROMPT_SUGGESTION_BYTES, Node, Question, QuestionOption, QuestionReviewAnswer,
+    QuestionTab, StatusLine, TokenClass, ToolCall,
 };
 use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1, ConversationAgentSentFiles, ConversationBlock,
@@ -15,7 +15,8 @@ use horizon_sync_protocol::{
     ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_FULL_BYTES,
     MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES, MAX_FRAME_BYTES, PROTOCOL_VERSION,
     ProtocolValidationError, SyncEnvelope, Welcome, WireCodecError, conversation_block_from_model,
-    conversation_block_to_model, conversation_delta_from_diff, conversation_full_chunks_from_document,
+    conversation_block_to_model, conversation_delta_from_diff, conversation_delta_with_prompt_suggestion,
+    conversation_full_chunks_from_document, conversation_full_chunks_with_prompt_suggestion,
     conversation_usable_on_connection, decode_and_sanitize_envelope, decode_envelope, encode_envelope,
     has_conversation_epoch_capabilities,
 };
@@ -181,6 +182,7 @@ fn base_full() -> ConversationFull {
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
         queued_previews: Vec::new(),
+        prompt_suggestion: String::new(),
     }
 }
 
@@ -383,6 +385,7 @@ fn golden_full_payload() -> EnvelopePayload {
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
         queued_previews: Vec::new(),
+        prompt_suggestion: String::new(),
     })
 }
 
@@ -451,6 +454,7 @@ fn conversation_messages_match_golden_bytes() {
             unloaded_older_rows: 0,
             loaded_history_rows: 0,
             queued_previews: Vec::new(),
+            prompt_suggestion: String::new(),
         }),
         &[
             0xf2, 0x05, 0x11, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -507,6 +511,7 @@ fn conversation_agent_sent_files_match_golden_bytes() {
             unloaded_older_rows: 0,
             loaded_history_rows: 0,
             queued_previews: Vec::new(),
+            prompt_suggestion: String::new(),
         }),
         &[
             0xf2, 0x05, 0x1e, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -530,6 +535,7 @@ fn conversation_agent_sent_files_match_golden_bytes() {
             unloaded_older_rows: 0,
             loaded_history_rows: 0,
             queued_previews: Vec::new(),
+            prompt_suggestion: String::new(),
         }),
         &[
             0xf2, 0x05, 0x13, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
@@ -1478,6 +1484,7 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
         queued_previews: Vec::new(),
+        prompt_suggestion: String::new(),
     };
     let c1 = ConversationFull {
         node_id: "n1".into(),
@@ -1499,6 +1506,7 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
         queued_previews: Vec::new(),
+        prompt_suggestion: String::new(),
     };
     assert!(block_limit.push(c0).expect("chunk 0").is_none());
     let blocks_before = block_limit.buffered_blocks();
@@ -1599,6 +1607,7 @@ fn conversation_agent_sent_files_limits_and_sanitization() {
             unloaded_older_rows: 0,
             loaded_history_rows: 0,
             queued_previews: Vec::new(),
+            prompt_suggestion: String::new(),
         })
     };
 
@@ -1769,6 +1778,7 @@ fn older_away_client_decodes_conversation_full_and_delta_with_history_extent_fie
     full.unloaded_older_rows = 2_400;
     full.loaded_history_rows = 512;
     full.queued_previews = vec!["keep this short".into()];
+    full.prompt_suggestion = "Check the afternoon tide log".into();
     let full_bytes = full.encode_to_vec();
     let legacy_full = LegacyConversationFull::decode(full_bytes.as_slice()).expect("legacy full decode");
     assert_eq!(legacy_full.node_id, full.node_id);
@@ -1792,6 +1802,7 @@ fn older_away_client_decodes_conversation_full_and_delta_with_history_extent_fie
         unloaded_older_rows: 1_888,
         loaded_history_rows: 512,
         queued_previews: vec!["keep this short".into()],
+        prompt_suggestion: "Check the afternoon tide log".into(),
     };
     let delta_bytes = delta.encode_to_vec();
     let legacy_delta = LegacyConversationDelta::decode(delta_bytes.as_slice()).expect("legacy delta decode");
@@ -1802,6 +1813,151 @@ fn older_away_client_decodes_conversation_full_and_delta_with_history_extent_fie
     assert_eq!(legacy_delta.removed_block_ids, delta.removed_block_ids);
     assert_eq!(legacy_delta.stream_epoch, delta.stream_epoch);
     assert_eq!(legacy_delta.status, delta.status);
+
+    // Absent fields 16/15 from an older home decode to empty prompt_suggestion on a newer peer.
+    let decoded_legacy_full = ConversationFull::decode(legacy_full.encode_to_vec().as_slice()).expect("decode legacy");
+    assert!(decoded_legacy_full.prompt_suggestion.is_empty());
+    let decoded_legacy_delta =
+        ConversationDelta::decode(legacy_delta.encode_to_vec().as_slice()).expect("decode legacy delta");
+    assert!(decoded_legacy_delta.prompt_suggestion.is_empty());
+}
+
+#[test]
+fn prompt_suggestion_validates_chunks_deltas_limits_and_backward_compatibility() {
+    // 1. Multi-chunk full carries prompt_suggestion on the final chunk only.
+    let chunk_text = "x".repeat(120_000);
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: (1..=6u64)
+            .map(|id| Block {
+                id: BlockId::new(id),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&chunk_text)])]),
+            })
+            .collect(),
+        status: None,
+        revision: 3,
+        ..ConversationDocument::default()
+    };
+    let suggestion = "Check the afternoon tide log";
+    let chunks =
+        conversation_full_chunks_with_prompt_suggestion("n1", "p1", 0, 7, &doc, Some(suggestion)).expect("pack");
+    assert!(chunks.len() >= 2);
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let env = SyncEnvelope {
+            payload: Some(EnvelopePayload::ConversationFull(chunk.clone())),
+        };
+        let decoded = decode_and_sanitize_envelope(&encode_envelope(&env).expect("encode")).expect("valid chunk");
+        assert_eq!(decoded, env);
+        if idx + 1 == chunks.len() {
+            assert_eq!(chunk.prompt_suggestion, suggestion);
+        } else {
+            assert!(chunk.prompt_suggestion.is_empty());
+        }
+    }
+
+    // 2. Non-final full chunk carrying a non-empty prompt_suggestion is rejected.
+    let mut non_final = base_full();
+    non_final.chunk_count = 2;
+    non_final.chunk_index = 0;
+    non_final.prompt_suggestion = suggestion.into();
+    assert_invalid(
+        EnvelopePayload::ConversationFull(non_final),
+        "non-final full chunk with prompt_suggestion",
+    );
+
+    // 3. Delta set, replace, and clear roundtrip cleanly.
+    let base = ConversationDocument {
+        has_conversation_form: true,
+        revision: 1,
+        ..ConversationDocument::default()
+    };
+    let next = ConversationDocument {
+        revision: 2,
+        ..base.clone()
+    };
+    for text in [Some(suggestion), Some("Inspect harbour logs"), None] {
+        let delta =
+            conversation_delta_with_prompt_suggestion("n1", "p1", 0, 7, &base, &next, &BlockDelta::default(), text)
+                .expect("valid delta")
+                .expect("fits");
+        assert_eq!(delta.prompt_suggestion, text.unwrap_or(""));
+        let env = SyncEnvelope {
+            payload: Some(EnvelopePayload::ConversationDelta(delta.clone())),
+        };
+        assert_eq!(
+            decode_and_sanitize_envelope(&encode_envelope(&env).expect("encode")).expect("decode"),
+            env
+        );
+    }
+
+    // 4. Exact byte limit (MAX_PROMPT_SUGGESTION_BYTES) is accepted.
+    let at_limit = "a".repeat(MAX_PROMPT_SUGGESTION_BYTES);
+    let ok_full = conversation_full_chunks_with_prompt_suggestion("n1", "p1", 0, 7, &base, Some(&at_limit))
+        .expect("at-limit full");
+    assert_eq!(ok_full[0].prompt_suggestion, at_limit);
+    let ok_delta = conversation_delta_with_prompt_suggestion(
+        "n1",
+        "p1",
+        0,
+        7,
+        &base,
+        &next,
+        &BlockDelta::default(),
+        Some(&at_limit),
+    )
+    .expect("at-limit delta")
+    .expect("fits");
+    assert_eq!(ok_delta.prompt_suggestion, at_limit);
+
+    // 5. Oversized, whitespace-only, C0/DEL/C1 control, and deceptive display chars are rejected.
+    assert_invalid_prompt_suggestions(&base, &next, &ok_delta);
+}
+
+fn assert_invalid_prompt_suggestions(
+    base: &ConversationDocument,
+    next: &ConversationDocument,
+    ok_delta: &ConversationDelta,
+) {
+    let over_limit = "a".repeat(MAX_PROMPT_SUGGESTION_BYTES + 1);
+    for bad in [
+        over_limit.as_str(),
+        "   ",
+        "line1\nline2",
+        "tab\there",
+        "cr\rhere",
+        "nul\0here",
+        "esc\x1b[31mred",
+        "del\x7fchar",
+        "c1\u{0085}nel",
+        "c1\u{009b}csi",
+        "bidi\u{202e}spoof",
+        "zwsp\u{200b}hidden",
+        "bom\u{feff}hidden",
+    ] {
+        assert!(
+            conversation_full_chunks_with_prompt_suggestion("n1", "p1", 0, 7, base, Some(bad)).is_err(),
+            "full encoder must reject {bad:?}"
+        );
+        assert!(
+            conversation_delta_with_prompt_suggestion("n1", "p1", 0, 7, base, next, &BlockDelta::default(), Some(bad),)
+                .is_err(),
+            "delta encoder must reject {bad:?}"
+        );
+        assert_invalid(
+            EnvelopePayload::ConversationFull(ConversationFull {
+                prompt_suggestion: bad.to_owned(),
+                ..base_full()
+            }),
+            "invalid full prompt_suggestion",
+        );
+        assert_invalid(
+            EnvelopePayload::ConversationDelta(ConversationDelta {
+                prompt_suggestion: bad.to_owned(),
+                ..ok_delta.clone()
+            }),
+            "invalid delta prompt_suggestion",
+        );
+    }
 }
 
 #[test]

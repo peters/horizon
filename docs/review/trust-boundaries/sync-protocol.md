@@ -495,6 +495,17 @@ protocol version `2` capability `conversation-v1`.
   Use the same validator on encode and decode. The final full chunk and
   each delta include these bytes in their budgets. A preview grants no
   input, file access or permission. Older relays may omit all previews.
+- **Prompt suggestion (`SYNC-171`).** `ConversationFull.prompt_suggestion`
+  (field `16`, final chunk only) and `ConversationDelta.prompt_suggestion`
+  (field `15`, complete replacement where empty clears) share
+  `validate_prompt_suggestion` on encode and decode. It enforces
+  `MAX_PROMPT_SUGGESTION_BYTES` (`1,024` bytes) and refuses non-empty values on
+  non-final full chunks, whitespace-only non-empty strings, C0/DEL/C1 control
+  characters, and deceptive display characters (`is_deceptive_display_char`).
+  The final full chunk and each delta include these bytes in their
+  `MAX_CONVERSATION_MESSAGE_BYTES` budgets. The text is untrusted display data
+  and grants no input, file access, or authority. Older peers ignore fields
+  `16` and `15`, and absent fields decode to empty (`None`).
 - **Per-frame size and chunking caps.** `ConversationFull` and
   `ConversationDelta` are bounded at `MAX_CONVERSATION_MESSAGE_BYTES`
   (`524_288` bytes) inside `MAX_FRAME_BYTES` (`1 MiB`), and chunked full
@@ -512,7 +523,7 @@ protocol version `2` capability `conversation-v1`.
   chunk-index, and collection-count limits before computing encoded lengths or
   allocating deduplication sets. It rejects invalid identifiers,
   `revision == 0`, `base_revision == 0`, `revision <= base_revision`, invalid
-  chunk indices, `status`, `queued_previews` or `agent_sent_files` on non-final chunks,
+  chunk indices, `status`, `queued_previews`, `prompt_suggestion`, or `agent_sent_files` on non-final chunks,
   `agent_sent_files` entries above `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`
   (`512`) count or `DocumentLimits::MAX_ASSET_REF_BYTES` (`512`) bytes or
   failing `is_valid_embed_path_syntax` (empty, control, bidi, line-separator,

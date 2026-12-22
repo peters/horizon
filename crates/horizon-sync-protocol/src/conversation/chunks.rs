@@ -9,7 +9,8 @@ use super::convert::{
 };
 use super::validate::{
     ChunkedDocumentBudget, WholeDocumentLimitFields, check_bytes, check_count, ensure, sanitize_block,
-    sanitize_conversation_full_with_stats, validate_agent_sent_files, validate_panel_ids, validate_queued_previews,
+    sanitize_conversation_full_with_stats, validate_agent_sent_files, validate_panel_ids, validate_prompt_suggestion,
+    validate_queued_previews,
 };
 use super::{MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
 use crate::{
@@ -52,6 +53,27 @@ pub fn conversation_full_chunks_from_document(
     stream_epoch: u64,
     doc: &ConversationDocument,
 ) -> Result<Vec<ConversationFull>, ProtocolValidationError> {
+    conversation_full_chunks_with_prompt_suggestion(node_id, panel_id, subscriber_id, stream_epoch, doc, None)
+}
+
+/// Encode a validated [`ConversationDocument`] with an optional sanitized
+/// `prompt_suggestion` (carried on the final chunk only) into one or more
+/// ordered [`ConversationFull`] chunks in linear time, each bounded by
+/// [`MAX_CONVERSATION_MESSAGE_BYTES`].
+///
+/// # Errors
+/// Returns [`ProtocolValidationError`] if identifiers are invalid, `stream_epoch == 0`,
+/// the document has `revision == 0`, `prompt_suggestion` fails validation, any document
+/// limit or invariant fails, a single block exceeds [`MAX_CONVERSATION_MESSAGE_BYTES`],
+/// or more than [`MAX_CONVERSATION_FULL_CHUNKS`] chunks are required.
+pub fn conversation_full_chunks_with_prompt_suggestion(
+    node_id: &str,
+    panel_id: &str,
+    subscriber_id: u64,
+    stream_epoch: u64,
+    doc: &ConversationDocument,
+    prompt_suggestion: Option<&str>,
+) -> Result<Vec<ConversationFull>, ProtocolValidationError> {
     // Exhaustive destructuring: adding a field to `ConversationDocument` breaks
     // compilation here so full-document wire encoding, limits, and chunk
     // placement are decided explicitly for the new field.
@@ -78,6 +100,8 @@ pub fn conversation_full_chunks_from_document(
     )?;
     check_count(blocks.len(), DocumentLimits::MAX_BLOCKS, "conversation_full.blocks")?;
     validate_queued_previews(queued_previews)?;
+    let prompt_suggestion = prompt_suggestion.unwrap_or("");
+    validate_prompt_suggestion(prompt_suggestion)?;
     if let Some(status) = status {
         check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")?;
     }
@@ -97,6 +121,7 @@ pub fn conversation_full_chunks_from_document(
         stream_epoch,
         agent_sent_files: Vec::new(),
         queued_previews: Vec::new(),
+        prompt_suggestion: String::new(),
         has_more_above: false,
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
@@ -104,6 +129,7 @@ pub fn conversation_full_chunks_from_document(
     let chunk0_header_len = template.encoded_len();
     template.agent_sent_files = wire_agent_sent_files;
     template.queued_previews.clone_from(queued_previews);
+    prompt_suggestion.clone_into(&mut template.prompt_suggestion);
     let last_fields_len = template.encoded_len() - chunk0_header_len;
     ensure(
         chunk0_header_len.saturating_add(last_fields_len) <= MAX_CONVERSATION_MESSAGE_BYTES,
@@ -196,6 +222,7 @@ fn finalize_full_chunks(
     let mut status = template.status.take();
     let mut agent_sent_files = std::mem::take(&mut template.agent_sent_files);
     let mut queued_previews = std::mem::take(&mut template.queued_previews);
+    let mut prompt_suggestion = std::mem::take(&mut template.prompt_suggestion);
     for (idx, blocks) in chunk_blocks.into_iter().enumerate() {
         let chunk_index = u32::try_from(idx).unwrap_or(u32::MAX);
         let mut msg = ConversationFull {
@@ -208,6 +235,7 @@ fn finalize_full_chunks(
             msg.status = status.take();
             msg.agent_sent_files = std::mem::take(&mut agent_sent_files);
             msg.queued_previews = std::mem::take(&mut queued_previews);
+            msg.prompt_suggestion = std::mem::take(&mut prompt_suggestion);
         }
         debug_assert!(msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
         out.push(msg);
@@ -231,6 +259,40 @@ pub fn conversation_delta_from_diff(
     base_doc: &ConversationDocument,
     new_doc: &ConversationDocument,
     delta: &BlockDelta,
+) -> Result<Option<ConversationDelta>, ProtocolValidationError> {
+    conversation_delta_with_prompt_suggestion(
+        node_id,
+        panel_id,
+        subscriber_id,
+        stream_epoch,
+        base_doc,
+        new_doc,
+        delta,
+        None,
+    )
+}
+
+/// Build a [`ConversationDelta`] from a [`BlockDelta`], target document, and
+/// optional sanitized `prompt_suggestion` (complete replacement; `None` sends
+/// an empty string to clear it) in linear time.
+///
+/// Returns `Ok(None)` as soon as the running encoded size exceeds [`MAX_CONVERSATION_MESSAGE_BYTES`],
+/// signaling the caller to fall back to [`conversation_full_chunks_with_prompt_suggestion`] without
+/// converting remaining blocks.
+///
+/// # Errors
+/// Returns [`ProtocolValidationError`] when identifiers, revisions, `prompt_suggestion`,
+/// or block contents are invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn conversation_delta_with_prompt_suggestion(
+    node_id: &str,
+    panel_id: &str,
+    subscriber_id: u64,
+    stream_epoch: u64,
+    base_doc: &ConversationDocument,
+    new_doc: &ConversationDocument,
+    delta: &BlockDelta,
+    prompt_suggestion: Option<&str>,
 ) -> Result<Option<ConversationDelta>, ProtocolValidationError> {
     // Exhaustive destructuring: adding a field to `ConversationDocument` breaks
     // compilation here so delta wire encoding and change detection are decided
@@ -273,6 +335,8 @@ pub fn conversation_delta_from_diff(
         "conversation_delta.upsert_blocks",
     )?;
     validate_queued_previews(queued_previews)?;
+    let prompt_suggestion = prompt_suggestion.unwrap_or("");
+    validate_prompt_suggestion(prompt_suggestion)?;
     if let Some(status) = status {
         check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")?;
     }
@@ -284,16 +348,7 @@ pub fn conversation_delta_from_diff(
         Some(ConversationAgentSentFiles { files })
     };
 
-    let mut removed_block_ids = Vec::with_capacity(delta.remove.len());
-    let mut seen_removed = HashSet::with_capacity(delta.remove.len());
-    for id in &delta.remove {
-        let line = id.line();
-        ensure(
-            seen_removed.insert(line),
-            VErr::IdentityConflict("conversation_delta.removed_block_ids"),
-        )?;
-        removed_block_ids.push(line);
-    }
+    let removed_block_ids = collect_removed_block_ids(&delta.remove)?;
 
     let mut msg = ConversationDelta {
         node_id: node_id.to_owned(),
@@ -307,6 +362,7 @@ pub fn conversation_delta_from_diff(
         stream_epoch,
         agent_sent_files: wire_agent_sent_files,
         queued_previews: queued_previews.clone(),
+        prompt_suggestion: prompt_suggestion.to_owned(),
         has_more_above: false,
         unloaded_older_rows: 0,
         loaded_history_rows: 0,
@@ -342,6 +398,20 @@ pub fn conversation_delta_from_diff(
     }
     debug_assert_eq!(msg.encoded_len(), running_bytes);
     Ok(Some(msg))
+}
+
+fn collect_removed_block_ids(ids: &[horizon_conversation::BlockId]) -> Result<Vec<u64>, ProtocolValidationError> {
+    let mut removed = Vec::with_capacity(ids.len());
+    let mut seen = HashSet::with_capacity(ids.len());
+    for id in ids {
+        let line = id.line();
+        ensure(
+            seen.insert(line),
+            VErr::IdentityConflict("conversation_delta.removed_block_ids"),
+        )?;
+        removed.push(line);
+    }
+    Ok(removed)
 }
 
 const FULL_LIMIT_FIELDS: WholeDocumentLimitFields = WholeDocumentLimitFields {
