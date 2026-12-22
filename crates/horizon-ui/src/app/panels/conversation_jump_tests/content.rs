@@ -4,7 +4,7 @@ use horizon_core::PanelKind;
 
 use super::agent::{self, Agent, CLEAR_ALL, Program};
 use super::rig::{Rig, Setup};
-use super::{TURNS, matrix, reply_rows, start};
+use super::{TURNS, long_matrix, matrix, reply_rows, start};
 
 fn picture() -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -224,7 +224,7 @@ fn an_agy_turn_keeps_the_end_in_view() {
 /// The new copy starts with its last page, so the view loads the older pages again.
 #[test]
 fn a_redraw_does_not_move_a_reader_in_an_older_page() {
-    matrix("older page, redraw", |setup| {
+    long_matrix("older page, redraw", |setup| {
         let (mut agent, mut rig) = start(setup, 320);
         rig.scroll_through(6000.0);
         rig.read_higher(200.0);

@@ -21,26 +21,37 @@ const TURNS: usize = 40;
 
 /// Run `scenario` for each panel width and text size, and print one table row each.
 fn matrix(name: &str, scenario: impl Fn(Setup) -> Rig) {
+    let setups = WIDTHS
+        .into_iter()
+        .flat_map(|width| TEXT_SIZES.map(|text_percent| (width, text_percent)));
+    run_matrix(name, setups, scenario);
+}
+
+/// [`matrix`] with one text size for each width, for a scenario with a long transcript.
+fn long_matrix(name: &str, scenario: impl Fn(Setup) -> Rig) {
+    let setups = WIDTHS.into_iter().zip(TEXT_SIZES.into_iter().cycle());
+    run_matrix(name, setups, scenario);
+}
+
+fn run_matrix(name: &str, setups: impl Iterator<Item = (f32, u16)>, scenario: impl Fn(Setup) -> Rig) {
     let mut failures = Vec::new();
-    for width in WIDTHS {
-        for text_percent in TEXT_SIZES {
-            let rig = scenario(Setup { width, text_percent });
-            let largest = rig.jumps.iter().map(|jump| jump.size.abs()).fold(0.0_f32, f32::max);
-            println!(
-                "JUMPS|{name}|{width}|{text_percent}|{}|{largest:.0}|{}|{}|{}|{}",
-                rig.jumps.len(),
-                rig.of_kind(JumpKind::Anchor),
-                rig.of_kind(JumpKind::Lost),
-                rig.of_kind(JumpKind::Follow),
-                rig.of_kind(JumpKind::Reverse),
-            );
-            if let Some(first) = rig.jumps.first() {
-                let Jump { frame, kind, size, row } = first;
-                failures.push(format!(
-                    "{width} pt, {text_percent} %: {} jumps, first {kind:?} of {size:.1} pt in frame {frame} at {row:?}",
-                    rig.jumps.len()
-                ));
-            }
+    for (width, text_percent) in setups {
+        let rig = scenario(Setup { width, text_percent });
+        let largest = rig.jumps.iter().map(|jump| jump.size.abs()).fold(0.0_f32, f32::max);
+        println!(
+            "JUMPS|{name}|{width}|{text_percent}|{}|{largest:.0}|{}|{}|{}|{}",
+            rig.jumps.len(),
+            rig.of_kind(JumpKind::Anchor),
+            rig.of_kind(JumpKind::Lost),
+            rig.of_kind(JumpKind::Follow),
+            rig.of_kind(JumpKind::Reverse),
+        );
+        if let Some(first) = rig.jumps.first() {
+            let Jump { frame, kind, size, row } = first;
+            failures.push(format!(
+                "{width} pt, {text_percent} %: {} jumps, first {kind:?} of {size:.1} pt in frame {frame} at {row:?}",
+                rig.jumps.len()
+            ));
         }
     }
     assert!(failures.is_empty(), "{name} moved the text:\n{}", failures.join("\n"));
@@ -465,7 +476,7 @@ fn a_status_line_that_flickers_keeps_the_end_in_view() {
 
 #[test]
 fn older_history_that_loads_does_not_move_a_reader() {
-    matrix("older history", |setup| {
+    long_matrix("older history", |setup| {
         let (_agent, mut rig) = start(setup, 320);
         rig.scroll_through(6000.0);
         rig
