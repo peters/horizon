@@ -10,9 +10,20 @@ const RULE_WIDTH: usize = 118;
 /// resize and after a compaction.
 pub(super) const CLEAR_ALL: &str = "\x1b[2J\x1b[3J\x1b[H";
 
+/// The program that the synthetic agent imitates.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Program {
+    Claude,
+    Codex,
+    Agy,
+}
+
 pub(super) struct Agent {
     /// Every row that the program wrote for good.
     pub(super) transcript: String,
+    /// Messages that wait on the prompt band above the status row.
+    pub(super) waiting: Vec<String>,
+    program: Program,
     live_rows: usize,
 }
 
@@ -24,6 +35,22 @@ impl Agent {
         }
         Self {
             transcript,
+            waiting: Vec::new(),
+            program: Program::Claude,
+            live_rows: 0,
+        }
+    }
+
+    /// Codex or agy with `turns` finished turns.
+    pub(super) fn of_program(program: Program, turns: usize) -> Self {
+        let mut transcript = String::from("\x1b[?2004h");
+        for turn in 1..=turns {
+            transcript.push_str(&other_turn(program, turn));
+        }
+        Self {
+            transcript,
+            waiting: Vec::new(),
+            program,
             live_rows: 0,
         }
     }
@@ -68,9 +95,94 @@ impl Agent {
 
     fn region(&mut self, live: &str) -> String {
         let rule = "─".repeat(RULE_WIDTH);
-        let region = format!("{live}{rule}\r\n❯\u{a0}\x1b[7m \x1b[0m\r\n{rule}\r\n  ? for shortcuts");
+        let region = match self.program {
+            Program::Claude if self.waiting.is_empty() => {
+                format!("{live}{rule}\r\n❯\u{a0}\x1b[7m \x1b[0m\r\n{rule}\r\n  ? for shortcuts")
+            }
+            Program::Claude => {
+                let bands: Vec<String> = self.waiting.iter().map(|text| waiting_band(text)).collect();
+                format!(
+                    "{}\r\n\x1b[38;2;153;153;153m  ⎿  Queued · ctrl+enter to send now\x1b[0m\r\n\r\n{live}{rule}\r\n\
+                     \x1b[38;2;153;153;153m❯\u{a0}\x1b[0m\x1b[7mP\x1b[0;2mress up to edit queued messages\x1b[0m\r\n{rule}\r\n  \
+                     ⏵⏵ auto mode on · esc to interrupt",
+                    bands.join("\r\n\r\n")
+                )
+            }
+            Program::Codex => format!(
+                "{live}{rule}\r\n\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m\r\n{rule}\r\n  ← for agents · ? for shortcuts"
+            ),
+            Program::Agy => format!(
+                "{live}\x1b[90m{rule}\x1b[39m\r\n\x1b[94m>\x1b[39m\r\n\x1b[90m{rule}\x1b[39m\r\n? for shortcuts"
+            ),
+        };
         self.live_rows = region.matches("\r\n").count() + 1;
         region
+    }
+}
+
+/// A message of the queue, without the colour of a sent message.
+fn waiting_band(text: &str) -> String {
+    let padding = " ".repeat(RULE_WIDTH.saturating_sub(text.chars().count() + 2));
+    format!("\x1b[48;2;55;55;55m\x1b[38;2;153;153;153m❯ {text}\x1b[39m{padding}\x1b[0m")
+}
+
+pub(super) fn other_prompt(program: Program, text: &str) -> String {
+    match program {
+        Program::Claude => prompt(text),
+        Program::Codex => format!(
+            "\x1b[1;2m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68m› \x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68m{text}\x1b[K\r\n\x1b[39m\x1b[49m\r\n"
+        ),
+        Program::Agy => format!("\x1b[90m{}\x1b[39m\r\n\x1b[1m\x1b[34m> {text}\x1b[0m\r\n\r\n", "─".repeat(RULE_WIDTH)),
+    }
+}
+
+fn other_turn(program: Program, turn: usize) -> String {
+    let question = other_prompt(program, &format!("Turn {turn:04}: inspect tide gauge {turn:04}."));
+    let work = match program {
+        Program::Claude => return finished_turn(turn),
+        Program::Codex => format!(
+            "\x1b[2m• \x1b[0mGauge {turn:04} opens now.\r\n\x1b[2m    ▸ 3 tool calls · Ran read-log {turn:04}\r\n\x1b[0m\r\n"
+        ),
+        Program::Agy => format!(
+            "\x1b[37m○\x1b[39m \x1b[37mThought for 2.{}s\x1b[39m\r\n\x1b[32m●\x1b[39m \x1b[1mRan\x1b[0m \x1b[37m(read-log {turn:04})\x1b[39m\r\n\r\n",
+            turn % 10
+        ),
+    };
+    format!("{question}{work}{}", other_reply(program, turn, 5))
+}
+
+/// A reply of `rows` list rows in the form of `program`.
+pub(super) fn other_reply(program: Program, turn: usize, rows: usize) -> String {
+    let mark = match program {
+        Program::Claude => "● ",
+        Program::Codex => "\x1b[2m• \x1b[0m",
+        Program::Agy => "  ",
+    };
+    let mut out = format!("{mark}Gauge {turn:04} is steady at the outer pier.\r\n\r\n");
+    for row in 1..=rows {
+        let _ = write!(out, "  - Reading {turn:04}-{row:02} stays below the mark.\r\n");
+    }
+    out.push_str("\r\n");
+    out
+}
+
+/// Status row of Codex or agy, with a waiting question when `queued` is set.
+pub(super) fn other_status(program: Program, seconds: usize, queued: bool) -> String {
+    match program {
+        Program::Claude => status(seconds),
+        Program::Codex => {
+            let queue = if queued {
+                "\x1b[2m• \x1b[0mQueued follow-up inputs\r\n\x1b[2m  ? \x1b[0;1m\x1b[38;2;99;168;248m1 question\x1b[0m\r\n    \x1b[1mshift+←\x1b[0;2m to answer\x1b[0m\r\n\r\n"
+            } else {
+                ""
+            };
+            format!(
+                "\x1b[1m\x1b[38;2;128;128;128m•\x1b[0m \x1b[2mWorking\x1b[0m \x1b[2m({seconds}s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m\r\n\r\n{queue}"
+            )
+        }
+        Program::Agy => format!(
+            "\x1b[33m●\x1b[39m \x1b[1m\x1b[33mRunning\x1b[0m \x1b[37m(read-log --part {seconds:02})\x1b[39m\r\n\r\n"
+        ),
     }
 }
 

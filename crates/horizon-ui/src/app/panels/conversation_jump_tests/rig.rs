@@ -85,6 +85,11 @@ pub(super) struct Rig {
 
 impl Rig {
     pub(super) fn new(kind: PanelKind, shape: Setup, payload: &[u8]) -> Self {
+        Self::with_files(kind, shape, payload, &[])
+    }
+
+    /// A panel whose agent runs in a directory that holds `files`.
+    pub(super) fn with_files(kind: PanelKind, shape: Setup, payload: &[u8], files: &[(&str, Vec<u8>)]) -> Self {
         let mut cfg = fixture_config();
         cfg.features.conversation_view = true;
         cfg.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
@@ -101,6 +106,14 @@ impl Rig {
         let ws = app.board.create_workspace("tide-pool");
         let terminal = Terminal::new_static(36, 120, 6_000, false, payload, false);
         let mut panel = Panel::from_content(PANEL, ws, kind, PanelContent::Terminal(terminal));
+        if !files.is_empty() {
+            let directory = temp.path().join("tide-files");
+            std::fs::create_dir_all(&directory).expect("create the directory");
+            for (name, bytes) in files {
+                std::fs::write(directory.join(name), bytes).expect("write a file");
+            }
+            panel.launch_cwd = Some(directory);
+        }
         panel.layout.position = [30.0, 30.0];
         panel.layout.size = [shape.width, PANEL_HEIGHT];
         let _ = panel.set_conversation_text_size(ConversationTextSize::from_percent(shape.text_percent));
@@ -294,6 +307,33 @@ impl Rig {
         }
     }
 
+    /// Go to a place that was not on the screen before and record what the text
+    /// does after the first frame that shows it.
+    pub(super) fn visit(&mut self, offset: f32) {
+        self.view_mut().set_scroll_offset_y(offset);
+        self.last = None;
+        self.run_to_rest();
+        while !self.app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)) {}
+        self.run_to_rest();
+    }
+
+    /// Click the last row on the screen that shows `text`, and record the frames after the click.
+    pub(super) fn click_row(&mut self, text: &str) {
+        let output = self.frame(Vec::new());
+        let viewport = self.scroll_rect_on_screen();
+        let mut found = Vec::new();
+        for clipped in &output.shapes {
+            collect_rows(&clipped.shape, clipped.clip_rect.intersect(viewport), Rangef::EVERYTHING, &mut found);
+        }
+        let column = self.column_on_screen().expect("a column");
+        let (_, top) = found.iter().rfind(|(row, _)| row.contains(text)).expect("the row is on the screen");
+        let pos = Pos2::new(column.min + 60.0, top + 6.0);
+        self.step(vec![Event::PointerMoved(pos), button(pos, true)]);
+        self.step(vec![button(pos, false)]);
+        self.step(vec![Event::PointerGone]);
+        self.run_to_rest();
+    }
+
     pub(super) fn set_focus(&mut self, focused: bool) {
         self.focused = focused;
         self.step(vec![Event::WindowFocused(focused)]);
@@ -468,6 +508,18 @@ pub(super) fn wheel(delta: f32) -> Event {
     }
 }
 
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// Buttons that each picture and each code block repeats. They do not identify a place.
+const CONTROL_LABELS: [&str; 2] = ["Open", "Copy"];
+
 /// The rows of `shape` that are completely inside `clip` and start in the text `column`.
 fn collect_rows(shape: &Shape, clip: Rect, column: Rangef, out: &mut Vec<(String, f32)>) {
     match shape {
@@ -478,7 +530,7 @@ fn collect_rows(shape: &Shape, clip: Rect, column: Rangef, out: &mut Vec<(String
                 let top = text.pos.y + row.rect().min.y;
                 let bottom = text.pos.y + row.rect().max.y;
                 let inside = clip.contains(Pos2::new(clip.center().x, top)) && bottom <= clip.max.y;
-                if label.chars().count() >= 4 && inside {
+                if label.chars().count() >= 4 && inside && !CONTROL_LABELS.contains(&label) {
                     out.push((label.to_owned(), top));
                 }
             }

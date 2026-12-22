@@ -5,6 +5,7 @@
 //! `HORIZON_JUMP_TRACE=1` prints each recorded frame.
 
 mod agent;
+mod content;
 mod rig;
 
 use std::fmt::Write as _;
