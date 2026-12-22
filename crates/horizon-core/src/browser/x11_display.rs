@@ -5,6 +5,9 @@ use super::{BackendKind, BrowserConfig};
 
 const FIREFOX_DISPLAY_SETTING: &str = "HORIZON_FIREFOX_X11_DISPLAY";
 const CHROMIUM_DISPLAY_SETTING: &str = "HORIZON_CHROMIUM_X11_DISPLAY";
+/// Chrome blocks Mesa software GL by default and then selects `SwiftShader`.
+const USE_DISPLAY_GL_DRIVER: &str = "--ignore-gpu-blocklist";
+const ALLOW_SWIFTSHADER: &str = "--enable-unsafe-swiftshader";
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum DisplayError {
@@ -56,7 +59,7 @@ pub(super) fn launch_config(
         BackendKind::ChromiumCdp => {
             let Some(display) = environment(CHROMIUM_DISPLAY_SETTING) else {
                 let index = browser.extra_args.len();
-                ensure_swiftshader(&mut browser, index);
+                ensure_argument(&mut browser, index, ALLOW_SWIFTSHADER);
                 return Ok(browser);
             };
             let number = parse_local_display(&display, CHROMIUM_DISPLAY_SETTING)?;
@@ -77,23 +80,18 @@ pub(super) fn launch_config(
             browser.headless = false;
             browser.x11_display = Some(format!(":{number}"));
             browser.extra_args.insert(0, "--ozone-platform=x11".to_string());
-            ensure_swiftshader(&mut browser, 1);
+            ensure_argument(&mut browser, 1, ALLOW_SWIFTSHADER);
+            ensure_argument(&mut browser, 1, USE_DISPLAY_GL_DRIVER);
             Ok(browser)
         }
         BackendKind::SafariWebDriver => Ok(browser),
     }
 }
 
-fn ensure_swiftshader(browser: &mut BrowserConfig, index: usize) {
-    if !browser
-        .extra_args
-        .iter()
-        .any(|argument| argument == "--enable-unsafe-swiftshader")
-    {
+fn ensure_argument(browser: &mut BrowserConfig, index: usize, argument: &str) {
+    if !browser.extra_args.iter().any(|existing| existing == argument) {
         let index = index.min(browser.extra_args.len());
-        browser
-            .extra_args
-            .insert(index, "--enable-unsafe-swiftshader".to_string());
+        browser.extra_args.insert(index, argument.to_string());
     }
 }
 
@@ -217,7 +215,12 @@ mod tests {
         assert_eq!(launch.x11_display.as_deref(), Some(":98"));
         assert_eq!(
             launch.extra_args,
-            ["--ozone-platform=x11", "--enable-unsafe-swiftshader", "--lang=en-US"]
+            [
+                "--ozone-platform=x11",
+                "--ignore-gpu-blocklist",
+                "--enable-unsafe-swiftshader",
+                "--lang=en-US"
+            ]
         );
         assert_eq!(launch.automation_disclosure, saved.automation_disclosure);
         assert_eq!(launch_config(saved.clone(), false, chromium_host)?, launch);
@@ -250,7 +253,12 @@ mod tests {
         let launch = launch_config(config, false, chromium_host)?;
         assert_eq!(
             launch.extra_args,
-            ["--ozone-platform=x11", "--lang=en-US", "--enable-unsafe-swiftshader"]
+            [
+                "--ozone-platform=x11",
+                "--ignore-gpu-blocklist",
+                "--lang=en-US",
+                "--enable-unsafe-swiftshader"
+            ]
         );
         assert_eq!(
             launch
@@ -259,6 +267,23 @@ mod tests {
                 .filter(|argument| *argument == "--enable-unsafe-swiftshader")
                 .count(),
             1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_chromium_display_launch_keeps_one_gl_driver_argument() -> Result<(), DisplayError> {
+        let mut config = chromium();
+        config.extra_args.push("--ignore-gpu-blocklist".to_string());
+        let launch = launch_config(config, false, chromium_host)?;
+        assert_eq!(
+            launch.extra_args,
+            [
+                "--ozone-platform=x11",
+                "--enable-unsafe-swiftshader",
+                "--lang=en-US",
+                "--ignore-gpu-blocklist"
+            ]
         );
         Ok(())
     }
