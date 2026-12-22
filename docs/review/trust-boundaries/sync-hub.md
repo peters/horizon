@@ -229,7 +229,24 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   recovery timeout for JPEG and WebP, and maintain an ordered per-subscriber
   group cursor with an `8`-frame in-flight window (`H264_IN_FLIGHT_WINDOW`) for
   H.264 that never skips a delta and resets to needing a key frame after the
-  `3` s timeout. The hub advertises `browser-video-v1` and `device-video-v1` in
+  `3` s timeout. Each `(subscriber, panel)` entry in `FramePacer` also keeps an
+  in-memory `AdaptiveQualityState` (`crates/horizon-hub/src/abr.rs`) driven only
+  by hub-local monotonic windowed-minimum RTT baseline, queuing delay, and
+  paired in-flight window saturation (never peer clocks or extra wire fields).
+  The baseline drops immediately on any lower sample, rises at Tier 0 across a
+  completed 30 s non-congested window, and while degraded (`tier > 0`) rises
+  only when RTT stays flat and non-oscillating with zero timeouts across a 20 s
+  stability window after stepping down; window saturation counts as congestion
+  only when queuing delay also rises above baseline. Its four
+  discrete tiers only scale that subscriber's requested quality, even
+  dimensions, and frame rate downward within existing protocol bounds (never
+  above the subscriber's watch target) with hysteresis (`>= 1.5 s` sustained
+  queuing bloat or paired window saturation, or `3 s` timeout to step down,
+  `>= 6 s` clean delivery relative to baseline to step up) before demand
+  aggregation, and are pruned on
+  unwatch, disconnect, or node disconnect; one congested watcher therefore
+  reduces its own contribution without elevating demand or starving healthy
+  watchers. The hub advertises `browser-video-v1` and `device-video-v1` in
   `Welcome.capabilities`. A watcher that did not declare the matching video
   capability, or asked for JPEG or WebP, never receives H.264 frames, and
   mixed-format watchers or an owner without the capability fall back to JPEG

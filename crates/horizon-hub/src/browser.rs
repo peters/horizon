@@ -91,9 +91,14 @@ impl BrowserSlotState {
         self.watches.get(key)
     }
 
-    pub(crate) fn ack_frame(&mut self, ack: &BrowserFrameAck) {
+    pub(crate) fn effective_watch_target(&self, key: &PanelKey) -> Option<BrowserWatchTarget> {
+        let target = self.watches.get(key)?;
+        Some(self.pacer.adaptive_quality(key).scale_browser_target(target))
+    }
+
+    pub(crate) fn ack_frame(&mut self, ack: &BrowserFrameAck, now: Instant) -> bool {
         let key = (ack.node_id.clone(), ack.panel_id.clone());
-        self.pacer.ack(&key, ack.frame_rev);
+        self.pacer.ack(&key, ack.frame_rev, now)
     }
 
     pub(crate) fn has_ready_frames(
@@ -183,10 +188,19 @@ pub(crate) fn apply_browser_watch(st: &mut HubState, conn_id: u64, watch: Browse
     }
 }
 
-pub(crate) fn apply_browser_frame_ack(st: &mut HubState, conn_id: u64, ack: &BrowserFrameAck) {
-    if let Some(slot) = st.sessions.get_mut(&conn_id) {
-        slot.browser.ack_frame(ack);
+pub(crate) fn apply_browser_frame_ack(st: &mut HubState, conn_id: u64, ack: &BrowserFrameAck, now: Instant) {
+    let tier_changed = st
+        .sessions
+        .get_mut(&conn_id)
+        .is_some_and(|slot| slot.browser.ack_frame(ack, now));
+    if tier_changed {
+        recompute_browser_demands(st, [(ack.node_id.clone(), ack.panel_id.clone())]);
     }
+}
+
+pub(crate) fn on_browser_ack_timeout(st: &mut HubState, key: &PanelKey, now: Instant) {
+    recompute_browser_demands(st, [key.clone()]);
+    request_browser_key_frame(st, key, now);
 }
 
 fn wake_browser_watchers(st: &HubState, key: &PanelKey) {
@@ -314,18 +328,18 @@ pub(crate) fn prune_browser_state(st: &mut HubState) {
 
 fn aggregate_demand_for_key(st: &HubState, key: &PanelKey) -> BrowserWatchDemand {
     let mut all_watchers_video_capable = true;
-    let targets: Vec<&BrowserWatchTarget> = st
+    let targets: Vec<BrowserWatchTarget> = st
         .sessions
         .values()
         .filter_map(|slot| {
-            let target = slot.browser.watch_target(key)?;
+            let target = slot.browser.effective_watch_target(key)?;
             if !slot.capabilities.contains(CAPABILITY_BROWSER_VIDEO_V1) {
                 all_watchers_video_capable = false;
             }
             Some(target)
         })
         .collect();
-    let mut demand = aggregate_browser_watch_demand(&key.0, &key.1, targets);
+    let mut demand = aggregate_browser_watch_demand(&key.0, &key.1, targets.iter());
     if demand.active_watchers > 0 {
         let owner_video_capable = st
             .active_node_conn
@@ -505,11 +519,14 @@ mod tests {
         assert!(slot.collect_ready_frames(&mut big_cache, true, t0, 16).0.is_empty());
 
         // Acking rev 2 opens 2 slots and delivers revs 9 and 10 in order.
-        slot.ack_frame(&BrowserFrameAck {
-            node_id: "node-a".into(),
-            panel_id: "br-1".into(),
-            frame_rev: 2,
-        });
+        slot.ack_frame(
+            &BrowserFrameAck {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                frame_rev: 2,
+            },
+            t0 + Duration::from_millis(20),
+        );
         let (batch2, _) = slot.collect_ready_frames(&mut big_cache, true, t0 + Duration::from_millis(50), 16);
         assert_eq!(batch2.iter().map(|f| f.frame_rev).collect::<Vec<_>>(), vec![9, 10]);
 
@@ -572,11 +589,87 @@ mod tests {
         assert!(!slot.has_ready_frames(&cache, true, t0));
         assert!(slot.has_ready_frames(&cache, true, t0 + BROWSER_FRAME_IN_FLIGHT_TIMEOUT));
 
-        slot.ack_frame(&BrowserFrameAck {
+        slot.ack_frame(
+            &BrowserFrameAck {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                frame_rev: 8,
+            },
+            t0 + Duration::from_millis(5),
+        );
+        assert!(slot.has_ready_frames(&cache, true, t0 + Duration::from_millis(5)));
+    }
+
+    #[test]
+    fn browser_slot_abr_scales_effective_watch_target_on_sustained_high_rtt_and_timeout() {
+        let t0 = Instant::now();
+        let key = ("node-a".to_string(), "br-1".to_string());
+        let mut cache = BrowserFrameCache::new(65_536);
+        let mut slot = BrowserSlotState::default();
+        let _ = slot.replace_watches(vec![BrowserWatchTarget {
             node_id: "node-a".into(),
             panel_id: "br-1".into(),
-            frame_rev: 8,
-        });
-        assert!(slot.has_ready_frames(&cache, true, t0 + Duration::from_millis(5)));
+            max_width: 1_600,
+            max_height: 900,
+            max_fps: 20,
+            quality: 80,
+            preferred_format: BrowserFrameFormat::H264 as i32,
+            key_frame_epoch: 0,
+        }]);
+        assert_eq!(slot.effective_watch_target(&key).map(|t| t.quality), Some(80));
+
+        // Establish a clean 25 ms baseline RTT on frame 1, then send and ACK
+        // frames with 260 ms queuing bloat across > 1.5 s -> steps down to Tier 1.
+        assert_eq!(
+            cache.insert_h264(mk_h264("br-1", 1, 1, true, 64)),
+            H264InsertOutcome::Stored
+        );
+        let (sent0, _) = slot.collect_ready_frames(&mut cache, true, t0, 8);
+        assert_eq!(sent0.len(), 1);
+        assert!(!slot.ack_frame(
+            &BrowserFrameAck {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                frame_rev: 1,
+            },
+            t0 + Duration::from_millis(25),
+        ));
+
+        let mut tier_changed = false;
+        for rev in 2..=8u64 {
+            let sent_at = t0 + Duration::from_millis((rev - 1) * 400);
+            assert_eq!(
+                cache.insert_h264(mk_h264("br-1", rev, 1, false, 64)),
+                H264InsertOutcome::Stored
+            );
+            let (sent, _) = slot.collect_ready_frames(&mut cache, true, sent_at, 8);
+            assert_eq!(sent.len(), 1);
+            if slot.ack_frame(
+                &BrowserFrameAck {
+                    node_id: "node-a".into(),
+                    panel_id: "br-1".into(),
+                    frame_rev: rev,
+                },
+                sent_at + Duration::from_millis(260),
+            ) {
+                tier_changed = true;
+            }
+        }
+        assert!(tier_changed, "sustained queuing bloat must step down ABR tier");
+        let t1 = slot.effective_watch_target(&key).expect("target");
+        assert_eq!((t1.max_width, t1.max_height, t1.quality), (1_600, 900, 66));
+
+        // Timeout drops 2 more tiers immediately to Tier 3 (65% dims, 45% quality, 60% fps).
+        let send_t = t0 + Duration::from_secs(6);
+        assert_eq!(
+            cache.insert_h264(mk_h264("br-1", 9, 1, false, 64)),
+            H264InsertOutcome::Stored
+        );
+        let (sent, _) = slot.collect_ready_frames(&mut cache, true, send_t, 8);
+        assert_eq!(sent.len(), 1);
+        let (_, timed_out) = slot.collect_ready_frames(&mut cache, true, send_t + BROWSER_FRAME_IN_FLIGHT_TIMEOUT, 8);
+        assert_eq!(timed_out, vec![key.clone()]);
+        let t3 = slot.effective_watch_target(&key).expect("target");
+        assert!(t3.max_width < 1_600 && t3.quality < 50 && t3.max_fps < 20);
     }
 }

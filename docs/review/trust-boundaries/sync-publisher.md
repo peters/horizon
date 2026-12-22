@@ -83,7 +83,11 @@ input.
   permits H.264, the shared `DeviceVideoLibraryManager` is ready, and
   `BrowserWatchDemand.format` is `BrowserFrameFormat::H264`, it encodes RGB8
   pixels directly through the shared `H264PanelStream`
-  (`crates/horizon-core/src/sync/device_video/encoder.rs`) with even dimensions
+  (`crates/horizon-core/src/sync/device_video/encoder.rs`) with fixed-point
+  bilinear downscaling into a reusable per-stream buffer (zero per-frame heap
+  allocations), OpenH264 adaptive quantization enabled, browser bitrate bounded
+  by `browser_quality_to_bitrate_bps` (`400 kbit/s`–`3.0 Mbit/s`, strictly
+  `<= quality_to_bitrate_bps`), even dimensions
   not above the source, a forced key frame on stream start, on a rising
   `key_frame_epoch` (also on an unchanged page), on a format switch from JPEG,
   and at least every `90` frames, a new `stream_id` on restart or size change,

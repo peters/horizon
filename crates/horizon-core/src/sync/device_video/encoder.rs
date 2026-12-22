@@ -111,28 +111,25 @@ pub fn quality_to_bitrate_bps(quality: u32) -> u32 {
     }
 }
 
-const BROWSER_H264_KNEE_QUALITY: u32 = 75;
-const BROWSER_H264_LOW_SLOPE_BPS_PER_QUALITY: u32 = 10_000;
-const BROWSER_H264_KNEE_BITRATE_BPS: u32 = BROWSER_H264_KNEE_QUALITY * BROWSER_H264_LOW_SLOPE_BPS_PER_QUALITY;
-const BROWSER_H264_HIGH_SLOPE_BPS_PER_QUALITY: u32 = 50_000;
+const BROWSER_H264_LOW_KNEE: u32 = 50;
+const BROWSER_H264_HIGH_KNEE: u32 = 75;
 
 /// Map browser watcher `quality` (30..=85) to target H.264 bitrate in bits per second.
 ///
-/// Piecewise linear anchor points:
-/// - `30` -> `300_000` bps (0.30 Mbit/s)
-/// - `75` -> `750_000` bps (0.75 Mbit/s, Balanced focused)
-/// - `85` -> `1_250_000` bps (1.25 Mbit/s, Sharp focused)
-///
-/// The curve comes from loopback `OpenH264` measurements at 20 fps on scrolling and text pages,
-/// where 0.50 to 1.00 Mbit/s kept text readable with no blocks or tearing. See
-/// `docs/architecture/device-sync.md` for the full measurement record and limits.
+/// Piecewise linear anchor points (strictly bounded at or below [`quality_to_bitrate_bps`]):
+/// - `30` -> `400_000` bps (0.40 Mbit/s)
+/// - `50` -> `900_000` bps (0.90 Mbit/s)
+/// - `75` -> `2_000_000` bps (2.00 Mbit/s, Balanced focused)
+/// - `85` -> `3_000_000` bps (3.00 Mbit/s, Sharp focused)
 #[must_use]
 pub fn browser_quality_to_bitrate_bps(quality: u32) -> u32 {
     let q = quality.clamp(MIN_BROWSER_QUALITY, MAX_BROWSER_QUALITY);
-    if q <= BROWSER_H264_KNEE_QUALITY {
-        q * BROWSER_H264_LOW_SLOPE_BPS_PER_QUALITY
+    if q <= BROWSER_H264_LOW_KNEE {
+        400_000 + (q - MIN_BROWSER_QUALITY) * 25_000
+    } else if q <= BROWSER_H264_HIGH_KNEE {
+        900_000 + (q - BROWSER_H264_LOW_KNEE) * 44_000
     } else {
-        BROWSER_H264_KNEE_BITRATE_BPS + (q - BROWSER_H264_KNEE_QUALITY) * BROWSER_H264_HIGH_SLOPE_BPS_PER_QUALITY
+        2_000_000 + (q - BROWSER_H264_HIGH_KNEE) * 100_000
     }
 }
 
@@ -159,14 +156,24 @@ pub fn even_bounded_dimensions(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -
     Some((even_w, even_h))
 }
 
+/// Precomputed horizontal bilinear tap for zero-allocation downscaling.
+#[derive(Clone, Copy, Debug)]
+struct ScaleTap {
+    off0: usize,
+    off1: usize,
+    w0: u32,
+    w1: u32,
+}
+
 /// Downscale packed pixel buffers (`BPP` bytes per pixel) into a reusable destination buffer
-/// using a precomputed horizontal lookup map to avoid per-pixel divisions and per-frame allocations.
+/// using 8-bit fixed-point bilinear filtering and a precomputed horizontal tap table to avoid
+/// per-pixel divisions and per-frame heap allocations while keeping small text crisp.
 fn scale_pixels_into<const BPP: usize>(
     src_dims: (u32, u32),
     pixels: &[u8],
     dst_dims: (u32, u32),
     x_map_dims: &mut (u32, u32),
-    x_map: &mut Vec<usize>,
+    x_map: &mut Vec<ScaleTap>,
     out: &mut Vec<u8>,
 ) {
     let (sw, sh, dw, dh) = (
@@ -194,17 +201,46 @@ fn scale_pixels_into<const BPP: usize>(
         x_map.reserve(dw);
         let max_sx = sw.saturating_sub(1);
         for x in 0..dw {
-            x_map.push((x * sw / dw).min(max_sx) * BPP);
+            let num = (2 * x + 1).saturating_mul(sw).saturating_sub(dw);
+            let pos_fp = (num * 128) / dw;
+            let sx0 = (pos_fp >> 8).min(max_sx);
+            let sx1 = (sx0 + 1).min(max_sx);
+            #[allow(clippy::cast_possible_truncation)]
+            let w1 = if sx0 == sx1 { 0 } else { (pos_fp & 0xFF) as u32 };
+            x_map.push(ScaleTap {
+                off0: sx0 * BPP,
+                off1: sx1 * BPP,
+                w0: 256 - w1,
+                w1,
+            });
         }
         *x_map_dims = (src_dims.0, dst_dims.0);
     }
     let dst_row_bytes = dw * BPP;
     let max_sy = sh.saturating_sub(1);
     for (y, dst_row) in out.chunks_exact_mut(dst_row_bytes).enumerate() {
-        let sy = (y * sh / dh).min(max_sy);
-        let src_row = &pixels[sy * src_row_bytes..][..src_row_bytes];
-        for (dst_px, &src_off) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(x_map.iter()) {
-            dst_px.copy_from_slice(&src_row[src_off..src_off + BPP]);
+        let num = (2 * y + 1).saturating_mul(sh).saturating_sub(dh);
+        let pos_fp = (num * 128) / dh;
+        let sy0 = (pos_fp >> 8).min(max_sy);
+        let sy1 = (sy0 + 1).min(max_sy);
+        #[allow(clippy::cast_possible_truncation)]
+        let wy1 = if sy0 == sy1 { 0 } else { (pos_fp & 0xFF) as u32 };
+        let wy0 = 256 - wy1;
+        let row0 = &pixels[sy0 * src_row_bytes..][..src_row_bytes];
+        let row1 = &pixels[sy1 * src_row_bytes..][..src_row_bytes];
+        for (dst_px, tap) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(x_map.iter()) {
+            let p00 = &row0[tap.off0..tap.off0 + BPP];
+            let p01 = &row0[tap.off1..tap.off1 + BPP];
+            let p10 = &row1[tap.off0..tap.off0 + BPP];
+            let p11 = &row1[tap.off1..tap.off1 + BPP];
+            for ch in 0..BPP {
+                let top = u32::from(p00[ch]) * tap.w0 + u32::from(p01[ch]) * tap.w1;
+                let bot = u32::from(p10[ch]) * tap.w0 + u32::from(p11[ch]) * tap.w1;
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    dst_px[ch] = ((top * wy0 + bot * wy1 + 32_768) >> 16) as u8;
+                }
+            }
         }
     }
 }
@@ -288,7 +324,7 @@ impl OpenH264DeviceEncoder {
             .bitrate(BitRate::from_bps(params.target_bitrate_bps.max(MIN_H264_BITRATE_BPS)))
             .max_frame_rate(FrameRate::from_hz(max_fps_hz))
             .skip_frames(false)
-            .adaptive_quantization(false)
+            .adaptive_quantization(true)
             .background_detection(false)
             .sps_pps_strategy(SpsPpsStrategy::ConstantId)
             .intra_frame_period(IntraFramePeriod::from_num_frames(H264_KEY_FRAME_INTERVAL))
@@ -421,7 +457,7 @@ pub(crate) struct H264PanelStream {
     stream_id: u64,
     frames_since_key_frame: u32,
     scale_buf: Vec<u8>,
-    scale_x_map: Vec<usize>,
+    scale_x_map: Vec<ScaleTap>,
     scale_x_dims: (u32, u32),
 }
 
@@ -708,12 +744,12 @@ mod tests {
         for preset in MirrorPictureQuality::ALL {
             for focused in [false, true] {
                 let expected = match (preset, focused) {
-                    (MirrorPictureQuality::DataSaver, false) => 350_000,
-                    (MirrorPictureQuality::DataSaver, true) => 400_000,
-                    (MirrorPictureQuality::Balanced, false) => 550_000,
-                    (MirrorPictureQuality::Balanced, true) => 750_000,
-                    (MirrorPictureQuality::Sharp, false) => 700_000,
-                    (MirrorPictureQuality::Sharp, true) => 1_250_000,
+                    (MirrorPictureQuality::DataSaver, false) => 525_000,
+                    (MirrorPictureQuality::DataSaver, true) => 650_000,
+                    (MirrorPictureQuality::Balanced, false) => 1_120_000,
+                    (MirrorPictureQuality::Balanced, true) => 2_000_000,
+                    (MirrorPictureQuality::Sharp, false) => 1_780_000,
+                    (MirrorPictureQuality::Sharp, true) => 3_000_000,
                 };
                 let rates = preset.watch_rates(focused);
                 assert_eq!(
@@ -727,8 +763,8 @@ mod tests {
 
         let min_bps = browser_quality_to_bitrate_bps(MIN_BROWSER_QUALITY);
         let max_bps = browser_quality_to_bitrate_bps(MAX_BROWSER_QUALITY);
-        assert_eq!(min_bps, 300_000);
-        assert_eq!(max_bps, 1_250_000);
+        assert_eq!(min_bps, 400_000);
+        assert_eq!(max_bps, 3_000_000);
 
         let mut prev = 0;
         for q in 0..=100 {
@@ -761,6 +797,20 @@ mod tests {
         assert!(matches!(scaled, Cow::Owned(_)));
         assert_eq!(scaled.len(), 2 * 2 * 3);
         assert!(scaled.iter().all(|&b| b == 42));
+
+        // 2:1 horizontal downscale blends adjacent black/white pixels (bilinear) instead of dropping thin strokes.
+        let mut stripe = vec![0u8; 4 * 2 * 3];
+        for y in 0..2 {
+            for x in [1usize, 3] {
+                let off = (y * 4 + x) * 3;
+                stripe[off..off + 3].copy_from_slice(&[200, 200, 200]);
+            }
+        }
+        let filtered = scale_rgb_for_h264((4, 2), &stripe, (2, 2));
+        assert!(
+            filtered.iter().all(|&b| (98..=102).contains(&b)),
+            "bilinear downscale must blend alternating strokes rather than aliasing: {filtered:?}"
+        );
     }
 
     #[test]

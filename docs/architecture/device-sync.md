@@ -509,10 +509,11 @@ connects again one time, without backoff, so that its `Hello` advertises
 `device-video-v1`.
 
 Each watched H.264 panel runs one single-thread, low-complexity (`Complexity::Low`),
-screen-content real-time, constrained baseline encoder
+screen-content real-time, constrained baseline encoder with adaptive quantization
+enabled (`adaptive_quantization(true)`)
 (no B-frames) on even downscaled dimensions (no upscaling, bounded by
 `sync.device_mirror.max_height`, default `1080`) using a reusable per-stream
-lookup-table pixel scaler buffer (`scale_pixels_into`) with zero per-frame scaling
+fixed-point bilinear pixel scaler (`scale_pixels_into`) with zero per-frame scaling
 heap allocations. Watcher `quality` (`30` to `90`) maps
 piecewise linearly to target bitrate: `30` -> `500` kbit/s, `50` -> `1.0` Mbit/s,
 `55` -> `1.25` Mbit/s, `70` -> `2.0` Mbit/s, `75` -> `2.5` Mbit/s, `90` -> `4.0` Mbit/s.
@@ -669,15 +670,43 @@ no full-frame RGBA copy), the same `EncodeBudgetController` (owned by
 spikes from steady-state cost, and shared across device and H.264 browser panels
 under `sync.device_mirror.encode_budget_percent`), and the same
 `DeviceVideoLibraryManager` (`SYNC-116`). Browser quality (`30` to `85`) maps
-to target bitrate through `browser_quality_to_bitrate_bps`, which uses its own
-piecewise linear curve rather than the device panel curve: `10_000` bit/s for
-each quality point up to `75` (`300` kbit/s at `30`, `750` kbit/s at `75`),
-then `750_000 + (q - 75) * 50_000` up to `1,250` kbit/s at `85`. For the
-browser quality presets (`MirrorPictureQuality`), this gives: **Data saver**
-`35` -> `350` kbit/s and `40` -> `400` kbit/s; **Balanced** `55` -> `550` kbit/s
-and `75` -> `750` kbit/s; **Sharp** `70` -> `700` kbit/s and `85` -> `1,250`
-kbit/s. The curve stays at or below `quality_to_bitrate_bps` and at or above
-`MIN_H264_BITRATE_BPS`. Frame pacing uses the existing `frame_pacing` module
+to target bitrate through `browser_quality_to_bitrate_bps`, which uses a
+text-sharp piecewise linear curve bounded at or below `quality_to_bitrate_bps`:
+`30` -> `400` kbit/s, `50` -> `900` kbit/s, `75` -> `2.00` Mbit/s, and
+`85` -> `3.00` Mbit/s. For the browser quality presets (`MirrorPictureQuality`),
+this gives: **Data saver** `35` -> `525` kbit/s and `40` -> `650` kbit/s;
+**Balanced** `55` -> `1,120` kbit/s and `75` -> `2,000` kbit/s; **Sharp**
+`70` -> `1,780` kbit/s and `85` -> `3,000` kbit/s.
+
+To keep streams smooth over congested mobile links without penalizing fast LAN,
+Wi-Fi, or high-base-RTT links, `horizon-hub` runs a per-(subscriber, panel)
+`AdaptiveQualityState` controller (`crates/horizon-hub/src/abr.rs`) driven by
+windowed-minimum baseline-relative `BrowserFrameAck` / `DeviceFrameAck` queuing
+delay and paired H.264 in-flight window saturation. Healthy links with steady
+RTT (including 300 ms+ intercontinental or satellite links whose natural
+bandwidth-delay product fills 6–8 in-flight H.264 frames without queuing bloat)
+remain at Tier 0 (100% requested quality, dimensions, and FPS). Sustained
+congestion (`queue_delay >= 120 ms`, or in-flight window `>= 6/8` paired with
+`queue_delay >= healthy_limit + 30 ms` for at least `1.5 s`, or an immediate
+`3 s` ACK timeout) steps down across 4 discrete tiers (`100%` -> `82%` quality ->
+`65%` quality / `80%` dims / `80%` FPS -> `45%` quality / `65%` dims / `60%`
+FPS) and steps back up after `6 s` of clean delivery (`queue_delay <= 30 ms +
+min(min_rtt * 0.10, 30 ms)`), maintaining at least a `30 ms` hysteresis
+deadband at every base RTT and allowing high-base-RTT links with deep windows
+to recover cleanly after a timeout. The RTT baseline drops immediately on any lower sample. At Tier 0, it rises to
+the windowed minimum across a completed 30 s non-congested window (`>= 8`
+samples); while degraded (`tier > 0`), it rises only when RTT stays flat and
+non-oscillating (`max - min <= 25 ms + min(min_rtt * 0.05, 15 ms)`) with zero
+ACK timeouts across a 20 s stability window (`>= 8` samples) after stepping
+down. That lets a handover or outlier initial sample (for example 40 ms ->
+steady 115 ms or 170 ms) re-baseline and recover to Tier 0 while preventing
+oscillating bufferbloat from becoming the new baseline. Limit: a completely
+constant, jitter-free RTT elevation that does not fall after stepping down to
+Tier 3 and causes no ACK timeouts is indistinguishable from a propagation-delay
+shift and re-baselines after 20 s; if stepping back up introduces queuing delay
+or timeouts, the controller steps back down again. The hub applies each subscriber's tier
+before aggregating `BrowserWatchDemand` and `DeviceWatchDemand`, requiring no
+wire protocol change. Frame pacing uses the existing `frame_pacing` module
 with `MAX_BROWSER_FPS = 20`. The
 compile-time kill switch (`BROWSER_VIDEO_ADVERTISED`) is `true` by default, so
 both home and away sides negotiate `browser-video-v1` when
@@ -2133,6 +2162,44 @@ and `cargo nextest run -p horizon-core -- sync_input_viewport wheel_and_pointer_
   `sync_input_viewport_prefers_css_scroll_viewport_over_raw_frame_pixels`
   verify edge clamping at `norm = 1.0` and CSS viewport precedence over raw
   pixel dimensions.
+
+### Adaptive H.264 quality, bilinear downscaling, and hub ABR
+
+Run `cargo nextest run -p horizon-core -p horizon-hub -- browser_quality_to_bitrate scale_rgb_for_h264 abr::`.
+
+- Normal case: `scale_rgb_for_h264_borrows_unchanged_and_scales_when_needed`
+  verifies zero-copy unchanged borrow, solid-color invariance, and bilinear
+  blending of 1-pixel stripes during 2:1 downscaling;
+  `browser_quality_to_bitrate_maps_presets_clamps_and_stays_bounded` verifies
+  the sharper curve stays monotonic and bounded by `quality_to_bitrate_bps`;
+  `healthy_acks_stay_at_tier_zero_and_preserve_target`,
+  `steady_high_base_rtt_link_stays_at_tier_zero`, and
+  `steady_high_base_rtt_with_full_window_stays_at_tier_zero` verify zero
+  degradation on low-RTT LAN links, steady 200 ms links, and 300–600 ms
+  high-BDP links with 6–8 frames in flight.
+- Failure and boundary cases:
+  `sustained_queuing_delay_steps_down_and_recovers_with_hysteresis` verifies a
+  single RTT spike does not trigger a step-down, sustained queuing bloat above
+  the baseline steps down cleanly, and brief recovery does not oscillate;
+  `sustained_congestion_past_baseline_window_never_steps_up` verifies sustained
+  oscillating bufferbloat around 300 ms EWMA held past the 30 s Tier-0 and 20 s
+  degraded windows stays at Tier 3 without raising the baseline and recovers
+  once queuing clears;
+  `low_first_sample_then_steady_higher_rtt_recovers_after_timeout` verifies a
+  40 ms initial sample followed by steady 115 ms RTT and an ACK timeout (both
+  after and before the 30 s Tier-0 window) re-baselines and recovers to Tier 0;
+  `low_first_sample_then_steady_high_rtt_rebaselines_off_tier_three` verifies a
+  40 ms initial sample followed by steady 170 ms (or 170 +/- 12 ms mobile) RTT
+  re-baselines after the rate drop and recovers to Tier 0 instead of sticking
+  at Tier 3;
+  `window_saturation_with_moderate_queuing_delay_steps_down` verifies paired
+  in-flight saturation and moderate queuing delay steps down;
+  `steady_moderate_rtt_recovers_after_ack_timeout` and
+  `steady_high_base_rtt_with_full_window_recovers_after_ack_timeout` verify
+  clean recovery to Tier 0 after an ACK timeout across steady moderate and
+  high-BDP links;
+  `ack_timeout_steps_down_immediately_and_clamps_within_protocol_bounds`
+  verifies immediate timeout backoff and even dimension clamping.
 
 ### Mandatory verification for changes
 

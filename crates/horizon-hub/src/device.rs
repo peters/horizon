@@ -93,9 +93,14 @@ impl DeviceSlotState {
         self.watches.get(key)
     }
 
-    pub(crate) fn ack_frame(&mut self, ack: &DeviceFrameAck) {
+    pub(crate) fn effective_watch_target(&self, key: &PanelKey) -> Option<DeviceWatchTarget> {
+        let target = self.watches.get(key)?;
+        Some(self.pacer.adaptive_quality(key).scale_device_target(target))
+    }
+
+    pub(crate) fn ack_frame(&mut self, ack: &DeviceFrameAck, now: Instant) -> bool {
         let key = (ack.node_id.clone(), ack.panel_id.clone());
-        self.pacer.ack(&key, ack.frame_rev);
+        self.pacer.ack(&key, ack.frame_rev, now)
     }
 
     pub(crate) fn has_ready_frames(&self, cache: &DeviceFrameCache, supports_device_video: bool, now: Instant) -> bool {
@@ -180,10 +185,19 @@ pub(crate) fn apply_device_watch(st: &mut HubState, conn_id: u64, watch: DeviceW
     }
 }
 
-pub(crate) fn apply_device_frame_ack(st: &mut HubState, conn_id: u64, ack: &DeviceFrameAck) {
-    if let Some(slot) = st.sessions.get_mut(&conn_id) {
-        slot.device.ack_frame(ack);
+pub(crate) fn apply_device_frame_ack(st: &mut HubState, conn_id: u64, ack: &DeviceFrameAck, now: Instant) {
+    let tier_changed = st
+        .sessions
+        .get_mut(&conn_id)
+        .is_some_and(|slot| slot.device.ack_frame(ack, now));
+    if tier_changed {
+        recompute_device_demands(st, [(ack.node_id.clone(), ack.panel_id.clone())]);
     }
+}
+
+pub(crate) fn on_device_ack_timeout(st: &mut HubState, key: &PanelKey, now: Instant) {
+    recompute_device_demands(st, [key.clone()]);
+    request_device_key_frame(st, key, now);
 }
 
 fn wake_device_watchers(st: &HubState, key: &PanelKey) {
@@ -311,18 +325,18 @@ pub(crate) fn prune_device_state(st: &mut HubState) {
 
 fn aggregate_demand_for_key(st: &HubState, key: &PanelKey) -> DeviceWatchDemand {
     let mut all_watchers_video_capable = true;
-    let targets: Vec<&DeviceWatchTarget> = st
+    let targets: Vec<DeviceWatchTarget> = st
         .sessions
         .values()
         .filter_map(|slot| {
-            let target = slot.device.watch_target(key)?;
+            let target = slot.device.effective_watch_target(key)?;
             if !slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1) {
                 all_watchers_video_capable = false;
             }
             Some(target)
         })
         .collect();
-    let mut demand = aggregate_device_watch_demand(&key.0, &key.1, targets);
+    let mut demand = aggregate_device_watch_demand(&key.0, &key.1, targets.iter());
     if demand.active_watchers > 0 {
         let owner_video_capable = st
             .active_node_conn
@@ -550,11 +564,14 @@ mod tests {
         assert!(slot.collect_ready_frames(&mut big_cache, true, t0, 16).0.is_empty());
 
         // Acking rev 2 opens 2 slots and delivers revs 9 and 10 in order.
-        slot.ack_frame(&DeviceFrameAck {
-            node_id: "node-a".into(),
-            panel_id: "dev-1".into(),
-            frame_rev: 2,
-        });
+        slot.ack_frame(
+            &DeviceFrameAck {
+                node_id: "node-a".into(),
+                panel_id: "dev-1".into(),
+                frame_rev: 2,
+            },
+            t0 + Duration::from_millis(20),
+        );
         let (batch2, _) = slot.collect_ready_frames(&mut big_cache, true, t0 + Duration::from_millis(50), 16);
         assert_eq!(batch2.iter().map(|f| f.frame_rev).collect::<Vec<_>>(), vec![9, 10]);
 
@@ -623,11 +640,14 @@ mod tests {
         assert!(slot.has_ready_frames(&cache, true, t0 + DEVICE_FRAME_IN_FLIGHT_TIMEOUT));
 
         // An ACK re-opens the window immediately.
-        slot.ack_frame(&DeviceFrameAck {
-            node_id: "node-a".into(),
-            panel_id: "dev-1".into(),
-            frame_rev: 1,
-        });
+        slot.ack_frame(
+            &DeviceFrameAck {
+                node_id: "node-a".into(),
+                panel_id: "dev-1".into(),
+                frame_rev: 1,
+            },
+            t0 + Duration::from_millis(20),
+        );
         assert!(slot.has_ready_frames(&cache, true, t0 + Duration::from_millis(50)));
         let (next, _) = slot.collect_ready_frames(&mut cache, true, t0 + Duration::from_millis(50), 8);
         assert_eq!(next.len(), 1);
