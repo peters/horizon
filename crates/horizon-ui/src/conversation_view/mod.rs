@@ -815,7 +815,8 @@ impl ConversationView {
             self.virtual_list
                 .note_painted_place(viewport_height, metrics.scroll_pad_top);
         }
-        self.trace_scroll_frame(ui, doc, rects.scroll_rect, needs_same_frame_discard);
+        let pad_top = metrics.scroll_pad_top;
+        self.trace_scroll_frame(ui, doc, rects.scroll_rect, pad_top, needs_same_frame_discard);
         let outline_has_focus = self.show_outline_for_frame(ui, rects.scroll_rect, atlas_epoch, options, &metrics);
         let chrome = self.paint_frame_chrome(ui, &rects, atlas_epoch, doc, options, &metrics);
         // Paging describes the frame we painted. Arm the new reading position only

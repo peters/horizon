@@ -15,14 +15,22 @@ const MAX_BLOCKS: usize = 24;
 
 impl ConversationView {
     /// Report where each visible message is after this frame.
-    pub(super) fn trace_scroll_frame(&self, ui: &Ui, doc: &ConversationDocument, scroll_rect: Rect, discarded: bool) {
+    pub(super) fn trace_scroll_frame(
+        &self,
+        ui: &Ui,
+        doc: &ConversationDocument,
+        scroll_rect: Rect,
+        scroll_pad_top: f32,
+        discarded: bool,
+    ) {
         if !tracing::enabled!(target: TARGET, tracing::Level::TRACE) {
             return;
         }
         let list = &self.virtual_list;
         let offset = list.scroll_offset_y();
-        // A slot position starts below the space for older history.
-        let origin = list.top_reserve_height() - offset;
+        // A slot position starts below the top pad, which follows the text size,
+        // and the space for older history.
+        let origin = scroll_pad_top + list.top_reserve_height() - offset;
         let mut blocks = String::new();
         let visible = list.slots().iter().filter(|slot| {
             let top = slot.y_start + origin;

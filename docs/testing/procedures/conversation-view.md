@@ -3053,9 +3053,10 @@ board for the run before and the run after.
   11. Set the panel height to a larger value.
       Result: the message area fills with text. No free space stays below the
       last message.
-  12. Make the panel 2,700 points wide. Scroll up 14 wheel steps. Note the
-      first row that is completely in view.
-  13. Drag the right edge slowly to 1,250 points, and then back to 2,700
+  12. Make the panel 2,700 points wide. If the minimap covers the lower right
+      corner of the panel, push Ctrl+Shift+M. Scroll up 14 wheel steps. Note
+      the first row that is completely in view.
+  13. Drag the lower right corner slowly to 1,250 points, and then back to 2,700
       points.
       Result: the noted message stays at the top of the view. The text size
       changes in small steps. The outline closes and opens again without a step
