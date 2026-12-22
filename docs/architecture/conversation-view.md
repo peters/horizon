@@ -482,8 +482,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   A blank terminal row must precede the recap and another must follow
   it. The first row starts at column 0 with
   `※ recap: ` and some text. The symbol is upright, the lowercase label
-  is bold and the text is italic. At least one continuation follows.
-  Each has two leading spaces and italic text. All visible cells have
+  is bold and the text is italic. At least one continuation follows,
+  or the first row ends with the hint `(turn off recaps in /config)`.
+  In a wide terminal the complete recap is one row, and the hint is the
+  proof that the row is complete.
+  Each continuation has two leading spaces and italic text. All visible cells have
   a muted foreground and the default background. A link, a code fence,
   a soft wrap at the start or any missing evidence leaves the text in
   the conversation. The terminal keeps the complete notice. A trailing

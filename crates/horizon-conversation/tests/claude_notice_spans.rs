@@ -382,6 +382,47 @@ fn recap_requires_the_complete_program_span() {
 }
 
 #[test]
+fn one_row_recap_in_a_wide_terminal_stays_out_of_replies() {
+    let whole = recap().replace("note.", "note. (turn off recaps in /config)");
+    let turn = |rows: &[String]| {
+        let mut lines = vec![
+            prompt("Check"),
+            String::new(),
+            reply("Ready."),
+            String::new(),
+            completed(),
+            String::new(),
+        ];
+        lines.extend_from_slice(rows);
+        TerminalLines::from_raw_lines(0, lines.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let input = turn(&[
+        whole.clone(),
+        String::new(),
+        prompt("Next"),
+        String::new(),
+        reply("Done."),
+    ]);
+    assert_eq!(
+        speakers(&build(AgentKind::Claude, &input, None).blocks),
+        ["P:Check", "A:Ready.", "P:Next", "A:Done."]
+    );
+    assert_prefixes_agree(&input);
+    // No blank row after it, or no program style: the row stays visible.
+    for rows in [
+        vec![whole.clone()],
+        vec![whole.clone(), reply("Next.")],
+        vec![whole.replace("\x1b[3m", ""), String::new()],
+    ] {
+        let blocks = speakers(&build(AgentKind::Claude, &turn(&rows), None).blocks);
+        assert!(
+            blocks.iter().any(|text| text.contains("Keep the blue note.")),
+            "{blocks:?}"
+        );
+    }
+}
+
+#[test]
 fn recap_lookalikes_stay_in_their_original_blocks() {
     let words = "※ recap: Keep the blue note.";
     assert_eq!(
