@@ -205,3 +205,26 @@ fn a_long_answer_is_complete_in_a_narrow_panel() {
         ]
     );
 }
+
+#[test]
+fn a_space_in_the_code_colour_stays_outside_the_code_of_a_plan() {
+    let (border, rule) = ("─".repeat(60), "╌".repeat(60));
+    let code = |text: &str| format!("\x1b[0;38;2;177;185;249m{text}\x1b[0m");
+    let screen = format!(
+        "❯ Plan the shed.\n\n{border}\n Ready to code?\n Here is Claude's plan:\n\n{rule}\n \
+         Add a {}script and run{}once.\n {}first\n{rule}\n\n{border}\n \
+         Would you like to proceed?\n\n \
+         ❯ 1. Yes, and use auto mode\n   2. Yes, manually approve edits\n   3. Tell Claude what to change\n\n \
+         ctrl+g to edit in Vim · esc to cancel",
+        code("hello.sh "),
+        code(" sh hello.sh "),
+        code("ls "),
+    );
+    let doc = read(AgentKind::Claude, &screen);
+    let plan = prompt(&doc);
+    assert_eq!(plan.kind, PermissionPromptKind::Plan);
+    assert_eq!(
+        plan.code.as_ref().map(|code| code.text.as_str()),
+        Some("Add a `hello.sh` script and run `sh hello.sh` once.\n`ls` first")
+    );
+}

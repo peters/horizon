@@ -2271,12 +2271,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   tab. Answer the remaining tabs (including option `2`). Result: the card shows
   **Review your answers** with `Submit` active, one `<tab>: <answer>` row for
   each tab, and **Submit answers** highlighted to match the terminal cursor
-  (never **Cancel**). Press `Enter` or click **Submit answers**. Result: your
+  (never **Cancel**). The choices do not repeat the answers. Press `Enter` or click **Submit answers**. Result: your
   exact answers arrive at the agent. Ask for a single-question choice again.
   Type an answer that is not one of the options into the free-text input of
   the card and press `Enter`. Result: the answer arrives at the agent, the
   input becomes empty, no error shows and the card does not change into a
-  confirmation.
+  confirmation. Ask for a form with three questions again. Double-click an
+  option of the first tab. Result: only the first tab gets an answer, and the
+  second tab waits for an answer.
 - **CV-132** Check the Codex questions that can wait (CONV-127).
   1. In the test workspace, start a local Codex panel with the stand-in
      below as its command. Use a terminal of 120 columns and 30 rows.

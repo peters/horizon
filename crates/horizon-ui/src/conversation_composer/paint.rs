@@ -14,7 +14,7 @@ use super::card_space::{
     CardFrame, CardMeasure, keep_selected_choice_in_view, least_choice_height, show_card_body, show_card_choices,
     show_card_note,
 };
-use super::choice_confirm::ChoiceMark;
+use super::choice_confirm::{ChoiceMark, answers_choice};
 use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 use super::question_option::{OptionLook, show_question_option};
 use super::tray_line::{compact_count_width, show_tray_count};
@@ -135,7 +135,7 @@ pub(super) fn show_queued_card(
         }
         ui.horizontal_wrapped(|ui| {
             let clicked = ui.push_id(("open_questions", card.key), |ui| {
-                show_question_action_button(ui, "Answer", true, enabled)
+                show_question_action_button(ui, "Answer", true, enabled).clicked()
             });
             if clicked.inner {
                 actions.push(ComposerAction::OpenQueuedQuestions);
@@ -240,16 +240,16 @@ pub(super) fn show_question_card(
         }
 
         if question.options.is_empty() {
-            if show_question_action_button(ui, "Open terminal view", false, true) {
+            if show_question_action_button(ui, "Open terminal view", false, true).clicked() {
                 actions.push(ComposerAction::SwitchToTerminal);
             }
         } else if question.multi_select {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if show_question_action_button(ui, "Submit", true, enabled) {
+                if answers_choice(&show_question_action_button(ui, "Submit", true, enabled)) {
                     actions.push(ComposerAction::SubmitQuestion);
                 }
-                if show_question_action_button(ui, "Skip", false, enabled) {
+                if answers_choice(&show_question_action_button(ui, "Skip", false, enabled)) {
                     actions.push(ComposerAction::SkipQuestion);
                 }
             });
@@ -363,7 +363,7 @@ fn show_question_tab_chip(ui: &mut Ui, label: &str, active: bool, clickable: boo
     clickable && response.clicked()
 }
 
-fn show_question_action_button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> bool {
+fn show_question_action_button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> egui::Response {
     let fg = if !enabled {
         theme::FG_DIM()
     } else if primary {
@@ -410,7 +410,7 @@ fn show_question_action_button(ui: &mut Ui, label: &str, primary: bool, enabled:
             fg,
         );
     }
-    enabled && response.clicked()
+    response
 }
 
 pub(super) fn paint_option_indicator(painter: &egui::Painter, center: Pos2, selected: bool, multi_select: bool) {

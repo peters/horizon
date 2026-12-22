@@ -10,6 +10,7 @@ use egui::text::LayoutJob;
 use egui::{Color32, CornerRadius, FontId, Galley, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::card_space::ChoiceRect;
+use super::choice_confirm::answers_choice;
 use super::paint::paint_option_indicator;
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
@@ -193,5 +194,5 @@ pub(super) fn show_question_option(
         }
     }
 
-    (enabled && response.clicked(), choice)
+    (enabled && answers_choice(&response), choice)
 }

@@ -606,7 +606,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   line. A digit answers the open tab, and Claude Code then shows the next tab.
   When all tabs are answered, the `Submit answers` / `Cancel` screen becomes a
   review card with one `<tab>: <answer>` row for each tab and `Submit` as the
-  active tab. On every question tab and review screen, the highlighted option
+  active tab. The choices do not repeat these rows. If the reader cannot
+  prove the rows, the text of the review stays in the first choice. On every question tab and review screen, the highlighted option
   always equals the terminal's `❯` cursor row (with no local UI override); if
   the cursor row cannot be determined with certainty, no option is highlighted
   and `Enter` is not offered or forwarded. A multi-select tab is a card with
@@ -2979,6 +2980,20 @@ sending anything. After a successful write, the one-second opening
 guard in CONV-127 takes over. The away desktop keeps its own delivery
 checks.
 
+#### One click gives one answer (CONV-161)
+
+A click on a choice, **Submit** or **Skip** answers the card. The next card of
+the same form can come to the same place before the second click of a double
+click. That click is for the card that the person answered. Therefore the
+second and third click of a double or triple click do not answer. Two clicks
+at different places are not a double click, so a fast change of two ticks
+stays possible. The rule is only for choices. A click on **Answer** of a
+waiting question or on **Open terminal view** selects no answer.
+
+A question card always has text. If the reader proves a question but cannot
+read its rows, the card says `Open Terminal view to answer.` and has the
+button **Open terminal view**.
+
 #### The open Codex form (CONV-128)
 
 Before, the open form had only a read-only card with **Open terminal
@@ -4868,6 +4883,15 @@ For divider labels, `divider_label_is_searchable_text_of_the_agent` and
 The part of the notice that the reader removed gives no match.
 In a narrow panel, the last match in a long review label stays above the
 next reply. The same word keeps its highlight after a width change.
+
+`second_click_of_a_double_click_does_not_answer_the_next_card` answers a
+question with one click, puts a second question at the same place, and checks
+that the second click sends nothing and that a later click answers.
+`a_question_without_readable_rows_says_what_to_do` checks the text of a card
+without readable rows. The review documents in
+`crates/horizon-conversation/tests/fixtures/documents/` have the answers only
+in the review rows. `a_space_in_the_code_colour_stays_outside_the_code_of_a_plan`
+checks a space that Claude Code paints in the code colour.
 
 ## Rollout
 

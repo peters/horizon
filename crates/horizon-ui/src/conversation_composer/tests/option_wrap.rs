@@ -442,3 +442,42 @@ fn queued_card_scrolls_long_text_without_losing_the_action() {
         [ComposerAction::OpenQueuedQuestions]
     );
 }
+
+#[test]
+fn second_click_of_a_double_click_does_not_answer_the_next_card() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let first = long_question();
+    let mut second = long_question();
+    second.title = "Which shape?".to_owned();
+    let command = long_scope_prompt();
+    let mut props = ComposerProps::new("double_click");
+    props.agent_state = AgentState::Asking;
+    props.question = Some(&first);
+
+    let mut state = ComposerWidgetState::new();
+    let (ctx, texts) = settled(380.0, &mut state, &props);
+    let target = only(&texts, &first.options[1].label).rect.center();
+    let answer = [ComposerAction::AnswerQuestion { option: 1 }];
+    assert_eq!(click_answer(&ctx, &mut state, &props, target), answer);
+
+    props.question = Some(&second);
+    assert_eq!(click_answer(&ctx, &mut state, &props, target), []);
+    // Each frame has 1/60 s. After the double click time, a click answers.
+    for _ in 0..40 {
+        let _ = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    }
+    assert_eq!(click_answer(&ctx, &mut state, &props, target), answer);
+
+    // The same rule holds when a permission card follows.
+    props.question = None;
+    props.permission_prompt = Some(&command);
+    let _ = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    let (_, texts) = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    let allow = only(&texts, PERSISTENT_SCOPE).rect.center();
+    for _ in 0..40 {
+        let _ = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    }
+    let allowed = [ComposerAction::AnswerPermission { option: 1 }];
+    assert_eq!(click_answer(&ctx, &mut state, &props, allow), allowed);
+    assert_eq!(click_answer(&ctx, &mut state, &props, allow), []);
+}

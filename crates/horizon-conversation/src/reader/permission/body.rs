@@ -431,16 +431,21 @@ fn format_plan_line(plain: &str, term: &TerminalLine) -> String {
             continue;
         }
         if is_code_color {
-            if !in_code {
+            // Claude Code can colour the space beside the code. It belongs
+            // to the text, not to the span.
+            let code = slice.trim_matches(' ');
+            let leading = slice.len() - slice.trim_start_matches(' ').len();
+            pending_spaces.push_str(&slice[..leading]);
+            if in_code || !out.is_empty() {
                 out.push_str(&pending_spaces);
-                pending_spaces.clear();
+            }
+            pending_spaces.clear();
+            if !in_code {
                 out.push('`');
                 in_code = true;
-            } else if !pending_spaces.is_empty() {
-                out.push_str(&pending_spaces);
-                pending_spaces.clear();
             }
-            out.push_str(slice);
+            out.push_str(code);
+            pending_spaces.push_str(&slice[leading + code.len()..]);
         } else {
             if in_code {
                 out.push('`');
