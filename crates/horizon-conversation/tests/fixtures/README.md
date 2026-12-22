@@ -98,6 +98,18 @@ the start screen. The name tells where the terminal cursor is.
 - `command-60-columns` is a permission prompt for a long shell command at 60
   columns. The second answer has five rows.
 
+## Codex 0.179.0 questions
+
+The `codex-0-179-0-*.txt` files are screens of Codex 0.179.0 with the SGR
+colors of `tmux capture-pane -e`. The capture writes a color one time for
+many rows, so each row here repeats the color that is active at its start.
+The width is 60 columns when the name says so, and 100 columns otherwise. The
+synthetic requests asked for a color or a fruit. The excerpts omit the start
+screen.
+
+- `queue-after-message` is a waiting question directly below the message.
+- `queue-long-60-columns` is a waiting question with choices of several rows.
+
 ## Agy 1.6.2 forms
 
 The `agy-1-6-2-*.txt` files are forms of Agy 1.6.2 with the SGR colors of

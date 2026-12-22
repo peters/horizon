@@ -2822,7 +2822,10 @@ open. A blocking choice card would take keys that belong to a new message.
 - In the 80 rows before the box, require the same number of consecutive
   question previews below the last person or agent marker. Each preview
   starts with `? ` in the first column. Join its indented continuations.
-  Skip its list of choices. One activity row can separate the previews
+  Skip its list of choices. Codex 0.179 leaves an empty row between the
+  choices when a choice needs more than one row, and two or more empty
+  rows between the message of the person and the first preview. Accept
+  both. One activity row can separate the previews
   from the queue. The spinner alternates between `•` and `◦`.
   The label starts with a letter. It can change or end in spaces.
   Check the final duration and the exact interrupt hint. For a cut
@@ -4229,6 +4232,10 @@ opens the form and keeps the draft. Run
 `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- codex_queue`
 for the recorded bytes, a wrapped question and an incomplete group.
 The incomplete group must keep its text and give no action.
+`a_question_directly_after_the_message_gives_the_notice` and
+`choices_of_several_rows_give_the_notice` read two Codex 0.179.0 screens:
+a question that is the first output of a turn, and long choices at 60
+columns. Each screen gives the card and no row of the question in the reply.
 The `codex_queue_background_note_*` tests read two Codex 0.178 screens
 with a note on a background terminal. The card and the divider must
 be the same as without the note. A note with a wrong count, a wrong

@@ -206,7 +206,8 @@ impl QuestionTail {
             if index > 0 {
                 preview = take_paragraph(&mut rows)?;
             }
-            if preview.first()?.starts_with("  • ") {
+            // Codex leaves a blank row between choices that need several rows.
+            while preview.first()?.starts_with("  • ") {
                 if !is_choice_list(preview) {
                     return None;
                 }
@@ -217,7 +218,14 @@ impl QuestionTail {
         }
         let start = base + rows.len();
         // A further preview or its choices contradict the count. At a cut
-        // boundary the start of the group cannot be proved.
+        // boundary the start of the group cannot be proved. Codex leaves
+        // several blank rows between a submitted message and its first row.
+        while let [earlier @ .., above, gap] = rows
+            && gap.is_empty()
+            && above.is_empty()
+        {
+            rows = &rows[..=earlier.len()];
+        }
         let before = take_paragraph(&mut rows)?;
         if before
             .first()
