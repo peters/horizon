@@ -1792,7 +1792,19 @@ the single S3 scroll-anchor path (`CONV-69`):
   recalibrates on layout changes, uses smoothed density calibration
   (`CALIBRATION_SMOOTHING_ALPHA = 0.08`), and caps unloaded height at
   `MAX_UNLOADED_SPACER_HEIGHT = 4_000_000.0` so 24,000 rows at 4x zoom do not
-  clip. In the visible part of this space, `viewport.rs` paints one static row,
+  clip. A local panel whose loaded text is shorter than the view loads older
+  pages by itself until the text fills the view, all rows are loaded, or the
+  page limit applies (`conversation_paging.rs`, `has_room_above`). A view without
+  a scroll range is always at the end, and the end was the condition that
+  stopped the load, so a high panel showed a short reply below an empty area
+  until the person scrolled. The visible text does not move: the pages come in
+  above it. The pages stay while the tail alone is shorter than the view. Limits:
+  an away panel waits for a scroll, because a request uses the network of the
+  person (`CONV-138`). A reply that is longer than the parse window blocks older
+  pages while it continues (`CONV-59`), but that reply fills the view. Verify
+  with `conversation_jump_tests::short`; the boundary case there is a history
+  that is shorter than the view. In the visible part of the top space,
+  `viewport.rs` paints one static row,
   even when no message is in view. The reserve sets the position. It cannot
   tell whether the panel has requested a page. When paging is available,
   `top_status` selects `"Scroll up for earlier messages"` if there is another

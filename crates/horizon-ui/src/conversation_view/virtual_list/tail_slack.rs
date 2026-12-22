@@ -44,7 +44,8 @@ pub(super) struct TailSlack {
     /// Space that the held text needs, without the limit for a view at rest.
     needed: f32,
     /// First visible block of the last painted frame. `None` at the start of
-    /// the conversation, where a shorter end moves no text.
+    /// the conversation, where a shorter end moves no text and no older page
+    /// can come in.
     place: Option<ScrollAnchor>,
     panel_height: Option<f32>,
     grown_at: f64,
@@ -162,11 +163,27 @@ impl VirtualListState {
             closing.painted = closing.shown;
             self.tail_slack.needed = self.tail_slack.height;
         }
-        self.tail_slack.place = if self.scroll_offset_y > 0.0 {
+        // An older page can come in above text that starts at offset zero.
+        self.tail_slack.place = if self.scroll_offset_y > 0.0 || self.synced_history.has_more_above {
             self.premeasure_anchor(self.scroll_offset_y, viewport_height, scroll_pad_top)
         } else {
             None
         };
+    }
+
+    /// Whether the text from `first_line` to the end, or all loaded text, is
+    /// shorter than the viewport.
+    ///
+    /// The space for text that is not loaded and the free space below the end
+    /// are room too.
+    pub fn has_room_above(&self, first_line: Option<u64>, metrics: &ConversationMetrics) -> bool {
+        let viewport_height = self.last_viewport_height.unwrap_or(0.0);
+        let start = first_line.map_or(0.0, |line| {
+            let first = self.slots.partition_point(|slot| slot.id.line() < line);
+            self.slots.get(first).map_or(self.loaded_height, |slot| slot.y_start)
+        });
+        let text = self.loaded_height - start + metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+        viewport_height > 0.0 && text <= viewport_height
     }
 
     /// Calculate the free space for the current heights.

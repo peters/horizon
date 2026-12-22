@@ -77,6 +77,14 @@ impl ConversationView {
         self.virtual_list.is_closing_space()
     }
 
+    /// Whether the text from `first_line` to the end, or all loaded text, is
+    /// shorter than the viewport.
+    pub(crate) fn has_room_above(&self, first_line: Option<u64>) -> bool {
+        self.place_hold
+            .metrics()
+            .is_some_and(|metrics| self.virtual_list.has_room_above(first_line, &metrics))
+    }
+
     /// Measure any unmeasured blocks or changed embeds intersecting the viewport
     /// (plus overscan) before `ScrollArea::show_viewport`, keeping the active
     /// anchor or tail-follow position exact in the same frame.

@@ -11,7 +11,9 @@
 //! - holds the last painted document while an agent prints its transcript again;
 //! - triggers once-per-page older prefetch at 2.5 viewports, reloads released
 //!   middle gaps near the viewport, and releases far older pages when back at
-//!   the live bottom.
+//!   the live bottom;
+//! - loads older pages at the live bottom while the loaded text of a local panel
+//!   does not fill the viewport.
 
 mod hold;
 mod remote_restore;
@@ -182,9 +184,15 @@ pub(super) fn drive_conversation_paging_post_show(
 
     if output.is_at_bottom {
         if !hold_older_pages {
-            release_older_pages_at_live_bottom(panel, worker, output);
+            release_older_pages_at_live_bottom(panel, worker, view, output);
         }
-        return;
+        let fills_the_view = !view.has_room_above(None);
+        if fills_the_view
+            || view.is_scroll_animating()
+            || panel.conversation().older_page_count() >= MAX_LOADED_HISTORY_PAGES
+        {
+            return;
+        }
     }
 
     let source = panel.conversation();
@@ -195,7 +203,8 @@ pub(super) fn drive_conversation_paging_post_show(
     let view_key = source.history_view_key();
     let oldest_loaded_line = source.oldest_loaded_line();
 
-    if output.request_older_history && source.has_more_history_above() {
+    // At the end only the room above a short text asks for an older page.
+    if (output.request_older_history || output.is_at_bottom) && source.has_more_history_above() {
         let attempt = (
             view_key.tail_revision,
             view_key.history_generation,
@@ -475,7 +484,12 @@ fn resolve_anchor_block(doc: &ConversationDocument, target_line: u64) -> Option<
     }
 }
 
-fn release_older_pages_at_live_bottom(panel: &mut Panel, worker: &ConversationWorker, output: &ConversationViewOutput) {
+fn release_older_pages_at_live_bottom(
+    panel: &mut Panel,
+    worker: &ConversationWorker,
+    view: &ConversationView,
+    output: &ConversationViewOutput,
+) {
     let source = panel.conversation();
     if !source.has_older_history_loaded() || source.is_page_job_in_flight() {
         return;
@@ -490,7 +504,8 @@ fn release_older_pages_at_live_bottom(panel: &mut Panel, worker: &ConversationWo
     let visible_in_older = output
         .visible_line_range
         .is_some_and(|visible| visible.start_line < raw_tail_first_line);
-    if !visible_in_older {
+    // The view would load the same pages again to fill the room above the tail.
+    if !visible_in_older && !view.has_room_above(Some(raw_tail_first_line)) {
         let live_bottom = LineRange::new(tail_range.end_line.saturating_sub(1), tail_range.end_line);
         let _ = panel.release_conversation_pages_outside(live_bottom, worker);
     }

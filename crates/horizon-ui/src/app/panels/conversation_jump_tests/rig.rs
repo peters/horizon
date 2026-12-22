@@ -24,7 +24,9 @@ use super::super::super::test_support::{
 use crate::conversation_view::{ConversationView, PlaceFit};
 
 const PANEL: PanelId = PanelId(1);
+const WORKSPACE: &str = "tide-pool";
 const PANEL_HEIGHT: f32 = 760.0;
+const HIGH_PANEL_HEIGHT: f32 = 1_800.0;
 const FRAME_TIME: f64 = 1.0 / 60.0;
 const SETTLE_LIMIT: Duration = Duration::from_secs(20);
 
@@ -98,6 +100,20 @@ impl Rig {
 
     /// A panel whose agent runs in a directory that holds `files`.
     pub(super) fn with_files(kind: PanelKind, shape: Setup, payload: &[u8], files: &[(&str, Vec<u8>)]) -> Self {
+        let mut rig = Self::build(kind, shape, PANEL_HEIGHT, payload, files);
+        rig.settle_unrecorded();
+        rig.last = None;
+        rig
+    }
+
+    /// A high panel that the rig records from the first frame.
+    pub(super) fn high(kind: PanelKind, shape: Setup, payload: &[u8]) -> Self {
+        let mut rig = Self::build(kind, shape, HIGH_PANEL_HEIGHT, payload, &[]);
+        rig.run_to_rest();
+        rig
+    }
+
+    fn build(kind: PanelKind, shape: Setup, height: f32, payload: &[u8], files: &[(&str, Vec<u8>)]) -> Self {
         let mut cfg = fixture_config();
         cfg.features.conversation_view = true;
         cfg.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
@@ -111,7 +127,7 @@ impl Rig {
         isolate_startup_background_workers(&mut app);
         app.sidebar_visible = false;
         app.canvas_view = CanvasViewState::default();
-        let ws = app.board.create_workspace("tide-pool");
+        let ws = app.board.create_workspace(WORKSPACE);
         let terminal = Terminal::new_static(36, 120, 6_000, false, payload, false);
         let mut panel = Panel::from_content(PANEL, ws, kind, PanelContent::Terminal(terminal));
         if !files.is_empty() {
@@ -123,18 +139,18 @@ impl Rig {
             panel.launch_cwd = Some(directory);
         }
         panel.layout.position = [30.0, 30.0];
-        panel.layout.size = [shape.width, PANEL_HEIGHT];
+        panel.layout.size = [shape.width, height];
         let _ = panel.set_conversation_text_size(ConversationTextSize::from_percent(shape.text_percent));
         app.board.panels.push(panel);
         app.board.workspace_mut(ws).expect("workspace").add_panel(PANEL);
         app.board.focus(PANEL);
-        let mut rig = Self {
+        Self {
             _temp: temp,
             ctx,
             app,
             clock: 1.0,
             frame_time: FRAME_TIME,
-            screen: [shape.width + 260.0, PANEL_HEIGHT + 800.0],
+            screen: [shape.width + 260.0, height.mul_add(2.0, 40.0)],
             focused: true,
             frame_index: 0,
             last: None,
@@ -142,10 +158,7 @@ impl Rig {
             column_changes: Vec::new(),
             closing_moves: Vec::new(),
             trace: std::env::var_os("HORIZON_JUMP_TRACE").is_some(),
-        };
-        rig.settle_unrecorded();
-        rig.last = None;
-        rig
+        }
     }
 
     pub(super) fn panel(&self) -> &Panel {
@@ -469,7 +482,7 @@ impl Rig {
         }
         let mut rows: Vec<(String, f32)> = found
             .iter()
-            .filter(|(text, _)| seen.get(text.as_str()) == Some(&1))
+            .filter(|(text, _)| seen.get(text.as_str()) == Some(&1) && !is_label(text))
             .cloned()
             .collect();
         rows.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -553,6 +566,12 @@ impl Rig {
     pub(super) fn of_kind(&self, kind: JumpKind) -> usize {
         self.jumps.iter().filter(|jump| jump.kind == kind).count()
     }
+}
+
+/// The name of the workspace on the canvas, or the label above the first loaded
+/// message, which goes up when an older page comes in.
+fn is_label(text: &str) -> bool {
+    text == WORKSPACE || text.ends_with(" earlier messages") || text.ends_with(" earlier messages…")
 }
 
 /// Another width can end a row after another word. The row keeps its start.

@@ -1331,8 +1331,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   8. Scroll up on the away panel.
   9. Select **Jump to live**.
      Result: The panel shows the last reply again.
-  10. Repeat the first four steps on a local panel. The page stays in
-      view with **Start of conversation** at the top.
+  10. Do steps 1 to 3 again on a local panel, but do not scroll.
+      Result: the older page comes in without a scroll. The reply does not
+      move. The page stays in view with **Start of conversation** at the top.
   11. Repeat steps 1 to 4 with 24 tool calls in one group.
       Number the commands from 01 to 24.
   12. On the away desktop, select **24 tool calls** once.
@@ -3079,6 +3080,12 @@ board for the run before and the run after.
   16. Scroll to the first message of the conversation.
       Result: free space separates **No earlier messages** from the first
       message.
+  17. Make a panel 1,600 points high. Start an agent that prints 80 turns, then
+      900 tool calls in one group, and then a reply of five lines. Do not
+      scroll.
+      Result: older messages fill the area above the tool group by themselves.
+      The reply does not move while they come in. No request repeats after the
+      panel is full.
 
 ### 6.7 Away devices
 

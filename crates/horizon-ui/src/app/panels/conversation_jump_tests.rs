@@ -7,6 +7,7 @@
 mod agent;
 mod content;
 mod rig;
+mod short;
 mod width;
 
 pub(super) use rig::painted_rows;
