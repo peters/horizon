@@ -44,6 +44,8 @@ pub(super) struct Sample {
     pub(super) following: bool,
     pub(super) offset: f32,
     pub(super) viewport: Rect,
+    /// Width of the reading column.
+    pub(super) column: f32,
     pub(super) revision: u64,
     pub(super) generation: u64,
 }
@@ -80,6 +82,8 @@ pub(super) struct Rig {
     frame_index: usize,
     last: Option<Sample>,
     pub(super) jumps: Vec<Jump>,
+    /// Changes of the column width that no change of the panel width asked for.
+    pub(super) column_changes: Vec<f32>,
     trace: bool,
 }
 
@@ -131,6 +135,7 @@ impl Rig {
             frame_index: 0,
             last: None,
             jumps: Vec::new(),
+            column_changes: Vec::new(),
             trace: std::env::var_os("HORIZON_JUMP_TRACE").is_some(),
         };
         rig.settle_unrecorded();
@@ -375,6 +380,16 @@ impl Rig {
         self.run_to_rest();
     }
 
+    /// Drag the edge of the panel to `width`, by `step` points in each frame.
+    pub(super) fn drag_width(&mut self, width: f32, step: f32) {
+        let mut now = self.panel().layout.size[0];
+        while (now - width).abs() > 0.01 {
+            now += (width - now).clamp(-step, step);
+            self.panel_mut().layout.size[0] = now;
+            self.step(Vec::new());
+        }
+    }
+
     pub(super) fn set_height(&mut self, height: f32) {
         self.panel_mut().layout.size[1] = height;
         self.run_to_rest();
@@ -458,6 +473,7 @@ impl Rig {
             following: view.is_following_tail(),
             offset: view.scroll_offset_y(),
             viewport,
+            column: column.span(),
             revision: doc.revision,
             generation: panel.conversation().history_generation(),
         })
@@ -466,13 +482,14 @@ impl Rig {
     fn compare(&mut self, last: &Sample, now: &Sample) {
         if self.trace {
             eprintln!(
-                "frame {:4} rev {:4} gen {:3} follow {:5} offset {:9.2} viewport {:.0?} rows {:3} first {:?}",
+                "frame {:4} rev {:4} gen {:3} follow {:5} offset {:9.2} viewport {:.0?} column {:.0} rows {:3} first {:?}",
                 self.frame_index,
                 now.revision,
                 now.generation,
                 now.following,
                 now.offset,
                 now.viewport,
+                now.column,
                 now.rows.len(),
                 now.rows.first()
             );
@@ -485,14 +502,24 @@ impl Rig {
                 row: row.to_owned(),
             });
         };
+        let same_panel = (last.viewport.width() - now.viewport.width()).abs() < 0.5;
+        if same_panel && (last.column - now.column).abs() > 1.0 {
+            self.column_changes.push(now.column - last.column);
+        }
         if last.following != now.following {
             push(JumpKind::Follow, (now.offset - last.offset).abs(), "");
         }
         let before: HashMap<&str, f32> = last.rows.iter().map(|(text, y)| (text.as_str(), *y)).collect();
-        let shared = now
-            .rows
-            .iter()
-            .find_map(|(text, y)| before.get(text.as_str()).map(|old| (text, y - old)));
+        let rewrapped = (last.column - now.column).abs() > 0.5;
+        let shared = now.rows.iter().find_map(|(text, y)| {
+            let old = before.get(text.as_str()).copied().or_else(|| {
+                last.rows
+                    .iter()
+                    .find(|(old, _)| rewrapped && same_line_start(old, text))
+                    .map(|(_, y)| *y)
+            })?;
+            Some((text, y - old))
+        });
         match shared {
             None if last.following && now.following => {
                 // Too far to share a row: the offset shows the movement.
@@ -519,6 +546,12 @@ impl Rig {
     }
 }
 
+/// Another width can end a row after another word. The row keeps its start.
+fn same_line_start(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    long.strip_prefix(short).is_some_and(|rest| rest.starts_with(' '))
+}
+
 pub(super) fn wheel(delta: f32) -> Event {
     Event::MouseWheel {
         source: egui::MouseWheelSource::Trackpad,
@@ -540,6 +573,17 @@ fn button(pos: Pos2, pressed: bool) -> Event {
 
 /// Buttons that each picture and each code block repeats. They do not identify a place.
 const CONTROL_LABELS: [&str; 2] = ["Open", "Copy"];
+
+/// The rows of text that occur one time in `list`, with the screen y of their top edge.
+pub(in crate::app::panels) fn painted_rows(output: &egui::FullOutput, list: Rect) -> Vec<(String, f32)> {
+    let mut rows = Vec::new();
+    for clipped in &output.shapes {
+        collect_rows(&clipped.shape, list, list.x_range(), &mut rows);
+    }
+    let all = rows.clone();
+    rows.retain(|(text, _)| all.iter().filter(|(other, _)| other == text).count() == 1);
+    rows
+}
 
 /// The rows of `shape` that are completely inside `clip` and start in the text `column`.
 fn collect_rows(shape: &Shape, clip: Rect, column: Rangef, out: &mut Vec<(String, f32)>) {

@@ -7,6 +7,9 @@
 mod agent;
 mod content;
 mod rig;
+mod width;
+
+pub(super) use rig::painted_rows;
 
 use std::fmt::Write as _;
 

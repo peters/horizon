@@ -5,6 +5,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, ViewportId};
 use horizon_core::{Panel, PanelContent, PanelId, PanelKind, RuntimeState, StartupDecision, Terminal};
 
 use super::super::{HorizonApp, PANEL_PADDING};
+use super::conversation_jump_tests::painted_rows;
 use crate::app::test_support::{
     enter_idle_rest, fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
     settle_startup_background_work, test_app_with_config_and_startup,
@@ -211,19 +212,35 @@ fn list_does_not_jump_when_strip_appears_under_anchor_rule() {
         .expect("view")
         .set_scroll_offset_y(240.0);
     let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
-    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
-    let before_offset = app.panel_render_caches.conversation_views[&panel_id].scroll_offset_y();
+    let painted = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    let list_rect = |app: &HorizonApp| app.panel_render_caches.conversation_views[&panel_id].last_scroll_rect();
+    let list_before = list_rect(&app);
+    let rows_before = painted_rows(&painted, list_before);
     assert!(!app.panel_render_caches.conversation_views[&panel_id].is_following_tail());
 
     app.template_config.features.conversation_why_strip = true;
     let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
-    let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
-    let after_offset = app.panel_render_caches.conversation_views[&panel_id].scroll_offset_y();
-    assert!(!app.panel_render_caches.conversation_views[&panel_id].is_following_tail());
+    let painted = step_frame(&ctx, &mut app, &mut clock, Vec::new());
+    let list_after = list_rect(&app);
+    let rows_after = painted_rows(&painted, list_after);
     assert!(
-        (after_offset - before_offset).abs() <= 1.0,
-        "scrolled-up list jumped when strip appeared: {before_offset:.2} -> {after_offset:.2}"
+        list_after.min.y > list_before.min.y + 10.0,
+        "the strip must move the list"
     );
+    assert!(!app.panel_render_caches.conversation_views[&panel_id].is_following_tail());
+    // The strip covers the top of the list. The rows below it keep their
+    // screen pixel, so the offset moves with the top of the list.
+    let mut compared = 0;
+    for (text, before) in &rows_before {
+        if let Some((_, after)) = rows_after.iter().find(|(row, _)| row == text) {
+            assert!(
+                (after - before).abs() <= 1.0,
+                "row {text:?} jumped when the strip appeared: {before:.2} -> {after:.2}"
+            );
+            compared += 1;
+        }
+    }
+    assert!(compared >= 3, "only {compared} rows are in both frames");
 }
 
 #[test]
