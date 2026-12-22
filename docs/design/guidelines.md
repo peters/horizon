@@ -465,6 +465,10 @@ egui's normal or `.strong()` (a bolder rendering of the same family).
 | 10 - 10.5 | strong for captions | Upper-case section captions ("STORAGE"), key hints, palette section headers | `FG_DIM` |
 | 8.5 - 9 | normal or strong | Micro labels: fps unit | state color / `FG_DIM` |
 
+Permission cards, plan cards and question cards in the conversation use the
+sizes of this table at 15-point conversation text. Above 15 points they grow in
+the same proportion as that text.
+
 Terminal and code fonts:
 
 | Surface | Family and size |

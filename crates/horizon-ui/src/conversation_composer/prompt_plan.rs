@@ -8,6 +8,7 @@ use horizon_conversation::{
     ComposerAction, DocumentLimits, Inline, InlineStyle, Node, PermissionPromptCode, escape_untrusted_display_text,
 };
 
+use super::card_text::card_size;
 use super::prompt_card::show_prompt_button;
 use crate::theme;
 use crate::typeface::{self, Weight};
@@ -44,14 +45,18 @@ pub(super) fn show_prompt_plan_box(
 
         ScrollArea::vertical()
             .id_salt((id_salt, "permission_prompt_plan"))
-            .max_height(MAX_PLAN_BOX_HEIGHT)
+            .max_height(card_size(ui, MAX_PLAN_BOX_HEIGHT))
             .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
             .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 6.0;
                 if nodes.is_empty() {
-                    ui.label(RichText::new(safe_markdown).size(12.5).color(theme::FG_SOFT()));
+                    ui.label(
+                        RichText::new(safe_markdown)
+                            .size(card_size(ui, 12.5))
+                            .color(theme::FG_SOFT()),
+                    );
                 } else {
                     render_plan_nodes(ui, &nodes, 0, italic_face);
                 }
@@ -63,7 +68,7 @@ pub(super) fn show_prompt_plan_box(
             ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
             ui.label(
                 RichText::new("Plan truncated at limit. Inspect the full plan in Terminal view.")
-                    .size(11.5)
+                    .size(card_size(ui, 11.5))
                     .color(theme::PALETTE_YELLOW()),
             );
             if show_prompt_button(
@@ -92,11 +97,17 @@ fn render_plan_nodes(ui: &mut Ui, nodes: &[Node], depth: usize, italic_face: boo
                     2 => 13.0,
                     _ => 12.5,
                 };
-                let job = build_inline_job(text, size, Weight::Semibold, theme::FG(), italic_face);
+                let job = build_inline_job(text, card_size(ui, size), Weight::Semibold, theme::FG(), italic_face);
                 ui.label(job);
             }
             Node::Paragraph(inlines) => {
-                let job = build_inline_job(inlines, 12.5, Weight::Regular, theme::FG_SOFT(), italic_face);
+                let job = build_inline_job(
+                    inlines,
+                    card_size(ui, 12.5),
+                    Weight::Regular,
+                    theme::FG_SOFT(),
+                    italic_face,
+                );
                 ui.label(job);
             }
             Node::List { ordered, start, items } => {
@@ -109,7 +120,7 @@ fn render_plan_nodes(ui: &mut Ui, nodes: &[Node], depth: usize, italic_face: boo
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.add_space(4.0);
-                        ui.label(RichText::new(marker).size(12.5).color(theme::FG_DIM()));
+                        ui.label(RichText::new(marker).size(card_size(ui, 12.5)).color(theme::FG_DIM()));
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 4.0;
                             render_plan_nodes(ui, &item.nodes, depth + 1, italic_face);
@@ -132,19 +143,27 @@ fn render_plan_nodes(ui: &mut Ui, nodes: &[Node], depth: usize, italic_face: boo
             }
             Node::Code { text, .. } => {
                 let mut job = LayoutJob::default();
-                let mut fmt = TextFormat::simple(FontId::monospace(11.5), theme::FG());
-                fmt.line_height = Some(17.0);
+                let mut fmt = TextFormat::simple(FontId::monospace(card_size(ui, 11.5)), theme::FG());
+                fmt.line_height = Some(card_size(ui, 17.0));
                 job.append(text, 0.0, fmt);
                 ui.label(job);
             }
             Node::Table { head, rows } => {
                 for row in std::iter::once(head).chain(rows.iter()) {
                     let joined: Vec<String> = row.iter().map(|cell| flatten_inlines(cell)).collect();
-                    ui.label(RichText::new(joined.join("  |  ")).size(12.0).color(theme::FG_SOFT()));
+                    ui.label(
+                        RichText::new(joined.join("  |  "))
+                            .size(card_size(ui, 12.0))
+                            .color(theme::FG_SOFT()),
+                    );
                 }
             }
             Node::Embed(embed) => {
-                ui.label(RichText::new(&embed.fallback).size(12.0).color(theme::FG_DIM()));
+                ui.label(
+                    RichText::new(&embed.fallback)
+                        .size(card_size(ui, 12.0))
+                        .color(theme::FG_DIM()),
+                );
             }
         }
     }

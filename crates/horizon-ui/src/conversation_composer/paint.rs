@@ -68,23 +68,29 @@ const SEND_WIDTH: f32 = 34.0;
 const SEND_RADIUS: u8 = 10;
 const HINT_MIN_WIDTH: f32 = 560.0;
 
-pub(super) fn paint_option_indicator(painter: &egui::Painter, center: Pos2, selected: bool, multi_select: bool) {
+pub(super) fn paint_option_indicator(
+    painter: &egui::Painter,
+    center: Pos2,
+    scale: f32,
+    selected: bool,
+    multi_select: bool,
+) {
     if multi_select {
-        let box_rect = Rect::from_center_size(center, vec2(13.0, 13.0));
+        let box_rect = Rect::from_center_size(center, vec2(13.0 * scale, 13.0 * scale));
         if selected {
             painter.rect_filled(box_rect, CornerRadius::same(3), theme::ACCENT());
-            let check = Stroke::new(1.6, theme::BG());
+            let check = Stroke::new(1.6 * scale, theme::BG());
             painter.line_segment(
                 [
-                    pos2(box_rect.left() + 3.0, box_rect.center().y + 0.5),
-                    pos2(box_rect.center().x - 0.5, box_rect.bottom() - 3.0),
+                    pos2(box_rect.left() + 3.0 * scale, box_rect.center().y + 0.5 * scale),
+                    pos2(box_rect.center().x - 0.5 * scale, box_rect.bottom() - 3.0 * scale),
                 ],
                 check,
             );
             painter.line_segment(
                 [
-                    pos2(box_rect.center().x - 0.5, box_rect.bottom() - 3.0),
-                    pos2(box_rect.right() - 2.5, box_rect.top() + 3.0),
+                    pos2(box_rect.center().x - 0.5 * scale, box_rect.bottom() - 3.0 * scale),
+                    pos2(box_rect.right() - 2.5 * scale, box_rect.top() + 3.0 * scale),
                 ],
                 check,
             );
@@ -97,9 +103,9 @@ pub(super) fn paint_option_indicator(painter: &egui::Painter, center: Pos2, sele
             );
         }
     } else if selected {
-        painter.circle_stroke(center, 4.5, Stroke::new(4.0, theme::ACCENT()));
+        painter.circle_stroke(center, 4.5 * scale, Stroke::new(4.0 * scale, theme::ACCENT()));
     } else {
-        painter.circle_stroke(center, 5.75, Stroke::new(1.5, theme::FG_DIM()));
+        painter.circle_stroke(center, 5.75 * scale, Stroke::new(1.5, theme::FG_DIM()));
     }
 }
 

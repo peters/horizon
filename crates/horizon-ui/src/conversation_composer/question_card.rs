@@ -5,15 +5,18 @@ use egui::{CornerRadius, FontId, Margin, RichText, Sense, Stroke, StrokeKind, Ui
 use horizon_conversation::{ComposerAction, Question, QuestionTab, escape_untrusted_display_text};
 use horizon_core::CardNoticeTone;
 
+use self::option::{OptionLook, show_question_option};
 use super::card_space::{
     CardFrame, CardMeasure, keep_selected_choice_in_view, least_choice_height, show_card_body, show_card_choices,
     show_card_note,
 };
+use super::card_text::{card_size, title_galley};
 use super::choice_confirm::ChoiceMark;
 use super::paint::{CTRL_SIZE, SECTION_GAP};
-use super::question_option::{OptionLook, show_question_option};
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
+
+mod option;
 
 const QUESTION_RADIUS: u8 = 12;
 
@@ -25,12 +28,12 @@ fn question_frame() -> egui::Frame {
         .inner_margin(Margin::same(12))
 }
 
-fn show_question_title(ui: &mut Ui, question: &Question) {
+fn show_question_title(ui: &mut Ui, question: &Question, most_rows: usize) {
     let title_job = egui::text::LayoutJob::single_section(
         question.title.clone(),
-        typeface_format(&FontId::proportional(13.5), theme::FG(), Weight::Bold),
+        typeface_format(&FontId::proportional(card_size(ui, 13.5)), theme::FG(), Weight::Bold),
     );
-    ui.add(egui::Label::new(title_job).truncate());
+    ui.label(title_galley(ui, title_job, most_rows));
 }
 
 fn show_title_with_tabs(ui: &mut Ui, question: &Question, tabs: RichText) {
@@ -40,7 +43,7 @@ fn show_title_with_tabs(ui: &mut Ui, question: &Question, tabs: RichText) {
     ui.horizontal(|ui| {
         let width = ui.available_width() * 0.4;
         ui.add_sized(vec2(width, 0.0), egui::Label::new(tabs).truncate());
-        show_question_title(ui, question);
+        show_question_title(ui, question, 1);
     });
     ui.spacing_mut().interact_size.y = button_height;
 }
@@ -60,18 +63,18 @@ pub(super) fn show_queued_card(
     let frame = question_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
-        show_question_title(ui, question);
+        show_question_title(ui, question, card.title_rows);
         measure.body = show_card_body(ui, card, |ui| {
             for tab in &question.tabs {
                 ui.label(
                     RichText::new(escape_untrusted_display_text(&tab.title))
-                        .size(13.5)
+                        .size(card_size(ui, 13.5))
                         .color(theme::FG()),
                 );
             }
         });
         if let Some(seconds) = &question.prompt {
-            ui.label(RichText::new(seconds).size(12.0).color(theme::FG_DIM()));
+            ui.label(RichText::new(seconds).size(card_size(ui, 12.0)).color(theme::FG_DIM()));
         }
         ui.horizontal_wrapped(|ui| {
             let clicked = ui.push_id(("open_questions", card.key), |ui| {
@@ -81,7 +84,7 @@ pub(super) fn show_queued_card(
                 actions.push(ComposerAction::OpenQueuedQuestions);
             }
             if let Some(hint) = hint {
-                ui.label(RichText::new(hint).size(11.5).color(theme::FG_SOFT()));
+                ui.label(RichText::new(hint).size(card_size(ui, 11.5)).color(theme::FG_SOFT()));
             }
         });
         show_card_note(ui, &mut measure, card_notice, 11.5);
@@ -110,7 +113,7 @@ pub(super) fn show_question_card(
         + u8::from(question.multi_select)
         + u8::from(card_notice.is_some());
     let passive_tabs =
-        (card.compact && question.active_tab.is_none() && !question.tabs.is_empty()).then(|| static_tabs(question));
+        (card.compact && question.active_tab.is_none() && !question.tabs.is_empty()).then(|| static_tabs(ui, question));
     let has_choices = !question.options.is_empty();
     let layout = measure.fit_choice_frame(ui, question_frame(), card, has_choices, gaps, passive_tabs);
     let card = layout.frame.show(ui, |ui| {
@@ -123,19 +126,19 @@ pub(super) fn show_question_card(
             if !question.tabs.is_empty() {
                 show_question_tabs(ui, question, enabled, actions);
             }
-            show_question_title(ui, question);
+            show_question_title(ui, question, card.title_rows);
         }
 
         if has_body {
             measure.body = show_card_body(ui, card, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 if let Some(prompt) = question.prompt.as_deref().filter(|prompt| !prompt.is_empty()) {
-                    ui.label(RichText::new(prompt).size(12.5).color(theme::FG_SOFT()));
+                    ui.label(RichText::new(prompt).size(card_size(ui, 12.5)).color(theme::FG_SOFT()));
                 }
                 for item in &question.review {
                     ui.label(
                         RichText::new(format!("{}: {}", item.question, item.answer))
-                            .size(12.0)
+                            .size(card_size(ui, 12.0))
                             .color(theme::FG_SOFT()),
                     );
                 }
@@ -203,19 +206,21 @@ pub(super) fn show_question_card(
 
 const TAB_TEXT_SIZE: f32 = 11.5;
 
-fn static_tabs(question: &Question) -> RichText {
+fn static_tabs(ui: &Ui, question: &Question) -> RichText {
     let tab_line = question
         .tabs
         .iter()
         .map(QuestionTab::label)
         .collect::<Vec<_>>()
         .join("  ·  ");
-    RichText::new(tab_line).size(TAB_TEXT_SIZE).color(theme::FG_DIM())
+    RichText::new(tab_line)
+        .size(card_size(ui, TAB_TEXT_SIZE))
+        .color(theme::FG_DIM())
 }
 
 fn show_question_tabs(ui: &mut Ui, question: &Question, enabled: bool, actions: &mut Vec<ComposerAction>) {
     let Some(active) = question.active_tab else {
-        ui.label(static_tabs(question));
+        ui.label(static_tabs(ui, question));
         return;
     };
 
@@ -246,11 +251,11 @@ fn show_question_tab_chip(ui: &mut Ui, label: &str, active: bool, clickable: boo
     };
     let job = egui::text::LayoutJob::single_section(
         label.to_owned(),
-        typeface_format(&FontId::proportional(11.5), fg, weight),
+        typeface_format(&FontId::proportional(card_size(ui, TAB_TEXT_SIZE)), fg, weight),
     );
     let galley = ui.painter().layout_job(job);
-    let width = galley.size().x + 14.0;
-    let height = 22.0;
+    let width = galley.size().x + card_size(ui, 14.0);
+    let height = card_size(ui, 22.0);
     let sense = if clickable { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
     let response = if clickable {
@@ -302,10 +307,10 @@ fn show_question_action_button(ui: &mut Ui, label: &str, primary: bool, enabled:
     };
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), fg);
-    let width = galley.size().x + 24.0;
+        .layout_no_wrap(label.to_owned(), FontId::proportional(card_size(ui, 12.5)), fg);
+    let width = galley.size().x + card_size(ui, 24.0);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), sense);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, card_size(ui, CTRL_SIZE)), sense);
     if ui.is_rect_visible(rect) {
         let (fill, border) = if primary && enabled {
             let base = if response.hovered() {

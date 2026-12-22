@@ -359,7 +359,7 @@ fn card_body_gives_up_height_before_the_choices_and_both_scroll_inside() {
             );
             if measure.choices.shown < measure.choices.want - 0.5 {
                 assert!(
-                    measure.body.shown <= super::super::card_space::CARD_BODY_LEAST + 0.5,
+                    measure.body.shown <= measure.body_least() + 0.5,
                     "{what}: the choices scroll only after the body is one line: {:?}",
                     measure.body
                 );

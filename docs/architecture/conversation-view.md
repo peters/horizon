@@ -2405,8 +2405,24 @@ The conversation view has a text field below the conversation.
   button stays visible. Its tooltip and the rules for model selection
   stay the same.
 
-  An open card has four parts. The title is one line: a title that is too
-  long ends with an ellipsis. The body and the choices are the two parts that
+  The text of an open card grows with the text of the conversation. A card
+  with 12-point choices below 20-point prose looks like a part of another
+  window. `card_text.rs` holds the rule: at 15-point conversation text or less
+  a card has its base sizes, and above that all its text, buttons, key badges
+  and marks grow in the same proportion. A panel body below 720 points limits
+  the factor to the body height divided by 360, and never below 1. Thus large
+  text does not push the choices out of a short panel. Padding, gaps, the
+  model button and the action row of the composer keep their size
+  (`card_text_and_its_boxes_grow_with_the_conversation_text`,
+  `card_scale_follows_the_body_text_and_gives_way_in_a_short_panel`).
+
+  An open card has four parts. The title is the text that the person answers,
+  thus a long title wraps. It has one line for each 150 points of the panel
+  body height, at least one and at most four. A title that needs more lines
+  ends with an ellipsis, and the pointer shows the full title. A title that
+  shares its row with the tabs has one line
+  (`long_question_title_wraps_and_is_cut_only_in_a_short_panel`).
+  The body and the choices are the two parts that
   scroll. The buttons below the choices and the note of the card keep their
   height. The rules for the two parts that scroll are:
 

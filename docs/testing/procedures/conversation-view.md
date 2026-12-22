@@ -2539,6 +2539,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   row are not shown, and nothing is drawn outside the panel. The title of the
   card is one line. The choices show, with the selected choice in view. When
   not all choices fit, the list of choices has a visible scrollbar.
+  Make the panel 900 points high and use a question of about 160 characters.
+  Result: the question wraps and all its text is in view. Set the text size to
+  Auto and compare the panel widths 520 and 2,400 points. Result: the text, the
+  buttons and the key badges of the card are larger at 2,400 points, as the
+  text of the conversation is.
   Turn the mouse wheel on the choices. Result: the list scrolls and each
   choice can come into view.
   Do the step again with a question that has a text of three lines and six

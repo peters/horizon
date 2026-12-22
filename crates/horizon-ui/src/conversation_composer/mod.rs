@@ -30,6 +30,7 @@
 
 mod attachments;
 mod card_space;
+mod card_text;
 mod choice_confirm;
 pub(crate) mod delivery;
 mod drops;
@@ -44,7 +45,6 @@ pub(crate) mod popup_place;
 mod prompt_card;
 mod prompt_plan;
 mod question_card;
-mod question_option;
 mod queued_open;
 mod recovery;
 mod short_panel;

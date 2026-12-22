@@ -10,6 +10,7 @@ use horizon_core::{
 };
 
 use super::card_space::{CardFrame, CardSpace, alone_card_note, card_key, keep_hidden_field_focus};
+use super::card_text::{most_title_rows, set_card_scale};
 use super::choice_confirm::{keep_readable_answers, note_or_hint};
 use super::focus_height::{AttachmentTrayLayout, ComposerFrameLayout, show_multiline_field};
 use super::input::{
@@ -242,6 +243,8 @@ pub(super) fn show_active_card(
         notice: card_notice,
     } = input;
     let space = layout.card;
+    let outer_style = ui.style().clone();
+    set_card_scale(ui, layout.field_text, layout.panel_height);
     let question = props.question.filter(|_| props.agent_state == AgentState::Asking);
     let queued = props.agent_kind == Some(AgentKind::Codex)
         && question.is_some_and(|q| QuestionCardForm::from_question(q) == QuestionCardForm::Queued);
@@ -260,6 +263,7 @@ pub(super) fn show_active_card(
     }
     let card = CardFrame {
         reply_in_bar: layout.reply_in_bar,
+        title_rows: most_title_rows(layout.panel_height),
         compact: (layout.card_owns_body || layout.reply_in_bar)
             && previous.as_ref().is_some_and(|last| last.needs_compact_layout(space)),
         id_salt: props.id_salt,
@@ -307,6 +311,7 @@ pub(super) fn show_active_card(
     if let Some(measure) = &state.card_measure {
         keep_readable_answers(actions, previous.as_ref(), measure);
     }
+    ui.set_style(outer_style);
     state.settle_marked_choice(ui, key);
     // The plan of the next frame reads this measure. Without a new frame, a
     // card that opened, changed or closed would keep the form of the old plan

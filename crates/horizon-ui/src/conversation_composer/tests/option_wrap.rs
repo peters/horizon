@@ -23,6 +23,7 @@ struct PaintedText {
     clip: Rect,
     rows: usize,
     elided: bool,
+    size: f32,
 }
 
 fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<PaintedText>) {
@@ -33,6 +34,7 @@ fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<PaintedText>) {
             clip,
             rows: text.galley.rows.len(),
             elided: text.galley.elided,
+            size: text.galley.job.sections.first().map_or(0.0, |s| s.format.font_id.size),
         }),
         egui::Shape::Vec(shapes) => shapes.iter().for_each(|child| collect(child, clip, out)),
         _ => {}
@@ -254,6 +256,38 @@ fn question_option_text_wraps_beside_badge_inside_card_in_dark_and_light() {
     }
 }
 
+const LONG_TITLE: &str = "The new map changes the border of the two outer transects by up to four metres. \
+     How must the change reach the teams that count mussels at the north end this week?";
+
+/// The title is what the person answers. A tall panel shows all of it.
+#[test]
+fn long_question_title_wraps_and_is_cut_only_in_a_short_panel() {
+    let mut question = long_question();
+    question.title = LONG_TITLE.to_owned();
+    for width in [380.0, 520.0, 900.0] {
+        let mut state = ComposerWidgetState::new();
+        let mut props = ComposerProps::new("long_title");
+        props.agent_state = AgentState::Asking;
+        props.question = Some(&question);
+        let (_, texts) = settled(width, &mut state, &props);
+        let title = only(&texts, LONG_TITLE);
+        assert!(title.rows > 1, "{width} pt: {} line", title.rows);
+        assert_whole_and_inside(title, width);
+    }
+    for (body_height, whole) in [(super::card_space::SMALLEST_BODY, false), (900.0, true)] {
+        let mut panel =
+            super::card_space::CardPanel::new(super::card_space::Card::Question(question.clone()), 520.0, 14.0);
+        let res = panel.settle(body_height);
+        let mut texts = Vec::new();
+        for clipped in &res.full.shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        let title = only(&texts, LONG_TITLE);
+        assert_eq!(title.elided, !whole, "body {body_height}");
+        assert_eq!(title.rows > 1, whole, "body {body_height}: {} lines", title.rows);
+    }
+}
+
 /// egui gives the scroll area of the command the space down to the largest
 /// box height. The fade of a command with one line must not use that space.
 #[test]
@@ -289,6 +323,41 @@ fn fade_of_a_long_command_stays_inside_the_command_box() {
             fade.top() >= line.top() - 1.0 && fade.bottom() <= line.bottom() + 1.0,
             "fade {fade:?} leaves the command line {line:?}"
         );
+    }
+}
+
+/// The card is a part of the conversation. Its text must not stay small when
+/// the person makes the conversation text larger.
+#[test]
+fn card_text_and_its_boxes_grow_with_the_conversation_text() {
+    let prompt = long_scope_prompt();
+    let question = long_question();
+    let first = question.options[0].label.clone();
+    let paint = |card: (Option<&PermissionPrompt>, Option<&Question>), body_size: f32| {
+        let mut state = ComposerWidgetState::new();
+        let mut props = ComposerProps::new("card_text_size");
+        props.agent_state = AgentState::Asking;
+        props.permission_prompt = card.0;
+        props.question = card.1;
+        props.field_text = super::super::FieldText::for_body_size(body_size, 1.0);
+        settled(900.0, &mut state, &props).1
+    };
+    for (card, needles) in [
+        ((Some(&prompt), None), ["Yes", LONG_REFUSAL, "1"]),
+        ((None, Some(&question)), [question.title.as_str(), first.as_str(), "1"]),
+    ] {
+        let regular = paint(card, 15.0);
+        let large = paint(card, 24.0);
+        for needle in needles {
+            let (before, after) = (only(&regular, needle), only(&large, needle));
+            assert!(
+                (after.size - 1.6 * before.size).abs() < 0.01,
+                "{needle:?}: {} pt beside 15 pt text, {} pt beside 24 pt text",
+                before.size,
+                after.size
+            );
+            assert_whole_and_inside(after, 900.0);
+        }
     }
 }
 

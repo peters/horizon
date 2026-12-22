@@ -9,8 +9,9 @@ use std::sync::Arc;
 use egui::text::LayoutJob;
 use egui::{Color32, CornerRadius, FontId, Galley, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use super::card_space::ChoiceRect;
-use super::paint::paint_option_indicator;
+use super::super::card_space::ChoiceRect;
+use super::super::card_text::{card_scale, card_size};
+use super::super::paint::paint_option_indicator;
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
 
@@ -67,32 +68,36 @@ fn layout_option(
     width: f32,
 ) -> OptionLayout {
     let badge = (index < BADGE_COUNT).then(|| {
-        ui.painter()
-            .layout_no_wrap((index + 1).to_string(), FontId::monospace(10.0), theme::FG_SOFT())
+        ui.painter().layout_no_wrap(
+            (index + 1).to_string(),
+            FontId::monospace(card_size(ui, 10.0)),
+            theme::FG_SOFT(),
+        )
     });
     // The badge column is reserved in each option, also in an option without
     // a badge, so that the text columns of all options have the same width.
     let badge_width = badge.as_ref().map_or_else(
         || {
             ui.painter()
-                .layout_no_wrap("0".to_owned(), FontId::monospace(10.0), theme::FG_SOFT())
+                .layout_no_wrap("0".to_owned(), FontId::monospace(card_size(ui, 10.0)), theme::FG_SOFT())
                 .size()
                 .x
         },
         |galley| galley.size().x,
-    ) + BADGE_PAD_X;
-    let text_width = (width - TEXT_LEFT - BADGE_GAP - badge_width - BADGE_RIGHT_MARGIN).max(TEXT_MIN_WIDTH);
-    let label = wrapped(ui, label, 12.5, text_color, text_width);
+    ) + card_size(ui, BADGE_PAD_X);
+    let text_width =
+        (width - card_size(ui, TEXT_LEFT) - BADGE_GAP - badge_width - BADGE_RIGHT_MARGIN).max(TEXT_MIN_WIDTH);
+    let label = wrapped(ui, label, card_size(ui, 12.5), text_color, text_width);
     let description = description
         .filter(|text| !text.is_empty())
-        .map(|text| wrapped(ui, text, 11.0, theme::FG_SOFT(), text_width));
+        .map(|text| wrapped(ui, text, card_size(ui, 11.0), theme::FG_SOFT(), text_width));
     let mut layout = OptionLayout {
         label,
         description,
         badge,
-        height: OPTION_MIN_HEIGHT,
+        height: 0.0,
     };
-    layout.height = (layout.text_height() + 2.0 * OPTION_PAD_Y).max(OPTION_MIN_HEIGHT);
+    layout.height = (layout.text_height() + 2.0 * OPTION_PAD_Y).max(card_size(ui, OPTION_MIN_HEIGHT));
     layout
 }
 
@@ -127,8 +132,10 @@ pub(super) fn show_question_option(
         if enabled { Sense::click() } else { Sense::hover() },
     );
 
+    let scale = card_scale(ui);
+    let text_left = rect.left() + scale * TEXT_LEFT;
     let text_top = rect.center().y - layout.text_height() * 0.5;
-    let origin = pos2(rect.left() + TEXT_LEFT, text_top);
+    let origin = pos2(text_left, text_top);
     let choice = ChoiceRect::measured(rect, origin, &layout.label);
     if ui.is_rect_visible(rect) {
         let fill = if selected {
@@ -157,7 +164,8 @@ pub(super) fn show_question_option(
         let first_line_center = text_top + layout.first_line_height() * 0.5;
         paint_option_indicator(
             painter,
-            pos2(rect.left() + MARK_CENTER_X, first_line_center),
+            pos2(rect.left() + scale * MARK_CENTER_X, first_line_center),
+            scale,
             selected,
             multi_select,
         );
@@ -166,14 +174,14 @@ pub(super) fn show_question_option(
         painter.galley(origin, layout.label, text_color);
         if let Some(description) = layout.description {
             painter.galley(
-                pos2(rect.left() + TEXT_LEFT, text_top + label_height + LABEL_DESCRIPTION_GAP),
+                pos2(text_left, text_top + label_height + LABEL_DESCRIPTION_GAP),
                 description,
                 theme::FG_SOFT(),
             );
         }
 
         if let Some(badge) = layout.badge {
-            let badge_size = vec2(badge.size().x + BADGE_PAD_X, BADGE_HEIGHT);
+            let badge_size = vec2(badge.size().x + scale * BADGE_PAD_X, scale * BADGE_HEIGHT);
             let badge_rect = Rect::from_center_size(
                 pos2(
                     rect.right() - BADGE_RIGHT_MARGIN - badge_size.x * 0.5,
