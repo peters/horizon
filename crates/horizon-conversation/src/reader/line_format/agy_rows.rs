@@ -24,13 +24,14 @@ pub(super) fn is_agy_blink_frame(kind: AgentKind, lead: &str) -> bool {
 /// full form counts (CONV-143).
 pub(super) fn agy_tool(rest: &str) -> Option<(String, String)> {
     let (verb, arg) = rest.split_once(' ')?;
-    let counts_files = || {
+    let counts = |noun: &str| {
         arg.split_once(' ')
-            .is_some_and(|(count, files)| is_number(count) && files.starts_with("file"))
+            .is_some_and(|(count, things)| is_number(count) && things.starts_with(noun))
     };
     match verb {
         "!" => Some((PERSON_SHELL_TOOL_NAME.to_owned(), arg.to_owned())),
-        "Editing" | "Exploring" if counts_files() => Some((verb.to_owned(), arg.to_owned())),
+        "Editing" | "Exploring" if counts("file") => Some((verb.to_owned(), arg.to_owned())),
+        "Spawned" | "Messaged" if counts("subagent") => Some((verb.to_owned(), arg.to_owned())),
         "Used" if !arg.is_empty() && arg.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') => {
             Some((arg.to_owned(), String::new()))
         }
