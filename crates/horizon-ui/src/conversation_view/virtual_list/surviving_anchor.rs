@@ -13,7 +13,7 @@ use horizon_conversation::{BlockId, ConversationDocument};
 
 use super::super::cache::hash_block_body_meta;
 use super::super::style::ConversationMetrics;
-use super::estimate::estimate_block_height;
+use super::estimate::{estimate_block_height, height_after_change};
 use super::{AnchorRestoreMode, BlockSlot, ScrollAnchor, ScrollPin, VirtualListState};
 
 /// Neighbours on each side that take part in the comparison of two copies.
@@ -258,13 +258,14 @@ impl VirtualListState {
         };
         let mut below = doc.blocks[place.index..].iter().map(|block| {
             let (hash, _) = hash_block_body_meta(&block.body);
-            let known = self
-                .find_slot(block.id)
-                .filter(|slot| slot.measured && slot.content_hash == hash);
-            let height = known.map_or_else(
-                || estimate_block_height(&block.body, metrics.column_width, metrics, &|_| None),
-                |slot| slot.height,
-            );
+            let last = self.find_slot(block.id);
+            let height = match last {
+                Some(slot) if slot.measured && slot.content_hash == hash => slot.height,
+                _ => height_after_change(
+                    last.as_ref(),
+                    estimate_block_height(&block.body, metrics.column_width, metrics, &|_| None),
+                ),
+            };
             height + metrics.block_gap
         });
         reaches(&mut below, place.anchor.within_px + needed)

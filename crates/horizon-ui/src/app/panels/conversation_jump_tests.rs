@@ -7,6 +7,7 @@
 mod agent;
 mod content;
 mod covered;
+mod long_reply;
 mod replay;
 mod rig;
 mod short;

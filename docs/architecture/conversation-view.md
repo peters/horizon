@@ -1661,6 +1661,14 @@ conversation renderer:
   write and print them in the next one. If the document between the two writes
   is too short to hold the text, the view keeps the last painted document for at
   most 0.2 seconds.
+  The view compares the height of the new document with the text on the screen.
+  A block that changed has no measured height yet, so `estimate.rs` gives one.
+  An estimate alone is not good enough: the estimate of a reply with a long
+  script was much lower than the reply. Then one more word looked like a loss of
+  text, and new words came late, and the text moved down when the hold ended.
+  Thus `height_after_change` multiplies the last measured height by the ratio of
+  the new estimate to the last one, and the estimate counts each line of code
+  and each table row. A reply that loses most of its lines still starts the hold.
 - **Frame trace.** `RUST_LOG=horizon::conversation_scroll=trace` writes one event
   for each frame (`scroll_trace.rs`): the offset, the heights, the follow state
   and the screen position of each visible message. An event identifies a message
@@ -4271,6 +4279,11 @@ repeated messages, a changed anchor and removed text, and
 of the free space: the surplus goes away in one move and in one direction, and
 the move waits for the pointer and for a selection. The jump tests count the
 frames of this move separately (`closing_moves`).
+`only_a_cut_reply_loses_the_text_at_the_end` and
+`a_changed_block_keeps_the_error_of_its_last_estimate` check the height of a
+changed block: one more word below a script of 140 lines shows at once, and a
+cut script starts the hold. `conversation_jump_tests::long_reply` does the same
+with each agent.
 For a check in the window, `scripts/conversation-smoke/replay_fixture.py --live`
 plays the same sequences. `tall-question` stops after a high card goes away, which
 is the largest free space at rest. `long-group` ends with one long tool group and a
