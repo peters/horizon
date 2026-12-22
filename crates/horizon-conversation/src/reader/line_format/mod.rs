@@ -6,7 +6,9 @@ mod agy_rows;
 mod tail_card;
 mod unknown_prompt;
 
-use agy_rows::{agy_question_text, is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot};
+use agy_rows::{
+    agy_question_text, agy_tool, is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot,
+};
 
 use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{
@@ -53,6 +55,8 @@ use codex_tool_rows::codex_tool_header;
 pub(crate) use tail_card::TailCard;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
+/// The columns before the text of an Agy result, which stand below `  ⎿  `.
+const AGY_RESULT_INDENT: &str = "     ";
 
 const GROK_TOOL_RAIL_PREFIX: PrefixKind<'static> = PrefixKind::Marker {
     max_indent: MAX_RAIL_INDENT,
@@ -428,8 +432,17 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return true;
         }
         if self.builder.active.as_ref().is_some_and(ActiveBlock::is_result)
-            && (self.kind == AgentKind::Codex || (self.kind == AgentKind::Grok && plain.starts_with("  ")))
-            && let Some(cut) = cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX)
+            && let Some(cut) = match self.kind {
+                AgentKind::Codex => cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX),
+                AgentKind::Grok if plain.starts_with("  ") => cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX),
+                AgentKind::Agy if plain.starts_with(AGY_RESULT_INDENT) => cut_line_prefix(
+                    plain,
+                    PrefixKind::Padding {
+                        max_spaces: AGY_RESULT_INDENT.len(),
+                    },
+                ),
+                _ => None,
+            }
         {
             self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
@@ -924,7 +937,10 @@ fn parse_line_bullet(
         }
         return Some(text_bullet(rest));
     }
-    if let Some((name, arg, closed)) = parse_tool_call(rest) {
+    let own_tool = agy_tool(rest);
+    if own_tool.is_none()
+        && let Some((name, arg, closed)) = parse_tool_call(rest)
+    {
         return Some(LineBullet {
             tool_name: Some(name),
             text: arg,
@@ -932,7 +948,7 @@ fn parse_line_bullet(
             has_rail: false,
         });
     }
-    if let Some((verb, arg)) = split_verb_arg(rest, AGENT_TOOL_VERBS, true) {
+    if let Some((verb, arg)) = own_tool.or_else(|| split_verb_arg(rest, AGENT_TOOL_VERBS, true)) {
         Some(LineBullet {
             tool_name: Some(verb),
             text: arg,
