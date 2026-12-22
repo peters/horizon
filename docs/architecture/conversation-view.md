@@ -176,7 +176,15 @@ the next word with the same column rules as the previous line.
    in **Terminal** until the earlier page supplies the command.
    A later marker proves only its own block. Keep its original line
    number. A prompt band (`CONV-121`) and a
-   continued reply (`CONV-100`) still identify their blocks. The reader
+   continued reply (`CONV-100`) still identify their blocks. The rest of
+   one long reply also identifies itself. A wide terminal has the smallest
+   first read (384 rows at 260 columns), and one reply can fill it. Without
+   this rule the panel shows only **Terminal**, and it does not request the
+   older rows that hold the marker. Show the rows as a reply when they have
+   the text indent of a reply and no band, and the first text is not the
+   output of a tool. The input field of the agent program or a prompt with
+   a band must come directly after them. A later answer is not sufficient,
+   because the rows can then be the end of a prompt. The reader
    looks at zero extra cells. Without evidence of a cut, it keeps ordinary
    text at the beginning even when a restart changed the line numbers.
 
