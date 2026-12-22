@@ -3794,6 +3794,23 @@ board for the run before and the run after.
   Select **Copy** on the code block. Check that the copy contains only
   the two commands. Make the panel narrow and check the same reply.
   Repeat with each available reader and on a paired away device.
+- **CV-153** Check the start of a long Codex session (`CONV-153`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_replay_notice`.
+     Result: all tests pass.
+  2. In an isolated test panel of 90 columns, ask Codex for five replies of
+     300 short numbered lines each. Close Codex.
+  3. Start `codex resume --last` in the same panel. Open Terminal and scroll
+     to the first row.
+     Result: the notice `Earlier messages are available` is above the first
+     rows of the replay.
+  4. Open Conversation and scroll to the top.
+     Result: no block contains the notice. The first rows below it are in a
+     reply, or in a prompt of the person when the replay starts in a prompt.
+     They are not a block of code.
+  5. Change the width of the panel to 60 columns. Wait for the replay, then
+     repeat steps 3 and 4.
+     Result: the result is the same. The notice can use two rows.
+
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
      away mirror, `SYNC-171`) in Conversation view where the agent waits for

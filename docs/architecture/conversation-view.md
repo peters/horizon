@@ -188,6 +188,15 @@ the next word with the same column rules as the previous line.
    looks at zero extra cells. Without evidence of a cut, it keeps ordinary
    text at the beginning even when a restart changed the line numbers.
 
+   Codex cuts its own replay too (`CONV-153`). It writes only the last part
+   of a long session when it opens the session and when the terminal width
+   changes. One dim notice at the first column is above that part. The first
+   row below the notice can be in the middle of a prompt, a reply or tool
+   output, and the notice touches it. Without a rule, the notice and the rest
+   of the prompt become one block of code from the agent. Start the reader
+   input below the notice, and use the same rules as for each other cut. Do
+   not add rules for the notice itself.
+
    A live terminal can reattach in the middle of a control sequence.
    When its replay reaches the 2 MiB limit, the client checks at most
    the first 256 bytes once. If a synchronized update lost just the

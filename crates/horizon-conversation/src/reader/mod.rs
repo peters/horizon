@@ -76,7 +76,8 @@ pub(crate) fn read_with_stability_with_min_width(
     open_reply: Option<OpenReply>,
 ) -> (RawDocument, ReaderStability) {
     let (mut doc, stability) = read_window_rows(kind, input, has_trailing_sentinel, min_window_width, open_reply);
-    if !input.clipped_start() {
+    let start = window_start(kind, input);
+    if !input.clipped_start() && start == 0 {
         return (doc, stability);
     }
     if open_reply.is_none()
@@ -84,8 +85,18 @@ pub(crate) fn read_with_stability_with_min_width(
     {
         return read_window_rows(kind, input, has_trailing_sentinel, min_window_width, Some(cut));
     }
-    hold_unproved_start(&mut doc, input);
+    hold_unproved_start(&mut doc, input.base_line.saturating_add(start as u64));
     (doc, stability)
+}
+
+/// First row of `input` that the reader of `kind` parses. A row above it was
+/// dropped at the limit, or it is not part of the conversation.
+fn window_start(kind: AgentKind, input: &TerminalLines) -> usize {
+    let limit = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
+    match kind {
+        AgentKind::Codex => limit + line_format::replay_start(&input.lines[limit..]).unwrap_or(0),
+        _ => limit,
+    }
 }
 
 fn read_window_rows(
@@ -111,7 +122,7 @@ fn read_window_rows(
 }
 
 /// Remove the first rows of a cut window that no marker proves.
-fn hold_unproved_start(doc: &mut RawDocument, input: &TerminalLines) {
+fn hold_unproved_start(doc: &mut RawDocument, window_base: u64) {
     // Only PreMarker emits a monospace agent block. A later marker
     // proves its own start and says nothing about the rows above it.
     let held = doc
@@ -128,10 +139,7 @@ fn hold_unproved_start(doc: &mut RawDocument, input: &TerminalLines) {
     if let [first, next, ..] = doc.blocks.as_slice()
         && matches!(first.content, RawBlockContent::Result { .. })
         && matches!(next.content, RawBlockContent::Tool { .. })
-        && first.id
-            == input
-                .base_line
-                .saturating_add(input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES) as u64)
+        && first.id == window_base
     {
         doc.blocks.remove(0);
     }
