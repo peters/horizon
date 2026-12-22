@@ -4,10 +4,16 @@
 //! A slow frame can hold `text, Enter` or `text, Shift+Enter, text`. Without a
 //! rule, Enter would act on the draft before that text. So a frame keeps an
 //! edit or one Enter, and the keys after it wait for the next frame.
+//!
+//! An empty draft has shortcut keys too: the option keys of a card, Space for a
+//! suggestion, the arrow keys. After text these keys belong to that text, so
+//! they also wait until the draft holds it.
 
-use egui::{Event, Key};
+use egui::{Event, Key, Modifiers};
+use horizon_conversation::{PermissionPrompt, Question};
 
 use super::ComposerWidgetState;
+use super::prompt_card::permission_option_for_key;
 
 /// Enter state that lasts longer than one frame.
 #[derive(Clone, Debug)]
@@ -72,6 +78,76 @@ fn first_later_event(events: &[Event]) -> Option<usize> {
     })
 }
 
+/// The open card whose option keys work while the draft is empty.
+#[derive(Clone, Copy)]
+pub(crate) struct OpenCard<'a> {
+    question: Option<&'a Question>,
+    permission: Option<&'a PermissionPrompt>,
+}
+
+impl<'a> OpenCard<'a> {
+    pub(crate) const fn new(question: Option<&'a Question>, permission: Option<&'a PermissionPrompt>) -> Self {
+        Self { question, permission }
+    }
+
+    /// The message field is in charge, so no key is an option key.
+    pub(crate) const NONE: Self = Self::new(None, None);
+
+    pub(crate) const fn is_open(&self) -> bool {
+        self.question.is_some() || self.permission.is_some()
+    }
+
+    /// The character that this key types when it is an option key of the card.
+    fn option_text(self, key: Key, modifiers: Modifiers) -> Option<char> {
+        if let Some(prompt) = self.permission {
+            return permission_option_for_key(prompt, key, modifiers).map(|(_, text)| text);
+        }
+        let options = self.question?.options.len();
+        let digit = key
+            .symbol_or_name()
+            .parse::<u8>()
+            .ok()
+            .filter(|_| modifiers.is_none())?;
+        (1..=options.min(9))
+            .contains(&usize::from(digit))
+            .then_some(char::from(b'0' + digit))
+    }
+}
+
+/// First key after text that goes into an empty draft.
+fn first_key_after_text(events: &[Event], card: OpenCard<'_>) -> Option<usize> {
+    let mut option = None;
+    let mut edited = false;
+    events.iter().position(|event| match event {
+        Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            ..
+        } => {
+            option = card.option_text(*key, *modifiers);
+            edited
+        }
+        Event::Text(text) => {
+            let mut chars = text.chars();
+            let answers = option
+                .take()
+                .is_some_and(|ch| chars.next() == Some(ch) && chars.next().is_none());
+            edited |= !answers && !text.trim().is_empty();
+            false
+        }
+        Event::Paste(text) => {
+            edited |= !text.trim().is_empty();
+            false
+        }
+        _ => false,
+    })
+}
+
+fn is_plain_enter(event: &Event) -> bool {
+    matches!(event, Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none())
+}
+
 impl EnterOrder {
     pub(crate) const fn new() -> Self {
         Self {
@@ -101,11 +177,35 @@ impl EnterOrder {
         let Some(first) = first_later_event(events) else {
             return false;
         };
-        let (later, rest) = events.split_off(first).into_iter().partition(is_keyboard_event);
+        self.hold_from(first, events, pass);
+        true
+    }
+
+    /// Take the keys after the first text of an empty draft out of this frame.
+    pub(crate) fn split_after_text(&mut self, events: &mut Vec<Event>, pass: u64, card: OpenCard<'_>) -> bool {
+        if events.iter().any(|event| matches!(event, Event::Ime(_))) {
+            return false;
+        }
+        let Some(first) = first_key_after_text(events, card) else {
+            return false;
+        };
+        self.hold_from(first, events, pass);
+        true
+    }
+
+    /// Remove a waiting Enter that the person pressed before the field had the keyboard.
+    pub(crate) fn drop_waiting_enter(&mut self) -> bool {
+        let count = self.later.len();
+        self.later.retain(|event| !is_plain_enter(event));
+        self.later.len() != count
+    }
+
+    fn hold_from(&mut self, first: usize, events: &mut Vec<Event>, pass: u64) {
+        let (mut later, rest): (Vec<_>, Vec<_>) = events.split_off(first).into_iter().partition(is_keyboard_event);
+        later.append(&mut self.later);
         self.later = later;
         self.pass = pass;
         events.extend(rest);
-        true
     }
 }
 
@@ -213,5 +313,70 @@ mod tests {
         assert!(!composer.enter.is_late(9));
         composer.enter.resume(&mut events);
         assert_eq!(events, [text("x")]);
+    }
+
+    fn key(key: Key) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn after_text(events: &[Event], card: OpenCard<'_>) -> (Vec<Event>, Vec<Event>) {
+        let mut order = EnterOrder::new();
+        let mut now = events.to_vec();
+        let more = order.split_after_text(&mut now, 1, card);
+        let mut later = Vec::new();
+        order.resume(&mut later);
+        assert_eq!(more, !later.is_empty());
+        (now, later)
+    }
+
+    #[test]
+    fn keys_after_the_first_text_of_an_empty_draft_wait() {
+        let typed = [
+            key(Key::A),
+            text("a"),
+            key(Key::Space),
+            text(" "),
+            key(Key::Num1),
+            text("1"),
+        ];
+        let (now, later) = after_text(&typed, OpenCard::NONE);
+        assert_eq!((&now[..], &later[..]), typed.split_at(2));
+
+        let space = [key(Key::Space), text(" "), key(Key::ArrowUp)];
+        assert_eq!(after_text(&space, OpenCard::NONE), (space.to_vec(), Vec::new()));
+    }
+
+    #[test]
+    fn an_option_key_of_the_open_card_is_an_answer_and_not_the_first_text() {
+        let options = ["Red", "Green"].map(|label| horizon_conversation::QuestionOption {
+            label: label.to_owned(),
+            description: None,
+            selected: false,
+        });
+        let question = Question {
+            title: "Which color?".to_owned(),
+            prompt: None,
+            options: options.to_vec(),
+            multi_select: false,
+            tabs: Vec::new(),
+            active_tab: None,
+            review: Vec::new(),
+            allow_free_text: true,
+            focus: horizon_conversation::QuestionFocus::Choice,
+            cursor: None,
+        };
+        let card = OpenCard::new(Some(&question), None);
+        let answers = [key(Key::Num2), text("2"), key(Key::Num1), text("1")];
+        assert_eq!(after_text(&answers, card), (answers.to_vec(), Vec::new()));
+
+        let typed = [key(Key::Num7), text("7"), key(Key::Num1), text("1")];
+        let (now, later) = after_text(&typed, card);
+        assert_eq!((&now[..], &later[..]), typed.split_at(2));
     }
 }

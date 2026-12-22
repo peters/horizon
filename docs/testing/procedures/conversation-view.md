@@ -2149,6 +2149,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   complete lines in order, one time. Run
   `cargo nextest run -p horizon-ui -- enter_order`.
 
+  Open a question with three options and keep the field empty. Type
+  `fig 2 leaf` with the same tool and no pause. The field shows `fig 2 leaf`,
+  and the receiver gets nothing. Do the same with a permission prompt and with
+  a suggestion in the prompt of the agent. Then clear the field and press `2`.
+  The receiver gets the answer `2` one time.
+
   With another agent kind, for example Grok, **Send** is disabled.
   Include a picture and repeat
   with a narrow panel. Look for **Not queued · Support unknown**

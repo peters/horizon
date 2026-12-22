@@ -4,10 +4,12 @@ use egui::{Event, Key, Modifiers};
 use horizon_conversation::PROMPT_SUBMIT_ENTER_DELAY;
 use horizon_core::PanelKind;
 
+use super::super::idle_and_layout::PERMISSION_CLAUDE_TRANSCRIPT;
+use super::super::prompt_suggestion::CLAUDE_WITH_SUGGESTION;
 use super::super::stop_recovery::TestClock;
 use super::super::{
-    IDLE_CLAUDE_TRANSCRIPT, WORKING_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, frame, key_press,
-    take_writes, wait_for_doc,
+    IDLE_CLAUDE_TRANSCRIPT, QUESTION_SINGLE_FIXTURE, WORKING_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag,
+    frame, key_press, take_writes, wait_for_doc,
 };
 
 fn text(value: &str) -> Event {
@@ -88,4 +90,92 @@ fn typing_after_a_refused_command_continues_after_the_kept_text() {
         "/compact now"
     );
     assert!(take_writes(&writes).is_empty());
+}
+
+/// The key and text events of a person who types `value`.
+fn typed(value: &str) -> Vec<Event> {
+    value
+        .chars()
+        .flat_map(|ch| {
+            let key = match ch {
+                ' ' => Key::Space,
+                _ => Key::from_name(&ch.to_ascii_uppercase().to_string()).expect("key of the character"),
+            };
+            [key_press(key, Modifiers::NONE), text(&ch.to_string())]
+        })
+        .collect()
+}
+
+#[test]
+fn keys_after_the_first_text_of_one_frame_are_text_and_not_shortcuts() {
+    let question = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
+    for transcript in [
+        question.as_bytes(),
+        PERMISSION_CLAUDE_TRANSCRIPT,
+        CLAUDE_WITH_SUGGESTION,
+    ] {
+        for value in ["fig 2 leaf", "a1", "7 fig 1"] {
+            let (_temp, ctx, mut app) = app_with_flag(true);
+            let (id, writes) =
+                add_capturing_panel(&mut app, PanelKind::Claude, transcript, [40.0, 40.0], [760.0, 620.0]);
+            let _ = wait_for_doc(&ctx, &mut app, id);
+            let _ = frame(&ctx, &mut app, vec![]);
+            let _ = frame(&ctx, &mut app, typed(value));
+            for _ in 0..3 {
+                let _ = frame(&ctx, &mut app, vec![]);
+            }
+            let sent = take_writes(&writes);
+            assert!(sent.is_empty(), "{value:?} wrote {sent:?}");
+            let draft = &app.panel_render_caches.conversation_composers[&id].draft.text;
+            assert_eq!(draft, value);
+        }
+    }
+}
+
+#[test]
+fn an_option_key_alone_still_answers_in_its_own_frame() {
+    let question = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let (id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        question.as_bytes(),
+        [40.0, 40.0],
+        [760.0, 620.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, id);
+    let _ = frame(&ctx, &mut app, typed("2"));
+    assert_eq!(take_writes(&writes), [b"2".to_vec()]);
+    assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, "");
+}
+
+#[test]
+fn an_answer_and_enter_of_one_frame_do_not_choose_an_option() {
+    let question = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
+    for (start, rest) in [("", "fig"), ("fi", "g")] {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            question.as_bytes(),
+            [40.0, 40.0],
+            [760.0, 620.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, id);
+        let _ = frame(&ctx, &mut app, typed(start));
+        let _ = frame(&ctx, &mut app, vec![]);
+        let mut events = typed(rest);
+        events.push(key_press(Key::Enter, Modifiers::NONE));
+        let _ = frame(&ctx, &mut app, events);
+        for _ in 0..3 {
+            let _ = frame(&ctx, &mut app, vec![]);
+        }
+        let sent = take_writes(&writes).concat();
+        let sent = String::from_utf8_lossy(&sent);
+        assert!(
+            sent.contains("fig") && !sent.contains('\r'),
+            "{start:?} + {rest:?} sent {sent:?}"
+        );
+        assert_eq!(app.panel_render_caches.conversation_composers[&id].draft.text, "");
+    }
 }

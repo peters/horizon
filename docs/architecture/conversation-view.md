@@ -2648,6 +2648,15 @@ The conversation view has a text field below the conversation.
   field loses the keyboard first, the waiting text goes into the draft and
   the waiting Enter is dropped. When the app puts a refused draft back, the
   caret goes to its end.
+
+  An empty draft has shortcut keys: an option key of a card, Space or Tab for a
+  suggestion, and the arrow keys. A person who types fast can put the first
+  character and such a key into one frame. Earlier, that key then answered the
+  card, or Space was lost. Now the first text of an empty draft takes the
+  shortcuts away from the keys after it: these keys wait until the draft holds
+  the text (`CONV-162`). An option key that comes first in the frame is an
+  answer and does not wait.
+
   An agent that has no check of its queue (OpenCode, Kilo Code, Pi and
   Grok) still refuses a message during a turn. In the ordinary editor, show
   **Not queued · Support unknown** below a draft, including a
@@ -4545,6 +4554,11 @@ Try the button while the status symbol moves. The two local redraw tests
 limit the number of layout passes to one to exercise the case where
 the reader finishes in a later frame. They check the exact bytes and
 the draft, including a digit typed during the check.
+
+For `CONV-162`, run `cargo nextest run -p horizon-ui -- enter_order`. The tests
+put a fast text into one frame with an open question, a permission prompt and
+a suggestion. The draft holds the full text and nothing goes to the terminal.
+The boundary case is an option key alone: it answers in its own frame.
 
 For the question card of CONV-128, run
 `cargo nextest run -p horizon-conversation -p horizon-core -- codex_queue_form`.
