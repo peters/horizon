@@ -1,0 +1,37 @@
+[0;2m• [0mThe pump is ready now:
+
+  [0;38;2;203;166;247mif[0;38;2;205;214;244m [0;38;2;147;153;178m([0;38;2;205;214;244mpump[0;38;2;148;226;213m->[0;38;2;137;180;250misReady[0;38;2;147;153;178m([0;38;2;205;214;244mwater[0;38;2;148;226;213m::[0;38;2;205;214;244mBed[0;38;2;148;226;213m::[0;38;2;205;214;244mkNorth[0;38;2;147;153;178m))[0;38;2;205;214;244m [0;38;2;147;153;178m{[0m
+  [0;38;2;205;214;244m    pump[0;38;2;148;226;213m->[0;38;2;137;180;250mopen[0;38;2;147;153;178m([0;38;2;205;214;244mwater[0;38;2;148;226;213m::[0;38;2;205;214;244mBed[0;38;2;148;226;213m::[0;38;2;205;214;244mkNorth[0;38;2;147;153;178m);[0m
+  [0;38;2;205;214;244m    cout [0;38;2;148;226;213m<<[0;38;2;205;214;244m [0;38;2;166;227;161m"The north bed gets water."[0;38;2;147;153;178m;[0m
+  [0;38;2;147;153;178m}[0m
+
+  [0;38;2;166;227;161mopenNorthBedWithTheLongHose[0m reports whether the pump can open the bed for water and rest, so an open bed never gets
+  twice the water when [0;38;2;166;227;161mcloseSouthBed()[0m still holds the hose in the shed.
+
+  The new parts are here:
+  [0;38;2;166;227;161mnorth bed rake -> sow the seeds -> water the beds -> rest the soil -> pick the beans -> store/sell the crop -> plan[0m
+  [0;38;2;166;227;161mthe next bed again[0m
+
+  [0;38;2;148;226;213m• [0mgarden.py ([0;38;2;166;227;161m/work/garden/garden.py[0m)
+    Types: [0;38;2;166;227;161mNorthBed[0m, [0;38;2;166;227;161mSouthBed[0m, [0;38;2;166;227;161mRakeTool[0m, [0;38;2;166;227;161mWaterHose[0m, [0;38;2;166;227;161mSeedBox[0m, [0;38;2;166;227;161mCropPlan[0m, [0;38;2;166;227;161mBeanStore[0m, [0;38;2;166;227;161mCarrotStore[0m, [0;38;2;166;227;161mShedKey[0m, [0;38;2;166;227;161mPumpState[0m,
+    [0;38;2;166;227;161mSoilTest[0m.
+
+  [0;38;2;148;226;213m• [0;38;2;166;227;161mbeds[0m
+    [0;38;2;166;227;161mid TEXT PK, garden_id TEXT NULL, crop_name TEXT, litres INTEGER, sown_at TEXT, picked_at TEXT NULL, rested INTEGER,[0m
+    [0;38;2;166;227;161mowner_name TEXT[0m
+
+  Checks: [0;38;2;166;227;161mnpm run lint:garden[0m and [0;38;2;166;227;161mnpx garden-check --config --verbose beds/north.garden.ts/garden/test/[0m
+  [0;38;2;166;227;161mnorthBedWaterRestSoil/very/long/name/[0m both pass; [0;38;2;166;227;161mnpm test[0m still reports four old faults from the south beds.
+
+  [0;1;38;2;250;179;135m## garden.example Beds: ]8;;https://api.garden.example/v1/north/bed\[0;1;4;38;2;137;180;250mhttps://api.garden.example/v1/north/bed]8;;\[0;1;38;2;250;179;135m - ✔ Open[0m
+
+  [0;38;2;137;180;250mcurl[0;38;2;205;214;244m https://garden.example/beds.txt[0m
+  [0;38;2;137;180;250mecho[0;38;2;205;214;244m Water the north bed now.[0m
+
+  [0;38;2;148;226;213m• [0mWater it:
+
+    [0;38;2;137;180;250mbeds[0;38;2;148;226;213m:[0m
+    [0;38;2;205;214;244m  [0;38;2;147;153;178m-[0;38;2;205;214;244m [0;38;2;166;227;161mnorth[0m
+    [0;38;2;205;214;244m  [0;38;2;147;153;178m-[0;38;2;205;214;244m [0;38;2;166;227;161msouth[0m
+
+  That is all for today.

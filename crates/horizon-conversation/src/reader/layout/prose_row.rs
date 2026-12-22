@@ -77,7 +77,7 @@ impl ProseGroups {
     }
 }
 
-fn is_prose_paragraph(rows: &[String], lines: &[TerminalLine], context: Context) -> bool {
+pub(super) fn is_prose_paragraph(rows: &[String], lines: &[TerminalLine], context: Context) -> bool {
     let Context {
         is_below_code,
         touches_code,
@@ -273,11 +273,11 @@ pub(super) fn is_plain_color(color: TerminalColor, prose_color: TerminalColor) -
 }
 
 /// The first character that is not a space has the plain text color.
-fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
+pub(super) fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
     first_visible_run(line).is_some_and(|run| is_plain_color(run.fg, prose_color))
 }
 
-fn first_visible_run(line: &TerminalLine) -> Option<&StyleRun> {
+pub(super) fn first_visible_run(line: &TerminalLine) -> Option<&StyleRun> {
     line.runs.iter().find(|run| {
         line.text
             .get(run.start..run.end)

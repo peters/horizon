@@ -3,8 +3,11 @@
 //! The fixtures are replies of Claude Code 2.1.355 to synthetic requests.
 
 use horizon_conversation::document::{IncrementalDocumentBuilder, build, build_paged_document};
-use horizon_conversation::model::{AgentKind, BlockBody, ConversationDocument, Inline, Node};
+use horizon_conversation::model::{AgentKind, ConversationDocument};
 use horizon_conversation::reader::TerminalLines;
+use outline::outline;
+
+mod outline;
 
 const BLOCKS: &str = include_str!("fixtures/claude-2-1-355-code-blocks.txt");
 const TOUCHING: &str = include_str!("fixtures/claude-2-1-355-code-touching.txt");
@@ -34,41 +37,6 @@ fn rows(reply: &str) -> Vec<&str> {
 
 fn document(rows: &[&str]) -> ConversationDocument {
     build(AgentKind::Claude, &TerminalLines::from_raw_lines(1, rows), None)
-}
-
-fn joined(spans: &[Inline]) -> String {
-    spans.iter().map(|span| span.text.as_str()).collect()
-}
-
-/// One entry for each block of the reply, `code:` or `text:` and its text.
-fn outline(document: &ConversationDocument) -> Vec<String> {
-    let replies = document.blocks.iter().filter_map(|block| match &block.body {
-        BlockBody::Agent(nodes) => Some(nodes),
-        _ => None,
-    });
-    let mut entries = Vec::new();
-    for nodes in replies {
-        push_entries(nodes, &mut entries);
-    }
-    entries
-}
-
-fn push_entries(nodes: &[Node], entries: &mut Vec<String>) {
-    for node in nodes {
-        match node {
-            Node::Code { text, .. } => entries.push(format!("code:{text}")),
-            Node::Paragraph(spans) => entries.push(format!("text:{}", joined(spans))),
-            Node::Heading { text, .. } => entries.push(format!("text:{}", joined(text))),
-            Node::List { items, .. } => {
-                for item in items {
-                    push_entries(&item.nodes, entries);
-                }
-            }
-            Node::Quote(_) => entries.push("quote".to_owned()),
-            Node::Table { .. } => entries.push("table".to_owned()),
-            Node::Embed(_) => entries.push("embed".to_owned()),
-        }
-    }
 }
 
 /// The text of a row without its colors.

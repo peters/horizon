@@ -6,6 +6,7 @@ pub(crate) mod tables;
 mod code_groups;
 mod indented;
 mod prose_row;
+mod text_rows;
 
 use std::collections::{HashMap, HashSet};
 
@@ -54,12 +55,22 @@ impl LayoutColors {
     }
 }
 
+/// How a program draws the code blocks of a reply.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CodeStyle {
+    /// No known rule. The colors of each row are the only evidence.
+    Colored,
+    /// The program colors only a part of its code, with the basic palette.
+    PartlyColored,
+    /// The program colors all of its code and draws a blank row around it.
+    SetApart,
+}
+
 /// What the layout pass must know about the program that wrote the rows.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LayoutRules {
     pub allow_col0_prose: bool,
-    /// The program colors only a part of its code, with the basic palette.
-    pub has_partly_colored_code: bool,
+    pub code_style: CodeStyle,
     pub min_window_width: usize,
 }
 
@@ -143,7 +154,7 @@ where
         answers: body.iter().filter(|a| !a.quoted).map(|a| a.index).collect(),
         prose_color: prov.color,
         wrap: &wrap,
-        has_partly_colored_code: rules.has_partly_colored_code,
+        code_style: rules.code_style,
     };
     let (marked_lines, in_code) = mark_code(normalized.lines, terminal_lines, end, &context);
     let prose_lines: Vec<AnswerLine> = body.into_iter().filter(|a| !in_code.contains(&a.index)).collect();
@@ -511,7 +522,7 @@ struct CodeContext<'a> {
     answers: HashSet<usize>,
     prose_color: TerminalColor,
     wrap: &'a WrapInfo,
-    has_partly_colored_code: bool,
+    code_style: CodeStyle,
 }
 
 fn mark_code(
@@ -525,23 +536,28 @@ fn mark_code(
         answers: ref answer_indices,
         prose_color,
         wrap,
-        has_partly_colored_code,
+        code_style,
     } = context;
     let mut in_code = HashSet::new();
-    if has_partly_colored_code {
+    if code_style == CodeStyle::PartlyColored {
         for group in code_groups::find(&out[..end], terminal_lines, context) {
             group.mark(&mut out);
             in_code.extend(group.rows);
         }
     }
 
+    let text = text_rows::find(&out[..end], terminal_lines, context);
+
     let mut run = CodeRunState::default();
     let mut prose = prose_row::ProseGroups::default();
     let mut after_codex_hook_indent: Option<usize> = None;
 
     for i in 0..end {
-        if in_code.contains(&i) {
-            // A rule of a program marked the row before this pass.
+        if text.breaks.contains(&i) {
+            run.flush(&mut out, &mut in_code);
+        }
+        // A rule of a program decided about the row before this pass.
+        if in_code.contains(&i) || text.rows.contains(&i) {
             run.flush(&mut out, &mut in_code);
             continue;
         }
@@ -591,7 +607,7 @@ fn mark_code(
             && prose_row::continues_expression(body, &terminal_lines[i], prose_color);
         if body.len() == line.len()
             || skip.contains(&i)
-            || (reserved && !in_expression)
+            || (reserved && !in_expression && !text.code.contains(&i))
             || trim_spaces(line).ends_with("(ctrl+o to expand)")
         {
             run.flush(&mut out, &mut in_code);

@@ -8,10 +8,10 @@
 
 use std::ops::Range;
 
-use super::prose_row::{Context, ProseGroups, has_code_sign, is_plain_color};
+use super::prose_row::{Context, ProseGroups, first_visible_run, has_code_sign, is_plain_color};
 use super::{
     CODE_MARK, CellAttributes, CodeContext, TerminalColor, TerminalLine, agent_marker_prefix_len,
-    inspect_line_runs_from, is_code_candidate, is_code_colored, trim_spaces,
+    inspect_line_runs_from, is_code_candidate, is_code_colored, text_rows, trim_spaces,
 };
 
 const MAX_COLS: usize = 260;
@@ -105,7 +105,9 @@ impl Rows<'_> {
         while at < self.end {
             let marker = self.marker(at);
             let mut paint = self.paint(at, marker.unwrap_or(0));
+            let is_code_item = paint == RowPaint::Syntax && self.is_code_item(at);
             if matches!(paint, RowPaint::Tinted(_) | RowPaint::Syntax)
+                && !is_code_item
                 && self.is_colored_prose(at, &mut sentences, open.is_some())
             {
                 paint = RowPaint::Other;
@@ -215,7 +217,10 @@ impl Rows<'_> {
             && body.split_whitespace().count() >= MIN_SENTENCE_WORDS
             && !body.starts_with(['+', '-', '"', '\'', '`', '#', '/', '<']);
         let has_evidence = is_code_candidate(&summary) || is_code_colored(&summary);
-        if starts_plain && is_prose_text(trim_spaces(&plain_text)) {
+        // The dash of a YAML row is plain, and a code color follows it.
+        let plain_text = trim_spaces(&plain_text);
+        let plain_text = plain_text.strip_prefix('-').filter(|_| is_syntax).unwrap_or(plain_text);
+        if starts_plain && is_prose_text(trim_spaces(plain_text)) {
             RowPaint::Other
         } else if is_syntax && has_evidence && !is_notice {
             RowPaint::Syntax
@@ -232,6 +237,15 @@ impl Rows<'_> {
         };
         is_list_item(trim_spaces(&self.out[idx]))
             || sentences.is_prose_row(idx, self.out, self.lines, self.context.wrap, start)
+    }
+
+    /// A row of YAML or of a diff that starts as a list item does.
+    fn is_code_item(&self, idx: usize) -> bool {
+        text_rows::has_code_dash(&self.lines[idx])
+            || first_visible_run(&self.lines[idx]).is_some_and(|run| {
+                is_plain_color(run.fg, self.context.prose_color)
+                    && self.lines[idx].text[run.start..].trim_start().starts_with("- ")
+            })
     }
 
     fn is_prose(&self, rows: Range<usize>, offset: usize) -> bool {

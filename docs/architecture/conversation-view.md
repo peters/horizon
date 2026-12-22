@@ -950,6 +950,15 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   agent that colors all of its code: there, an uncolored row is text.
   `tests/code_groups.rs` examines 40 blocks from the real program, text that
   touches code, and colored sentences that must stay text.
+- A row with only inline code looks like a row of code, and a row of YAML or
+  of a diff looks like a list item. The color of one row cannot separate
+  them. Thus the reader uses the form of each program (`CONV-152`). Codex
+  puts a blank row around each code block and colors all of its characters.
+  Claude Code gives inline code one accent color, and code the basic palette.
+  A list marker has the color of its space, but the `-` of code has its own
+  color. Do not use these rules for an agent that draws code in a different
+  form. `tests/text_rows.rs` examines replies of both programs, and it
+  examines the document after each streamed row.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When

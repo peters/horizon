@@ -24,7 +24,7 @@ use crate::reader::common::{
     skip_leading_banner, strip_embedded_banners, strip_left, trim_right, trim_spaces,
 };
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
-use crate::reader::layout::{AnswerLine, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
+use crate::reader::layout::{AnswerLine, CodeStyle, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
 use crate::reader::live_status::{
     has_codex_interrupt_footer, line_format_live_status_index, parse_line_format_live_status,
 };
@@ -152,7 +152,11 @@ pub(crate) fn read_with_stability_with_min_width(
         window_base,
         LayoutRules {
             allow_col0_prose,
-            has_partly_colored_code: false,
+            code_style: if kind == AgentKind::Codex {
+                CodeStyle::SetApart
+            } else {
+                CodeStyle::Colored
+            },
             min_window_width,
         },
         |lines, colors, on_answer| {
