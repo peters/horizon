@@ -375,7 +375,8 @@ impl VirtualListState {
             if self.slots[next].height > 0.0
                 && let Some(index) = successors.find(next)
             {
-                return Some(beside(&self.slots[next], index));
+                // Without a message for the last visible one, the text is gone.
+                return (index > next - visible_end).then(|| beside(&self.slots[next], index));
             }
         }
         None
