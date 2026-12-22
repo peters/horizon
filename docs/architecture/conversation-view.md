@@ -593,7 +593,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Ink redraw cuts in at ANSI-styled start-screen notices immediately before a
   column-0 `❯ ` prompt, those proved notices are stripped under the same cell
   styling rules while plain unstyled content before the first prompt on a
-  resumed session survives. A proved 3-row styled redrawn banner (`Claude Code
+  resumed session survives. One notice does not need a style (`CONV-158`): the
+  first text of the page that ends with `· /<command> to open`. The service
+  supplies this notice, and it wraps on a narrow panel, so a page can start
+  at its second row. Its last words are the proof, and
+  `tests/claude_start_notice.rs` examines it and replies that look almost the
+  same. A proved 3-row styled redrawn banner (`Claude Code
   v<digit>` at column 0 or 1 with colored block-drawing cells on all three rows
   and no closing fence within 24 lines before the next non-`/clear`
   conversation marker) also breaks out of an unclosed code fence from an
