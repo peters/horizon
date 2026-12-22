@@ -303,8 +303,12 @@ pub(super) fn show_active_card(
         measure.settle_fixed_heights(ui, with_composer, alone);
         state.card_measure = Some(measure);
     }
+    // The keys of this frame came before the card and can be refused here, so
+    // the card's own actions are kept apart from them.
+    let mut card_actions = actions.split_off(actions_before.min(actions.len()));
     if let Some(measure) = &state.card_measure {
         keep_readable_answers(actions, previous.as_ref(), measure);
+        keep_readable_answers(&mut card_actions, previous.as_ref(), measure);
     }
     state.settle_marked_choice(ui, key);
     // The plan of the next frame reads this measure. Without a new frame, a
@@ -318,9 +322,11 @@ pub(super) fn show_active_card(
     if !settled {
         ui.ctx().request_repaint();
     }
-    actions[actions_before..]
+    let acted = card_actions
         .iter()
-        .any(|action| !matches!(action, ComposerAction::SwitchToTerminal))
+        .any(|action| !matches!(action, ComposerAction::SwitchToTerminal));
+    actions.append(&mut card_actions);
+    acted
 }
 
 /// The composer while an open card has the panel body alone: no field, no

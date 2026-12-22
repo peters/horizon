@@ -846,6 +846,7 @@ mod tests {
                 review: Vec::new(),
                 allow_free_text: false,
                 focus: crate::QuestionFocus::Choice,
+                cursor: None,
             }),
         }
     }

@@ -221,7 +221,7 @@ pub fn questions_waiting_label(count: u8) -> String {
 /// notices emitted by agent programs.
 pub const BACKGROUND_NOTICE_TOOL_NAME: &str = "Background";
 
-/// A shell command the person ran directly from the Claude Code prompt.
+/// A shell command the person ran directly from the prompt of the agent program.
 pub(crate) const PERSON_SHELL_TOOL_NAME: &str = "Shell (you)";
 
 /// One tool invocation inside a [`BlockBody::ToolRun`].
@@ -291,6 +291,22 @@ pub struct Question {
     /// Where the terminal cursor stands. It decides which keys answer.
     #[serde(default, skip_serializing_if = "is_default")]
     pub focus: QuestionFocus,
+    /// Option under the terminal cursor of a multi-select question. A
+    /// single-select question marks that option as selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<usize>,
+}
+
+impl Question {
+    /// Index of the option that Enter or Space acts on in the terminal.
+    #[must_use]
+    pub fn cursor_option(&self) -> Option<usize> {
+        if self.multi_select {
+            self.cursor.filter(|index| *index < self.options.len())
+        } else {
+            self.options.iter().position(|option| option.selected)
+        }
+    }
 }
 
 /// Row under the terminal cursor of an open question. The same key means

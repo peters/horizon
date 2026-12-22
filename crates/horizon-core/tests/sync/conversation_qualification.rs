@@ -478,6 +478,7 @@ fn conversation_qualification_reordering_duplication_and_question_card_state() {
             review: Vec::new(),
             allow_free_text: false,
             focus: QuestionFocus::Choice,
+            cursor: None,
         }),
     };
     let doc2 = doc_with(

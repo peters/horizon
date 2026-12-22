@@ -626,6 +626,7 @@ fn question_from_model(q: &Question) -> ConversationQuestion {
         allow_free_text: q.allow_free_text,
         active_tab: q.active_tab.and_then(|idx| u32::try_from(idx).ok()),
         focus: focus_from_model(q.focus) as i32,
+        cursor: q.cursor.and_then(|index| u32::try_from(index).ok()),
     }
 }
 
@@ -662,6 +663,7 @@ fn question_to_model(pb: &ConversationQuestion) -> Question {
             .collect(),
         allow_free_text: pb.allow_free_text,
         focus: focus_to_model(pb.focus),
+        cursor: pb.cursor.map(|index| index as usize),
     }
 }
 
@@ -698,5 +700,6 @@ fn question_into_model(pb: ConversationQuestion) -> Question {
             .collect(),
         allow_free_text: pb.allow_free_text,
         focus: focus_to_model(pb.focus),
+        cursor: pb.cursor.map(|index| index as usize),
     }
 }

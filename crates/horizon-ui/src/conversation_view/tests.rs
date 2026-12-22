@@ -243,6 +243,7 @@ fn full_showcase_document() -> ConversationDocument {
                 review: Vec::new(),
                 allow_free_text: false,
                 focus: QuestionFocus::Choice,
+                cursor: None,
             }),
         })
         .expect("question block");
@@ -650,6 +651,7 @@ fn framed_block_samples() -> Vec<(&'static str, Block)> {
                     review: Vec::new(),
                     allow_free_text: false,
                     focus: QuestionFocus::Choice,
+                    cursor: None,
                 }),
             },
         ),

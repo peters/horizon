@@ -172,6 +172,8 @@ pub struct TerminalLine {
     has_links: bool,
     /// The source saw rows before this one, even if they are no longer in the window.
     preceded: bool,
+    /// The terminal continued this line on one or more rows below its first row.
+    soft_wrapped: bool,
     /// The display copy of a long message. It never has its own continuation.
     message: Option<Arc<wrapped::WrappedMessage>>,
 }
@@ -201,6 +203,7 @@ impl TerminalLine {
                 has_ansi: false,
                 has_links: false,
                 preceded: false,
+                soft_wrapped: false,
                 message: None,
             };
         }
@@ -212,6 +215,7 @@ impl TerminalLine {
             has_ansi: true,
             has_links: parsed.has_links,
             preceded: false,
+            soft_wrapped: false,
             message: None,
         }
     }
@@ -232,6 +236,7 @@ impl TerminalLine {
             has_ansi,
             has_links: parsed.has_links,
             preceded: false,
+            soft_wrapped: false,
             message: None,
         }
     }
@@ -259,6 +264,7 @@ impl TerminalLine {
             has_ansi,
             has_links,
             preceded: false,
+            soft_wrapped: false,
             message: None,
         }
     }
@@ -267,6 +273,18 @@ impl TerminalLine {
     /// line starts a later slice, unmarked text can belong to a missing block.
     pub const fn mark_preceded(&mut self) {
         self.preceded = true;
+    }
+
+    /// Record that the terminal was too narrow for this line and continued it
+    /// on the next row. Its width then depends on the terminal, not on the program.
+    pub const fn mark_soft_wrapped(&mut self) {
+        self.soft_wrapped = true;
+    }
+
+    /// Return `true` when the terminal continued this line on the next row.
+    #[must_use]
+    pub(crate) const fn is_soft_wrapped(&self) -> bool {
+        self.soft_wrapped
     }
 
     /// Borrow the raw escape-bearing representation of this line.
@@ -299,6 +317,7 @@ impl TerminalLine {
                 has_ansi: false,
                 has_links: false,
                 preceded: self.preceded,
+                soft_wrapped: self.soft_wrapped,
                 message: None,
             };
         }
@@ -341,6 +360,7 @@ impl TerminalLine {
             has_ansi,
             has_links,
             preceded: self.preceded,
+            soft_wrapped: self.soft_wrapped,
             message: None,
         }
     }

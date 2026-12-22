@@ -7,7 +7,7 @@
 
 mod agy;
 mod body;
-mod trailing;
+mod rows;
 
 use crate::model::{
     AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
@@ -21,12 +21,13 @@ use crate::reader::common::{STATUS_GLYPHS, is_border, is_hint_line, trim_spaces}
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 
 use body::{
-    build_bounded_code, extract_codex_permission_metadata, extract_command_target_and_description,
-    extract_edit_target_and_diff, extract_plan_markdown, extract_tool_target_description_and_payload, is_dashed_rule,
-    strip_outer_dashed_rules, trim_outer_blank_lines,
+    build_bounded_code, extract_codex_edit_metadata, extract_codex_permission_metadata,
+    extract_command_target_and_description, extract_edit_target_and_diff, extract_plan_markdown,
+    extract_tool_target_description_and_payload, is_dashed_rule, strip_outer_dashed_rules, trim_outer_blank_lines,
 };
+use rows::{has_question_frame, join_wrapped_labels, without_command_gutter};
 
-pub(crate) use trailing::TrailingForm;
+pub(crate) use agy::{AgyForm, AgyFormContent, open_agy_form};
 
 const TAIL_SCAN_LIMIT: usize = 80;
 
@@ -95,7 +96,7 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
             if let Some((rel_start, overlay)) = parse_codex_agent_overlay(tail) {
                 return Some((tail_start + rel_start, overlay));
             }
-            if let Some((rel_start, prompt)) = parse_codex_permission(tail) {
+            if let Some((rel_start, prompt)) = parse_codex_permission(tail, term_tail) {
                 return Some((tail_start + rel_start, prompt));
             }
         }
@@ -444,7 +445,7 @@ fn format_overlay_title(raw: &str) -> String {
 }
 
 fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Option<(usize, PermissionPrompt)> {
-    let options = collect_numbered_options(tail, &['❯']);
+    let mut options = collect_numbered_options(tail, &['❯']);
     if options.len() < 2 {
         return None;
     }
@@ -463,10 +464,7 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
     }) || options
         .iter()
         .any(|o| o.label.starts_with("[ ] ") || o.label.starts_with("[✔] ") || o.label.starts_with("[x] "))
-        || tail[..first_opt_idx].iter().any(|l| {
-            let lead = trim_spaces(l).chars().next().unwrap_or(' ');
-            matches!(lead, '┌' | '╭' | '│' | '└' | '╰')
-        });
+        || has_question_frame(&tail[..first_opt_idx]);
     if is_ask_user_question {
         return None;
     }
@@ -476,7 +474,8 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
         lower.contains("esc to cancel") || lower.contains("enter to confirm") || lower.contains("ctrl-g to edit")
     });
 
-    let header_lines = &tail[..first_opt_idx];
+    let plain = without_command_gutter(tail, first_opt_idx);
+    let header_lines = &plain[..first_opt_idx];
     let title_idx = header_lines
         .iter()
         .rposition(|l| {
@@ -517,6 +516,7 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
 
     let (kind, target, description, fields, code) =
         classify_claude_prompt(title_text, body_before_title, term_before_title, &options);
+    join_wrapped_labels(&mut options, tail, term_tail);
     let (prompt_options, default_option) = build_numbered_prompt_options(&options);
 
     Some((
@@ -733,8 +733,8 @@ fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt
     ))
 }
 
-fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> {
-    let options = collect_numbered_options(tail, &['›', '❯']);
+fn parse_codex_permission(tail: &[String], term_tail: &[TerminalLine]) -> Option<(usize, PermissionPrompt)> {
+    let mut options = collect_numbered_options(tail, &['›', '❯']);
     if options.len() < 2 {
         return None;
     }
@@ -771,7 +771,13 @@ fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> 
         .filter(|l| !is_border(l))
         .collect();
     let trimmed_detail = trim_outer_blank_lines(&detail_lines);
-    let (environment, description, body_lines) = extract_codex_permission_metadata(&trimmed_detail);
+    let (environment, mut description, mut body_lines) = extract_codex_permission_metadata(&trimmed_detail);
+    let mut fields = Vec::new();
+    if let Some((text, destination)) = extract_codex_edit_metadata(&body_lines) {
+        description = Some(text);
+        fields.push(destination);
+        body_lines.clear();
+    }
 
     let (kind, language, code_lines) = if title_lower.contains("edit") || title_lower.contains("apply") {
         (PermissionPromptKind::Edit, Some("diff"), body_lines)
@@ -779,7 +785,9 @@ fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> 
         let cleaned: Vec<String> = body_lines
             .into_iter()
             .map(|line| {
-                let t = trim_spaces(&line);
+                // The program puts `$ ` or two spaces before each row.
+                let t = line.trim_end();
+                let t = t.strip_prefix("  ").unwrap_or(t);
                 t.strip_prefix("$ ").unwrap_or(t).to_owned()
             })
             .collect();
@@ -787,6 +795,7 @@ fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> 
     };
 
     let code = build_bounded_code(language, &code_lines);
+    join_wrapped_labels(&mut options, tail, term_tail);
     let (prompt_options, default_option) = build_numbered_prompt_options(&options);
 
     Some((
@@ -797,7 +806,7 @@ fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> 
             target: Some("Codex".to_owned()),
             environment: environment.map(|e| clamp_text(&e)),
             description: description.map(|d| clamp_text(&d)),
-            fields: Vec::new(),
+            fields,
             code,
             options: prompt_options,
             default_option,

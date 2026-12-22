@@ -203,7 +203,7 @@ pub(super) fn show_question_card(
         }
 
         if has_choices {
-            let selected = question.options.iter().position(|option| option.selected);
+            let selected = question.cursor_option();
             let mut choice_rects = Vec::with_capacity(question.options.len());
             measure.choices = show_card_choices(ui, card, |ui, edge_gap| {
                 ui.spacing_mut().item_spacing.y = 8.0;
@@ -218,7 +218,7 @@ pub(super) fn show_question_card(
                             selected: option.selected,
                             multi_select: question.multi_select,
                             enabled,
-                            marked,
+                            marked: marked || (question.multi_select && selected == Some(index)),
                         },
                     );
                     let rect = choice.outer;

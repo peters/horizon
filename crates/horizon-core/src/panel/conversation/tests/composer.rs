@@ -46,6 +46,7 @@ fn single_select_question(option_count: usize, allow_free_text: bool, tab_count:
             .collect(),
         active_tab: None,
         focus: QuestionFocus::Choice,
+        cursor: None,
         review: Vec::new(),
         allow_free_text,
     }
@@ -71,6 +72,7 @@ fn multi_select_question(option_count: usize, allow_free_text: bool, tab_count: 
             .collect(),
         active_tab: None,
         focus: QuestionFocus::Choice,
+        cursor: None,
         review: Vec::new(),
         allow_free_text,
     }
@@ -101,6 +103,7 @@ fn review_question(tab_count: usize) -> Question {
             .collect(),
         active_tab: None,
         focus: QuestionFocus::Choice,
+        cursor: None,
         review: vec![QuestionReviewAnswer {
             question: "Which color?".to_owned(),
             answer: "Blue".to_owned(),
@@ -118,6 +121,7 @@ fn fallback_question() -> Question {
         tabs: Vec::new(),
         active_tab: None,
         focus: QuestionFocus::Choice,
+        cursor: None,
         review: Vec::new(),
         allow_free_text: false,
     }

@@ -180,6 +180,7 @@ fn block_lines_skips_questions() {
             review: Vec::new(),
             allow_free_text: false,
             focus: QuestionFocus::Choice,
+            cursor: None,
         }),
     };
 

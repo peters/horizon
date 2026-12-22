@@ -435,6 +435,7 @@ fn build_gallery_document() -> ConversationDocument {
             review: Vec::new(),
             allow_free_text: false,
             focus: QuestionFocus::Choice,
+            cursor: None,
         }),
     });
 

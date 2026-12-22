@@ -348,6 +348,7 @@ fn document_position_non_paragraph_and_non_agent_exclusions() {
             review: Vec::new(),
             allow_free_text: false,
             focus: QuestionFocus::Choice,
+            cursor: None,
         }),
     };
     for block in [

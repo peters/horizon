@@ -63,6 +63,7 @@ fn question_card_cache_misses_on_active_tab_and_review_cursor_change() {
             ],
             allow_free_text: false,
             focus: QuestionFocus::Choice,
+            cursor: None,
         };
         ConversationDocument::from_parts(
             true,

@@ -1231,6 +1231,8 @@ message ConversationQuestion {
   optional uint32 active_tab = 8;
   // An unknown value has the meaning of the unspecified value.
   ConversationQuestionFocus focus = 9;
+  // The option under the terminal cursor of a multi-select question.
+  optional uint32 cursor = 10;
 }
 
 // One top-level block in a conversation document.

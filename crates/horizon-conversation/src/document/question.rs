@@ -81,6 +81,7 @@ fn convert_queued(questions: &[String], seconds_left: Option<u16>) -> Question {
         review: Vec::new(),
         allow_free_text: false,
         focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 
@@ -161,6 +162,10 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
         review,
         allow_free_text: form.other_option_number.is_some(),
         focus: form.focus,
+        cursor: form
+            .cursor_number
+            .filter(|_| form.is_multi_select)
+            .and_then(|number| form.options.iter().position(|option| option.number == number)),
     }
 }
 
@@ -196,6 +201,7 @@ fn convert_fallback(raw_lines: &[String]) -> Question {
         review: Vec::new(),
         allow_free_text: false,
         focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 

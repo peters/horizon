@@ -131,6 +131,7 @@ fn sample_question_block() -> Block {
             }],
             allow_free_text: true,
             focus: QuestionFocus::OwnAnswer,
+            cursor: Some(1),
         }),
     }
 }

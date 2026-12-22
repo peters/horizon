@@ -359,6 +359,7 @@ fn visible_line_range_and_anchor_agree_at_exact_loaded_origin_seam_and_hidden_sl
             review: Vec::new(),
             allow_free_text: false,
             focus: QuestionFocus::Choice,
+            cursor: None,
         }),
     };
     let hidden_doc = make_doc(vec![hidden_q], 1);

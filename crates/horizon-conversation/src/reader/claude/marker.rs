@@ -25,6 +25,10 @@ pub(super) fn detect_marker_at(
             Some(ClaudeMarker::Person(body.to_owned()))
         };
     }
+    // The marker arrives before the first word of a reply.
+    if matches!(plain, "●" | "⏺") {
+        return Some(ClaudeMarker::Agent(String::new()));
+    }
     if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
         if let Some((name, arg, closed)) = parse_tool_call(rest) {
             return Some(ClaudeMarker::Tool { name, arg, closed });

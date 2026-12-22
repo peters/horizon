@@ -201,7 +201,9 @@ input.
 - **The cursor row of a question is a hint, not authority.**
   `ConversationQuestion.focus` (field `9`) tells an away device which row of
   the question the home terminal has the cursor on. An unknown or missing
-  value becomes `Choice`. An away device uses it only to select its next key.
+  value becomes `Choice`. `ConversationQuestion.cursor` (field `10`) is the
+  option on that row in a multi-select question. The reader of the document
+  ignores an index outside the options. An away device uses it only to select its next key.
   The home does not trust an away device to have read it.
 - **Machine summaries carry non-secret display metadata only, and board actions stay bounded.**
   `MachineSummary` includes only non-secret display fields (`node_id`, `name`,

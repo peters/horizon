@@ -172,6 +172,7 @@ fn sample_question() -> Question {
         review: Vec::new(),
         allow_free_text: false,
         focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 
@@ -301,6 +302,7 @@ fn sample_mq_tab2_and_review() -> (Question, Question) {
         review: Vec::new(),
         allow_free_text: true,
         focus: QuestionFocus::Choice,
+        cursor: None,
     };
     let review = Question {
         title: "Review your answers".to_owned(),
@@ -341,6 +343,7 @@ fn sample_mq_tab2_and_review() -> (Question, Question) {
         ],
         allow_free_text: false,
         focus: QuestionFocus::Choice,
+        cursor: None,
     };
     (tab2, review)
 }

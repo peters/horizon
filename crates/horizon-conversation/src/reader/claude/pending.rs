@@ -2,6 +2,7 @@
 
 use super::history::{ClaudeLinePosition, ClaudeLinePositions, all_visible_runs_match, run_at_byte};
 use super::input_box::input_box_span;
+use super::palette::{PALETTES, Palette, is_field_hint};
 use crate::DocumentLimits;
 use crate::reader::agent_common::full_row_band_bg;
 use crate::reader::common::{pending_preview, trim_spaces};
@@ -10,7 +11,7 @@ use crate::reader::input_field::AgentModeLabel;
 use crate::reader::live_status::parse_claude_live_status;
 use crate::reader::wrap::{str_display_width, update_fence};
 
-use TerminalColor::{Ansi, DefaultBackground, DefaultForeground, Rgb};
+use TerminalColor::{Ansi, DefaultBackground, DefaultForeground};
 
 const EFFORT_CONTROLS: [&str; 5] = [
     "○ low · /effort",
@@ -25,66 +26,9 @@ const PLAN: &str = "  ⏸ plan mode on";
 const CYCLE: &str = " (shift+tab to cycle)";
 const INTERRUPT: &str = " · esc to interrupt";
 const NAVIGATION: &str = " · esc to interrupt · ← for agents";
+const SHORTCUTS: &str = " · ? for shortcuts";
+const AGENTS: &str = " · ← for agents";
 const FIELD: &str = "❯\u{a0}";
-
-// Color roles change together. In particular only the dark indexed palette
-// dims the hook, field marker and hints, never the prompts on the band.
-struct Palette {
-    band: TerminalColor,
-    muted: TerminalColor,
-    automatic: &'static [TerminalColor],
-    plan: &'static [TerminalColor],
-    sent: TerminalColor,
-    rule: TerminalColor,
-    hint: CellAttributes,
-}
-
-const DARK: Palette = Palette {
-    band: Rgb(55, 55, 55),
-    muted: Rgb(153, 153, 153),
-    automatic: &[Rgb(255, 193, 7), Rgb(255, 204, 0)],
-    plan: &[Rgb(72, 150, 140), Rgb(102, 153, 153)],
-    sent: Rgb(255, 255, 255),
-    rule: Rgb(136, 136, 136),
-    hint: CellAttributes::NONE,
-};
-const LIGHT: Palette = Palette {
-    band: Rgb(240, 240, 240),
-    muted: Rgb(102, 102, 102),
-    automatic: &[Rgb(150, 108, 30)],
-    plan: &[Rgb(0, 102, 102)],
-    sent: Rgb(0, 0, 0),
-    rule: Rgb(138, 138, 138),
-    hint: CellAttributes::NONE,
-};
-const PALETTES: [Palette; 5] = [
-    DARK,
-    LIGHT,
-    Palette {
-        band: Rgb(220, 220, 220),
-        automatic: &[Rgb(255, 153, 0)],
-        plan: &[Rgb(51, 102, 102)],
-        ..LIGHT
-    },
-    Palette {
-        band: Ansi(8),
-        muted: Ansi(7),
-        automatic: &[Ansi(11)],
-        plan: &[Ansi(14)],
-        sent: Ansi(15),
-        rule: Ansi(7),
-        hint: CellAttributes::DIM,
-    },
-    Palette {
-        band: Ansi(7),
-        muted: Ansi(8),
-        automatic: &[Ansi(3)],
-        plan: &[Ansi(6)],
-        sent: Ansi(0),
-        rule: Ansi(7),
-        hint: CellAttributes::NONE,
-    },
-];
 
 struct Queue<'a> {
     rows: &'a [TerminalLine],
@@ -92,6 +36,7 @@ struct Queue<'a> {
     colors: &'static Palette,
     width: usize,
     floor: usize,
+    end: usize,
     has_spinner: bool,
 }
 
@@ -109,28 +54,36 @@ pub(super) fn take(
         )
     };
     let last = end.checked_sub(1)?;
+    let floor = end.saturating_sub(super::REPARSED_TAIL_LINES);
+    // The live status can have its own rows below it, such as a tip.
     let hook = if control(last) {
         last
     } else {
-        last.checked_sub(2).filter(|&i| control(i))?
+        let below = (floor..=last).rev().take_while(|&i| !lines[i].is_empty()).last()?;
+        below.checked_sub(2).filter(|&i| i >= floor && control(i))?
     };
     let band = full_row_band_bg(&rows[hook.checked_sub(1)?])?;
-    let colors = PALETTES.iter().find(|p| p.band == band)?;
     let (upper, lower) = input_box_span(lines, rows)?;
-    // Only the reparsed tail can supply previews. A cut through the group
-    // must not publish just its last entries or turn the hook into a receipt.
-    let queue = Queue {
-        rows,
-        positions,
-        colors,
-        has_spinner: hook != last,
-        width: str_display_width(&lines[upper]),
-        floor: end.saturating_sub(super::REPARSED_TAIL_LINES),
-    };
-    if upper != end + 1 || lower != upper + 2 || !queue.live_controls(lines, hook, upper, interrupt) {
+    if upper != end + 1 || lower != upper + 2 {
         return None;
     }
-    let (first, previews) = queue.entries(lines, hook)?;
+    // Only the reparsed tail can supply previews. A cut through the group
+    // must not publish just its last entries or turn the hook into a receipt.
+    let (first, previews) = PALETTES.iter().filter(|p| p.band == band).find_map(|colors| {
+        let queue = Queue {
+            rows,
+            positions,
+            colors,
+            has_spinner: hook != last,
+            width: str_display_width(&lines[upper]),
+            floor,
+            end,
+        };
+        if !queue.live_controls(lines, hook, upper, interrupt) {
+            return None;
+        }
+        queue.entries(lines, hook)
+    })?;
     for line in &mut lines[first..=hook] {
         line.clear();
     }
@@ -139,6 +92,9 @@ pub(super) fn take(
 
 // The cursor inverts the first letter, so a first-cell dim check misses
 // this placeholder. The first redraw can leave plain spaces between words.
+// The inverse letter and the dim or muted text prove the hint. The neutral color
+// of the marker changes with the version, and a hint that is read as a draft
+// would stop the next message.
 pub(crate) fn is_queue_edit_hint(field: &TerminalLine) -> bool {
     let [prompt, cursor, rest @ ..] = field.runs.as_slice() else {
         return false;
@@ -148,9 +104,8 @@ pub(crate) fn is_queue_edit_hint(field: &TerminalLine) -> bool {
         && field.wrapped_message().is_none()
         && field.runs.iter().all(|run| run.bg == DefaultBackground)
         && prompt.end == FIELD.len()
-        && PALETTES
-            .iter()
-            .any(|p| prompt.fg == p.muted && prompt.attributes == p.hint)
+        && !is_chromatic_color(prompt.fg)
+        && (prompt.attributes.is_empty() || prompt.attributes == CellAttributes::DIM)
         && cursor.fg == DefaultForeground
         && cursor.attributes == CellAttributes::INVERSE
         && cursor.end == FIELD.len() + 1
@@ -159,6 +114,7 @@ pub(crate) fn is_queue_edit_hint(field: &TerminalLine) -> bool {
             r.fg == DefaultForeground
                 && (r.attributes == CellAttributes::DIM
                     || (r.attributes.is_empty() && field.text.get(r.start..r.end) == Some(" ")))
+                || is_field_hint(r)
         })
 }
 
@@ -202,7 +158,7 @@ impl Queue<'_> {
         if self.positions.open_fence_start_before(sent).is_some()
             || self.positions.open_fence_start_before(first).is_some()
             || self.positions.overridden_fence_start_before(sent).is_some()
-            || self.rows[sent..]
+            || self.rows[first..=hook]
                 .iter()
                 .any(|row| row.has_links() || row.wrapped_message().is_some())
         {
@@ -220,12 +176,14 @@ impl Queue<'_> {
     fn band(&self, at: usize) -> bool {
         let row = &self.rows[at];
         // Indexed white (7) is a normal foreground outside this exact palette.
-        // Match it here only on the complete band, outside code, tools and controls.
+        // Match it here only on the complete band, outside code and controls. A
+        // running tool can be directly above the queue.
         let prompt = match self.positions.at(at) {
             ClaudeLinePosition::PersonMessage => true,
-            ClaudeLinePosition::LeadingPreamble | ClaudeLinePosition::TurnBoundary | ClaudeLinePosition::AgentProse => {
-                self.colors.band == Ansi(8)
-            }
+            ClaudeLinePosition::LeadingPreamble
+            | ClaudeLinePosition::TurnBoundary
+            | ClaudeLinePosition::AgentProse
+            | ClaudeLinePosition::ToolCallOrResult => self.colors.band == Ansi(8),
             _ => false,
         };
         prompt
@@ -236,25 +194,37 @@ impl Queue<'_> {
                 .all(|run| run.bg == self.colors.band && run.attributes.is_empty())
     }
 
-    // A reply can start to stream between the submitted prompt and the queue.
-    // Keep the reply, including the frame that has just its marker.
+    // Something of the turn must end above the queue: the submitted prompt, or
+    // what the agent did since then. A long turn moves the prompt out of the
+    // tail, so the nearest marker of the agent is sufficient. Return the first
+    // line of the turn in the tail, because a quotation can start there.
     fn sent_before(&self, lines: &[String], mut at: usize) -> Option<usize> {
-        if !self.band(at) && (self.positions.at(at) == ClaudeLinePosition::AgentProse || lines[at] == "⏺") {
-            while at > self.floor
-                && self.positions.at(at) == ClaudeLinePosition::AgentProse
-                && (lines[at].is_empty() || lines[at].starts_with("  "))
-            {
+        if full_row_band_bg(&self.rows[at]).is_none() {
+            let mut proved = false;
+            loop {
+                if !proved && lines[at].starts_with('❯') {
+                    return None;
+                }
+                if !proved && lines[at].starts_with(['●', '⏺']) {
+                    if !self.agent_marker(at) || !(self.has_spinner || lines[at].contains(' ')) {
+                        return None;
+                    }
+                    proved = true;
+                }
+                if at == self.floor {
+                    // One reply can fill the tail. A shorter input has no marker.
+                    return (proved || self.end >= super::REPARSED_TAIL_LINES).then_some(at);
+                }
                 at -= 1;
+                if full_row_band_bg(&self.rows[at]).is_some() {
+                    break;
+                }
             }
-            if !((self.has_spinner && lines[at] == "⏺")
-                || (lines[at].starts_with("⏺ ") && self.positions.at(at) == ClaudeLinePosition::AgentProse))
-                || !paint(&self.rows[at], 0, "⏺".len(), self.colors.sent)
-                || self.rows[at].runs.first()?.bg != DefaultBackground
-            {
-                return None;
+            if proved {
+                return Some(at);
             }
-            at = self.previous(at)?;
-        } else if !self.has_spinner {
+        }
+        if !self.has_spinner {
             // During a streamed reply the spinner can disappear. The full
             // field and footer then need a reply with visible text.
             return None;
@@ -279,6 +249,17 @@ impl Queue<'_> {
             };
             at = prior;
         }
+    }
+
+    // White or black marks a reply. A tool call is muted while it runs, then
+    // it gets a color. Text without the paint of the program is a quotation.
+    fn agent_marker(&self, at: usize) -> bool {
+        self.rows[at].runs.first().is_some_and(|run| {
+            run.bg == DefaultBackground
+                && (run.fg == self.colors.sent && run.attributes.is_empty()
+                    || run.fg == self.colors.muted && run.attributes == self.colors.hint
+                    || is_chromatic_color(run.fg))
+        })
     }
 
     fn live_controls(&self, lines: &[String], hook: usize, upper: usize, interrupt: bool) -> bool {
@@ -346,8 +327,9 @@ impl Queue<'_> {
         // control even when a spinner also supplies an activity signal.
         if !wrapped && !footer.contains('⏸') {
             let arrows = footer.starts_with("  ⏵⏵ ");
-            if arrows && interrupt && footer.ends_with(INTERRUPT)
-                || self.has_spinner && ((!draft && interrupt) || (draft && arrows && footer.ends_with(CYCLE)))
+            let hints = without_effort(footer, str_display_width(footer) + 2 == self.width);
+            if arrows && interrupt && hints.ends_with(INTERRUPT)
+                || self.has_spinner && ((!draft && interrupt) || (draft && arrows && hints.ends_with(CYCLE)))
             {
                 return true;
             }
@@ -361,7 +343,7 @@ impl Queue<'_> {
         if label == MANUAL && shortcut.is_some() {
             return false;
         }
-        if draft && !wrapped && tail.is_empty() {
+        if draft && !wrapped && without_effort(tail, str_display_width(footer) + 2 == self.width).is_empty() {
             return match label {
                 MANUAL => true,
                 _ if shortcut.is_none() => self.width == full - 1,
@@ -451,15 +433,18 @@ impl Palette {
             && (start == row.text.len() || all_visible_runs_match(row, start, row.text.len(), hint))
     }
 
+    // The marker is muted while the program works and has no color at rest.
     fn field_cursor(&self, field: &TerminalLine) -> bool {
         let [prompt, tail @ ..] = field.runs.as_slice() else {
             return false;
         };
+        // At rest the marker and the draft are one run.
+        let rest = prompt.fg == DefaultForeground && prompt.attributes.is_empty();
         if !field.text.starts_with(FIELD)
             || prompt.start != 0
-            || prompt.end != FIELD.len()
-            || prompt.fg != self.muted
-            || prompt.attributes != self.hint
+            || prompt.end < FIELD.len()
+            || prompt.end > FIELD.len() && !(rest && tail.len() == 1)
+            || !(rest || prompt.fg == self.muted && prompt.attributes == self.hint)
         {
             return false;
         }
@@ -491,10 +476,15 @@ impl Palette {
         if label == MANUAL && shortcut.is_some() {
             return None;
         }
-        match shortcut.unwrap_or(hints) {
-            "" if shortcut.is_some() => {}
+        let tail = shortcut.unwrap_or(hints);
+        let known = without_effort(
+            tail,
+            str_display_width(&footer.text) + 2 == str_display_width(&top.text),
+        );
+        match known.strip_suffix(AGENTS).unwrap_or(known) {
+            "" if shortcut.is_some() || known != tail => {}
             INTERRUPT => {}
-            " · ? for shortcuts" if label == MANUAL || shortcut.is_some() => {}
+            SHORTCUTS if label == MANUAL || shortcut.is_some() => {}
             _ => return None,
         }
         match label {
@@ -546,6 +536,15 @@ pub(crate) fn mode_label(
         update_fence(&mut fence, text);
     }
     fence.is_none().then_some(mode)
+}
+
+// The effort control ends at the right edge of the row of the mode label.
+fn without_effort(hints: &str, at_edge: bool) -> &str {
+    EFFORT_CONTROLS
+        .iter()
+        .find_map(|effort| hints.strip_suffix(effort))
+        .filter(|rest| at_edge && rest.ends_with(' '))
+        .map_or(hints, |rest| rest.trim_end_matches(' '))
 }
 
 fn paint(row: &TerminalLine, start: usize, end: usize, fg: TerminalColor) -> bool {

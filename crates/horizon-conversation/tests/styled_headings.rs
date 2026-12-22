@@ -2,7 +2,9 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, IncrementalDocumentBuilder, Inline, Node};
+use horizon_conversation::{
+    AgentKind, BlockBody, ConversationDocument, IncrementalDocumentBuilder, Inline, InlineStyle, Node,
+};
 
 fn read(screen: &str) -> ConversationDocument {
     let rows = TerminalLines::from_raw_lines(30, screen.lines());
@@ -49,6 +51,40 @@ fn styled_headings_keep_their_level_and_neighbouring_lists() {
     }
 }
 
+/// Codex draws inline code in a title in its own color, without bold.
+#[test]
+fn a_title_with_inline_code_is_a_heading() {
+    let title = "\x1b[1;38;2;243;139;168m";
+    let code = "\x1b[0;38;2;166;227;161m";
+    for (row, words) in [
+        (
+            format!("{title}## Fill the {code}tide.toml{title} table"),
+            "Fill the tide.toml table",
+        ),
+        (
+            format!("{title}## Garden walk ({code}walk.md{title})"),
+            "Garden walk (walk.md)",
+        ),
+        (format!("{title}## {code}walk.md"), "walk.md"),
+    ] {
+        let doc = read(&format!("• Start\n\n  {row}\x1b[0m\n\n  Finish"));
+        let nodes: Vec<_> = reply(&doc).collect();
+        let [
+            Node::Paragraph(_),
+            Node::Heading {
+                level: 2,
+                text: inlines,
+            },
+            Node::Paragraph(_),
+        ] = nodes.as_slice()
+        else {
+            panic!("unexpected body {nodes:?}");
+        };
+        assert_eq!(text(inlines), words);
+        assert!(inlines.iter().any(|run| run.style.contains(InlineStyle::CODE)));
+    }
+}
+
 #[test]
 fn styled_headings_require_an_unlinked_marker_and_a_complete_title() {
     for row in [
@@ -58,6 +94,7 @@ fn styled_headings_require_an_unlinked_marker_and_a_complete_title() {
         "\x1b[1m### Garden\x1b[0m example",
         "\x1b[1m#\x1b[0m## \x1b[1mGarden\x1b[0m",
         "### **Garden**",
+        "\x1b[1m### Garden\x1b[0m \x1b[38;2;166;227;161mwalk.md\x1b[0m example",
         "\x1b[1m### Garden\x1b[0m\n  This is the next line.",
         "\x1b[1m####### Garden\x1b[0m",
         "\x1b[1m###Garden\x1b[0m",

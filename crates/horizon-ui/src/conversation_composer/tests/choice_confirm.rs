@@ -531,3 +531,66 @@ fn a_pointer_press_in_the_confirmation_frame_cancels_the_mark() {
         assert!(panel.composer.draft.text.is_empty());
     }
 }
+
+/// Nothing is checked at first on a multi-select card. `Enter` sends the card
+/// and `Space` toggles the choice at the cursor, so neither key may wait for a
+/// checked choice.
+#[test]
+fn multi_select_enter_sends_and_space_toggles_the_choice_at_the_cursor() {
+    use horizon_conversation::{ForwardedKey, QuestionFocus};
+
+    let mut question = tall_question();
+    question.multi_select = true;
+    question.allow_free_text = true;
+    for option in &mut question.options {
+        option.selected = false;
+    }
+    let enter = ComposerAction::ForwardKey(ForwardedKey::Enter);
+    let space = ComposerAction::ForwardKey(ForwardedKey::Space);
+    let roomy = 900.0;
+    for (focus, cursor, toggles) in [
+        (QuestionFocus::Choice, Some(0), true),
+        (QuestionFocus::Choice, Some(1), true),
+        (QuestionFocus::OwnAnswer, None, false),
+        (QuestionFocus::Submit, None, false),
+    ] {
+        question.focus = focus;
+        question.cursor = cursor;
+        let mut panel = CardPanel::new(Card::Question(question.clone()), 440.0, 14.0);
+        panel.settle(roomy);
+        assert_eq!(
+            press(&mut panel, roomy, vec![key(Key::Enter)]),
+            vec![enter.clone()],
+            "{focus:?} {cursor:?}"
+        );
+        let expected = if toggles { vec![space.clone()] } else { Vec::new() };
+        assert_eq!(
+            press(&mut panel, roomy, vec![key(Key::Space), Event::Text(" ".to_owned())]),
+            expected,
+            "{focus:?} {cursor:?}"
+        );
+    }
+}
+
+/// A card without a proved cursor refuses the forwarded key. The refused key
+/// leaves the list of actions while the card is drawn.
+#[test]
+fn a_refused_key_on_a_card_without_a_cursor_does_nothing() {
+    let mut question = tall_question();
+    for option in &mut question.options {
+        option.selected = false;
+    }
+    for multi_select in [false, true] {
+        question.multi_select = multi_select;
+        let mut panel = CardPanel::new(Card::Question(question.clone()), 440.0, 14.0);
+        panel.settle(900.0);
+        // Enter on a multi-select sends the ticked options and chooses none.
+        let sent = if multi_select {
+            vec![ComposerAction::ForwardKey(horizon_conversation::ForwardedKey::Enter)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(press(&mut panel, 900.0, vec![key(Key::Enter)]), sent);
+        assert_eq!(press(&mut panel, 900.0, vec![key(Key::Space)]), Vec::new());
+    }
+}

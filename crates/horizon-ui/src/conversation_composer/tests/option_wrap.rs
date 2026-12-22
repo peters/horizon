@@ -134,6 +134,7 @@ pub(super) fn long_question() -> Question {
         review: Vec::new(),
         allow_free_text: false,
         focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 
@@ -263,6 +264,7 @@ fn queued_question() -> Question {
         review: Vec::new(),
         allow_free_text: false,
         focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 

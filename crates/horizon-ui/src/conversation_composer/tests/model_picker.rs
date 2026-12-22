@@ -449,6 +449,7 @@ fn model_picker_shows_visible_block_notice_while_working_or_card_open_and_esc_do
         active_tab: None,
         review: Vec::new(),
         focus: QuestionFocus::Choice,
+        cursor: None,
     };
 
     assert_blocked_picker_case(

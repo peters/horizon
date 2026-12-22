@@ -482,6 +482,7 @@ fn waiting_card() -> horizon_conversation::Question {
         review: Vec::new(),
         allow_free_text: false,
         focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 

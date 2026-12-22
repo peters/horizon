@@ -786,6 +786,7 @@ fn question_option_hit_test_separates_neighbors_and_gap() {
                 review: Vec::new(),
                 allow_free_text: false,
                 focus: QuestionFocus::Choice,
+                cursor: None,
             }),
         }],
         revision: 1,

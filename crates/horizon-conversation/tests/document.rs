@@ -241,7 +241,7 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
     ),
     (
         "claude-model-session-only.json",
-        "Removes standalone non-person orphan tool row, deduplicates multi-turn overlay redraw after session-only (s) model switch, and strips 'for this session only'",
+        "Removes standalone non-person orphan tool row, deduplicates multi-turn overlay redraw after session-only (s) model switch, strips 'for this session only', and reads `Updated plan` with a tool marker as a tool call",
     ),
     (
         "claude-rewind-overlay.json",
@@ -335,6 +335,30 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
     ("c29-claude-scrollback-redraw.json", MUTED_WORDS_NOT_CODE),
     ("claude-model-picker-expanded.json", MUTED_WORDS_NOT_CODE),
     ("claude-status-overlay.json", MUTED_WORDS_NOT_CODE),
+    (
+        "q13-last-colors.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q16-only-shapes.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q3-multi-select.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q6-multi-long-question.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q8-answered-tab.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q9-border-under-footer.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare

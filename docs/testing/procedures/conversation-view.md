@@ -903,6 +903,12 @@ that names the design.
       In a reply, change the mode row between updates.
       Check both reply paragraphs, both equal entries and the draft.
       Check that the receiver gets no input.
+  16. In a real Claude Code panel, ask for a command that runs for
+      20 seconds. While it runs, send two more messages. Expect
+      **2 queued** above the composer and no new bubble in the history.
+      Check that the list stays while the marker of the tool blinks and
+      when a tip appears below the live status. Repeat with a light
+      theme. When the command ends, the messages move to the history.
 
 ### 6.3 Drawing
 
@@ -2525,6 +2531,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Ask again. In Terminal view, move the cursor to the row `Type something
   else`. Go back to Conversation view and click the first option. Result: the
   option gets a tick, and the answer row stays empty.
+  In Terminal view, move the cursor to the second option. Go back to
+  Conversation view. Result: the second option has a light fill and no tick.
+  Push `Space` with an empty field. Result: the second option gets a tick.
   Automated checks:
 
   ```bash
@@ -3581,14 +3590,18 @@ board for the run before and the run after.
 - **CV-124** Start Codex in a Conversation view panel. Press `Shift+Tab`
   until the footer shows `Plan mode`. Send
   `Plan a label for notes.txt. Ask via request_user_input: Sand or Rock. One-line plan. No files or shell.`
-  and wait for the question. Result: the question, its options and its key
-  hints show one time, in the **Unrecognized prompt** card, and the reply
-  above the card does not show them. Press `Ctrl+F` and search for
-  `unanswered`. Result: Find reports no match in an agent message. Click
-  **Open terminal view**. Result: the terminal shows one question. Do the
-  task again with the panel at a narrow width, where the key hints fill two
-  or more lines, and with a prompt that asks two questions in one call.
-  Result: each question shows one time. Known limits: outside Plan mode
+  and wait for the question. Result: a question card shows the question and
+  its options one time, and the reply above the card does not show them.
+  Press `Ctrl+F` and search for `unanswered`. Result: Find reports no match
+  in an agent message. Switch to the Terminal view. Result: the terminal
+  shows one question. Press `Tab`. Switch to the Conversation view. Result:
+  the **Unrecognized prompt** card shows the form with the notes field. Go
+  to the Terminal view, press `Esc` and go back. Result: the question card
+  shows again. Click the second option. Result: Codex continues with that
+  answer. Do the task again with the panel at a narrow width, where the
+  options and the key hints fill two or more lines, and with a prompt that
+  asks two questions in one call. Result: each question shows one time, and
+  two tabs show which question is open. Known limits: outside Plan mode
   Codex shows the question as `Queued follow-up inputs`, a different form,
   which this step does not cover, and a header that the terminal wraps keeps the earlier
   behavior (the lines show in the reply and in the card).

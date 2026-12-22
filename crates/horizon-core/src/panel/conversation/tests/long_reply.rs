@@ -4,8 +4,10 @@
 
 use std::time::{Duration, Instant};
 
+use horizon_conversation::{AgentKind, BlockBody};
+
 use super::super::{ConversationFallback, ConversationSource, ConversationWorker, PageRequestStatus};
-use super::paging::{feed_synthetic_claude_turns, settle, step_update_and_settle};
+use super::paging::{assert_contiguous_matches_one_shot, feed_synthetic_claude_turns, settle, step_update_and_settle};
 use super::{feed_lines, make_mirror_terminal};
 use crate::panel::{PanelId, PanelKind};
 use crate::terminal::Terminal;
@@ -274,4 +276,46 @@ fn cleared_viewport_retains_one_growing_answer_with_latest_line_ids() {
         first += frame.len() as u64;
     }
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
+
+/// A wide terminal reads the fewest rows first (CONV-126): a long reply then
+/// has no marker in the first read.
+#[test]
+fn long_reply_in_a_wide_terminal_shows_at_once_and_its_older_history_loads() {
+    let rule = "─".repeat(260);
+    let codex = [
+        "",
+        "\x1b[1m›\x1b[22m \x1b[2mAsk Codex to do anything\x1b[22m",
+        "",
+        "  GPT-6-Luna medium · /home/demo/tide-pool",
+    ];
+    let claude = ["", &rule, "❯\u{a0}\x1b[7m \x1b[0m", &rule, "  ? for shortcuts"];
+    for (panel, preset, kind, marker, frame) in [
+        (8_241, PanelKind::Claude, AgentKind::Claude, "●", claude.as_slice()),
+        (8_242, PanelKind::Codex, AgentKind::Codex, "•", codex.as_slice()),
+    ] {
+        let worker = ConversationWorker::new();
+        let terminal = make_mirror_terminal(48, 260, 4_096);
+        let mut source = ConversationSource::new(PanelId(panel), preset);
+        let mut clock = Instant::now();
+        feed_lines(&terminal, &[&format!("{marker} Station report follows.")]);
+        feed_reply_lines(&terminal, 0, 600);
+        terminal.feed_test_bytes(b"\r\n");
+        feed_lines(&terminal, frame);
+        step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+
+        assert_eq!(source.fallback_reason(), None, "{kind:?}");
+        assert!(source.has_more_history_above(), "{kind:?}");
+        while source.request_older_page(&terminal, &worker) == PageRequestStatus::Scheduled {
+            settle(&mut source, &worker);
+        }
+        assert_contiguous_matches_one_shot("wide reply", kind, &terminal, &source);
+        let view = source.history_view().expect("the panel shows the reply");
+        let [reply] = view.document.blocks.as_slice() else {
+            panic!("{kind:?}: expected one reply, got {}", view.document.blocks.len());
+        };
+        assert_eq!(reply.id.line(), 0, "{kind:?}");
+        assert!(matches!(reply.body, BlockBody::Agent(_)));
+        assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+    }
 }

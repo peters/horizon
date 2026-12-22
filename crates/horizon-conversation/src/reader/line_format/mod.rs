@@ -3,11 +3,10 @@
 
 mod agy_activity;
 mod agy_rows;
-mod tail_form;
+mod tail_card;
 mod unknown_prompt;
 
 use agy_rows::{agy_question_text, is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot};
-use tail_form::apply_line_format_tail_state;
 
 use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{
@@ -29,7 +28,7 @@ use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layou
 use crate::reader::live_status::{
     has_codex_interrupt_footer, line_format_live_status_index, parse_line_format_live_status,
 };
-use crate::reader::permission::{TrailingForm, is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind};
+use crate::reader::permission::{is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind};
 use crate::reader::raw::RawDocument;
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
@@ -38,6 +37,7 @@ use crate::reader::{OpenReply, ParseWindow};
 
 mod codex_activity;
 mod codex_cut_prompt;
+mod codex_question_form;
 mod codex_question_history;
 mod codex_queue;
 mod codex_rows;
@@ -48,6 +48,7 @@ mod hook_notice;
 
 use codex_queue::QuestionTail;
 use codex_tool_rows::codex_tool_header;
+pub(crate) use tail_card::TailCard;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
@@ -87,17 +88,17 @@ pub(crate) fn read_with_stability_with_min_width(
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
-    let form = TrailingForm::read(kind, terminal_slice, &plain_slice);
-    let trailing = form.prompt.as_ref();
+    let tail_card = TailCard::read(kind, terminal_slice, &plain_slice);
+    let trailing = tail_card.permission();
     let (body_end, unproved_plain_tail_cut) = resolve_line_format_body_end(
         kind,
         terminal_slice,
         &plain_slice,
-        form.proved_start,
+        tail_card.proved_start(),
         has_trailing_sentinel,
     );
     let body_end = unknown_prompt::body_end_above_question_form(&plain_slice, body_end, trailing);
-    if body_end == 0 && !form.is_open() {
+    if body_end == 0 && tail_card.is_none() {
         let mut stability = ReaderStability::default();
         if let Some(idx) = unproved_plain_tail_cut {
             stability.clamp_stable_before(window_base.saturating_add(idx as u64));
@@ -106,7 +107,7 @@ pub(crate) fn read_with_stability_with_min_width(
     }
 
     let codex_tail_busy = kind == AgentKind::Codex
-        && trailing.is_none()
+        && tail_card.is_none()
         && has_codex_interrupt_footer(terminal_slice, &plain_slice, body_end);
 
     let agy_trailing_rail_start = if kind == AgentKind::Agy {
@@ -135,7 +136,7 @@ pub(crate) fn read_with_stability_with_min_width(
 
     // As before, read waiting previews after menu cleanup and before
     // layout can mistake the indented queue rows for a code block.
-    let queued = if kind == AgentKind::Codex && trailing.is_none() {
+    let queued = if kind == AgentKind::Codex && tail_card.is_none() {
         QuestionTail::waiting(terminal_slice, &plain_slice, body_end)
     } else {
         opened
@@ -156,8 +157,7 @@ pub(crate) fn read_with_stability_with_min_width(
             parse_line_format(terminal_slice, lines, body_end, window, state, queued.as_ref())
         },
     );
-    let form_start = form.proved_start.or(trailing.map(|(start, _)| *start));
-    apply_line_format_tail_state(&mut body_out, codex_tail_busy, form, window_base);
+    let form_start = tail_card.apply(&mut body_out, codex_tail_busy, window_base);
 
     let stability = ReaderStability::for_line_format(
         window_base,
@@ -183,10 +183,10 @@ fn resolve_line_format_body_end(
     kind: AgentKind,
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
-    proved_form_start: Option<usize>,
+    known_card_start: Option<usize>,
     has_trailing_sentinel: bool,
 ) -> (usize, Option<usize>) {
-    if let Some(start_idx) = proved_form_start {
+    if let Some(start_idx) = known_card_start {
         let body_end = (0..start_idx)
             .rev()
             .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
@@ -753,7 +753,7 @@ fn is_codex_worked_timing_line(
         return false;
     }
     let Some(rest) = trimmed.strip_prefix("Worked for ") else {
-        return codex_rows::is_restored_clock_row(&plain_slice[idx]);
+        return codex_rows::is_dim_note_row(&plain_slice[idx]);
     };
     if let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) {
         is_duration_token(trim_spaces(duration)) && is_codex_timestamp_token(trim_spaces(time_part))
