@@ -6,7 +6,7 @@ use horizon_core::{Panel, PanelContent, PanelId, PanelKind, RuntimeState, Startu
 
 use super::super::{HorizonApp, PANEL_PADDING};
 use crate::app::test_support::{
-    fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
+    enter_idle_rest, fixture_config, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
     settle_startup_background_work, test_app_with_config_and_startup,
 };
 use crate::conversation_view::style::ConversationMetrics;
@@ -246,6 +246,8 @@ fn idle_frames_have_zero_layout_and_zero_repaint_requests_closed_and_open() {
     let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
 
     let assert_quiet_30 = |ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64, label: &str| {
+        // The frames before this point ran in real time, so the FPS meter still owes one refresh.
+        enter_idle_rest(app);
         let strip_builds = app.panel_render_caches.conversation_views[&panel_id]
             .why_strip()
             .strip_layout_rebuilds();
@@ -529,6 +531,8 @@ fn lane_idle_frames_have_zero_layout_rebuilds_and_zero_repaint_requests() {
     assert_eq!(why_closed.last_lane_strip().word_text.as_deref(), Some("Working"));
 
     let assert_quiet_30 = |ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64, label: &str| {
+        // The frames before this point ran in real time, so the FPS meter still owes one refresh.
+        enter_idle_rest(app);
         let strip_builds = app.panel_render_caches.conversation_views[&panel_id]
             .why_strip()
             .strip_layout_rebuilds();
