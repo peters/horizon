@@ -1486,7 +1486,8 @@ until validated.
   starting with `ESC[200~`, continuation chunks of refused or in-flight pastes,
   their paired follow-up Enter within `PASTE_ENTER_GRACE`, and
   `PromptDecision::ReplyText`) via `validate_remote_raw_bytes`, refusing them
-  with zero PTY bytes while a permission prompt is open. Direct terminal input
+  with zero PTY bytes while a permission prompt is open. While a question is
+  open, the home accepts text only for the own-answer row (`SYNC-172`). Direct terminal input
   (option keys, bare Enter not paired with a paste, Escape, arrow keys, and
   typed characters in the terminal mirror) and hook-based `PromptAction`
   decisions retain their existing keys. `RawBytes` with

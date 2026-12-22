@@ -23,6 +23,7 @@ use super::{SessionCtx, send_payload};
 use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
+mod message_guard;
 mod waiting_questions;
 
 /// The longest time that a model change holds the input of its panel. A model change ends in about 40 seconds at
@@ -124,6 +125,8 @@ pub(super) struct HeldPanelInputs {
     refused_pastes: HashMap<(String, String), RefusedPaste>,
     /// `SetAgentModel` actions waiting briefly for an in-flight bracketed paste on the same panel to finish.
     deferred_board_actions: Vec<DeferredBoardAction>,
+    /// Composer messages whose next part must still match the live screen.
+    messages: message_guard::OpenMessages,
 }
 
 impl HeldPanelInputs {
@@ -611,6 +614,19 @@ impl HeldPanelInputs {
         }
     }
 
+    /// Refuse the Enter that follows refused text without paste marks.
+    fn refuse_enter_of_plain_text(&mut self, key: (String, String), detail: String, now: Instant) {
+        self.insert_refused_paste(
+            key,
+            RefusedPaste {
+                phase: RefusedPastePhase::AwaitingEnter,
+                expires_at: now + PASTE_ENTER_GRACE,
+                detail,
+                tail: Vec::new(),
+            },
+        );
+    }
+
     fn insert_refused_paste(&mut self, key: (String, String), entry: RefusedPaste) {
         if !self.refused_pastes.contains_key(&key)
             && self.refused_pastes.len() >= MAX_REFUSED_PASTES
@@ -787,7 +803,7 @@ pub(super) fn evaluate_panel_input(
         };
     }
     if oc == InputOutcome::Delivered
-        && let Some(detail) = check_remote_permission_guard(inp, panel, term, held_inputs, now)
+        && let Some(detail) = message_guard::refusal(inp, panel, term, held_inputs, now)
     {
         return PanelInputEvaluation {
             outcome: InputOutcome::Refused,
@@ -858,56 +874,6 @@ fn screen_decision(
     } else {
         InputOutcome::TargetMissing
     }
-}
-
-fn check_remote_permission_guard(
-    inp: &ClientInput,
-    panel: Option<&SyncPanelRegistration>,
-    term: Option<&crate::SyncTerminalHandle>,
-    held_inputs: &mut HeldPanelInputs,
-    now: Instant,
-) -> Option<String> {
-    if inp.direct_terminal_input && matches!(inp.payload, Some(ClientInputPayload::RawBytes(_))) {
-        return None;
-    }
-    if let Some(ClientInputPayload::RawBytes(bytes)) = &inp.payload
-        && let Some(detail) =
-            held_inputs.check_refused_paste_continuation(&inp.target_panel_id, &inp.device_id, bytes, now)
-    {
-        return Some(detail);
-    }
-    let remote_kind = match &inp.payload {
-        Some(ClientInputPayload::RawBytes(bytes))
-            if held_inputs.is_composer_paste_input(&inp.target_panel_id, &inp.device_id, bytes, now) =>
-        {
-            crate::RemoteTerminalInputKind::ComposerSubmit
-        }
-        Some(ClientInputPayload::PromptAction(act)) if act.decision == PromptDecision::ReplyText as i32 => {
-            crate::RemoteTerminalInputKind::ComposerSubmit
-        }
-        _ => crate::RemoteTerminalInputKind::DirectTerminalInput,
-    };
-    if remote_kind != crate::RemoteTerminalInputKind::ComposerSubmit {
-        return None;
-    }
-    let (Some(reg), Some(t)) = (panel, term) else {
-        return None;
-    };
-    let agent_kind = crate::sync::conversation::agent_kind_from_sync_panel(reg.summary.kind)?;
-    let mut tracker = crate::ConversationScrollTracker::default();
-    let snapshot = t.extract_conversation_snapshot(&mut tracker);
-    let alt = snapshot.is_alternate_screen();
-    let doc = (!alt).then(|| {
-        let lines = snapshot.into_terminal_lines();
-        horizon_conversation::document::build(agent_kind, &lines, None)
-    });
-    let state = crate::derive_agent_state(doc.as_ref(), t.process_life(), alt);
-    let err = crate::validate_remote_raw_bytes(state, remote_kind).err()?;
-    let detail = err.to_string();
-    if let Some(ClientInputPayload::RawBytes(bytes)) = &inp.payload {
-        held_inputs.record_refused_paste(&inp.target_panel_id, &inp.device_id, bytes, detail.clone(), now);
-    }
-    Some(detail)
 }
 
 pub(super) fn resolve_input_bytes(inp: &ClientInput, prompt: Option<&SyncActivePrompt>) -> Option<Vec<u8>> {
