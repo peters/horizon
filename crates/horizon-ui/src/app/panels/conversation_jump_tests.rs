@@ -388,7 +388,8 @@ fn half_drawn(agent: &mut Agent, rig: &mut Rig) {
         let middle = erased + bytes[erased..].find("point 004").unwrap_or(0);
         rig.write_part(&bytes[..erased]);
         rig.write_part(&bytes[erased..middle]);
-        rig.write(&bytes[middle..]);
+        rig.write_part(&bytes[middle..]);
+        rig.run_to_rest();
     }
 }
 
