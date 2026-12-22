@@ -12,6 +12,17 @@ use std::time::Instant;
 
 use super::{ComposerPtyWrite, HorizonApp, live_panel_agent_state_from_board};
 
+/// Whether the system still brings the text of a paste for `panel`.
+pub(in crate::app) fn native_paste_pending(ctx: &Context, panel: PanelId) -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::input::ObservedKeyboardInputs::pending_native_paste(ctx, panel);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (ctx, panel);
+        false
+    }
+}
+
 impl HorizonApp {
     pub(in crate::app) fn write_composer_pty_bytes(
         &mut self,
@@ -103,10 +114,7 @@ impl HorizonApp {
         if let Some(draft) = draft
             && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
         {
-            #[cfg(target_os = "linux")]
-            let pasting = crate::input::ObservedKeyboardInputs::pending_native_paste(ctx, panel_id);
-            #[cfg(not(target_os = "linux"))]
-            let pasting = false;
+            let pasting = native_paste_pending(ctx, panel_id);
             composer.keep_after_canceled_enter(ctx, pasting, draft);
         }
     }
@@ -148,8 +156,11 @@ impl HorizonApp {
                 terminal.write_input_with_receipt(bytes)
             });
         let refused = matches!(result, SyncInputDispatch::Refused);
+        let reason = composer.deliveries.waiting_refusal(target).filter(|_| refused);
         if !composer.deliveries.finish(result, now) {
-            composer.set_submit_error("Delivery unknown. Check the terminal before sending again.");
+            composer.set_submit_error(
+                reason.unwrap_or_else(|| "Delivery unknown. Check the terminal before sending again.".to_owned()),
+            );
         }
         !refused
     }

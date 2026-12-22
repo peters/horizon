@@ -3,16 +3,18 @@
 //! A message and its Enter travel as separate raw inputs, and the away device decides from a screen that can
 //! be old. The home therefore reads the live terminal before each part. An ordinary message must not reach an
 //! open question, permission prompt or overlay, where its Enter chooses the option under the cursor. An own
-//! answer must not reach another option, another prompt or the message field.
+//! answer must not reach another option, another prompt or the message field. A new message must not reach a
+//! field that already holds text, because the agent would read both as one message.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::composer::{BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
+use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_controls};
 use horizon_conversation::{ComposerError, QuestionCardForm, QuestionFocus};
 use horizon_sync_protocol::{ClientInput, ClientInputPayload, PromptDecision};
 
-use super::{HeldPanelInputs, PasteEndKind, classify_paste_chunk_end, update_paste_tail};
+use super::{HeldPanelInputs, InputTime, PasteEndKind, classify_paste_chunk_end, update_paste_tail};
 use crate::PanelAgentState;
 use crate::sync::SyncPanelRegistration;
 
@@ -21,6 +23,8 @@ use crate::sync::SyncPanelRegistration;
 const MESSAGE_ENTER_WINDOW: Duration = Duration::from_secs(30);
 /// How long the screen can still show the option row after the keys of an own answer arrived.
 const ROW_PAINT_TIME: Duration = Duration::from_secs(1);
+/// How long the field can still show the last message after its Enter arrived.
+const FIELD_CLEAR_TIME: Duration = Duration::from_secs(1);
 const MAX_OPEN_MESSAGES: usize = 256;
 
 type SenderKey = (String, String);
@@ -51,7 +55,11 @@ struct OpenMessage {
 
 /// The messages that wait for their next part, by panel and device.
 #[derive(Default)]
-pub(super) struct OpenMessages(HashMap<SenderKey, OpenMessage>);
+pub(super) struct OpenMessages {
+    open: HashMap<SenderKey, OpenMessage>,
+    /// When the Enter of the last message went to each panel.
+    entered: HashMap<String, Instant>,
+}
 
 /// One input as a part of a composer message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +81,7 @@ enum Part {
 impl OpenMessages {
     /// Take the message that `key` left open, and read `bytes` as its next part or as a new message.
     fn read(&mut self, key: &SenderKey, bytes: &[u8], now: Instant) -> Option<(Part, Option<OpenMessage>)> {
-        let open = self.0.remove(key).filter(|open| now < open.expires_at);
+        let open = self.open.remove(key).filter(|open| now < open.expires_at);
         let part = match open.as_ref().map(|open| open.stage) {
             Some(Stage::InPaste) => Part::PasteRest,
             Some(Stage::AwaitingEnter) if bytes == SUBMIT_ENTER_BYTES => Part::Enter,
@@ -83,10 +91,23 @@ impl OpenMessages {
     }
 
     fn keep(&mut self, key: SenderKey, message: OpenMessage, now: Instant) {
-        self.0.retain(|_, open| now < open.expires_at);
-        if self.0.len() < MAX_OPEN_MESSAGES {
-            self.0.insert(key, message);
+        self.open.retain(|_, open| now < open.expires_at);
+        if self.open.len() < MAX_OPEN_MESSAGES {
+            self.open.insert(key, message);
         }
+    }
+
+    fn note_enter(&mut self, panel_id: &str, now: Instant) {
+        self.entered.retain(|_, at| now < *at + FIELD_CLEAR_TIME);
+        if self.entered.len() < MAX_OPEN_MESSAGES {
+            self.entered.insert(panel_id.to_owned(), now);
+        }
+    }
+
+    fn field_can_be_old(&self, panel_id: &str, now: Instant) -> bool {
+        self.entered
+            .get(panel_id)
+            .is_some_and(|at| now < *at + FIELD_CLEAR_TIME)
     }
 }
 
@@ -114,14 +135,18 @@ pub(super) fn refusal(
     now: Instant,
 ) -> Option<String> {
     let key = (input.target_panel_id.clone(), input.device_id.clone());
+    let time = InputTime {
+        arrived: now,
+        sent_at_ms: input.created_at_ms,
+    };
     let (part, open, bytes) = match &input.payload {
         Some(ClientInputPayload::RawBytes(_)) if input.direct_terminal_input => {
-            held.messages.0.remove(&key);
+            held.messages.open.remove(&key);
             return None;
         }
         Some(ClientInputPayload::RawBytes(bytes)) => {
-            if let Some(detail) = held.check_refused_paste_continuation(&key.0, &key.1, bytes, now) {
-                held.messages.0.remove(&key);
+            if let Some(detail) = held.check_refused_paste_continuation(&key.0, &key.1, bytes, time) {
+                held.messages.open.remove(&key);
                 return Some(detail);
             }
             let read = held.messages.read(&key, bytes, now);
@@ -137,10 +162,24 @@ pub(super) fn refusal(
         }
         _ => return None,
     };
-    let state = live_state(panel?, terminal?)?;
+    let (state, field) = live_screen(panel?, terminal?)?;
+    let starts_message = match part {
+        Part::PasteStart { .. } | Part::Reply => true,
+        // A device can send one line in more than one input. Its own text is then in the field.
+        Part::PlainText => open.is_none(),
+        Part::PasteRest | Part::Enter | Part::Digit(_) => false,
+    };
+    let field = if starts_message && !held.messages.field_can_be_old(&key.0, now) {
+        field
+    } else {
+        AgentInputField::Unavailable
+    };
     let (answer, tail) = open.map_or((None, Vec::new()), |open| (open.answer, open.tail));
-    match verdict(part, bytes, state, answer, now) {
+    match verdict(part, bytes, state, &field, answer, now) {
         Ok(answer) => {
+            if matches!(part, Part::Enter | Part::Reply) {
+                held.messages.note_enter(&key.0, now);
+            }
             if let Some((stage, tail)) = next_stage(part, bytes, tail, answer) {
                 let expires_at = now + MESSAGE_ENTER_WINDOW;
                 let message = OpenMessage {
@@ -156,9 +195,9 @@ pub(super) fn refusal(
         Err(error) => {
             let detail = error.to_string();
             match part {
-                Part::PlainText => held.refuse_enter_of_plain_text(key, detail.clone(), now),
+                Part::PlainText => held.refuse_enter_of_plain_text(key, detail.clone(), time),
                 Part::PasteStart { .. } | Part::PasteRest | Part::Enter => {
-                    held.record_refused_paste(&key.0, &key.1, bytes, detail.clone(), now);
+                    held.record_refused_paste(&key.0, &key.1, bytes, detail.clone(), time);
                 }
                 Part::Digit(_) | Part::Reply => {}
             }
@@ -189,6 +228,7 @@ fn verdict(
     part: Part,
     bytes: &[u8],
     state: PanelAgentState,
+    field: &AgentInputField,
     answer: Option<OwnAnswer>,
     now: Instant,
 ) -> Result<Option<OwnAnswer>, ComposerError> {
@@ -201,7 +241,8 @@ fn verdict(
             _ => None,
         });
     }
-    crate::validate_remote_raw_bytes(state, crate::RemoteTerminalInputKind::ComposerSubmit)?;
+    let kind = crate::RemoteTerminalInputKind::ComposerSubmit;
+    crate::validate_remote_raw_bytes_with_input_field(state, kind, field, false)?;
     let question = match state {
         PanelAgentState::QuestionOpen(question) if question != QuestionCardForm::Queued => question,
         // The question of this own answer closed. The text would become a message to the agent.
@@ -256,20 +297,28 @@ fn reply_names_the_option(reply: &[u8], form: QuestionCardForm) -> bool {
     matches!(reply.trim_ascii(), [digit] if (0..option_count).any(|option| form.option_digit(option) == Some(*digit)))
 }
 
-fn live_state(panel: &SyncPanelRegistration, terminal: &crate::SyncTerminalHandle) -> Option<PanelAgentState> {
+/// The state of the agent and the text of its input field, from one copy of the live screen.
+fn live_screen(
+    panel: &SyncPanelRegistration,
+    terminal: &crate::SyncTerminalHandle,
+) -> Option<(PanelAgentState, AgentInputField)> {
     let kind = crate::sync::conversation::agent_kind_from_sync_panel(panel.summary.kind)?;
     let mut tracker = crate::ConversationScrollTracker::default();
     let snapshot = terminal.extract_conversation_snapshot(&mut tracker);
     let is_alternate_screen = snapshot.is_alternate_screen();
-    let document = (!is_alternate_screen).then(|| {
-        let lines = snapshot.into_terminal_lines();
-        horizon_conversation::document::build(kind, &lines, None)
-    });
-    Some(crate::derive_agent_state(
-        document.as_ref(),
-        terminal.process_life(),
-        is_alternate_screen,
-    ))
+    let (document, field) = if is_alternate_screen {
+        (None, AgentInputField::Unavailable)
+    } else {
+        let extracted = snapshot.into_terminal_lines_with_hrows();
+        let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
+        let field = extract_agent_controls(kind, &extracted.lines, screen_start).input_field;
+        (
+            Some(horizon_conversation::document::build(kind, &extracted.lines, None)),
+            field,
+        )
+    };
+    let state = crate::derive_agent_state(document.as_ref(), terminal.process_life(), is_alternate_screen);
+    Some((state, field))
 }
 
 #[cfg(test)]

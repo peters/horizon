@@ -90,7 +90,10 @@ impl ComposerWidgetState {
         let hold = offline
             .map(|message| SubmitHold::Offline { message, pasting })
             .or(pasting.then_some(SubmitHold::Pasting))
-            .or(self.unsent.full().then_some(SubmitHold::DraftsFull));
+            .or(self
+                .unsent
+                .full(self.deliveries.outstanding())
+                .then_some(SubmitHold::DraftsFull));
         if self.submit_hold == Some(SubmitHold::Pasting)
             && self.submit_hold != hold
             && self.submit_error() == Some(SubmitHold::Pasting.message())

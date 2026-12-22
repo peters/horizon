@@ -2015,6 +2015,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       to check slow, failed and late outcomes. Trigger a model switch
       before the key in `sync_refused_delayed_enter_keeps_the_unsent_message_and_the_next_draft`.
       The receiver gets only the paste. Both drafts remain available.
+  11. Open a permission prompt on the home and send a message from the
+      paired desktop before its panel shows the prompt (`CONV-163`).
+      Result: the message comes back to the field with the reason of the
+      home. Repeat with a new draft in the field. The new draft stays, and
+      the refused message is in the list of unsent messages.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
   image from the clipboard (repeat on a local panel and on an away mirror panel).
   Try an 11th file and a file above 20 MB. Result: each picture tile shows a

@@ -6,6 +6,7 @@ use egui::{Align2, CursorIcon, Event, FontId, Id, Key, Role, Sense, TextEdit, Ui
 use horizon_conversation::{ComposerDraft, ComposerLimits};
 
 use super::ComposerWidgetState;
+use super::delivery::Target;
 use super::input::{return_focus_to_composer, set_cursor_to_end};
 use super::paint::CTRL_SIZE;
 use crate::theme;
@@ -23,8 +24,9 @@ impl UnsentDrafts {
         self.0.is_empty()
     }
 
-    pub(super) fn full(&self) -> bool {
-        self.0.len() >= ComposerLimits::MAX_HISTORY_ENTRIES
+    /// `outstanding` messages can still come back and need a place.
+    pub(super) fn full(&self, outstanding: usize) -> bool {
+        self.0.len() + outstanding >= ComposerLimits::MAX_HISTORY_ENTRIES
     }
 }
 
@@ -73,6 +75,17 @@ impl ComposerWidgetState {
             self.unsent.0.push_back(draft);
         } else {
             self.restore_draft_if_empty(draft);
+        }
+    }
+
+    /// Give back the messages that the home of a mirrored panel refused, with its reason.
+    /// `pasting` says that the system still brings the text of a paste.
+    pub(crate) fn take_back_refused(&mut self, ctx: &egui::Context, pasting: bool, target: Option<Target<'_>>) {
+        for refused in self.deliveries.take_refused(target) {
+            if let Some(draft) = refused.draft {
+                self.keep_after_canceled_enter(ctx, pasting, draft);
+            }
+            self.set_submit_error(refused.reason);
         }
     }
 
@@ -312,7 +325,7 @@ mod tests {
         assert_eq!(actions.len(), 0);
         assert_eq!(state.history.len(), 0);
         assert_eq!(state.draft, draft("East"));
-        assert!(state.unsent.full());
+        assert!(state.unsent.full(0));
         state.draft = ComposerDraft::new();
         assert!(state.rotate_unsent_drafts(&ctx, Id::unique("field"), Direction::Next));
         assert_eq!(state.draft, draft("0"));

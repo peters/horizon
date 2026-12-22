@@ -30,9 +30,26 @@ const AGY_TEXT_FIELD: &str = screen!("agy-1-6-2-own-answer-open");
 const AGY_COMMAND: &str = screen!("agy-1-6-2-command");
 const IDLE: &str = "\x1b[2m• \x1b[0mAll done.\n";
 
+const CLAUDE_FIELD: &str = concat!(
+    "\x1b[2m⏺ \x1b[0mAll done.\n\n",
+    "────────────────────────────────────────\n",
+    "❯ DRAFT\n",
+    "────────────────────────────────────────\n",
+    "  ? for shortcuts\n"
+);
+const CODEX_FIELD: &str = "\x1b[2m• \x1b[0mAll done.\n\n› DRAFT\n\n  gpt-5.5 low · /work\n";
+const AGY_FIELD: &str = concat!(
+    "  All done.\n\n",
+    "────────────────────────────────────────\n",
+    "> DRAFT\n",
+    "────────────────────────────────────────\n",
+    "? for shortcuts                Gemini\n"
+);
+
 const PASTE: &[u8] = b"\x1b[200~Fig\x1b[201~";
 const KEY_AND_PASTE: &[u8] = b"4\x1b[200~Fig\x1b[201~";
 const CHOOSE: &str = "this question card does not accept typed text; choose an option or switch to Terminal";
+const FIELD_NOT_EMPTY: &str = "the terminal input field is not empty; clear it in Terminal view before sending";
 const CHANGED: &str = "terminal state changed before Enter was sent; check the terminal before retrying";
 
 struct Home {
@@ -184,6 +201,58 @@ fn sync_message_without_a_prompt_keeps_its_enter() {
         assert_eq!(home.send(b"\r"), Ok(()));
         assert_eq!(home.writes(), [message, b"\r"].concat());
     }
+}
+
+#[test]
+fn sync_message_never_joins_the_text_of_the_home_field() {
+    for (kind, field) in [
+        (PanelKind::Claude, CLAUDE_FIELD),
+        (PanelKind::Codex, CODEX_FIELD),
+        (PanelKind::Agy, AGY_FIELD),
+    ] {
+        for message in [PASTE, b"Fig"] {
+            let mut home = Home::new(kind, &field.replace("DRAFT", "left over"));
+            assert_eq!(home.send(message), refused(FIELD_NOT_EMPTY), "{kind:?}");
+            assert_eq!(home.send(b"\r"), refused(FIELD_NOT_EMPTY), "{kind:?}");
+            assert!(home.writes().is_empty());
+            // The person cleared the field in the terminal and sends again.
+            home.show(&field.replace("DRAFT", ""));
+            home.wait(Duration::from_secs(2));
+            assert_eq!(home.send(message), Ok(()), "{kind:?}");
+            home.show(&field.replace("DRAFT", "Fig"));
+            assert_eq!(home.send(b"\r"), Ok(()), "{kind:?}");
+            assert_eq!(home.writes(), [message, b"\r"].concat());
+        }
+    }
+}
+
+#[test]
+fn sync_next_message_waits_for_no_repaint_of_the_field() {
+    let mut home = Home::new(PanelKind::Claude, &CLAUDE_FIELD.replace("DRAFT", ""));
+    assert_eq!(home.send(PASTE), Ok(()));
+    home.show(&CLAUDE_FIELD.replace("DRAFT", "Fig"));
+    assert_eq!(home.send(b"\r"), Ok(()));
+    // The screen still shows the first message.
+    home.wait(Duration::from_millis(900));
+    assert_eq!(home.send(PASTE), Ok(()));
+    assert_eq!(home.send(b"\r"), Ok(()));
+    // The first message did not leave the field.
+    home.wait(Duration::from_millis(1_100));
+    assert_eq!(home.send(PASTE), refused(FIELD_NOT_EMPTY));
+}
+
+#[test]
+fn sync_text_in_more_than_one_input_and_a_grey_suggestion_pass() {
+    let mut home = Home::new(PanelKind::Claude, &CLAUDE_FIELD.replace("DRAFT", ""));
+    assert_eq!(home.send(b"Fig and"), Ok(()));
+    home.show(&CLAUDE_FIELD.replace("DRAFT", "Fig and"));
+    assert_eq!(home.send(b" plum"), Ok(()));
+    assert_eq!(home.send(b"\r"), Ok(()));
+    let mut home = Home::new(
+        PanelKind::Claude,
+        &CLAUDE_FIELD.replace("DRAFT", "\x1b[2mrun the tests\x1b[0m"),
+    );
+    assert_eq!(home.send(PASTE), Ok(()));
 }
 
 #[test]

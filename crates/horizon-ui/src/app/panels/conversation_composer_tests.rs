@@ -31,6 +31,7 @@ mod pasted_image;
 mod permission_card;
 mod prompt_suggestion;
 mod question_submit;
+mod refused_delivery;
 mod scroll_anchor_idle;
 mod stop_guard_matrix;
 mod stop_recovery;

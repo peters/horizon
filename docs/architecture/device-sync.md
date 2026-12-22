@@ -1580,12 +1580,26 @@ a reply to a hook prompt.
   the same question is sufficient.
 - A reply to a hook prompt can also be the number of an option when the form
   has only one question.
+- The start of an ordinary message is refused when the input field of the
+  agent already has text. The away device cannot see that text. Without this
+  rule, the agent read the text and the message as one message. A grey
+  suggestion is not text. For 1 second after the Enter of the last message,
+  the screen can still show that message, so the home does not apply the rule.
+  A device can send one line in more than one input, so its own text in the
+  field is permitted until the Enter.
+- After a refused text, its Enter is refused too. A slow network can hold the
+  Enter back. The home therefore compares the times of the sender also: an
+  Enter that the device made less than 1 second after the text belongs to it,
+  for up to 30 seconds. Otherwise a late Enter would answer the prompt that
+  caused the refusal.
 - A refusal writes no byte and gives the reason. The text that arrived before
   a refused Enter stays in the terminal, and the reason tells the person to
   look there.
 
-Limits: one character without a paste mark is a key, because the home cannot
-know its purpose. Escape, arrows, Tab, Enter without a message and
+Limits: after **Stop**, an agent can put the stopped message back in its
+field. Then the next message from an away device is refused until a person
+clears the field in the Terminal view. One character without a paste mark is
+a key, because the home cannot know its purpose. Escape, arrows, Tab, Enter without a message and
 Terminal-view input (`SYNC-167`) also stay direct input. The home cannot see a
 prompt that the agent did not paint yet. The waiting Codex notice is not an
 open question, so messages continue to pass there.
@@ -1595,7 +1609,8 @@ recorded screens of the three agents. For example,
 `sync_ordinary_message_never_reaches_an_open_question` and
 `sync_enter_of_an_earlier_message_never_answers_a_new_prompt` show the
 refusals. `sync_own_answer_in_separate_inputs_keeps_its_enter` shows the
-normal case. [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is
+normal case. `sync_message_never_joins_the_text_of_the_home_field` shows the
+refusal for a used field and the send after a person cleared it. [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is
 the procedure.
 
 **Terminal-view input (`SYNC-167`).** The home cannot tell from the bytes
