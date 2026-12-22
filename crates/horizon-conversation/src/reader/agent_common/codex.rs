@@ -151,7 +151,7 @@ pub(crate) fn is_codex_footer_line(plain: &str, terminal_line: &TerminalLine) ->
     {
         return false;
     }
-    if is_agent_footer_hint(plain, AgentKind::Codex) {
+    if is_agent_footer_hint(plain, AgentKind::Codex) || is_shell_mode_label(plain, terminal_line) {
         return true;
     }
     let lower = trimmed.to_lowercase();
@@ -164,6 +164,16 @@ pub(crate) fn is_codex_footer_line(plain: &str, terminal_line: &TerminalLine) ->
     trimmed.contains(" · ")
         && (lower.contains("% left") || lower.contains("% used") || lower.contains("window"))
         && plain.starts_with("  ")
+}
+
+/// The colored `Shell mode` label at the right edge below the input box.
+fn is_shell_mode_label(plain: &str, terminal_line: &TerminalLine) -> bool {
+    trim_spaces(plain) == "Shell mode"
+        && plain.starts_with("  ")
+        && plain
+            .find('S')
+            .and_then(|start| run_at_byte(terminal_line, start))
+            .is_some_and(|run| run.fg != TerminalColor::DefaultForeground)
 }
 
 /// Locate the live Codex input box at the tail of `plain_slice`, if present.
@@ -415,20 +425,34 @@ fn locate_codex_composer_above_footer(
     None
 }
 
+/// The marker that the live input box draws instead of `›`: `»` for the ultra
+/// effort and `!` for a shell command. A submitted turn never has it, and the
+/// marker has a color of its own.
+#[must_use]
+pub(crate) fn special_field_marker(plain: &str) -> Option<char> {
+    let marker = plain.chars().next().filter(|ch| matches!(ch, '»' | '!'))?;
+    let rest = &plain[marker.len_utf8()..];
+    (rest.is_empty() || rest.starts_with([' ', '\u{00A0}'])).then_some(marker)
+}
+
 /// The truecolor field can use the same foreground as a submitted turn.
 /// Only the live marker drops bold before the space inside the shaded band.
 fn is_rgb_field_marker(line: &TerminalLine, band_bg: TerminalColor) -> bool {
-    if !matches!(band_bg, TerminalColor::Rgb(..)) || codex_prompt_prefix_len(&line.text).is_none() {
+    let special = special_field_marker(&line.text);
+    if !matches!(band_bg, TerminalColor::Rgb(..))
+        || (special.is_none() && codex_prompt_prefix_len(&line.text).is_none())
+    {
         return false;
     }
-    let Some((marker, space)) = run_at_byte(line, 0).zip(run_at_byte(line, '›'.len_utf8())) else {
+    let marker_len = special.unwrap_or('›').len_utf8();
+    let Some((marker, space)) = run_at_byte(line, 0).zip(run_at_byte(line, marker_len)) else {
         return false;
     };
+    let has_marker_color = special.is_some()
+        || (matches!(marker.fg, TerminalColor::Rgb(..)) && !is_chromatic_color(marker.fg) && space.fg == marker.fg);
     marker.attributes == CellAttributes::BOLD
         && space.attributes.is_empty()
-        && matches!(marker.fg, TerminalColor::Rgb(..))
-        && !is_chromatic_color(marker.fg)
-        && space.fg == marker.fg
+        && has_marker_color
         && !line.has_links()
         && full_row_band_bg(line) == Some(band_bg)
 }
@@ -652,8 +676,10 @@ fn strip_codex_slash_popup(
     let mut saw_selected = false;
     let mut saw_slash_row = false;
     let mut saw_continuation = false;
-    let composer_has_slash = composer_prompt
-        .is_some_and(|p| codex_prompt_prefix_len(p).is_some_and(|len| trim_spaces(&p[len..]).starts_with('/')));
+    let composer_has_slash = composer_prompt.is_some_and(|p| {
+        p.strip_prefix(['›', '»'])
+            .is_some_and(|draft| trim_spaces(draft).starts_with('/'))
+    });
 
     for idx in (min_idx..=last).rev() {
         let p = &plain_slice[idx];

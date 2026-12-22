@@ -4023,6 +4023,15 @@ Compare incremental reads with a full read after each change.
    with truecolor enabled. Keep the submitted turn, live draft, status and
    repeated queued entries separate. A colored selection, linked row or
    ordinary quote must never identify the live RGB field.
+   Codex changes the marker of the live field. It shows `»` for the ultra
+   effort and `!` for a shell command. Accept these two markers only on
+   the neutral RGB band, in bold, with a plain space after them. The shell
+   field keeps the `!` in the draft, because the program runs the text and
+   does not send it to the model. The `Shell mode` label belongs to the
+   footer. `special_live_markers_are_the_input_box` checks the draft, the
+   status and the reply for both markers.
+   `special_markers_need_the_band_and_a_plain_space` keeps a quoted marker
+   in the reply.
    A different label, a URL
    without OSC 8 and a target that
    fails the HTTPS check stay plain text

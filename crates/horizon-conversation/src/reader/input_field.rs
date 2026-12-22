@@ -7,7 +7,7 @@
 //! the composer and cleared with screen-confirmed emptiness.
 
 use crate::model::{AgentKind, PermissionPromptKind};
-use crate::reader::agent_common::codex::locate_codex_composer_span;
+use crate::reader::agent_common::codex::{locate_codex_composer_span, special_field_marker};
 use crate::reader::agent_common::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, is_dim_placeholder};
 use crate::reader::claude::{self, input_box_span, is_queue_edit_hint};
 use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
@@ -190,7 +190,13 @@ fn extract_codex_input_field(
     if !has_continuations && is_agent_empty_prompt(first_plain) {
         return (AgentInputField::Empty, None);
     }
-    let first_body = strip_prompt_lead(trim_spaces(first_plain), '›');
+    let shown = trim_spaces(first_plain);
+    let marker = special_field_marker(shown).unwrap_or('›');
+    let first_body = strip_prompt_lead(shown, marker);
+    if marker == '!' {
+        // The program keeps the `!` of a shell command outside the text.
+        return (collect_field_lines(&format!("!{first_body}"), cont_plain, 2), None);
+    }
     if is_all_dim_suggestion_span(first_term, cont_terms, true) {
         let on_screen = slice_start + span.prompt_idx >= screen_start;
         let suggestion = on_screen

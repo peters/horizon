@@ -105,7 +105,7 @@ fn classify_first_line_dim(line: &TerminalLine) -> FirstLineDimKind {
                 break;
             }
             col += w;
-            if !saw_body_cell && matches!(ch, ' ' | '\u{00A0}' | '›' | '>' | '❯') {
+            if !saw_body_cell && matches!(ch, ' ' | '\u{00A0}' | '›' | '»' | '>' | '❯') {
                 continue;
             }
             if matches!(ch, ' ' | '\u{00A0}') {
@@ -197,7 +197,7 @@ pub(crate) fn is_dim_placeholder_line(line: &TerminalLine) -> bool {
             if col + w > 80 {
                 return false;
             }
-            if !matches!(ch, ' ' | '\u{00A0}' | '›' | '>' | '❯') {
+            if !matches!(ch, ' ' | '\u{00A0}' | '›' | '»' | '>' | '❯') {
                 return is_dim_style(run.attributes, run.fg, run.bg);
             }
             col += w;
@@ -318,10 +318,10 @@ fn line_has_italic_body(line: &TerminalLine) -> bool {
     line.runs.iter().any(|run| {
         !is_suggestion_dim_style(run.attributes, run.fg, run.bg)
             && is_dim_style(run.attributes, run.fg, run.bg)
-            && line
-                .text
-                .get(run.start..run.end)
-                .is_some_and(|s| s.chars().any(|ch| !matches!(ch, ' ' | '\u{00A0}' | '›' | '>' | '❯')))
+            && line.text.get(run.start..run.end).is_some_and(|s| {
+                s.chars()
+                    .any(|ch| !matches!(ch, ' ' | '\u{00A0}' | '›' | '»' | '>' | '❯'))
+            })
     })
 }
 
