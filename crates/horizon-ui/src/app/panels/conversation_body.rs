@@ -33,6 +33,7 @@ use super::conversation_find::{self, ConversationFindState, FindPaintSummary, Fi
 use super::conversation_why::{PreparedConversationDoc, WhyFrameInput, WhyGoalFrame, show_why_strip_row};
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::{ViewColumns, ViewPlacement};
+use crate::conversation_view::why_strip::SUMMARY_LINE;
 use crate::conversation_view::{
     ConversationView, ConversationViewOptions, NavPageInputs, dispatch_conversation_nav_actions,
     take_conversation_nav_actions,
@@ -169,7 +170,6 @@ pub(super) fn show_conversation_body(
     conversation_pty_policy: ConversationPtyPolicy,
     keyboard: TerminalKeyboardContext<'_>,
 ) -> ConversationBodyOutcome {
-    const SUMMARY_LINE: f32 = 18.0;
     let is_remote = remote_sync.is_some();
     let display = remote_sync
         .and_then(|(sub, node, remote)| ConversationView::remote_display(Some(conversation_view), sub, node, remote));

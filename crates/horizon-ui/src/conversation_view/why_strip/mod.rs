@@ -50,6 +50,9 @@ pub use started_with::StartedWithPaintProbe;
 
 /// Fixed height of the closed/header why strip at body zoom 1.0 (logical points).
 pub const WHY_STRIP_HEIGHT: f32 = 34.0;
+/// Least height at zoom 1.0 that shows the one line of a closed strip whole,
+/// with its accents and descenders.
+pub const SUMMARY_LINE: f32 = 18.0;
 /// Left-edge status bar width at zoom 1.0 (logical points).
 const EDGE_BAR_WIDTH: f32 = 3.0;
 /// Fraction of the edge color blended into `PANEL_BG` for the strip fill (A3).
@@ -372,7 +375,13 @@ impl WhyStripState {
             let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
             self.last_strip_screen_rect = Some(to_global.map_or(input.strip_rect, |t| t * input.strip_rect));
         }
-        if input.summary.is_empty() || input.strip_rect.height() < 1.0 || input.strip_rect.width() < 1.0 {
+        // An open card can leave less than one line. An empty row is better than a cut one.
+        let least_height = if self.open {
+            1.0
+        } else {
+            SUMMARY_LINE * style::clamp_zoom(input.zoom) - 0.1
+        };
+        if input.summary.is_empty() || input.strip_rect.height() < least_height || input.strip_rect.width() < 1.0 {
             self.close();
             return outcome;
         }

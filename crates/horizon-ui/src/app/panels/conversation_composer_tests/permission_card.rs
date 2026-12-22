@@ -1,5 +1,5 @@
 use egui::{Event, Key, Modifiers, PointerButton};
-use horizon_core::{PanelKind, PanelView, active_permission};
+use horizon_core::{ConversationTextSize, PanelKind, PanelView, active_permission};
 
 use super::{
     IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, collect_texts, frame, take_writes,
@@ -294,4 +294,55 @@ fn permission_card_space_and_tab_do_not_break_option_key() {
         vec![b"1".to_vec()],
         "option key 1 after Space and Tab must write exact option bytes"
     );
+}
+
+/// An open card can leave the summary above it less than one line of text.
+/// The row then stays empty and never shows a cut line.
+#[test]
+fn the_summary_above_an_open_card_is_whole_or_not_shown() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    ctx.set_fonts(crate::app::bootstrap::configure_fonts());
+    let (id, _writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        CLAUDE_CMD_PERMISSION,
+        [40.0, 40.0],
+        [520.0, 560.0],
+    );
+    let panel = app.board.panel_mut(id).expect("panel");
+    let _ = panel.set_conversation_text_size(ConversationTextSize::from_percent(150));
+    let _ = wait_for_doc(&ctx, &mut app, id);
+    let (mut whole, mut hidden) = (0, 0);
+    for step in 0_u8..80 {
+        let height = 220.0 + 4.0 * f32::from(step);
+        app.board.panel_mut(id).expect("panel").layout.size = [520.0, height];
+        let _ = frame(&ctx, &mut app, Vec::new());
+        let _ = frame(&ctx, &mut app, Vec::new());
+        let output = frame(&ctx, &mut app, Vec::new());
+        let strip = app.panel_render_caches.conversation_views[&id]
+            .why_strip()
+            .last_strip_screen_rect()
+            .expect("summary row");
+        let mut shown = false;
+        for shape in &output.shapes {
+            let egui::Shape::Text(text) = &shape.shape else {
+                continue;
+            };
+            let ink = text.visual_bounding_rect();
+            if text.galley.text().contains("Clean build_dir.") && strip.expand(1.0).contains(ink.center()) {
+                shown = true;
+                assert!(
+                    shape.clip_rect.contains_rect(ink),
+                    "height {height}: {ink:?} is cut by {:?}",
+                    shape.clip_rect
+                );
+            }
+        }
+        if shown {
+            whole += 1;
+        } else {
+            hidden += 1;
+        }
+    }
+    assert!(whole > 0 && hidden > 0, "{whole} whole, {hidden} hidden");
 }

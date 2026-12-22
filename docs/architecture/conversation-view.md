@@ -4472,6 +4472,10 @@ The **WHY** strip and sheet in a short panel (`CONV-66`, `CONV-103`)
   on its first frame and on later frames. The field keeps focus and the
   draft stays in place. See
   `short_working_panel_keeps_the_closed_summary_legible_through_a_refusal`.
+- Open a permission card at 150 % text size in a panel 520 points wide. Make
+  the panel higher from 220 points in small steps. The row shows the whole
+  quote or it stays empty. It never shows a cut line. See
+  `the_summary_above_an_open_card_is_whole_or_not_shown`.
 - At a height of 640 points, the sheet opens below the strip. A long list
   scrolls inside the sheet. The strip and the transcript stay in place.
   See `why_sheet_scrolls_inside_the_body_and_returns_focus_on_close`.
