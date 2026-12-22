@@ -2,7 +2,7 @@
 //! text, the options and the actions, and the card of a queued question.
 
 use egui::{CornerRadius, FontId, Margin, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use horizon_conversation::{ComposerAction, Question, escape_untrusted_display_text};
+use horizon_conversation::{ComposerAction, Question, QuestionTab, escape_untrusted_display_text};
 use horizon_core::CardNoticeTone;
 
 use super::card_space::{
@@ -207,13 +207,7 @@ fn static_tabs(question: &Question) -> RichText {
     let tab_line = question
         .tabs
         .iter()
-        .map(|tab| {
-            if tab.answered {
-                format!("[x] {}", tab.title)
-            } else {
-                format!("[ ] {}", tab.title)
-            }
-        })
+        .map(QuestionTab::label)
         .collect::<Vec<_>>()
         .join("  ·  ");
     RichText::new(tab_line).size(TAB_TEXT_SIZE).color(theme::FG_DIM())
@@ -229,14 +223,9 @@ fn show_question_tabs(ui: &mut Ui, question: &Question, enabled: bool, actions: 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
         for (idx, tab) in question.tabs.iter().enumerate() {
-            let label = if tab.answered {
-                format!("[x] {}", tab.title)
-            } else {
-                format!("[ ] {}", tab.title)
-            };
             let is_active = active == idx;
             let clickable = can_switch && !is_active;
-            if show_question_tab_chip(ui, &label, is_active, clickable) {
+            if show_question_tab_chip(ui, &tab.label(), is_active, clickable) {
                 actions.push(ComposerAction::SwitchQuestionTab { tab: idx });
             }
         }

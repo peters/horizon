@@ -292,6 +292,35 @@ fn fade_of_a_long_command_stays_inside_the_command_box() {
     }
 }
 
+#[test]
+fn question_tabs_show_a_check_mark_only_for_an_answered_question() {
+    let mut question = long_question();
+    question.tabs = [("Survey area", true), ("Report", false)]
+        .map(|(title, answered)| horizon_conversation::QuestionTab {
+            title: title.to_owned(),
+            answered,
+        })
+        .into();
+    for active in [None, Some(1)] {
+        question.active_tab = active;
+        let mut state = ComposerWidgetState::new();
+        let mut props = ComposerProps::new("question_tabs");
+        props.agent_state = AgentState::Asking;
+        props.question = Some(&question);
+        let (_, texts) = settled(520.0, &mut state, &props);
+        let line: String = texts
+            .iter()
+            .map(|text| text.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            line.contains("\u{2713} Survey area") && line.contains("Report"),
+            "{line}"
+        );
+        assert!(!line.contains("[ ]") && !line.contains("[x]"), "{line}");
+    }
+}
+
 fn queued_question() -> Question {
     Question {
         title: "The agent asks 2 questions".to_owned(),

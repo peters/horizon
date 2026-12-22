@@ -2260,7 +2260,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   bar shows. The multi-question card shows the tabs with the active tab
   highlighted, the `←/→ to switch` hint, the question and the options of the
   first tab. Click an option of the first tab. Result: the card shows the
-  second tab as active, and the first tab shows as answered. Click the first
+  second tab as active, and the first tab has a check mark. Click the first
   tab in the tab strip. Result: the card sends `Left` and returns to the first
   tab. Answer the remaining tabs (including option `2`). Result: the card shows
   **Review your answers** with `Submit` active, one `<tab>: <answer>` row for

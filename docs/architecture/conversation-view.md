@@ -579,7 +579,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   reader keeps the tab bar out of the person bubble and reads the tab titles (a
   title that ends with ` ✔` is answered), the active tab (identified by SGR
   inverse styling on the unique active label), and the question and options of
-  the open tab into a typed question card. The card highlights the active tab,
+  the open tab into a typed question card. An answered tab has a check mark
+  before its title, and an open tab shows only its title, in the composer and
+  in the transcript (`QuestionTab::label`). The card highlights the active tab,
   lets you click an inactive tab to send the recorded `Left` or `Right` arrow
   keys when the active tab is proved, and shows `←/→ to switch` in the hint
   line. A digit answers the open tab, and Claude Code then shows the next tab.
