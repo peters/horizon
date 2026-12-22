@@ -684,3 +684,50 @@ fn the_scroll_bar_of_a_tall_command_is_at_the_right_edge_of_its_box() {
         assert!(gap <= 12.0, "{width} pt: the bar is {gap} pt from the edge of its box");
     }
 }
+
+fn collect_boxes(shape: &egui::Shape, out: &mut Vec<Rect>) {
+    match shape {
+        egui::Shape::Rect(shape) => out.push(shape.rect),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|child| collect_boxes(child, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_short_option_follows_a_wrapped_option_without_an_empty_gap() {
+    const LAST: &str = "No, cancel";
+    let mut prompt = long_scope_prompt();
+    prompt.options[2].label = LAST.to_owned();
+    let mut props = ComposerProps::new("option_wrap_gap");
+    props.agent_state = AgentState::Asking;
+    props.permission_prompt = Some(&prompt);
+    for width in [320.0, 380.0, 520.0] {
+        let mut state = ComposerWidgetState::new();
+        let ctx = egui::Context::default();
+        let _ = run(&ctx, width, Vec::new(), &mut state, &props);
+        let (_, shapes) = run(&ctx, width, Vec::new(), &mut state, &props);
+        let (mut texts, mut boxes) = (Vec::new(), Vec::new());
+        for clipped in &shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut texts);
+            collect_boxes(&clipped.shape, &mut boxes);
+        }
+        let around = |label: &str| {
+            let text = only(&texts, label).rect;
+            let holds = boxes.iter().filter(|outer| outer.contains_rect(text));
+            *holds
+                .min_by(|a, b| a.area().total_cmp(&b.area()))
+                .unwrap_or_else(|| panic!("{label:?} has no box"))
+        };
+        assert!(only(&texts, PERSISTENT_SCOPE).rows > 1, "the option wraps at {width}");
+        let (wrapped, last) = (around(PERSISTENT_SCOPE), around(LAST));
+        let gap = last.top() - wrapped.bottom();
+        assert!((gap - 6.0).abs() < 0.6, "gap {gap} below the wrapped option at {width}");
+        let card = boxes
+            .iter()
+            .filter(|outer| outer.contains_rect(wrapped.expand(2.0)) && outer.contains_rect(last.expand(2.0)))
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .unwrap_or_else(|| panic!("no card box"));
+        let below = card.bottom() - last.bottom();
+        assert!(below < 16.0, "{below} empty points below the last option at {width}");
+    }
+}

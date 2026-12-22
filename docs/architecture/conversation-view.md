@@ -2577,7 +2577,8 @@ The conversation view has a text field below the conversation.
   ellipsis. The label of a permission option wraps inside the option, the
   option becomes higher, and the full area of the option answers a click. A
   permission option that does not fit in the remaining space of a row moves to
-  the next row. An option of a question card has three columns: the selection
+  the next row. Each row has the height of its own options, so a short option
+  below a wrapped option has no empty space above it or below it. An option of a question card has three columns: the selection
   mark, the text, and the key badge. The label and the description wrap in the
   text column, which ends 8 points before the key badge. The selection mark
   and the key badge stay level with the first line of the label. Consequence:
@@ -4516,6 +4517,10 @@ Option text of the cards (`CONV-98`):
 - Boundary case: a click on the second line of a wrapped permission option
   sends that option. Check:
   `conversation_composer::tests::option_wrap::wrapped_permission_option_answers_on_click_in_second_line`.
+- Boundary case: at 320, 380 and 520 points, a short option is 6 points below
+  a wrapped option, and the card ends below the last option without an empty
+  row. Check:
+  `conversation_composer::tests::option_wrap::a_short_option_follows_a_wrapped_option_without_an_empty_gap`.
 - Boundary case: a card with wrapped options that needs most of the body
   gets its full height, and stays inside the body. Check:
   `app::panels::conversation_body::composer::tests::composer_area_uses_message_list_space_before_it_is_cut`.

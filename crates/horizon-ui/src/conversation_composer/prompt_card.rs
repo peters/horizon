@@ -600,6 +600,16 @@ pub(super) fn show_prompt_button(
     show_prompt_button_at(ui, label, key_hint, primary, enabled, row_width, false).0
 }
 
+/// Move to a new row when `width` does not fit in the rest of this one. A row
+/// that egui wraps by itself keeps the height of the row above, so a short
+/// option below a wrapped option would float in empty space.
+fn start_own_row_when_full(ui: &mut Ui, width: f32) {
+    let row_has_items = ui.cursor().left() > ui.max_rect().left();
+    if row_has_items && ui.available_size_before_wrap().x < width {
+        ui.end_row();
+    }
+}
+
 /// Show one option and return its click and its rectangle. `marked` is true
 /// for the choice that waits for the second press of its key.
 fn show_prompt_button_at(
@@ -621,6 +631,7 @@ fn show_prompt_button_at(
     let weight = if primary { Weight::Semibold } else { Weight::Regular };
     let layout = layout_prompt_button(ui, label, key_hint, fg, weight, row_width);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
+    start_own_row_when_full(ui, layout.size.x);
     let (rect, response) = ui.allocate_exact_size(layout.size, sense);
     let label_top = rect.center().y - layout.label.size().y * 0.5;
     let origin = pos2(rect.left() + PROMPT_BUTTON_PAD_LEFT, label_top);
