@@ -917,7 +917,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Each continuation starts with two spaces. A blank ends the title. For `?`,
   a choice bullet follows. For `↪ Re:`, an indented answer follows in
   the same background band, at least 20 columns across on the answer
-  row. Look ahead at most 40 rows including the title. A cut or different
+  row. Look ahead at most 40 rows including the title.
+  A submitted title with its answer also ends a tool above it. The program
+  indents all tool output, so output cannot start in the first column with
+  this band. A `?` title below tool output stays in the output, because it
+  has no band. The program paints the words of the answer. Ignore this text
+  color on the rows of the band, because it gives no proof of code. The band
+  ends at the first row without it. A cut or different
   shape, a prompt from the person, tool output and a code fence keep their
   usual reading. A literal example with exactly this shape can look the
   same. Recognition changes presentation only.

@@ -225,6 +225,8 @@ struct LineFormatState<'a, 'b> {
     tool_has_rail: bool,
     /// First row after the last Codex boundary, notice or question title.
     boundary_rows_end: usize,
+    /// The band of the submitted answer below a question title.
+    answer_band: Option<TerminalColor>,
 }
 
 impl<'a, 'b> LineFormatState<'a, 'b> {
@@ -243,6 +245,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             person_ended_sentence: false,
             tool_has_rail: false,
             boundary_rows_end: 0,
+            answer_band: None,
         }
     }
 
@@ -277,12 +280,13 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
     fn process_line(&mut self, terminal_slice: &[TerminalLine], plain_slice: &[String], body_end: usize, idx: usize) {
         let line_no = self.window_base.saturating_add(idx as u64);
         let plain = &plain_slice[idx];
-        let terminal_line = &terminal_slice[idx];
         let trimmed = trim_spaces(plain);
 
         if idx < self.boundary_rows_end {
             return;
         }
+        let answer = self.answer_row(&terminal_slice[idx], idx);
+        let terminal_line = answer.as_ref().unwrap_or(&terminal_slice[idx]);
         if plain.is_empty() {
             self.handle_blank_line(terminal_line);
             return;
@@ -368,12 +372,10 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             self.builder.start_tool(name, arg, true, line_no);
             return;
         }
-        if self.try_tool_or_result_continuation(plain, terminal_line, line_no)
-            || self.try_person_continuation(plain, terminal_line, trimmed, idx)
+        if !self.try_person_continuation(plain, terminal_line, trimmed, idx)
+            && !self.take_question_title(terminal_slice, &plain_slice[..body_end], idx, line_no)
+            && !self.try_tool_or_result_continuation(plain, terminal_line, line_no)
         {
-            return;
-        }
-        if !self.take_question_title(terminal_slice, &plain_slice[..body_end], idx, line_no) {
             self.append_text_row(plain, terminal_line, line_no);
         }
     }

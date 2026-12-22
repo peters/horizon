@@ -1481,7 +1481,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      with its second mark.
   3. Check that the live queue still shows a single waiting card.
      An open form keeps its existing controls. A fenced example stays
-     code. Run `cargo nextest run --locked -p horizon-conversation --test
+     code. Use one sample where the answer comes directly after a tool.
+     The answer is ordinary text below the tool, not in its output and
+     not in a code box. Run `cargo nextest run --locked -p horizon-conversation --test
      codex_question_history` for the cut, mixed style and update cases.
 - **CV-130** Check the line breaks of an indented example.
   Run `cargo test -p horizon-conversation --test indented_reply`.
