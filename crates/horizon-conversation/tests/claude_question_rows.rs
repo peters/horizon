@@ -251,6 +251,42 @@ fn an_unfinished_diagram_in_a_reply_is_not_a_question() {
     }
 }
 
+/// A reply that still streams has no bottom border yet.
+const CUT_TABLE: [&str; 4] = [
+    "  ┌───────────┬──────────────────────────────────────────────┐",
+    "  │ Bed       │ What to do next in the spring                │",
+    "  ├───────────┼──────────────────────────────────────────────┤",
+    "  │ North bed │ Water it each day until the rain comes back. │",
+];
+
+const CUT_BOX: [&str; 3] = [
+    "  ┌──────────────────────────────────────────────┐",
+    "  │ What to do next in the spring                │",
+    "  │ Water it each day until the rain comes back. │",
+];
+
+#[test]
+fn a_table_or_box_cut_before_its_bottom_border_is_not_a_question() {
+    for all_rows in [CUT_TABLE.as_slice(), CUT_BOX.as_slice()] {
+        for end in 1..=all_rows.len() {
+            let rows = all_rows[..end].join("\n");
+            for agent in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
+                let screen = format!("● The parts:\n\n{rows}");
+                let doc = build(agent, &TerminalLines::from_raw_lines(0, screen.lines()), None);
+                assert_eq!(doc.validate(), Ok(()));
+                assert!(doc.permission_prompt.is_none(), "{agent:?}\n{rows}");
+                assert!(
+                    !doc.blocks
+                        .iter()
+                        .any(|block| matches!(block.body, BlockBody::Question(_))),
+                    "{agent:?}\n{rows}\n{:?}",
+                    doc.blocks
+                );
+            }
+        }
+    }
+}
+
 /// The same rows with an ordinary space are a form that is open.
 #[test]
 fn a_form_below_a_rule_stays_a_prompt() {
