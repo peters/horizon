@@ -1969,8 +1969,8 @@ home to open the form:
   conversation ends with the notice for the same count.
 - The key opens the question form. In the Codex input field the same key moves
   the cursor, and in an open form it selects the next question. It never
-  selects an answer. The person reads the questions in the open form before an
-  answer.
+  selects an answer. The open form then arrives as a question block with its
+  options (CONV-128). The person reads the question before an answer.
 - The capability `conversation-waiting-questions-v1` is in the `Hello` of a home
   that publishes conversations and in the `Welcome` of the hub. A device shows
   the action only when the block has the count and `Welcome` has the

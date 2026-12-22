@@ -196,8 +196,8 @@ input.
   See `docs/review/trust-boundaries/sync-device.md`.
   `ClientInput.direct_terminal_input` (field `12`) is a plain flag. Sanitizing
   keeps it only on `RawBytes` and clears it on every other payload. It gives
-  no authority; the home uses it only to skip the composer paste guard for
-  Terminal-view input (`SYNC-167`). An older peer ignores or drops it.
+  no authority; the home uses it only to skip the composer message guard for
+  Terminal-view input (`SYNC-167`, `SYNC-172`). An older peer ignores or drops it.
 - **The cursor row of a question is a hint, not authority.**
   `ConversationQuestion.focus` (field `9`) tells an away device which row of
   the question the home terminal has the cursor on. An unknown or missing
