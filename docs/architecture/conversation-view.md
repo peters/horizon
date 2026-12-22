@@ -761,7 +761,25 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   table rows to start and end with `|` (`is_pipe_table_row`). Paged and
   incremental joins preserve exact one-shot equivalence through
   `LayoutStability::min_soft_wrap_threshold`, `earliest_max_line_width_line`,
-  and `max_line_width_line`. Stated limits: (1) a tight unspaced block (bullet
+  and `max_line_width_line`.
+  A row that is not a wrapped row can still belong to the same paragraph. The
+  reader joined such a row with a space, unless the row above ended a sentence.
+  Thus a pasted log, a list of names or a short verse became one long line.
+  Now `RowFlow` has three values. `Wrapped` joins with a space. `Authored`
+  keeps the line break. A row is `Authored` when the prompt band proves the
+  width of the turn and the first word of the row fits on the row above with
+  8 columns to spare (`WRAP_MARGIN_COLS`). The margin is necessary because the
+  programs keep some columns free at the right edge. A terminal that is
+  narrower than the rows of the program continues a band row and fills it to
+  the edge, so its width proves nothing. The extraction marks such a line
+  (`mark_soft_wrapped`), and the band then gives no proof. A band with rows of
+  different widths gives no proof either. All other rows are
+  `Unproved` and keep the earlier rule. The test
+  `a_short_row_keeps_the_line_break_of_its_author` examines both speakers, a
+  wrapped row, a turn without a band, a continued band row and paged reads. The
+  test `all_conversation_fixtures_match_through_real_60x50_terminal` examines
+  a terminal that is narrower than the program.
+  Stated limits: (1) a tight unspaced block (bullet
   list, numbered list, syntax-colored code block, or separator-free pipe table)
   with no blank row immediately after a full-width prose row renders as prose
   (prefer prose over breaking a sentence into a table or list); (2) in

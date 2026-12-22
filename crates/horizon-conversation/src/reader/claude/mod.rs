@@ -35,6 +35,7 @@ use crate::reader::program_notices::{
 };
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
 use crate::reader::stability::{ReaderStability, TurnDedupKey};
+use crate::reader::wrap::RowFlow;
 use crate::reader::{OpenReply, ParseWindow};
 
 pub(crate) use blank_marker::is_known_tool_name;
@@ -657,7 +658,7 @@ impl ClaudeParserState {
             && input_box::hidden_line_count(plain, terminal_line)
         {
             block.append_blank();
-            block.append_prose(trim_spaces(plain), None, false, false, None, None);
+            block.append_prose(trim_spaces(plain), None, false, RowFlow::Unproved, None, None);
             block.append_blank();
             return;
         }

@@ -631,7 +631,10 @@ fn wrapped_continuation_preserves_display_width_of_combining_and_wide_scalars() 
 /// reply keep their wrapped rows, also when a row starts with a list sign.
 #[test]
 fn an_open_fence_in_a_prompt_does_not_reach_the_reply() {
-    let band = |text: &str| format!("\x1b[0;48;2;53;56;64m{text:<78}\x1b[0m");
+    let band = |text: &str| {
+        let row = format!("{text:<78}").replace("› ", "\x1b[1;2m› \x1b[22m");
+        format!("\x1b[0;48;2;53;56;64m{row}\x1b[0m")
+    };
     let reply = [
         "\x1b[0;2m• \x1b[0mThe tide table has the height of the water for each hour of the day in the",
         "  1. quarter of the year, and the ports are in the same order as before.",
@@ -647,9 +650,66 @@ fn an_open_fence_in_a_prompt_does_not_reach_the_reply() {
         );
         assert_eq!(doc.validate(), Ok(()));
         assert_eq!(doc.blocks.len(), 2, "{doc:#?}");
+        assert!(matches!(doc.blocks[0].body, BlockBody::Person(_)), "{doc:#?}");
         let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
             panic!("no reply: {doc:#?}");
         };
         assert!(matches!(&nodes[..], [Node::Paragraph(_)]), "{nodes:#?}");
+    }
+}
+
+/// The band of a prompt proves the width of its turn. A row that starts below
+/// a short row then has a break of its author, for both speakers.
+#[test]
+fn a_short_row_keeps_the_line_break_of_its_author() {
+    let log = ["09:10 gate A opens", "09:12 gate B opens", "water level 214 cm"];
+    let long = [
+        "The table has the height of the water for each hour of the day and the",
+        "names of the ports.",
+    ];
+    let text = |body: &BlockBody| {
+        let (BlockBody::Person(nodes) | BlockBody::Agent(nodes)) = body else {
+            panic!("not a message: {body:#?}");
+        };
+        let [Node::Paragraph(inlines)] = &nodes[..] else {
+            panic!("not one paragraph: {nodes:#?}");
+        };
+        inlines_text(inlines)
+    };
+    let build_turn = |band: &str, narrow_terminal: bool| {
+        let row = |text: String| format!("{band}{text}{}\x1b[0m", " ".repeat(78 - str_cols(&text)));
+        let mut rows = vec![
+            row(String::new()),
+            format!("{band}\x1b[1;2m› \x1b[22m{:<76}\x1b[0m", log[0]),
+        ];
+        rows.extend(log[1..].iter().chain(&long).map(|text| row(format!("  {text}"))));
+        rows.extend([row(String::new()), String::new()]);
+        rows.push(format!("\x1b[0;2m• \x1b[0m{}", log[0]));
+        rows.extend(log[1..].iter().chain(&long).map(|text| format!("  {text}")));
+        let mut input = TerminalLines::from_raw_lines(0, rows.iter().map(String::as_str));
+        if narrow_terminal {
+            input.lines[4].mark_soft_wrapped();
+        }
+        let doc = build(AgentKind::Codex, &input, None);
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(doc.blocks.len(), 2, "{doc:#?}");
+        for page_size in [1usize, 2, 3, 5] {
+            let paged = build_paged_document(AgentKind::Codex, &input, page_size);
+            assert_eq!(paged.to_document(), doc, "page_size={page_size}");
+        }
+        doc
+    };
+
+    let expected = format!("{}\n{}", log.join("\n"), long.join(" "));
+    let banded = build_turn("\x1b[0;48;2;53;56;64m", false);
+    assert_eq!(text(&banded.blocks[0].body), expected);
+    assert_eq!(text(&banded.blocks[1].body), expected);
+
+    // Without a band, the width is an estimate and does not prove a break. A
+    // band row that the terminal continued has the width of the terminal.
+    let plain = build_turn("", false);
+    let continued = build_turn("\x1b[0;48;2;53;56;64m", true);
+    for doc in [plain, continued] {
+        assert!(!text(&doc.blocks[1].body).contains("opens\n"));
     }
 }
