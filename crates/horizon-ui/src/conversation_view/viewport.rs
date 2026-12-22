@@ -496,7 +496,7 @@ fn paint_static_top_row_if_visible(
         (
             11.5 * metrics.zoom,
             pad_min_y,
-            pad_min_y + f64::from(metrics.scroll_pad_top),
+            pad_min_y + f64::from(metrics.scroll_pad_top - metrics.top_label_gap),
         )
     } else {
         return None;
@@ -583,7 +583,7 @@ fn top_row_galley(
         let full = shape(label);
         if full.elided { shape(short) } else { full }
     } else {
-        let bounds = Vec2::new(layout.column_width, metrics.scroll_pad_top);
+        let bounds = Vec2::new(layout.column_width, metrics.scroll_pad_top - metrics.top_label_gap);
         let galley = fit_history_label(ui, label, font_size, color, bounds);
         *cached_loading_row = Some(CachedStatusGalley {
             text: label.to_owned(),
@@ -613,7 +613,7 @@ fn fit_history_label(
         return best;
     }
 
-    // Only on a cache miss. Fit the complete label to the fixed padding, independent of how far
+    // Only on a cache miss. Fit the complete label to its fixed band, independent of how far
     // the reader has scrolled into it. Five steps bound the cost and narrow the size interval to 1/32.
     let (mut low, mut high) = (0.0, font_size);
     for _ in 0..5 {

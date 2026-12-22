@@ -137,7 +137,7 @@ fn load_aisles(replies: usize) -> AwayMirrorFixture {
 
 #[test]
 fn sync_away_opening_a_group_near_the_lower_edge_keeps_the_first_command_in_view() {
-    for (height, needs_room) in [(620.0, false), (596.0, true)] {
+    for (height, needs_room) in [(640.0, false), (596.0, true)] {
         let mut fx = load_aisles(4);
         fx.app.board.panel_mut(fx.mirror_id).expect("panel").layout.size[1] = height;
         assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "before opening");
