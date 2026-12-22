@@ -5,14 +5,14 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::{CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, QuestionFocus, TokenClass};
+use crate::{AgentKind, CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, QuestionFocus, TokenClass};
 
 use super::claude::history::is_muted_fg;
 use super::input::{
     CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
 };
 use super::layout::{CODE_MARK, QUOTE_BAR, preferred_prose_color, prose_word_starts_runs};
-use super::wrap::{is_pipe_table_row, list_marker_display_width, reply_marker_body};
+use super::wrap::{LONE_BULLET, is_pipe_table_row, list_marker_display_width, reply_marker_body};
 
 /// Raw conversation document emitted by a terminal reader pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -429,12 +429,16 @@ impl RawParagraph {
 
     /// Only override the paragraph boundary for an indented marker after
     /// another item. A heading or an outdented row ends the active parent.
-    pub(super) fn list_boundary(&self, plain: &str) -> Option<bool> {
+    pub(super) fn list_boundary(&self, plain: &str, kind: AgentKind) -> Option<bool> {
         let text = plain.strip_prefix("   ")?.trim_start_matches(' ').trim_end();
-        if !is_list_marker(text)
+        if item_marker_width(text, kind).is_none()
             || self.text.starts_with([CODE_MARK, QUOTE_BAR])
             || self.text.len() + 1 + text.len() > ReaderLimits::MAX_TEXT_BYTES
-            || !self.text.rsplit('\n').next().is_some_and(is_list_marker)
+            || self
+                .text
+                .rsplit('\n')
+                .next()
+                .is_none_or(|row| item_marker_width(row, kind).is_none())
         {
             return None;
         }
@@ -443,16 +447,15 @@ impl RawParagraph {
 
     /// Keep terminal columns separate from the trimmed text used for styled
     /// spans and wrapping. Only a complete, separate list row has a column.
-    /// With `wraps_below_marker` a wrapped row stands left of the item text and
-    /// does not end the item.
-    pub(crate) fn record_list_indent(&mut self, plain: &str, wraps_below_marker: bool) {
+    /// Agy puts a wrapped row left of the item text, which does not end the item.
+    pub(crate) fn record_list_indent(&mut self, plain: &str, kind: AgentKind) {
         let body = plain.trim_start_matches(' ');
         let indent = (plain.len() - body.len()).saturating_sub(2);
-        let Some(width) = list_marker_display_width(body) else {
+        let Some(width) = item_marker_width(body, kind) else {
             if self
                 .list_content_column
                 .is_some_and(|column| indent < column || is_heading(body))
-                && !(wraps_below_marker && self.is_joined(body.trim_end()))
+                && !(kind == AgentKind::Agy && self.is_joined(body.trim_end()))
             {
                 self.list_content_column = None;
             }
@@ -848,6 +851,12 @@ fn find_double_star(chars: &[char], from: usize) -> Option<usize> {
 fn is_heading(text: &str) -> bool {
     let title = text.trim_start_matches('#');
     (1..=6).contains(&(text.len() - title.len())) && (title.is_empty() || title.starts_with([' ', '\t']))
+}
+
+/// The width of the marker of a list row. Only Agy leaves a bullet alone.
+fn item_marker_width(body: &str, kind: AgentKind) -> Option<usize> {
+    let lone = kind == AgentKind::Agy && body.trim_end() == LONE_BULLET;
+    if lone { Some(2) } else { list_marker_display_width(body) }
 }
 
 fn is_list_marker(text: &str) -> bool {

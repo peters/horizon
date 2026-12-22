@@ -391,14 +391,14 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
                 self.builder
                     .active
                     .as_mut()
-                    .and_then(|active| active.prepare_list_row(plain))
+                    .and_then(|active| active.prepare_list_row(plain, self.kind))
             } else {
                 None
             };
             self.builder
                 .append_agent(plain, terminal_line, line_no, allow_ascii, self.kind == AgentKind::Grok);
             if record && let Some(active) = self.builder.active.as_mut() {
-                active.record_list_indent(plain, before, self.kind == AgentKind::Agy);
+                active.record_list_indent(plain, before, self.kind);
                 if self.kind == AgentKind::Agy {
                     active.mark_painted_row(plain, agy_screen::heading_level(terminal_line));
                 }
