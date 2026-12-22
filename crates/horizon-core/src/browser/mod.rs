@@ -136,6 +136,7 @@ pub struct BrowserPanelState {
     config: BrowserConfig,
     shared_session: Option<Arc<shared_session::ProfileSession>>,
     retiring_profile_guard: Option<shared_session::PersistentProfileShutdownGuard>,
+    retiring_teardowns: Vec<backend_switch::RetiringTeardown>,
     teach: Option<TeachMode>,
 }
 
@@ -204,6 +205,7 @@ impl BrowserPanelState {
             config: BrowserConfig::default(),
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
             teach: None,
         }
     }
@@ -309,6 +311,7 @@ impl BrowserPanelState {
             config,
             shared_session,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
             teach: None,
         };
         state.launch_session(initial_url);
@@ -630,17 +633,7 @@ impl BrowserPanelState {
     /// over the stopping driver and undrained frame notifications are
     /// released.
     pub fn stop(&mut self) {
-        self.shutdown_remote_host();
-        self.clear_remote_identity();
-        // A queued Retry must not survive an explicit stop: drain_events
-        // would otherwise relaunch Chrome after the caller stopped it.
-        self.pending_relaunch = None;
-        if let Some(session) = self.session.take() {
-            self.teardown_signal = Some(Box::new((*session).shutdown_signal()));
-        }
-        if matches!(self.status, BrowserStatus::Starting | BrowserStatus::Ready) {
-            self.status = BrowserStatus::Stopped { code: None };
-        }
+        self.request_shutdown();
     }
 
     /// Ask the driver to stop and remember its teardown-completion signal;
@@ -668,20 +661,23 @@ impl BrowserPanelState {
     #[must_use]
     pub fn shutdown_with_timeout(&mut self, timeout: std::time::Duration) -> bool {
         self.request_shutdown();
-        self.take_shutdown_signal()
-            .is_none_or(|signal| signal.wait(timeout) || signal.force_cleanup(FORCED_CHROME_SHUTDOWN_WAIT))
+        self.wait_all_shutdown_signals(timeout)
     }
 
     /// Whether a failed/stopped session has fully released its Chrome
     /// process and profile, making Retry safe. Polling is non-blocking so the
     /// recovery placeholder cannot freeze the UI.
     pub fn retry_ready(&mut self) -> bool {
+        self.prune_retiring_teardowns();
         if let Some(signal) = &self.teardown_signal {
             if !signal.is_complete() {
                 return false;
             }
             self.teardown_signal = None;
             self.retiring_profile_guard = None;
+        }
+        if self.has_retiring_backend(self.config.backend) {
+            return false;
         }
         if !self.is_remote() {
             let home = crate::horizon_home::HorizonHome::resolve();
@@ -714,6 +710,7 @@ impl BrowserPanelState {
         if self.is_sync_mirror() {
             return self.drain_sync_mirror();
         }
+        self.prune_retiring_teardowns();
         let orientation_expired = self.expire_orientation_pending();
         let sync_dispatched = self.drain_sync_publisher_actions();
         if self.is_remote_host() {
@@ -1094,6 +1091,7 @@ mod tests {
             teach: None,
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
         };
 
         assert!(!state.submit_navigation("typed.example/page"));
@@ -1148,6 +1146,7 @@ mod tests {
             teach: None,
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
         };
 
         assert!(!state.retry_ready());
@@ -1196,6 +1195,7 @@ mod tests {
             teach: None,
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
         };
 
         state.switch_backend(BackendKind::FirefoxBidi);
@@ -1252,6 +1252,7 @@ mod tests {
             teach: None,
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
         };
         let completion = std::thread::spawn(move || {
             let _ = start_rx.recv();
@@ -1328,6 +1329,7 @@ mod tests {
             teach: None,
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
         };
 
         assert!(!state.continue_pending_relaunch());
@@ -1426,6 +1428,7 @@ mod tests {
             teach: None,
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
         };
 
         state.hand_back();
@@ -1476,6 +1479,7 @@ mod tests {
             teach: None,
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
         };
 
         let output = state.drain_events();
@@ -1525,6 +1529,7 @@ mod tests {
             teach: None,
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
         };
 
         assert_eq!(state.display_url(), "https://example.com/requested");
@@ -1577,6 +1582,7 @@ mod tests {
             teach: None,
             shared_session: None,
             retiring_profile_guard: None,
+            retiring_teardowns: Vec::new(),
         };
 
         state.clear_agent_state_for_relaunch();

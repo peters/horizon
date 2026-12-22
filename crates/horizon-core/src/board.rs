@@ -703,6 +703,15 @@ impl Board {
                 panel_count += 1;
                 browser_shutdown_signals.push(signal.into());
             }
+            if let Some(browser) = panel.browser_mut() {
+                for (signal, guard) in browser.take_retiring_shutdown_signals() {
+                    panel_count += 1;
+                    browser_shutdown_signals.push(shutdown::RetiredBrowserShutdown {
+                        signal,
+                        _profile_guard: guard,
+                    });
+                }
+            }
         }
         for retired in self.retired_browser_shutdown_signals.drain(..) {
             panel_count += 1;
