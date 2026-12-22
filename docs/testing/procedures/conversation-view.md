@@ -3083,30 +3083,30 @@ board for the run before and the run after.
       Set `HORIZON_JUMP_ONLY` to replay one recording.
       Result: each `REPLAY|` line shows a count of 0 after the width. If you
       have no recordings, write "not run".
-  11. Set the panel height to a larger value.
+  12. Set the panel height to a larger value.
       Result: the message area fills with text. No free space stays below the
       last message.
-  12. Make the panel 2,700 points wide. If the minimap covers the lower right
+  13. Make the panel 2,700 points wide. If the minimap covers the lower right
       corner of the panel, push Ctrl+Shift+M. Scroll up 14 wheel steps. Note
       the first row that is completely in view.
-  13. Drag the lower right corner slowly to 1,250 points, and then back to 2,700
+  14. Drag the lower right corner slowly to 1,250 points, and then back to 2,700
       points.
       Result: the noted message stays at the top of the view. The text size
       changes in small steps. The outline closes and opens again without a step
       of the text column. At the end the noted row is at its first position.
-  14. Open an agent that prints text before the person writes, in a panel of
+  15. Open an agent that prints text before the person writes, in a panel of
       1,600 points or more. Scroll up. Send the first message from a different
       device or with the terminal of the panel.
       Result: the outline opens one time. The row at the top of the view stays
       in place.
-  15. Scroll up in a conversation with more than one screen of text. Note the
+  16. Scroll up in a conversation with more than one screen of text. Note the
       position of a row in the middle of the view. Press Ctrl+F, and then Esc.
       Result: the find bar covers the upper text. The noted row does not move
       when the bar opens or closes.
-  16. Scroll to the first message of the conversation.
+  17. Scroll to the first message of the conversation.
       Result: free space separates **No earlier messages** from the first
       message.
-  17. Make a panel 1,600 points high with the arguments
+  18. Make a panel 1,600 points high with the arguments
       `--live long-group --turns 80 --start-after 14`. The agent prints 80
       turns, then 900 tool calls in one group, and then a reply of five lines.
       Do not scroll.
