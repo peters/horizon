@@ -21,9 +21,11 @@ impl ConversationView {
         }
         let list = &self.virtual_list;
         let offset = list.scroll_offset_y();
+        // A slot position starts below the space for older history.
+        let origin = list.top_reserve_height() - offset;
         let mut blocks = String::new();
         let visible = list.slots().iter().filter(|slot| {
-            let top = slot.y_start - offset;
+            let top = slot.y_start + origin;
             slot.height > 0.0 && top + slot.height > 0.0 && top < scroll_rect.height()
         });
         for slot in visible.take(MAX_BLOCKS) {
@@ -31,7 +33,7 @@ impl ConversationView {
                 blocks,
                 "{:016x}@{:.1} ",
                 slot.content_hash,
-                scroll_rect.top() + slot.y_start - offset
+                scroll_rect.top() + slot.y_start + origin
             );
         }
         let (time, wheel) = ui.input(|input| {
