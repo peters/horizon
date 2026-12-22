@@ -73,7 +73,7 @@ fn is_bold_row(line: &TerminalLine) -> bool {
     line.has_ansi() && runs.peek().is_some() && runs.all(|run| run.attributes.contains(CellAttributes::BOLD))
 }
 
-fn is_full_rule(row: &str) -> bool {
+pub(crate) fn is_full_rule(row: &str) -> bool {
     row.chars().count() >= 8 && row.chars().all(|ch| ch == '─')
 }
 

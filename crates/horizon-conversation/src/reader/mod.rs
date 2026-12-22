@@ -28,6 +28,7 @@ use crate::AgentKind;
 pub use input::{CellAttributes, ReaderLimits, StyleRun, TerminalCell, TerminalColor, TerminalLine, TerminalLines};
 pub use input_field::{AgentInputField, extract_agent_input_field};
 pub use interrupt::{InterruptMarker, InterruptMarkerKind, extract_interrupt_marker};
+pub use line_format::AgyCoveredRows;
 pub use model_info::{MAX_EFFORT_BYTES, MAX_MODEL_NAME_BYTES, ModelInfo, extract_model_info};
 pub(crate) use open_reply::{OpenReply, ParseWindow};
 pub use prompt_suggestion::MAX_PROMPT_SUGGESTION_BYTES;

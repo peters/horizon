@@ -10,6 +10,7 @@ mod anchors;
 pub mod composer;
 pub mod composer_keys;
 pub mod composer_messages;
+mod covered_rows;
 mod extract;
 mod find;
 mod find_worker;

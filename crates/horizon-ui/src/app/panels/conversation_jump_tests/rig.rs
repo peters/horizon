@@ -54,6 +54,13 @@ pub(super) struct Sample {
     pub(super) generation: u64,
 }
 
+impl Sample {
+    /// The place in the content that is at the lower edge of the viewport.
+    fn end(&self) -> f32 {
+        self.offset + self.viewport.height()
+    }
+}
+
 /// One movement of the text that no input asked for.
 #[derive(Clone, Debug)]
 pub(super) struct Jump {
@@ -590,12 +597,18 @@ impl Rig {
             Some((text, y - old))
         });
         match shared {
+            // A card can take the complete height of the panel (`CONV-98`), and
+            // then no text was on the screen that could move.
+            None if last.viewport.height() < 1.0 => {}
             None if last.following && now.following => {
-                // Too far to share a row: the offset shows the movement.
+                // Too far to share a row: the content position of the lower edge
+                // shows the movement, also when a card changes the height. Text
+                // that keeps its offset has not moved on the screen.
+                let (old_end, end) = (last.end(), now.end());
                 let same_layout =
                     last.generation == now.generation && (last.viewport.width() - now.viewport.width()).abs() < 0.5;
-                if same_layout && now.offset + 1.0 < last.offset {
-                    push(JumpKind::Reverse, last.offset - now.offset, "");
+                if same_layout && now.offset + 1.0 < last.offset && end + 1.0 < old_end {
+                    push(JumpKind::Reverse, old_end - end, "");
                 }
             }
             None if last.rows.is_empty() || now.rows.is_empty() || now.following => {}

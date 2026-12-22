@@ -5,6 +5,8 @@
 use std::fmt::Write as _;
 
 const RULE_WIDTH: usize = 118;
+/// Rows of the terminal in the rig.
+pub(super) const SCREEN_ROWS: usize = 36;
 /// Clear the screen, clear the scrollback and go home: Claude Code starts a
 /// complete redraw with this when its live region outgrows the screen, after a
 /// resize and after a compaction.
@@ -91,6 +93,34 @@ impl Agent {
         } else {
             "\r\x1b[J".to_owned()
         }
+    }
+
+    /// Write the screen again from its first row, with `below` at the end and
+    /// the last transcript rows above it, as agy does for a form. The terminal
+    /// does not scroll, so the other rows of the screen are gone.
+    pub(super) fn open_form(&mut self, form: &str) -> String {
+        self.paint_screen(form, true)
+    }
+
+    fn paint_screen(&mut self, below: &str, gap: bool) -> String {
+        self.live_rows = below.matches("\r\n").count() + 1;
+        let rows: Vec<&str> = self.transcript.trim_end_matches("\r\n").split("\r\n").collect();
+        let has_blank = gap && self.live_rows < SCREEN_ROWS;
+        let shown = SCREEN_ROWS.saturating_sub(self.live_rows + usize::from(has_blank));
+        let mut out = String::from("\x1b[H");
+        for row in &rows[rows.len().saturating_sub(shown)..] {
+            let _ = write!(out, "{row}\x1b[K\r\n");
+        }
+        if has_blank {
+            out.push_str("\x1b[K\r\n");
+        }
+        out + &below.replace("\r\n", "\x1b[K\r\n") + "\x1b[J"
+    }
+
+    /// The form closes, and all rows of the screen come back to their places.
+    pub(super) fn close_form(&mut self, live: &str) -> String {
+        let region = self.region(live);
+        self.paint_screen(&region, false)
     }
 
     fn region(&mut self, live: &str) -> String {

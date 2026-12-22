@@ -88,6 +88,39 @@ fn the_selected_command_of_the_list_is_not_a_prompt() {
 }
 
 #[test]
+fn each_step_of_a_typed_command_keeps_its_list_out_of_the_conversation() {
+    const REPLY: &str = "> Write it.\n\n  JavaScript\n\n    function pier(length) {\n      return length * 2;\n    }\n";
+    const KEYS: &str = "  ↑/↓ Navigate · enter Select · tab Complete\nesc to cancel";
+    let steps = [
+        (
+            "/",
+            "> /add-dir             Add a directory\n  /agents              Inspect subagents\n   ↓ 48 more",
+        ),
+        (
+            "/co",
+            "> /config                 Open settings\n  /context                Show the context\n  /copy                   \
+             Copy the reply with '/copy n', or '/copy btw'\n  /resume (conversation)  Resume a conversation\n  /compact          \
+                   Compact the conversation now (summarize history).\n   ↓ 4 more",
+        ),
+        (
+            "/com",
+            "> /compact             Compact the conversation\n  /agy-customizations  Guide for the customization",
+        ),
+        ("/comp", "> /compact  Compact the conversation"),
+    ];
+    for (draft, list) in steps {
+        let screen = format!("{REPLY}\n{RULE}\n> {draft}\n{RULE}\n{list}\n\n{KEYS}");
+        let doc = build(AgentKind::Agy, &TerminalLines::from_raw_lines(0, screen.lines()), None);
+        let found = blocks(&doc);
+        assert_eq!(found.len(), 2, "{draft}: {found:?}");
+        assert!(
+            !found[1].contains("Navigate") && !found[1].contains("/co"),
+            "{draft}: {found:?}"
+        );
+    }
+}
+
+#[test]
 fn the_shell_of_the_person_and_its_output_are_one_tool() {
     let doc = read(
         "● ! echo skall && ls\n  ⎿  skall\n     README.md\n     drivhus",

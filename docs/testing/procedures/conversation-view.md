@@ -4020,6 +4020,16 @@ board for the run before and the run after.
      of 80 characters with slashes in inline code. Look at Conversation
      during the reply.
      Result: the sentence does not become a code block at any time.
+- **CV-190** Check the text above a tall Agy form (`CONV-190`).
+  1. Run `cargo nextest run --locked -p horizon-ui -- conversation_jump_tests::covered`.
+     Result: all tests pass. Each `JUMPS|` line shows a count of 0.
+  2. In an isolated test panel of 100 columns, ask Agy for a reply of 60 lines.
+     Then ask it to run a command of eight lines that needs a permission.
+     Result: the form opens. The full reply is in Conversation, and its text does
+     not move down.
+  3. Scroll up in the reply. Then select an answer.
+     Result: the text does not move when the form closes. No row of the reply is
+     missing, and no row occurs two times.
 
 - **CV-158** Check a Claude start notice without its logo (`CONV-158`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_start_notice`.

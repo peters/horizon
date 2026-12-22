@@ -54,7 +54,7 @@ pub use model::{
     is_deceptive_display_char, questions_waiting_label,
 };
 pub use reader::{
-    AgentInputField, InterruptMarker, InterruptMarkerKind, MAX_PROMPT_SUGGESTION_BYTES, ModelInfo,
+    AgentInputField, AgyCoveredRows, InterruptMarker, InterruptMarkerKind, MAX_PROMPT_SUGGESTION_BYTES, ModelInfo,
     extract_agent_input_field, extract_interrupt_marker, extract_model_info,
 };
 pub use started_with::{StartedWith, sanitize_started_with, started_with_place};

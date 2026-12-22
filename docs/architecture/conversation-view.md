@@ -1197,6 +1197,19 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   last row of a thought must stand directly below `▸ Thought for` and have its
   muted color, and a stop notice below a tool stays the result of that tool.
   The live row stays the status, and a message on its way stays in the queue.
+- **Rows below a tall Agy form (`CONV-190`).** Agy draws a form in the place of
+  its composer. When the form is higher, Agy writes the last part of its screen
+  again from the first row, and it does not scroll the terminal. The rows above
+  that part are then in no row of the terminal. The conversation lost them while
+  the form was open, and the text moved. `line_format/agy_covered.rs` remembers
+  the transcript rows of the last screen with a composer. It finds the place of
+  the visible rows in them and gives back the rows above. Rows that go into the
+  scrollback leave the memory, so no row occurs two times. For a taller composer,
+  the first three rows of the screen must be equal as proof. `panel/conversation/covered_rows.rs` keeps
+  one memory for each Agy panel and puts the rows between the scrollback and the
+  screen. The memory holds at most one screen. The terminal itself does not
+  change. Limit: a panel that opens while a form is open has no memory of the
+  rows below it.
 - **A long command in an Agy answer (`CONV-180`).** The label of the answer
   that permits a command again contains the command and can use more than one
   row. The reader joined `ls` and `-v` without a space. In a command, a row
@@ -4325,6 +4338,13 @@ permission prompt, a menu or an open text field, also when the form opens
 between the paste and its `Enter`. Rows of a command that look like answers
 stay in the command. A list with a gap, with two cursors or with an unknown
 last answer has no buttons.
+
+For `CONV-190`, run `cargo nextest run -p horizon-conversation -- agy_covered`
+and `cargo nextest run -p horizon-ui -- conversation_jump_tests::covered`. A
+tall form opens and closes, also while a reply is long and while a person reads
+higher up. The covered rows stay in the conversation in their order, and no text
+moves. Boundary cases: rows that went into the scrollback occur one time, and a
+new width or other text removes the remembered rows.
 
 For `CONV-171` to `CONV-181`, run
 `cargo nextest run -p horizon-conversation --test agy_reply --test agy_lists --test agy_working_rows --test agy_forms`.
