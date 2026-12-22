@@ -305,9 +305,18 @@ input.
   (`1_024`), `data` at `MAX_PANEL_FILE_CHUNK_BYTES` (`262_144` bytes), and
   `total_size` at `MAX_PANEL_FILE_BYTES` (`20_971_520` bytes). For
   `PanelFileOutcome::Ok`, it checks an allowed MIME type (`image/png`,
-  `image/jpeg`, `image/gif`, `image/webp`, or `application/pdf`) and checks on
-  `seq == 0` that `detect_allowed_panel_file_media_type` matches `media_type`
-  from the leading bytes. Non-`Ok` chunks (`Refused`, `Unavailable`,
+  `image/jpeg`, `image/gif`, `image/webp`, `application/pdf`, `video/mp4`, or
+  `video/quicktime`) and checks on `seq == 0` that
+  `detect_panel_file_fetch_media_type(&chunk.data, true)` matches `media_type`
+  from the leading bytes (requiring an ISO BMFF `ftyp` box with size `>= 12`
+  and an explicit video major brand for MP4/QuickTime, rejecting audio-only
+  `M4A `, `heic`, and `avif`). The hub and home gate `video/mp4` and
+  `video/quicktime` delivery behind `panel-file-fetch-video-v1` (converting
+  unnegotiated video fetches into `PanelFileOutcome::Refused` with empty
+  `media_type` so older hubs and away peers never receive video chunks). Panel
+  uploads keep `detect_allowed_panel_file_media_type` (the original five
+  image/PDF types, with `application/octet-stream` fallback under
+  `panel-file-upload-any-v1`). Non-`Ok` chunks (`Refused`, `Unavailable`,
   `RateLimited`, `TimedOut`, `Disabled`, and `Unspecified`) must set
   `last = true` with empty `data`, `total_size = 0`, and empty `media_type`.
   `sanitize_panel_file_chunk_ack` checks `node_id`, `panel_id`, non-zero

@@ -13,8 +13,9 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that an away device with the **Full access** role can
-fetch an allowed image or PDF file named in a home panel, and that the home and
-hub refuse all disallowed requests.
+fetch an allowed image, PDF, or negotiated MP4/QuickTime video file named in a
+home panel, and that the home and hub refuse all disallowed requests and keep
+mixed-version peers working.
 
 ## 2. Applicability
 
@@ -45,8 +46,10 @@ hub refuse all disallowed requests.
    ```
 
    Result: All `panel_file` tests pass. `PanelFileRequest`, `PanelFileChunk`
-   (including `PanelFileOutcome::Disabled`), `PanelFileChunkAck`, and
-   `panel-file-fetch-v1` round-trip and reject invalid bounds and magic bytes.
+   (including `PanelFileOutcome::Disabled`), `PanelFileChunkAck`,
+   `panel-file-fetch-v1`, and `panel-file-fetch-video-v1` round-trip and reject
+   invalid bounds and magic bytes (including audio-only `M4A `, `heic`, and
+   short `ftyp` headers).
 
 ### 5.2 `PFILE-02`: Home node path, owner, special file, content, size, and swap rules
 
@@ -57,8 +60,11 @@ hub refuse all disallowed requests.
    ```
 
    Result: All `panel_file` unit tests pass. PNG, JPEG, GIF, WebP, and PDF files
-   under the home folder or the user temporary folder succeed when their exact
-   path occurs as a whole path token in panel output. A path that occurs only
+   (plus MP4 and QuickTime videos when `panel-file-fetch-video-v1` is
+   negotiated) under the home folder or the user temporary folder succeed when
+   their exact path occurs as a whole path token in panel output. Without
+   `panel-file-fetch-video-v1`, MP4 and QuickTime files are refused cleanly
+   with `PanelFileOutcome::Refused` and an empty `media_type`. A path that occurs only
    as the end part of a longer path or as the start of a longer file name is
    refused. A path that a program wrapped on 2 to 8 rows succeeds in the
    measured shapes of two coding agents; a folder at the end of a row with a
@@ -81,10 +87,13 @@ hub refuse all disallowed requests.
    ```
 
    Result: The hub relays chunks (including `PanelFileOutcome::Disabled`) for a
-   **Full access** device with zero SQLite growth, refuses **View & approve**
-   and revoked devices, refuses requests to an older node without
-   `panel-file-fetch-v1`, enforces one active transfer and a rate limit per
-   device, and times out stalled transfers.
+   **Full access** device with zero SQLite growth, relays MP4/QuickTime chunks
+   only when both the home and away device declare `panel-file-fetch-video-v1`
+   (converting unnegotiated video chunks to `PanelFileOutcome::Refused` without
+   dropping either session), refuses **View & approve** and revoked devices,
+   refuses requests to an older node without `panel-file-fetch-v1`, enforces
+   one active transfer and a rate limit per device, and times out stalled
+   transfers.
 
 ### 5.5 `PFILE-05`: Subscriber client and end-to-end transfer
 

@@ -341,10 +341,16 @@ settings.
 ### 7. Opt-in panel file fetch with home-side checks
 
 An away device with the **Full access** role can fetch a PNG, JPEG, GIF, WebP,
-or PDF file of at most `20 MiB` that an agent named in a panel's output
-(`SYNC-54`–`SYNC-57`). The capability `panel-file-fetch-v1` is declared in
-`Hello` and `Welcome`, so older peers keep working and an away device sends no
-request to a home that does not declare it. The setting
+or PDF file of at most `20 MiB` — plus MP4 (`video/mp4`) or QuickTime
+(`video/quicktime`) videos when both the home and away peer negotiate
+`panel-file-fetch-video-v1` — that an agent named in a panel's output
+(`SYNC-54`–`SYNC-57`). The capabilities `panel-file-fetch-v1` and
+`panel-file-fetch-video-v1` are declared in `Hello` and echoed in `Welcome`, so
+older hubs and away devices keep working without fatal frame errors: a home
+refuses video files with `PanelFileOutcome::Refused` whenever the hub's
+`Welcome` omits `panel-file-fetch-video-v1`, and the hub converts any
+unnegotiated video chunk into `PanelFileOutcome::Refused` whenever either peer
+omits `panel-file-fetch-video-v1`. The setting
 `sync.allow_panel_file_fetch` defaults to `false` for new and existing homes and
 is stored in `settings.sqlite`. The home node sends the file in chunks of at
 most `256 KiB`, with one chunk in flight until a `PanelFileChunkAck` arrives.

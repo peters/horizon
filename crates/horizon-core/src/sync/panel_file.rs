@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::panel_file_refuse::refused_below_home;
-use super::panel_file_worker::{PendingPanelFileOpens, ReadyPanelFileOpen};
+use super::panel_file_worker::{PanelFileOpenJob, PendingPanelFileOpens, ReadyPanelFileOpen};
 use super::panel_upload::{
     PanelUploads, UploadKeeper, UploadLimits, UploadRoots, UploadScope, node_folder, open_directory, panel_folder,
     upload_root,
@@ -15,7 +15,7 @@ use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 use horizon_sync_protocol::{
     CLIENT_INFO_UNKNOWN, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck,
     PanelFileDiscard, PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
-    detect_allowed_panel_file_media_type, panel_file_terminal_chunk, validate_panel_file_path,
+    detect_panel_file_fetch_media_type, panel_file_terminal_chunk, validate_panel_file_path,
 };
 use rustix::fs::{Mode, OFlags, openat};
 use rustix::process::getuid;
@@ -187,6 +187,7 @@ pub(crate) struct PanelFileOpenContext {
 /// Home-node manager for bounded, back-pressured panel file transfers.
 pub(crate) struct PanelFileNodeService {
     policy: PanelFilePolicy,
+    allow_video: bool,
     active: HashMap<u64, OpenPanelFile>,
     pending_opens: PendingPanelFileOpens,
     uploads: PanelUploads,
@@ -204,6 +205,7 @@ impl PanelFileNodeService {
     pub(crate) fn new(policy: PanelFilePolicy) -> Self {
         Self {
             policy,
+            allow_video: false,
             active: HashMap::new(),
             pending_opens: PendingPanelFileOpens::default(),
             uploads: PanelUploads::default(),
@@ -217,9 +219,17 @@ impl PanelFileNodeService {
     }
 
     pub(crate) fn clear(&mut self) {
+        self.allow_video = false;
         self.active.clear();
         self.pending_opens.clear();
         self.uploads.clear();
+    }
+
+    pub(crate) fn on_welcome(&mut self, capabilities: &[String]) {
+        self.clear();
+        self.allow_video = capabilities
+            .iter()
+            .any(|cap| cap == horizon_sync_protocol::CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1);
     }
 
     pub(crate) fn has_pending_opens(&self) -> bool {
@@ -265,8 +275,15 @@ impl PanelFileNodeService {
             return Some(log_and_refuse(&req, scoped, &client, "path_not_in_panel_output"));
         }
         let scoped_cwd = scoped.then_some(cwd).flatten();
-        self.pending_opens
-            .submit(self.policy.clone(), req, terminal, scoped_cwd, client, wake)
+        self.pending_opens.submit(PanelFileOpenJob {
+            policy: self.policy.clone(),
+            req,
+            allow_video: self.allow_video,
+            terminal,
+            cwd: scoped_cwd,
+            client,
+            wake,
+        })
     }
 
     /// Drain completed or timed-out off-thread panel-file open results and register any
@@ -344,6 +361,24 @@ impl PanelFileNodeService {
     }
 
     #[cfg(test)]
+    pub(crate) fn handle_request_with_video(
+        &mut self,
+        req: &PanelFileRequest,
+        allow_enabled: bool,
+        allow_video: bool,
+        panel_has_path: bool,
+    ) -> PanelFileChunk {
+        self.request_with_client_and_video(
+            req,
+            allow_enabled,
+            allow_video,
+            panel_has_path,
+            None,
+            &PanelFileClientMeta::unknown(),
+        )
+    }
+
+    #[cfg(test)]
     pub(super) fn request(
         &mut self,
         req: &PanelFileRequest,
@@ -363,6 +398,19 @@ impl PanelFileNodeService {
         cwd: Option<&Path>,
         client: &PanelFileClientMeta,
     ) -> PanelFileChunk {
+        self.request_with_client_and_video(req, allow_enabled, false, panel_has_path, cwd, client)
+    }
+
+    #[cfg(test)]
+    fn request_with_client_and_video(
+        &mut self,
+        req: &PanelFileRequest,
+        allow_enabled: bool,
+        allow_video: bool,
+        panel_has_path: bool,
+        cwd: Option<&Path>,
+        client: &PanelFileClientMeta,
+    ) -> PanelFileChunk {
         let scoped = cwd.is_some();
         self.sweep_expired(Instant::now());
         if !allow_enabled {
@@ -374,7 +422,7 @@ impl PanelFileNodeService {
         if self.active.contains_key(&req.request_id) {
             return log_and_refuse(req, scoped, client, "duplicate_request_id");
         }
-        match open_validated_panel_file(&self.policy, req, panel_has_path, cwd, client) {
+        match open_validated_panel_file_with_video(&self.policy, req, allow_video, panel_has_path, cwd, client) {
             Ok((first_chunk, maybe_open)) => {
                 if let Some(open) = maybe_open {
                     self.active.insert(req.request_id, open);
@@ -400,9 +448,21 @@ impl PanelFileNodeService {
     }
 }
 
+#[cfg(test)]
 pub(super) fn open_validated_panel_file(
     policy: &PanelFilePolicy,
     req: &PanelFileRequest,
+    panel_has_path: bool,
+    cwd: Option<&Path>,
+    client: &PanelFileClientMeta,
+) -> Result<(PanelFileChunk, Option<OpenPanelFile>), &'static str> {
+    open_validated_panel_file_with_video(policy, req, false, panel_has_path, cwd, client)
+}
+
+pub(super) fn open_validated_panel_file_with_video(
+    policy: &PanelFilePolicy,
+    req: &PanelFileRequest,
+    allow_video: bool,
     panel_has_path: bool,
     cwd: Option<&Path>,
     client: &PanelFileClientMeta,
@@ -441,7 +501,7 @@ pub(super) fn open_validated_panel_file(
         .unwrap_or(policy.chunk_bytes)
         .min(policy.chunk_bytes);
     let first_data = read_exact_bounded(&mut file, first_target).map_err(|_| "read_failed")?;
-    let Some(media_type) = detect_allowed_panel_file_media_type(&first_data) else {
+    let Some(media_type) = detect_panel_file_fetch_media_type(&first_data, allow_video) else {
         return Err("unsupported_media_type");
     };
     let last = (first_data.len() as u64) >= total_size;
@@ -660,7 +720,8 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use horizon_sync_protocol::{
-        PANEL_FILE_MEDIA_GIF, PANEL_FILE_MEDIA_JPEG, PANEL_FILE_MEDIA_PDF, PANEL_FILE_MEDIA_PNG, PANEL_FILE_MEDIA_WEBP,
+        PANEL_FILE_MEDIA_GIF, PANEL_FILE_MEDIA_JPEG, PANEL_FILE_MEDIA_MP4, PANEL_FILE_MEDIA_PDF, PANEL_FILE_MEDIA_PNG,
+        PANEL_FILE_MEDIA_QUICKTIME, PANEL_FILE_MEDIA_WEBP,
     };
     use tempfile::TempDir;
 
@@ -673,6 +734,8 @@ mod tests {
     const GIF_BYTES: &[u8] = b"GIF89a\x01\x00\x01\x00test-gif";
     const WEBP_BYTES: &[u8] = b"RIFF\x18\x00\x00\x00WEBPVP8 test-webp";
     const PDF_BYTES: &[u8] = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n";
+    const MP4_BYTES: &[u8] = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2";
+    const MOV_BYTES: &[u8] = b"\x00\x00\x00\x14ftypqt  \x00\x00\x02\x00qt  ";
 
     fn mk_req(req_id: u64, path: impl Into<String>) -> PanelFileRequest {
         PanelFileRequest {
@@ -730,6 +793,31 @@ mod tests {
             let path = home.join(name);
             fs::write(&path, content).expect("write");
             let first = svc.handle_request(&mk_req((idx + 1) as u64, path.to_string_lossy()), true, true);
+            let (outcome, mime, bytes) = drain_file(&mut svc, first);
+            assert_eq!(outcome, PanelFileOutcome::Ok);
+            assert_eq!(mime, expected_mime);
+            assert_eq!(bytes, content);
+        }
+
+        // MP4 and QuickTime videos succeed only when panel-file-fetch-video-v1 is negotiated;
+        // without the capability (older hub), the home refuses cleanly instead of sending video chunks.
+        for (idx, (name, content, expected_mime)) in [
+            ("clip.mp4", MP4_BYTES, PANEL_FILE_MEDIA_MP4),
+            ("demo.mov", MOV_BYTES, PANEL_FILE_MEDIA_QUICKTIME),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = home.join(name);
+            fs::write(&path, content).expect("write video");
+            let refused =
+                svc.handle_request_with_video(&mk_req(10 + idx as u64, path.to_string_lossy()), true, false, true);
+            assert_eq!(refused.outcome, PanelFileOutcome::Refused as i32);
+            assert!(refused.media_type.is_empty());
+            assert!(refused.last);
+
+            let first =
+                svc.handle_request_with_video(&mk_req(15 + idx as u64, path.to_string_lossy()), true, true, true);
             let (outcome, mime, bytes) = drain_file(&mut svc, first);
             assert_eq!(outcome, PanelFileOutcome::Ok);
             assert_eq!(mime, expected_mime);

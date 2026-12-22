@@ -116,6 +116,8 @@ pub const CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1: &str = "panel-file-upload-wind
 /// A home node accepts any regular file of up to [`MAX_PANEL_UPLOAD_BYTES`] on a panel file upload.
 pub const CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1: &str = "panel-file-upload-any-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";
+/// A home node and away device support MP4 and `QuickTime` video previews on panel file fetches.
+pub const CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1: &str = "panel-file-fetch-video-v1";
 /// A home node searches GitHub repositories via its own `gh` and clones them on request of a Full access away device.
 pub const CAPABILITY_REPO_CLONE_V1: &str = "repo-clone-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
