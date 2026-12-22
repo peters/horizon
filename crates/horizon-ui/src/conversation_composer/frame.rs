@@ -705,6 +705,9 @@ fn build_action_row_props<'a>(
     let submit_notice = hold.map(super::input::SubmitHold::message);
     let hint = match hold {
         Some(hold) => hint.map(|_| hold.hint(state.draft.is_empty())),
+        None if state.draft.text.is_empty() && super::input::active_prompt_suggestion(props, panel_state).is_some() => {
+            hint.map(|_| "Tab or Space to use suggestion · Enter sends")
+        }
         None => hint,
     };
     let slash_enabled =

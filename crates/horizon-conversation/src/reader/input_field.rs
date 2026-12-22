@@ -13,6 +13,7 @@ use crate::reader::claude::{self, input_box_span, is_queue_edit_hint};
 use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::permission::extract_trailing_permission;
+use crate::reader::prompt_suggestion::{extract_dim_prompt_suggestion, is_all_dim_suggestion_span};
 
 /// Observed state of the agent's own terminal input field.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -71,12 +72,15 @@ pub enum AgentModeLabel {
     Plan,
 }
 
-/// Two independent observations from one bounded read of the composer.
+/// Independent observations from one bounded read of the composer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AgentControls {
     pub input_field: AgentInputField,
     /// Absent when the current screen does not show a complete known control.
     pub mode_label: Option<AgentModeLabel>,
+    /// Untrusted dim prompt suggestion visible inside an empty input box on
+    /// the current screen, if any. Never auto-submitted.
+    pub prompt_suggestion: Option<String>,
 }
 
 /// Observe the agent's own terminal input field at the tail of `input`.
@@ -100,62 +104,127 @@ pub fn extract_agent_controls(kind: AgentKind, input: &TerminalLines, screen_sta
         .collect();
 
     let mut mode_label = None;
-    let input_field = match kind {
+    let (input_field, prompt_suggestion) = match kind {
         AgentKind::Claude => {
             let Some((upper, lower)) = input_box_span(&plain_slice, terminal_slice) else {
                 return AgentControls::default();
             };
-            if slice_start + upper >= screen_start {
+            let on_screen = slice_start + upper >= screen_start;
+            if on_screen {
                 mode_label = claude::mode_label(terminal_slice, &plain_slice, upper, lower);
             }
-            extract_claude_input_field(&terminal_slice[upper + 1], &plain_slice[upper + 1..lower])
+            let footer_is_busy = plain_slice[(lower + 1)..plain_slice.len().min(lower + 4)]
+                .iter()
+                .any(|row| row.to_ascii_lowercase().contains("esc to interrupt"));
+            extract_claude_input_field(
+                &terminal_slice[upper + 1..lower],
+                &plain_slice[upper + 1..lower],
+                on_screen,
+                !footer_is_busy,
+            )
         }
-        AgentKind::Codex => extract_codex_input_field(terminal_slice, &plain_slice),
-        AgentKind::Agy | AgentKind::Grok => extract_line_agent_input_field(kind, terminal_slice, &plain_slice),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => AgentInputField::Unavailable,
+        AgentKind::Codex => extract_codex_input_field(terminal_slice, &plain_slice, slice_start, screen_start),
+        AgentKind::Agy | AgentKind::Grok => {
+            extract_line_agent_input_field(kind, terminal_slice, &plain_slice, slice_start, screen_start)
+        }
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => (AgentInputField::Unavailable, None),
     };
     AgentControls {
         input_field,
         mode_label,
+        prompt_suggestion,
     }
 }
 
-fn extract_claude_input_field(first_term: &TerminalLine, draft: &[String]) -> AgentInputField {
-    let Some(first_plain) = draft.first() else {
-        return AgentInputField::Unavailable;
+fn extract_claude_input_field(
+    draft_terms: &[TerminalLine],
+    draft: &[String],
+    on_screen: bool,
+    allow_inverse_cursor: bool,
+) -> (AgentInputField, Option<String>) {
+    let (Some(first_term), Some(first_plain)) = (draft_terms.first(), draft.first()) else {
+        return (AgentInputField::Unavailable, None);
     };
     let first_body = strip_prompt_lead(first_plain, '❯');
-    if draft.len() == 1
-        && (trim_spaces(first_body).is_empty() || is_dim_placeholder(first_term) || is_queue_edit_hint(first_term))
-    {
-        return AgentInputField::Empty;
+    let cont_terms = &draft_terms[1..];
+    let cont_plain = &draft[1..];
+    if draft.len() == 1 && (trim_spaces(first_body).is_empty() || is_queue_edit_hint(first_term)) {
+        return (AgentInputField::Empty, None);
     }
-    collect_field_lines(first_body, &draft[1..], 2)
+    if is_all_dim_suggestion_span(first_term, cont_terms, allow_inverse_cursor) {
+        let suggestion = on_screen
+            .then(|| {
+                extract_dim_prompt_suggestion(
+                    AgentKind::Claude,
+                    first_term,
+                    first_body,
+                    cont_terms,
+                    cont_plain,
+                    2,
+                    allow_inverse_cursor,
+                )
+            })
+            .flatten();
+        return (AgentInputField::Empty, suggestion);
+    }
+    if draft.len() == 1 && is_dim_placeholder(first_term) {
+        return (AgentInputField::Empty, None);
+    }
+    (collect_field_lines(first_body, cont_plain, 2), None)
 }
 
-fn extract_codex_input_field(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> AgentInputField {
+fn extract_codex_input_field(
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    slice_start: usize,
+    screen_start: usize,
+) -> (AgentInputField, Option<String>) {
     let Some(span) = locate_codex_composer_span(terminal_slice, plain_slice) else {
-        return AgentInputField::Unavailable;
+        return (AgentInputField::Unavailable, None);
     };
     let first_plain = &plain_slice[span.prompt_idx];
     let first_term = &terminal_slice[span.prompt_idx];
-    let has_continuations = span.content_end > span.prompt_idx + 1;
-    if !has_continuations && (is_agent_empty_prompt(first_plain) || is_dim_placeholder(first_term)) {
-        return AgentInputField::Empty;
+    let cont_terms = &terminal_slice[(span.prompt_idx + 1)..span.content_end];
+    let cont_plain = &plain_slice[(span.prompt_idx + 1)..span.content_end];
+    let has_continuations = !cont_plain.is_empty();
+    if !has_continuations && is_agent_empty_prompt(first_plain) {
+        return (AgentInputField::Empty, None);
     }
     let first_body = strip_prompt_lead(trim_spaces(first_plain), '›');
-    collect_field_lines(first_body, &plain_slice[(span.prompt_idx + 1)..span.content_end], 2)
+    if is_all_dim_suggestion_span(first_term, cont_terms, true) {
+        let on_screen = slice_start + span.prompt_idx >= screen_start;
+        let suggestion = on_screen
+            .then(|| {
+                extract_dim_prompt_suggestion(
+                    AgentKind::Codex,
+                    first_term,
+                    first_body,
+                    cont_terms,
+                    cont_plain,
+                    2,
+                    true,
+                )
+            })
+            .flatten();
+        return (AgentInputField::Empty, suggestion);
+    }
+    if !has_continuations && is_dim_placeholder(first_term) {
+        return (AgentInputField::Empty, None);
+    }
+    (collect_field_lines(first_body, cont_plain, 2), None)
 }
 
 fn extract_line_agent_input_field(
     kind: AgentKind,
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
-) -> AgentInputField {
+    slice_start: usize,
+    screen_start: usize,
+) -> (AgentInputField, Option<String>) {
     if let Some((_, prompt)) = extract_trailing_permission(kind, terminal_slice, plain_slice)
         && prompt.kind != PermissionPromptKind::Unknown
     {
-        return AgentInputField::Unavailable;
+        return (AgentInputField::Unavailable, None);
     }
     let body_end = drop_agent_tail(terminal_slice, plain_slice, kind);
     let tail_plain = &plain_slice[body_end..];
@@ -163,7 +232,7 @@ fn extract_line_agent_input_field(
     let glyphs: &[char] = match kind {
         AgentKind::Agy => &['>'],
         AgentKind::Grok => &['❯', '>'],
-        _ => return AgentInputField::Unavailable,
+        _ => return (AgentInputField::Unavailable, None),
     };
     let Some((prompt_rel, glyph)) = tail_plain.iter().enumerate().find_map(|(i, line)| {
         let lead = strip_left(line, 2);
@@ -180,12 +249,10 @@ fn extract_line_agent_input_field(
         }
         None
     }) else {
-        return AgentInputField::Unavailable;
+        return (AgentInputField::Unavailable, None);
     };
     let first_plain = strip_left(&tail_plain[prompt_rel], 2);
-    if is_agent_empty_prompt(first_plain) || is_dim_placeholder(&tail_term[prompt_rel]) {
-        return AgentInputField::Empty;
-    }
+    let first_term = &tail_term[prompt_rel];
     let first_body = strip_prompt_lead(first_plain, glyph);
     let mut cont_end = prompt_rel + 1;
     while cont_end < tail_plain.len() {
@@ -195,7 +262,22 @@ fn extract_line_agent_input_field(
         }
         cont_end += 1;
     }
-    collect_field_lines(first_body, &tail_plain[(prompt_rel + 1)..cont_end], 2)
+    let cont_terms = &tail_term[(prompt_rel + 1)..cont_end];
+    let cont_plain = &tail_plain[(prompt_rel + 1)..cont_end];
+    if cont_plain.is_empty() && is_agent_empty_prompt(first_plain) {
+        return (AgentInputField::Empty, None);
+    }
+    if is_all_dim_suggestion_span(first_term, cont_terms, true) {
+        let on_screen = slice_start + body_end + prompt_rel >= screen_start;
+        let suggestion = on_screen
+            .then(|| extract_dim_prompt_suggestion(kind, first_term, first_body, cont_terms, cont_plain, 2, true))
+            .flatten();
+        return (AgentInputField::Empty, suggestion);
+    }
+    if is_dim_placeholder(first_term) {
+        return (AgentInputField::Empty, None);
+    }
+    (collect_field_lines(first_body, cont_plain, 2), None)
 }
 
 fn strip_prompt_lead(line: &str, glyph: char) -> &str {
@@ -606,5 +688,118 @@ mod tests {
         ] {
             assert_eq!(extract_agent_input_field(kind, &plain), AgentInputField::Unavailable);
         }
+    }
+
+    #[test]
+    fn prompt_suggestions_extract_for_claude_codex_and_agy_while_keeping_input_empty() {
+        use super::extract_agent_controls;
+
+        let border =
+            "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────";
+        let footer = "\x1b[39m  ? for shortcuts";
+
+        // Claude Code: inverse cursor on cell 0 + dim rest + wrapped dim continuation.
+        let claude_wrapped = TerminalLines::from_raw_lines(
+            0,
+            [
+                "\x1b[39m● Previous reply",
+                "",
+                border,
+                "\x1b[38;2;153;153;153m❯\u{00A0}\x1b[39;7mR\x1b[27;2mun the workspace tests\x1b[0m",
+                "  \x1b[2mand report any failing crate\x1b[0m",
+                border,
+                footer,
+            ],
+        );
+        let controls = extract_agent_controls(AgentKind::Claude, &claude_wrapped, 0);
+        assert_eq!(controls.input_field, AgentInputField::Empty);
+        assert_eq!(
+            controls.prompt_suggestion.as_deref(),
+            Some("Run the workspace tests and report any failing crate")
+        );
+
+        // Off-screen input box (screen_start past box top) withholds prompt_suggestion.
+        let off_screen = extract_agent_controls(AgentKind::Claude, &claude_wrapped, 3);
+        assert_eq!(off_screen.input_field, AgentInputField::Empty);
+        assert_eq!(off_screen.prompt_suggestion, None);
+
+        // Claude Code static rotating tip stays Empty with no prompt suggestion.
+        let claude_tip = TerminalLines::from_raw_lines(
+            0,
+            [
+                "\x1b[39m● Previous reply",
+                "",
+                border,
+                "\x1b[39m❯\u{00A0}\x1b[2mTry \"refactor notes.txt\"\x1b[0m",
+                border,
+                footer,
+            ],
+        );
+        let tip_controls = extract_agent_controls(AgentKind::Claude, &claude_tip, 0);
+        assert_eq!(tip_controls.input_field, AgentInputField::Empty);
+        assert_eq!(tip_controls.prompt_suggestion, None);
+
+        // Codex dim prompt suggestion vs static rotating placeholders.
+        let codex_suggestion = TerminalLines::from_raw_lines(
+            0,
+            [
+                "\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mHello",
+                "\x1b[2m• \x1b[0mHi there.",
+                "",
+                "\x1b[1m›\x1b[0m \x1b[2mRun cargo test on the harbour crate\x1b[0m",
+                "  ? for shortcuts",
+            ],
+        );
+        let codex_controls = extract_agent_controls(AgentKind::Codex, &codex_suggestion, 0);
+        assert_eq!(codex_controls.input_field, AgentInputField::Empty);
+        assert_eq!(
+            codex_controls.prompt_suggestion.as_deref(),
+            Some("Run cargo test on the harbour crate")
+        );
+
+        for static_example in [
+            "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m",
+            "\x1b[1m›\x1b[0m \x1b[2mExplain this codebase\x1b[0m",
+            "\x1b[1m›\x1b[0m \x1b[2;3mImplement {feature}\x1b[0m",
+            "\x1b[1m›\x1b[0m \x1b[2;3mWrite tests for @filename\x1b[0m",
+        ] {
+            let codex_static = TerminalLines::from_raw_lines(
+                0,
+                [
+                    "\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mHello",
+                    "\x1b[2m• \x1b[0mHi there.",
+                    "",
+                    static_example,
+                    "  ? for shortcuts",
+                ],
+            );
+            let codex_static_controls = extract_agent_controls(AgentKind::Codex, &codex_static, 0);
+            assert_eq!(codex_static_controls.input_field, AgentInputField::Empty);
+            assert_eq!(
+                codex_static_controls.prompt_suggestion, None,
+                "Codex static placeholder must not become a suggestion: {static_example}"
+            );
+        }
+
+        // Agy dim prompt suggestion.
+        let agy_suggestion = TerminalLines::from_raw_lines(
+            0,
+            [
+                "\x1b[1m> Check the log.\x1b[0m",
+                "",
+                "  The log is clean.",
+                "",
+                border,
+                "\x1b[94m>\x1b[0m \x1b[2mOpen the harbour checklist\x1b[0m",
+                border,
+                "? for shortcuts",
+            ],
+        );
+        let agy_controls = extract_agent_controls(AgentKind::Agy, &agy_suggestion, 0);
+        assert_eq!(agy_controls.input_field, AgentInputField::Empty);
+        assert_eq!(
+            agy_controls.prompt_suggestion.as_deref(),
+            Some("Open the harbour checklist")
+        );
     }
 }

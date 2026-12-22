@@ -367,6 +367,45 @@ pub(super) fn consume_text_event(ctx: &egui::Context, target_char: char) {
     });
 }
 
+pub(super) fn consume_one_key_event(ctx: &egui::Context, target_key: Key) {
+    let mut removed = false;
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            if !removed
+                && matches!(
+                    event,
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        ..
+                    } if *key == target_key
+                )
+            {
+                removed = true;
+                false
+            } else {
+                true
+            }
+        });
+    });
+}
+
+pub(super) fn consume_one_text_event(ctx: &egui::Context, target_char: char) {
+    let mut buf = [0u8; 4];
+    let needle = target_char.encode_utf8(&mut buf);
+    let mut removed = false;
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            if !removed && matches!(event, Event::Text(text) if text == needle) {
+                removed = true;
+                false
+            } else {
+                true
+            }
+        });
+    });
+}
+
 /// Consume leading whitespace-only `Event::Text` and `Event::Paste` events
 /// before any non-whitespace text or paste arrives in the same frame.
 pub(super) fn consume_leading_whitespace_events(ctx: &egui::Context) {
@@ -644,11 +683,32 @@ pub(super) const fn send_button_tooltip(
     }
 }
 
-pub(super) fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>, default_placeholder: &'a str) -> &'a str {
+pub(super) fn active_prompt_suggestion<'a>(
+    props: &'a ComposerProps<'a>,
+    panel_state: PanelAgentState,
+) -> Option<&'a str> {
+    if props.process_life != horizon_core::AgentProcessLife::Alive
+        || panel_state != PanelAgentState::WaitingForInput
+        || props.model_change_pending
+        || props.placeholder.is_some()
+    {
+        return None;
+    }
+    props.prompt_suggestion.filter(|text| !text.is_empty())
+}
+
+pub(super) fn resolve_placeholder<'a>(
+    props: &'a ComposerProps<'a>,
+    panel_state: PanelAgentState,
+    default_placeholder: &'a str,
+) -> &'a str {
     if props.process_life != horizon_core::AgentProcessLife::Alive {
         return default_placeholder;
     }
-    props.placeholder.unwrap_or(default_placeholder)
+    props
+        .placeholder
+        .or_else(|| active_prompt_suggestion(props, panel_state))
+        .unwrap_or(default_placeholder)
 }
 
 pub(super) fn update_ime_state(ctx: &egui::Context, ime_composing: &mut bool) {
