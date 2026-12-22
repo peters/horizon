@@ -134,6 +134,20 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   `conversation_tab_after_a_terminal_tab_shows_the_hidden_composer_again`,
   `fallback_without_draft_or_typing_gives_the_keys_to_the_terminal` and step
   CV-107 of the procedure.
+- One exception applies on an away device. The home sends no document while a
+  permission prompt or a question form is open. The panel then shows the
+  terminal with that prompt, and one letter can choose an option. If the field
+  has keyboard focus at that moment, it keeps the focus, also with an empty
+  draft. It also keeps the focus after a send, because the home can refuse the
+  message and give the draft back. The line above the field says
+  `The agent waits for an approval in the terminal. Your draft is kept.`
+  A click into the terminal or Ctrl+Escape gives the keys to the terminal.
+  Limit: a field without keyboard focus does not take it, thus a person who
+  works in the terminal can answer immediately. The checks are
+  `a_message_typed_after_an_approval_opened_never_answers_it`,
+  `the_next_message_after_a_send_into_an_open_approval_stays_a_draft`,
+  `a_click_into_the_terminal_lets_the_person_answer_the_approval` and step 9 of
+  CV-136.
 
 ### 2. One reader crate, at the home workstation
 
@@ -2844,7 +2858,10 @@ The conversation view has a text field below the conversation.
   method, or with an empty draft when the panel cannot take a message.
   There a plain Enter in the frame of an edit still sends nothing. If the
   field loses the keyboard first, the waiting text goes into the draft and
-  the waiting Enter is dropped. When the app puts a refused draft back, the
+  the waiting Enter is dropped. The field that stays docked under the
+  terminal has the same order. It also takes the keys that wait from the
+  last frame of Conversation view, so a change to the terminal does not
+  move or lose a letter. When the app puts a refused draft back, the
   caret goes to its end.
 
   An empty draft has shortcut keys: an option key of a card, Space or Tab for a
@@ -4859,6 +4876,9 @@ For `CONV-162`, run `cargo nextest run -p horizon-ui -- enter_order`. The tests
 put a fast text into one frame with an open question, a permission prompt and
 a suggestion. The draft holds the full text and nothing goes to the terminal.
 The boundary case is an option key alone: it answers in its own frame.
+For the docked field, run `cargo nextest run -p horizon-ui -- open_prompt`. An
+approval opens between the two frames of a fast text: the draft holds the text
+in its order, and nothing goes to the prompt.
 
 For `CONV-163`, run `cargo nextest run -p horizon-ui -- refused_delivery`.
 The tests use a real home and a real away session. They open a permission

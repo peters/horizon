@@ -3261,7 +3261,17 @@ board for the run before and the run after.
   8. Connect with **View & approve** and repeat steps 1 to 3.
      Result: the notice explains that terminal input needs **Full access**.
      A key in the terminal sends no answer.
-  9. Repeat with a complete numbered question form from CV-132, then
+  9. Connect with **Full access** again. Send a message that makes the agent
+     ask for a permission after some seconds. Keep the keyboard focus in the
+     empty field. When the prompt opens, type `yp1` and look at the terminal.
+     Result: the field shows `yp1`, and the prompt stays open with the same
+     option selected. The line above the field says
+     `The agent waits for an approval in the terminal. Your draft is kept.`
+     Press `Enter`. Result: the home refuses the message, the field shows the
+     draft again and gives the reason. Type `yp1` again. Result: the text goes
+     to the field and the prompt stays open. Click in the terminal and press
+     the key for **No**. Result: the prompt closes.
+  10. Repeat with a complete numbered question form from CV-132, then
      switch to the permission prompt and back. On both roles the question
      gives **Check Terminal** when space allows. Only the permission
      request gets the approval notice. Check both tooltips at both widths.

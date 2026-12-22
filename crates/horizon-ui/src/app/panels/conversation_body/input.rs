@@ -142,7 +142,7 @@ pub(super) fn claim_field_keys(
         && (!nav.other_widget_focused || composer.wants_focus());
     let Some(takes_message) = takes_message.filter(|_| available) else {
         if available && nav.composer_focused && card.is_open() {
-            order_card_keys(ui, composer, card);
+            order_field_keys(ui, composer, card);
         } else {
             composer.keep_waiting_text();
         }
@@ -210,9 +210,10 @@ pub(super) fn claim_field_keys(
     held
 }
 
-/// An open card shares the keys with the field for a typed answer. The text of
-/// a frame comes first: Enter and the option keys after it never choose an option.
-fn order_card_keys(ui: &Ui, composer: &mut ComposerWidgetState, card: OpenCard<'_>) {
+/// The text of a frame comes first: Enter and the shortcut keys after it wait
+/// for the next frame. So Enter never sends the draft without that text, and in
+/// an open card, which shares its keys with the field, they never choose an option.
+pub(super) fn order_field_keys(ui: &Ui, composer: &mut ComposerWidgetState, card: OpenCard<'_>) {
     let pass = ui.ctx().cumulative_pass_nr();
     if composer.enter.is_late(pass) {
         composer.keep_waiting_text();

@@ -3,6 +3,9 @@
 //! A fallback never gives the draft or the keyboard to the agent. While the
 //! composer holds a draft, or holds keyboard focus with typed text, it stays
 //! docked under the terminal with one quiet line that explains the state.
+//!
+//! A focused composer also stays when the terminal can show a prompt of the
+//! agent. A letter of the next message must not choose an option there.
 
 use std::collections::HashMap;
 
@@ -21,8 +24,9 @@ use super::composer::{
     composer_inner_horizontal_bounds, show_conversation_composer,
 };
 use super::images::{PanelComposerAttachmentImageCache, resolve_composer_attachment_thumbs};
-use super::input::primary_press_inside;
+use super::input::{order_field_keys, primary_press_inside};
 use super::live_state::{inactive_mirror_state, panel_process_life_and_alt_screen};
+use crate::conversation_composer::enter_order::OpenCard;
 use crate::conversation_composer::{self, ComposerFrameLayout, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::{ViewColumns, ViewPlacement};
 use crate::terminal_widget::stop_guard_now;
@@ -30,6 +34,8 @@ use crate::theme;
 
 /// The line above the docked composer.
 const KEPT_DRAFT_NOTICE: &str = "Conversation view is not available for this output. Your draft is kept.";
+/// The line above the docked composer while the agent waits for an approval.
+const OPEN_APPROVAL_NOTICE: &str = "The agent waits for an approval in the terminal. Your draft is kept.";
 const NOTICE_FONT_SIZE: f32 = 11.5;
 const NOTICE_HEIGHT: f32 = 20.0;
 
@@ -95,7 +101,14 @@ pub(in crate::app::panels) fn show_fallback_composer(
     let composer_active = input.is_focused && input.interactive;
     let held_focus = composer.has_focus(ui.ctx());
     let holds_focus = composer_active && held_focus;
-    if !composer.stays_docked_in_fallback(holds_focus, frame_has_typed_text(ui)) {
+    if holds_focus {
+        // Keys can wait from the last frame of Conversation view.
+        order_field_keys(ui, composer, OpenCard::NONE);
+    } else {
+        composer.keep_waiting_text();
+    }
+    let keeps_keys = terminal_can_show_a_prompt(input.remote_fallback) || frame_has_typed_text(ui);
+    if !composer.stays_docked_in_fallback(holds_focus, keeps_keys) {
         composer.set_docked_in_fallback(false);
         if !held_focus {
             return FallbackComposer::Plain;
@@ -104,6 +117,15 @@ pub(in crate::app::panels) fn show_fallback_composer(
         return FallbackComposer::Released;
     }
     show_docked_composer(ui, panel, composer, input, composer_active)
+}
+
+/// The home sends no document while the agent waits for an approval or while a
+/// question form is open. An older hub can report an approval as `Unavailable`.
+const fn terminal_can_show_a_prompt(remote: Option<ConversationFallback>) -> bool {
+    matches!(
+        remote,
+        Some(ConversationFallback::ApprovalOpen | ConversationFallback::Unavailable)
+    )
 }
 
 /// The home can report an exit or a wait before the terminal grid changes.
@@ -255,7 +277,11 @@ fn show_docked_composer(
             plan.body_rect,
             plan.composer_inner_x_min,
             plan.notice_top,
-            KEPT_DRAFT_NOTICE,
+            if input.remote_fallback == Some(ConversationFallback::ApprovalOpen) {
+                OPEN_APPROVAL_NOTICE
+            } else {
+                KEPT_DRAFT_NOTICE
+            },
         );
     }
 
@@ -308,8 +334,9 @@ fn show_docked_composer(
         .iter()
         .any(|action| matches!(action, ComposerAction::Submit { .. }));
     // The composer leaves when the person sends. A refused Send keeps the
-    // draft, and the draft keeps the composer.
-    composer.set_docked_in_fallback(!sent);
+    // draft, and the draft keeps the composer. The home refuses a message for
+    // an open prompt later, so the composer keeps the keyboard until then.
+    composer.set_docked_in_fallback(!sent || terminal_can_show_a_prompt(input.remote_fallback));
     let composer_holds_keys = composer_active
         && (output.has_focus
             || output.focus_released

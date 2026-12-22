@@ -247,7 +247,7 @@ fn sync_own_answer_of_a_multi_select_question_reaches_the_submit_row_and_is_subm
     assert_eq!(sent_inputs(&pair), 3, "the Enter");
     run_until(&mut pair, "the answers of the home", |pair| {
         let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
-        subscriber.input_records().iter().all(|record| record.acked)
+        subscriber.input_records().iter().all(|record| record.outcome.is_some())
     });
     let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
     for record in subscriber.input_records() {
