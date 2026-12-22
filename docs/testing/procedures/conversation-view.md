@@ -2495,9 +2495,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   then click back inside. Result: the byte log records `ESC[O` one time on
   focus loss and `ESC[I` one time on focus regain.
 - **CV-39i** In Claude Code, ask for a multi-question form whose first question
-  is multi-select. Result: a read-only card with **Open terminal view** shows,
-  the card has no option buttons, and the tab bar does not leak into the
-  person bubble.
+  is multi-select. Result: a card with check boxes and the tab bar shows, and
+  the tab bar does not leak into the person bubble. Push `1`, then `Enter`.
+  Result: option 1 is checked and the form goes to the next question. Go back
+  with `Left`. Result: option 1 is still checked. Push `Down` until the
+  terminal cursor is on `Next`, then push `2`. Result: option 2 is checked and
+  the card stays visible. Do the step again with one multi-select question and
+  the **Submit** button. Result: the answer has each checked option. With no
+  option checked, push `Enter` and then `Space`. Result: Horizon continues to
+  operate.
 - **CV-39j** Set the panel width to 380 points, then to 520 points. For each
   width, show a permission prompt whose second option names a long scope (for
   example `Yes, and don't ask again for commands that read files in

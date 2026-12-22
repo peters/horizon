@@ -241,6 +241,7 @@ fn full_showcase_document() -> ConversationDocument {
                 active_tab: None,
                 review: Vec::new(),
                 allow_free_text: false,
+                submit_steps: None,
             }),
         })
         .expect("question block");
@@ -647,6 +648,7 @@ fn framed_block_samples() -> Vec<(&'static str, Block)> {
                     active_tab: None,
                     review: Vec::new(),
                     allow_free_text: false,
+                    submit_steps: None,
                 }),
             },
         ),

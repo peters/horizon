@@ -288,6 +288,25 @@ pub struct Question {
     /// Whether the question allows a free-text custom answer.
     #[serde(default)]
     pub allow_free_text: bool,
+    /// Rows from the agent's cursor down to the row that sends a multi-select
+    /// answer (`Submit` or `Next`). `Some(0)` means that Enter sends it now.
+    /// `None` when the form has no such row or the place is not proved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submit_steps: Option<usize>,
+}
+
+impl Question {
+    /// Index of the option that Enter or Space acts on. A single-select form
+    /// marks it. The marks of a multi-select form are the checked options, so
+    /// the place of the cursor comes from [`Question::submit_steps`].
+    #[must_use]
+    pub fn cursor_option(&self) -> Option<usize> {
+        let Some(steps) = self.submit_steps else {
+            return self.options.iter().position(|option| option.selected);
+        };
+        let submit_row = self.options.len() + usize::from(self.allow_free_text);
+        submit_row.checked_sub(steps).filter(|row| *row < self.options.len())
+    }
 }
 
 /// One tab header inside a multi-question [`Question`].

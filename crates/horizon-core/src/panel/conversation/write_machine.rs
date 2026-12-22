@@ -61,7 +61,9 @@ impl ExpectedPanelStates {
         match self {
             Self::WaitingForInput => matches!(current, PanelAgentState::WaitingForInput),
             Self::FreeTextQuestionEdit { initial_form } => match current {
-                PanelAgentState::QuestionOpen(form) => form == initial_form || form == QuestionCardForm::Fallback,
+                PanelAgentState::QuestionOpen(form) => {
+                    form.is_same_card(initial_form) || form == QuestionCardForm::Fallback
+                }
                 PanelAgentState::PermissionOpen(_)
                 | PanelAgentState::OverlayOpen
                 | PanelAgentState::WaitingForInput

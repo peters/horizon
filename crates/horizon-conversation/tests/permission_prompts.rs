@@ -971,7 +971,7 @@ fn multi_question_review_with_unknown_rows_keeps_options_without_answers() {
 }
 
 #[test]
-fn negative_multi_question_forms_that_are_not_proved_stay_on_fallback_card() {
+fn a_multi_select_tab_is_a_card_and_an_unanswered_review_stays_on_the_fallback_card() {
     let multi_select = "\
 ❯ Ask me which animals to log.
 ──────────────────────────────────────────────────────────
@@ -1000,18 +1000,13 @@ fn negative_multi_question_forms_that_are_not_proved_stay_on_fallback_card() {
 
   ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel";
     let multi_doc = build_from_screen(AgentKind::Claude, multi_select);
-    let overlay = multi_doc
-        .permission_prompt
-        .as_ref()
-        .expect("multi-select tab stays on the read-only agent menu card");
-    assert_eq!(overlay.kind, PermissionPromptKind::AgentOverlay);
-    assert!(overlay.options.is_empty());
-    assert!(
-        !multi_doc
-            .blocks
-            .iter()
-            .any(|b| matches!(&b.body, BlockBody::Question(q) if !q.options.is_empty())),
-        "multi-select tab must never offer option buttons"
+    assert!(multi_doc.permission_prompt.is_none());
+    let question = trailing_question(&multi_doc);
+    assert_eq!(question.options.len(), 3);
+    assert_eq!(
+        question.submit_steps,
+        Some(4),
+        "the card needs the way to `Next`, because Enter toggles the option under the cursor"
     );
     assert!(!person_texts(&multi_doc).contains("Animals   Weather"));
 

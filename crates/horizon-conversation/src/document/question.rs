@@ -80,6 +80,7 @@ fn convert_queued(questions: &[String], seconds_left: Option<u16>) -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        submit_steps: None,
     }
 }
 
@@ -159,6 +160,7 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
         active_tab,
         review,
         allow_free_text: form.other_option_number.is_some(),
+        submit_steps: form.submit_steps(),
     }
 }
 
@@ -193,6 +195,7 @@ fn convert_fallback(raw_lines: &[String]) -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        submit_steps: None,
     }
 }
 

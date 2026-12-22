@@ -532,6 +532,41 @@ fn a_pointer_press_in_the_confirmation_frame_cancels_the_mark() {
     }
 }
 
+/// Nothing is checked at first on a multi-select card. `Enter` sends the card
+/// and `Space` toggles the choice at the cursor, so neither key may wait for a
+/// checked choice.
+#[test]
+fn multi_select_enter_sends_and_space_toggles_the_choice_at_the_cursor() {
+    use horizon_conversation::ForwardedKey;
+
+    let mut question = tall_question();
+    question.multi_select = true;
+    question.allow_free_text = true;
+    for option in &mut question.options {
+        option.selected = false;
+    }
+    let submit_row = question.options.len() + 1;
+    let enter = ComposerAction::ForwardKey(ForwardedKey::Enter);
+    let space = ComposerAction::ForwardKey(ForwardedKey::Space);
+    let roomy = 900.0;
+    for (cursor_row, toggles) in [(0, true), (1, true), (submit_row - 1, false), (submit_row, false)] {
+        question.submit_steps = Some(submit_row - cursor_row);
+        let mut panel = CardPanel::new(Card::Question(question.clone()), 440.0, 14.0);
+        panel.settle(roomy);
+        assert_eq!(
+            press(&mut panel, roomy, vec![key(Key::Enter)]),
+            vec![enter.clone()],
+            "cursor row {cursor_row}"
+        );
+        let expected = if toggles { vec![space.clone()] } else { Vec::new() };
+        assert_eq!(
+            press(&mut panel, roomy, vec![key(Key::Space), Event::Text(" ".to_owned())]),
+            expected,
+            "cursor row {cursor_row}"
+        );
+    }
+}
+
 /// A card without a proved cursor refuses the forwarded key. The refused key
 /// leaves the list of actions while the card is drawn.
 #[test]

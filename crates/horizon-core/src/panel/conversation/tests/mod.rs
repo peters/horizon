@@ -14,6 +14,7 @@ mod long_reply;
 mod model_display;
 mod model_picker;
 mod model_picker_unicode;
+mod multi_select_keys;
 mod paging;
 mod paging_class_model;
 mod paging_interleaving;

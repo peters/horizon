@@ -1219,6 +1219,10 @@ message ConversationQuestion {
   repeated ConversationQuestionReviewAnswer review = 6;
   bool allow_free_text = 7;
   optional uint32 active_tab = 8;
+  // Rows from the agent's cursor down to the row that sends a multi-select answer.
+  // 0 means that Enter sends it now. A home that cannot prove the place leaves it out,
+  // and an older peer ignores it.
+  optional uint32 submit_steps = 9;
 }
 
 // One top-level block in a conversation document.

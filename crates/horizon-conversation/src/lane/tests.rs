@@ -347,6 +347,7 @@ fn document_position_non_paragraph_and_non_agent_exclusions() {
             active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
+            submit_steps: None,
         }),
     };
     for block in [

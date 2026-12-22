@@ -171,6 +171,7 @@ fn sample_question() -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        submit_steps: None,
     }
 }
 
@@ -299,6 +300,7 @@ fn sample_mq_tab2_and_review() -> (Question, Question) {
         active_tab: Some(1),
         review: Vec::new(),
         allow_free_text: true,
+        submit_steps: None,
     };
     let review = Question {
         title: "Review your answers".to_owned(),
@@ -338,6 +340,7 @@ fn sample_mq_tab2_and_review() -> (Question, Question) {
             },
         ],
         allow_free_text: false,
+        submit_steps: None,
     };
     (tab2, review)
 }

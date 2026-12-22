@@ -477,6 +477,7 @@ fn conversation_qualification_reordering_duplication_and_question_card_state() {
             active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
+            submit_steps: None,
         }),
     };
     let doc2 = doc_with(

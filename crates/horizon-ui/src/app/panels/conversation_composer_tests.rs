@@ -640,10 +640,11 @@ fn question_cards_answer_by_click_and_key_for_single_multi_review_and_free_text(
         );
         assert_eq!(take_writes(&writes), vec![b" ".to_vec()]);
 
-        // Click Submit button sends '\r'.
+        // The Submit button goes from the first option to the Submit row of
+        // the form, where Enter sends.
         let submit_rect = find_text_rect(&out, "Submit").expect("Submit button");
         let _ = click_at(&ctx, &mut app, submit_rect.center());
-        assert_eq!(take_writes(&writes), vec![b"\r".to_vec()]);
+        assert_eq!(take_writes(&writes), vec![b"\x1b[B\x1b[B\x1b[B\r".to_vec()]);
 
         // Click Skip button sends Esc ('\x1b') for single-tab multi-select.
         let skip_rect = find_text_rect(&out, "Skip").expect("Skip button");

@@ -785,6 +785,7 @@ fn question_option_hit_test_separates_neighbors_and_gap() {
                 active_tab: None,
                 review: Vec::new(),
                 allow_free_text: false,
+                submit_steps: None,
             }),
         }],
         revision: 1,

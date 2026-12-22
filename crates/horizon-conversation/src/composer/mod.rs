@@ -141,6 +141,9 @@ pub enum QuestionCardForm {
         tab_count: usize,
         active_tab: Option<usize>,
         has_cursor: bool,
+        /// Rows from the cursor down to the row that sends the answer
+        /// ([`Question::submit_steps`]).
+        submit_steps: Option<usize>,
     },
     /// Review-your-answers confirmation card (`Submit answers` / `Cancel`).
     /// Never has a free-text entry.
@@ -189,6 +192,7 @@ impl QuestionCardForm {
                         tab_count,
                         active_tab,
                         has_cursor: form.cursor_number.is_some(),
+                        submit_steps: form.submit_steps(),
                     }
                 } else {
                     let has_cursor = form
@@ -237,6 +241,7 @@ impl QuestionCardForm {
                 tab_count,
                 active_tab,
                 has_cursor: true,
+                submit_steps: question.submit_steps,
             }
         } else {
             let has_cursor = question.options.iter().filter(|o| o.selected).count() == 1;
@@ -248,6 +253,19 @@ impl QuestionCardForm {
                 has_cursor,
             }
         }
+    }
+
+    /// Whether `other` is the same card, wherever its cursor stands.
+    #[must_use]
+    pub fn is_same_card(self, other: Self) -> bool {
+        self.without_cursor_place() == other.without_cursor_place()
+    }
+
+    const fn without_cursor_place(mut self) -> Self {
+        if let Self::MultiSelect { submit_steps, .. } = &mut self {
+            *submit_steps = None;
+        }
+        self
     }
 
     /// ASCII digit byte (`b'1'..=b'9'`) that opens this card's free-text

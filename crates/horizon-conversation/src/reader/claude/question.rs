@@ -45,7 +45,13 @@ pub(crate) fn extract_trailing_question(
     let has_footer = lower_last.contains("esc to cancel")
         || (lower_last.contains("to select")
             && (lower_last.contains("to navigate") || lower_last.contains("to confirm")));
-    let has_arrow_tab_switch = lower_last.contains("←/→ to switch");
+    // The footer names the tab keys only while the cursor is on an option. A
+    // multi-select form has a row that sends the answer, so it needs no footer
+    // to show that the row above it is the tab row.
+    let submit_cursor = first_opt
+        .filter(|_| opts.iter().any(|o| o.has_box))
+        .and_then(|first| tail[first..].iter().find_map(|l| submit_row(l)));
+    let has_arrow_tab_switch = submit_cursor.is_some() || lower_last.contains("←/→ to switch");
     let has_tab_switch_footer = has_arrow_tab_switch || lower_last.contains("tab to switch");
     let unclosed_box = first_box.is_some_and(|i| {
         let lead = trim_spaces(&tail[i]).chars().next().unwrap_or(' ');
@@ -65,7 +71,7 @@ pub(crate) fn extract_trailing_question(
 
     let looks_like_question = review.is_some()
         || (first_box.is_some() && (first_opt.is_some() || unclosed_box))
-        || (opts.iter().any(|o| o.cursor) && (has_other || has_footer));
+        || ((submit_cursor == Some(true) || opts.iter().any(|o| o.cursor)) && (has_other || has_footer));
     if !looks_like_question {
         return None;
     }
@@ -246,7 +252,6 @@ struct RawOptRow {
 struct StrictHeader {
     tabs: Vec<RawQuestionTab>,
     active_tab: Option<usize>,
-    is_ask_tab_bar: bool,
     box_start: usize,
 }
 
@@ -265,7 +270,6 @@ fn parse_strict_header(
         .filter(|_| has_tab_switch_footer)
         .filter(|line| parse_tabs(line).is_none())
         .and_then(|line| parse_ask_tabs_with_active(line, terminal_slice.get(first_idx), has_arrow_tab_switch));
-    let is_ask_tab_bar = ask_tabs.is_some();
     let (tabs, active_tab) = match ask_tabs {
         Some((tabs, active)) => {
             let valid_active = active.filter(|&idx| idx < tabs.len());
@@ -288,9 +292,16 @@ fn parse_strict_header(
     StrictHeader {
         tabs,
         active_tab,
-        is_ask_tab_bar,
         box_start,
     }
+}
+
+/// The row that sends a multi-select answer (`Submit` or `Next`), with `true`
+/// when the cursor is on it.
+fn submit_row(line: &str) -> Option<bool> {
+    let trimmed = trim_spaces(line);
+    let bare = trimmed.trim_start_matches(['❯', ' ']);
+    matches!(bare, "Submit" | "Next").then(|| trimmed.starts_with('❯'))
 }
 
 fn parse_strict(
@@ -302,7 +313,6 @@ fn parse_strict(
     let StrictHeader {
         tabs,
         active_tab,
-        is_ask_tab_bar,
         box_start,
     } = parse_strict_header(terminal_slice, slice, has_tab_switch_footer, has_arrow_tab_switch);
     let (question_text, box_next) = parse_box(slice, box_start)?;
@@ -321,9 +331,8 @@ fn parse_strict(
         if is_border(line) {
             break;
         }
-        let bare = trimmed.trim_start_matches(['❯', ' ']);
-        if (bare == "Submit" || bare == "Next") && submit.is_none() && !raw.is_empty() {
-            submit = Some((raw.len() + 1, trimmed.starts_with('❯')));
+        if let Some(cursor) = submit_row(line).filter(|_| submit.is_none() && !raw.is_empty()) {
+            submit = Some((raw.len() + 1, cursor));
         } else if let Some(opt) = parse_option(line) {
             if opt.num != raw.len() + 1
                 || !(1..=9).contains(&opt.num)
@@ -361,21 +370,24 @@ fn parse_strict(
         .map(|o| o.num)
         .or_else(|| submit.map(|(n, _)| n));
 
-    let other = raw.pop()?;
-    if !is_other_option_label(&other.label) {
+    let mut other = raw.pop()?;
+    let other_option_number = if is_other_option_label(&other.label) {
+        Some(other.num)
+    } else if other.has_box && !other.cursor && submit.is_some() {
+        // The person's own answer replaced the free-text label. Off that row,
+        // the program toggles it with its digit as each other option.
+        push_bounded(&mut other.label, &other.desc, " ", ReaderLimits::MAX_TEXT_BYTES);
+        other.desc.clear();
+        raw.push(other);
+        None
+    } else {
         return None;
-    }
+    };
     let box_count = raw.iter().filter(|o| o.has_box).count();
     if raw.len() < 2 || (box_count != 0 && box_count != raw.len()) {
         return None;
     }
     let is_multi_select = box_count == raw.len();
-    // In the `Ask <tabs> Submit` form, Enter toggles the option under the
-    // cursor instead of moving to the next tab, so the Submit bytes of a
-    // multi-select tab are not proved and it stays on the read-only card.
-    if is_multi_select && is_ask_tab_bar {
-        return None;
-    }
     let options = raw
         .into_iter()
         .map(|o| RawQuestionOption {
@@ -391,7 +403,7 @@ fn parse_strict(
         active_tab,
         question: question_text,
         options,
-        other_option_number: Some(other.num),
+        other_option_number,
         submit_option_number: submit.map(|(n, _)| n),
         is_multi_select,
         cursor_number: cursor,

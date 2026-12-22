@@ -54,6 +54,7 @@ fn all_panel_states() -> [PanelAgentState; 14] {
             has_cursor: true,
         }),
         PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+            submit_steps: None,
             option_count: 2,
             free_text_option: Some(3),
             tab_count: 1,
@@ -61,6 +62,7 @@ fn all_panel_states() -> [PanelAgentState; 14] {
             has_cursor: true,
         }),
         PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+            submit_steps: None,
             option_count: 2,
             free_text_option: None,
             tab_count: 1,

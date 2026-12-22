@@ -133,6 +133,7 @@ pub(super) fn long_question() -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        submit_steps: None,
     }
 }
 
@@ -261,6 +262,7 @@ fn queued_question() -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        submit_steps: None,
     }
 }
 

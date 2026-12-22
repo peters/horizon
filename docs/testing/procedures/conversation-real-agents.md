@@ -292,8 +292,8 @@ Applies to: Claude Code (all steps), Codex (steps 1 and 2).
    question and a two-tab multi-question form.
 
    Result: No `Ask` header leaks into the person bubble, single-question click
-   and digit keys work, multi-select shows check boxes, and multi-question tabs
-   show the active tab.
+   and digit keys work, multi-select shows check boxes, **Submit** sends all
+   checked options one time, and multi-question tabs show the active tab.
 
 5. On the two-tab multi-question form, answer Tab 1, move back with `Left` or a
    tab click, change Tab 1, answer Tab 2 with option `2` and examine the

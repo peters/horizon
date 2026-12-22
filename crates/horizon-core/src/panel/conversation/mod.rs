@@ -16,6 +16,7 @@ mod find_worker;
 mod grid_copy;
 pub mod model_picker;
 mod model_switch_gate;
+mod multi_select_keys;
 pub(crate) mod paging;
 mod reading_position;
 mod retention;

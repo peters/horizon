@@ -873,6 +873,7 @@ fn assert_card_and_overlay_transitions(h: &mut SplitHarness) {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        submit_steps: None,
     };
     for (label, agent_state, p_opt, q_opt) in [
         ("model overlay", AgentState::Idle, Some(&overlay), None),

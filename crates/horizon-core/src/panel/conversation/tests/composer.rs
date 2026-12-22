@@ -47,6 +47,7 @@ fn single_select_question(option_count: usize, allow_free_text: bool, tab_count:
         active_tab: None,
         review: Vec::new(),
         allow_free_text,
+        submit_steps: None,
     }
 }
 
@@ -71,6 +72,7 @@ fn multi_select_question(option_count: usize, allow_free_text: bool, tab_count: 
         active_tab: None,
         review: Vec::new(),
         allow_free_text,
+        submit_steps: None,
     }
 }
 
@@ -103,6 +105,7 @@ fn review_question(tab_count: usize) -> Question {
             answer: "Blue".to_owned(),
         }],
         allow_free_text: false,
+        submit_steps: None,
     }
 }
 
@@ -116,6 +119,7 @@ fn fallback_question() -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        submit_steps: None,
     }
 }
 
@@ -554,6 +558,7 @@ fn test_single_card(option_count: usize, free_text_option: Option<usize>, tab_co
 
 fn test_multi_card(option_count: usize, free_text_option: Option<usize>, tab_count: usize) -> PanelAgentState {
     PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+        submit_steps: None,
         option_count,
         free_text_option,
         tab_count,
