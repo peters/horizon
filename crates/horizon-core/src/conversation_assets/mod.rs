@@ -25,7 +25,7 @@ mod worker;
 mod tests;
 
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use horizon_conversation::AssetRef;
 use thiserror::Error;
@@ -92,10 +92,11 @@ impl ConversationAssetRoots {
 /// conversation view and the home picture server.
 ///
 /// Always carries the panel's real `launch_cwd` (never a process-directory `.`
-/// fallback) and files explicitly attached by the person in that panel.
+/// fallback), known non-credential output subdirectories for the panel's agent
+/// kind, and files explicitly attached by the person in that panel.
 /// Transient or synced-mirror panels produce [`Self::disallowed`], which always
-/// builds empty roots (including no `agent_sent_files`) so a remote mirror
-/// never opens local paths.
+/// builds empty roots (including no `agent_output_dirs` or `agent_sent_files`)
+/// so a remote mirror never opens local paths.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PanelConversationAssetSource {
     /// Whether this panel may resolve local files (`false` for transient or synced-mirror panels).
@@ -104,8 +105,48 @@ pub struct PanelConversationAssetSource {
     pub launch_cwd: Option<PathBuf>,
     /// Files explicitly attached by the person in this panel.
     pub attached_files: Vec<PathBuf>,
+    /// Known non-credential output directories for this panel's agent kind.
+    pub agent_output_dirs: Vec<PathBuf>,
     /// Panel-scoped Device Sync upload policy for this panel's own private upload folder.
     pub panel_upload: Option<PanelUploadScope>,
+}
+
+/// Known non-credential artifact, image-cache, and scratch subdirectories below
+/// `home_dir` where supported coding agents write or inspect images.
+///
+/// Root agent configuration folders (such as `~/.claude`, `~/.codex`, or
+/// `~/.gemini`) are intentionally excluded so sign-in files never enter
+/// `agent_output_dirs`. Every returned directory still passes through the
+/// confined `openat`/`O_NOFOLLOW` resolver and private upload tree guard.
+#[must_use]
+pub fn default_agent_output_dirs(kind: crate::PanelKind, home_dir: Option<&Path>) -> Vec<PathBuf> {
+    let Some(home) = home_dir else {
+        return Vec::new();
+    };
+    let subdirs: &[&[&str]] = match kind {
+        crate::PanelKind::Agy => &[
+            &[".gemini", "antigravity-cli", "brain"],
+            &[".gemini", "antigravity-cli", "scratch"],
+            &[".gemini", "antigravity-cli", "media_cas"],
+            &[".gemini", "tmp"],
+        ],
+        crate::PanelKind::Claude => &[
+            &[".claude", "image-cache"],
+            &[".claude", "paste-cache"],
+            &[".claude", "downloads"],
+        ],
+        crate::PanelKind::Codex => &[
+            &[".codex", "generated_images"],
+            &[".codex", "attachments"],
+            &[".codex", "cache"],
+            &[".codex", ".tmp"],
+        ],
+        _ => &[],
+    };
+    subdirs
+        .iter()
+        .map(|parts| parts.iter().fold(home.to_path_buf(), |acc, part| acc.join(part)))
+        .collect()
 }
 
 impl PanelConversationAssetSource {
@@ -116,6 +157,7 @@ impl PanelConversationAssetSource {
             allow_local_resolution: false,
             launch_cwd: None,
             attached_files: Vec::new(),
+            agent_output_dirs: Vec::new(),
             panel_upload: None,
         }
     }
@@ -127,8 +169,21 @@ impl PanelConversationAssetSource {
             allow_local_resolution: true,
             launch_cwd,
             attached_files,
+            agent_output_dirs: Vec::new(),
             panel_upload: None,
         }
+    }
+
+    /// Attach known agent output directories to a local panel source.
+    ///
+    /// Has no effect on a [`Self::disallowed`] source so transient and synced-mirror
+    /// panels never gain access to local agent folders.
+    #[must_use]
+    pub fn with_agent_output_dirs(mut self, agent_output_dirs: Vec<PathBuf>) -> Self {
+        if self.allow_local_resolution {
+            self.agent_output_dirs = agent_output_dirs;
+        }
+        self
     }
 
     /// Attach a [`PanelUploadScope`] to a local panel source.
@@ -168,7 +223,9 @@ impl PanelConversationAssetSource {
         if panel.transient || panel.terminal().is_some_and(crate::Terminal::is_synced_mirror) {
             return Self::disallowed();
         }
-        Self::local(panel.launch_cwd.clone(), panel.attached_files().to_vec()).with_panel_upload(panel_upload)
+        Self::local(panel.launch_cwd.clone(), panel.attached_files().to_vec())
+            .with_agent_output_dirs(default_agent_output_dirs(panel.kind, crate::user_home_dir().as_deref()))
+            .with_panel_upload(panel_upload)
     }
 
     /// Build [`ConversationAssetRoots`] for `doc` from this panel source.
@@ -184,7 +241,7 @@ impl PanelConversationAssetSource {
         ConversationAssetRoots {
             panel_cwd: self.launch_cwd.clone(),
             attached_files: self.attached_files.clone(),
-            agent_output_dirs: Vec::new(),
+            agent_output_dirs: self.agent_output_dirs.clone(),
             panel_upload: self.panel_upload.clone(),
             agent_sent_files: doc.agent_sent_files.clone(),
             max_bytes: MAX_CONVERSATION_ASSET_BYTES,

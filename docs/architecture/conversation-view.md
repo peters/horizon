@@ -3007,7 +3007,14 @@ text.
    unknown folder can only fail with "not found" on every client.
 2. The block reserves its space from the size before the content is there.
 3. A surface gets the content only when the block is in view, through the
-   panel file path. A visible `Missing` image is re-checked off the UI thread
+   panel file path. `PanelConversationAssetSource::from_panel*` populates
+   `agent_output_dirs` with each local agent kind's known non-credential
+   artifact, image-cache, and scratch subdirectories below the user's home
+   folder (`default_agent_output_dirs`), keeping root agent configuration
+   folders and transient/mirror panels excluded, so both the desktop
+   conversation view and the home picture server (`conversation-pictures-v1`)
+   resolve inline agent screenshots under identical confined rules. A visible
+   `Missing` image is re-checked off the UI thread
    when the document revision advances or after a bounded exponential backoff
    (2 s to 30 s) on active frames, without per-frame stats and without idle
    repaints. A `Refused` path is never re-checked unless panel roots change.

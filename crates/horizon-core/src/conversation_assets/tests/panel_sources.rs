@@ -718,3 +718,74 @@ fn own_upload_behind_symlinked_home_and_cache_resolves_and_isolates_other_panel(
         );
     }
 }
+
+#[test]
+fn default_agent_output_dirs_scopes_each_agent_kind_to_non_credential_subdirs() {
+    use crate::conversation_assets::{PanelConversationAssetSource, default_agent_output_dirs};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let home = tmp.path();
+
+    assert!(default_agent_output_dirs(PanelKind::Agy, None).is_empty());
+    assert!(default_agent_output_dirs(PanelKind::Shell, Some(home)).is_empty());
+    assert!(default_agent_output_dirs(PanelKind::Ssh, Some(home)).is_empty());
+
+    let agy_dirs = default_agent_output_dirs(PanelKind::Agy, Some(home));
+    assert_eq!(
+        agy_dirs,
+        vec![
+            home.join(".gemini/antigravity-cli/brain"),
+            home.join(".gemini/antigravity-cli/scratch"),
+            home.join(".gemini/antigravity-cli/media_cas"),
+            home.join(".gemini/tmp"),
+        ]
+    );
+    let claude_dirs = default_agent_output_dirs(PanelKind::Claude, Some(home));
+    assert_eq!(
+        claude_dirs,
+        vec![
+            home.join(".claude/image-cache"),
+            home.join(".claude/paste-cache"),
+            home.join(".claude/downloads"),
+        ]
+    );
+    let codex_dirs = default_agent_output_dirs(PanelKind::Codex, Some(home));
+    assert_eq!(
+        codex_dirs,
+        vec![
+            home.join(".codex/generated_images"),
+            home.join(".codex/attachments"),
+            home.join(".codex/cache"),
+            home.join(".codex/.tmp"),
+        ]
+    );
+
+    // Artifact inside the agent's brain folder resolves, while credential files in the root
+    // agent config folder stay outside allowed roots.
+    let brain_scratch = home.join(".gemini/antigravity-cli/brain/session-1/scratch");
+    fs::create_dir_all(&brain_scratch).expect("mkdir brain scratch");
+    let shot = brain_scratch.join("capture.png");
+    fs::write(&shot, make_png(16, 12)).expect("write shot");
+    let creds = home.join(".gemini/oauth_creds.json");
+    fs::write(&creds, b"{\"token\":\"secret\"}").expect("write creds");
+
+    let doc = horizon_conversation::ConversationDocument::default();
+    let local_source = PanelConversationAssetSource::local(None, Vec::new()).with_agent_output_dirs(agy_dirs.clone());
+    let roots = local_source.roots_for_document(&doc);
+    assert!(resolve_asset(&AssetRef::new(shot.display().to_string()), &roots).is_ok());
+    assert_eq!(
+        resolve_asset(&AssetRef::new(creds.display().to_string()), &roots),
+        Err(AssetResolveError::OutsideAllowedRoots)
+    );
+
+    // Disallowed (transient/mirror) sources ignore agent_output_dirs completely.
+    let disallowed = PanelConversationAssetSource::disallowed().with_agent_output_dirs(agy_dirs);
+    assert!(disallowed.agent_output_dirs.is_empty());
+    assert_eq!(
+        resolve_asset(
+            &AssetRef::new(shot.display().to_string()),
+            &disallowed.roots_for_document(&doc)
+        ),
+        Err(AssetResolveError::OutsideAllowedRoots)
+    );
+}

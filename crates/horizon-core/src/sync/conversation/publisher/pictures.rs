@@ -1131,6 +1131,137 @@ mod tests {
         assert_eq!(verdict, PictureVerdict::NotAPicture);
     }
 
+    fn run_desktop_verdict_for_source(
+        source: &PanelConversationAssetSource,
+        doc: &ConversationDocument,
+        asset: &AssetRef,
+    ) -> PictureVerdict {
+        let roots = source.roots_for_document(doc);
+        let worker = ConversationImageWorker::new();
+        let client = worker.client(None);
+        let _cancel = client
+            .submit(
+                1,
+                asset.clone(),
+                roots,
+                ImageLoadPhase::Decode {
+                    max_side: CONVERSATION_PICTURE_MAX_SIDE,
+                },
+            )
+            .expect("submit desktop image job");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(outcome) = client.try_recv() {
+                return match outcome.result {
+                    Ok(ImageWorkerPayload::Decoded { .. } | ImageWorkerPayload::Header { .. }) => PictureVerdict::Allow,
+                    Err(ImageLoadFailure::Missing) => PictureVerdict::NotFound,
+                    Err(ImageLoadFailure::Refused) => PictureVerdict::NotAllowed,
+                    Err(ImageLoadFailure::TooLarge) => PictureVerdict::TooLarge,
+                    Err(ImageLoadFailure::DecodeError) => PictureVerdict::NotAPicture,
+                    Err(other) => panic!("unexpected desktop failure: {other:?}"),
+                };
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("desktop worker timed out for {}", asset.as_str());
+    }
+
+    fn run_home_verdict_for_source(source: PanelConversationAssetSource, doc: &ConversationDocument) -> PictureVerdict {
+        let mut reg = SyncPanelRegistration::new("p1", "w1", "Agent", SyncPanelKind::Agy, None);
+        reg.conversation_assets = source;
+        let mut publisher = ConversationPublisher::default();
+        let mut state = PanelConversationState::new(PanelId(1), AgentKind::Agy, 1);
+        let stream_epoch = state.stream_epoch;
+        state.current_doc = Some(Arc::new(doc.clone()));
+        state.subscribers.insert(7, SubscriberSendState::default());
+        publisher.panels.insert("p1".into(), state);
+        let req = ConversationPictureRequest {
+            node_id: "node-1".into(),
+            panel_id: "p1".into(),
+            request_id: 1,
+            stream_epoch,
+            revision: doc.revision,
+            block_id: 10,
+            embed_index: 0,
+            max_side: CONVERSATION_PICTURE_MAX_SIDE,
+            subscriber_id: 7,
+        };
+        let chunk = if let Some(EnvelopePayload::ConversationPictureChunk(chunk)) =
+            publisher.handle_picture_request("node-1", &req, &[&reg], None)
+        {
+            chunk
+        } else {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut found = None;
+            while Instant::now() < deadline {
+                if let Some(EnvelopePayload::ConversationPictureChunk(chunk)) = publisher
+                    .poll_picture_results("node-1", &HashMap::new(), Instant::now())
+                    .into_iter()
+                    .find(|p| matches!(p, EnvelopePayload::ConversationPictureChunk(_)))
+                {
+                    found = Some(chunk);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            found.expect("home picture server timed out")
+        };
+        publisher.reset();
+        match ConversationPictureOutcome::try_from(chunk.outcome).expect("valid outcome") {
+            ConversationPictureOutcome::Ok => PictureVerdict::Allow,
+            ConversationPictureOutcome::NotFound => PictureVerdict::NotFound,
+            ConversationPictureOutcome::NotAllowed => PictureVerdict::NotAllowed,
+            ConversationPictureOutcome::TooLarge => PictureVerdict::TooLarge,
+            ConversationPictureOutcome::NotAPicture => PictureVerdict::NotAPicture,
+            other => panic!("unexpected home outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn desktop_and_home_picture_resolver_agent_output_dir_parity() {
+        let tmp = TempDir::new().expect("tempdir");
+        let work_dir = tmp.path().join("work");
+        let agent_out = tmp.path().join("agent-brain");
+        let outside = tmp.path().join("outside");
+        for dir in [&work_dir, &agent_out, &outside] {
+            fs::create_dir_all(dir).expect("mkdir");
+        }
+
+        let valid_png = agent_out.join("capture.png");
+        fs::write(&valid_png, make_png(24, 16)).expect("write valid");
+        let non_image = agent_out.join("notes.png");
+        fs::write(&non_image, b"plain text").expect("write non-image");
+        let secret = outside.join("secret.png");
+        fs::write(&secret, make_png(16, 16)).expect("write secret");
+        #[cfg(unix)]
+        let escape = {
+            let link = agent_out.join("escape.png");
+            std::os::unix::fs::symlink(&secret, &link).expect("symlink");
+            link
+        };
+
+        let check_source =
+            |source: PanelConversationAssetSource, asset_path: &std::path::Path, expected: PictureVerdict| {
+                let asset = AssetRef::new(asset_path.display().to_string());
+                let doc = doc_with_image_and_sent(asset.clone(), Vec::new());
+                let desktop = run_desktop_verdict_for_source(&source, &doc, &asset);
+                let home = run_home_verdict_for_source(source, &doc);
+                assert_eq!(desktop, expected, "desktop mismatch for {}", asset_path.display());
+                assert_eq!(home, desktop, "home mismatch for {}", asset_path.display());
+            };
+
+        let local = PanelConversationAssetSource::local(Some(work_dir), Vec::new())
+            .with_agent_output_dirs(vec![agent_out.clone()]);
+        check_source(local.clone(), &valid_png, PictureVerdict::Allow);
+        check_source(local.clone(), &non_image, PictureVerdict::NotAPicture);
+        check_source(local.clone(), &secret, PictureVerdict::NotAllowed);
+        #[cfg(unix)]
+        check_source(local, &escape, PictureVerdict::NotAllowed);
+
+        let disallowed = PanelConversationAssetSource::disallowed().with_agent_output_dirs(vec![agent_out]);
+        check_source(disallowed, &valid_png, PictureVerdict::NotAllowed);
+    }
+
     // The tests use a Unix shell and Unix links.
     #[cfg(unix)]
     mod stamps;
