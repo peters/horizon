@@ -3532,6 +3532,10 @@ answer.
    view, because `Space` ticks this row in the terminal. A ticked row gets the
    light fill on top of its accent color, because `Space` removes its tick.
    Without a cursor on an option, the card does not forward `Space`.
+8. On an away device, `\t` goes out while the text of the own answer still
+   waits for its `\r`. The composer keeps the draft until the home accepts
+   the `\r`. If the home refused the text, no `\t` or `\r` goes out, and the
+   card shows the reason of the home.
 
 Limits: a device without this rule still writes a `\r` of its own. The home
 checks the row for such a device after an own answer (`SYNC-172`).

@@ -309,4 +309,8 @@ All tests must pass. Then do this check with a home, an away desktop with
    Result: the agent receives the second option and `Fig`, or it receives
    nothing and the away device shows the reason. It never receives the second
    option alone.
-8. Do steps 1 to 6 with Codex and with Agy.
+8. Do step 7 again on an away device with the candidate, and do not move the
+   cursor on the home.
+   Result: the agent receives the second option and `Fig` one time. The
+   composer of the away device is empty and shows no error.
+9. Do steps 1 to 6 with Codex and with Agy.
