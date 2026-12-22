@@ -5,7 +5,9 @@
 //! kinds so an unrecognized interactive prompt never leaves the composer in a
 //! state that accepts free text and sends Enter into it.
 
+mod agy;
 mod body;
+mod trailing;
 
 use crate::model::{
     AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
@@ -23,6 +25,8 @@ use body::{
     extract_edit_target_and_diff, extract_plan_markdown, extract_tool_target_description_and_payload, is_dashed_rule,
     strip_outer_dashed_rules, trim_outer_blank_lines,
 };
+
+pub(crate) use trailing::TrailingForm;
 
 const TAIL_SCAN_LIMIT: usize = 80;
 

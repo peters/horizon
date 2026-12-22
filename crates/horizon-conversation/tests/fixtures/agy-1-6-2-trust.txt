@@ -1,0 +1,14 @@
+[1m[33mAccessing workspace:[0m
+
+[1m/home/demo/untrusted[0m
+
+Do you trust the contents of this project?
+
+[38;2;66;133;244mAntigravity CLI[39m requires permission to read, edit, and
+execute files here.
+
+[94m> Yes, I trust this folder[39m
+  [90mNo, exit[39m
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94menter[0m[90m Confirm
+[39m                                          [2mGemini Neon · high

@@ -1,0 +1,18 @@
+[1m[34m> Run exactly this shell command in the foreground: touch p0-probe.txt && ls p0-probe.txt[0m
+
+[33m●[39m [1m[33mRan[0m [37m(touch p0-probe.txt && ls p0-probe.txt)[39m [37m(ctrl+o to expand)[39m
+
+[1m[33mCommand[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[1m[37mRequesting permission for:[0m
+[37m   touch p0-probe.txt && ls p0-probe.txt[39m
+
+[1mRun this command?[0m
+[94m> 1. Yes, run command[39m
+  2. Yes, and always allow in this conversation for commands that start with 'touch'
+  3. Yes, and always allow for commands that start with 'touch' (Persist to settings.json)
+  4. No, cancel
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94mtab[0m[90m Amend · [1m[94mctrl+g[0m[90m edit/expand command[39m
+[90mesc to cancel[39m                                                          [2mGemini Neon · high · [0m[33m⚑ 1 needs you[2m[39m · alt+[ agents

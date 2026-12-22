@@ -95,3 +95,21 @@ the start screen. The name tells where the terminal cursor is.
 - `tabs-*` is a form with two multi-select questions: the first question,
   its typed answer, its `Next` row, the second question and the last page
   with the answers.
+
+## Agy 1.6.2 forms
+
+The `agy-1-6-2-*.txt` files are forms of Agy 1.6.2 with the SGR colors of
+`tmux capture-pane -e`. The width is 60 columns when the name says so, and
+100 to 120 columns otherwise. The synthetic requests asked for harmless
+commands, for edits of a scratch repository and for a choice of fruits and
+colors. The excerpts omit the start screen, and the folder is
+`/home/demo/work`. One row of the model list is omitted.
+
+- `command*`, `edit*` and `file-access*` are permission prompts. In
+  `command-amend` the text field of the first answer is open.
+- `question*`, `two-questions*` and `multi-select*` are question forms. In
+  `multi-select-own-answer` the cursor is on the `Write-in` row, and in
+  `own-answer-open` the text field of this row is open.
+- `two-questions-answered` is the history after the answers.
+- `model-menu` is the menu of `/model`, and `trust` is the question for a new
+  folder. See `CONV-160`.

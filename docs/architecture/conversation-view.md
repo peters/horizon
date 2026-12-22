@@ -911,6 +911,33 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   entry longer than 8 rows or a tail older than 24 rows stays in the reply,
   and a standalone `└ Tip:` without a live status row directly above it is
   not removed.
+- **Agy 1.6.2 forms (`CONV-160`).** Agy closes its composer when it needs
+  an answer. It paints a form at the same place: a bold heading at column 0,
+  a rule of the full terminal width, the text, one or two rows of key hints
+  and the footer `esc to cancel`. The reader knew none of these forms. A
+  permission prompt was thus an unknown prompt without answers, a question
+  was reply text, and the list of a menu was a message of the person.
+
+  `reader/permission/agy/` reads a form only with this proof: the footer or
+  hint row is the last row, the hint block stands directly above it, and the
+  heading is bold and stands directly above its rule. Text of a command, of a
+  diff or of a reply does not give this proof. The forms are:
+
+  | Form | Result |
+  |---|---|
+  | `Command`, `Pending edit`, `Create file`, `File access` and other headings with a numbered list of answers | A permission card with the command, the diff or the fields, and one button for each answer |
+  | `Question`, with one or several questions, with or without checkboxes | A question card with the options, the ticks, the cursor row and one tab for each question |
+  | An open text field (`Your answer:`, or **Amend** of a command) | A card with the text and no answers, because a digit is text there |
+  | A menu such as `Switch Model` | A menu card that opens the terminal |
+  | The trust question for a folder | No conversation form. The panel shows the terminal, because the form takes only arrow keys and stands before the first message |
+
+  The answers must have the numbers 1 to n without a gap, one cursor, and a
+  text that Agy uses for a yes or a no. If one of these is missing, the card
+  shows the raw text without answers and opens the terminal. This rule costs a
+  click when Agy gets a new form, but it cannot send a wrong answer.
+
+  A row `? ` with a bold mark is a question that Agy asked before. It is text
+  of the agent, and the `> ` row below it is the answer of the person.
 - **Agy 1.6.2 queue footer (`CONV-147`).** With messages in its queue, Agy
   1.6.2 shows `Press up to edit queued messages` in the footer and the key
   hint `(alt+m to send immediately)` on the newest entry only. The reader did
@@ -3018,7 +3045,8 @@ answer.
    for its row.
 6. agy submits a multi-select question with `Enter` on an option row. For
    agy, the checked row is thus `Choice`, and a cursor on its `Write-in` row
-   gets `Up` first.
+   gets `Up` first. The digit of the `Write-in` row opens its text field, and
+   one `Enter` in this field submits the ticks and the text.
 
 Limits: the card does not show the terminal cursor of a multi-select question.
 A device without this rule still writes a `\r` of its own.
@@ -3623,6 +3651,17 @@ with or without a preceding blank line, strips `└ Tip:` only directly below
 a live status row, keeps unboxed `esc to cancel` prompts, numbered options
 inside rules, prompt-navigation footers, and standalone prose examples
 guarded or visible, and matches the incremental builder across transitions.
+
+For `CONV-160`, run
+`cargo nextest run -p horizon-conversation --test agy_forms` and
+`cargo nextest run -p horizon-core -- agy_forms`. The tests read recorded
+Agy 1.6.2 screens at 60 and 100 to 120 columns. Each form gives one complete
+card, and no row of the form is in the conversation. Each answer writes the
+digit of the option that the card shows. A message never goes into a
+permission prompt, a menu or an open text field, also when the form opens
+between the paste and its `Enter`. Rows of a command that look like answers
+stay in the command. A list with a gap, with two cursors or with an unknown
+last answer has no buttons.
 
 For the background terminal rows of `CONV-107`, run
 `cargo nextest run -p horizon-conversation --test codex_tool_rows`. A

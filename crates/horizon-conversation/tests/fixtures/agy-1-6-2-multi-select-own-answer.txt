@@ -1,0 +1,20 @@
+[1m[34m> Use your tool for asking the user a question. Ask one multi-select question where I can pick[0m
+[1m[34m  several: Which fruits? Options: Apple, Pear, Plum. Wait for my answer.[0m
+
+[37m▸ Thought for 3s, 223 tokens[39m
+[37m  Request requests presenting a multi-select prompt for specific fruit options. Formulating the...[39m
+
+[1m[33m?[0m Which fruits?
+
+[1m[33mQuestion[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[1m[39mQuestion 1/1: Which fruits?[0m
+
+  1. [ ] Apple
+  2. [x] Pear
+  3. [ ] Plum
+[94m> 4. Write-in...[39m
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94mspace[0m[90m Toggle · [1m[94menter[0m[90m Write-in · [1m[94mesc[0m[90m Skip[39m
+[90mesc to cancel[39m                                      [2mGemini Neon · high · [0m[33m⚑ 1 needs you[2m[39m · alt+[ agents

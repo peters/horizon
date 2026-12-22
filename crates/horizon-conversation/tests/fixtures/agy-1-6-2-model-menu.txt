@@ -1,0 +1,22 @@
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[94m>[39m
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39mSwitch Model[0m
+
+  Search: [7m [0m
+          [90m────────────────────[39m
+
+[94m> Gemini Neon      [2m[39m (current)[0m
+  Gemini Carbon
+  Gemini Helium
+  Gemini Hydrogen
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+
+  Effort  [94m◂[39m [31m     ●━━━━━━━━━━●━━━━━━━━━━◉[2m[39m──────────○     [0m [94m▸[39m
+            [2m    low      medium   [0;1m[31m   high    [0;2m   xhigh   [0m
+            [2;3mDeeper reasoning for complex problems — slower but stronger[0m
+
+[1mKeyboard: [0m[94m↑/↓[39m [90mNavigate[39m  [94m←/→[39m [90mEffort[39m  [94menter[39m [90mSelect[39m  [94mesc[39m [90mGo Back[39m
+
+                                                                                            [2mGemini Neon · high

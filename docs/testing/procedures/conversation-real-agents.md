@@ -31,7 +31,7 @@ real-agent rounds exposed on Claude Code and Codex.
 |---|---|---|
 | Claude Code | `CRA-01` to `CRA-10` | Checked with real Claude Code 2.1.340. `CRA-09` checked with 2.1.355. |
 | Codex | `CRA-01` to `CRA-07` (with `--no-alt-screen`; skip Claude-only cards and `--resume`), `CRA-09` | Checked with real Codex 0.174.0. `CRA-09` checked with 0.179.0. |
-| Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07`, `CRA-09` | `CRA-09` checked with real Agy 1.6.2. The other tasks are not checked. |
+| Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07`, `CRA-09`, `CRA-10` | `CRA-09` checked with real Agy 1.6.2. The other tasks are not checked. |
 | Grok | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; requested browser sign-in approval and enters alternate screen by default. |
 | Pi | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested past launch; the installed executable was absent on the test machine. |
 | OpenCode | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; not installed on the test machine. |
@@ -424,7 +424,7 @@ of its queue into one request, one message per line. That is correct.
 
 ### 6.10 CRA-10: The answer is the option that the card shows
 
-Applies to: Claude Code.
+Applies to: Claude Code, Agy.
 
 For each question, compare the answer in the session file of the agent with
 the options that had a tick or a highlight on the card. They must be equal. An
@@ -451,7 +451,19 @@ answer that the card did not show is a defect of the highest priority.
 
    Result: The option gets a tick. No digit goes into the answer row.
 
-5. Do steps 1 to 4 with a terminal width of 60 columns and of 200 columns.
+5. Ask for one harmless command and one file edit in a mode that asks for
+   permission. Read the card. Click the answer that refuses.
+
+   Result: The card has the full command or the diff, and all answers of the
+   terminal. The agent reports that you refused. The file did not change.
+
+6. Open a menu of the agent in Terminal view, for example `/model`. Go to
+   Conversation view.
+
+   Result: One menu card opens the terminal. The list of the menu is not a
+   message.
+
+7. Do steps 1 to 6 with a terminal width of 60 columns and of 200 columns.
 
    Result: The results are the same.
 
