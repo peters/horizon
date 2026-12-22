@@ -5,15 +5,19 @@
 //!
 //! While the view does not follow the tail, the anchor block stays at the same
 //! screen pixel across any document or layout change in the same frame; while
-//! it follows the tail, the bottom stays at the bottom.
+//! it follows the tail, new text moves older text up, and a shorter end leaves
+//! free space below the last block (`tail_slack`) instead of moving text down.
+//!
+//! The anchor is the text and not its line number: when a [`BlockId`] does not
+//! continue, `surviving_anchor` finds the message by content and neighbours.
 //!
 //! One anchor type ([`ScrollAnchor`]) and one capture/restore rule
 //! ([`VirtualListState::capture_anchor`] / [`VirtualListState::restore_anchor`])
 //! govern every cause:
 //! - a new document revision;
 //! - blocks prepended above the viewport;
-//! - blocks evicted above the viewport (if the anchor block itself is evicted,
-//!   the scroll position resets to the top);
+//! - blocks evicted above the viewport (if the anchor block is evicted and no
+//!   message near it survives, the scroll position resets to the top);
 //! - a height change above the viewport (first measurement, picture decode or
 //!   failure, streaming text growth above, or tool-run toggle above);
 //! - a layout-context change (identified exclusively by [`LayoutInputs`] and

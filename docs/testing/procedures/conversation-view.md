@@ -63,7 +63,9 @@ need a real window, a real agent or two machines.
    For offline smoke runs without signed-in agent accounts, run agent panels
    with `scripts/conversation-smoke/replay_fixture.py --fixture <path>` against
    committed synthetic captures under
-   `crates/horizon-conversation/tests/fixtures/terminal/`.
+   `crates/horizon-conversation/tests/fixtures/terminal/`. For an agent that
+   changes its screen while you look at it, use `--live <scenarios>` instead of
+   `--fixture`. `--live all` runs each scenario. `--help` lists them.
 
 3. Make one workspace in the demo project.
 
@@ -3012,6 +3014,45 @@ board for the run before and the run after.
      Ten identical exchanges without a redraw signal all remain visible.
      Check that each streamed prefix of the overlapping case agrees with
      a fresh read.
+- **CV-150** Measure each movement of the text (`CONV-149`).
+  1. Run
+     `cargo nextest run -p horizon-ui --success-output immediate -- conversation_jump_tests`.
+     Result: all tests pass. Each `JUMPS|` line shows a count of 0.
+  2. Set `RUST_LOG=horizon=info,horizon::conversation_scroll=trace` for the
+     candidate. Keep its log in a file.
+  3. Open a Claude Code panel of 950 by 660 points with the command
+     `scripts/conversation-smoke/replay_fixture.py` and the arguments
+     `--live redraw,compact --start-after 14`.
+     Result: the Conversation view shows 40 turns.
+  4. Before the 14 seconds end, scroll up 14 wheel steps. Move the pointer out
+     of the panel.
+     Result: **Jump to live** is in view.
+  5. Wait until the agent has printed its transcript again and has compacted it.
+     Do not touch the panel.
+     Result: the same messages stay at the same height on the screen in each
+     frame. **Jump to live** stays in view.
+  6. In the log, compare consecutive events that have `discarded=false`. The
+     value `blocks` gives the content hash and the screen position of each
+     visible message.
+     Result: after the last wheel step, no message moves more than one physical
+     pixel, and `following` stays `false`.
+  7. Click **Jump to live**.
+     Result: the newest message is in view.
+  8. Open a new panel with the arguments
+     `--live stream,tools,table,question,queue,status --start-after 14`. Do not
+     scroll.
+     Result: new text moves the older text up. No text moves down when the
+     question, the queue row, the status line or a live tool row goes away.
+     `following` stays `true`.
+  9. Do step 8 again, but scroll up 14 wheel steps before the 14 seconds end.
+     Result: no message moves.
+  10. At the end of the conversation, type six lines in the composer. Then
+      delete them.
+      Result: the text moves up when the composer grows. It does not move down
+      when the composer shrinks.
+  11. Set the panel height to a larger value.
+      Result: the message area fills with text. No free space stays below the
+      last message.
 
 ### 6.7 Away devices
 

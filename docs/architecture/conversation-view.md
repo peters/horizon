@@ -1250,8 +1250,12 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   loaded, `ConversationSource` drops the loaded older pages and returns
   `history_view()` to the post-resize tail. In the desktop UI
   (`app/panels/conversation_paging.rs`), bounded `request_page_containing` calls
-  restore the saved reading anchor when `coordinates_preserved` is true, and the
-  view returns to the newest messages when `coordinates_preserved` is false.
+  restore the saved reading anchor when `coordinates_preserved` is true. When
+  `coordinates_preserved` is false, the view finds the text again by its content.
+  See **Hold during a new transcript** under
+  [Scroll anchor](#scroll-anchor-virtual_list-and-premeasure). The view returns
+  to the newest messages only after a column width change that leaves no message
+  near the reading position.
 
 ### 4. The desktop draws blocks with its own egui renderer
 
@@ -1391,8 +1395,43 @@ conversation renderer:
 
 - **Invariant.** While the view does not follow the tail, the anchor block
   stays at the same screen pixel in the same frame across any document or
-  layout change. While the view follows the tail, the bottom stays at the
-  bottom in the same frame.
+  layout change. While the view follows the tail, new text moves the older text
+  up. Text never moves down by itself, except as given in **Stated limits**.
+- **The anchor is the text, not the line (`CONV-149`).** A `BlockId` is a line of
+  the terminal log. An agent that clears the scrollback and prints its transcript
+  again gives each message a new line. A pin on the line number then moves the
+  person to other text. When the ID of the anchor does not continue in the next
+  document, `surviving_anchor.rs` finds the message by its content hash. Equal
+  neighbors identify a message that occurs more than one time. If the anchor
+  message changed, the nearest message that survives holds its own pixel:
+  first a visible one, then one outside the viewport. The content index is
+  built only when an ID does not continue, so a usual frame does not pay for it.
+- **Hold during a new transcript.** A clear of the scrollback removes the text
+  before the agent prints it again, and the new transcript arrives in parts.
+  `place_hold.rs` keeps the last painted document on the screen until the new
+  document, with its older pages, holds the reading position. If the new
+  transcript is only shorter, the hold ends after 0.5 seconds without a change.
+  If a compaction removed the text, the hold continues until the person goes to
+  the newest messages. The person then reads complete text, and
+  **Jump to live** stays available.
+- **Free space below the end.** The end of a conversation gets shorter when a
+  status line, a question or a live tool row goes away, and the message area
+  gets taller when the composer shrinks. A view that follows the end exactly
+  then moves the text down. `tail_slack.rs` keeps the first visible message in
+  its place and leaves the space below the last message free. New text fills
+  that space before the view scrolls again. After 0.2 seconds at rest, the free
+  space is at most 50 % of the message area. A new panel height, a new width
+  or a jump to the end removes the space, because the person asked for a new
+  layout.
+- **Hold at the end during a redraw.** An agent can erase its live rows in one
+  write and print them in the next one. If the document between the two writes
+  is too short to hold the text, the view keeps the last painted document for at
+  most 0.2 seconds.
+- **Frame trace.** `RUST_LOG=horizon::conversation_scroll=trace` writes one event
+  for each frame (`scroll_trace.rs`): the offset, the heights, the follow state
+  and the screen position of each visible message. An event identifies a message
+  by its content hash and contains no text. The trace makes no text without this
+  target.
 - **Return to the last reply.** The **Jump to live** strip takes space
   below the text. Reserve at most 35 % of the message area, up to 36 points
   at normal text size. The button needs at least 16 points with a point of
@@ -1468,8 +1507,11 @@ conversation renderer:
   pin without renumbering `BlockId`. `ConversationViewOutput::first_visible_block`
   reports the first visible `BlockId` for each frame.
 - **Stated limits.** If the anchored block itself is evicted from the loaded
-  document, `restore_anchor` resets the view to the top (`0.0`, or the top of
-  loaded content right below any unloaded top reserve). On a live
+  document and no message near it survives, `restore_anchor` resets the view to
+  the top (`0.0`, or the top of loaded content right below any unloaded top
+  reserve). At the end of a conversation, the text moves down one time when the
+  free space is more than 50 % of the message area after 0.2 seconds at rest,
+  and when a redraw takes more than 0.2 seconds. On a live
   width drag, `LayoutInputs` restores the anchor by `within_fraction` within
   the same block rather than clamping pixel offsets.
 
@@ -3879,6 +3921,19 @@ zoom, a short mirror with **View & approve** still shows the question
 and one **Reply** field. A click on its draft focuses that field. Resizing
 with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
+
+For `CONV-149`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
+and [CV-150](../testing/procedures/conversation-view.md#66-performance). The
+tests connect a synthetic agent to a real terminal and a real panel body. They
+compare the screen position of each message in consecutive frames, at panel
+widths of 380, 800, 1600 and 3000 points and text sizes of 100 % and 150 %. A
+movement of more than one physical pixel without input is a failure. A change of
+the follow state without input and an animation that reverses are also failures.
+At the end of the conversation, only a movement down is a failure. Boundary
+cases: `cargo nextest run -p horizon-ui -- anchor_tests::changed_ids` checks
+repeated messages, a changed anchor and removed text, and
+`cargo nextest run -p horizon-ui -- anchor_tests::end_space` checks the limits
+of the free space.
 
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and
