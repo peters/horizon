@@ -362,7 +362,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   with the two-space indent of the banner) and the rows that it wraps to,
   until the first blank row, are removed. The reader removes the tip below
   each banner, not only before the first marker, because Codex can print the
-  banner and a tip again later in the same terminal. Four rows become a quiet
+  banner and a tip again later in the same terminal. A setting row directly
+  below the path of the banner, for example `  permissions: YOLO mode`, is
+  removed with the tip. The dim note about background terminals that still run
+  after an interruption is removed when it has the exact words of the program
+  and an empty row on each side. A bold `Questions` label with a dim
+  `<n>/<m> answered` count starts a tool call, and the questions and answers
+  below it are its result. Four rows become a quiet
   divider (`BlockBody::Divider`): `■ Conversation interrupted ...` gives
   `Conversation interrupted`, the row with exactly the text
   `• Context compacted` gives `Conversation compacted`,

@@ -436,25 +436,31 @@ fn box_follows(terminal: &[TerminalLine], lines: &[String], end: usize, box_star
 /// the status without a complete or cut note. Any other text stays.
 pub(super) fn without_terminal_note(row: &str) -> &str {
     const END: &str = "esc to interrupt)";
-    const ONE: &str = "background terminal running · /ps to view · /stop to close";
-    const MANY: &str = "background terminals running · /ps to view · /stop to close";
     let Some(at) = row.rfind("esc to interrupt) · ") else {
         return row;
     };
     let (status, note) = row.split_at(at + END.len());
-    let Some((count, text)) = note.strip_prefix(" · ").and_then(|note| note.split_once(' ')) else {
-        return row;
-    };
-    let full = match decimal(count) {
-        Some(1) => ONE,
-        Some(2..) => MANY,
-        _ => return row,
-    };
-    if text == full || text.strip_suffix('…').is_some_and(|cut| full.starts_with(cut)) {
+    if note.strip_prefix(" · ").is_some_and(is_terminal_note) {
         status
     } else {
         row
     }
+}
+
+/// Return `true` for the complete note about the background terminals, and
+/// for a note that a narrow panel cut with `…`.
+pub(super) fn is_terminal_note(note: &str) -> bool {
+    const ONE: &str = "background terminal running · /ps to view · /stop to close";
+    const MANY: &str = "background terminals running · /ps to view · /stop to close";
+    let Some((count, text)) = note.split_once(' ') else {
+        return false;
+    };
+    let full = match decimal(count) {
+        Some(1) => ONE,
+        Some(2..) => MANY,
+        _ => return false,
+    };
+    text == full || text.strip_suffix('…').is_some_and(|cut| full.starts_with(cut))
 }
 
 /// Each preview, choice list and status line ends in a blank separator.

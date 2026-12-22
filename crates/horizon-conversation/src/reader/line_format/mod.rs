@@ -789,7 +789,7 @@ fn is_codex_worked_timing_line(
         return false;
     }
     let Some(rest) = trimmed.strip_prefix("Worked for ") else {
-        return codex_rows::is_restored_clock_row(&plain_slice[idx]);
+        return codex_rows::is_dim_note_row(&plain_slice[idx]);
     };
     if let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) {
         is_duration_token(trim_spaces(duration)) && is_codex_timestamp_token(trim_spaces(time_part))

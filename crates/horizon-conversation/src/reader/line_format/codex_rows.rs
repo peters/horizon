@@ -2,6 +2,7 @@
 //! them, not the agent, so they are not text of a reply (CONV-106).
 
 use super::LineFormatState;
+use super::codex_queue::is_terminal_note;
 use crate::model::AgentKind;
 use crate::reader::agent_common::TranscriptBuilder;
 use crate::reader::claude::history::CONVERSATION_COMPACTED_LABEL;
@@ -126,10 +127,18 @@ fn is_bold_after_marker(line: &TerminalLine) -> bool {
 /// turn ended, when Codex has no duration for it: `  3:00 PM`,
 /// `  Dec 11 at 3:01 PM` or `  Jun 14, 2025 at 15:02`. The caller examines
 /// that the row is dim and has an empty row on each side.
-pub(super) fn is_restored_clock_row(plain: &str) -> bool {
+fn is_restored_clock_row(plain: &str) -> bool {
     plain
         .strip_prefix(CLOCK_ROW_INDENT)
         .is_some_and(|rest| !rest.starts_with(' ') && is_codex_timestamp_token(trim_spaces(rest)))
+}
+
+/// A dim row alone in its paragraph that the program shows below a turn: the
+/// clock row of a restored turn, or the note about the background terminals
+/// that still run after an interruption. The caller examines the style and
+/// the empty rows.
+pub(super) fn is_dim_note_row(plain: &str) -> bool {
+    is_restored_clock_row(plain) || plain.strip_prefix(CLOCK_ROW_INDENT).is_some_and(is_terminal_note)
 }
 
 fn has_prefix_words(plain: &str, prefix: &str) -> bool {
@@ -248,6 +257,9 @@ fn clear_tip_below_banner(plain_slice: &mut [String], start: usize, body_end: us
         let trimmed = trim_spaces(plain);
         if trimmed.is_empty() || trimmed.starts_with(['│', '╰']) || is_banner_path_row(plain) {
             idx += 1;
+        } else if idx > start && !plain_slice[idx - 1].is_empty() && is_banner_setting_row(plain) {
+            plain_slice[idx].clear();
+            idx += 1;
         } else if is_tip_row(plain) {
             while idx < body_end && is_tip_paragraph_row(&plain_slice[idx]) {
                 plain_slice[idx].clear();
@@ -271,6 +283,18 @@ fn is_tip_paragraph_row(plain: &str) -> bool {
     plain
         .strip_prefix(TIP_INDENT)
         .is_some_and(|text| !text.starts_with(' ') && !text.is_empty())
+}
+
+/// A setting that the banner shows directly below its path, for example
+/// `  permissions: YOLO mode`. The first text of a reply has an empty row
+/// above it.
+fn is_banner_setting_row(plain: &str) -> bool {
+    plain
+        .strip_prefix(TIP_INDENT)
+        .and_then(|text| text.split_once(": "))
+        .is_some_and(|(label, value)| {
+            !label.is_empty() && label.bytes().all(|b| b.is_ascii_lowercase()) && !value.is_empty()
+        })
 }
 
 fn is_banner_path_row(plain: &str) -> bool {

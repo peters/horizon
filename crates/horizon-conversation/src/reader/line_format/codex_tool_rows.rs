@@ -32,6 +32,9 @@ const PERSON_COMMAND_LABEL: &str = "You ran";
 const BACKGROUND_COMMAND_VERB: &str = "Started";
 /// The label of a row that sends input to a background terminal.
 const INTERACTION_LABEL: &str = "Interacted with";
+/// The label of the row above the questions that the person answered.
+const QUESTIONS_LABEL: &str = "Questions";
+const QUESTION_ROW: &str = "  • ";
 const FILE_CHANGE_VERBS: [&str; 3] = ["Added", "Deleted", "Edited"];
 const DIFF_ROW_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 const DIFF_ROW_INDENT: &str = "    ";
@@ -62,7 +65,10 @@ pub(super) fn codex_tool_header(
     idx: usize,
     body_end: usize,
 ) -> Option<(String, String)> {
-    if let Some(action) = web_action(rest, terminal_line).or_else(|| interaction(rest, terminal_line)) {
+    if let Some(action) = web_action(rest, terminal_line)
+        .or_else(|| interaction(rest, terminal_line))
+        .or_else(|| answered_questions(rest, terminal_line))
+    {
         return Some(action);
     }
     let (verb, arg) = person_command(rest)
@@ -124,6 +130,9 @@ impl LineFormatState<'_, '_> {
                 true
             }
             Some(ActiveBlock::Tool { name, arg, .. }) if is_file_change(name, arg) && is_diff_row(&plain) => {
+                self.append_result_cut(cut_line_prefix(&plain, DIFF_ROW_PREFIX), &plain, terminal_line, line_no)
+            }
+            Some(ActiveBlock::Tool { name, .. }) if name == QUESTIONS_LABEL && plain.starts_with(QUESTION_ROW) => {
                 self.append_result_cut(cut_line_prefix(&plain, DIFF_ROW_PREFIX), &plain, terminal_line, line_no)
             }
             Some(ActiveBlock::Result { .. }) => {
@@ -310,6 +319,33 @@ fn interaction(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
         && !detail_has_bold
         && tick_is_colored)
         .then(|| (INTERACTION_LABEL.to_owned(), detail.to_owned()))
+}
+
+/// Read `• Questions <n>/<m> answered`. Codex prints it with the questions
+/// and the answers of the person when a question form closes. The label is
+/// bold and the count is dim, and the space after the bullet is not dim.
+fn answered_questions(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
+    let detail = rest.strip_prefix(QUESTIONS_LABEL)?.strip_prefix(' ')?;
+    let (count, tail) = detail.split_once(" answered")?;
+    let is_number = |digits: &str| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    let label_start = BULLET.len();
+    let label_end = label_start + QUESTIONS_LABEL.len();
+    let count_end = line.text.len().checked_sub(tail.len())?;
+    let has_dim = |start: usize, end: usize| {
+        line.runs
+            .iter()
+            .filter(|run| run.end > start && run.start < end)
+            .all(|run| run.attributes.contains(CellAttributes::DIM))
+    };
+    (line.text.starts_with(BULLET)
+        && count
+            .split_once('/')
+            .is_some_and(|(answered, total)| is_number(answered) && is_number(total))
+        && (tail.is_empty() || tail.starts_with(" ("))
+        && is_program_bold(line, label_start, label_end)
+        && !has_dim(label_start - 1, label_start)
+        && has_dim(label_end + 1, count_end))
+    .then(|| (QUESTIONS_LABEL.to_owned(), detail.to_owned()))
 }
 
 #[cfg(test)]
