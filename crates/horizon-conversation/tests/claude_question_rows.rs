@@ -204,3 +204,65 @@ fn a_command_that_prints_a_key_row_stays_complete() {
     let code = prompt.code.expect("command").text;
     assert!(code.contains("rm one.txt") && code.contains("rm two.txt"), "{code}");
 }
+
+const RULE: &str = "────────────────────────────────────────";
+
+/// The input box has a no-break space after its marker. An option has an
+/// ordinary space after the cursor.
+#[test]
+fn a_numbered_draft_in_an_input_box_is_not_a_prompt() {
+    let above = "● Done.\n\n  │ a │ b │\n\n";
+    for draft in [
+        "❯\u{a0}1. first\n  2. second",
+        "❯\u{a0}1. first\n  2. Type something",
+        "❯\u{a0}1. first\n  2. Other",
+    ] {
+        for end in [String::new(), format!("\n{RULE}\n  ? for shortcuts")] {
+            let screen = format!("{above}{RULE}\n{draft}{end}");
+            let doc = build(
+                AgentKind::Claude,
+                &TerminalLines::from_raw_lines(0, screen.lines()),
+                None,
+            );
+            assert_eq!(doc.validate(), Ok(()));
+            assert!(doc.permission_prompt.is_none(), "{screen}");
+            assert_eq!(doc.blocks.len(), 1, "{screen}\n{:?}", doc.blocks);
+            assert!(matches!(doc.blocks[0].body, BlockBody::Agent(_)), "{screen}");
+        }
+    }
+}
+
+#[test]
+fn an_unfinished_diagram_in_a_reply_is_not_a_question() {
+    for rows in ["  ┌──────────┐\n  │ Reader   │", "╭──────────╮\n│ Reader   │"]
+    {
+        let screen = format!("● The parts:\n\n{rows}");
+        let doc = build(
+            AgentKind::Claude,
+            &TerminalLines::from_raw_lines(0, screen.lines()),
+            None,
+        );
+        assert_eq!(doc.validate(), Ok(()));
+        assert!(
+            doc.blocks.iter().all(|block| matches!(block.body, BlockBody::Agent(_))),
+            "{:?}",
+            doc.blocks
+        );
+    }
+}
+
+/// The same rows with an ordinary space are a form that is open.
+#[test]
+fn a_form_below_a_rule_stays_a_prompt() {
+    let screen = format!("● Done.\n\n{RULE}\n❯ 1. first\n  2. Type something\n\nEnter to select · Esc to cancel");
+    let doc = build(
+        AgentKind::Claude,
+        &TerminalLines::from_raw_lines(0, screen.lines()),
+        None,
+    );
+    let question = doc
+        .blocks
+        .iter()
+        .any(|block| matches!(block.body, BlockBody::Question(_)));
+    assert!(question || doc.permission_prompt.is_some(), "{:?}", doc.blocks);
+}

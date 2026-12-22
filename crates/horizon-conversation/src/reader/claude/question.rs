@@ -76,7 +76,7 @@ pub(crate) fn extract_trailing_question(
     // or a footer with its keys.
     let looks_like_question = review.is_some()
         || (first_box.is_some() && !opts.is_empty() && (has_cursor || has_footer))
-        || unclosed_box
+        || (unclosed_box && (has_cursor || has_footer))
         || (has_cursor && (has_other || has_footer))
         || (has_footer && !opts.is_empty() && tail.iter().any(|line| is_submit_row_with_cursor(line)));
     if !looks_like_question {

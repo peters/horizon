@@ -374,7 +374,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   to the field, so Enter cannot interrupt an active turn through a mistaken
   idle state. When Codex draws a live composer or Claude Code draws a live
   input box, trailing question and permission detectors do not fire on draft
-  text. For Agy, Grok, and Pi, paired composer borders bound the trim; for
+  text. This also applies while Claude Code has not yet drawn the lower border
+  of the input box. Claude Code writes a no-break space after the marker of the
+  input box, and an ordinary space after the cursor of an option. Thus a draft
+  that starts with `1.` is not the first option of a form. The start of a box
+  or a table gives a question only together with a cursor or a key footer,
+  because a reply can contain a diagram. For Agy, Grok, and Pi, paired composer borders bound the trim; for
   `OpenCode` and Kilo Code, the `╹▀▀▀▀` bottom edge bounds it. Without a
   complete box, the reader trims only borders, empty prompts, dim placeholders,
   and footer hints at the tail.
@@ -4836,6 +4841,11 @@ boundary: the real forms stay questions.
 `an_older_form_in_the_history_is_not_the_open_permission` put an older form
 above each open form: the card is equal to the card without the older form.
 `a_command_that_prints_a_key_row_stays_complete` is the boundary case.
+`a_numbered_draft_in_an_input_box_is_not_a_prompt` reads a numbered draft with
+and without the lower border of the input box. The draft gives no card.
+`an_unfinished_diagram_in_a_reply_is_not_a_question` reads the first rows of a
+diagram. The boundary is `a_form_below_a_rule_stays_a_prompt`: the same rows
+with an ordinary space and a key footer stay a prompt.
 
 For the question card of CONV-128, run
 `cargo nextest run -p horizon-conversation -p horizon-core -- codex_queue_form`.
