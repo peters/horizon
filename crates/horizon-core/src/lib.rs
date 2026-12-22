@@ -132,9 +132,10 @@ pub use panel::conversation::{
     match_current_label, model_chip_click_state, model_switch_state_refusal, model_switch_step_state_allowed,
     more_models, option_name, plain_effort_name, plan_composer_action, plan_composer_action_with_context,
     plan_composer_action_with_gate, plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages,
-    plan_forwarded_key, plan_panel_submit, plan_panel_submit_with_input_field, plan_permission_option_bytes,
-    plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes,
-    row_action, strip_bracketed_paste, text_matches, validate_delayed_submit_write, validate_remote_raw_bytes,
+    plan_composer_submit_rule, plan_forwarded_key, plan_message_submit, plan_panel_submit,
+    plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
+    plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, row_action,
+    strip_bracketed_paste, text_matches, validate_delayed_submit_write, validate_remote_raw_bytes,
     validate_remote_raw_bytes_with_input_field, validate_step,
 };
 pub use panel::{

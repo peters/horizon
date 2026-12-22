@@ -18,7 +18,9 @@ pub use bytes::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, DelayedWrite, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
     TerminalWritePlan, format_attachment_ref, plan_submit_bytes, sanitize_for_paste,
 };
-pub use commands::{SlashCommand, filter_slash_commands, model_command_for_agent, slash_commands_for_agent};
+pub use commands::{
+    SlashCommand, filter_slash_commands, is_slash_command, model_command_for_agent, slash_commands_for_agent,
+};
 pub use history::PromptHistory;
 
 /// Centralized size and count bounds for the conversation composer.
@@ -54,6 +56,8 @@ pub enum ComposerError {
     EmptySubmission,
     #[error("wait for the agent to finish or press Stop before sending")]
     AgentBusy,
+    #[error("Commands wait until the agent is ready. Draft kept.")]
+    CommandWhileWorking,
     #[error("Draft kept. Wait for the previous send, then try again.")]
     SubmitInProgress,
     #[error("starting the agent")]

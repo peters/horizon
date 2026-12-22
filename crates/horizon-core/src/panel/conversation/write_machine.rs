@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{
-    ComposerDraft, ComposerError, DelayedWrite, QuestionCardForm, SUBMIT_ENTER_BYTES, TerminalWritePlan,
+    AgentKind, ComposerDraft, ComposerError, DelayedWrite, QuestionCardForm, SUBMIT_ENTER_BYTES, TerminalWritePlan,
 };
 
 use crate::panel::PanelId;
@@ -31,6 +31,10 @@ pub enum ExpectedPanelStates {
     /// Plain prompt submission: the agent is still idle and waiting for input
     /// (including while pasted text sits in the agent's input box).
     WaitingForInput,
+    /// A message to an agent that also takes one while it works. The turn can
+    /// start or end between the paste and the Enter; a prompt, a menu or an
+    /// exit still withholds the Enter.
+    WaitingOrWorking,
     /// Free-text answer to a parsed question card: accepts either the original
     /// parsed card form (before the terminal echoes the edit) or the named
     /// transitional [`QuestionCardForm::Fallback`] form produced by the Claude
@@ -60,6 +64,9 @@ impl ExpectedPanelStates {
     pub fn matches(self, current: PanelAgentState) -> bool {
         match self {
             Self::WaitingForInput => matches!(current, PanelAgentState::WaitingForInput),
+            Self::WaitingOrWorking => {
+                matches!(current, PanelAgentState::WaitingForInput | PanelAgentState::Working)
+            }
             Self::FreeTextQuestionEdit { initial_form } => match current {
                 PanelAgentState::QuestionOpen(form) => form == initial_form || form == QuestionCardForm::Fallback,
                 PanelAgentState::PermissionOpen(_)
@@ -96,6 +103,17 @@ impl ExpectedPanelStates {
                 | PanelAgentState::AlternateScreen => false,
             },
             Self::Exact(expected) => current == expected,
+        }
+    }
+
+    /// Expectation for the delayed Enter of a message to an agent of `kind`.
+    #[must_use]
+    pub const fn for_message_enter(initial_state: PanelAgentState, kind: AgentKind) -> Self {
+        match initial_state {
+            PanelAgentState::WaitingForInput | PanelAgentState::Working if kind.accepts_message_while_working() => {
+                Self::WaitingOrWorking
+            }
+            _ => Self::for_submit_enter(initial_state),
         }
     }
 
@@ -364,6 +382,7 @@ impl DelayedTerminalWrites {
         if !matches!(
             step.expected_states,
             ExpectedPanelStates::WaitingForInput
+                | ExpectedPanelStates::WaitingOrWorking
                 | ExpectedPanelStates::Exact(PanelAgentState::QuestionOpen(QuestionCardForm::Queued))
         ) || step.bytes != SUBMIT_ENTER_BYTES
         {
@@ -396,6 +415,29 @@ impl DelayedTerminalWrites {
     ) {
         let sequence = CheckedWriteSequence::from_delayed_submit(expected_state, write, restore_draft);
         self.schedule_sequence(panel_id, now, sequence);
+    }
+
+    /// Schedule the Enter of a message to an agent of `kind`, planned in
+    /// `state`, with the draft to give back when the Enter is withheld.
+    pub fn schedule_message(
+        &mut self,
+        panel_id: PanelId,
+        kind: AgentKind,
+        state: PanelAgentState,
+        now: Instant,
+        write: DelayedWrite,
+        restore_draft: Option<ComposerDraft>,
+    ) {
+        let step = CheckedWriteStep {
+            delay: write.delay,
+            bytes: write.bytes,
+            expected_states: ExpectedPanelStates::for_message_enter(state, kind),
+        };
+        self.schedule_sequence(
+            panel_id,
+            now,
+            CheckedWriteSequence::from_steps(vec![step], restore_draft),
+        );
     }
 
     /// Schedule `write` for `panel_id` relative to `now`, recording the

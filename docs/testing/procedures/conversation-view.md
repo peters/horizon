@@ -2103,8 +2103,18 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Conversation, check the count of three and the order, then let the queue
   drain. An unstyled copy of the queue hint alone cannot produce a preview.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
-  replaces **Send**; when a draft exists, both the red **Stop** button and a
-  disabled **Send** button stay visible. Include a picture and repeat
+  replaces **Send**; when a draft exists, both the red **Stop** button and
+  the **Send** button stay visible.
+
+  With Claude Code, Codex and Agy, look for **Agent is working · Enter
+  sends**. Press Enter. The receiver gets one paste and one Enter while the
+  agent works, and the field becomes empty. Type `/compact` and press Enter.
+  The field keeps the text, the receiver gets nothing and the line shows
+  **Commands wait until the agent is ready. Draft kept.** Run
+  `cargo nextest run -p horizon-ui -- working_send`.
+
+  With another agent kind, for example Grok, **Send** is disabled.
+  Include a picture and repeat
   with a narrow panel. Look for **Not queued · Support unknown**
   between the draft and the buttons. Remove the text and leave the
   picture. The same line stays visible. Check that the field has no
@@ -2153,11 +2163,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the draft stays separate from any pending list. A fresh send delivers
   the text and both pictures once.
   On a separate test panel, use a receiver that records each input.
-  Have it show a working status immediately after the first paste.
+  Have it show a permission prompt immediately after the first paste.
   Send one line with a picture from an idle panel. Check for **Final
   Enter canceled. Check Terminal before retrying.** and the original
   draft with its picture. Use a test clock for the next run
-  (`cargo nextest run -p horizon-ui -- work_after_paste_cancels_the_final_enter`).
+  (`cargo nextest run -p horizon-ui -- prompt_after_paste_cancels_the_final_enter`).
   If a new draft and picture are in the field before the 250 ms delay
   ends, only that draft and picture stay in the field. Switch to **Terminal** and
   back. Let the receiver show an idle prompt. The notice clears.
@@ -2213,7 +2223,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   In an isolated test panel, use the screen from
   `send_after_stop_distinguishes_the_queue_edit_hint_from_a_typed_draft`.
   Keep the queue visible and type a new message in Conversation.
-  Enter during work sends nothing. Click **Stop** and keep the screen
+  Do not send it yet. Click **Stop** and keep the screen
   unchanged for two seconds. With the cursor on the first letter of
   `Press up to edit queued messages` and every later letter dim, click
   **Send**. The receiver gets only the new message and one Enter after
@@ -2352,7 +2362,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       that the draft is intact and the form appears once.
       Repeat with `--activity --no-preview --busy` on a fresh stand-in
       with a draft and with an empty field. The interrupt footer gives
-      the same result. Enter must leave the draft unsent.
+      the same result. Enter sends the draft one time, because Codex adds
+      a message to the turn that runs.
       Press Esc twice within 300 ms. Check that the stand-in shows no
       unexpected input and a draft stays intact. The captured terminal test
       `codex_queue_without_previews_keeps_the_live_status_escape_and_stop`

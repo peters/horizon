@@ -52,8 +52,6 @@ fn codex_queue_without_previews_keeps_the_live_status_escape_and_stop() {
         );
         if !draft.is_empty() {
             let _ = frame(&ctx, &mut app, vec![Event::Text(draft.to_owned())]);
-            let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-            assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
         }
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
         assert_eq!(take_writes(&writes), [b"\x1b".to_vec()], "draft {draft:?}");

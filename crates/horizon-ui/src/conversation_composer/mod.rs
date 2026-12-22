@@ -889,10 +889,10 @@ fn show_with_editor(
     state
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
-    let has_non_whitespace_draft = !state.draft.is_empty_or_whitespace();
-    let messages = plan_composer_messages(panel_state, has_non_whitespace_draft, state.last_send_result());
+    let has_text = !state.draft.is_empty_or_whitespace();
+    let messages = plan_composer_messages(panel_state, props.agent_kind, has_text, state.last_send_result());
     let placeholder = resolve_placeholder(props, panel_state, messages.placeholder);
-    let option_keys_disabled = panel_state.has_option_keys() && has_non_whitespace_draft;
+    let option_keys_disabled = panel_state.has_option_keys() && has_text;
     let vertical_resp = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
         let card = CardInput {

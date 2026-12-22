@@ -14,7 +14,7 @@ use horizon_conversation::{
     AgentInputField, AgentKind, AgentState, AssetRef, BRACKETED_PASTE_END, BRACKETED_PASTE_START, BlockBody,
     ComposerAction, ComposerError, ConversationDocument, DocumentLimits, ForwardedKey, PermissionPrompt,
     PermissionPromptForm, PermissionPromptKind, Question, QuestionCardForm, StatusLine, TerminalWritePlan,
-    plan_submit_bytes,
+    is_slash_command, plan_submit_bytes,
 };
 
 use super::source::AgentProcessLife;
@@ -22,7 +22,9 @@ use crate::agents::AgentStatus;
 
 pub(crate) const OPEN_QUEUED_QUESTIONS: &[u8] = b"\x1b[1;2D";
 
-pub use super::composer_keys::{ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, plan_composer_key_rule};
+pub use super::composer_keys::{
+    ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, plan_composer_key_rule, plan_composer_submit_rule,
+};
 pub use super::composer_messages::{
     CardNoticeTone, ComposerLastSendResult, ComposerVisibleMessages, plan_composer_messages,
 };
@@ -103,6 +105,23 @@ impl PanelAgentState {
     #[must_use]
     pub const fn can_send(self) -> bool {
         self.accepts_free_text()
+    }
+
+    /// Whether the composer may send a message to an agent of `kind` in this
+    /// state. A working agent takes one only if a live check proved it
+    /// ([`AgentKind::accepts_message_while_working`]).
+    #[must_use]
+    pub const fn can_send_to(self, kind: Option<AgentKind>) -> bool {
+        self.can_send() || self.takes_message_while_working(kind)
+    }
+
+    /// Whether this is a working agent of a kind that keeps a new message.
+    #[must_use]
+    pub const fn takes_message_while_working(self, kind: Option<AgentKind>) -> bool {
+        match (self, kind) {
+            (Self::Working, Some(kind)) => kind.accepts_message_while_working(),
+            _ => false,
+        }
     }
 
     /// Whether the composer slash-command popup may open in this state.
@@ -215,7 +234,10 @@ impl PanelAgentState {
     /// [`plan_composer_messages`] so no two visible strings repeat the same
     /// instruction.
     #[must_use]
-    pub const fn composer_placeholder(self) -> &'static str {
+    pub const fn composer_placeholder(self, kind: Option<AgentKind>) -> &'static str {
+        if self.takes_message_while_working(kind) {
+            return "Message the agent";
+        }
         match self {
             Self::WaitingForInput | Self::QuestionOpen(QuestionCardForm::Queued) => "Message the agent",
             Self::Working => "Draft next message",
@@ -395,10 +417,44 @@ pub fn plan_panel_submit_with_input_field(
     input_field: &AgentInputField,
     clearing_stopped_prompt: bool,
 ) -> Result<TerminalWritePlan, ComposerError> {
+    plan_message_submit(
+        text,
+        attachments,
+        None,
+        state,
+        bracketed_paste_enabled,
+        input_field,
+        clearing_stopped_prompt,
+    )
+}
+
+/// Like [`plan_panel_submit_with_input_field`] for an agent of a known `kind`.
+///
+/// A working agent takes the message when
+/// [`AgentKind::accepts_message_while_working`] says so. A slash command waits:
+/// Codex drops one that arrives during a turn, and others open a dialog.
+///
+/// # Errors
+///
+/// Returns [`ComposerError::CommandWhileWorking`] for a slash command to a
+/// working agent, or any error of [`plan_panel_submit_with_input_field`].
+pub fn plan_message_submit(
+    text: &str,
+    attachments: &[AssetRef],
+    kind: Option<AgentKind>,
+    state: PanelAgentState,
+    bracketed_paste_enabled: bool,
+    input_field: &AgentInputField,
+    clearing_stopped_prompt: bool,
+) -> Result<TerminalWritePlan, ComposerError> {
     let prefix_digit = match state {
         PanelAgentState::Starting => return Err(ComposerError::AgentStarting),
         PanelAgentState::Exited => return Err(ComposerError::AgentExited),
-        PanelAgentState::Working => return Err(ComposerError::AgentBusy),
+        PanelAgentState::Working if !state.takes_message_while_working(kind) => return Err(ComposerError::AgentBusy),
+        PanelAgentState::Working if attachments.is_empty() && is_slash_command(text) => {
+            return Err(ComposerError::CommandWhileWorking);
+        }
+        PanelAgentState::Working => None,
         PanelAgentState::AlternateScreen => return Err(ComposerError::AlternateScreenActive),
         PanelAgentState::WaitingForInput => None,
         PanelAgentState::QuestionOpen(form) => match form {
@@ -731,9 +787,10 @@ pub fn plan_composer_action_with_context(
     clearing_stopped_prompt: bool,
 ) -> ComposerWriteOutcome {
     match action {
-        ComposerAction::Submit { text, attachments } => match plan_panel_submit_with_input_field(
+        ComposerAction::Submit { text, attachments } => match plan_message_submit(
             text,
             attachments,
+            Some(kind),
             state,
             bracketed_paste_enabled,
             input_field,
@@ -881,14 +938,13 @@ pub const fn validate_remote_raw_bytes_with_input_field(
     match kind {
         RemoteTerminalInputKind::DirectTerminalInput => Ok(()),
         RemoteTerminalInputKind::ComposerSubmit => match state {
-            PanelAgentState::WaitingForInput | PanelAgentState::QuestionOpen(QuestionCardForm::Queued) => {
+            PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::QuestionOpen(QuestionCardForm::Queued) => {
                 check_input_field_for_composer_send(state, input_field, clearing_stopped_prompt)
             }
             PanelAgentState::Starting => Err(ComposerError::AgentStarting),
-            PanelAgentState::Working
-            | PanelAgentState::QuestionOpen(_)
-            | PanelAgentState::Exited
-            | PanelAgentState::AlternateScreen => Ok(()),
+            PanelAgentState::QuestionOpen(_) | PanelAgentState::Exited | PanelAgentState::AlternateScreen => Ok(()),
             PanelAgentState::PermissionOpen(form) => match form {
                 PermissionPromptForm::Parsed { .. } => Err(ComposerError::PermissionRequiresChoice),
                 PermissionPromptForm::Unknown => Err(ComposerError::UnknownPromptRequiresTerminal),

@@ -887,7 +887,7 @@ pub(super) fn show_conversation_body(
     }
 
     if held_enter && composer.submit_error().is_none() {
-        composer.explain_held_enter(agent_state);
+        composer.explain_held_enter(agent_state, panel.kind.conversation_agent_kind());
         ui.ctx().request_repaint();
     }
 

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
     AgentKind, AssetRef, ComposerAction, ComposerAttachment, ComposerDraft, ComposerError, ComposerKey,
-    ConversationDocument, ForwardedKey, KeyInput, PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm,
+    ConversationDocument, DelayedWrite, ForwardedKey, KeyInput, PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm,
     PermissionPromptKind, QuestionCardForm, TerminalWritePlan, document, resolve_key_action,
 };
 
@@ -901,18 +901,31 @@ fn real_codex_streaming_busy_and_pickers_replay_safely_through_total_write_rule(
         }),
         "Stop on streaming Codex must emit Esc (matching `esc to interrupt`)"
     );
-    assert_eq!(
-        plan_composer_action(
-            &ComposerAction::Submit {
-                text: "next prompt".to_owned(),
-                attachments: Vec::new(),
-            },
-            AgentKind::Codex,
-            busy_state,
-            true,
+    for (text, expected) in [
+        (
+            "next prompt",
+            ComposerWriteOutcome::Write(TerminalWritePlan {
+                initial: b"\x1b[200~next prompt\x1b[201~".to_vec(),
+                follow_up: Some(DelayedWrite {
+                    delay: PROMPT_SUBMIT_ENTER_DELAY,
+                    bytes: b"\r".to_vec(),
+                }),
+            }),
         ),
-        ComposerWriteOutcome::Refused(ComposerError::AgentBusy)
-    );
+        (
+            "/compact",
+            ComposerWriteOutcome::Refused(ComposerError::CommandWhileWorking),
+        ),
+    ] {
+        let submit = ComposerAction::Submit {
+            text: text.to_owned(),
+            attachments: Vec::new(),
+        };
+        assert_eq!(
+            plan_composer_action(&submit, AgentKind::Codex, busy_state, true),
+            expected
+        );
+    }
 
     for fixture in ["codex-model-picker-open.txt", "codex-effort-picker-open.txt"] {
         let raw = read_fixture_text(fixture);

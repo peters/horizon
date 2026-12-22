@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
-    AgentInputField, AgentKind, ComposerAction, ComposerDraft, ComposerError, extract_agent_input_field,
+    AgentInputField, AgentKind, ComposerAction, ComposerDraft, ComposerError, ComposerLimits, extract_agent_input_field,
 };
 
 use super::conversation_fixtures_root;
@@ -163,6 +163,58 @@ fn real_claude_case_d_restores_stopped_prompt_without_losing_next_draft() {
     assert_eq!(
         recovery.observe(t0 + Duration::from_millis(120), &AgentInputField::Empty),
         StopRecoveryStep::Completed
+    );
+}
+
+fn sent_draft(text: &str) -> ComposerDraft {
+    let mut draft = ComposerDraft::new();
+    draft.set_text(text).expect("draft fits");
+    draft
+}
+
+fn field(text: &str) -> AgentInputField {
+    AgentInputField::NonEmpty {
+        text: text.to_owned(),
+        line_count: text.lines().count(),
+    }
+}
+
+/// agy puts all of its queued messages back into its field, one per line.
+#[test]
+fn stop_restores_the_queued_messages_of_the_turn_as_one_draft() {
+    let mut recovery = StopPromptRecovery::new();
+    recovery.note_composer_submit("Count the boats".to_owned(), Some(sent_draft("Count the boats")));
+    for text in ["Then the piers", "Then the gulls"] {
+        recovery.note_queued_submit(text.to_owned(), Some(sent_draft(text)));
+    }
+    let t0 = Instant::now();
+    recovery.note_interrupt(t0);
+    let step = recovery.observe(t0 + Duration::from_millis(50), &field("Then the piers\nThen the gulls"));
+    let StopRecoveryStep::RestoreAndClear {
+        restored_text,
+        restored_draft,
+        clear_bytes,
+    } = step
+    else {
+        panic!("expected both queued messages back, got {step:?}");
+    };
+    assert_eq!(restored_text, "Then the piers\nThen the gulls");
+    assert_eq!(restored_draft, Some(sent_draft("Then the piers\nThen the gulls")));
+    assert!(!clear_bytes.is_empty() && clear_bytes.iter().all(|byte| *byte == STOP_CLEAR_BYTE));
+}
+
+#[test]
+fn stop_leaves_queued_text_in_the_field_when_one_draft_cannot_hold_it() {
+    let half = "a".repeat(ComposerLimits::MAX_DRAFT_BYTES / 2 + 1);
+    let mut recovery = StopPromptRecovery::new();
+    recovery.note_composer_submit(half.clone(), Some(sent_draft(&half)));
+    recovery.note_queued_submit(half.clone(), Some(sent_draft(&half)));
+    let t0 = Instant::now();
+    recovery.note_interrupt(t0);
+    let step = recovery.observe(t0 + Duration::from_millis(50), &field(&format!("{half}\n{half}")));
+    assert!(
+        !matches!(step, StopRecoveryStep::RestoreAndClear { .. }),
+        "Horizon must not clear text that it cannot give back"
     );
 }
 

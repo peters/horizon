@@ -782,7 +782,7 @@ fn permission_card_renders_state_hint_and_never_enter_sends() {
             collect_painted_texts(&clipped.shape, &mut texts);
         }
 
-        let msgs = plan_composer_messages(expected_state, false, ComposerLastSendResult::None);
+        let msgs = plan_composer_messages(expected_state, None, false, ComposerLastSendResult::None);
         let expected_message = msgs
             .action_row_hint
             .or_else(|| msgs.card_notice.map(|(text, _)| text))

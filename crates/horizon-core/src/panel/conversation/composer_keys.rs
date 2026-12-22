@@ -13,7 +13,7 @@
 //! derive their behavior from [`plan_composer_key_rule`], so write planning,
 //! event consumption, and draft mutation cannot drift apart.
 
-use horizon_conversation::{ForwardedKey, PermissionPromptForm, QuestionCardForm};
+use horizon_conversation::{AgentKind, ForwardedKey, PermissionPromptForm, QuestionCardForm};
 
 use super::composer::PanelAgentState;
 
@@ -135,6 +135,16 @@ pub const fn plan_composer_key_rule(key: ComposerKeyClass, state: PanelAgentStat
         PanelAgentState::Starting | PanelAgentState::Exited => rule_inactive(key),
         PanelAgentState::AlternateScreen => rule_alternate_screen(key),
     }
+}
+
+/// The rule for Enter on a draft, for an agent of a known kind. A working agent
+/// that keeps a new message gets the rule of a waiting agent.
+#[must_use]
+pub const fn plan_composer_submit_rule(state: PanelAgentState, kind: Option<AgentKind>) -> ComposerKeyRule {
+    if state.takes_message_while_working(kind) {
+        return rule_waiting_for_input(ComposerKeyClass::SubmitText);
+    }
+    plan_composer_key_rule(ComposerKeyClass::SubmitText, state)
 }
 
 const fn rule_waiting_for_input(key: ComposerKeyClass) -> ComposerKeyRule {

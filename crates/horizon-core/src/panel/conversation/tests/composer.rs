@@ -735,7 +735,7 @@ fn property_submit_never_emits_bare_enter_unless_state_accepts_free_text() {
             bracketed_paste,
         );
 
-        if !state.accepts_free_text() {
+        if !state.can_send_to(Some(kind)) {
             assert!(
                 matches!(outcome, ComposerWriteOutcome::Refused(_)),
                 "non-free-text state {state:?} must refuse Submit, got {outcome:?}"

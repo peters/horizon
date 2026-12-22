@@ -2296,11 +2296,29 @@ The conversation view has a text field below the conversation.
   markers, and `AgentStatus::Idle` do not set the working state. While the
   agent works and the field is empty, the red **Stop** button (`Stop (Esc)`)
   replaces **Send**. While the agent works and a draft exists, the red **Stop**
-  button and a disabled **Send** button stay visible side by side.
-  The desktop needs a confirmed queue action for this session before
-  it can paste into a busy terminal. The program name, a working status
-  and even an existing queue do not tell us what Enter or Tab will do.
-  Do not try either key to find out. In the ordinary editor, show
+  button and the **Send** button stay visible side by side.
+  **A message during a turn.** Claude Code, Codex and Agy take a
+  message while they work. **Send** and Enter then use the same paste
+  and delayed Enter as in an idle panel, and the hint is
+  **Agent is working · Enter sends**. This replaces the earlier rule
+  that no agent gets text during a turn. The reason for the earlier
+  rule was that a working status does not tell us what Enter does.
+  Live checks now tell us that for these agents. Claude Code 2.1.355
+  and Agy 1.6.2 put the message in a queue and run it after the turn.
+  Agy joins the messages of its queue into one request, one per line.
+  Codex 0.179.0 adds the message to the turn that runs. Each message
+  reached the agent one time. `AgentKind::accepts_message_while_working`
+  holds the list. Add an agent only after the same live check
+  ([CRA-09](../testing/procedures/conversation-real-agents.md)).
+  A slash command is different: during a turn, `/status` opens a menu
+  at once, and Codex discards `/compact`. Refuse a draft that starts
+  with a slash command, keep it and show
+  **Commands wait until the agent is ready. Draft kept.** A path such
+  as `/srv/notes.txt` is text, not a command.
+  A question, a permission prompt, an agent menu or an exit still
+  blocks a message, because Enter there selects an option.
+  An agent that has no check of its queue (OpenCode, Kilo Code, Pi and
+  Grok) still refuses a message during a turn. In the ordinary editor, show
   **Not queued · Support unknown** below a draft, including a
   picture alone. Use the existing padding so an attachment count or
   a long model name cannot displace the hint or move the transcript.
@@ -2309,9 +2327,12 @@ The conversation view has a text field below the conversation.
   when **Send** is enabled. A press on the
   disabled arrow cannot arm a send on release. An interruption in the
   active button's press also cancels a held gesture. The user must send
-  the draft explicitly once the panel accepts text. If the panel shows
-  `Working` when the final Enter is due after a paste, the desktop
-  cancels that Enter. The refusal tells the person to check **Terminal**.
+  the draft explicitly once the panel accepts text. For an agent that
+  takes messages during a turn, the turn can start or end between the
+  paste and the final Enter. For each agent, the desktop cancels that
+  Enter if a question, a permission prompt or a menu opens or the agent
+  exits. For the other agents it also cancels when work starts.
+  The refusal tells the person to check **Terminal**.
   The paste can already be in the terminal. A canceled final Enter
   returns the entire first draft to an empty field. If a new draft
   or a picture paste occupies the field, keep the first draft and
@@ -2867,7 +2888,8 @@ inline reason and the draft stays in the field. When a delayed `\r` timer fires
 after a paste, `DelayedTerminalWrites::advance_due_guarded` checks the live terminal
 state again and drops the `\r` with an inline reason (restoring the draft) if
 the state changed (a question card or permission prompt opened, the card form
-changed, the agent started working or exited, or an alternate screen started).
+changed, the agent exited, or an alternate screen started). A turn that starts
+drops the `\r` only for an agent that does not take a message during a turn.
 The **Model control** column below mirrors `plan_composer_action_with_prompt`
 for `SelectModel` refusals (`OpenModelPicker` always emits `NoWrite` so opening
 the picker never writes `/model` to the PTY); catalog-backed choices from the
@@ -2909,7 +2931,12 @@ by the reader's live `AgentInputField` observation
   input reader and the queue reader recognize the same styled hint.
   The input reader can see the hint while the queue itself redraws.
   It reports an empty field even then. The same words typed in Terminal
-  stay a draft. The working state still prevents a send.
+  stay a draft and prevent a send.
+- A person can send more messages during the turn. After Stop, Agy puts all
+  the messages of its queue back into its field, one per line. Recovery
+  compares the field with the newest messages of the turn (at most 16) and
+  puts them back as one draft with their pictures. If the joined draft is
+  over a composer limit, Horizon does not clear the field.
 - If the field holds foreign text (text that does not match what the composer
   last sent, such as text typed in Terminal view), Horizon never clears it.
   Desktop composer submits are refused with
@@ -2928,7 +2955,7 @@ by the reader's live `AgentInputField` observation
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `WaitingForInput` | Paste + delayed `\r` | `\x03` | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Open | Paste + delayed `\r` (if recorded) |
 | `Queued` | Paste + delayed `\r` | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`QuestionRequiresChoice`) |
-| `Working` | Refused (`AgentBusy`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`AgentBusy`) |
+| `Working` | Paste + delayed `\r` (Claude Code, Codex, agy; no slash command), else refused (`AgentBusy`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`AgentBusy`) |
 | `PermissionOpen(Parsed)` | Refused (`PermissionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option bytes (`send_bytes`) | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`PermissionRequiresChoice`) |
 | `PermissionOpen(Unknown)` | Refused (`UnknownPromptRequiresTerminal`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`UnknownPromptRequiresTerminal`) |
 | `OverlayOpen` | Refused (`OverlayRequiresTerminal`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`OverlayRequiresTerminal`) |
@@ -2987,7 +3014,7 @@ write zero PTY bytes, including `Esc` while `Working`.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `WaitingForInput` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 | `Queued` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
-| `Working` | `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
+| `Working` | `W/C/D` for Claude Code, Codex and Agy, else `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 | `PermissionOpen(Parsed)` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
 | `PermissionOpen(Unknown)` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
 | `OverlayOpen` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |

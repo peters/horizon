@@ -29,9 +29,9 @@ real-agent rounds exposed on Claude Code and Codex.
 
 | Agent kind | Applicable tasks | Real-program check status |
 |---|---|---|
-| Claude Code | `CRA-01` to `CRA-08` | Checked with real Claude Code 2.1.340. |
-| Codex | `CRA-01` to `CRA-07` (with `--no-alt-screen`; skip Claude-only cards and `--resume`) | Checked with real Codex 0.174.0. |
-| Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07` | Not checked with the real program; needs the operator's own sign-in. |
+| Claude Code | `CRA-01` to `CRA-09` | Checked with real Claude Code 2.1.340. `CRA-09` checked with 2.1.355. |
+| Codex | `CRA-01` to `CRA-07` (with `--no-alt-screen`; skip Claude-only cards and `--resume`), `CRA-09` | Checked with real Codex 0.174.0. `CRA-09` checked with 0.179.0. |
+| Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07`, `CRA-09` | `CRA-09` checked with real Agy 1.6.2. The other tasks are not checked. |
 | Grok | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; requested browser sign-in approval and enters alternate screen by default. |
 | Pi | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested past launch; the installed executable was absent on the test machine. |
 | OpenCode | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; not installed on the test machine. |
@@ -385,10 +385,47 @@ Applies to: Claude Code.
    panel opens cleanly in Conversation view with zero leaked start notices, the
    model chip shows the active model and a follow-up recalls `BARNACLE_42`.
 
+### 6.9 CRA-09: Messages during a turn
+
+Applies to: Claude Code, Codex, Agy.
+
+Give each message its own number, for example `[k-01]`. After each step,
+compare the messages in the session file of the agent with the messages that
+you sent. Each message must occur one time and complete. Agy joins the messages
+of its queue into one request, one message per line. That is correct.
+
+1. Send a message to an idle agent. Then send one with three lines and one
+   with 5,000 characters.
+
+   Result: The agent receives each message one time with all its lines.
+
+2. Start a long answer. Send a message while the text streams. Start a turn
+   that runs `sleep 20`. Send three messages while the command runs.
+
+   Result: **Send** is active and the hint is **Agent is working · Enter
+   sends**. The field becomes empty after each send. The agent receives each
+   message one time. Codex adds the messages to the turn that runs.
+
+3. Send a message near the end of a turn, and one immediately after you start
+   a turn. Repeat ten times.
+
+   Result: No message is lost. No message stays in the input field of the
+   agent.
+
+4. Type `/compact` during a turn and press `Enter`.
+
+   Result: The field keeps the text. The line shows **Commands wait until the
+   agent is ready. Draft kept.** The agent receives nothing.
+
+5. Let the agent ask for a permission. Type a message and press `Enter`.
+
+   Result: The prompt stays open. The field keeps the text and tells you the
+   reason. The agent does not run the command.
+
 ## 7. Pass criteria
 
-- Every applicable task (`CRA-01` to `CRA-08`) passes for Claude Code and
-  (`CRA-01` to `CRA-07`) for Codex, or any failure is recorded as a defect or
+- Every applicable task (`CRA-01` to `CRA-09`) passes for Claude Code and
+  (`CRA-01` to `CRA-07` and `CRA-09`) for Codex, or any failure is recorded as a defect or
   accepted known limit in the report.
 - No candidate build produces worse output than `origin/main` on any recorded
   screen.

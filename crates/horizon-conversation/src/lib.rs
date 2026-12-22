@@ -28,8 +28,8 @@ pub use composer::{
     AgentState, BRACKETED_PASTE_END, BRACKETED_PASTE_START, ComposerAction, ComposerAttachment, ComposerDraft,
     ComposerError, ComposerKey, ComposerLimits, DelayedWrite, ForwardedKey, ImageAttachmentData, KeyInput,
     PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm, PromptHistory, QuestionCardForm, SUBMIT_ENTER_BYTES, SlashCommand,
-    TerminalWritePlan, filter_slash_commands, format_attachment_ref, model_command_for_agent, plan_submit_bytes,
-    resolve_key_action, sanitize_for_paste, slash_commands_for_agent, truncate_str_to_byte_limit,
+    TerminalWritePlan, filter_slash_commands, format_attachment_ref, is_slash_command, model_command_for_agent,
+    plan_submit_bytes, resolve_key_action, sanitize_for_paste, slash_commands_for_agent, truncate_str_to_byte_limit,
 };
 pub use diff::{BlockDelta, changed_blocks};
 pub use embeds::{

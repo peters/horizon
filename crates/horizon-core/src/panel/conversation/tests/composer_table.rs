@@ -10,11 +10,15 @@ use crate::panel::conversation::composer::{
     ComposerWriteOutcome, PanelAgentState, plan_composer_action, plan_composer_action_with_prompt, plan_forwarded_key,
 };
 
+mod remote_input;
+mod working_kinds;
+use working_kinds::{assert_working_submit_per_kind, plan_in_waiting_state};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SubmitRule {
     PasteDelayedEnter,
     DigitPasteDelayedEnter,
-    RefusedAgentBusy,
+    PasteIfKindQueues,
     RefusedPermissionRequiresChoice,
     RefusedUnknownPromptRequiresTerminal,
     RefusedOverlayRequiresTerminal,
@@ -29,7 +33,9 @@ impl SubmitRule {
         match self {
             Self::PasteDelayedEnter => r"Paste + delayed `\r`",
             Self::DigitPasteDelayedEnter => r"Digit + paste + delayed `\r`",
-            Self::RefusedAgentBusy => "Refused (`AgentBusy`)",
+            Self::PasteIfKindQueues => {
+                "Paste + delayed `\\r` (Claude Code, Codex, agy; no slash command), else refused (`AgentBusy`)"
+            }
             Self::RefusedPermissionRequiresChoice => "Refused (`PermissionRequiresChoice`)",
             Self::RefusedUnknownPromptRequiresTerminal => "Refused (`UnknownPromptRequiresTerminal`)",
             Self::RefusedOverlayRequiresTerminal => "Refused (`OverlayRequiresTerminal`)",
@@ -47,7 +53,7 @@ impl SubmitRule {
     const fn expected_error(self) -> Option<ComposerError> {
         match self {
             Self::PasteDelayedEnter | Self::DigitPasteDelayedEnter => None,
-            Self::RefusedAgentBusy => Some(ComposerError::AgentBusy),
+            Self::PasteIfKindQueues => Some(ComposerError::AgentBusy),
             Self::RefusedPermissionRequiresChoice => Some(ComposerError::PermissionRequiresChoice),
             Self::RefusedUnknownPromptRequiresTerminal => Some(ComposerError::UnknownPromptRequiresTerminal),
             Self::RefusedOverlayRequiresTerminal => Some(ComposerError::OverlayRequiresTerminal),
@@ -280,7 +286,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
     DocTableRow {
         doc_label: "`Working`",
         states: &[PanelAgentState::Working],
-        submit: SubmitRule::RefusedAgentBusy,
+        submit: SubmitRule::PasteIfKindQueues,
         stop: StopRule::EscOrGrokCtrlC,
         digits: DigitRule::NoWrite,
         esc_ctrl_c: true,
@@ -766,6 +772,10 @@ fn assert_submit_rule(
             );
             assert!(plan.follow_up.is_some(), "expected delayed Enter in {label}");
         }
+        SubmitRule::PasteIfKindQueues => {
+            assert_eq!(submit_outcome, plan_in_waiting_state(&submit_action), "{label}");
+            assert_working_submit_per_kind(&submit_action, state, label);
+        }
         _ => {
             assert_eq!(
                 submit_outcome,
@@ -959,38 +969,6 @@ fn assert_model_control_rule(
                     "SelectModel({kind:?}) must refuse with {err:?} in {label}"
                 ),
             }
-        }
-    }
-}
-
-#[test]
-fn remote_raw_bytes_validation_matches_decision_table() {
-    for row in DECISION_TABLE {
-        for &state in row.states {
-            let label = format!("{} [{state:?}]", row.doc_label);
-            assert_eq!(
-                crate::validate_remote_raw_bytes(state, crate::RemoteTerminalInputKind::DirectTerminalInput),
-                Ok(()),
-                "DirectTerminalInput must pass in {label}"
-            );
-            let expected_remote_submit = match state {
-                PanelAgentState::PermissionOpen(_) | PanelAgentState::OverlayOpen | PanelAgentState::Starting => {
-                    Err(row
-                        .submit
-                        .expected_error()
-                        .expect("permission, overlay, or starting error"))
-                }
-                PanelAgentState::WaitingForInput
-                | PanelAgentState::Working
-                | PanelAgentState::QuestionOpen(_)
-                | PanelAgentState::Exited
-                | PanelAgentState::AlternateScreen => Ok(()),
-            };
-            assert_eq!(
-                crate::validate_remote_raw_bytes(state, crate::RemoteTerminalInputKind::ComposerSubmit),
-                expected_remote_submit,
-                "ComposerSubmit remote validation in {label}"
-            );
         }
     }
 }

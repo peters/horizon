@@ -372,6 +372,7 @@ impl HorizonApp {
                 self.dispatch_written_composer_plan(
                     ctx,
                     panel_id,
+                    kind,
                     action,
                     agent_state,
                     current_doc.as_deref(),
@@ -389,12 +390,13 @@ impl HorizonApp {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "plan dispatch needs context, panel, action, state, doc, optional draft, write plan, and clock"
+        reason = "plan dispatch needs context, panel, kind, action, state, doc, optional draft, write plan, and clock"
     )]
     fn dispatch_written_composer_plan(
         &mut self,
         ctx: &Context,
         panel_id: PanelId,
+        kind: AgentKind,
         action: &ComposerAction,
         agent_state: PanelAgentState,
         current_doc: Option<&ConversationDocument>,
@@ -413,7 +415,7 @@ impl HorizonApp {
             || interrupt_path == Some(InterruptPath::ComposerWhileWorking)
             || (interrupt_path.is_some() && agent_state == QUEUED);
         let draft = submitted_draft.as_ref().filter(|_| {
-            matches!(agent_state, PanelAgentState::WaitingForInput | QUEUED)
+            (agent_state.can_send_to(Some(kind)) || agent_state == QUEUED)
                 && plan
                     .follow_up
                     .as_ref()
@@ -452,12 +454,14 @@ impl HorizonApp {
             }
             return;
         }
-        if matches!(action, ComposerAction::Submit { .. }) && agent_state == PanelAgentState::WaitingForInput {
+        if matches!(action, ComposerAction::Submit { .. }) && agent_state.can_send_to(Some(kind)) {
             let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
-            self.stop_prompt_recoveries
-                .entry(panel_id)
-                .or_default()
-                .note_composer_submit(sent_text, submitted_draft.clone());
+            let recovery = self.stop_prompt_recoveries.entry(panel_id).or_default();
+            if agent_state == PanelAgentState::Working {
+                recovery.note_queued_submit(sent_text, submitted_draft.clone());
+            } else {
+                recovery.note_composer_submit(sent_text, submitted_draft.clone());
+            }
         }
         if is_interrupt {
             self.delayed_composer_writes.cancel_panel(panel_id);
@@ -476,13 +480,8 @@ impl HorizonApp {
                 composer.note_queued_submit();
             }
             let delay = follow_up.delay;
-            self.delayed_composer_writes.schedule_submit_with_draft(
-                panel_id,
-                agent_state,
-                now,
-                follow_up,
-                submitted_draft,
-            );
+            self.delayed_composer_writes
+                .schedule_message(panel_id, kind, agent_state, now, follow_up, submitted_draft);
             ctx.request_repaint_after(delay);
         }
         ctx.request_repaint();

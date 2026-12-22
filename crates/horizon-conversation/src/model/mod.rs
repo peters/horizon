@@ -361,3 +361,19 @@ pub enum AgentKind {
     Pi,
     Grok,
 }
+
+impl AgentKind {
+    /// Whether the agent keeps a message that it receives while it works.
+    ///
+    /// Checked with a live session of each agent that returns `true`: a paste
+    /// and a separate Enter reach its session one time. Claude Code and agy
+    /// queue the message; Codex adds it to the running turn. Add an agent here
+    /// only after the same check.
+    #[must_use]
+    pub const fn accepts_message_while_working(self) -> bool {
+        match self {
+            Self::Claude | Self::Codex | Self::Agy => true,
+            Self::OpenCode | Self::KiloCode | Self::Pi | Self::Grok => false,
+        }
+    }
+}
