@@ -1000,6 +1000,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   sign. A command or a statement with one accent color is shorter. The number
   is for one sentence, because several short commands together can have many
   words. These proofs do not apply to a paragraph that touches a code row.
+  A title with inline code has a third proof, because it has no uncolored
+  words: bold hashes and a space, one color for the bold text and one accent
+  color for the code. The document builder then makes a heading of it and
+  keeps the inline code. `a_title_with_inline_code_is_a_heading` examines a
+  code name inside, after and as the title, and a title with ordinary text
+  behind it, which stays a paragraph.
   Limits: a short sentence with a code sign and a colored word, and a list of
   colored names with few plain words, can still show as code.
 - **Semicolons between clauses (`CONV-134`).** In a paragraph with one

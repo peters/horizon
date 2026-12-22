@@ -15,6 +15,9 @@
 //! Two more proofs do not depend on the signs. Links carry the only color of
 //! the paragraph, or the paragraph is a long text: many plain words with one
 //! accent color, few code signs, a plain start and a plain sentence end.
+//!
+//! A bold title with hashes can hold inline code in one accent color. It has
+//! no plain words, so it has its own proof.
 
 use std::ops::Range;
 
@@ -80,7 +83,11 @@ fn is_prose_paragraph(rows: &[String], lines: &[TerminalLine], context: Context)
         touches_code,
         prose_color,
     } = context;
-    if !touches_code && (has_color_on_links_only(lines, prose_color) || is_long_text(lines, prose_color)) {
+    if !touches_code
+        && (has_color_on_links_only(lines, prose_color)
+            || is_long_text(lines, prose_color)
+            || is_title_with_code(lines, prose_color))
+    {
         return true;
     }
     let mut colors = 0;
@@ -226,6 +233,39 @@ fn is_long_text(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
         total_words += words;
     }
     accent.is_some() && ends_plain && total_words >= LONG_TEXT_WORDS
+}
+
+/// A bold title that starts with hashes, with inline code in one accent color.
+fn is_title_with_code(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
+    let mut title = None;
+    let mut accent = None;
+    for line in lines {
+        for run in &line.runs {
+            let Some(text) = line.text.get(run.start..run.end) else {
+                return false;
+            };
+            if text.trim().is_empty() {
+                continue;
+            }
+            let is_bold = run.attributes.contains(CellAttributes::BOLD);
+            if title.is_none() && !(is_bold && starts_with_hashes(text.trim_start())) {
+                return false;
+            }
+            if !is_bold && is_plain_color(run.fg, prose_color) {
+                return false;
+            }
+            let color = if is_bold { &mut title } else { &mut accent };
+            if *color.get_or_insert(run.fg) != run.fg {
+                return false;
+            }
+        }
+    }
+    accent.is_some()
+}
+
+fn starts_with_hashes(text: &str) -> bool {
+    let title = text.trim_start_matches('#');
+    title.len() < text.len() && title.starts_with(' ')
 }
 
 fn is_plain_color(color: TerminalColor, prose_color: TerminalColor) -> bool {

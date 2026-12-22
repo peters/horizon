@@ -75,9 +75,11 @@ pub(super) fn format(para: &RawParagraph) -> Option<String> {
     }
     let runs = para.runs_in(start, line.len(), false);
     // Only a complete, styled title qualifies. A line of ordinary text
-    // folded into the same paragraph must not turn into a heading.
+    // folded into the same paragraph must not turn into a heading. Codex
+    // gives inline code in a title its own color without bold.
+    let is_title = |style: InlineStyle| style.contains(bold) || style.contains(InlineStyle::CODE);
     if runs.is_empty()
-        || !runs.iter().all(|r| r.text.trim().is_empty() || r.style.contains(bold))
+        || !runs.iter().all(|r| r.text.trim().is_empty() || is_title(r.style))
         || !runs.iter().flat_map(|r| r.text.bytes()).eq(body.bytes())
     {
         return None;
