@@ -1076,6 +1076,15 @@ enabled.
   but mark the queue unavailable during resync. A new subscription
   for that tail asks for a full document. A partial reply cannot
   confirm it. Do not reset the resume base of an ordinary tail.
+- **Prompt suggestion (SYNC-171).** `RemoteConversationState` accepts
+  `prompt_suggestion` only after full-chunk reassembly and validation pass
+  (final chunk only) or after delta validation passes (complete replacement,
+  empty string clears to `None`). Stale fulls or invalid frames leave the
+  committed suggestion unchanged, and any fallback clears it to `None`. Offline
+  cached pages withhold the suggestion. The away desktop treats the suggestion
+  as untrusted hint text only: explicit `Tab` or `Space` copies it into the
+  editable local draft with zero PTY or wire writes, and sending still requires
+  an explicit user submit through `ClientInputPayload::RawBytes`.
 - **Screen decisions (CONV-130, SYNC-28).** A cached board or a title
   cannot authorize a decision. A fresh board on this connection must
   report the same online node, panel, permission label and active prompt

@@ -12,8 +12,9 @@ use horizon_conversation::{
 };
 use horizon_sync_protocol::{
     CONVERSATION_HISTORY_MAX_ROWS, ConversationDelta, ConversationFull, ConversationHistoryOutcome,
-    ConversationHistoryRequest, EnvelopePayload, conversation_delta_from_diff, conversation_full_chunks_from_document,
-    conversation_history_error_page, conversation_history_page_chunks_from_blocks,
+    ConversationHistoryRequest, EnvelopePayload, conversation_delta_with_prompt_suggestion,
+    conversation_full_chunks_with_prompt_suggestion, conversation_history_error_page,
+    conversation_history_page_chunks_from_blocks,
 };
 
 use super::resume::ServedPages;
@@ -629,6 +630,33 @@ impl ConversationPublisher {
     }
 }
 
+pub(super) fn generate_stream_epoch(previous: Option<u64>) -> u64 {
+    loop {
+        let bytes = uuid::Uuid::new_v4().into_bytes();
+        let hi = u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]);
+        let lo = u64::from_le_bytes([
+            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
+        ]);
+        let epoch = hi ^ lo;
+        if epoch != 0 && previous != Some(epoch) {
+            return epoch;
+        }
+    }
+}
+
+pub(super) fn effective_prompt_suggestion(doc: &ConversationDocument, raw: Option<String>) -> Option<String> {
+    let suggestion = raw?;
+    if !doc.has_conversation_form {
+        return None;
+    }
+    if crate::derive_agent_state(Some(doc), AgentProcessLife::Alive, false) != crate::PanelAgentState::WaitingForInput {
+        return None;
+    }
+    Some(suggestion)
+}
+
 pub(super) fn try_build_delta(
     node_id: &str,
     panel_id: &str,
@@ -650,7 +678,7 @@ pub(super) fn try_build_delta(
     }
     let base_doc = state.find_history(base_rev)?;
     let diff = changed_blocks(base_doc, doc);
-    let mut wire_delta = conversation_delta_from_diff(
+    let mut wire_delta = conversation_delta_with_prompt_suggestion(
         node_id,
         panel_id,
         subscriber_id,
@@ -658,6 +686,7 @@ pub(super) fn try_build_delta(
         base_doc,
         doc,
         &diff,
+        state.prompt_suggestion.as_deref(),
     )
     .ok()??;
     state.tail_extent.effective_for_doc(doc).stamp_delta(&mut wire_delta);
@@ -671,8 +700,15 @@ pub(super) fn build_full_payloads(
     state: &PanelConversationState,
     doc: &ConversationDocument,
 ) -> Option<Vec<EnvelopePayload>> {
-    let mut chunks =
-        conversation_full_chunks_from_document(node_id, panel_id, subscriber_id, state.stream_epoch, doc).ok()?;
+    let mut chunks = conversation_full_chunks_with_prompt_suggestion(
+        node_id,
+        panel_id,
+        subscriber_id,
+        state.stream_epoch,
+        doc,
+        state.prompt_suggestion.as_deref(),
+    )
+    .ok()?;
     state.tail_extent.effective_for_doc(doc).stamp_full_chunks(&mut chunks);
     Some(chunks.into_iter().map(EnvelopePayload::ConversationFull).collect())
 }

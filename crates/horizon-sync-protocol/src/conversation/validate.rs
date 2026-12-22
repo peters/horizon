@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use horizon_conversation::{DocumentLimits, InlineStyle, is_allowed_link_target, is_valid_embed_path_syntax};
+use horizon_conversation::{
+    DocumentLimits, InlineStyle, MAX_PROMPT_SUGGESTION_BYTES, is_allowed_link_target, is_deceptive_display_char,
+    is_valid_embed_path_syntax,
+};
 use prost::Message as _;
 
 use super::{MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
@@ -209,11 +212,16 @@ pub(crate) fn sanitize_conversation_full_with_stats(
             VErr::InvalidPayload("conversation_full.queued_previews"),
         )?;
         ensure(
+            msg.prompt_suggestion.is_empty(),
+            VErr::InvalidPayload("conversation_full.prompt_suggestion"),
+        )?;
+        ensure(
             msg.agent_sent_files.is_empty(),
             VErr::InvalidPayload("conversation_full.agent_sent_files"),
         )?;
     }
     validate_queued_previews(&msg.queued_previews)?;
+    validate_prompt_suggestion(&msg.prompt_suggestion)?;
     if let Some(status) = &msg.status {
         validate_status(status)?;
     }
@@ -253,6 +261,7 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
         "conversation_delta.upsert_blocks",
     )?;
     validate_queued_previews(&msg.queued_previews)?;
+    validate_prompt_suggestion(&msg.prompt_suggestion)?;
     if let Some(status) = &msg.status {
         validate_status(status)?;
     }
@@ -279,6 +288,24 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
 pub(crate) fn validate_queued_previews(previews: &[String]) -> VResult {
     horizon_conversation::model::limits::validate_queued_previews(previews)
         .map_err(|_| VErr::InvalidPayload("conversation.queued_previews"))
+}
+
+pub(crate) fn validate_prompt_suggestion(suggestion: &str) -> VResult {
+    if suggestion.is_empty() {
+        return Ok(());
+    }
+    check_bytes(
+        suggestion,
+        MAX_PROMPT_SUGGESTION_BYTES,
+        "conversation.prompt_suggestion",
+    )?;
+    ensure(
+        !suggestion.trim().is_empty()
+            && !suggestion
+                .chars()
+                .any(|ch| ch.is_control() || is_deceptive_display_char(ch)),
+        VErr::InvalidPayload("conversation.prompt_suggestion"),
+    )
 }
 
 fn validate_status(status: &ConversationStatusLine) -> VResult {

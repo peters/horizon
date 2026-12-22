@@ -755,6 +755,15 @@ home`) only when `features.conversation_view` is enabled.
   reason for each subscriber to prevent repeated notices. When the prompt
   closes, the publisher resumes with a `ConversationFull` in the same
   `stream_epoch`.
+- **Prompt suggestion (`SYNC-171`).** The home reads `controls.prompt_suggestion`
+  from the same bounded worker pass that builds the live tail and publishes it
+  only when the document has conversation form and `derive_agent_state` is
+  `WaitingForInput`. Terminal restarts, epoch rotations, and alternate-screen
+  transitions clear the held suggestion. A change or clear of the suggestion
+  alone advances `published_revision` in the same `stream_epoch` and emits a
+  `ConversationDelta` carrying the complete replacement (empty string to clear).
+  The suggestion is untrusted display text extracted from terminal output and
+  never triggers input or grants authority.
 - **Composer input at the home.** While a permission prompt is open on a
   home agent panel, `evaluate_panel_input` checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`) via

@@ -278,6 +278,7 @@ fn show_docked_composer(
             composer_active,
             composer_enabled,
             sending_hint: None,
+            remote_prompt_suggestion: None,
             remote_fallback: input.remote_fallback,
             model_catalog: input.model_catalog,
             model_in_use: input.model_in_use,

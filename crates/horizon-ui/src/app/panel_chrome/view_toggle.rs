@@ -496,6 +496,7 @@ mod tests {
             loading_older: false,
             full_generation: 0,
             approval_open,
+            prompt_suggestion: None,
             unobserved_since: None,
         }
     }

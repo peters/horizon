@@ -2173,21 +2173,24 @@ The conversation view has a text field below the conversation.
   recorded commands (no network or config-file I/O). Choosing a command inserts
   it into the draft and `Enter` sends it by the normal write rule. Kinds
   without recorded commands show no popup and keep `/` as plain text.
-- When a local Claude Code, Codex, or Agy panel waits for input and its
-  on-screen terminal input box holds a dim prompt suggestion (`CONV-148`), the
-  worker extracts and sanitizes the text (`extract_agent_controls`,
+- When a Claude Code, Codex, or Agy panel waits for input and its on-screen
+  terminal input box holds a dim prompt suggestion (`CONV-148`), the worker
+  extracts and sanitizes the text (`extract_agent_controls`,
   `MAX_PROMPT_SUGGESTION_BYTES` = 1024, stripping control and deceptive display
   characters, rejecting links and static placeholders) while keeping
   `AgentInputField::Empty` so sends are never blocked as foreign terminal text.
-  The composer displays the suggestion as its empty-field placeholder and shows
-  `Tab or Space to use suggestion · Enter sends` in the action row. Plain `Tab`
-  or `Space` while the text field is empty copies the suggestion into the local
-  draft for editing and writes zero bytes to the PTY; `Enter` then sends by the
+  On a synced home workstation, `ConversationPublisher` sends the sanitized
+  suggestion to subscribed away devices over `conversation-v1` (`SYNC-171`).
+  The composer on both local panels and live synced away mirrors displays the
+  suggestion as its empty-field placeholder and shows `Tab or Space to use
+  suggestion · Enter sends` in the action row. Plain `Tab` or `Space` while the
+  text field is empty copies the suggestion into the local draft for editing
+  and writes zero bytes to the PTY or sync link; `Enter` then sends by the
   normal submit path. `Shift+Tab` keeps forwarding to the agent, non-empty text
   types spaces normally, and working, card, pending-send, model-switch, exited,
-  off-screen, and away-mirror states withhold the suggestion. Limit: prompt
-  suggestions are observed on local panels only; synced away mirrors do not
-  carry prompt suggestions on the wire.
+  off-screen, fallback, and offline-cache states withhold the suggestion.
+  Limit: an older home or hub that predates the additive wire fields omits the
+  suggestion, and an older away device ignores it.
 - A model control shows the current model (and effort level where the agent
   shows one) only when the evidence is current. One stateless forward pass
   (`horizon_conversation::reader::model_info`) walks the bounded trailing

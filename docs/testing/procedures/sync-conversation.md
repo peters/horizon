@@ -239,3 +239,34 @@ names, tailnet names, IP addresses, or local paths in any report.
    old `stream_epoch` and the old `before_line`. Confirm that the home returns
    `StaleEpoch` with no blocks, and that the next `ConversationFull` carries a
    new `stream_epoch`.
+
+### CONVO-SYNC-09: Forward prompt suggestions to away devices (`SYNC-171`)
+
+Run the protocol, hub, core, and away-mirror UI tests.
+
+```bash
+cargo nextest run -p horizon-sync-protocol --test conversation_v1 -- prompt_suggestion
+cargo nextest run -p horizon-hub --test conversation_relay -- hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe
+cargo nextest run -p horizon-core -- sync_conversation_prompt_suggestion receiver_prompt_suggestion
+cargo nextest run -p horizon-ui --bin horizon -- away_mirror_displays_and_accepts_home_prompt_suggestion_without_pty_writes
+```
+
+All tests must pass. Check these results.
+
+1. `ConversationFull` carries `prompt_suggestion` (field `16`) only on the final
+   chunk (`chunk_index + 1 == chunk_count`). A non-empty value on a non-final
+   chunk fails validation.
+2. `ConversationDelta` carries `prompt_suggestion` (field `15`) as a complete
+   replacement. An empty string clears the active suggestion on the receiver.
+3. Values over `MAX_PROMPT_SUGGESTION_BYTES` (1,024 bytes), whitespace-only
+   non-empty values, C0/DEL/C1 control characters, and deceptive display
+   characters (`is_deceptive_display_char`) fail validation.
+4. Changing or clearing only `prompt_suggestion` on the home panel advances the
+   published revision and sends a `ConversationDelta` even when the document
+   blocks and status are unchanged.
+5. An away mirror displays the live `prompt_suggestion` in its empty composer
+   while waiting for input, fills the local draft on plain `Space` or `Tab`
+   with zero PTY or wire writes, and withholds the suggestion on fallback,
+   working, card, or offline-cache states.
+6. An older home that omits field `16` / `15` leaves `prompt_suggestion` as
+   `None`, and an older away client ignores the additive fields.

@@ -37,6 +37,7 @@ fn pending_queue_uses_only_the_current_tail() {
         loading_older: true,
         full_generation: 1,
         approval_open: false,
+        prompt_suggestion: None,
         unobserved_since: None,
     };
     let expected = ["Keep the chart.", "Keep the chart.", "Mark the gate."];

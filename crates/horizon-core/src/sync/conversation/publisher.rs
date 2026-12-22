@@ -24,7 +24,9 @@ use self::fallback::{SentFallback, fallback_payload};
 use self::files::effective_asset_source;
 #[cfg(test)]
 pub(crate) use self::files::tests::sent_file_fixture;
-use self::history::{PanelHistoryState, TailHistoryExtent, build_full_payloads, try_build_delta};
+use self::history::{
+    PanelHistoryState, TailHistoryExtent, build_full_payloads, generate_stream_epoch, try_build_delta,
+};
 use self::pictures::PictureStampInput;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
@@ -71,22 +73,6 @@ pub(crate) fn agent_kind_from_sync_panel(kind: i32) -> Option<AgentKind> {
 
 fn blocks_are_strictly_ascending(doc: &ConversationDocument) -> bool {
     doc.blocks.windows(2).all(|w| w[0].id < w[1].id)
-}
-
-fn generate_stream_epoch(previous: Option<u64>) -> u64 {
-    loop {
-        let bytes = uuid::Uuid::new_v4().into_bytes();
-        let hi = u64::from_le_bytes([
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-        ]);
-        let lo = u64::from_le_bytes([
-            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
-        ]);
-        let epoch = hi ^ lo;
-        if epoch != 0 && previous != Some(epoch) {
-            return epoch;
-        }
-    }
 }
 
 #[derive(Default)]
@@ -136,6 +122,7 @@ struct PanelConversationState {
     last_applied_seq: u64,
     alternate_screen: bool,
     current_doc: Option<Arc<ConversationDocument>>,
+    prompt_suggestion: Option<String>,
     history: VecDeque<Arc<ConversationDocument>>,
     reply_tx: Sender<BuildOutcome>,
     reply_rx: Receiver<BuildOutcome>,
@@ -166,6 +153,7 @@ impl PanelConversationState {
             last_applied_seq: 0,
             alternate_screen: false,
             current_doc: None,
+            prompt_suggestion: None,
             history: VecDeque::new(),
             reply_tx,
             reply_rx,
@@ -180,6 +168,7 @@ impl PanelConversationState {
         self.stream_epoch = generate_stream_epoch(Some(self.stream_epoch));
         self.published_revision = 0;
         self.last_source_revision = None;
+        self.prompt_suggestion = None;
         self.history.clear();
         self.tail_extent = TailHistoryExtent::default();
         self.older_history.end_epoch();
@@ -247,6 +236,7 @@ impl PanelConversationState {
         &mut self,
         mut doc: Arc<ConversationDocument>,
         pictures: Option<PictureStampInput<'_>>,
+        prompt_suggestion: Option<String>,
     ) {
         let source_revision = doc.revision;
         if let Some(prev_source) = self.last_source_revision {
@@ -254,7 +244,12 @@ impl PanelConversationState {
                 // Upstream source revision reset: start a new epoch so no peer compares old and new chains.
                 self.rotate_epoch();
             } else if source_revision == prev_source {
-                // Source output is unchanged; keep `current_doc` (including its picture stamps).
+                if self.prompt_suggestion != prompt_suggestion {
+                    self.prompt_suggestion = prompt_suggestion;
+                    if let Some(current) = self.current_doc.clone() {
+                        self.commit_published_document(current, 0);
+                    }
+                }
                 return;
             }
         }
@@ -265,6 +260,7 @@ impl PanelConversationState {
             self.pictures.stamp_document(&mut doc);
             self.stamps_unpublished = false;
         }
+        self.prompt_suggestion = prompt_suggestion;
         self.last_source_revision = Some(source_revision);
         self.commit_published_document(doc, source_revision);
     }
@@ -318,6 +314,8 @@ impl PanelConversationState {
                 if self.previous_stream.is_some() {
                     self.resume_if_unchanged(term.output_wake.generation(), &outcome.document);
                 }
+                let suggestion =
+                    history::effective_prompt_suggestion(&outcome.document, outcome.controls.prompt_suggestion);
                 self.record_source_document(
                     outcome.document,
                     Some(PictureStampInput {
@@ -325,6 +323,7 @@ impl PanelConversationState {
                         issued_seq,
                         now,
                     }),
+                    suggestion,
                 );
             }
         }
@@ -830,6 +829,9 @@ fn submit_panel_build_if_due(
     state.coordinates = Some(resume::Coordinates::from(&snapshot));
     state.tail_extent = TailHistoryExtent::from_snapshot(&snapshot);
     state.alternate_screen = snapshot.is_alternate_screen();
+    if state.alternate_screen {
+        state.prompt_suggestion = None;
+    }
     state.last_submitted_gen = Some(cur_gen);
     let (id, kind, life) = (state.worker_id, state.agent_kind, term.process_life());
     state

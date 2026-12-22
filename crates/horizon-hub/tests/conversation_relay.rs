@@ -263,6 +263,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
         &mut home_ws,
         EnvelopePayload::ConversationFull(ConversationFull {
             queued_previews: vec!["same".into(), "same".into()],
+            prompt_suggestion: "Check the afternoon tide log".into(),
             ..sample_full("node-home", "panel-1", sub_id, 1)
         }),
     );
@@ -274,6 +275,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
     assert_eq!(full_at_away.subscriber_id, 0, "hub must clear subscriber_id");
     assert_eq!(full_at_away.revision, 1);
     assert_eq!(full_at_away.queued_previews, ["same", "same"]);
+    assert_eq!(full_at_away.prompt_suggestion, "Check the afternoon tide log");
 
     send_env(
         &mut home_ws,
@@ -284,6 +286,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
             base_revision: 1,
             revision: 2,
             queued_previews: vec!["same".into()],
+            prompt_suggestion: "Inspect the north pier".into(),
             removed_block_ids: Vec::new(),
             upsert_blocks: Vec::new(),
             status: None,
@@ -299,6 +302,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
     .expect("away receives delta");
     assert_eq!(delta_at_away.revision, 2);
     assert_eq!(delta_at_away.queued_previews, ["same"]);
+    assert_eq!(delta_at_away.prompt_suggestion, "Inspect the north pier");
 
     send_env(
         &mut away_ws,
