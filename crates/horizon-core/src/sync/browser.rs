@@ -78,7 +78,7 @@ impl SyncBrowserHandle {
         if let Some(reader) = &self.scroll_override {
             return reader();
         }
-        self.frame_slot.page_scroll_state()
+        self.frame_slot().page_scroll_state()
     }
 
     #[cfg(test)]
