@@ -3074,6 +3074,15 @@ board for the run before and the run after.
       `--live tall-question --start-after 14` and do not scroll.
       Result: the high permission card opens and goes away. At most 20 % of the
       message area stays free below the last message.
+  11. If you have recordings of terminal output, put them in one private folder.
+      Each recording has three files. `NAME.bin` has the bytes. `NAME.idx` has
+      one row for each read: the time in milliseconds, the offset and the
+      length. `NAME.json` has `cols`, `rows` and `agent` (`claude`, `codex` or
+      `agy`). Set `HORIZON_JUMP_STREAMS` to this folder and run
+      `cargo nextest run -p horizon-ui --run-ignored only --no-capture -- recorded_sessions_do_not_move_the_text`.
+      Set `HORIZON_JUMP_ONLY` to replay one recording.
+      Result: each `REPLAY|` line shows a count of 0 after the width. If you
+      have no recordings, write "not run".
   11. Set the panel height to a larger value.
       Result: the message area fills with text. No free space stays below the
       last message.
