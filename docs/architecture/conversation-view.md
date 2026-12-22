@@ -656,6 +656,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   character of a question box between the rules is content. Outside the rules
   it shows that the prompt is a question. When an option label ends because
   the first word of the next row had no room, that row is part of the label.
+  Claude Code 2.1.355 keeps two free columns at the right edge in some rows, and
+  the check permits this.
   A row that had room, such as a key hint, is not. A wrapped command row
   stays a separate row, because the terminal does not show if a line break is
   part of the command. The card thus never changes the text that the person
@@ -3809,7 +3811,9 @@ For the rows of an approval prompt in `CONV-30`, run
 command with a gutter gives a typed prompt with the exact command, also when a
 command row starts with `│` or is empty, and no question card. A gutter that
 is missing on one row stays in the command. A frame outside the dashed rules
-gives no approval prompt. A wrapped option label is complete, and a key hint
+gives no approval prompt. A wrapped option label is complete, also in a
+60-column recording of Claude Code 2.1.355 with a five-row label
+(`a_long_answer_is_complete_in_a_narrow_panel`), and a key hint
 below an option stays out of the label.
 
 For the background terminal rows of `CONV-107`, run

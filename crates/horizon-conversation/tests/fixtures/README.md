@@ -95,6 +95,8 @@ the start screen. The name tells where the terminal cursor is.
 - `tabs-*` is a form with two multi-select questions: the first question,
   its typed answer, its `Next` row, the second question and the last page
   with the answers.
+- `command-60-columns` is a permission prompt for a long shell command at 60
+  columns. The second answer has five rows.
 
 ## Agy 1.6.2 forms
 

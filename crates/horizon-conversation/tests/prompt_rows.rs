@@ -182,3 +182,26 @@ fn a_codex_edit_prompt_shows_its_destination_as_a_field() {
                 .is_some_and(|code| code.text.contains("Description:"))
     );
 }
+
+/// Claude Code 2.1.355 at 60 columns leaves two columns free in some rows.
+#[test]
+fn a_long_answer_is_complete_in_a_narrow_panel() {
+    let screen = include_str!("fixtures/claude-2-1-355-command-60-columns.txt");
+    let doc = read(AgentKind::Claude, screen);
+    let labels: Vec<&str> = prompt(&doc)
+        .options
+        .iter()
+        .map(|option| option.label.as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Yes",
+            "Yes, and don't ask again for printf '%s\\n' alpha beta gamma delta epsilon zeta eta theta iota kappa \
+             lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega and rm p0-long.txt commands in \
+             /home/demo/work",
+            "Yes, and switch to auto mode · auto mode handles these prompts for you",
+            "No",
+        ]
+    );
+}
