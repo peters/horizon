@@ -433,6 +433,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 active_tab: None,
                 has_cursor: true,
                 focus: QuestionFocus::Choice,
+                is_answered: false,
             }),
             PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
                 option_count: 2,
@@ -441,6 +442,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 active_tab: Some(0),
                 has_cursor: true,
                 focus: QuestionFocus::Choice,
+                is_answered: false,
             }),
         ],
         submit: SubmitRule::DigitPasteDelayedEnter,
@@ -465,6 +467,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 active_tab: None,
                 has_cursor: true,
                 focus: QuestionFocus::Choice,
+                is_answered: false,
             }),
             PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
                 option_count: 9,
@@ -473,6 +476,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 active_tab: None,
                 has_cursor: true,
                 focus: QuestionFocus::Choice,
+                is_answered: false,
             }),
             PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
                 option_count: 2,
@@ -481,6 +485,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 active_tab: Some(0),
                 has_cursor: true,
                 focus: QuestionFocus::Choice,
+                is_answered: false,
             }),
         ],
         submit: SubmitRule::RefusedQuestionRequiresChoice,

@@ -44,6 +44,49 @@ pub fn plan_question_option_bytes(form: QuestionCardForm, option: usize) -> Opti
     })
 }
 
+/// Why **Submit** of `form` sends no key, or `None` when it can go out.
+///
+/// agy takes Enter without a tick as an empty answer. Claude Code shows its
+/// review page first, which says that the question has no answer.
+#[must_use]
+pub const fn question_submit_refusal(kind: AgentKind, form: QuestionCardForm) -> Option<ComposerError> {
+    match (kind, form) {
+        (AgentKind::Agy, QuestionCardForm::MultiSelect { is_answered: false, .. }) => {
+            Some(ComposerError::QuestionHasNoAnswer)
+        }
+        _ => None,
+    }
+}
+
+/// Why **Skip** of `form` sends no key, or `None` when it can go out.
+///
+/// The key that goes to the next page keeps the ticks as the answer, in agy
+/// and in Claude Code. Escape leaves the whole form without an answer.
+#[must_use]
+pub const fn question_skip_refusal(kind: AgentKind, form: QuestionCardForm) -> Option<ComposerError> {
+    match form {
+        QuestionCardForm::MultiSelect { is_answered: true, .. } if skip_goes_on(kind, form) => {
+            Some(ComposerError::QuestionHasAnswer)
+        }
+        _ => None,
+    }
+}
+
+/// Whether **Skip** goes to the next page of the form. Otherwise it is Escape.
+const fn skip_goes_on(kind: AgentKind, form: QuestionCardForm) -> bool {
+    let QuestionCardForm::MultiSelect {
+        tab_count, active_tab, ..
+    } = form
+    else {
+        return false;
+    };
+    match (kind, active_tab) {
+        (AgentKind::Claude, _) => tab_count > 1,
+        (AgentKind::Agy, Some(tab)) => tab + 1 < tab_count,
+        _ => false,
+    }
+}
+
 /// Plan the terminal bytes for **Submit** on a multi-select question card.
 ///
 /// Claude Code: Enter on an option ticks it, so Tab goes to the `Submit` row
@@ -55,6 +98,9 @@ pub fn plan_question_submit_bytes(kind: AgentKind, form: QuestionCardForm) -> Co
     let QuestionCardForm::MultiSelect { tab_count, .. } = form else {
         return ComposerWriteOutcome::NoWrite;
     };
+    if let Some(reason) = question_submit_refusal(kind, form) {
+        return ComposerWriteOutcome::Refused(reason);
+    }
     let focus = form.focus();
     match kind {
         AgentKind::Claude => match focus {
@@ -76,24 +122,18 @@ pub fn plan_question_submit_bytes(kind: AgentKind, form: QuestionCardForm) -> Co
 /// next question of the form, or Escape when there is no next question.
 #[must_use]
 pub fn plan_question_skip_bytes(kind: AgentKind, form: QuestionCardForm) -> ComposerWriteOutcome {
-    let QuestionCardForm::MultiSelect {
-        tab_count, active_tab, ..
-    } = form
-    else {
+    if !matches!(form, QuestionCardForm::MultiSelect { .. }) {
         return ComposerWriteOutcome::NoWrite;
-    };
+    }
+    if let Some(reason) = question_skip_refusal(kind, form) {
+        return ComposerWriteOutcome::Refused(reason);
+    }
+    if !skip_goes_on(kind, form) {
+        return write_now(ForwardedKey::Esc.terminal_bytes());
+    }
     match kind {
-        AgentKind::Claude if tab_count > 1 => plan_question_submit_bytes(kind, form),
-        AgentKind::Agy if active_tab.is_some_and(|tab| tab + 1 < tab_count) => {
-            write_now(ForwardedKey::ArrowRight.terminal_bytes())
-        }
-        AgentKind::Claude
-        | AgentKind::Agy
-        | AgentKind::Codex
-        | AgentKind::OpenCode
-        | AgentKind::KiloCode
-        | AgentKind::Pi
-        | AgentKind::Grok => write_now(ForwardedKey::Esc.terminal_bytes()),
+        AgentKind::Claude => plan_question_submit_bytes(kind, form),
+        _ => write_now(ForwardedKey::ArrowRight.terminal_bytes()),
     }
 }
 

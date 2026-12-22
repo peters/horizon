@@ -68,6 +68,10 @@ pub enum ComposerError {
     AlternateScreenActive,
     #[error("this question card does not accept typed text; choose an option or switch to Terminal")]
     QuestionRequiresChoice,
+    #[error("choose an option first, or type your own answer")]
+    QuestionHasNoAnswer,
+    #[error("this question has an answer; remove the ticks to skip it")]
+    QuestionHasAnswer,
     #[error("choose a permission option above or press Esc to cancel")]
     PermissionRequiresChoice,
     #[error("unrecognized prompt; switch to Terminal view to respond")]
@@ -147,6 +151,8 @@ pub enum QuestionCardForm {
         active_tab: Option<usize>,
         has_cursor: bool,
         focus: QuestionFocus,
+        /// At least one option has a tick. A typed own answer is an option with a tick.
+        is_answered: bool,
     },
     /// Review-your-answers confirmation card (`Submit answers` / `Cancel`).
     /// Never has a free-text entry.
@@ -196,6 +202,7 @@ impl QuestionCardForm {
                         active_tab,
                         has_cursor: form.cursor_number.is_some(),
                         focus: form.focus,
+                        is_answered: form.options.iter().any(|option| option.is_checked),
                     }
                 } else {
                     let has_cursor = form
@@ -246,6 +253,7 @@ impl QuestionCardForm {
                 active_tab,
                 has_cursor: true,
                 focus: question.focus,
+                is_answered: question.options.iter().any(|option| option.selected),
             }
         } else {
             let has_cursor = question.options.iter().filter(|o| o.selected).count() == 1;

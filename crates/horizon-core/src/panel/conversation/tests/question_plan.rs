@@ -32,6 +32,7 @@ const SINGLE_OWN_EMPTY: &str = screen!("single-own-empty");
 const TABS_OPEN: &str = screen!("tabs-open");
 const TABS_OWN_FILLED: &str = screen!("tabs-own-filled");
 const TABS_NEXT_ROW: &str = screen!("tabs-next-row");
+const TABS_SECOND: &str = screen!("tabs-second");
 const TABS_REVIEW: &str = screen!("tabs-review");
 
 const PANEL: PanelId = PanelId(7);
@@ -40,7 +41,7 @@ fn claude(screen: &str) -> PanelAgentState {
     state_from_screen(AgentKind::Claude, screen)
 }
 
-fn agy_multi(focus: QuestionFocus, active_tab: Option<usize>) -> PanelAgentState {
+fn agy_multi(focus: QuestionFocus, active_tab: Option<usize>, is_answered: bool) -> PanelAgentState {
     PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
         option_count: 3,
         free_text_option: Some(4),
@@ -48,6 +49,7 @@ fn agy_multi(focus: QuestionFocus, active_tab: Option<usize>) -> PanelAgentState
         active_tab,
         has_cursor: true,
         focus,
+        is_answered,
     })
 }
 
@@ -219,10 +221,10 @@ fn enter_with_an_empty_draft_submits_a_multi_select() {
 #[test]
 fn agy_submits_with_enter_on_an_option_row() {
     let submit = ComposerAction::SubmitQuestion;
-    let on_option = agy_multi(QuestionFocus::Choice, None);
+    let on_option = agy_multi(QuestionFocus::Choice, None, true);
     assert_eq!(first_bytes(&submit, AgentKind::Agy, on_option), b"\r");
 
-    let on_write_in = agy_multi(QuestionFocus::OwnAnswer, None);
+    let on_write_in = agy_multi(QuestionFocus::OwnAnswer, None, true);
     let (written, error) = play(&submit, AgentKind::Agy, on_write_in, &[(20, on_option)]);
     assert_eq!((written, error), (vec![b"\x1b[A".to_vec(), b"\r".to_vec()], None));
 
@@ -231,15 +233,72 @@ fn agy_submits_with_enter_on_an_option_row() {
     assert_eq!(error, Some(ComposerError::SubmitStateChanged));
 
     let skip = ComposerAction::SkipQuestion;
-    let first_of_two = agy_multi(QuestionFocus::Choice, Some(0));
-    let last_of_two = agy_multi(QuestionFocus::Choice, Some(1));
+    let first_of_two = agy_multi(QuestionFocus::Choice, Some(0), false);
+    let last_of_two = agy_multi(QuestionFocus::Choice, Some(1), false);
     assert_eq!(first_bytes(&skip, AgentKind::Agy, first_of_two), b"\x1b[C");
     assert_eq!(first_bytes(&skip, AgentKind::Agy, last_of_two), b"\x1b");
 }
 
+/// agy takes Enter without a tick as an empty answer. Claude Code shows its
+/// review page first.
+#[test]
+fn a_submit_without_a_tick_is_refused_where_it_sends_an_empty_answer() {
+    let refused = ComposerWriteOutcome::Refused(ComposerError::QuestionHasNoAnswer);
+    let enter = ComposerAction::ForwardKey(ForwardedKey::Enter);
+    for active_tab in [None, Some(0), Some(1)] {
+        for focus in [QuestionFocus::Choice, QuestionFocus::OwnAnswer] {
+            let open = agy_multi(focus, active_tab, false);
+            for action in [&ComposerAction::SubmitQuestion, &enter] {
+                let plan = plan_composer_action(action, AgentKind::Agy, open, true);
+                assert_eq!(plan, refused, "{action:?} {open:?}");
+            }
+        }
+    }
+    for screen in [MULTI_OPEN, TABS_OPEN] {
+        assert_eq!(
+            first_bytes(&ComposerAction::SubmitQuestion, AgentKind::Claude, claude(screen)),
+            b"\t"
+        );
+    }
+}
+
+/// The key to the next question keeps the ticks as the answer. Escape does not.
+#[test]
+fn a_skip_that_would_keep_the_ticks_is_refused() {
+    let skip = ComposerAction::SkipQuestion;
+    let refused = ComposerWriteOutcome::Refused(ComposerError::QuestionHasAnswer);
+    let agy = |active_tab, is_answered| {
+        (
+            AgentKind::Agy,
+            agy_multi(QuestionFocus::Choice, active_tab, is_answered),
+        )
+    };
+    let claude = |screen| (AgentKind::Claude, claude(screen));
+    for (name, (kind, open), bytes) in [
+        ("agy, tick, more questions", agy(Some(0), true), None),
+        (
+            "agy, no tick, more questions",
+            agy(Some(0), false),
+            Some(b"\x1b[C".as_slice()),
+        ),
+        ("agy, tick, last question", agy(Some(1), true), Some(b"\x1b")),
+        ("agy, tick, only question", agy(None, true), Some(b"\x1b")),
+        ("Claude, own answer, more questions", claude(TABS_OWN_FILLED), None),
+        ("Claude, tick, more questions", claude(TABS_NEXT_ROW), None),
+        ("Claude, no tick, more questions", claude(TABS_OPEN), Some(b"\t")),
+        ("Claude, no tick, last question", claude(TABS_SECOND), Some(b"\t")),
+        ("Claude, tick, only question", claude(MULTI_OWN_FILLED), Some(b"\x1b")),
+    ] {
+        match bytes {
+            Some(bytes) => assert_eq!(first_bytes(&skip, kind, open), bytes, "{name}"),
+            None => assert_eq!(plan_composer_action(&skip, kind, open, true), refused, "{name}"),
+        }
+    }
+}
+
 #[test]
 fn an_agent_without_proven_submit_keys_asks_for_the_terminal() {
-    let open = agy_multi(QuestionFocus::Choice, None);
+    let open = agy_multi(QuestionFocus::Choice, None, true);
     for kind in [
         AgentKind::Codex,
         AgentKind::OpenCode,

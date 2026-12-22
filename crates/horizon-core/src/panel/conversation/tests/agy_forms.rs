@@ -71,6 +71,11 @@ fn submit_and_skip_use_the_keys_of_the_open_question() {
         bytes(&ComposerAction::SkipQuestion, screen!("two-multi-select")),
         b"\x1b[C"
     );
+    assert_eq!(
+        plan(&ComposerAction::SubmitQuestion, screen!("two-multi-select")),
+        ComposerWriteOutcome::Refused(ComposerError::QuestionHasNoAnswer),
+        "Enter without a tick sends an empty answer"
+    );
     let second = ComposerAction::SwitchQuestionTab { tab: 1 };
     assert_eq!(bytes(&second, screen!("two-questions")), b"\x1b[C");
 }
@@ -78,10 +83,15 @@ fn submit_and_skip_use_the_keys_of_the_open_question() {
 /// The digit opens the write-in field, also when the cursor is on that row.
 #[test]
 fn an_own_answer_opens_the_text_field_first() {
-    for screen in [screen!("multi-select"), screen!("multi-select-own-answer")] {
+    for (screen, digit) in [
+        (screen!("multi-select"), "4"),
+        (screen!("multi-select-own-answer"), "4"),
+        (screen!("two-multi-select"), "3"),
+    ] {
         let (written, draft, error) = send("Fig", screen, screen!("own-answer-open"));
         assert_eq!(error, None);
-        assert_eq!(written, vec![b"4\x1b[200~Fig\x1b[201~".to_vec(), b"\r".to_vec()]);
+        let paste = format!("{digit}\x1b[200~Fig\x1b[201~").into_bytes();
+        assert_eq!(written, vec![paste, b"\r".to_vec()]);
         assert!(draft.is_empty());
     }
 }

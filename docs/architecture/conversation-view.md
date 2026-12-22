@@ -3668,6 +3668,26 @@ answer.
    waits for its `\r`. The composer keeps the draft until the home accepts
    the `\r`. If the home refused the text, no `\t` or `\r` goes out, and the
    card shows the reason of the home.
+9. agy takes `Enter` without a tick as an empty answer. For agy, **Submit** is
+   thus off until an option has a tick, and `Enter` writes nothing. An own
+   answer from the field still goes out. Claude Code shows its review page
+   first, which says that the question has no answer. **Submit** stays on
+   there.
+10. **Skip** goes to the next page of a form with several questions. agy gets
+    `Right`. Claude Code gets `\t`, and its last question goes to the review
+    page. On the last question of agy, and on an only question, **Skip** is
+    `Escape`, which closes the form without an answer. `Right` and `\t` keep
+    the ticks as the answer. **Skip** is thus off when an option has a tick
+    and the key goes to a next page.
+
+`question_submit_refusal` and `question_skip_refusal` hold rules 9 and 10. The
+card uses them for its buttons, and the plan of the bytes uses them again, at
+home and on an away device. The plan reads the open question at the time of
+the press, so a card that is behind the terminal sends nothing. Tests:
+`a_submit_without_a_tick_is_refused_where_it_sends_an_empty_answer`,
+`a_skip_that_would_keep_the_ticks_is_refused`,
+`submit_and_skip_use_the_keys_of_the_open_question` and
+`submit_and_skip_are_off_when_their_keys_would_give_a_wrong_answer`.
 
 Limits: a device without this rule still writes a `\r` of its own. The home
 checks the row for such a device after an own answer (`SYNC-172`).
