@@ -979,7 +979,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   puts a blank row around each code block and colors all of its characters.
   Claude Code gives inline code one accent color, and code the basic palette.
   A list marker has the color of its space, but the `-` of code has its own
-  color. Do not use these rules for an agent that draws code in a different
+  color. Codex paints strong text bold and in a color. Highlighted code has
+  no such run beside uncolored text, so that row is text. A paragraph can end
+  with a file link, which Codex draws as a title and a path in brackets. A
+  bracket after a path thus ends a long text, as a full stop does.
+  Do not use these rules for an agent that draws code in a different
   form. `tests/text_rows.rs` examines replies of both programs, and it
   examines the document after each streamed row.
 - A syntax-colored code run can start at an indented line that has one code

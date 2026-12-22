@@ -132,6 +132,46 @@ fn claude_block_in_the_accent_color_stays_code() {
     assert_eq!(code(AgentKind::Claude, &reply), Vec::<String>::new());
 }
 
+/// A paragraph of a list item is indented, as code is. Its strong text is
+/// beside plain text, and Codex never draws code in that way.
+#[test]
+fn a_codex_paragraph_with_strong_text_in_a_list_item_stays_text() {
+    let accent = "\x1b[0;38;2;166;227;161m";
+    let strong = "\x1b[0;1;38;2;243;139;168m";
+    let reply = format!(
+        "\x1b[0;2m• \x1b[0mThe beds:\n\n  1. {strong}Water:\x1b[0m the pump runs, see pump.rs:9 \
+         ({accent}/work/garden/pump.rs:9\x1b[0m)\n\n     \
+         {strong}Limits:\x1b[0m the hose is new. {accent}hose.rs:4\x1b[0m ({accent}/work/garden/hose.rs:4\x1b[0m)\n     \
+         {strong}Note:\x1b[0m {accent}parts.rs:12\x1b[0m ({accent}/work/garden/parts.rs:12\x1b[0m)\n\n  \
+         2. {strong}Rest:\x1b[0m nothing to do."
+    );
+    assert_eq!(code(AgentKind::Codex, &reply), Vec::<String>::new());
+}
+
+/// Codex writes the path of a linked file in brackets after its title.
+#[test]
+fn a_codex_paragraph_that_ends_with_a_file_link_stays_text() {
+    let accent = "\x1b[0;38;2;166;227;161m";
+    let reply = format!(
+        "\x1b[0;2m• \x1b[0mThe beds:\n\n  The pump and the hose now work in all beds, and the old list has {accent}h12\x1b[0m,\n  \
+         {accent}p4\x1b[0m or {accent}rake\x1b[0m for each bed that needs water in the summer. The north bed has \
+         carrots,\n  and the south bed rests for a year. Beds list ({accent}/work/garden/beds-\x1b[0m\n  \
+         {accent}list.md\x1b[0m) · Pump ({accent}/work/garden/pump.rs:9\x1b[0m)"
+    );
+    assert_eq!(code(AgentKind::Codex, &reply), Vec::<String>::new());
+}
+
+/// A call with a path has no space before its bracket.
+#[test]
+fn a_block_that_ends_with_a_path_in_a_call_stays_code() {
+    let accent = "\x1b[0;38;2;166;227;161m";
+    let reply = format!(
+        "\x1b[0;2m• \x1b[0mThe script:\n\n  water the beds and move the hose to the north side when {accent}'dry'\x1b[0m is set\n  \
+         then store all rows of the list in load({accent}'garden/beds.txt'\x1b[0m)"
+    );
+    assert_eq!(code(AgentKind::Codex, &reply).len(), 1);
+}
+
 #[test]
 fn pages_and_streamed_steps_agree_with_the_full_document() {
     for (kind, reply) in [

@@ -181,7 +181,7 @@ fn has_color_on_links_only(lines: &[TerminalLine], prose_color: TerminalColor) -
 
 /// Many plain words with one accent color are a text, also when the text has
 /// quotes, brackets, semicolons or an inline name that fills a row. Strong text
-/// can have its own color.
+/// can have its own color. The end is a sentence end, or a path in brackets.
 fn is_long_text(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
     let starts_as_text = lines.first().is_some_and(|line| {
         first_visible_run(line)
@@ -194,6 +194,8 @@ fn is_long_text(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
     // so a sign in a command cannot use the words of the next row.
     let mut accent = None;
     let mut ends_plain = false;
+    let mut ends_path = false;
+    let mut opens_bracket = false;
     let mut total_words = 0;
     for sentence in lines.split_inclusive(|line| line.text.trim_end().ends_with(['.', '?', '!', ':'])) {
         let mut words = 0;
@@ -224,7 +226,10 @@ fn is_long_text(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
                     }
                     previous = if ch.is_whitespace() { ' ' } else { ch };
                 }
-                ends_plain = plain && text.trim_end().ends_with(['.', '?', '!', ':']);
+                ends_plain =
+                    plain && (text.trim_end().ends_with(['.', '?', '!', ':']) || (ends_path && text.trim_end() == ")"));
+                ends_path = !plain && (ends_path || opens_bracket && text.contains('/'));
+                opens_bracket = plain && (text.trim_end().ends_with(" (") || text.trim() == "(");
             }
         }
         if signs > 0 && words < LONG_TEXT_WORDS.max(signs * WORDS_PER_CODE_SIGN) {
