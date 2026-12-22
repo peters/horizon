@@ -522,8 +522,9 @@ pub(super) fn show_conversation_body(
     };
     let id_salt = format!("panel_{}", panel.id.0);
     let composer_kbd_id = conversation_composer::composer_text_edit_id(&id_salt);
-    let conv_columns =
-        ViewColumns::for_view(body_rect.width(), conv_options.zoom).placed(ViewPlacement::of(ui.ctx(), body_rect));
+    let conv_columns = conversation_view
+        .columns_for_document(&render_doc, history_generation, body_rect.width(), conv_options.zoom)
+        .placed(ViewPlacement::of(ui.ctx(), body_rect));
     conv_options.columns = Some(conv_columns);
     let field_text = FieldText::for_body_size(conv_columns.layout.body_size, ui.ctx().pixels_per_point());
     let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &conv_columns);

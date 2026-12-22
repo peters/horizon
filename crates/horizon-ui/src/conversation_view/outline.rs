@@ -85,6 +85,7 @@ pub(super) struct OutlineFrame<'a> {
 /// Stateful wide-mode turn outline cached per conversation view.
 #[derive(Default)]
 pub(super) struct TurnOutlineState {
+    turns: frame::TurnPresence,
     synced_key: Option<(u64, u64)>,
     rows: Vec<OutlineRow>,
     /// Top and bottom of each row in list coordinates, for `row_spans_key`.

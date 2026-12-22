@@ -234,6 +234,7 @@ pub struct ViewColumns {
     view_width: f32,
     text_factor: f32,
     placement: Option<ViewPlacement>,
+    outline: bool,
     /// Body size and column width for the view width and text size.
     pub layout: TextLayout,
     /// Outline and column positions when the view has space for the outline.
@@ -253,10 +254,23 @@ impl ViewColumns {
             view_width,
             text_factor,
             placement: None,
+            outline: true,
             layout,
             wide: wide_layout(view_width, &layout),
             column_left,
         }
+    }
+
+    /// The geometry of a view that has no turn to list: the reading column also
+    /// gets the space of the outline.
+    #[must_use]
+    pub fn without_outline(mut self) -> Self {
+        self.outline = false;
+        if self.wide.take().is_some() {
+            self.layout.column_width += outline_opening(self.view_width, self.layout.body_size);
+            self.column_left = self.layout.side_pad;
+        }
+        self
     }
 
     /// Put the left edge of the outline and of the reading column of a wide view
@@ -281,11 +295,13 @@ impl ViewColumns {
 
     /// Return `given` when it was computed for this width, text size and
     /// placement, and a new value if not, so a caller cannot paint with the
-    /// geometry of another view. Without a `placement` (a caller that needs only
+    /// geometry of another view. The new value keeps the choice of `given` for
+    /// the outline. Without a `placement` (a caller that needs only
     /// vertical metrics) the placement of `given` is not compared.
     #[must_use]
     pub fn resolve(given: Option<Self>, view_width: f32, text_factor: f32, placement: Option<ViewPlacement>) -> Self {
         let text_factor = clamp_zoom(text_factor);
+        let outline = given.is_none_or(|columns| columns.outline);
         given
             .filter(|columns| {
                 columns.view_width.to_bits() == view_width.to_bits()
@@ -293,7 +309,10 @@ impl ViewColumns {
                     && placement.is_none_or(|wanted| columns.placement.is_some_and(|have| have.same_as(wanted)))
             })
             .unwrap_or_else(|| {
-                let columns = Self::for_view(view_width, text_factor);
+                let mut columns = Self::for_view(view_width, text_factor);
+                if !outline {
+                    columns = columns.without_outline();
+                }
                 placement.map_or(columns, |placement| columns.placed(placement))
             })
     }

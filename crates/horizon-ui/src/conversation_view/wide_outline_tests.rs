@@ -818,3 +818,76 @@ fn view_columns_are_reused_only_for_the_same_width_and_text_size() {
     assert_eq!(given.wide, wide_layout(1680.0, &layout));
     assert_eq!(given.column_left, column_bounds(1680.0, &layout).0);
 }
+
+/// The space of the outline opens only when there is a turn to list. An agent that started
+/// without a message of the person would show an empty area at the left.
+#[test]
+fn text_has_the_space_of_the_outline_until_the_person_writes() {
+    let mut view = ConversationView::new(77);
+    let mut doc = make_doc(0, 1);
+    doc.blocks
+        .push(agent_block(1, "The survey started on its own schedule."));
+
+    for (width, zoom) in [(320.0, 1.0), (1200.0, 1.0), (1680.0, 1.0), (5000.0, 1.0), (3400.0, 1.5)] {
+        let columns = view.columns_for_document(&doc, 0, width, zoom);
+        let side_pad = columns.layout.side_pad;
+        assert_eq!(columns.wide, None, "{width} pt");
+        assert!((columns.column_left - side_pad).abs() < 0.01, "{width} pt");
+        assert!(
+            (columns.layout.column_width - (width - 2.0 * side_pad)).abs() < 0.01,
+            "{width} pt: {columns:?}"
+        );
+        let other = ViewColumns::resolve(Some(columns), width + 40.0, zoom, None);
+        assert_eq!(other.wide, None, "another width keeps the choice for the outline");
+        assert_eq!(ViewColumns::resolve(Some(columns), width, zoom, None), columns);
+    }
+
+    doc.blocks.push(person_block(3, "Count the north end again."));
+    doc.revision = 2;
+    let with_turn = view.columns_for_document(&doc, 0, 1680.0, 1.0);
+    assert_eq!(with_turn, ViewColumns::for_view(1680.0, 1.0));
+
+    doc.blocks.truncate(1);
+    doc.revision = 3;
+    assert_eq!(
+        view.columns_for_document(&doc, 0, 1680.0, 1.0),
+        with_turn,
+        "a message that leaves the loaded part does not change the width"
+    );
+    assert_eq!(
+        view.columns_for_document(&doc, 1, 1680.0, 1.0).wide,
+        None,
+        "a new history starts again"
+    );
+}
+
+/// The first message opens the outline in the painted view and moves the text column one time.
+#[test]
+fn first_message_opens_the_outline_in_the_painted_view() {
+    let ctx = Context::default();
+    let mut view = ConversationView::new(78);
+    let mut doc = make_doc(0, 1);
+    doc.blocks
+        .push(agent_block(1, "The survey started on its own schedule."));
+    let size = vec2(1680.0, 900.0);
+    let paint = |view: &mut ConversationView, doc: &ConversationDocument, time: f64| {
+        let columns = view.columns_for_document(doc, 0, size.x, 1.0);
+        let options = ConversationViewOptions {
+            columns: Some(columns),
+            ..ConversationViewOptions::default()
+        };
+        let _ = run_view_frame(&ctx, view, doc, size, options, raw_input(size, time, vec![]));
+        columns.layout.column_width
+    };
+    let before = paint(&mut view, &doc, 0.0);
+    assert!(view.outline_state().last_outline_rect().is_none());
+
+    doc.blocks.push(person_block(3, "Count the north end again."));
+    doc.revision = 2;
+    let after = paint(&mut view, &doc, 0.1);
+    assert!(view.outline_state().last_outline_rect().is_some());
+    assert!(
+        before > after + 200.0,
+        "column {before} before the message, {after} after it"
+    );
+}

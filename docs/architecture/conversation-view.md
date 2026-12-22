@@ -1170,6 +1170,17 @@ the full document in each frame and has no block model.
   equal on the two sides. Then the right part closes while the left part
   opens, so no width moves the column by a step. Above 1,611 points the column
   gets each additional point.
+  The outline lists the messages of the person. An agent that started without
+  one has no rows, and an open space at the left would be an empty area. Thus
+  the panel body asks the view for the geometry of the document
+  (`ConversationView::columns_for_document`). Until the loaded history has a
+  message of the person, `ViewColumns::without_outline` gives the space to the
+  column. The first message opens the space, and the text wraps again one
+  time. The space then stays open while the same history grows, also when that
+  message leaves the loaded part. The draft field that stays below the
+  terminal (`CV-107`) has no outline beside it and uses the full width too
+  (`text_has_the_space_of_the_outline_until_the_person_writes`,
+  `first_message_opens_the_outline_in_the_painted_view`).
   Premeasure, viewport paint, the loading row, the
   composer, the status line, and the **Jump to live** pill all read their
   column x from that one source, while the why strip, the find bar, and the

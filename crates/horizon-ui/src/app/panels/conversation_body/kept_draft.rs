@@ -175,7 +175,10 @@ struct DockPlan {
 fn plan_dock(ui: &Ui, panel: &Panel, composer: &mut ComposerWidgetState, state: &ComposerDockState<'_>) -> DockPlan {
     let body_rect = ui.available_rect_before_wrap();
     let zoom = panel.conversation_text_size().factor();
-    let columns = ViewColumns::for_view(body_rect.width(), zoom).placed(ViewPlacement::of(ui.ctx(), body_rect));
+    // The terminal above has no turn outline, so the composer has the whole width.
+    let columns = ViewColumns::for_view(body_rect.width(), zoom)
+        .without_outline()
+        .placed(ViewPlacement::of(ui.ctx(), body_rect));
     let field_text = FieldText::for_body_size(columns.layout.body_size, ui.ctx().pixels_per_point());
     let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &columns);
     let planned_layout = composer.plan_frame_layout(

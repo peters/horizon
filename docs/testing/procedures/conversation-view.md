@@ -3530,7 +3530,10 @@ board for the run before and the run after.
   lines, and a drag from 1296 to 1611 pt moves x only, without a new line break
   in the prose or a shift of the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
-  the why strip.
+  the why strip. Then open a panel 2,400 points wide with an agent that prints
+  a reply before the person writes. Result: no outline shows, and the text and
+  the composer fill the panel with equal padding. Send a message. Result: the
+  outline opens one time with that message, and the text moves to its right.
 
 <a id="cv-105"></a>
 
