@@ -181,6 +181,9 @@ pub struct ConversationViewOptions {
     /// Height of the panel body, which only a person changes. `None` when the
     /// view fills the panel.
     pub panel_height: Option<f32>,
+    /// Distance from the top of the panel body to the top of the view. Rows of
+    /// the caller above the view change it, and the text keeps its pixel.
+    pub list_top: Option<f32>,
 }
 
 impl Default for ConversationViewOptions {
@@ -198,6 +201,7 @@ impl Default for ConversationViewOptions {
             lane_rows: true,
             columns: None,
             panel_height: None,
+            list_top: None,
         }
     }
 }
@@ -583,11 +587,12 @@ impl ConversationView {
     /// Fraction zero includes a view that shows part of the gap above the block:
     /// the view that still has this place does not move.
     pub(crate) fn scroll_to_reading_target(&mut self, target: ReadingTarget) -> ScrollToBlock {
+        let pad = self.place_hold.metrics().map(|metrics| metrics.scroll_pad_top);
+        if pad.is_some_and(|pad| self.virtual_list.holds_reading_row(pad)) {
+            return ScrollToBlock::Scheduled;
+        }
         if target.fraction <= 0.0 {
-            let place = self
-                .place_hold
-                .metrics()
-                .and_then(|metrics| self.virtual_list.capture_anchor(metrics.scroll_pad_top));
+            let place = pad.and_then(|pad| self.virtual_list.capture_anchor(pad));
             if !self.virtual_list.is_following_tail()
                 && place.is_some_and(|place| place.block_id == target.block_id && place.within_fraction <= 0.0)
             {

@@ -20,11 +20,14 @@
 //!   message near it survives, the scroll position resets to the top);
 //! - a height change above the viewport (first measurement, picture decode or
 //!   failure, streaming text growth above, or tool-run toggle above);
-//! - a layout-context change (identified exclusively by [`LayoutInputs`] and
-//!   restored by `within_fraction` once measured);
+//! - a layout-context change (identified exclusively by [`LayoutInputs`]): the
+//!   first complete block near the top keeps its pixel, and a larger part of a
+//!   cut block is restored by `within_fraction` once measured (`reading_row`);
+//! - another row above the list, which moves the top of the list;
 //! - a viewport height change (composer growth or panel resize).
 
 mod estimate;
+mod reading_row;
 mod scroll_pins;
 mod scroll_state;
 mod slots;
@@ -147,6 +150,7 @@ pub struct VirtualListState {
     last_expand_tool_runs_by_default: bool,
     loaded_height: f32,
     tail_slack: tail_slack::TailSlack,
+    reading_row: reading_row::ReadingRow,
     follow_tail: bool,
     scroll_offset_y: f32,
     last_actual_scroll_y: Option<f32>,
@@ -181,6 +185,7 @@ impl Default for VirtualListState {
             last_expand_tool_runs_by_default: false,
             loaded_height: 0.0,
             tail_slack: tail_slack::TailSlack::default(),
+            reading_row: reading_row::ReadingRow::default(),
             follow_tail: true,
             scroll_offset_y: 0.0,
             last_actual_scroll_y: None,

@@ -281,6 +281,7 @@ impl VirtualListState {
         if mark_explicit_jump && !self.follow_tail {
             self.clear_tail_slack();
         }
+        self.release_reading_row();
         self.follow_tail = true;
         self.pending_scroll_to_bottom = true;
         self.pending_explicit_jump = mark_explicit_jump;
@@ -321,6 +322,7 @@ impl VirtualListState {
     pub fn set_scroll_offset_y(&mut self, offset: f32) {
         let clamped = offset.max(0.0);
         self.cancel_scroll_animation();
+        self.release_reading_row();
         self.follow_tail = false;
         self.scroll_offset_y = clamped;
         self.pending_scroll_offset = Some(clamped);
@@ -502,6 +504,9 @@ impl VirtualListState {
         let moved_up = actual_scroll_y + 0.5 < prev_scroll && !clamped_at_bottom;
         let moved_down = actual_scroll_y > prev_scroll + 0.5;
         self.user_moved_scroll_this_frame = user_scrolled_up || scrollbar_interacted || moved_up || moved_down;
+        if self.user_moved_scroll_this_frame {
+            self.release_reading_row();
+        }
 
         if self.applied_scroll_to_bottom_this_frame {
             self.finish_applied_scroll_to_bottom(

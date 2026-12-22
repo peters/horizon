@@ -10,6 +10,7 @@ mod end_space;
 mod layout_and_property;
 mod paged_history;
 mod reading_position;
+mod reading_row;
 
 use std::fmt::Write as _;
 use std::time::Duration;

@@ -552,7 +552,7 @@ pub(super) fn show_conversation_body(
             composer.request_focus();
         }
     }
-    let list_rect = pending::show(
+    find_pre.list_rect = pending::show(
         ui,
         ui.scope_id()
             .with(("pending_messages", panel.id.0, remote_stream_epoch)),
@@ -561,13 +561,13 @@ pub(super) fn show_conversation_body(
         queued,
         conv_options.pointer_interactive,
     );
-    find_pre.list_rect = list_rect;
+    conv_options.list_top = Some(find_pre.list_rect.min.y - body_rect.min.y);
     if find_state.is_open() && render_doc.status.is_some() {
         let metrics = crate::conversation_view::style::ConversationMetrics::for_columns(
             &conv_columns,
             crate::theme::current_theme(),
         );
-        conv_options.show_status_line = list_rect.height() >= metrics.status_height + metrics.body_line_height;
+        conv_options.show_status_line = find_pre.list_rect.height() >= metrics.status_height + metrics.body_line_height;
     }
     let nav_ctx = conversation_find::build_nav_key_context(
         ui,
@@ -698,8 +698,8 @@ pub(super) fn show_conversation_body(
     // A receipt may arrive while typing the next draft. Never resize the transcript to show it.
     let sending_hint = sending.and_then(|draft| {
         let room = conv_output.scroll_viewport_height - conv_output.total_height;
-        if !find_state.is_open() && pending::sending_fits(list_rect, room, &conv_columns) {
-            pending::show_sending(ui, list_rect, &conv_columns, draft);
+        if !find_state.is_open() && pending::sending_fits(find_pre.list_rect, room, &conv_columns) {
+            pending::show_sending(ui, find_pre.list_rect, &conv_columns, draft);
             None
         } else if composer.draft.is_empty() {
             Some(pending::sending_hint(draft))

@@ -15,16 +15,25 @@ const MEASURED_HEIGHT_EPSILON: f32 = 0.01;
 
 impl VirtualListState {
     /// The pin that keeps the reading position across the next synchronization.
-    fn pin_before_sync(&self, geometry_changed: bool, scroll_pad_top: f32) -> Option<ScrollPin> {
+    fn pin_before_sync(&mut self, geometry_changed: bool, scroll_pad_top: f32) -> Option<ScrollPin> {
         if self.follow_tail || self.slots.is_empty() || self.scroll_anim.is_running() {
             return None;
         }
-        let pin = self.active_pin.or_else(|| {
-            self.capture_anchor(scroll_pad_top).map(|anchor| ScrollPin::Anchor {
-                anchor,
+        let pin = match self.active_pin {
+            Some(ScrollPin::Anchor { anchor, mode }) if geometry_changed => {
+                let (anchor, mode) = self.layout_anchor_for_pin(anchor, mode, scroll_pad_top);
+                ScrollPin::Anchor { anchor, mode }
+            }
+            Some(pin) => pin,
+            None => ScrollPin::Anchor {
+                anchor: if geometry_changed {
+                    self.capture_layout_anchor(scroll_pad_top)?
+                } else {
+                    self.capture_anchor(scroll_pad_top)?
+                },
                 mode: AnchorRestoreMode::ExactPx,
-            })
-        })?;
+            },
+        };
         Some(match pin {
             ScrollPin::Anchor { anchor, .. } if geometry_changed => ScrollPin::Anchor {
                 anchor,
@@ -180,6 +189,7 @@ impl VirtualListState {
                     }
                 } else {
                     // Anchored block was evicted from the loaded window.
+                    self.release_reading_row();
                     self.active_pin = None;
                     if !self.slots.is_empty() {
                         self.scroll_offset_y = fallback_top;
@@ -241,7 +251,7 @@ impl VirtualListState {
     }
 
     /// Mark every non-hidden slot unmeasured after a font-atlas reset while
-    /// pinning the current anchor in fraction mode.
+    /// pinning the anchor of a layout change in fraction mode.
     pub fn invalidate_all_measured(&mut self, scroll_pad_top: f32) {
         if self.slots.is_empty() {
             return;
@@ -257,10 +267,12 @@ impl VirtualListState {
                     anchor,
                     mode: AnchorRestoreMode::Fraction,
                 }),
-                None => self.capture_anchor(scroll_pad_top).map(|anchor| ScrollPin::Anchor {
-                    anchor,
-                    mode: AnchorRestoreMode::Fraction,
-                }),
+                None => self
+                    .capture_layout_anchor(scroll_pad_top)
+                    .map(|anchor| ScrollPin::Anchor {
+                        anchor,
+                        mode: AnchorRestoreMode::Fraction,
+                    }),
             };
             self.active_pin = pin;
         }

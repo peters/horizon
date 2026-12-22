@@ -84,6 +84,13 @@ impl VirtualListState {
         self.tail_slack.place = place;
     }
 
+    /// Keep the held text at its screen pixel below a list top that moved.
+    pub(super) fn shift_tail_place(&mut self, delta: f32) {
+        if let Some(place) = &mut self.tail_slack.place {
+            place.within_px += delta;
+        }
+    }
+
     /// Record the text that the painted frame shows at the top.
     pub fn note_painted_place(&mut self, viewport_height: f32, scroll_pad_top: f32) {
         self.tail_slack.place = if self.scroll_offset_y > 0.0 {
