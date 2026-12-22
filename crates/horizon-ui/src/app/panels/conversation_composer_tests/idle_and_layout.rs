@@ -412,23 +412,23 @@ fn slash_popup_and_model_control_write_nothing_during_permission() {
     );
 }
 
+pub(super) const PERMISSION_CLAUDE_TRANSCRIPT: &[u8] = concat!(
+    "\x1b[?2004h\r\n",
+    "\u{276f} Clean build_dir.\r\n\r\n",
+    "\u{25cf} Checking.\r\n\r\n",
+    "────────────────────────────────────────────────────\r\n",
+    "Bash command\r\n\r\n",
+    "  rm -rf build_dir\r\n",
+    "\x1b[2m  Remove stale build output\x1b[0m\r\n\r\n",
+    "Do you want to proceed?\r\n",
+    "\u{276f} 1. Yes\r\n",
+    "  2. No\r\n\r\n",
+    "Esc to cancel\r\n",
+)
+.as_bytes();
+
 #[test]
 fn idle_permission_card_matches_baseline() {
-    const PERMISSION_CLAUDE_TRANSCRIPT: &[u8] = concat!(
-        "\x1b[?2004h\r\n",
-        "\u{276f} Clean build_dir.\r\n\r\n",
-        "\u{25cf} Checking.\r\n\r\n",
-        "────────────────────────────────────────────────────\r\n",
-        "Bash command\r\n\r\n",
-        "  rm -rf build_dir\r\n",
-        "\x1b[2m  Remove stale build output\x1b[0m\r\n\r\n",
-        "Do you want to proceed?\r\n",
-        "\u{276f} 1. Yes\r\n",
-        "  2. No\r\n\r\n",
-        "Esc to cancel\r\n",
-    )
-    .as_bytes();
-
     let (baseline_frames, baseline_imm) = measure_idle_case(false, IDLE_CLAUDE_TRANSCRIPT, |_, _, _, _| {});
     let (focused_prompt_frames, focused_prompt_imm) =
         measure_idle_case(true, PERMISSION_CLAUDE_TRANSCRIPT, |_, _, _, _| {});

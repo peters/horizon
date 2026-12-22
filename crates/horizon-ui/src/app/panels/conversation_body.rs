@@ -827,9 +827,9 @@ pub(super) fn show_conversation_body(
         && !switch_gate.block_composer_writes
         && !composer.question_holds_keyboard(ui.ctx())
         && !planned_layout.card_owns_body;
-    let takes_message = agent_state.can_send_to(panel.kind.conversation_agent_kind());
-    let takes_message = (field_available && draft_keys).then_some(takes_message);
-    let held_enter = input::claim_field_keys(ui, composer, nav_ctx, takes_message);
+    let sends = (field_available && draft_keys).then(|| agent_state.can_send_to(panel.kind.conversation_agent_kind()));
+    let card = conversation_composer::enter_order::OpenCard::new(question.as_ref(), permission_prompt.as_ref());
+    let held_enter = input::claim_field_keys(ui, composer, nav_ctx, sends, card);
     // A receipt may arrive while typing the next draft. Never resize the transcript to show it.
     let sending_hint = sending.and_then(|draft| {
         let room = conv_output.scroll_viewport_height - conv_output.total_height;

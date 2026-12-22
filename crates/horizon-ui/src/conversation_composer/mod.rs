@@ -33,7 +33,7 @@ mod card_space;
 mod choice_confirm;
 pub(crate) mod delivery;
 mod drops;
-mod enter_order;
+pub(crate) mod enter_order;
 mod fallback_dock;
 mod focus_height;
 mod frame;
