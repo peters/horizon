@@ -302,4 +302,11 @@ All tests must pass. Then do this check with a home, an away desktop with
    message from the away desktop (`CONV-163`).
    Result: the prompt stays open. The away desktop shows the reason of the
    home, and the message is in the composer again.
-7. Do steps 1 to 6 with Codex and with Agy.
+7. On the home, ask Claude Code for one multi-select question with three
+   options. On an away device with the released version, tick the second option,
+   type `Fig` as your own answer and submit. At the same moment, move the cursor
+   in the terminal of the home with `Up`.
+   Result: the agent receives the second option and `Fig`, or it receives
+   nothing and the away device shows the reason. It never receives the second
+   option alone.
+8. Do steps 1 to 6 with Codex and with Agy.
