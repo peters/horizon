@@ -183,6 +183,6 @@ fn a_recorded_multi_select_form_is_sent_from_its_cursor_row() {
     let steps = submit_steps.expect("the recorded form has a cursor and a Submit row");
     assert_eq!(
         written(&ComposerAction::SubmitQuestion, form),
-        [b"\x1b[B".repeat(steps), b"\r".to_vec()].concat()
+        [b"\x1b[B".repeat(usize::from(steps)), b"\r".to_vec()].concat()
     );
 }

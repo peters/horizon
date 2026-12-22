@@ -16,9 +16,9 @@ use super::composer::PanelAgentState;
 const ROWS_BELOW_OPTIONS: usize = 2;
 
 /// Rows from the cursor down to the row that sends a multi-select answer.
-const fn submit_steps(form: QuestionCardForm) -> Option<usize> {
+fn submit_steps(form: QuestionCardForm) -> Option<usize> {
     match form {
-        QuestionCardForm::MultiSelect { submit_steps, .. } => submit_steps,
+        QuestionCardForm::MultiSelect { submit_steps, .. } => submit_steps.map(usize::from),
         QuestionCardForm::SingleSelect { .. }
         | QuestionCardForm::Review { .. }
         | QuestionCardForm::Queued

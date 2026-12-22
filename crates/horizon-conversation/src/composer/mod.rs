@@ -143,7 +143,7 @@ pub enum QuestionCardForm {
         has_cursor: bool,
         /// Rows from the cursor down to the row that sends the answer
         /// ([`Question::submit_steps`]).
-        submit_steps: Option<usize>,
+        submit_steps: Option<u16>,
     },
     /// Review-your-answers confirmation card (`Submit answers` / `Cancel`).
     /// Never has a free-text entry.
@@ -192,7 +192,7 @@ impl QuestionCardForm {
                         tab_count,
                         active_tab,
                         has_cursor: form.cursor_number.is_some(),
-                        submit_steps: form.submit_steps(),
+                        submit_steps: form.submit_steps().and_then(|steps| u16::try_from(steps).ok()),
                     }
                 } else {
                     let has_cursor = form
@@ -241,7 +241,7 @@ impl QuestionCardForm {
                 tab_count,
                 active_tab,
                 has_cursor: true,
-                submit_steps: question.submit_steps,
+                submit_steps: question.submit_steps.and_then(|steps| u16::try_from(steps).ok()),
             }
         } else {
             let has_cursor = question.options.iter().filter(|o| o.selected).count() == 1;

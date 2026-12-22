@@ -109,26 +109,12 @@ pub(crate) fn read_with_stability_with_min_width(
     tool_paint::restore_blank_markers(&mut plain_slice, terminal_slice);
     let positions = ClaudeLinePositions::classify(&plain_slice, terminal_slice, plain_slice.len());
 
+    let card = detect_claude_trailing_card(terminal_slice, &plain_slice, &positions);
+    let body_end = card.body_end(&plain_slice, terminal_slice);
     let ClaudeTrailingCard {
         question: trailing_question,
         permission: trailing_permission,
-    } = detect_claude_trailing_card(terminal_slice, &plain_slice, &positions);
-
-    let body_end = if let Some((start_idx, _)) = &trailing_question {
-        (0..*start_idx)
-            .rev()
-            .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
-            .map_or(0, |i| i + 1)
-    } else if let Some((start_idx, prompt)) = &trailing_permission
-        && prompt.kind != PermissionPromptKind::Unknown
-    {
-        (0..*start_idx)
-            .rev()
-            .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
-            .map_or(0, |i| i + 1)
-    } else {
-        drop_input_box_end(&plain_slice, terminal_slice)
-    };
+    } = card;
 
     if body_end == 0 && trailing_question.is_none() && trailing_permission.is_none() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
@@ -216,6 +202,25 @@ pub(crate) fn read_with_stability_with_min_width(
 struct ClaudeTrailingCard {
     question: Option<(usize, RawQuestionState)>,
     permission: Option<(usize, PermissionPrompt)>,
+}
+
+impl ClaudeTrailingCard {
+    /// End of the conversation rows above the card or the input box.
+    fn body_end(&self, plain: &[String], terminal: &[TerminalLine]) -> usize {
+        let question = self.question.as_ref().map(|(start, _)| *start);
+        let permission = self
+            .permission
+            .as_ref()
+            .filter(|(_, prompt)| prompt.kind != PermissionPromptKind::Unknown)
+            .map(|(start, _)| *start);
+        let Some(start) = question.or(permission) else {
+            return drop_input_box_end(plain, terminal);
+        };
+        (0..start)
+            .rev()
+            .find(|&row| !plain[row].is_empty() && !is_border(&plain[row]))
+            .map_or(0, |row| row + 1)
+    }
 }
 
 fn detect_claude_trailing_card(
