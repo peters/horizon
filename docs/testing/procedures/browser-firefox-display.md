@@ -152,14 +152,15 @@ mode.
 
 2. Start the Horizon host with `HORIZON_CHROMIUM_X11_DISPLAY=:<num>` and
    `XAUTHORITY=<absolute-path>`, open a local Chromium panel to `webgl.html`,
-   read `#result1`, `#result2`, `navigator.webdriver`, and
-   `automation_disclosure`, then close the panel.
+   read `#result1`, `#result2`, `navigator.webdriver`,
+   `automation_disclosure`, and `graphics_renderer` from `browser_panel`,
+   then close the panel.
 
    Result: Chromium renders WebGL 1 and WebGL 2 (`Pass`/`Pass`) on the
-   private X11 display, through the Mesa or hardware GL driver when
-   available or the SwiftShader fallback when the display has no usable GL
-   driver. `navigator.webdriver` is `false`, and `automation_disclosure` is
-   `common_signals_minimized`.
+   private X11 display. `graphics_renderer` names the Mesa (`llvmpipe`) or
+   hardware GL driver when the display has one, and SwiftShader only when
+   the display has no usable GL driver. `navigator.webdriver` is `false`, and
+   `automation_disclosure` is `common_signals_minimized`.
 
 3. Repeat the three failure environments (`nonlocal.invalid:84`, missing
    `XAUTHORITY`, `:61240`) with `HORIZON_CHROMIUM_X11_DISPLAY` and call
@@ -196,7 +197,8 @@ mode.
   panels open.
 - GL-04: A Chromium panel without explicit display settings reports
   `Pass`/`Pass` through headless SwiftShader. An explicit display reports
-  `Pass`/`Pass` through GL or SwiftShader, keeps `navigator.webdriver` `false`
+  `Pass`/`Pass` through the GL driver of the display, or through SwiftShader
+  when it has none, keeps `navigator.webdriver` `false`
   and `automation_disclosure: common_signals_minimized`, refuses all three
   invalid cases with `backend_start_failed`, and leaves zero panels open.
 - GL-05: Without `Xvfb`, Firefox keeps the configured headless mode and the

@@ -8,8 +8,11 @@ can also fall back to SwiftShader software rasterisation or lack WebGL
 contexts when a host GPU is available through X11. Chrome 158 disables
 the automatic SwiftShader fallback for WebGL, so a Chromium panel on an
 X server without a usable GL driver has no WebGL context unless the
-browser receives `--enable-unsafe-swiftshader`. A map or a 3D view can
-stay blank or expose a software renderer. The existing `browser.headless`
+browser receives `--enable-unsafe-swiftshader`. Chrome also puts Mesa
+software GL (llvmpipe) on its GPU blocklist. With only the SwiftShader
+switch, Chromium therefore draws WebGL with SwiftShader on a display where
+Firefox uses Mesa, and an embedded Cloudflare Turnstile widget can refuse
+to give a token. A map or a 3D view can stay blank or expose a software renderer. The existing `browser.headless`
 setting applies to both engines at once. A Linux home can have a private
 X11 server for local browser panels without a desktop for Horizon.
 
@@ -57,8 +60,15 @@ service when `xvfb` and a Mesa driver are installed.
 Every local Chromium launch receives `--enable-unsafe-swiftshader` once
 when `browser.extra_args` does not already contain it, with or without an
 explicit X11 display. Headless Chromium then has software WebGL on a host
-without a GPU or display. On an X11 display it uses hardware or Mesa GL
-when available and SwiftShader when the display has no usable GL driver.
+without a GPU or display.
+
+A local Chromium launch on an explicit X11 display also receives
+`--ignore-gpu-blocklist` once. Chromium then uses the hardware or Mesa GL
+driver of that display, as Firefox does, and SwiftShader when the display
+has no usable GL driver. The switch does not select a driver, and the page
+reads the renderer that draws. The operator who supplies the display also
+supplies its driver, so a driver on the blocklist of Chrome is used too.
+Headless Chromium has no such display and keeps the blocklist.
 
 `BrowserConfig::default().firefox_system_access` is `true`. A settings
 store created below version 19 migrates once to `true`, because the old
@@ -90,7 +100,8 @@ and the [Linux setup and test procedure](../testing/procedures/browser-firefox-d
   Firefox launch without its setting requests the automatic private display,
   unless a conflicting launch argument is present. A local Chromium launch
   has `--enable-unsafe-swiftshader` exactly once, with or without an X11
-  display. Invalid explicit settings produce errors without the input value.
+  display, and `--ignore-gpu-blocklist` exactly once only with one. Invalid
+  explicit settings produce errors without the input value.
 - Run `cargo test -p horizon-core config_migration` and
   `cargo test -p horizon-core config::tests::firefox_system_access`. Version
   18 stores migrate to `firefox_system_access: true`, and version 19 stores
@@ -104,5 +115,6 @@ and the [Linux setup and test procedure](../testing/procedures/browser-firefox-d
   return the correct center and corner pixels. A local Linux Firefox panel
   without explicit display settings starts the private display and reports
   `common_signals_minimized` with geckodriver 0.37 or newer. On a GPU-less
-  host, headless Chromium draws them with the SwiftShader renderer. A bad
+  host, headless Chromium draws them with the SwiftShader renderer, and
+  Chromium on an explicit display with Mesa reports an llvmpipe renderer. A bad
   explicit display does not open a Firefox panel. Chromium can still start.

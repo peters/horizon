@@ -115,7 +115,11 @@ firefox` or `backend: chromium`. The host selects the display, and the panel
 keeps its configured `automation_disclosure` policy. No tool argument
 selects a display. A display does not guarantee a WebGL context. Local
 Chromium always allows the SwiftShader software WebGL fallback when the host
-has no usable GL driver. Check that the page draws its content. If the
+has no usable GL driver. On a `HORIZON_CHROMIUM_X11_DISPLAY` display it uses
+the hardware or Mesa GL driver first. `browser_panel` reports the renderer in
+`graphics_renderer`. Some pages, for example with an embedded Cloudflare
+Turnstile widget, can refuse a SwiftShader renderer; report that to the
+operator. Check that the page draws its content. If the
 browser cannot open the display, report the launch error to the operator.
 Keep the person's profiles and settings intact.
 

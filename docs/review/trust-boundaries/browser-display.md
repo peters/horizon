@@ -48,6 +48,9 @@ determine the server.
   X11 display. This permits SwiftShader software WebGL when no usable GL
   driver is available. Remote Chromium, Firefox, Safari and non-Linux
   launches do not get the switch from this path.
+- Only a local Chromium launch on an explicit X11 display adds
+  `--ignore-gpu-blocklist` once. The GL driver of that display then processes
+  page content, also when Chrome has the driver on its blocklist.
 - The display does not change the browser profile or its network route.
 
 ## What the code does not guarantee

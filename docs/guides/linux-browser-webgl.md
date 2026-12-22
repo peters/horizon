@@ -67,9 +67,14 @@ closes.
   getter that returns `false`. Some sign-in pages reject that getter.
 - **Chromium software fallback:** Every local Chromium launch on Linux gets
   `--enable-unsafe-swiftshader` once when `browser.extra_args` does not set
-  it. Chromium uses hardware or Mesa GL when available, and SwiftShader
-  software WebGL otherwise. SwiftShader is slower and has a larger attack
-  surface.
+  it. SwiftShader is slower and has a larger attack surface.
+- **Chromium GL driver on an explicit display:** With
+  `HORIZON_CHROMIUM_X11_DISPLAY`, Chromium also gets
+  `--ignore-gpu-blocklist` once. It then uses the hardware or Mesa GL driver
+  of the display, and SwiftShader only when there is none. Chrome otherwise
+  blocks Mesa software GL. Some pages, for example with an embedded
+  Cloudflare Turnstile widget, can refuse a SwiftShader renderer. Read
+  `graphics_renderer` in `browser_panel` to see the renderer in use.
 - **Explicit setting validation:** Horizon refuses an explicit display
   when `XAUTHORITY` is missing or relative, when `WAYLAND_DISPLAY` or
   `WAYLAND_SOCKET` (or `MOZ_HEADLESS` / non-`x11` `GDK_BACKEND` for
