@@ -934,6 +934,7 @@ fn real_claude_multi_question_review_screen_parses_answers_and_submit_options() 
     assert!(!question.allow_free_text);
     let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(labels, vec!["Submit answers", "Cancel"]);
+    assert_eq!(question.cursor, None, "a review is not a question");
     let review: Vec<(&str, &str)> = question
         .review
         .iter()
@@ -967,6 +968,7 @@ fn multi_question_review_with_unknown_rows_keeps_options_without_answers() {
         question.review.is_empty(),
         "rows that do not match the tabs give no answers"
     );
+    assert_eq!(question.cursor, None);
     assert_eq!(tab_states(question), vec![("Tide time", true), ("Weather", true)]);
 }
 
@@ -1015,6 +1017,7 @@ fn a_multi_select_tab_is_a_usable_card_and_an_unanswered_review_stays_on_fallbac
         question.options.is_empty(),
         "unanswered review must stay on the fallback card: {question:?}"
     );
+    assert_eq!(question.cursor, None);
     let prompt = question.prompt.as_deref().expect("fallback prompt");
     assert!(
         prompt.contains("Weather   Submit"),
@@ -1673,6 +1676,8 @@ fn real_claude_mq_recordings_prove_cursor_selection_and_active_tab_and_preserve_
             "{}: selected option must equal terminal cursor row",
             case.fixture
         );
+        let is_review = case.active_tab == case.tabs.len();
+        assert_eq!(q.cursor, (!is_review).then_some(case.selected_idx), "{}", case.fixture);
     }
 
     // 2. Negative: two cursors on review screen -> uncertain -> NO option selected.

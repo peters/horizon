@@ -167,7 +167,7 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
         focus: form.focus,
         cursor: form
             .cursor_number
-            .filter(|_| form.is_multi_select)
+            .filter(|_| !form.is_review())
             .and_then(|number| form.options.iter().position(|option| option.number == number)),
     }
 }

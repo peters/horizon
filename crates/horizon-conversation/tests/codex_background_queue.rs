@@ -34,6 +34,7 @@ fn codex_queue_background_note_keeps_the_waiting_card() {
     let titles: Vec<_> = card.tabs.iter().map(|tab| tab.title.as_str()).collect();
     assert_eq!(titles, ["Which fruit?", "Which drink?"]);
     assert_eq!(card.prompt.as_deref(), Some("14s remaining"));
+    assert_eq!(card.cursor, None, "a queued question takes no keys");
     assert!(
         doc.status
             .as_ref()

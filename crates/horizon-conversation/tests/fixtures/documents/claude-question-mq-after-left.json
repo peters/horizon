@@ -137,7 +137,8 @@
           ],
           "active_tab": 0,
           "review": [],
-          "allow_free_text": true
+          "allow_free_text": true,
+          "cursor": 0
         }
       }
     }

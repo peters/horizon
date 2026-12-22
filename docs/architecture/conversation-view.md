@@ -3629,8 +3629,16 @@ answer.
    agy, the checked row is thus `Choice`, and a cursor on its `Write-in` row
    gets `Up` first. The digit of the `Write-in` row opens its text field, and
    one `Enter` in this field submits the ticks and the text.
-7. `Question.cursor` is the option under the terminal cursor of a
-   multi-select question. The card gives this row a light fill and keeps it in
+7. `Question.cursor` is the option under the terminal cursor of each open
+   question of Claude, Codex and agy, with one choice or with several. It is
+   absent when the cursor is on the own-answer row (`focus` is then
+   `OwnAnswer`) or on the `Submit` row. A review of the answers, a queued form
+   and the fallback card never have it. A receiver can thus use the cursor as
+   proof that the question takes the keys of an answer. A receiver without
+   this rule ignores the field for a question with one choice, and an older
+   sender sends it only for a multi-select question.
+   The card uses the cursor only for a multi-select question
+   (`Question::cursor_option`). It gives this row a light fill and keeps it in
    view, because `Space` ticks this row in the terminal. A ticked row gets the
    light fill on top of its accent color, because `Space` removes its tick.
    Without a cursor on an option, the card does not forward `Space`.
@@ -4355,6 +4363,14 @@ gives no `\r`. A digit from the own-answer row has `Up` before it.
 `multi_select_enter_sends_and_space_toggles_the_choice_at_the_cursor` checks
 that `Space` goes out only with the cursor on an option. Do `CV-39i` with a
 real agent.
+
+For the cursor of a question with one choice, run
+`cargo nextest run -p horizon-conversation -E 'binary(claude_question_rows) |
+binary(codex_queue_form) | binary(agy_forms) | binary(permission_prompts)'`.
+Real screens of the three programs give the marked row as `cursor`. Boundary
+cases: the own-answer row gives no cursor and the focus `OwnAnswer`, and a
+review, also one with unknown answer rows, a queued form and a fallback card
+give no cursor.
 
 For `CONV-146`, run
 `cargo nextest run -p horizon-conversation --test claude_collapsed_rows`. The

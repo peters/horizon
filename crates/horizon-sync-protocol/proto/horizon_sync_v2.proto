@@ -1231,7 +1231,9 @@ message ConversationQuestion {
   optional uint32 active_tab = 8;
   // An unknown value has the meaning of the unspecified value.
   ConversationQuestionFocus focus = 9;
-  // The option under the terminal cursor of a multi-select question.
+  // The option under the terminal cursor. Absent when the cursor is on another
+  // row, and from a sender that does not know the cursor. A receiver can use it
+  // as proof that the question takes keys.
   optional uint32 cursor = 10;
 }
 
