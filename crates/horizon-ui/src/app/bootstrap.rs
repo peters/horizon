@@ -426,6 +426,26 @@ mod tests {
     }
 
     #[test]
+    fn every_font_family_draws_emoji_and_the_flag_of_an_agent_title() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(configure_fonts());
+        let _ = ctx.run_ui(RawInput::default(), |_| {}).discard_textures();
+
+        for family in [
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            crate::terminal_widget::bold_family(),
+        ] {
+            let font = egui::FontId::new(13.0, family);
+            let missing: Vec<char> = "\u{2691}\u{2705}\u{26a0}\u{1f331}\u{1f345}\u{1f680}"
+                .chars()
+                .filter(|glyph| !ctx.fonts_mut(|fonts| fonts.has_glyph(&font, *glyph)))
+                .collect();
+            assert!(missing.is_empty(), "{:?} draws a box for {missing:?}", font.family);
+        }
+    }
+
+    #[test]
     fn egui_keyboard_zoom_scales_the_whole_ui_by_default() {
         let ctx = egui::Context::default();
         assert!(ctx.options(|options| options.zoom_with_keyboard));

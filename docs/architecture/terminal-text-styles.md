@@ -25,6 +25,7 @@ Terminal applications use SGR bold, italic, bold-italic and styled underlines to
 ### Limits
 
 - Glyphs that a styled JetBrains Mono face lacks, such as CJK characters and emoji, draw from the regular fallback chain. Their column position and width stay the same as in a regular run.
+- The fallback chain has the emoji fonts of egui. From egui 0.38 they are not a part of `default_fonts`, so the workspace turns on the egui feature `monochrome_emoji_fonts`. Without this feature each emoji is a box in the terminal, in the conversation view and in a panel title. The glyphs have one colour. An emoji that is not in these fonts is still a box.
 - This decision does not change Device Sync mirror exports, terminal text exports, or settings. The bundled JetBrains Mono faces are the only terminal faces.
 
 ## Verification
@@ -32,7 +33,7 @@ Terminal applications use SGR bold, italic, bold-italic and styled underlines to
 Run the unit tests on Linux or macOS. They need no service and no credential.
 
 ```bash
-cargo nextest run -p horizon-ui -- terminal_widget::text_style configure_fonts_registers_terminal_style_families font_assets
+cargo nextest run -p horizon-ui -- terminal_widget::text_style configure_fonts_registers_terminal_style_families every_font_family_draws_emoji font_assets
 ```
 
 | ID | Rule and expected result | Check |
@@ -43,4 +44,5 @@ cargo nextest run -p horizon-ui -- terminal_widget::text_style configure_fonts_r
 | TTS-4 | Rule 5 (boundary). A default `egui::Context` without the styled families draws bold, italic and bold-italic runs in `FontFamily::Monospace` and does not panic. | `default_context_without_terminal_faces_falls_back_to_monospace` |
 | TTS-5 | Rule 7. All five underline flags produce distinct shape sets, and every stroke stays inside the cell rectangle. | `underline_styles_produce_distinct_shapes_inside_cell_rect` |
 | TTS-6 | Limit (fallback). Wide CJK and emoji cells inside a bold run keep the same position and width as in a regular run. | `wide_cjk_and_emoji_in_bold_run_keep_regular_position_and_width` |
+| TTS-8 | Limit (emoji fonts). The interface family, the terminal family and the bold terminal family have a glyph for common emoji and for the flag U+2691 that Agy writes in its title. | `every_font_family_draws_emoji_and_the_flag_of_an_agent_title` |
 | TTS-7 | End-to-end desktop check after launch, after a zoom step and after a panel resize. | [Terminal text styles test procedure](../testing/procedures/terminal-text-styles.md), tasks TTS-01 to TTS-03 |
