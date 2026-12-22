@@ -217,7 +217,7 @@ impl Rows<'_> {
             return None;
         }
         let mut cells = Vec::with_capacity(rows.len());
-        cells.push(Some(labels.iter().map(|label| RawParagraph::plain(label)).collect()));
+        cells.push(Some(labels.iter().map(RawParagraph::plain).collect()));
         cells.push(None);
         for (position, record) in records.into_iter().enumerate() {
             let missing = labels.len().saturating_sub(record.len());
