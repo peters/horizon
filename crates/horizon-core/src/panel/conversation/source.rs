@@ -321,16 +321,32 @@ impl ConversationSource {
     /// This display hint grants no access and cannot confirm a change.
     #[must_use]
     pub fn observed_mode_label(&self, terminal: &Terminal) -> Option<AgentModeLabel> {
-        if self.last_submitted_terminal != Some(terminal.instance_id())
-            || self.reply_rx.is_none()
-            || self.process_life != AgentProcessLife::Alive
-            || AgentProcessLife::from_terminal(terminal) != AgentProcessLife::Alive
-            || self.fallback_reason().is_some()
-            || !self.is_settled(terminal)
-        {
+        if !self.has_settled_live_screen(terminal) {
             return None;
         }
         self.controls.mode_label
+    }
+
+    /// Untrusted dim prompt suggestion visible inside this agent's empty input
+    /// box on the current terminal screen, if any.
+    ///
+    /// No suggestion survives a stale frame, a missing screen, an exited
+    /// process, a fallback view, or a restart.
+    #[must_use]
+    pub fn observed_prompt_suggestion(&self, terminal: &Terminal) -> Option<&str> {
+        if !self.has_settled_live_screen(terminal) {
+            return None;
+        }
+        self.controls.prompt_suggestion.as_deref()
+    }
+
+    fn has_settled_live_screen(&self, terminal: &Terminal) -> bool {
+        self.last_submitted_terminal == Some(terminal.instance_id())
+            && self.reply_rx.is_some()
+            && self.process_life == AgentProcessLife::Alive
+            && AgentProcessLife::from_terminal(terminal) == AgentProcessLife::Alive
+            && self.fallback_reason().is_none()
+            && self.is_settled(terminal)
     }
 
     /// Latest built live-tail conversation document when the panel is eligible

@@ -635,6 +635,15 @@ output control every byte on that screen.
   a complete Claude Code box with a cursor and a known footer. The box and
   the footer must be on the active screen. The panel withholds the label
   while a new snapshot is pending or the session is unavailable.
+- **Prompt suggestion on the current screen.** `extract_agent_controls` can
+  extract a dim prompt suggestion only from an empty on-screen Claude Code,
+  Codex or Agy input box where every non-space body cell is dimmed/ANSI-8
+  (with an optional inverse cursor on cell 0 followed by dimmed cells). It
+  rejects lines with OSC 8 hyperlinks or wrapped messages, strips C0/DEL/C1
+  control characters and deceptive display characters (`is_deceptive_display_char`),
+  collapses whitespace, filters static placeholders, and bounds the result to
+  `MAX_PROMPT_SUGGESTION_BYTES` (1,024 bytes). The panel withholds the
+  suggestion unless the terminal is live and settled.
 - **Pure read with no side effects.** The parser does no I/O, executes no
   command and sends no bytes to any terminal.
 
@@ -669,7 +678,11 @@ output control every byte on that screen.
   uses Terminal view. After Stop, a forged field equal to the last sent prompt
   places that prompt into the local composer draft or stashed banner. Horizon
   then sends only bounded `Ctrl-U` (`0x15`) bytes. Restored text stays inert in
-  the composer until the person explicitly sends it.
+  the composer until the person explicitly sends it. A forged dim prompt
+  suggestion can only replace the empty-field placeholder and, if the person
+  presses plain `Tab` or `Space`, populate the local editable draft with zero
+  PTY writes; the person sees the full text and must explicitly press `Enter`
+  or click **Send** to transmit it.
 
 ## Untrusted: the ConversationDocument input of the renderer
 

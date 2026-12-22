@@ -3747,6 +3747,29 @@ board for the run before and the run after.
   Select **Copy** on the code block. Check that the copy contains only
   the two commands. Make the panel narrow and check the same reply.
   Repeat with each available reader and on a paired away device.
+- **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
+  1. Open a local Claude Code, Codex, or Agy panel in Conversation view where
+     the agent waits for input and draws a dim prompt suggestion inside its
+     terminal input box.
+     Result: the empty composer shows the suggestion text as its placeholder
+     and displays `Tab or Space to use suggestion · Enter sends` in the action
+     row. The terminal receives zero bytes, and the panel requests zero idle
+     repaints when unfocused.
+  2. Focus the empty composer and press plain `Space`.
+     Result: the suggestion fills the text field as an editable draft with the
+     cursor at the end. Zero bytes are sent to the terminal.
+  3. Type additional words (including spaces) and press `Enter`.
+     Result: typing works normally without re-triggering replacement, and
+     `Enter` sends the edited prompt through the normal submit path.
+  4. When a new dim prompt suggestion appears, press `Shift+Tab` on the empty
+     field, then press plain `Tab`.
+     Result: `Shift+Tab` forwards to the agent without filling the draft; plain
+     `Tab` fills the suggestion into the draft, keeps focus in the composer,
+     and writes zero bytes to the terminal.
+  5. Repeat with a static placeholder (`Try "…"` or `Ask Codex to do anything`)
+     or while the agent is working.
+     Result: the composer keeps its normal placeholder and does not fill on
+     `Tab` or `Space`.
 
 ## 7. Pass criteria
 

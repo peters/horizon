@@ -551,33 +551,12 @@ pub(crate) fn has_bold_text(line: &TerminalLine) -> bool {
     false
 }
 
-/// Return `true` when the first prompt body cell of `line` (within 80 columns) is
-/// dimmed or dark-gray placeholder text.
+/// Return `true` when the prompt body of `line` is dimmed or dark-gray
+/// placeholder text (including an inverse cursor on cell 0 followed by dimmed
+/// text).
 #[must_use]
 pub(crate) fn is_dim_placeholder(line: &TerminalLine) -> bool {
-    if !line.has_ansi() {
-        return false;
-    }
-    let mut col = 0usize;
-    for run in &line.runs {
-        let Some(slice) = line.text.get(run.start..run.end) else {
-            continue;
-        };
-        for ch in slice.chars() {
-            if is_zero_width(ch) {
-                continue;
-            }
-            let w = display_width(ch);
-            if col + w > 80 {
-                return false;
-            }
-            if !matches!(ch, ' ' | '\u{00A0}' | '›' | '>' | '❯') {
-                return run.attributes.contains(CellAttributes::DIM) || run.fg == TerminalColor::Ansi(8);
-            }
-            col += w;
-        }
-    }
-    false
+    crate::reader::prompt_suggestion::is_dim_placeholder_line(line)
 }
 
 /// Split a `Verb argument` header against an allowlist of lowercase ASCII tool verbs.

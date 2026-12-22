@@ -104,6 +104,47 @@ fn resolve_combined_model_label(
     })
 }
 
+fn observed_prompt_suggestion<'a>(
+    panel: &'a Panel,
+    input: &ComposerShowInput<'_>,
+    model_change_pending: bool,
+) -> Option<&'a str> {
+    if input.agent_state != PanelAgentState::WaitingForInput || model_change_pending || input.sending_hint.is_some() {
+        return None;
+    }
+    panel
+        .terminal()
+        .and_then(|term| panel.conversation().observed_prompt_suggestion(term))
+}
+
+fn composer_inner_rect_and_clip(input: &ComposerShowInput<'_>, plain_editor: bool) -> (Rect, Rect) {
+    let mut inner = Rect::from_min_max(
+        pos2(
+            input.composer_inner_x_min,
+            input.composer_outer_rect.min.y + COMPOSER_TOP_GAP,
+        ),
+        pos2(
+            input.composer_inner_x_max,
+            (input.composer_outer_rect.max.y - COMPOSER_BOTTOM_MARGIN)
+                .max(input.composer_outer_rect.min.y + COMPOSER_TOP_GAP),
+        ),
+    );
+    // Keep a partially covered action row from leaving a clickable edge of Send or Stop.
+    let mut clip = input.clip_rect;
+    if clip.top() > inner.top() && inner.bottom() - clip.top() < input.planned_layout.frame_chrome_height {
+        clip.min.y = clip.max.y;
+    }
+    // The usual gaps still go into the reservation. A short editor can use
+    // them on the frame where a new notice arrives, never the transcript.
+    if plain_editor {
+        inner.max.y = input.composer_outer_rect.bottom();
+        if input.planned_layout.predicted_composer_height > inner.height() {
+            inner.min.y = input.composer_outer_rect.top();
+        }
+    }
+    (inner, clip)
+}
+
 pub(super) fn show_conversation_composer(
     ui: &mut Ui,
     panel: &mut Panel,
@@ -132,6 +173,7 @@ pub(super) fn show_conversation_composer(
         alternate_screen: input.agent_state == PanelAgentState::AlternateScreen,
         active: input.composer_active,
         placeholder: input.sending_hint,
+        prompt_suggestion: observed_prompt_suggestion(panel, input, model_change_pending),
         model_label: combined_model_label.as_deref(),
         model_chip: model_chip.as_ref(),
         terminal_mode: if composer.model_picker_open() {
@@ -157,35 +199,8 @@ pub(super) fn show_conversation_composer(
         attachment_thumbs: input.attachment_thumbs,
     };
 
-    let mut composer_inner_rect = Rect::from_min_max(
-        pos2(
-            input.composer_inner_x_min,
-            input.composer_outer_rect.min.y + COMPOSER_TOP_GAP,
-        ),
-        pos2(
-            input.composer_inner_x_max,
-            (input.composer_outer_rect.max.y - COMPOSER_BOTTOM_MARGIN)
-                .max(input.composer_outer_rect.min.y + COMPOSER_TOP_GAP),
-        ),
-    );
-
-    // Keep a partially covered action row from leaving a clickable edge of Send or Stop.
-    let mut clip_rect = input.clip_rect;
-    if clip_rect.top() > composer_inner_rect.top()
-        && composer_inner_rect.bottom() - clip_rect.top() < input.planned_layout.frame_chrome_height
-    {
-        clip_rect.min.y = clip_rect.max.y;
-    }
-
-    // The usual gaps still go into the reservation. A short editor can use
-    // them on the frame where a new notice arrives, never the transcript.
-    if composer_props.plain_editor(composer) {
-        composer_inner_rect.max.y = input.composer_outer_rect.bottom();
-        if input.planned_layout.predicted_composer_height > composer_inner_rect.height() {
-            composer_inner_rect.min.y = input.composer_outer_rect.top();
-        }
-    }
-
+    let (composer_inner_rect, clip_rect) = composer_inner_rect_and_clip(input, composer_props.plain_editor(composer));
+    let editing_local_draft = composer_props.editing_local_draft();
     let composer_output = ui
         .scope_builder(
             UiBuilder::new()
@@ -203,7 +218,7 @@ pub(super) fn show_conversation_composer(
     }
 
     if (input.clicked_composer || input.preserve_composer_focus)
-        && (input.composer_enabled || composer_props.editing_local_draft())
+        && (input.composer_enabled || editing_local_draft)
         && !composer_output.has_focus
         && !composer_output.model_picker_active
     {

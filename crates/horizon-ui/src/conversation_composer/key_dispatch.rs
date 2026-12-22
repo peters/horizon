@@ -14,9 +14,10 @@ use horizon_core::{
 
 use super::card_space::key_needs_shown_composer;
 use super::input::{
-    ComposerFrameEvent, collect_composer_frame_events, consume_copy_event, consume_key_event,
-    consume_leading_whitespace_events, consume_text_event, cursor_line_flags, has_text_selection,
-    has_transcript_selection, insert_newline_at_cursor, is_plain_ctrl_c_modifiers, map_egui_key, set_cursor_to_end,
+    ComposerFrameEvent, active_prompt_suggestion, collect_composer_frame_events, consume_copy_event, consume_key_event,
+    consume_leading_whitespace_events, consume_one_key_event, consume_one_text_event, consume_text_event,
+    cursor_line_flags, has_text_selection, has_transcript_selection, insert_newline_at_cursor,
+    is_plain_ctrl_c_modifiers, map_egui_key, set_cursor_to_end,
 };
 use super::prompt_card::permission_option_for_key;
 use super::{
@@ -211,6 +212,10 @@ fn handle_single_key_event(
         return false;
     }
 
+    if try_accept_prompt_suggestion(ctx, state, props, frame_ctx, key, modifiers, output) {
+        return false;
+    }
+
     let Some(composer_key) = map_egui_key(key) else {
         return false;
     };
@@ -263,6 +268,47 @@ fn handle_single_key_event(
 
     apply_resolved_key_action(ctx, state, props, frame_ctx, key, composer_key, action, output);
     false
+}
+
+/// Fill the agent's dim prompt suggestion into the editable local draft on
+/// plain `Tab` or `Space` when the text field is empty and the panel is
+/// waiting for input. Writes zero bytes to the terminal.
+fn try_accept_prompt_suggestion(
+    ctx: &egui::Context,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    frame_ctx: FrameKeyCtx,
+    key: Key,
+    modifiers: Modifiers,
+    output: &mut ComposerOutput,
+) -> bool {
+    if state.ime_composing || !state.draft.text.is_empty() || !modifiers.is_none() {
+        return false;
+    }
+    let key_class = match key {
+        Key::Tab => ComposerKeyClass::Tab,
+        Key::Space => ComposerKeyClass::SpaceEmpty,
+        _ => return false,
+    };
+    let Some(suggestion) = active_prompt_suggestion(props, frame_ctx.panel_state) else {
+        return false;
+    };
+    let rule = plan_composer_key_rule(key_class, frame_ctx.panel_state);
+    if rule.terminal_write != ComposerKeyWrite::NoWrite || !rule.may_change_draft {
+        return false;
+    }
+    consume_one_key_event(ctx, key);
+    if key == Key::Space {
+        consume_one_text_event(ctx, ' ');
+    } else {
+        consume_one_text_event(ctx, '\t');
+    }
+    if state.draft.set_text(suggestion.to_owned()).is_ok() {
+        set_cursor_to_end(ctx, frame_ctx.text_edit_id, &state.draft.text);
+        output.user_edited_text = true;
+        clear_error_if_valid(state);
+    }
+    true
 }
 
 fn handle_submit_key(

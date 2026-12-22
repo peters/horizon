@@ -645,6 +645,8 @@ pub struct ComposerProps<'a> {
     pub active: bool,
     /// Pending delivery in a full transcript. Use the field hint, or the Send hint while typing.
     pub placeholder: Option<&'a str>,
+    /// Untrusted dim prompt suggestion from the local terminal, accepted on empty `Tab`/`Space`.
+    pub prompt_suggestion: Option<&'a str>,
     /// Optional model and effort chip label (for example `"Opus 5.5 · high"`).
     pub model_label: Option<&'a str>,
     /// Optional structured model chip state from the home-driven catalog.
@@ -709,6 +711,7 @@ impl<'a> ComposerProps<'a> {
             alternate_screen: false,
             active: true,
             placeholder: None,
+            prompt_suggestion: None,
             model_label: None,
             model_chip: None,
             terminal_mode: None,
@@ -888,7 +891,7 @@ fn show_with_editor(
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
     let has_non_whitespace_draft = !state.draft.is_empty_or_whitespace();
     let messages = plan_composer_messages(panel_state, has_non_whitespace_draft, state.last_send_result());
-    let placeholder = resolve_placeholder(props, messages.placeholder);
+    let placeholder = resolve_placeholder(props, panel_state, messages.placeholder);
     let option_keys_disabled = panel_state.has_option_keys() && has_non_whitespace_draft;
     let vertical_resp = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = SECTION_GAP;

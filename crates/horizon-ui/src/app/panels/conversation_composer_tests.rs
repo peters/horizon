@@ -29,6 +29,7 @@ mod model_switch_gate;
 mod nav_keys;
 mod pasted_image;
 mod permission_card;
+mod prompt_suggestion;
 mod scroll_anchor_idle;
 mod stop_guard_matrix;
 mod stop_recovery;
