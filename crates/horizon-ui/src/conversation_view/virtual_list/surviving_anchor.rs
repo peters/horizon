@@ -7,6 +7,7 @@
 //! not the line number.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use horizon_conversation::{BlockId, ConversationDocument};
 
@@ -65,7 +66,11 @@ struct Successors<'a> {
 
 impl<'a> Successors<'a> {
     fn new(slots: &'a [BlockSlot], doc: &'a ConversationDocument) -> Self {
-        Self { slots, doc, index: None }
+        Self {
+            slots,
+            doc,
+            index: None,
+        }
     }
 
     fn block_index(&self, id: BlockId) -> Option<usize> {
@@ -228,12 +233,10 @@ impl VirtualListState {
                 .copied()
                 .unwrap_or_else(|| estimate_block_height(body, metrics.column_width, metrics, &|_| None))
         };
-        let within = self.pixels_within(place.anchor, mode, height(place.index));
+        let within = Self::pixels_within(place.anchor, mode, height(place.index));
         let needed_below = within + self.last_viewport_height.unwrap_or(0.0) - metrics.scroll_pad_bottom;
         let mut below = (place.index..doc.blocks.len()).map(|index| height(index) + metrics.block_gap);
-        let mut above = (0..place.index)
-            .rev()
-            .map(|index| height(index) + metrics.block_gap);
+        let mut above = (0..place.index).rev().map(|index| height(index) + metrics.block_gap);
         // The gap after the last block is not content.
         if reaches(&mut below, needed_below) && reaches(&mut above, -within - pad) {
             PlaceFit::Kept
@@ -297,7 +300,7 @@ impl VirtualListState {
             .collect()
     }
 
-    fn pixels_within(&self, anchor: ScrollAnchor, mode: AnchorRestoreMode, height: f32) -> f32 {
+    fn pixels_within(anchor: ScrollAnchor, mode: AnchorRestoreMode, height: f32) -> f32 {
         if mode == AnchorRestoreMode::Fraction && anchor.within_px >= 0.0 {
             anchor.within_fraction * height
         } else {
@@ -341,7 +344,7 @@ impl VirtualListState {
         if self.page_completed_changed_blocks(old, &successors) {
             return None;
         }
-        let within = self.pixels_within(anchor, mode, self.slots[old].height);
+        let within = Self::pixels_within(anchor, mode, self.slots[old].height);
         let beside = |slot: &BlockSlot, index: usize| {
             let within_px = within - (slot.y_start - self.slots[old].y_start);
             Place {
@@ -357,11 +360,14 @@ impl VirtualListState {
         let viewport_height = self.last_viewport_height.unwrap_or(0.0);
         let visible = self.visible_loaded_slot_range(self.scroll_offset_y, viewport_height, scroll_pad_top);
         let visible_end = visible.end.max(old + 1);
-        for next in old + 1..visible_end {
-            if self.slots[next].height > 0.0
-                && let Some(index) = successors.find(next)
-            {
-                return Some(beside(&self.slots[next], index));
+        let next_slots = |range: Range<usize>| {
+            let first = range.start;
+            let slots = self.slots.get(range).unwrap_or_default().iter();
+            (first..).zip(slots).filter(|(_, slot)| slot.height > 0.0)
+        };
+        for (next, slot) in next_slots(old + 1..visible_end) {
+            if let Some(index) = successors.find(next) {
+                return Some(beside(slot, index));
             }
         }
         // Each visible message changed, for example one long reply that grows.
@@ -371,12 +377,11 @@ impl VirtualListState {
                 return (index < doc.blocks.len()).then(|| same_block(index));
             }
         }
-        for next in visible_end..self.slots.len().min(visible_end + NEIGHBOUR_SEARCH) {
-            if self.slots[next].height > 0.0
-                && let Some(index) = successors.find(next)
-            {
+        let last = self.slots.len().min(visible_end + NEIGHBOUR_SEARCH);
+        for (next, slot) in next_slots(visible_end..last) {
+            if let Some(index) = successors.find(next) {
                 // Without a message for the last visible one, the text is gone.
-                return (index > next - visible_end).then(|| beside(&self.slots[next], index));
+                return (index > next - visible_end).then(|| beside(slot, index));
             }
         }
         None

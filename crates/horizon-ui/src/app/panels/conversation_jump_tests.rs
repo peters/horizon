@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use horizon_core::{PanelKind, PanelView};
 
 use agent::Agent;
-use rig::{JumpKind, Rig, Setup};
+use rig::{Jump, JumpKind, Rig, Setup};
 
 const WIDTHS: [f32; 4] = [380.0, 800.0, 1600.0, 3000.0];
 const TEXT_SIZES: [u16; 2] = [100, 150];
@@ -35,7 +35,11 @@ fn matrix(name: &str, scenario: impl Fn(Setup) -> Rig) {
                 rig.of_kind(JumpKind::Reverse),
             );
             if let Some(first) = rig.jumps.first() {
-                failures.push(format!("{width} pt, {text_percent} %: {} jumps, first {first:?}", rig.jumps.len()));
+                let Jump { frame, kind, size, row } = first;
+                failures.push(format!(
+                    "{width} pt, {text_percent} %: {} jumps, first {kind:?} of {size:.1} pt in frame {frame} at {row:?}",
+                    rig.jumps.len()
+                ));
             }
         }
     }
@@ -62,7 +66,10 @@ fn reply_rows(count: usize) -> String {
 
 /// Stream one turn: a prompt, a reply that grows, and the finished turn.
 fn stream_turn(agent: &mut Agent, rig: &mut Rig, turn: usize) {
-    let bytes = agent.commit(&agent::prompt(&format!("Turn {turn:04}: survey the outer pier.")), &agent::status(1));
+    let bytes = agent.commit(
+        &agent::prompt(&format!("Turn {turn:04}: survey the outer pier.")),
+        &agent::status(1),
+    );
     rig.write(&bytes);
     for step in 1..=12 {
         let bytes = agent.draw(&format!("{}{}", reply_rows(step * 2), agent::status(step)));
@@ -104,7 +111,11 @@ fn a_complete_redraw_does_not_move_a_reader_higher_up() {
         let (mut agent, mut rig) = start(setup, TURNS);
         rig.read_higher(1500.0);
         for step in 1..=3 {
-            redraw(&mut agent, &mut rig, &format!("{}{}", reply_rows(step * 10), agent::status(step)));
+            redraw(
+                &mut agent,
+                &mut rig,
+                &format!("{}{}", reply_rows(step * 10), agent::status(step)),
+            );
         }
         rig
     });
@@ -115,7 +126,11 @@ fn a_complete_redraw_keeps_the_end_in_view() {
     matrix("redraw, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         for step in 1..=3 {
-            redraw(&mut agent, &mut rig, &format!("{}{}", reply_rows(step * 10), agent::status(step)));
+            redraw(
+                &mut agent,
+                &mut rig,
+                &format!("{}{}", reply_rows(step * 10), agent::status(step)),
+            );
         }
         assert!(rig.view().is_following_tail());
         rig
@@ -195,11 +210,18 @@ fn table_and_code(agent: &mut Agent, rig: &mut Rig) {
     let bytes = agent.commit(&agent::prompt("Turn 0041: list the stations."), &agent::status(1));
     rig.write(&bytes);
     for rows in 1..=8 {
-        let live = format!("● Stations.\r\n\r\n{}\r\n{}", agent::table(41, rows), agent::status(rows));
+        let live = format!(
+            "● Stations.\r\n\r\n{}\r\n{}",
+            agent::table(41, rows),
+            agent::status(rows)
+        );
         let bytes = agent.draw(&live);
         rig.write(&bytes);
     }
-    let bytes = agent.commit(&format!("● Stations.\r\n\r\n{}\r\n", agent::table(41, 8)), &agent::status(9));
+    let bytes = agent.commit(
+        &format!("● Stations.\r\n\r\n{}\r\n", agent::table(41, 8)),
+        &agent::status(9),
+    );
     rig.write(&bytes);
     let mut code = String::from("● Script.\r\n\r\n  ```sh\r\n");
     for line in 1..=8 {

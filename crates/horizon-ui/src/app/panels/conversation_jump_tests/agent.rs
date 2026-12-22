@@ -132,7 +132,10 @@ pub(super) fn other_prompt(program: Program, text: &str) -> String {
         Program::Codex => format!(
             "\x1b[1;2m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68m› \x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68m{text}\x1b[K\r\n\x1b[39m\x1b[49m\r\n"
         ),
-        Program::Agy => format!("\x1b[90m{}\x1b[39m\r\n\x1b[1m\x1b[34m> {text}\x1b[0m\r\n\r\n", "─".repeat(RULE_WIDTH)),
+        Program::Agy => format!(
+            "\x1b[90m{}\x1b[39m\r\n\x1b[1m\x1b[34m> {text}\x1b[0m\r\n\r\n",
+            "─".repeat(RULE_WIDTH)
+        ),
     }
 }
 
@@ -197,11 +200,7 @@ pub(super) fn finished_turn(turn: usize) -> String {
     match turn % 4 {
         0 => out.push_str(&tools(turn, 3)),
         1 => {
-            let _ = write!(
-                out,
-                "● Gauge {turn:04} table.\r\n\r\n{}\r\n",
-                table(turn, 4)
-            );
+            let _ = write!(out, "● Gauge {turn:04} table.\r\n\r\n{}\r\n", table(turn, 4));
         }
         2 => {
             let _ = write!(
@@ -243,7 +242,10 @@ pub(super) fn table(turn: usize, rows: usize) -> String {
 }
 
 pub(super) fn status(seconds: usize) -> String {
-    format!("\x1b[38;2;215;119;87m✻ Measuring…\x1b[39m ({seconds}s · ↓ {} tokens · esc to interrupt)\r\n\r\n", seconds * 40)
+    format!(
+        "\x1b[38;2;215;119;87m✻ Measuring…\x1b[39m ({seconds}s · ↓ {} tokens · esc to interrupt)\r\n\r\n",
+        seconds * 40
+    )
 }
 
 pub(super) fn question() -> String {

@@ -147,7 +147,9 @@ impl PlaceHold {
 impl ActivePlaceHold {
     /// Whether `document` still has to be compared with the reading position.
     pub(crate) fn is_unchecked(&self, document: &Arc<ConversationDocument>) -> bool {
-        self.checked.as_ref().is_none_or(|checked| !Arc::ptr_eq(checked, document))
+        self.checked
+            .as_ref()
+            .is_none_or(|checked| !Arc::ptr_eq(checked, document))
     }
 
     pub(crate) fn note_checked(&mut self, document: &Arc<ConversationDocument>, fit: PlaceFit) {

@@ -180,7 +180,7 @@ fn finish_without_more_pages(ui: &Ui, panel: &Panel, view: &mut ConversationView
             let quiet = now - *hold.complete_since.get_or_insert(now);
             hold.is_quiet = quiet >= QUIET_SECONDS;
             ui.ctx()
-                .request_repaint_after_secs((QUIET_SECONDS - quiet).max(0.0) as f32);
+                .request_repaint_after(Duration::from_secs_f64((QUIET_SECONDS - quiet).max(0.0)));
         }
     }
 }

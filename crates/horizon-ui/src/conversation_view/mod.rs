@@ -752,18 +752,12 @@ impl ConversationView {
             self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
         }
 
-        if let Some(left) = self.place_hold.note_frame(metrics, ui.input(|input| input.time)) {
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
-        }
         embed_painter.begin_frame(ui.ctx());
         embed_painter.set_document_revision(doc.revision);
 
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         self.set_find_open_tool_run(find_paint.as_ref().and_then(|fp| fp.find_open), metrics.scroll_pad_top);
-        self.virtual_list
-            .note_panel_height(options.panel_height.unwrap_or(full_rect.height()));
-        self.virtual_list.stage_history_inputs(options.history);
-        self.keep_toggled_tool_runs(doc);
+        self.stage_frame_inputs(ui, full_rect, doc, options, metrics);
         let jumping_to_latest = self.virtual_list.is_jumping_to_latest();
         let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, embed_painter, content_pad_y);
 

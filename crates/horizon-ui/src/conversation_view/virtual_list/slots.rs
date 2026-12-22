@@ -14,6 +14,26 @@ use super::{AnchorRestoreMode, BlockSlot, ScrollPin, VirtualListState};
 const MEASURED_HEIGHT_EPSILON: f32 = 0.01;
 
 impl VirtualListState {
+    /// The pin that keeps the reading position across the next synchronization.
+    fn pin_before_sync(&self, geometry_changed: bool, scroll_pad_top: f32) -> Option<ScrollPin> {
+        if self.follow_tail || self.slots.is_empty() || self.scroll_anim.is_running() {
+            return None;
+        }
+        let pin = self.active_pin.or_else(|| {
+            self.capture_anchor(scroll_pad_top).map(|anchor| ScrollPin::Anchor {
+                anchor,
+                mode: AnchorRestoreMode::ExactPx,
+            })
+        })?;
+        Some(match pin {
+            ScrollPin::Anchor { anchor, .. } if geometry_changed => ScrollPin::Anchor {
+                anchor,
+                mode: AnchorRestoreMode::Fraction,
+            },
+            pin => pin,
+        })
+    }
+
     /// Synchronize slot metadata with `doc` and the staged paged-history extent,
     /// reusing existing hashes and measured heights whenever `(revision,
     /// history_generation, block_count, layout_inputs, hide_trailing_question,
@@ -68,33 +88,9 @@ impl VirtualListState {
         } else {
             metrics.scroll_pad_top
         };
-        let pin_before_sync = if self.follow_tail || self.slots.is_empty() || self.scroll_anim.is_running() {
-            None
-        } else {
-            match self.active_pin {
-                Some(ScrollPin::Block { block_id, align }) => Some(ScrollPin::Block { block_id, align }),
-                Some(ScrollPin::Anchor { anchor, mode }) => Some(ScrollPin::Anchor {
-                    anchor,
-                    mode: if geometry_changed {
-                        AnchorRestoreMode::Fraction
-                    } else {
-                        mode
-                    },
-                }),
-                None => self
-                    .capture_anchor(prev_scroll_pad_top)
-                    .map(|anchor| ScrollPin::Anchor {
-                        anchor,
-                        mode: if geometry_changed {
-                            AnchorRestoreMode::Fraction
-                        } else {
-                            AnchorRestoreMode::ExactPx
-                        },
-                    }),
-            }
-        };
-
-        let pin_before_sync = pin_before_sync.map(|pin| self.surviving_pin(pin, doc, prev_scroll_pad_top));
+        let pin_before_sync = self
+            .pin_before_sync(geometry_changed, prev_scroll_pad_top)
+            .map(|pin| self.surviving_pin(pin, doc, prev_scroll_pad_top));
         let tail_place = if geometry_changed {
             None
         } else {
@@ -355,9 +351,10 @@ impl VirtualListState {
             {
                 next_slots.push(BlockSlot { has_embed, ..prev });
             } else {
-                let height = known_heights.get(&content_hash).copied().unwrap_or_else(|| {
-                    estimate_block_height(&block.body, column_width, metrics, known_image_size)
-                });
+                let height = known_heights
+                    .get(&content_hash)
+                    .copied()
+                    .unwrap_or_else(|| estimate_block_height(&block.body, column_width, metrics, known_image_size));
                 if idx + 1 >= doc.blocks.len() {
                     tail_changed = true;
                 }

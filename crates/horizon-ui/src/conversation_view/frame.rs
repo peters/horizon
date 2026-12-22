@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use egui::{Rect, Ui, pos2};
 use horizon_conversation::{BlockId, ConversationDocument};
 
@@ -71,6 +73,24 @@ impl ConversationView {
             return options.history_paging_supported && options.history.has_more_above;
         }
         self.virtual_list.scroll_offset_y() > 0.5 || self.virtual_list.is_animating()
+    }
+
+    /// Record what the caller gave for this frame before the layout uses it.
+    pub(super) fn stage_frame_inputs(
+        &mut self,
+        ui: &Ui,
+        full_rect: Rect,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        metrics: ConversationMetrics,
+    ) {
+        if let Some(left) = self.place_hold.note_frame(metrics, ui.input(|input| input.time)) {
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(left));
+        }
+        self.virtual_list
+            .note_panel_height(options.panel_height.unwrap_or(full_rect.height()));
+        self.virtual_list.stage_history_inputs(options.history);
+        self.keep_toggled_tool_runs(doc);
     }
 
     #[allow(clippy::too_many_arguments)]

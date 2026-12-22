@@ -108,7 +108,12 @@ fn an_unchanged_message_in_view_holds_the_place_of_a_changed_one() {
     let _theme = with_theme(ResolvedTheme::Dark);
     let blocks = make_uniform_blocks(100, 40, 1);
     let mut reader = Reader::new(1203, &make_doc(blocks.clone(), 1), 700.0);
-    let pad = reader.view.place_hold.metrics().expect("a painted frame").scroll_pad_top;
+    let pad = reader
+        .view
+        .place_hold
+        .metrics()
+        .expect("a painted frame")
+        .scroll_pad_top;
     let anchor = reader.view.virtual_list.capture_anchor(pad).expect("a visible message");
     let first = anchor.block_id.line();
 

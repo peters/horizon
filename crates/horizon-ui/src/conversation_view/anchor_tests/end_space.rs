@@ -104,7 +104,11 @@ fn a_view_at_rest_keeps_text_in_half_of_the_viewport() {
     for _ in 0..14 {
         follower.show(&short);
     }
-    assert!((follower.slack() - half).abs() < 1.0, "the space is {}", follower.slack());
+    assert!(
+        (follower.slack() - half).abs() < 1.0,
+        "the space is {}",
+        follower.slack()
+    );
     let options = follower.options();
     let Follower { ctx, clock, view, .. } = &mut follower;
     assert_idle_zero_repaints(ctx, clock, SIZE, view, &short, options, "with free space");
@@ -140,7 +144,11 @@ fn a_person_who_scrolls_up_does_not_scroll_through_the_space_again() {
     follower.show(&short);
     follower.show(&short);
     assert!(!follower.view.is_following_tail());
-    assert!(follower.slack().abs() < f32::EPSILON, "the space is {}", follower.slack());
+    assert!(
+        follower.slack().abs() < f32::EPSILON,
+        "the space is {}",
+        follower.slack()
+    );
 }
 
 #[test]

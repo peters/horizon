@@ -212,11 +212,19 @@ impl Rig {
             let busy = !panel.conversation_is_settled()
                 || conversation.is_page_job_in_flight()
                 || conversation.is_awaiting_post_reset_tail();
-            let moving = self.app.panel_render_caches.conversation_views.get(&PANEL).is_some_and(|view| {
-                view.paging_state().reflow_restore.is_some()
-                    || view.is_scroll_animating()
-                    || view.place_hold.active().is_some_and(|hold| !hold.exhausted || hold.fit != PlaceFit::Gone)
-            });
+            let moving = self
+                .app
+                .panel_render_caches
+                .conversation_views
+                .get(&PANEL)
+                .is_some_and(|view| {
+                    view.paging_state().reflow_restore.is_some()
+                        || view.is_scroll_animating()
+                        || view
+                            .place_hold
+                            .active()
+                            .is_some_and(|hold| !hold.exhausted || hold.fit != PlaceFit::Gone)
+                });
             quiet = if busy || moving { 0 } else { quiet + 1 };
             assert!(Instant::now() < deadline, "the conversation did not come to rest");
             std::thread::sleep(Duration::from_millis(3));
@@ -313,7 +321,11 @@ impl Rig {
         self.view_mut().set_scroll_offset_y(offset);
         self.last = None;
         self.run_to_rest();
-        while !self.app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)) {}
+        while !self
+            .app
+            .conversation_image_worker
+            .wait_until_idle(Duration::from_secs(5))
+        {}
         self.run_to_rest();
     }
 
@@ -323,10 +335,18 @@ impl Rig {
         let viewport = self.scroll_rect_on_screen();
         let mut found = Vec::new();
         for clipped in &output.shapes {
-            collect_rows(&clipped.shape, clipped.clip_rect.intersect(viewport), Rangef::EVERYTHING, &mut found);
+            collect_rows(
+                &clipped.shape,
+                clipped.clip_rect.intersect(viewport),
+                Rangef::EVERYTHING,
+                &mut found,
+            );
         }
         let column = self.column_on_screen().expect("a column");
-        let (_, top) = found.iter().rfind(|(row, _)| row.contains(text)).expect("the row is on the screen");
+        let (_, top) = found
+            .iter()
+            .rfind(|(row, _)| row.contains(text))
+            .expect("the row is on the screen");
         let pos = Pos2::new(column.min + 60.0, top + 6.0);
         self.step(vec![Event::PointerMoved(pos), button(pos, true)]);
         self.step(vec![button(pos, false)]);
@@ -476,7 +496,8 @@ impl Rig {
         match shared {
             None if last.following && now.following => {
                 // Too far to share a row: the offset shows the movement.
-                let same_layout = last.generation == now.generation && last.viewport.width() == now.viewport.width();
+                let same_layout =
+                    last.generation == now.generation && (last.viewport.width() - now.viewport.width()).abs() < 0.5;
                 if same_layout && now.offset + 1.0 < last.offset {
                     push(JumpKind::Reverse, last.offset - now.offset, "");
                 }
