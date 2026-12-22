@@ -290,7 +290,9 @@ workstation. The receiver examines the block again.
   The arrow and its space can stay at normal intensity in the same color.
   Require one style from `Re:` through the final word across all rows.
   Bound the lookahead to 40 rows and the text to the paragraph
-  limit. A matching example can lose its color. This gives no input
+  limit. A submitted title with its answer in the first column ends a
+  tool, and the answer rows lose their text color. A matching example can
+  lose its color or leave a tool preview. This gives no input
   rights and creates no card, action or link. Fences and linked titles
   keep their existing treatment.
 - **Indented examples (`CONV-125`).** Read only rows already identified

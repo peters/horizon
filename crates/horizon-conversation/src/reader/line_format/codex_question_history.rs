@@ -3,7 +3,7 @@
 
 use super::LineFormatState;
 use crate::model::AgentKind;
-use crate::reader::agent_common::codex::is_chromatic_color;
+use crate::reader::agent_common::codex::{is_chromatic_color, row_belongs_to_band_bg};
 use crate::reader::agent_common::full_row_band_bg;
 use crate::reader::common::ActiveBlock;
 use crate::reader::input::{CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine};
@@ -32,32 +32,60 @@ impl LineFormatState<'_, '_> {
         {
             return false;
         }
-        let in_reply = match &self.builder.active {
+        // Codex indents all tool output. Only a submitted answer, with its
+        // band, can start in the first column below a tool.
+        let is_answer = lines[idx].starts_with(REPLY_ARROW);
+        let (allowed, ends_block) = match &self.builder.active {
             Some(ActiveBlock::Prose {
-                is_person: false,
-                in_fence: None,
-                ..
-            }) => true,
-            None => matches!(
-                self.builder.blocks.last().map(|b| &b.content),
-                Some(RawBlockContent::Person { .. })
-            ),
-            _ => false,
+                is_person, in_fence, ..
+            }) => (!is_person && in_fence.is_none(), false),
+            Some(ActiveBlock::Tool { .. } | ActiveBlock::Result { .. }) => (is_answer, true),
+            None => {
+                let below_prompt = matches!(
+                    self.builder.blocks.last().map(|b| &b.content),
+                    Some(RawBlockContent::Person { .. })
+                );
+                (is_answer || below_prompt, false)
+            }
+            Some(ActiveBlock::PreMarker(_)) => (false, false),
         };
-        if !in_reply {
+        if !allowed {
             return false;
         }
         let end = lines.len().min(idx + LOOKAHEAD);
-        let Some((title, count)) = question_title(&terminal[idx..end], &lines[idx..end]) else {
+        let Some((title, count, band)) = question_title(&terminal[idx..end], &lines[idx..end]) else {
             return false;
         };
+        if ends_block {
+            self.builder.flush();
+            self.tool_has_rail = false;
+        }
         self.builder.append_plain_title(&title, line_no);
         self.boundary_rows_end = idx + count;
+        self.answer_band = band;
         true
+    }
+
+    /// A row of a submitted answer without its text color. The program
+    /// paints the words of the person, so the color gives no proof of code.
+    pub(super) fn answer_row(&mut self, line: &TerminalLine, idx: usize) -> Option<TerminalLine> {
+        let band = self.answer_band?;
+        if row_belongs_to_band_bg(line, band) {
+            let mut line = line.clone();
+            for run in &mut line.runs {
+                run.fg = TerminalColor::DefaultForeground;
+            }
+            return Some(line);
+        }
+        // The gap directly below the title can have no band.
+        if idx != self.boundary_rows_end {
+            self.answer_band = None;
+        }
+        None
     }
 }
 
-fn question_title(terminal: &[TerminalLine], lines: &[String]) -> Option<(String, usize)> {
+fn question_title(terminal: &[TerminalLine], lines: &[String]) -> Option<(String, usize, Option<TerminalColor>)> {
     let first = lines.first()?;
     let gap = lines.iter().position(String::is_empty)?;
     let next = lines.get(gap + 1)?;
@@ -121,7 +149,7 @@ fn question_title(terminal: &[TerminalLine], lines: &[String]) -> Option<(String
         }
         title.push_str(part);
     }
-    Some((title, gap))
+    Some((title, gap, (band != TerminalColor::DefaultBackground).then_some(band)))
 }
 
 fn uniform_title(line: &TerminalLine, accent: &StyleRun, band: TerminalColor, allow_plain_arrow: bool) -> bool {
