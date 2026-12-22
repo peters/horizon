@@ -10,10 +10,12 @@ use horizon_sync_protocol::{
 
 const MAX_TIER: u8 = 3;
 const EWMA_ALPHA: f64 = 0.25;
-const CONGESTION_RTT_MS: f64 = 180.0;
-const HEALTHY_RTT_MS: f64 = 80.0;
+const CONGESTION_QUEUE_DELAY_MS: f64 = 120.0;
+const HEALTHY_QUEUE_DELAY_MS: f64 = 30.0;
+const HEALTHY_RTT_RATIO: f64 = 1.25;
+const MIN_RTT_WINDOW: Duration = Duration::from_secs(30);
 const CONGESTION_IN_FLIGHT: usize = 6;
-const HEALTHY_IN_FLIGHT: usize = 2;
+const HEALTHY_IN_FLIGHT: usize = 4;
 const STEP_DOWN_HOLD: Duration = Duration::from_millis(1_500);
 const STEP_DOWN_COOLDOWN: Duration = Duration::from_secs(2);
 const STEP_DOWN_MIN_SAMPLES: u32 = 3;
@@ -29,14 +31,19 @@ const TIER_SCALES: [(u32, u32, u32); 4] = [
     (45, 65, 60),    // Tier 3: heavy congestion
 ];
 
-/// Per-(subscriber, panel) ACK-RTT and in-flight congestion controller with hysteresis.
+/// Per-(subscriber, panel) baseline-relative ACK queuing-delay and in-flight
+/// congestion controller with hysteresis.
 ///
-/// Tracks four discrete quality tiers so links with low RTT stay at full requested
-/// detail while congested connections step bitrate, dimensions, and frame rate down
-/// without causing continuous encoder restarts.
+/// Tracks a windowed minimum RTT baseline per `(subscriber, panel)` so links
+/// with high propagation delay (for example trans-continental or cellular)
+/// stay at full quality when queuing delay is low, while bufferbloat,
+/// in-flight window saturation, or ACK timeouts step bitrate, dimensions, and
+/// frame rate down across four discrete tiers without oscillating.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct AdaptiveQualityState {
     tier: u8,
+    min_rtt_ms: Option<f64>,
+    min_rtt_updated_at: Option<Instant>,
     ewma_rtt_ms: Option<f64>,
     congested_since: Option<Instant>,
     healthy_since: Option<Instant>,
@@ -54,14 +61,28 @@ impl AdaptiveQualityState {
     /// Record one frame acknowledgement and return `true` when the active quality tier changed.
     pub(crate) fn record_ack(&mut self, rtt: Duration, in_flight_before_ack: usize, now: Instant) -> bool {
         let sample_ms = rtt.as_secs_f64() * 1_000.0;
+        let baseline_expired = self
+            .min_rtt_updated_at
+            .is_none_or(|ts| now.saturating_duration_since(ts) >= MIN_RTT_WINDOW);
+        let min_rtt = match self.min_rtt_ms {
+            Some(prev) if !baseline_expired && sample_ms > prev => prev,
+            _ => {
+                self.min_rtt_updated_at = Some(now);
+                sample_ms
+            }
+        };
+        self.min_rtt_ms = Some(min_rtt);
+
         let ewma = match self.ewma_rtt_ms {
             Some(prev) => (EWMA_ALPHA * sample_ms) + ((1.0 - EWMA_ALPHA) * prev),
             None => sample_ms,
         };
         self.ewma_rtt_ms = Some(ewma);
 
-        let congested = ewma >= CONGESTION_RTT_MS || in_flight_before_ack >= CONGESTION_IN_FLIGHT;
-        let healthy = ewma <= HEALTHY_RTT_MS && in_flight_before_ack <= HEALTHY_IN_FLIGHT;
+        let congested = ewma >= (min_rtt + CONGESTION_QUEUE_DELAY_MS) || in_flight_before_ack >= CONGESTION_IN_FLIGHT;
+        let healthy = !congested
+            && ewma <= (min_rtt * HEALTHY_RTT_RATIO + HEALTHY_QUEUE_DELAY_MS)
+            && in_flight_before_ack <= HEALTHY_IN_FLIGHT;
 
         if congested {
             self.healthy_since = None;
@@ -111,7 +132,7 @@ impl AdaptiveQualityState {
     pub(crate) fn record_timeout(&mut self, now: Instant) -> bool {
         let next = self.tier.saturating_add(2).min(MAX_TIER);
         self.reset_windows(now);
-        self.ewma_rtt_ms = Some(CONGESTION_RTT_MS * 2.0);
+        self.ewma_rtt_ms = None;
         if next != self.tier {
             self.tier = next;
             return true;
@@ -226,17 +247,42 @@ mod tests {
     }
 
     #[test]
-    fn sustained_high_rtt_steps_down_and_sustained_low_rtt_recovers_with_hysteresis() {
+    fn steady_high_base_rtt_link_stays_at_tier_zero() {
+        let mut abr = AdaptiveQualityState::default();
+        let t0 = Instant::now();
+        // A fast trans-continental or satellite link with steady 200 ms base RTT
+        // and moderate in-flight depth (4/8) has zero queuing bloat and stays at Tier 0.
+        for i in 0..80 {
+            let changed = abr.record_ack(Duration::from_millis(200), 4, t0 + Duration::from_millis(i * 100));
+            assert!(!changed);
+        }
+        assert_eq!(abr.tier(), 0);
+        let target = sample_browser_target();
+        assert_eq!(abr.scale_browser_target(&target), target);
+    }
+
+    #[test]
+    fn sustained_queuing_delay_steps_down_and_recovers_with_hysteresis() {
         let mut abr = AdaptiveQualityState::default();
         let t0 = Instant::now();
 
-        // Single high-RTT spike does not step down immediately.
-        assert!(!abr.record_ack(Duration::from_millis(260), 2, t0));
+        // Establish a clean 25 ms baseline RTT.
+        assert!(!abr.record_ack(Duration::from_millis(25), 1, t0));
         assert_eq!(abr.tier(), 0);
 
-        // Sustained high RTT past hold window steps down one tier.
-        assert!(!abr.record_ack(Duration::from_millis(260), 2, t0 + Duration::from_millis(800)));
-        assert!(abr.record_ack(Duration::from_millis(260), 2, t0 + Duration::from_millis(1_600)));
+        // Single bloated spike does not step down immediately.
+        assert!(!abr.record_ack(Duration::from_millis(260), 2, t0 + Duration::from_millis(100)));
+        assert_eq!(abr.tier(), 0);
+
+        // Sustained queuing delay (+120 ms over 25 ms baseline) past 1.5 s steps down one tier.
+        let mut stepped_down = false;
+        for i in 1..=10 {
+            if abr.record_ack(Duration::from_millis(260), 2, t0 + Duration::from_millis(100 + i * 300)) {
+                stepped_down = true;
+                break;
+            }
+        }
+        assert!(stepped_down);
         assert_eq!(abr.tier(), 1);
         let scaled_t1 = abr.scale_browser_target(&sample_browser_target());
         assert_eq!(
@@ -245,9 +291,9 @@ mod tests {
         );
 
         // Brief recovery (< 6 s) holds Tier 1 steady without oscillating.
-        let rec_start = t0 + Duration::from_secs(2);
+        let rec_start = t0 + Duration::from_secs(4);
         for i in 0..10 {
-            let changed = abr.record_ack(Duration::from_millis(20), 1, rec_start + Duration::from_millis(i * 400));
+            let changed = abr.record_ack(Duration::from_millis(25), 1, rec_start + Duration::from_millis(i * 400));
             assert!(!changed);
         }
         assert_eq!(abr.tier(), 1);
@@ -256,7 +302,7 @@ mod tests {
         let mut stepped_up = false;
         for i in 0..15 {
             if abr.record_ack(
-                Duration::from_millis(20),
+                Duration::from_millis(25),
                 1,
                 rec_start + Duration::from_secs(5) + Duration::from_millis(i * 700),
             ) {
@@ -265,6 +311,23 @@ mod tests {
             }
         }
         assert!(stepped_up);
+        assert_eq!(abr.tier(), 0);
+    }
+
+    #[test]
+    fn steady_moderate_rtt_recovers_after_ack_timeout() {
+        let mut abr = AdaptiveQualityState::default();
+        let t0 = Instant::now();
+        assert!(!abr.record_ack(Duration::from_millis(120), 2, t0));
+        assert!(abr.record_timeout(t0 + Duration::from_secs(1)));
+        assert_eq!(abr.tier(), 2);
+
+        // Clean 120 ms ACKs (at baseline RTT) step back up Tier 2 -> Tier 1 -> Tier 0.
+        let mut t = t0 + Duration::from_secs(2);
+        for _ in 0..40 {
+            t += Duration::from_millis(500);
+            let _ = abr.record_ack(Duration::from_millis(120), 2, t);
+        }
         assert_eq!(abr.tier(), 0);
     }
 

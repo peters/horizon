@@ -618,12 +618,28 @@ mod tests {
         }]);
         assert_eq!(slot.effective_watch_target(&key).map(|t| t.quality), Some(80));
 
-        // Send and ACK 4 frames with 240 ms RTT across > 1.5 s -> steps down to Tier 1.
+        // Establish a clean 25 ms baseline RTT on frame 1, then send and ACK
+        // frames with 260 ms queuing bloat across > 1.5 s -> steps down to Tier 1.
+        assert_eq!(
+            cache.insert_h264(mk_h264("br-1", 1, 1, true, 64)),
+            H264InsertOutcome::Stored
+        );
+        let (sent0, _) = slot.collect_ready_frames(&mut cache, true, t0, 8);
+        assert_eq!(sent0.len(), 1);
+        assert!(!slot.ack_frame(
+            &BrowserFrameAck {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                frame_rev: 1,
+            },
+            t0 + Duration::from_millis(25),
+        ));
+
         let mut tier_changed = false;
-        for rev in 1..=4u64 {
-            let sent_at = t0 + Duration::from_millis((rev - 1) * 600);
+        for rev in 2..=8u64 {
+            let sent_at = t0 + Duration::from_millis((rev - 1) * 400);
             assert_eq!(
-                cache.insert_h264(mk_h264("br-1", rev, 1, rev == 1, 64)),
+                cache.insert_h264(mk_h264("br-1", rev, 1, false, 64)),
                 H264InsertOutcome::Stored
             );
             let (sent, _) = slot.collect_ready_frames(&mut cache, true, sent_at, 8);
@@ -634,19 +650,19 @@ mod tests {
                     panel_id: "br-1".into(),
                     frame_rev: rev,
                 },
-                sent_at + Duration::from_millis(240),
+                sent_at + Duration::from_millis(260),
             ) {
                 tier_changed = true;
             }
         }
-        assert!(tier_changed, "sustained 240 ms RTT must step down ABR tier");
+        assert!(tier_changed, "sustained queuing bloat must step down ABR tier");
         let t1 = slot.effective_watch_target(&key).expect("target");
         assert_eq!((t1.max_width, t1.max_height, t1.quality), (1_600, 900, 66));
 
         // Timeout drops 2 more tiers immediately to Tier 3 (65% dims, 45% quality, 60% fps).
-        let send_t = t0 + Duration::from_secs(4);
+        let send_t = t0 + Duration::from_secs(6);
         assert_eq!(
-            cache.insert_h264(mk_h264("br-1", 5, 1, false, 64)),
+            cache.insert_h264(mk_h264("br-1", 9, 1, false, 64)),
             H264InsertOutcome::Stored
         );
         let (sent, _) = slot.collect_ready_frames(&mut cache, true, send_t, 8);

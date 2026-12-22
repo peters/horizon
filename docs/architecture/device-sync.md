@@ -678,17 +678,20 @@ this gives: **Data saver** `35` -> `525` kbit/s and `40` -> `650` kbit/s;
 **Balanced** `55` -> `1,120` kbit/s and `75` -> `2,000` kbit/s; **Sharp**
 `70` -> `1,780` kbit/s and `85` -> `3,000` kbit/s.
 
-To keep streams smooth over congested mobile links without penalizing fast LAN
-or Wi-Fi links, `horizon-hub` runs a per-(subscriber, panel)
+To keep streams smooth over congested mobile links without penalizing fast LAN,
+Wi-Fi, or high-base-RTT links, `horizon-hub` runs a per-(subscriber, panel)
 `AdaptiveQualityState` controller (`crates/horizon-hub/src/abr.rs`) driven by
-`BrowserFrameAck` / `DeviceFrameAck` RTT and H.264 in-flight window saturation.
-Healthy links remain at Tier 0 (100% requested quality, dimensions, and FPS).
-Sustained congestion (`EWMA RTT >= 180 ms` or in-flight window `>= 6/8` for at
-least `1.5 s`, or an immediate `3 s` ACK timeout) steps down across 4 discrete
-tiers (`100%` -> `82%` quality -> `65%` quality / `80%` dims / `80%` FPS ->
-`45%` quality / `65%` dims / `60%` FPS) and steps back up only after `6 s` of
-clean delivery (`EWMA RTT <= 80 ms` and in-flight `<= 2/8`), preventing encoder
-restart oscillation. The hub applies each subscriber's tier before aggregating
+windowed-minimum baseline-relative `BrowserFrameAck` / `DeviceFrameAck` queuing
+delay and H.264 in-flight window saturation. Healthy links with steady RTT
+(including high base RTT links without queuing bloat) remain at Tier 0 (100%
+requested quality, dimensions, and FPS). Sustained congestion (`EWMA RTT >=
+min_rtt + 120 ms` or in-flight window `>= 6/8` for at least `1.5 s`, or an
+immediate `3 s` ACK timeout) steps down across 4 discrete tiers (`100%` -> `82%`
+quality -> `65%` quality / `80%` dims / `80%` FPS -> `45%` quality / `65%` dims
+/ `60%` FPS) and steps back up after `6 s` of clean delivery (`EWMA RTT <=
+min_rtt * 1.25 + 30 ms` and in-flight `<= 4/8`), preventing encoder restart
+oscillation while allowing moderate-RTT links to recover cleanly after a
+timeout. The hub applies each subscriber's tier before aggregating
 `BrowserWatchDemand` and `DeviceWatchDemand`, requiring no wire protocol change. Frame pacing uses the existing `frame_pacing` module
 with `MAX_BROWSER_FPS = 20`. The
 compile-time kill switch (`BROWSER_VIDEO_ADVERTISED`) is `true` by default, so
@@ -2155,12 +2158,15 @@ Run `cargo nextest run -p horizon-core -p horizon-hub -- browser_quality_to_bitr
   blending of 1-pixel stripes during 2:1 downscaling;
   `browser_quality_to_bitrate_maps_presets_clamps_and_stays_bounded` verifies
   the sharper curve stays monotonic and bounded by `quality_to_bitrate_bps`;
-  `healthy_acks_stay_at_tier_zero_and_preserve_target` verifies zero degradation
-  on fast links.
+  `healthy_acks_stay_at_tier_zero_and_preserve_target` and
+  `steady_high_base_rtt_link_stays_at_tier_zero` verify zero degradation on
+  both low-RTT LAN links and steady 200 ms base-RTT links.
 - Failure and boundary cases:
-  `sustained_high_rtt_steps_down_and_sustained_low_rtt_recovers_with_hysteresis`
-  verifies a single RTT spike does not trigger a step-down, sustained congestion
-  steps down cleanly, and brief recovery does not oscillate;
+  `sustained_queuing_delay_steps_down_and_recovers_with_hysteresis` verifies a
+  single RTT spike does not trigger a step-down, sustained queuing bloat above
+  the baseline steps down cleanly, and brief recovery does not oscillate;
+  `steady_moderate_rtt_recovers_after_ack_timeout` verifies a steady 120 ms
+  link recovers all the way back to Tier 0 after an ACK timeout;
   `ack_timeout_steps_down_immediately_and_clamps_within_protocol_bounds`
   verifies immediate timeout backoff and even dimension clamping.
 
