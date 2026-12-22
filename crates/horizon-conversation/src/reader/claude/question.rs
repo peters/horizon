@@ -56,6 +56,7 @@ pub(crate) fn extract_trailing_question(
     let unclosed_box = first_box.is_some_and(|i| {
         let lead = trim_spaces(&tail[i]).chars().next().unwrap_or(' ');
         matches!(lead, '┌' | '╭')
+            && !tail[i].contains('┬')
             && !tail[i + 1..]
                 .iter()
                 .any(|l| matches!(trim_spaces(l).chars().next().unwrap_or(' '), '└' | '╰'))
@@ -69,9 +70,13 @@ pub(crate) fn extract_trailing_question(
         None
     };
 
+    let has_cursor = opts.iter().any(|o| o.cursor);
+    // A numbered list and a table in a reply have the same characters as a form in a box. Only a form has a cursor
+    // or a footer with its keys.
     let looks_like_question = review.is_some()
-        || (first_box.is_some() && (first_opt.is_some() || unclosed_box))
-        || (opts.iter().any(|o| o.cursor) && (has_other || has_footer))
+        || (first_box.is_some() && !opts.is_empty() && (has_cursor || has_footer))
+        || unclosed_box
+        || (has_cursor && (has_other || has_footer))
         || (has_footer && !opts.is_empty() && tail.iter().any(|line| is_submit_row_with_cursor(line)));
     if !looks_like_question {
         return None;

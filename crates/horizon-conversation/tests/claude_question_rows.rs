@@ -105,3 +105,26 @@ fn the_last_page_shows_the_answers() {
     assert_eq!(labels(&question).len(), 2);
     assert!(!question.multi_select);
 }
+
+/// A finished reply without an input field below it, for example while the program starts again. The list and the table
+/// have the same characters as a form in a box.
+#[test]
+fn a_reply_with_a_list_and_a_table_is_not_a_question() {
+    let rows: Vec<&str> = screen!("code-touching").lines().collect();
+    let table = rows.iter().position(|row| row.contains('┌')).expect("table");
+    for end in table..=rows.len() {
+        let doc = build(
+            AgentKind::Claude,
+            &TerminalLines::from_raw_lines(0, rows[..end].iter().copied()),
+            None,
+        );
+        let questions = doc
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.body, BlockBody::Question(_)))
+            .count();
+        assert_eq!(questions, 0, "row {end}");
+        let text = format!("{:?}", doc.blocks);
+        assert!(text.contains("Sow the seeds"), "row {end}: {text}");
+    }
+}
