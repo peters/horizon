@@ -154,7 +154,7 @@ impl<'a> Panel<'a> {
                     ..Details::default()
                 },
             )
-        } else if let Some(details) = edit_details(rows) {
+        } else if let Some(details) = edit_details(rows, self.width) {
             (PermissionPromptKind::Edit, details)
         } else if let Some(fields) = field_rows(rows, self.width) {
             let details = Details {
@@ -234,7 +234,7 @@ fn command_lines(rows: &[String], width: usize) -> Vec<String> {
 }
 
 /// `/path/file  +2 -1` above numbered rows with a change mark.
-fn edit_details(rows: &[String]) -> Option<Details> {
+fn edit_details(rows: &[String], width: usize) -> Option<Details> {
     let first = rows.iter().position(|row| !row.is_empty())?;
     let diff = first + rows[first..].iter().position(|row| row.starts_with("  "))?;
     let path = rows[first..diff].concat();
@@ -253,11 +253,7 @@ fn edit_details(rows: &[String]) -> Option<Details> {
     if !has_count || target.is_empty() {
         return None;
     }
-    let lines: Vec<String> = rows[diff..]
-        .iter()
-        .filter(|row| !row.trim_start().starts_with("shift+tab to auto-approve"))
-        .map(|row| diff_line(row))
-        .collect();
+    let lines = diff_lines(&rows[diff..], width);
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     Some(Details {
         target: Some(clamp_text(target)),
@@ -266,20 +262,48 @@ fn edit_details(rows: &[String]) -> Option<Details> {
     })
 }
 
-/// `  1  +  text` in the form that the diff view of the card colors: `1 +text`.
+/// The rows of the diff, each source line in one row. Agy continues a long line below its
+/// text, five columns after the end of the row number.
+fn diff_lines(rows: &[String], width: usize) -> Vec<String> {
+    let text_column = rows.iter().find_map(|row| number_end(row)).map_or(0, |end| end + 5);
+    let mut lines: Vec<String> = Vec::new();
+    let mut previous = "";
+    for row in rows {
+        if row.trim_start().starts_with("shift+tab to auto-approve") {
+            continue;
+        }
+        let (margin, text) = row.split_at_checked(text_column).unwrap_or((row, ""));
+        match lines.last_mut() {
+            Some(line) if !previous.is_empty() && !text.is_empty() && margin.trim().is_empty() => {
+                push_wrapped(line, previous, text, width.saturating_sub(text_column));
+            }
+            _ => lines.push(diff_line(row)),
+        }
+        previous = text;
+    }
+    lines
+}
+
+/// The end of the number that starts the row.
+fn number_end(row: &str) -> Option<usize> {
+    let text = row.trim_start();
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    (digits > 0).then(|| row.len() - text.len() + digits)
+}
+
+/// `  1  +  text` in the form that the diff view of the card colors: `1 +text`. A row
+/// without a sign keeps a space in the place of the sign: `  2     text` gives `2  text`.
 fn diff_line(row: &str) -> String {
     let row = row.strip_prefix("  ").unwrap_or(row);
-    let digits = row.trim_start().bytes().take_while(u8::is_ascii_digit).count();
-    let number = row.len() - row.trim_start().len() + digits;
-    let marked = row[number..].strip_prefix("  ").and_then(|rest| {
-        let mark = rest.chars().next().filter(|mark| matches!(mark, '+' | '-'))?;
+    let Some((number, rest)) = number_end(row).map(|end| row.split_at(end)) else {
+        return row.to_owned();
+    };
+    let signed = rest.strip_prefix("  ").and_then(|rest| {
+        let sign = rest.chars().next().filter(|sign| matches!(sign, '+' | '-' | ' '))?;
         let text = &rest[1..];
-        Some((mark, text.strip_prefix("  ").unwrap_or(text)))
+        Some((sign, text.strip_prefix("  ").unwrap_or(text)))
     });
-    match marked {
-        Some((mark, text)) if digits > 0 => format!("{} {mark}{text}", &row[..number]),
-        _ => row.to_owned(),
-    }
+    signed.map_or_else(|| row.to_owned(), |(sign, text)| format!("{number} {sign}{text}"))
 }
 
 /// `Read: /path` and `Reason: outside workspace`.

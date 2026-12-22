@@ -507,6 +507,12 @@ text in the history of the agent, and not only with the terminal.
    Result: The conversation is the same before and after the restart. The stop
    notice is not reply text.
 
+7. Ask for an edit that changes one line in the middle of a file and one line
+   that is longer than the terminal. Read the card.
+
+   Result: The unchanged rows and the changed rows have the same left edge.
+   The long line is one row.
+
 ## 7. Pass criteria
 
 - Every applicable task (`CRA-01` to `CRA-11`) passes for Claude Code and

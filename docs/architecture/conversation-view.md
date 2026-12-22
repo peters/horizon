@@ -1167,6 +1167,14 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   row. The reader joined `ls` and `-v` without a space. In a command, a row
   that starts with `-` now keeps its space. The person must see the exact
   command that the answer permits.
+- **The diff in an Agy edit form (`CONV-181`).** Agy keeps three columns for
+  the sign of a row. The reader removed the margin only from a row with a
+  sign, so the other rows moved to the right and their indentation was wrong.
+  It now removes the same columns from each numbered row. Agy continues a long
+  source line below the text, without a number. The reader joins these rows,
+  because a row without a sign looks like an unchanged line. The code box
+  scrolls to the end of a long row. The `···` row between two parts of the
+  file stays a row.
 - **Muted words in a paragraph are not inline code (`CONV-142`).** In a
   prose row, the reader marks a run as inline code when its color is not the
   prose color of the row. Claude Code shows some program notices in gray
@@ -3942,13 +3950,14 @@ between the paste and its `Enter`. Rows of a command that look like answers
 stay in the command. A list with a gap, with two cursors or with an unknown
 last answer has no buttons.
 
-For `CONV-171` to `CONV-180`, run
+For `CONV-171` to `CONV-181`, run
 `cargo nextest run -p horizon-conversation --test agy_reply --test agy_lists --test agy_working_rows --test agy_forms`.
 The tests use short invented Agy 1.6.2 screens. Code, a nested item, a table
 cell and a heading keep their form, and the working rows are not in the
 reply. The boundary cases must also pass: text below a thought stays, short
 records stay apart, a sentence below a short item is a paragraph, and a reply
-that starts with the name of a tool is text. For the real program, do `CRA-11`.
+that starts with the name of a tool is text. The `···` row of a diff stays a
+row of its own. For the real program, do `CRA-11`.
 
 For the rows of an approval prompt in `CONV-30`, run
 `cargo nextest run -p horizon-conversation --test prompt_rows`. A Claude Code

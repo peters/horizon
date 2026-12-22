@@ -127,6 +127,36 @@ fn an_edit_prompt_has_its_file_and_its_diff() {
     assert!(code(&long).ends_with("… 27 more lines (f for full diff)"));
 }
 
+/// Agy leaves five columns between a row number and its text and puts the sign in the
+/// third. A row without a sign must lose the same columns as a row with one.
+#[test]
+fn the_rows_of_a_diff_keep_one_left_edge() {
+    let edited = screen!("edit").replace(
+        "  \u{1b}[90m1 \u{1b}[39m\u{1b}[48;5;131m \u{1b}[31m-  \u{1b}[39m# Demo\n",
+        "  1     def total(rows):\n  2  -      return sum(rows)\n     ···\n  8     - a list item\n  9\n",
+    );
+    assert_ne!(edited, screen!("edit"));
+    assert_eq!(
+        code(&prompt(&edited)),
+        "1  def total(rows):\n2 -    return sum(rows)\n   ···\n8  - a list item\n9\n1 +# Demo\n2 +synthetic change"
+    );
+}
+
+/// Agy continues a long row of a diff below its text, without a number or a sign.
+#[test]
+fn a_wrapped_row_of_a_diff_is_one_row() {
+    let last = "  \u{1b}[90m2 \u{1b}[39m\u{1b}[48;5;65m \u{1b}[32m+  \u{1b}[39msynthetic change\n";
+    let edited = screen!("edit").replace(
+        last,
+        "  2  +  The limits of each zone are in the file with the settings\n        2026 and later.\n     ···\n  9     Last row\n",
+    );
+    assert_ne!(edited, screen!("edit"));
+    assert_eq!(
+        code(&prompt(&edited)),
+        "1 -# Demo\n1 +# Demo\n2 +The limits of each zone are in the file with the settings 2026 and later.\n   ···\n9  Last row"
+    );
+}
+
 #[test]
 fn a_file_access_prompt_names_the_file_and_the_reason() {
     let prompt = prompt(screen!("file-access-60-columns"));
