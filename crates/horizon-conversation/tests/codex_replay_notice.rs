@@ -90,10 +90,16 @@ fn cut_blocks(above: &[String], notice: &[String], cut: &[String]) -> Vec<(&'sta
         })
         .collect();
     let later = blocks.split_off(blocks.len().checked_sub(2).expect("the later turn"));
-    assert!(later[0].0 == "person" && later[0].1.contains("Water the tulips"), "{later:?}");
+    assert!(
+        later[0].0 == "person" && later[0].1.contains("Water the tulips"),
+        "{later:?}"
+    );
     assert!(later[1].0 == "agent" && later[1].1.contains("Watered."), "{later:?}");
     for (_, text) in blocks.iter().chain(&later) {
-        assert!(!text.contains("Earlier messages") && !text.contains("transcript"), "{text}");
+        assert!(
+            !text.contains("Earlier messages") && !text.contains("transcript"),
+            "{text}"
+        );
         assert!(!text.contains("Ask Codex"), "{text}");
     }
     blocks
@@ -162,7 +168,10 @@ fn tool_output_cut_at_the_notice_is_not_a_reply() {
         cut.push(dim("  └ 12 meters"));
         let blocks = cut_blocks(&above, &notice, &cut);
         assert_eq!(blocks.len(), 1, "{blocks:?}");
-        assert!(blocks[0].0 == "tools" && !blocks[0].1.contains("south gate"), "{blocks:?}");
+        assert!(
+            blocks[0].0 == "tools" && !blocks[0].1.contains("south gate"),
+            "{blocks:?}"
+        );
         assert!(blocks[0].1.contains("measure-hedge") && blocks[0].1.contains("12 meters"));
     }
 }
