@@ -257,6 +257,10 @@ impl<F: RelayFrame> FrameCache<F> {
         }
     }
 
+    pub(crate) fn get_entry(&self, key: &PanelKey) -> Option<&FrameCacheEntry<F>> {
+        self.entries.get(key).map(|(entry, _)| entry)
+    }
+
     pub(crate) fn get_entry_mut(&mut self, key: &PanelKey) -> Option<&FrameCacheEntry<F>> {
         let entry = self.entries.get_mut(key)?;
         self.tick = self.tick.saturating_add(1);
@@ -376,6 +380,54 @@ impl FramePacer {
                 cursor.in_flight.pop_front();
             }
         }
+    }
+
+    pub(crate) fn has_ready_frames<'a, F: RelayFrame>(
+        &self,
+        cache: &FrameCache<F>,
+        watched: impl IntoIterator<Item = (&'a PanelKey, bool)>,
+        supports_video: bool,
+        now: Instant,
+    ) -> bool {
+        for (key, preferred_h264) in watched {
+            if let Some(cursor) = self.h264_cursors.get(key)
+                && let Some(&(_, oldest_sent)) = cursor.in_flight.front()
+                && now.saturating_duration_since(oldest_sent) >= FRAME_IN_FLIGHT_TIMEOUT
+            {
+                return true;
+            }
+            let Some(entry) = cache.get_entry(key) else {
+                continue;
+            };
+            match entry {
+                FrameCacheEntry::Latest(frame) => {
+                    if let Some(&(_, sent_at)) = self.in_flight.get(key)
+                        && now.saturating_duration_since(sent_at) < FRAME_IN_FLIGHT_TIMEOUT
+                    {
+                        continue;
+                    }
+                    let last_sent = self.last_sent_rev.get(key).copied().unwrap_or(0);
+                    if frame.frame_rev() > last_sent {
+                        return true;
+                    }
+                }
+                FrameCacheEntry::H264(group) => {
+                    if !supports_video || !preferred_h264 || group.frames.is_empty() {
+                        continue;
+                    }
+                    let Some(cursor) = self.h264_cursors.get(key) else {
+                        return true;
+                    };
+                    if cursor.skip_group_id == Some(group.group_id) || cursor.in_flight.len() >= H264_IN_FLIGHT_WINDOW {
+                        continue;
+                    }
+                    if cursor.group_id != Some(group.group_id) || cursor.next_index < group.frames.len() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub(crate) fn collect_ready_frames<F: RelayFrame>(

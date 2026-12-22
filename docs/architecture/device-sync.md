@@ -477,7 +477,12 @@ disagree or lack the capability, the hub sends JPEG demand so the node runs one
 encoder stream per panel. For H.264, the hub keeps one bounded RAM-only group
 per panel (the newest key frame and its ordered delta frames, capped at 120
 frames and 8 MiB per panel inside the 32 MiB global cap) and one ordered cursor
-per subscriber with an 8-frame ACK window. A delta that would exceed the bound
+per subscriber with an 8-frame ACK window. Storing a device frame immediately
+wakes every unpaused watcher's `mio::Waker`, `DeviceWatch` wakes the session
+when ready frames already exist, `has_outbound_pending` accounts for ready
+device frames so `DeviceFrameAck` and `DeviceWatch` do not stall on the 15 ms
+socket poll timeout, and the media lane drains up to the full `8`-frame H.264
+window per pass. A delta that would exceed the bound
 drops the group and asks the node for a key frame at most once per second. A
 3-second ACK timeout resets that subscriber's cursor to wait for a new key
 frame. A subscriber key frame request rewinds only that subscriber's cursor
@@ -503,9 +508,12 @@ does not advertise `device-video-v1`. When the library is ready, the publisher
 connects again one time, without backoff, so that its `Hello` advertises
 `device-video-v1`.
 
-Each watched H.264 panel runs one single-thread, screen-content real-time, constrained
-baseline encoder (no B-frames) on even downscaled dimensions (no upscaling, bounded by
-`sync.device_mirror.max_height`, default `1080`). Watcher `quality` (`30` to `90`) maps
+Each watched H.264 panel runs one single-thread, low-complexity (`Complexity::Low`),
+screen-content real-time, constrained baseline encoder
+(no B-frames) on even downscaled dimensions (no upscaling, bounded by
+`sync.device_mirror.max_height`, default `1080`) using a reusable per-stream
+lookup-table pixel scaler buffer (`scale_pixels_into`) with zero per-frame scaling
+heap allocations. Watcher `quality` (`30` to `90`) maps
 piecewise linearly to target bitrate: `30` -> `500` kbit/s, `50` -> `1.0` Mbit/s,
 `55` -> `1.25` Mbit/s, `70` -> `2.0` Mbit/s, `75` -> `2.5` Mbit/s, `90` -> `4.0` Mbit/s.
 The exporter emits a forced key frame on stream start, on a rising `key_frame_epoch`,
@@ -516,7 +524,9 @@ exceeds `512 KiB`. Protocol FPS bounds allow `1` to `60` fps for H.264
 `sync.device_mirror.max_fps` defaults to `30` (`1` to `60`), and
 `sync.device_mirror.encode_budget_percent` defaults to `50` (`25` to `400`, share of
 one CPU core for all device encoders together). `EncodeBudgetController` measures a
-moving average of encode time per panel, scales all watched panels down equally (never
+moving average of steady-state encode time per panel (excluding one-time library
+load and encoder initialization spikes so the first frame does not throttle the
+stream), scales all watched panels down equally (never
 below `5` fps) when total load exceeds the budget, and holds the reduced scale steady
 until load falls below `80%` of the budget. The encoders run on the publisher
 thread, which also sends terminal output, so the default leaves half of that
@@ -531,7 +541,13 @@ that is less than one interval late keeps its scheduled time. While an H.264
 stream is active, the publisher waits for inbound data only until the exporter
 must look at the panel again, so the stream keeps the asked frame rate. That
 time counts from the last look: a screen that does not change keeps the usual
-wait. While one or more away devices watch a device panel, the exporter publishes
+wait. `DeviceSessionBridge` hands live frames to the exporter as shared
+`Arc<DeviceFrame>` values (avoiding redundant full-framebuffer copies on
+unchanged polls), forwards frame-arrival wakes to the publisher thread while a
+watcher is active, and notifies a registered rate listener immediately when the
+budget-adjusted demanded rate changes so the VNC session updates its source FPS
+off the UI thread without waiting for a periodic widget tick. While one or more
+away devices watch a device panel, the exporter publishes
 the budget-adjusted demanded rate through `DeviceSessionBridge` as one atomic
 value (`0` when no watcher is active), and clears it when the last watcher
 leaves, when the publisher session ends, or when the panel closes. The device

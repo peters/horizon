@@ -343,6 +343,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
         let s = Arc::clone(slot);
         Arc::new(move || s.wake())
     };
+    rt.device_exporter.set_sync_wake(Some(Arc::clone(&sync_wake)));
 
     while !slot.is_stopped() {
         let known = rt.store_id.clone().unwrap_or_default();

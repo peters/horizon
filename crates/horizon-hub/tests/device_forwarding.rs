@@ -965,3 +965,70 @@ fn h264_key_frame_epoch_keeps_rising_after_the_last_watcher_leaves() {
         "the next request must carry a larger epoch than each earlier one"
     );
 }
+
+#[test]
+fn h264_device_frames_and_acks_wake_watchers_promptly_across_multiple_windows() {
+    let (_tmp, _, hub) = start_test_hub();
+    let tok_a = issue_tok(&hub, "dev-a", "Node A", DeviceRole::Full, "node-a");
+    let tok_v1 = issue_tok(&hub, "dev-v1", "Viewer 1", DeviceRole::Full, "");
+
+    let (mut ws_a, _) = connect_client(
+        hub.local_addr(),
+        &tok_a,
+        mk_video_hello("dev-a", "node-a", DeviceRole::Full),
+    );
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::NodePublish(device_publish("node-a", vec![device_panel("node-a", "dev-1")])),
+    );
+    let (mut ws_v1, _) = connect_client(
+        hub.local_addr(),
+        &tok_v1,
+        mk_video_hello("dev-v1", "", DeviceRole::Full),
+    );
+    send_h264_watch(&mut ws_v1, "node-a", "dev-1", 0);
+    assert_eq!(recv_demand(&mut ws_a, 1).format, DeviceFrameFormat::H264 as i32);
+
+    // Let the viewer's hub session settle into mio::Poll before streaming frames.
+    std::thread::sleep(Duration::from_millis(30));
+
+    // Stream 20 H.264 frames one by one, ACKing each frame before pushing the next.
+    // Without watcher wakeup on ingest, 20 frames would stall up to 20 * 15 ms = 300 ms.
+    let started = Instant::now();
+    for rev in 1..=20u64 {
+        send_payload(
+            &mut ws_a,
+            EnvelopePayload::DeviceFrame(h264_frame("node-a", "dev-1", rev, 1, rev == 1, 256)),
+        );
+        let got = recv_frame(&mut ws_v1);
+        assert_eq!(got.frame_rev, rev);
+        send_ack(&mut ws_v1, "node-a", "dev-1", rev);
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "20 sequential H.264 frames + ACKs took {elapsed:?}; watcher wakeup or ACK drain stalled"
+    );
+
+    // Push a burst of 12 frames (exceeding the 8-frame window) and verify the first 8 arrive in
+    // one wake burst, then one ACK immediately unblocks the remaining 4 without poll sleep.
+    for rev in 21..=32u64 {
+        send_payload(
+            &mut ws_a,
+            EnvelopePayload::DeviceFrame(h264_frame("node-a", "dev-1", rev, 1, false, 256)),
+        );
+    }
+    let burst_start = Instant::now();
+    for expected in 21..=28u64 {
+        assert_eq!(recv_frame(&mut ws_v1).frame_rev, expected);
+    }
+    send_ack(&mut ws_v1, "node-a", "dev-1", 28);
+    for expected in 29..=32u64 {
+        assert_eq!(recv_frame(&mut ws_v1).frame_rev, expected);
+    }
+    let burst_elapsed = burst_start.elapsed();
+    assert!(
+        burst_elapsed < Duration::from_millis(120),
+        "12-frame burst + window reopen took {burst_elapsed:?}"
+    );
+}
