@@ -770,6 +770,15 @@ home`) only when `features.conversation_view` is enabled.
   `ConversationDelta` carrying the complete replacement (empty string to clear).
   The suggestion is untrusted display text extracted from terminal output and
   never triggers input or grants authority.
+- **Messages against the live screen (`SYNC-172`).** The home does not trust the
+  away device to know which prompt is open. `panel_input/message_guard.rs`
+  reads the live terminal before each part of a message and before its Enter.
+  An ordinary message, or its Enter up to 30 seconds later, never reaches an
+  open question, permission prompt or overlay. An own answer reaches only the
+  own-answer row of an open question. A refusal writes no byte. The state holds
+  at most 256 open messages. It gives no protection against a device with
+  **Full access** that sends single keys or marks its input as Terminal-view
+  input: such a device can operate the terminal.
 - **Composer input at the home.** While a permission prompt is open on a
   home agent panel, `evaluate_panel_input` checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`) via

@@ -1315,8 +1315,14 @@ until validated.
   untruncated fallback with a valid counter, choices and final hints.
   Check the adjacent queue marker and the existing turn and fence
   rules. Keep unmatched previews. A convincing imitation can affect
-  presentation. This recognition gives no authority to send input or
-  approve an action. Inspect the original rows in **Terminal**.
+  presentation. The read-only card sends no input. A form that proves the
+  position, the question color, the consecutive choices, the bold cursor row
+  and the bold keys gives a question card. A click there writes one digit of a
+  choice that the card shows, or the own answer of the person, and only while
+  the same question is open. Terminal output that imitates all of this can get
+  that digit or that text, the same as for the question cards of the other
+  agents. The card never approves an action. Inspect the original rows in
+  **Terminal**.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, environment, agent description, diff,
   structured fields, plan Markdown, path, title, option labels) is untrusted
@@ -1480,7 +1486,8 @@ until validated.
   starting with `ESC[200~`, continuation chunks of refused or in-flight pastes,
   their paired follow-up Enter within `PASTE_ENTER_GRACE`, and
   `PromptDecision::ReplyText`) via `validate_remote_raw_bytes`, refusing them
-  with zero PTY bytes while a permission prompt is open. Direct terminal input
+  with zero PTY bytes while a permission prompt is open. While a question is
+  open, the home accepts text only for the own-answer row (`SYNC-172`). Direct terminal input
   (option keys, bare Enter not paired with a paste, Escape, arrow keys, and
   typed characters in the terminal mirror) and hook-based `PromptAction`
   decisions retain their existing keys. `RawBytes` with

@@ -11,6 +11,7 @@ use egui::{Color32, CornerRadius, FontId, Galley, Rect, Sense, Stroke, StrokeKin
 
 use super::super::card_space::ChoiceRect;
 use super::super::card_text::{card_scale, card_size};
+use super::super::choice_confirm::answers_choice;
 use super::super::paint::paint_option_indicator;
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
@@ -205,5 +206,5 @@ pub(super) fn show_question_option(
         }
     }
 
-    (enabled && response.clicked(), choice)
+    (enabled && answers_choice(&response), choice)
 }

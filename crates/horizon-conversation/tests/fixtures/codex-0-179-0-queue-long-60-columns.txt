@@ -1,0 +1,45 @@
+[38;2;166;227;161m[39m[38;2;166;227;161m[39m[48;2;68;68;68m[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mUse your tool for asking the user a question. Ask one[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m  question: Which plan should we follow for the synthetic[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m[39m[38;2;238;238;238m  migration of the example data set? Give three options,[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[38;2;238;238;238m  and each option label must be about 12 words and each[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[38;2;238;238;238m  description about 40 words. Wait for my answer.[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[38;2;238;238;238m[39m[2m[49m• [0mI’ll present three migration plans and wait for your[0m
+  choice.
+
+[38;2;99;168;248m? Which plan should we follow for the synthetic migration of[0m
+[38;2;99;168;248m[39m  [38;2;99;168;248mthe example data set?[39m[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m  [38;2;148;226;213m• [39mStart with a representative sample and migrate the[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m    remaining records in batches — Choose records that cover[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m    common cases and unusual values. Check the sample[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m    against expected results, then migrate one batch at a[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m    time. Pause if a check fails so we can correct the[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m    mapping before it affects the next batch.[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m  [38;2;148;226;213m• [39mMigrate the entire example data set in one run and[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    verify afterward — Save a copy of the starting data,[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    apply all transformations together, then compare record[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    counts, key fields, and relationships. If validation[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    fails, restore the saved copy, correct the[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    transformation rules, and repeat the full run from the[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    same starting point.[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m  [38;2;148;226;213m• [39mRun two migration methods side by side and compare their[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    results — Apply the proposed migration and an[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    independent reference method to identical copies of the[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    example data. Compare the outputs record by record,[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    investigate differences, and accept the proposed method[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m    once every discrepancy is explained or corrected.[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[0m
+[38;2;99;168;248m[39m[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[1m[38;2;242;242;242m•[0m [2mWorking[0m [2m(15s • [0;1mesc[0;2m to interrupt)[0m[0m
+
+[2m• [0mQueued follow-up inputs
+[2m  ? [0;1m[38;2;99;168;248m1 question[0m
+    [1mshift+←[0;2m to answer[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────[0m
+[38;2;128;128;128m[1m[39m›[0m [2mAsk Codex to do anything[0m[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────[0m
+[38;2;128;128;128m[39m  [38;2;246;226;183mGPT-6.3-Astra low[39m · [38;2;171;223;167m/home/demo/work[39m · [38;2;148;226;213mUse your tool for a…[0m
+[38;2;128;128;128m[39m[38;2;246;226;183m[39m[38;2;171;223;167m[39m[38;2;148;226;213m[39m  [1m←[0m for agents · [1m?[0m for shortcuts  ⚠ [38;2;196;167;103m3 warnings[39m · [1mf2[0m to view[0m

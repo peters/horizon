@@ -1,0 +1,24 @@
+[38;2;166;227;161m[39m[48;2;68;68;68m[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mUse your tool for asking the user a question. Ask one question: Which color? Options: Red, Green,[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m  Blue. Each option has a short description. Wait for my answer.[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m[39m[0m
+[38;2;238;238;238m[48;2;68;68;68m[39m[38;2;238;238;238m[39m[2m[49m• [0mI’ll send the color choices and wait for your answer.[0m
+
+[38;2;99;168;248m? Which color?[39m[0m
+[38;2;99;168;248m[39m[0m
+[38;2;99;168;248m[39m  [38;2;148;226;213m• [39mRed — bold and warm[0m
+[38;2;99;168;248m[39m[38;2;148;226;213m[39m  [38;2;148;226;213m• [39mGreen — fresh and natural[0m
+[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m  [38;2;148;226;213m• [39mBlue — cool and calm[0m
+[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[0m
+[38;2;99;168;248m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[38;2;148;226;213m[39m[1m[38;2;138;138;138m•[0m [2mWorking[0m [2m(12s • [0;1mesc[0;2m to interrupt)[0m[0m
+
+[2m• [0mQueued follow-up inputs
+
+  [38;2;99;168;248mWhich color?[39m[0m
+[38;2;99;168;248m[39m[0m
+[38;2;99;168;248m[39m    1. Red — bold and warm[0m
+[38;2;99;168;248m[39m    2. Green — fresh and natural[0m
+[38;2;99;168;248m[39m    3. Blue — cool and calm[0m
+[38;2;99;168;248m[39m  [1m[38;2;99;168;248m› 4. [0mFig[0m
+
+  [1menter[0m submit   [1m^][0m skip   [1mshift+→[0m main prompt

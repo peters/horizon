@@ -9,8 +9,8 @@ use std::sync::Arc;
 use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Color32, CornerRadius, FontId, Galley, Key, Margin, Modifiers, PointerButton, Pos2, Rect, RichText, ScrollArea,
-    Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Color32, CornerRadius, FontId, Galley, Key, Margin, Modifiers, Pos2, Rect, RichText, ScrollArea, Sense, Stroke,
+    StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use horizon_conversation::{
     ComposerAction, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptForm,
@@ -23,7 +23,7 @@ use super::card_space::{
     show_card_choices, show_card_note,
 };
 use super::card_text::{card_scale, card_size, title_galley};
-use super::choice_confirm::ChoiceMark;
+use super::choice_confirm::{ChoiceMark, answers_choice};
 use super::prompt_plan::show_prompt_plan_box;
 use crate::mono_text::paint_mono_galley;
 use crate::overflow_cue::paint_horizontal_overflow_cue;
@@ -702,7 +702,7 @@ fn show_prompt_button_at(
 
     // Primary pointer clicks only: keyboard Enter or Space on a focused card
     // button must never activate a permission option.
-    (enabled && response.clicked_by(PointerButton::Primary), choice)
+    (enabled && answers_choice(&response), choice)
 }
 
 fn paint_needs_mark(painter: &egui::Painter, center: Pos2, scale: f32, yellow: Color32) {

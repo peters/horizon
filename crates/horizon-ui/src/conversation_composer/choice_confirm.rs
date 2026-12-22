@@ -104,6 +104,13 @@ pub(super) fn keep_readable_answers(
     });
 }
 
+/// True for one click on a choice. The next question of a form can take the
+/// place of the answered one between the two clicks of a double click. The
+/// second click then belongs to the answered question, not to this choice.
+pub(super) fn answers_choice(response: &egui::Response) -> bool {
+    response.clicked() && !response.double_clicked() && !response.triple_clicked()
+}
+
 /// The choice that waits for its second key press.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MarkedChoice {

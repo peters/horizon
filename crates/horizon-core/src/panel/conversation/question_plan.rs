@@ -121,6 +121,14 @@ pub fn follow_up_steps(
     state: PanelAgentState,
     write: DelayedWrite,
 ) -> Vec<CheckedWriteStep> {
+    // Codex chooses the option under the cursor with Enter, so the cursor must
+    // be on the person's own answer.
+    if let (AgentKind::Codex, PanelAgentState::QuestionOpen(form @ QuestionCardForm::SingleSelect { .. })) =
+        (kind, state)
+    {
+        let row = QuestionFocus::OwnAnswer;
+        return vec![step(write, ExpectedPanelStates::QuestionRow { form, row })];
+    }
     let PanelAgentState::QuestionOpen(form @ QuestionCardForm::MultiSelect { .. }) = state else {
         return vec![step(write, ExpectedPanelStates::for_message_enter(state, kind))];
     };
@@ -133,7 +141,7 @@ pub fn follow_up_steps(
         | AgentKind::Pi
         | AgentKind::Grok => QuestionFocus::Choice,
     };
-    let enter_on_row = ExpectedPanelStates::MultiSelectRow { form, row };
+    let enter_on_row = ExpectedPanelStates::QuestionRow { form, row };
     match (action, kind) {
         // Enter on the typed answer only ticks it. Go to the Submit row first.
         (ComposerAction::Submit { .. }, AgentKind::Claude) => vec![

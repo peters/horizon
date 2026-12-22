@@ -608,7 +608,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   line. A digit answers the open tab, and Claude Code then shows the next tab.
   When all tabs are answered, the `Submit answers` / `Cancel` screen becomes a
   review card with one `<tab>: <answer>` row for each tab and `Submit` as the
-  active tab. On every question tab and review screen, the highlighted option
+  active tab. The choices do not repeat these rows. If the reader cannot
+  prove the rows, the text of the review stays in the first choice. On every question tab and review screen, the highlighted option
   always equals the terminal's `❯` cursor row (with no local UI override); if
   the cursor row cannot be determined with certainty, no option is highlighted
   and `Enter` is not offered or forwarded. A multi-select tab is a card with
@@ -658,6 +659,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   character of a question box between the rules is content. Outside the rules
   it shows that the prompt is a question. When an option label ends because
   the first word of the next row had no room, that row is part of the label.
+  Claude Code 2.1.355 keeps two free columns at the right edge in some rows, and
+  the check permits this.
   A row that had room, such as a key hint, is not. A wrapped command row
   stays a separate row, because the terminal does not show if a line break is
   part of the command. The card thus never changes the text that the person
@@ -2881,7 +2884,10 @@ open. A blocking choice card would take keys that belong to a new message.
 - In the 80 rows before the box, require the same number of consecutive
   question previews below the last person or agent marker. Each preview
   starts with `? ` in the first column. Join its indented continuations.
-  Skip its list of choices. One activity row can separate the previews
+  Skip its list of choices. Codex 0.179 leaves an empty row between the
+  choices when a choice needs more than one row, and two or more empty
+  rows between the message of the person and the first preview. Accept
+  both. One activity row can separate the previews
   from the queue. The spinner alternates between `•` and `◦`.
   The label starts with a letter. It can change or end in spaces.
   Check the final duration and the exact interrupt hint. For a cut
@@ -2942,7 +2948,8 @@ open. A blocking choice card would take keys that belong to a new message.
   of the terminal, so a reader of the document must not find the notice
   from its words. A remaining partial preview, a fence,
   tool output and a plain-text copy keep their text.
-  A fully opened form has the title **Question in Terminal**.
+  A fully opened form is a question card, or a read-only card with the
+  title **Question in Terminal** (`CONV-128`).
 - A Device Sync client without a terminal keyboard cannot press the
   shortcut of the notice (SYNC-170). The home sends the count in
   `ConversationBlock.waiting_questions` (field `7`) on the divider block.
@@ -2994,8 +3001,9 @@ open. A blocking choice card would take keys that belong to a new message.
   `Enter` checks as a new prompt. Check the same group again before
   the delayed key. An interrupt, a different group, unread output or
   an open form cancels the key. The message has no option digit.
-  Use **Terminal** to answer the questions. On an away desktop,
-  the form can switch the panel to the terminal fallback.
+  Answer the questions in the card of the open form (`CONV-128`). When
+  the form is not proven, use **Terminal**. On an away desktop, such a
+  form can switch the panel to the terminal fallback.
 - The question list scrolls in the same space as the body of other cards.
   The title and **Answer** stay outside the list. A countdown update
   keeps the scroll position. A different group cancels a held click.
@@ -3033,11 +3041,60 @@ sending anything. After a successful write, the one-second opening
 guard in CONV-127 takes over. The away desktop keeps its own delivery
 checks.
 
+#### One click gives one answer (CONV-161)
+
+A click on a choice, **Submit** or **Skip** answers the card. The next card of
+the same form can come to the same place before the second click of a double
+click. That click is for the card that the person answered. Therefore the
+second and third click of a double or triple click do not answer. Two clicks
+at different places are not a double click, so a fast change of two ticks
+stays possible. The rule is only for choices. A click on **Answer** of a
+waiting question or on **Open terminal view** selects no answer.
+
+A question card always has text. If the reader proves a question but cannot
+read its rows, the card says `Open Terminal view to answer.` and has the
+button **Open terminal view**.
+
 #### The open Codex form (CONV-128)
 
-The open form already has a read-only card with **Open terminal view**.
-Copying its choices into the preceding reply changes who appears to have
-said them. Keep that card and stop the reply at the queue marker.
+Before, the open form had only a read-only card with **Open terminal
+view**. After **Answer**, the person had to go to **Terminal** to choose.
+On an away device without a terminal there was no answer at all. Thus
+the open form of Codex 0.179 is a question card with its choices when
+the screen proves the form. The proof is all of these items:
+
+- the queue marker, one empty row, and an optional dim position such as
+  `1 of 2`;
+- the question in the color of the queue, with an indent of two spaces;
+- choices with consecutive numbers from 1, exactly one of them with the
+  cursor in bold, and `Other` as the last choice;
+- the complete submit, skip and navigation keys in bold, and nothing
+  below them.
+
+The keys were tried in Codex 0.179.0:
+
+- The digit of a choice chooses it and submits it. One write holds one
+  digit, thus a click cannot choose a different row.
+- On the `Other` row a digit is text. The card then writes `Up`
+  (`\x1b[A`) and the digit in one write.
+- An own answer writes the digit of `Other` and the bracketed paste in
+  one write. `Enter` chooses the row with the cursor. Thus the `\r` goes
+  out only when the terminal shows the same question with the cursor on
+  the `Other` row. The check runs for not more than 3 seconds. Without
+  this proof, no `\r` goes out, the draft comes back, and the card shows
+  why.
+- When the `Other` row already holds text, the card takes no own answer,
+  because a second paste would join the first one.
+- The position is a label. It is not a button, because Codex uses
+  different keys for the first and the last question.
+- `Esc` closes the form and does not stop the agent, so the card shows
+  no **Stop**.
+
+A screen that is surely the open form but does not prove each choice
+keeps the read-only card **Question in Terminal**. Copying the choices
+into the preceding reply changes who appears to have said them. Thus
+the reply always stops at the queue marker. The rules below apply to
+the read-only card.
 
 Read the original rows before menu cleanup removes a selected option.
 Require an exact, uncut match to the trailing fallback text, a valid
@@ -3052,7 +3109,7 @@ empty and shows only the submit, skip and main prompt hints. Accept this
 form with two empty rows below the queue marker. A question text that
 contains ` of ` is not a position. A cut menu or different shortcuts
 can still leave extra text in the reply. The terminal stays available
-for answering. The reader adds no buttons, input bytes or wire fields.
+for answering. The question card uses the wire fields that exist.
 
 #### One send at a time in each composer (CONV-23)
 
@@ -3880,7 +3937,9 @@ For the rows of an approval prompt in `CONV-30`, run
 command with a gutter gives a typed prompt with the exact command, also when a
 command row starts with `│` or is empty, and no question card. A gutter that
 is missing on one row stays in the command. A frame outside the dashed rules
-gives no approval prompt. A wrapped option label is complete, and a key hint
+gives no approval prompt. A wrapped option label is complete, also in a
+60-column recording of Claude Code 2.1.355 with a five-row label
+(`a_long_answer_is_complete_in_a_narrow_panel`), and a key hint
 below an option stays out of the label.
 
 For the background terminal rows of `CONV-107`, run
@@ -4296,6 +4355,10 @@ opens the form and keeps the draft. Run
 `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- codex_queue`
 for the recorded bytes, a wrapped question and an incomplete group.
 The incomplete group must keep its text and give no action.
+`a_question_directly_after_the_message_gives_the_notice` and
+`choices_of_several_rows_give_the_notice` read two Codex 0.179.0 screens:
+a question that is the first output of a turn, and long choices at 60
+columns. Each screen gives the card and no row of the question in the reply.
 The `codex_queue_background_note_*` tests read two Codex 0.178 screens
 with a note on a background terminal. The card and the divider must
 be the same as without the note. A note with a wrong count, a wrong
@@ -4333,6 +4396,14 @@ Try the button while the status symbol moves. The two local redraw tests
 limit the number of layout passes to one to exercise the case where
 the reader finishes in a later frame. They check the exact bytes and
 the draft, including a digit typed during the check.
+
+For the question card of CONV-128, run
+`cargo nextest run -p horizon-conversation -p horizon-core -- codex_queue_form`.
+The tests read recorded Codex 0.179.0 screens. Each choice writes its own
+digit. An own answer gets its `Enter` only on the `Other` row. The boundary
+cases are a cursor on a choice, a different question, the waiting group and a
+closed form: no `Enter` goes out and the draft stays. A form with a changed row
+gives no choices.
 
 For CONV-128, follow [CV-133](../testing/procedures/conversation-view.md).
 Compare the reply before and after the form opens. Check the fallback
@@ -4891,6 +4962,15 @@ For divider labels, `divider_label_is_searchable_text_of_the_agent` and
 The part of the notice that the reader removed gives no match.
 In a narrow panel, the last match in a long review label stays above the
 next reply. The same word keeps its highlight after a width change.
+
+`second_click_of_a_double_click_does_not_answer_the_next_card` answers a
+question with one click, puts a second question at the same place, and checks
+that the second click sends nothing and that a later click answers.
+`a_question_without_readable_rows_says_what_to_do` checks the text of a card
+without readable rows. The review documents in
+`crates/horizon-conversation/tests/fixtures/documents/` have the answers only
+in the review rows. `a_space_in_the_code_colour_stays_outside_the_code_of_a_plan`
+checks a space that Claude Code paints in the code colour.
 
 ## Rollout
 

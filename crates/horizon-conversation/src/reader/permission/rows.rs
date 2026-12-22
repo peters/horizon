@@ -11,8 +11,8 @@ use crate::reader::wrap::{first_word_display_width, str_display_width as display
 
 const COMMAND_GUTTER: &str = " │";
 
-/// Claude Code and Codex keep one free column at the right edge.
-const RIGHT_MARGIN: usize = 1;
+/// Claude Code and Codex keep one or two free columns at the right edge.
+const RIGHT_MARGIN: usize = 2;
 
 /// The rows between the outer dashed rules above the options.
 fn ruled_rows(above: &[String]) -> Option<Range<usize>> {

@@ -79,7 +79,7 @@ fn sync_title_permission_does_not_compete_with_waiting_or_open_questions() {
             .conversation()
             .current()
             .expect("read");
-        assert_eq!(horizon_core::active_question(Some(&doc)).is_some(), index < 3);
+        assert!(horizon_core::active_question(Some(&doc)).is_some(), "frame {index}");
         assert!(app.panel_prompt_state(id).is_none());
         if let Some(catalog) = app.next_sync_catalog() {
             assert!(catalog.panels[0].active_prompt.is_none());

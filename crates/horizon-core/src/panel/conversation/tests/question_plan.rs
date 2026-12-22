@@ -60,7 +60,7 @@ fn first_bytes(action: &ComposerAction, kind: AgentKind, state: PanelAgentState)
 
 /// Send `action` in the first of `states`, then show the other states at their
 /// time offsets. Returns the writes and the reason of a stop.
-fn play(
+pub(super) fn play(
     action: &ComposerAction,
     kind: AgentKind,
     start: PanelAgentState,
@@ -93,7 +93,7 @@ fn play(
     (written, None)
 }
 
-fn message(text: &str) -> ComposerAction {
+pub(super) fn message(text: &str) -> ComposerAction {
     ComposerAction::Submit {
         text: text.to_owned(),
         attachments: Vec::new(),

@@ -481,3 +481,45 @@ fn codex_queue_rejects_malformed_waiting_cards() {
     answered.tabs[0].answered = true;
     assert_eq!(QuestionCardForm::from_question(&answered), QuestionCardForm::Fallback);
 }
+
+/// Codex 0.179.0 asked at once, so only the person's message stands above the
+/// first preview, with more than one blank row between them.
+#[test]
+fn a_question_directly_after_the_message_gives_the_notice() {
+    let screen = include_str!("fixtures/codex-0-179-0-queue-after-message.txt");
+    let doc = build(
+        AgentKind::Codex,
+        &TerminalLines::from_raw_lines(0, screen.lines()),
+        None,
+    );
+    assert_eq!(doc.validate(), Ok(()));
+    let [.., person, question] = doc.blocks.as_slice() else {
+        panic!("{doc:?}");
+    };
+    assert!(matches!(person.body, BlockBody::Person(_)), "{doc:?}");
+    let BlockBody::Question(question) = &question.body else {
+        panic!("{doc:?}");
+    };
+    assert_eq!(question.title, "The agent asks 1 question");
+    assert_eq!(question.tabs[0].title, "Which color?");
+}
+
+/// Codex 0.179.0 leaves a blank row between choices that need several rows.
+#[test]
+fn choices_of_several_rows_give_the_notice() {
+    let screen = include_str!("fixtures/codex-0-179-0-queue-long-60-columns.txt");
+    let doc = build(
+        AgentKind::Codex,
+        &TerminalLines::from_raw_lines(0, screen.lines()),
+        None,
+    );
+    assert_eq!(doc.validate(), Ok(()));
+    let Some(BlockBody::Question(question)) = doc.blocks.last().map(|block| &block.body) else {
+        panic!("{doc:?}");
+    };
+    assert_eq!(
+        question.tabs[0].title,
+        "Which plan should we follow for the synthetic migration of the example data set?"
+    );
+    assert!(!format!("{:?}", &doc.blocks[..doc.blocks.len() - 1]).contains("two migration methods"));
+}
