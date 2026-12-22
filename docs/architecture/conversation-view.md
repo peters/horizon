@@ -448,6 +448,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   shows code in a reply without its backticks, so a reply with the same
   words stays a reply. Limit: a background command row without styles stays
   text of a reply.
+  A command that the person runs with `!` has the header `• You ran`. It
+  becomes a `Shell (you)` call, as in Claude Code, because the agent did not
+  run it. It needs the same style as `• Started`.
 
   A Codex hook can fail before or after a successful answer. The same
   words can occur in the answer. Read `• Hook failed` at column zero as
@@ -3599,6 +3602,9 @@ lines, and two `Started` rows, an `Interacted with` row and a `Ran` row are
 four calls in one tool row group. A reply that starts with `Started` or
 `Interacted with`, with a dim bullet, without backticks or with a backtick
 in the default color, stays a reply.
+`a_command_of_the_person_is_not_a_reply` checks a `You ran` row that passes
+and one that fails. `a_reply_that_begins_with_you_ran_stays_a_reply` checks
+the same words with a dim bullet and without styles.
 
 For `CONV-146`, run
 `cargo nextest run -p horizon-conversation --test claude_collapsed_rows`. The

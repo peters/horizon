@@ -7,6 +7,7 @@
 //! more files has a `  └ path (+a -r)` row for each file. A web action is
 //! one row with a bold label from a fixed set.
 
+use crate::model::PERSON_SHELL_TOOL_NAME;
 use std::borrow::Cow;
 
 use super::LineFormatState;
@@ -22,7 +23,9 @@ use crate::reader::program_notices::strip_program_key_hint_plain_and_raw;
 
 const BULLET: &str = "• ";
 const COMMAND_RAIL: &str = "  │";
-const COMMAND_VERBS: [&str; 3] = ["Ran", "Running", "Started"];
+const COMMAND_VERBS: [&str; 4] = ["Ran", "Running", "Started", PERSON_SHELL_TOOL_NAME];
+/// The label of a command that the person ran with `!` in the input box.
+const PERSON_COMMAND_LABEL: &str = "You ran";
 /// The verb of a command that Codex left running in a background terminal.
 /// The shared verb list does not have it, because a reply of another agent
 /// can start with the same word. Only the styled tool header proves it.
@@ -62,10 +65,14 @@ pub(super) fn codex_tool_header(
     if let Some(action) = web_action(rest, terminal_line).or_else(|| interaction(rest, terminal_line)) {
         return Some(action);
     }
-    let (verb, arg) = split_verb_arg(rest, AGENT_TOOL_VERBS, false)
+    let (verb, arg) = person_command(rest)
+        .or_else(|| split_verb_arg(rest, AGENT_TOOL_VERBS, false))
         .or_else(|| split_verb_arg(rest, &[BACKGROUND_COMMAND_VERB], true))?;
     if verb.eq_ignore_ascii_case(BACKGROUND_COMMAND_VERB) && !is_codex_styled_tool_header(terminal_line, &verb, &arg) {
         return None;
+    }
+    if verb == PERSON_SHELL_TOOL_NAME {
+        return is_codex_styled_tool_header(terminal_line, PERSON_COMMAND_LABEL, &arg).then_some((verb, arg));
     }
     let mut next = idx + 1;
     if is_verb(&verb, &COMMAND_VERBS) {
@@ -263,6 +270,13 @@ fn web_action(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
         detail
     };
     Some(((*label).to_owned(), detail.to_owned()))
+}
+
+/// Read `• You ran <command>`, the row of a command that the person ran.
+/// The caller proves the style, because a reply can start with these words.
+fn person_command(rest: &str) -> Option<(String, String)> {
+    let command = trim_spaces(rest.strip_prefix(PERSON_COMMAND_LABEL)?.strip_prefix(' ')?);
+    (!command.is_empty()).then(|| (PERSON_SHELL_TOOL_NAME.to_owned(), command.to_owned()))
 }
 
 /// Read the row that sends input to a background terminal:

@@ -319,3 +319,37 @@ fn unstyled_background_command_stays_a_reply() {
         assert!(calls(&doc).is_empty(), "{header:?}: {doc:#?}");
     }
 }
+
+/// A command that the person ran with `!`. Codex 0.179 writes a red bullet
+/// when the command fails.
+#[test]
+fn a_command_of_the_person_is_not_a_reply() {
+    for color in [1, 2] {
+        let ran = format!(
+            "\x1b[1;38;5;{color}m•\x1b[0m \x1b[1mYou ran\x1b[0m \x1b[38;2;137;180;250mprintf\x1b[38;2;205;214;244m a.png\x1b[39m"
+        );
+        let doc = document(&[&ran, RAN_NEXT, "\x1b[2m  └ first.png\x1b[0m", "", RAN]);
+        assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{doc:#?}");
+        assert_eq!(
+            calls(&doc),
+            [
+                &call("Shell (you)", "printf a.png\nprintf b", &["first.png"]),
+                &call("Ran", "printf a", &[]),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_reply_that_begins_with_you_ran_stays_a_reply() {
+    for row in [
+        "\x1b[2m• \x1b[0mYou ran the pump twice.",
+        "\x1b[2m• \x1b[0;1mYou ran\x1b[0m the pump twice.",
+        "\x1b[2m• \x1b[0;1mYou ran\x1b[0m \x1b[38;2;166;227;161mpump\x1b[0m twice.",
+        "• You ran pump",
+    ] {
+        let doc = document(&[row, "", "  \x1b[2m└ first\x1b[0m"]);
+        assert!(agent_text(&doc).contains("You ran"), "{row:?} {doc:#?}");
+        assert!(calls(&doc).is_empty(), "{doc:#?}");
+    }
+}

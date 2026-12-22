@@ -221,7 +221,7 @@ pub fn questions_waiting_label(count: u8) -> String {
 /// notices emitted by agent programs.
 pub const BACKGROUND_NOTICE_TOOL_NAME: &str = "Background";
 
-/// A shell command the person ran directly from the Claude Code prompt.
+/// A shell command the person ran directly from the prompt of the agent program.
 pub(crate) const PERSON_SHELL_TOOL_NAME: &str = "Shell (you)";
 
 /// One tool invocation inside a [`BlockBody::ToolRun`].
