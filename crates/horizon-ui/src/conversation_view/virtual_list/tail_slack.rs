@@ -21,6 +21,10 @@ const REDRAW_CONTENT_FRACTION: f32 = 0.4;
 /// Frame time in seconds that an agent can use to draw removed text again.
 pub(in crate::conversation_view) const REDRAW_SECONDS: f64 = 0.2;
 
+/// Growth of the space that is only rounding. The scroll area puts the offset on
+/// its grid, and each frame would add that difference to the space.
+const ROUNDING_PX: f32 = 0.1;
+
 /// Space below the last block and the text that it holds in place.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct TailSlack {
@@ -108,6 +112,11 @@ impl VirtualListState {
             return None;
         }
         let slack = (wanted - (self.total_height() + content_pad_y - viewport_height)).max(0.0);
+        let slack = if slack > before && slack <= before + ROUNDING_PX {
+            before
+        } else {
+            slack
+        };
         if slack > before + 0.5 {
             self.tail_slack.grown_at = now;
         }
