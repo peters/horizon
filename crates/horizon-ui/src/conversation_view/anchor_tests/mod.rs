@@ -4,7 +4,9 @@
 //! and zero idle repaint requests.
 
 mod causes;
+mod changed_ids;
 mod embed_convergence;
+mod end_space;
 mod layout_and_property;
 mod paged_history;
 mod reading_position;

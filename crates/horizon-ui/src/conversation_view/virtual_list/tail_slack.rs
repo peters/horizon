@@ -25,6 +25,8 @@ pub(in crate::conversation_view) const REDRAW_SECONDS: f64 = 0.2;
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct TailSlack {
     height: f32,
+    /// Space that the held text needs, without the limit for a view at rest.
+    needed: f32,
     /// First visible block of the last painted frame. `None` at the start of
     /// the conversation, where a shorter end moves no text.
     place: Option<ScrollAnchor>,
@@ -42,6 +44,7 @@ impl VirtualListState {
     /// Forget the held text, for example when the person asks for the end.
     pub(super) fn clear_tail_slack(&mut self) {
         self.tail_slack.height = 0.0;
+        self.tail_slack.needed = 0.0;
         self.tail_slack.place = None;
     }
 
@@ -96,7 +99,8 @@ impl VirtualListState {
         scroll_pad_top: f32,
         now: f64,
     ) -> Option<f64> {
-        let before = std::mem::take(&mut self.tail_slack.height);
+        self.tail_slack.height = 0.0;
+        let before = std::mem::take(&mut self.tail_slack.needed);
         let place = self.tail_slack.place?;
         self.find_slot(place.block_id)?;
         let wanted = self.restore_anchor(place, scroll_pad_top, super::AnchorRestoreMode::ExactPx);
@@ -111,6 +115,7 @@ impl VirtualListState {
         let left = REDRAW_SECONDS - (now - self.tail_slack.grown_at);
         let is_too_large = self.follow_tail && slack > at_rest;
         self.tail_slack.height = slack;
+        self.tail_slack.needed = slack;
         if is_too_large && left <= 0.0 {
             self.tail_slack.height = at_rest;
             self.pending_scroll_to_bottom = true;

@@ -158,3 +158,75 @@ impl ActivePlaceHold {
         self.is_quiet = false;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::ResolvedTheme;
+
+    fn document() -> Arc<ConversationDocument> {
+        Arc::new(ConversationDocument::from_parts(true, Vec::new(), None, 1, Vec::new()))
+    }
+
+    fn hold_with_a_painted_document() -> PlaceHold {
+        let mut hold = PlaceHold::default();
+        hold.note_shown(&document(), HistoryExtentInput::default());
+        hold
+    }
+
+    fn metrics() -> ConversationMetrics {
+        ConversationMetrics::for_view(760.0, 1.0, ResolvedTheme::Dark)
+    }
+
+    #[test]
+    fn a_view_without_a_painted_document_has_nothing_to_hold() {
+        let mut hold = PlaceHold::default();
+        assert!(!hold.start(false));
+        assert!(!hold.hold_tail(true));
+        assert!(hold.held().is_none());
+    }
+
+    #[test]
+    fn a_hold_at_the_end_is_over_after_the_time_of_one_redraw() {
+        let mut hold = hold_with_a_painted_document();
+        assert!(hold.hold_tail(true));
+        assert_eq!(hold.note_frame(metrics(), 10.0), Some(REDRAW_SECONDS));
+        assert!(hold.hold_tail(true));
+        assert!(hold.held().is_some());
+        assert_eq!(hold.note_frame(metrics(), 10.0 + REDRAW_SECONDS + 0.01), Some(0.0));
+        assert!(!hold.hold_tail(true));
+        assert!(hold.held().is_none());
+    }
+
+    #[test]
+    fn a_hold_at_the_end_is_over_when_the_text_is_back() {
+        let mut hold = hold_with_a_painted_document();
+        assert!(hold.hold_tail(true));
+        assert!(!hold.hold_tail(false));
+        assert!(hold.held().is_none());
+    }
+
+    #[test]
+    fn a_changed_document_starts_the_quiet_time_again() {
+        let mut hold = hold_with_a_painted_document();
+        assert!(hold.start(false));
+        let active = hold.active_mut().expect("an active hold");
+        active.exhausted = true;
+        active.is_quiet = true;
+        active.complete_since = Some(3.0);
+        let next = document();
+        assert!(active.is_unchecked(&next));
+        active.note_checked(&next, PlaceFit::Partial);
+        assert!(!active.is_unchecked(&next));
+        assert!(!active.exhausted && !active.is_quiet && active.complete_since.is_none());
+    }
+
+    #[test]
+    fn another_conversation_does_not_show_the_last_document() {
+        let mut hold = hold_with_a_painted_document();
+        assert!(hold.start(false));
+        hold.forget();
+        assert!(hold.held().is_none());
+        assert!(!hold.start(false));
+    }
+}
