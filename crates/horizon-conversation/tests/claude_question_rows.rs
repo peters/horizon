@@ -3,7 +3,7 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, Question, QuestionFocus};
+use horizon_conversation::{AgentKind, BlockBody, PermissionPrompt, Question, QuestionFocus};
 
 macro_rules! screen {
     ($name:literal) => {
@@ -127,4 +127,80 @@ fn a_reply_with_a_list_and_a_table_is_not_a_question() {
         let text = format!("{:?}", doc.blocks);
         assert!(text.contains("Sow the seeds"), "row {end}: {text}");
     }
+}
+
+/// A full repaint moves the old screen into the history. The form that is
+/// open now is the last one, also when the two forms look the same.
+#[test]
+fn an_older_form_in_the_history_is_not_the_open_question() {
+    let forms = [
+        screen!("multi-open"),
+        screen!("multi-own-empty"),
+        screen!("multi-own-filled"),
+        screen!("multi-own-left"),
+        screen!("multi-submit-row"),
+        screen!("single-own-empty"),
+        screen!("tabs-open"),
+        screen!("tabs-second"),
+        screen!("tabs-next-row"),
+        screen!("tabs-review"),
+    ];
+    for old in forms {
+        for open in forms {
+            assert_eq!(question(&format!("{old}\n{open}")), question(open));
+            assert_eq!(question(&format!("{old}\n\n{old}\n\n\n{open}")), question(open));
+        }
+    }
+}
+
+fn command_permission(command: &str) -> String {
+    let rule = "─".repeat(60);
+    format!(
+        "{rule}\n Bash command\n\n   {command}\n   Run it\n\n This command requires approval\n\n \
+         Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n"
+    )
+}
+
+fn permission(screen: &str) -> Option<PermissionPrompt> {
+    let doc = build(
+        AgentKind::Claude,
+        &TerminalLines::from_raw_lines(0, screen.lines()),
+        None,
+    );
+    assert_eq!(doc.validate(), Ok(()));
+    let question = doc
+        .blocks
+        .iter()
+        .any(|block| matches!(block.body, BlockBody::Question(_)));
+    assert!(!question, "a question card hides the permission: {:?}", doc.blocks);
+    doc.permission_prompt
+}
+
+/// The digit 1 approves a command. The card must thus never show an older
+/// question or an older command while a permission is open.
+#[test]
+fn an_older_form_in_the_history_is_not_the_open_permission() {
+    let open = command_permission("rm two.txt");
+    let expected = permission(&open);
+    assert!(expected.is_some());
+    for old in [
+        screen!("multi-open"),
+        screen!("single-own-empty"),
+        &command_permission("sleep 1"),
+    ] {
+        assert_eq!(permission(&format!("{old}\n{open}")), expected);
+    }
+    let old = command_permission("sleep 1");
+    for open in [screen!("multi-open"), screen!("tabs-second")] {
+        assert_eq!(question(&format!("{old}\n{open}")), question(open));
+    }
+}
+
+/// A command can print the text of a key row. The card still shows all of it.
+#[test]
+fn a_command_that_prints_a_key_row_stays_complete() {
+    let command = "rm one.txt\n   Esc to cancel · Tab to amend\n   ────────────────────\n   rm two.txt";
+    let prompt = permission(&command_permission(command)).expect("permission");
+    let code = prompt.code.expect("command").text;
+    assert!(code.contains("rm one.txt") && code.contains("rm two.txt"), "{code}");
 }

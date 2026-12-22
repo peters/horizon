@@ -1,6 +1,6 @@
 //! Interactive trailing question card and answer-review parser for Claude Code.
 
-use super::is_result_hook;
+use super::{ends_earlier_form, is_result_hook};
 use crate::QuestionFocus;
 use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine, clamp_utf8, push_bounded};
@@ -145,6 +145,7 @@ fn question_tail_start(lines: &[String], last_idx: usize) -> usize {
                     .iter()
                     .any(|g| s.starts_with(g) && s[g.len()..].starts_with(' '))
                 || is_result_hook(s)
+                || ends_earlier_form(&lines[..=last_idx], i)
                 || ((t == "❯" || s.starts_with("❯ "))
                     && parse_option(s).is_none()
                     && !(is_submit_row_with_cursor(s) && follows_checkbox_row(&lines[..i])))

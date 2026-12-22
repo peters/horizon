@@ -455,6 +455,8 @@ answer that the card did not show is a defect of the highest priority.
    answer. Go back to Conversation view and click an option.
 
    Result: The option gets a tick. No digit goes into the answer row.
+   Change the height of the panel two times while a form is open. The card
+   shows the form that is at the end of the terminal.
 
 5. Ask for one harmless command and one file edit in a mode that asks for
    permission. Read the card. Click the answer that refuses.

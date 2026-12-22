@@ -3498,6 +3498,24 @@ can still occupy the field below it (`CONV-102`). The `Starting` state covers
 the short window where a document exists before the process starts
 (`AgentProcessLife::NotStarted`).
 
+#### An older form above the open form
+
+A full repaint can move an old Claude Code form into the history, directly
+above the form that is open now. The digit `1` is `Red` in one form and
+approves a command in the other. The card must thus never show the older form.
+
+The reader looks for the open form only below the key row of the form before
+it. A key row starts with `Esc to cancel`, `Enter to select` or
+`↑/↓ to navigate`, contains `Esc to cancel`, and has a rule from the first
+column as the next row with text. The rule is necessary, because a command can
+print the text of a key row. Claude Code indents the text of a command, so that
+text cannot hide the lines above it. The rule applies to questions and to
+permission prompts.
+
+Limits: when a narrow terminal breaks the key row inside `Esc to cancel`, the
+reader does not find the end of the older form. The rule applies to Claude Code
+only.
+
 #### Submit of a multi-select question
 
 In Claude Code, `Enter` on an option row or on the own-answer row of a
@@ -4689,6 +4707,10 @@ For a reply with a list and a table, run
 Claude Code 2.1.355 to each row below the start of its table. No read gives a
 question, and the list stays in the reply. The other tests of the file are the
 boundary: the real forms stay questions.
+`an_older_form_in_the_history_is_not_the_open_question` and
+`an_older_form_in_the_history_is_not_the_open_permission` put an older form
+above each open form: the card is equal to the card without the older form.
+`a_command_that_prints_a_key_row_stays_complete` is the boundary case.
 
 For the question card of CONV-128, run
 `cargo nextest run -p horizon-conversation -p horizon-core -- codex_queue_form`.

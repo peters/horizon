@@ -3,6 +3,7 @@
 mod blank_marker;
 mod collapsed_row;
 mod continued;
+mod earlier_form;
 mod growing;
 pub(crate) mod history;
 mod input_box;
@@ -44,6 +45,7 @@ use crate::reader::{OpenReply, ParseWindow};
 pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index, promote_indented_tool_calls};
 use collapsed_row::promote_collapsed_tool_row;
+pub(crate) use earlier_form::ends_earlier_form;
 use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
     CompactedPathNote, dedup_claude_redraw_turns, preprocess_claude_history,
