@@ -301,11 +301,11 @@ impl ActiveBlock {
             if is_wrapped && last.opening_row_end.is_some_and(|end| end.get() == last.text.len()) {
                 last.opening_row_end = None;
             }
-            let use_newline =
-                should_join_with_newline(last, text, *last_len, quoted, flow, fence.force_newline || *last_table);
             let continuation = table.cloned().unwrap_or_else(|| {
                 RawParagraph::new_with_kind(text, terminal_line, false, is_table, last.prose_color())
             });
+            let force_newline = fence.force_newline || *last_table || (!is_wrapped && continuation.has_painted_task(0));
+            let use_newline = should_join_with_newline(last, text, *last_len, quoted, flow, force_newline);
             let separator = if use_newline {
                 "\n"
             } else if !last_code

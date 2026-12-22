@@ -638,10 +638,18 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
     let trimmed = &raw_line[padding..];
     let observed = para.list_indent(line_start);
     let indent = padding + observed;
+    // The programs draw the marker of the last item before its text.
+    let is_last = line_end == para.text.len();
+    let is_empty_item = is_last && matches!(trimmed, "-" | "•" | "◦");
     let after_marker = ["- ", "• ", "◦ "]
         .into_iter()
         .find_map(|prefix| trimmed.strip_prefix(prefix))
-        .or_else(|| (observed > 0 && trimmed.starts_with(['☑', '☐'])).then_some(trimmed));
+        .or_else(|| is_empty_item.then_some(""))
+        .or_else(|| {
+            let is_task =
+                trimmed.starts_with(['☑', '☐']) && (observed > 0 || para.has_painted_task(line_start + padding));
+            is_task.then_some(trimmed)
+        });
     if let Some(item) = after_marker {
         let task = strip_task_marker(item);
         return ClassifiedLine::ListItem {
@@ -658,8 +666,11 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
     }
 
     let digits_len = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    // A plain number with a full stop can be a reply. An item has a color.
+    let is_empty_number =
+        is_last && &trimmed[digits_len..] == "." && para.painted_head(line_start + padding) == Some(trimmed);
     if digits_len > 0
-        && trimmed[digits_len..].starts_with(". ")
+        && (is_empty_number || trimmed[digits_len..].starts_with(". "))
         && let Ok(number) = trimmed[..digits_len].parse::<u64>()
     {
         // CommonMark accepts up to nine digits. A numeric start loses any padding.
@@ -667,7 +678,7 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
         let (kind, marker_len) = if digits_len > 9 || (digits_len > 1 && trimmed.starts_with('0')) {
             (ListKind::Literal, 0)
         } else {
-            (ListKind::Ordered(number), digits_len + 2)
+            (ListKind::Ordered(number), (digits_len + 2).min(trimmed.len()))
         };
         return ClassifiedLine::ListItem {
             indent,

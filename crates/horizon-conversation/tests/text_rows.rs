@@ -4,7 +4,7 @@
 //! synthetic requests.
 
 use horizon_conversation::document::{IncrementalDocumentBuilder, build, build_paged_document};
-use horizon_conversation::model::{AgentKind, ConversationDocument};
+use horizon_conversation::model::{AgentKind, BlockBody, ConversationDocument, Node};
 use horizon_conversation::reader::TerminalLines;
 use outline::outline;
 
@@ -172,11 +172,126 @@ fn a_block_that_ends_with_a_path_in_a_call_stays_code() {
     assert_eq!(code(AgentKind::Codex, &reply).len(), 1);
 }
 
+/// Codex breaks an inline name after a slash. The next row then has only the
+/// color of the name, until the text after the name arrives.
+#[test]
+fn a_streamed_codex_sentence_with_a_name_on_two_rows_stays_text() {
+    let accent = "\x1b[0;38;2;166;227;161m";
+    let request =
+        "\x1b[1;2m› \x1b[0mWalk to the shed and count all the tools, then tell me which beds need water today";
+    for (reply, blocks) in [
+        (
+            format!(
+                "  Checks: {accent}npm run lint:garden\x1b[0m and {accent}npx garden-check --config --verbose beds/\x1b[0m\n  \
+                 {accent}north.garden.ts/garden/test/northBedWaterRestSoil/\x1b[0m"
+            ),
+            0,
+        ),
+        (
+            format!(
+                "  Checks: {accent}npm run lint:garden\x1b[0m and {accent}npx garden-check --config --verbose beds/\x1b[0m\n  \
+                 {accent}north.garden.ts/garden/test/northBedWaterRestSoil/\x1b[0m both pass; {accent}npm test\x1b[0m"
+            ),
+            0,
+        ),
+        (
+            format!(
+                "  Checks: {accent}npm run lint:garden\x1b[0m and {accent}npx garden-check --config --verbose beds/\x1b[0m\n  \
+                 {accent}north.garden.ts/garden/test/northBedWaterRestSoil/\x1b[0m both pass;"
+            ),
+            0,
+        ),
+        // A command is not a sentence, also when only its text has a color.
+        (
+            format!(
+                "  gh pr create --title {accent}'Water the north bed and the south bed before the\x1b[0m\n  \
+                 {accent}sun is over the shed and the soil is dry'\x1b[0m"
+            ),
+            1,
+        ),
+    ] {
+        let reply = format!("\x1b[0;2m• \x1b[0mThe pump is ready.\n\n{reply}");
+        let mut rows = screen(AgentKind::Codex, &reply.lines().collect::<Vec<_>>());
+        rows[0] = request;
+        let document = build(AgentKind::Codex, &TerminalLines::from_raw_lines(1, rows), None);
+        let entries = outline(&document);
+        let found = entries.iter().filter(|entry| entry.starts_with("code:")).count();
+        assert_eq!(found, blocks, "{entries:#?}");
+    }
+}
+
+const PAINTED_TASKS: &str = "\x1b[0;2m• \x1b[0mThe beds:\n  \
+    \x1b[0;38;2;148;226;213m☑ \x1b[0mRake the soil\n  \
+    \x1b[0;38;2;148;226;213m☐ \x1b[0mWater the \x1b[0;38;2;166;227;161mnorth\x1b[0m bed\n\n  \
+    ———\n\n  \
+    \x1b[0;38;2;148;226;213m☑ \x1b[0mdone\n  \
+    \x1b[0;38;2;148;226;213m☐ \x1b[0mopen";
+
+/// Codex draws a task as a painted box without a bullet.
+#[test]
+fn painted_codex_tasks_are_a_task_list() {
+    let document = document(AgentKind::Codex, PAINTED_TASKS);
+    let lists: Vec<Vec<Option<bool>>> = document
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|node| match node {
+            Node::List { items, .. } => Some(items.iter().map(|item| item.task).collect()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lists, vec![vec![Some(true), Some(false)]; 2]);
+    assert_eq!(
+        outline(&document),
+        [
+            "text:The beds:",
+            "text:Rake the soil",
+            "text:Water the north bed",
+            "text:———",
+            "text:done",
+            "text:open"
+        ]
+    );
+}
+
+/// The programs draw the marker of an item one step before its text.
+#[test]
+fn a_list_marker_without_text_is_an_item() {
+    for (kind, marker, row) in [
+        (
+            AgentKind::Codex,
+            "\x1b[0;2m• \x1b[0m",
+            "\x1b[0;38;2;148;226;213m•\x1b[0m",
+        ),
+        (AgentKind::Codex, "\x1b[0;2m• \x1b[0m", "\x1b[0;38;5;12m2.\x1b[0m"),
+        (AgentKind::Claude, "\x1b[0;38;2;255;255;255m● \x1b[0m", "-"),
+    ] {
+        for above in ["The beds:", "The beds:\n\n  - north"] {
+            let reply = format!("{marker}{above}\n\n  {row}");
+            let document = document(kind, &reply);
+            let Some(BlockBody::Agent(nodes)) = document.blocks.last().map(|block| &block.body) else {
+                panic!("{document:#?}");
+            };
+            assert!(matches!(nodes.last(), Some(Node::List { .. })), "{kind:?}: {nodes:#?}");
+        }
+    }
+    let answer = document(
+        AgentKind::Claude,
+        "\x1b[0;38;2;255;255;255m● \x1b[0mThe number of beds:\n\n  42.",
+    );
+    assert_eq!(outline(&answer), ["text:The number of beds:", "text:42."]);
+}
+
 #[test]
 fn pages_and_streamed_steps_agree_with_the_full_document() {
     for (kind, reply) in [
         (AgentKind::Codex, CODEX_TEXT),
         (AgentKind::Codex, CODEX_LIST),
+        (AgentKind::Codex, PAINTED_TASKS),
         (AgentKind::Claude, CLAUDE_LIST),
     ] {
         let reply: Vec<&str> = reply.lines().collect();

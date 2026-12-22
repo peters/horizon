@@ -3990,6 +3990,18 @@ board for the run before and the run after.
      the sentences.
      Result: Claude Code shows text with vertical lines until the table is
      complete. Then the table has one row for each bed.
+- **CV-157** Check that streamed blocks keep their kind (`CONV-157`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test text_rows`.
+     Result: all tests pass.
+  2. In an isolated test panel of 90 columns, ask Codex for a task list with
+     one completed task and one open task, below a horizontal line. Look at
+     Conversation.
+     Result: the list has one checked box and one empty box. It is not a
+     code block.
+  3. Ask Codex for a sentence that starts with `Checks:` and holds a command
+     of 80 characters with slashes in inline code. Look at Conversation
+     during the reply.
+     Result: the sentence does not become a code block at any time.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`

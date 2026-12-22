@@ -74,7 +74,7 @@ fn find_set_apart(out: &[String], lines: &[TerminalLine], context: &CodeContext<
         }
         let first = idx;
         idx += 1;
-        while idx < out.len() && is_reply_row(out, context, idx) && !starts_item(&out[idx]) {
+        while idx < out.len() && is_reply_row(out, context, idx) && !starts_item(&out[idx], &lines[idx], context) {
             idx += 1;
         }
         let part = first..idx;
@@ -108,11 +108,17 @@ fn is_marker_row(out: &[String], idx: usize) -> bool {
     agent_marker_prefix_len(&out[idx]).is_some()
 }
 
-/// The reply marker, a bullet or a list number starts a new part.
-fn starts_item(row: &str) -> bool {
+/// The reply marker, a bullet, a list number or a painted task box starts a
+/// new part.
+fn starts_item(row: &str, line: &TerminalLine, context: &CodeContext<'_>) -> bool {
     let body = row.trim_start_matches(' ');
     let digits = body.bytes().take_while(u8::is_ascii_digit).count();
-    body.starts_with("• ") || body.starts_with("◦ ") || (digits > 0 && body[digits..].starts_with(". "))
+    body.starts_with("• ")
+        || body.starts_with("◦ ")
+        || (digits > 0 && body[digits..].starts_with(". "))
+        || visible_runs(line).next().is_some_and(|(text, run)| {
+            matches!(text.trim(), "☑" | "☐") && !prose_row::is_plain_color(run.fg, context.prose_color)
+        })
 }
 
 /// The rows of `part` touch each other. Their first row tells what they are.
@@ -130,10 +136,11 @@ fn is_text(out: &[String], lines: &[TerminalLine], part: Range<usize>, context: 
         // The reader has old evidence for a row that a short row touches.
         return code.is_none() && context.wrap.is_wrapped(first + 1);
     }
-    starts_item(&out[first])
+    starts_item(&out[first], &lines[first], context)
         || is_uncolored_text(&out[first], &lines[first], context)
         || is_linked_title(&lines[first], context)
         || lines[part.clone()].iter().any(|line| has_strong_text(line, context))
+        || is_wrapped_sentence(part.clone(), lines, context)
         || prose_row::starts_uncolored(&lines[first], context.prose_color)
             && prose_row::is_prose_paragraph(
                 &out[part.clone()],
@@ -151,6 +158,35 @@ fn is_uncolored_text(row: &str, line: &TerminalLine, context: &CodeContext<'_>) 
     visible_runs(line).all(|(_, run)| prose_row::is_plain_color(run.fg, context.prose_color))
         && body.starts_with(char::is_alphabetic)
         && (body.ends_with([':', '.', '?', '!']) || body.split_whitespace().count() >= MIN_TEXT_WORDS)
+}
+
+/// The terminal wraps a sentence in the middle of an inline name. The next row
+/// can then have only the color of the name. A command starts with a small
+/// letter, and the text of a known language has more colors.
+fn is_wrapped_sentence(part: Range<usize>, lines: &[TerminalLine], context: &CodeContext<'_>) -> bool {
+    let is_plain = |run: &super::StyleRun| prose_row::is_plain_color(run.fg, context.prose_color);
+    let rows = &lines[part.clone()];
+    let [first, second, ..] = rows else {
+        return false;
+    };
+    let starts_as_sentence = visible_runs(first)
+        .next()
+        .is_some_and(|(text, run)| is_plain(run) && text.trim_start().starts_with(char::is_uppercase));
+    let is_name_on_both = visible_runs(first).last().is_some_and(|(_, run)| !is_plain(run))
+        && visible_runs(second).next().is_some_and(|(_, run)| !is_plain(run));
+    let mut accent = None;
+    starts_as_sentence
+        && is_name_on_both
+        && part.skip(1).all(|row| context.wrap.is_wrapped(row))
+        && rows.iter().flat_map(visible_runs).all(|(text, run)| {
+            if is_plain(run) {
+                let clauses = text.trim_end();
+                let clauses = clauses.strip_suffix(';').unwrap_or(clauses);
+                clauses.split("; ").all(|clause| !prose_row::has_code_sign(clause))
+            } else {
+                *accent.get_or_insert(run.fg) == run.fg
+            }
+        })
 }
 
 /// Strong text has a color and bold cells. Highlighted code has no plain
