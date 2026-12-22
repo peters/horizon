@@ -452,6 +452,8 @@ fn show_prompt_code_box(ui: &mut Ui, id_salt: &str, code: &PermissionPromptCode,
         ui.style_mut().spacing.scroll = scroll;
         let scroll_out = ScrollArea::both()
             .id_salt((id_salt, "permission_prompt_code"))
+            // The bar stays at the edge of the box, not at the end of the longest line.
+            .auto_shrink([false, true])
             .max_height(card_size(ui, MAX_CODE_BOX_HEIGHT))
             .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
             .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)

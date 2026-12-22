@@ -637,3 +637,50 @@ fn the_cursor_row_of_a_multi_select_question_shows_with_and_without_a_tick() {
         assert_ne!(fill_of(&question, 1), unticked, "{resolved:?}");
     }
 }
+
+/// The scroll bar of a command or a file change belongs to the edge of its
+/// box. A bar at the end of the longest line stands in the middle of the box.
+#[test]
+fn the_scroll_bar_of_a_tall_command_is_at_the_right_edge_of_its_box() {
+    let mut prompt = long_scope_prompt();
+    let code = prompt.code.as_mut().expect("the sample has a command");
+    code.text = "count mussels\n".repeat(60);
+    let command = code.text.clone();
+    let mut props = ComposerProps::new("command_bar");
+    props.permission_prompt = Some(&prompt);
+    for width in [380.0, 900.0] {
+        let mut state = ComposerWidgetState::new();
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        // The bar opens with a short animation.
+        for _ in 0..20 {
+            shapes = run(&ctx, width, Vec::new(), &mut state, &props).1;
+        }
+        let mut texts = Vec::new();
+        for clipped in &shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        let text = texts
+            .iter()
+            .find(|text| text.text.trim_end() == command.trim_end())
+            .expect("the command is painted");
+        let rects = || {
+            shapes.iter().filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape) => Some(shape.rect),
+                _ => None,
+            })
+        };
+        let bar = rects()
+            .filter(|rect| (rect.width() - 6.0).abs() < 0.5 && rect.height() >= 24.0)
+            .max_by(|a, b| a.right().total_cmp(&b.right()))
+            .expect("a tall command has a scroll bar");
+        let code_box = rects()
+            .filter(|rect| {
+                rect.left() < text.rect.left() && rect.right() > bar.right() && rect.top() <= text.clip.top()
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .expect("the command has a box");
+        let gap = code_box.right() - bar.right();
+        assert!(gap <= 12.0, "{width} pt: the bar is {gap} pt from the edge of its box");
+    }
+}
