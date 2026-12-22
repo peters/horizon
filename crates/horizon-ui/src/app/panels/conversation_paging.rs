@@ -8,10 +8,12 @@
 //! - handles `history_generation` transitions, including bounded
 //!   `request_page_containing` restore after coordinate-preserving PTY width
 //!   reflows and clean return to latest when coordinates were not preserved;
+//! - holds the last painted document while an agent prints its transcript again;
 //! - triggers once-per-page older prefetch at 2.5 viewports, reloads released
 //!   middle gaps near the viewport, and releases far older pages when back at
 //!   the live bottom.
 
+mod hold;
 mod remote_restore;
 
 use std::sync::Arc;
@@ -25,6 +27,8 @@ use crate::conversation_view::{
     ConversationView, ConversationViewOutput, HistoryExtentInput, HistoryStart, PrefetchTarget, ReflowRestoreState,
     ScrollToBlock,
 };
+
+pub(super) use hold::shown_extent;
 
 /// Maximum bounded `request_page_containing` worker steps during one PTY
 /// width-reflow restore (covers 64 * 512 = 32,768 lines, above the 24k cap).
@@ -63,11 +67,13 @@ pub(super) fn select_local_conversation_doc(
     } else {
         Arc::clone(&tail_doc)
     };
-    Some(LocalConversationDocs {
+    let mut docs = LocalConversationDocs {
         tail_doc,
         render_doc,
         history_generation: source.history_generation(),
-    })
+    };
+    hold::apply(panel, view, &mut docs);
+    Some(docs)
 }
 
 /// Whether a panel's conversation source supports older-history paging.
@@ -147,6 +153,10 @@ pub(super) fn drive_conversation_paging_post_show(
 ) {
     if let Some(remote) = remote_sync {
         drive_remote_conversation_paging(ui, remote, view, render_doc, output, hold_older_pages);
+        return;
+    }
+
+    if hold::drive(ui, panel, worker, view, render_doc, output) {
         return;
     }
 
@@ -333,14 +343,20 @@ fn observe_history_generation_change(panel: &Panel, view: &mut ConversationView)
             } else {
                 view.paging_state_mut().reflow_restore = None;
                 view.paging_state_mut().last_reading_anchor = None;
-                view.jump_to_latest();
+                hold::start(view, true);
             }
         }
-        HistoryGenerationChangeReason::MonotonicRestart
-        | HistoryGenerationChangeReason::SessionCleared
-        | HistoryGenerationChangeReason::TerminalReset => {
+        HistoryGenerationChangeReason::MonotonicRestart => {
             view.paging_state_mut().reflow_restore = None;
             view.paging_state_mut().last_reading_anchor = None;
+            if !view.is_following_tail() {
+                hold::start(view, false);
+            }
+        }
+        HistoryGenerationChangeReason::SessionCleared | HistoryGenerationChangeReason::TerminalReset => {
+            view.paging_state_mut().reflow_restore = None;
+            view.paging_state_mut().last_reading_anchor = None;
+            view.place_hold.release();
             if !view.is_following_tail() {
                 view.jump_to_latest();
             }

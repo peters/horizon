@@ -30,6 +30,7 @@ mod lane_row;
 mod nav_keys;
 mod offline_history;
 mod outline;
+mod place_hold;
 mod premeasure;
 mod question;
 mod scroll_anim;
@@ -141,6 +142,7 @@ pub(crate) use scrollbar_estimate::{
 };
 #[cfg(test)]
 pub(crate) use tests::metrics_for_test;
+pub(crate) use virtual_list::PlaceFit;
 #[allow(unused_imports)]
 pub use virtual_list::{BlockAlign, PREFETCH_OLDER_VIEWPORTS, ScrollToBlock};
 
@@ -333,6 +335,7 @@ pub struct ConversationView {
     cache: BlockLayoutCache,
     virtual_list: VirtualListState,
     paging_state: ConversationPagingState,
+    pub(crate) place_hold: place_hold::PlaceHold,
     painted_history: Option<offline_history::PaintedHistory>,
     why_strip: why_strip::WhyStripState,
     outline: outline::TurnOutlineState,
@@ -393,6 +396,7 @@ impl ConversationView {
             cache: BlockLayoutCache::with_limits(cache_capacity, max_bytes),
             virtual_list: VirtualListState::default(),
             paging_state: ConversationPagingState::default(),
+            place_hold: place_hold::PlaceHold::default(),
             painted_history: None,
             why_strip: why_strip::WhyStripState::default(),
             outline: outline::TurnOutlineState::default(),
@@ -733,12 +737,14 @@ impl ConversationView {
             self.virtual_list.invalidate_all_measured(metrics.scroll_pad_top);
         }
 
+        self.place_hold.note_metrics(metrics);
         embed_painter.begin_frame(ui.ctx());
         embed_painter.set_document_revision(doc.revision);
 
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         self.set_find_open_tool_run(find_paint.as_ref().and_then(|fp| fp.find_open), metrics.scroll_pad_top);
         self.virtual_list.stage_history_inputs(options.history);
+        self.keep_toggled_tool_runs(doc);
         let jumping_to_latest = self.virtual_list.is_jumping_to_latest();
         let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, embed_painter, content_pad_y);
 
@@ -902,6 +908,21 @@ impl ConversationView {
                 self.toggle_tool_run_choice(*block_id, doc);
             }
         }
+    }
+
+    /// An open tool group stays open when the agent prints it again.
+    fn keep_toggled_tool_runs(&mut self, doc: &ConversationDocument) {
+        if !self.toggled_tool_runs.is_empty() && self.virtual_list.is_history_generation_new() {
+            self.toggled_tool_runs = self.virtual_list.successors_of(&self.toggled_tool_runs, doc);
+        }
+    }
+
+    /// Whether `doc` can show the text at the reading position at its place on
+    /// the screen.
+    pub(crate) fn place_fit(&self, doc: &ConversationDocument) -> PlaceFit {
+        self.place_hold
+            .metrics()
+            .map_or(PlaceFit::Kept, |metrics| self.virtual_list.place_fit(doc, &metrics))
     }
 
     fn toggle_tool_run_choice(&mut self, block_id: BlockId, doc: &ConversationDocument) {

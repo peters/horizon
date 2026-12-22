@@ -24,8 +24,10 @@ mod estimate;
 mod scroll_pins;
 mod scroll_state;
 mod slots;
+mod surviving_anchor;
 
 pub use scroll_state::ScrollFrameFinish;
+pub use surviving_anchor::PlaceFit;
 
 use horizon_conversation::BlockId;
 

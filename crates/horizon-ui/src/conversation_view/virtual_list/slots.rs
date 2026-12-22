@@ -94,8 +94,7 @@ impl VirtualListState {
             }
         };
 
-        let pin_before_sync =
-            pin_before_sync.map(|pin| self.joined_page_pin(pin, doc, prev_scroll_pad_top).unwrap_or(pin));
+        let pin_before_sync = pin_before_sync.map(|pin| self.surviving_pin(pin, doc, prev_scroll_pad_top));
         let raw_width = f32::from_bits(layout_inputs.wrap_width_bits);
         let column_width = if raw_width.is_finite() && raw_width > 0.0 {
             raw_width
@@ -146,35 +145,6 @@ impl VirtualListState {
         } else if let Some(pin) = pin_before_sync {
             self.apply_pin_after_sync(pin, geometry_changed, metrics.scroll_pad_top);
         }
-    }
-
-    /// An older page can complete a partial first block and move its start line.
-    /// Keep the next visible block in place only if it survived the join unchanged.
-    fn joined_page_pin(&self, pin: ScrollPin, doc: &ConversationDocument, pad: f32) -> Option<ScrollPin> {
-        let ScrollPin::Anchor {
-            anchor,
-            mode: AnchorRestoreMode::ExactPx,
-        } = pin
-        else {
-            return None;
-        };
-        let first = self.slots.first()?;
-        if !self.synced_history.has_more_above || anchor.block_id != first.id || doc.blocks.first()?.id >= first.id {
-            return None;
-        }
-        let visible = self.visible_loaded_slot_range(self.scroll_offset_y, self.last_viewport_height?, pad);
-        let next = self.slots.get(1)?;
-        if !visible.contains(&0) || !visible.contains(&1) || next.height <= 0.0 {
-            return None;
-        }
-        let survivor = doc.blocks.iter().find(|block| block.id >= first.id)?;
-        if survivor.id != next.id || hash_block_body_meta(&survivor.body).0 != next.content_hash {
-            return None;
-        }
-        Some(ScrollPin::Anchor {
-            anchor: self.anchor_for_slot(next, self.scroll_offset_y, pad),
-            mode: AnchorRestoreMode::ExactPx,
-        })
     }
 
     fn apply_pin_after_sync(&mut self, pin: ScrollPin, geometry_changed: bool, scroll_pad_top: f32) {
@@ -335,6 +305,12 @@ impl VirtualListState {
         next_slots.reserve(doc.blocks.len().saturating_sub(next_slots.capacity()));
         let mut prev_cursor = 0usize;
         let mut tail_changed = false;
+        // The same messages can come back with other ids.
+        let known_heights = if !geometry_changed && self.is_history_generation_new() {
+            self.heights_by_content()
+        } else {
+            HashMap::new()
+        };
 
         for (idx, block) in doc.blocks.iter().enumerate() {
             let (content_hash, has_embed) = hash_block_body_meta(&block.body);
@@ -373,7 +349,9 @@ impl VirtualListState {
             {
                 next_slots.push(BlockSlot { has_embed, ..prev });
             } else {
-                let height = estimate_block_height(&block.body, column_width, metrics, known_image_size);
+                let height = known_heights.get(&content_hash).copied().unwrap_or_else(|| {
+                    estimate_block_height(&block.body, column_width, metrics, known_image_size)
+                });
                 if idx + 1 >= doc.blocks.len() {
                     tail_changed = true;
                 }
