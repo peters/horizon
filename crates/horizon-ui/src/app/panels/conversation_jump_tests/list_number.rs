@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use horizon_core::PanelKind;
 
 use super::agent::{Agent, Program, other_prompt};
-use super::matrix;
+use super::crossed_matrix;
 use super::rig::{Rig, Setup};
 
 /// Rows below item 9. Each is one letter longer than the row before it, so one
@@ -46,7 +46,7 @@ fn list(setup: Setup) -> String {
 
 #[test]
 fn the_first_digit_of_the_next_number_does_not_move_the_text() {
-    matrix("first digit of item 10, agy", |setup| {
+    crossed_matrix("first digit of item 10, agy", |setup| {
         let mut agent = Agent::of_program(Program::Agy, 20);
         let payload = agent.start("");
         let mut rig = Rig::high(PanelKind::Agy, setup, payload.as_bytes());
