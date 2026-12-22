@@ -489,7 +489,8 @@ Do this task at 60, 100 and 200 columns. Compare the conversation with the
 text in the history of the agent, and not only with the terminal.
 
 1. Ask for a reply with two heading levels, a nested list with long items, a
-   task list, a code block and a paragraph below the code block.
+   list item that is one long path, a list item with a code block, a task list,
+   a code block and a paragraph below the code block.
 
    Result: Each part has its own form. The nested items keep their level. No
    word has a space in it, and no two words are joined.

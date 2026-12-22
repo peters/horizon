@@ -224,3 +224,25 @@ fn a_bullet_alone_on_its_row_starts_an_item() {
     };
     assert_eq!(items.len(), 3, "{items:?}");
 }
+
+/// Code directly below an item stands deeper than the rows of the item.
+#[test]
+fn code_directly_below_an_item_is_code() {
+    let doc = read(
+        "  • Start pumpen:\n    pumpe --start\n      --vis\n  • Åpne luken\n      • Kjør:\n        luke --opp\n      \
+         Se etter vinden.\n      • Vent\n  • Ferdig\n",
+    );
+    assert_eq!(
+        outline(&doc),
+        [
+            "text:Start pumpen:",
+            "code:pumpe --start\n  --vis",
+            "text:Åpne luken",
+            "text:Kjør:",
+            "code:luke --opp",
+            "text:Se etter vinden.",
+            "text:Vent",
+            "text:Ferdig",
+        ]
+    );
+}
