@@ -89,8 +89,8 @@ reply field for questions) on waiting agent panels.
 
 2. Click `Allow` on the waiting panel.
 
-   Result: Horizon writes the shared permission-approval bytes (`y\r`) to the
-   panel PTY, the agent continues its turn, the yellow outline and prompt bar
+   Result: Horizon writes the approval key of the agent (`1` for Claude Code,
+   Codex and agy) to the panel PTY, the agent continues its turn, the yellow outline and prompt bar
    clear, and the terminal reclaims the bar height cleanly.
 
 ### 5.4 BRIEF-04 — Question prompt reply field and away mirror parity
