@@ -65,7 +65,7 @@ fn the_open_form_is_one_card_with_the_choices_of_the_terminal() {
         ]
     );
     assert!(card.allow_free_text && !card.multi_select && card.tabs.is_empty());
-    assert_eq!(card.focus, QuestionFocus::Choice);
+    assert_eq!((card.focus, card.cursor), (QuestionFocus::Choice, Some(0)));
     let form = QuestionCardForm::from_question(&card);
     assert_eq!(form.option_digit(1), Some(b'2'));
     assert_eq!(form.free_text_digit(), Some(b'4'));
@@ -136,11 +136,11 @@ fn a_narrow_panel_keeps_the_complete_choices() {
 #[test]
 fn the_card_knows_when_a_digit_is_text() {
     let empty = question(screen!("form-other-empty"));
-    assert_eq!(empty.focus, QuestionFocus::OwnAnswer);
+    assert_eq!((empty.focus, empty.cursor), (QuestionFocus::OwnAnswer, None));
     assert!(empty.allow_free_text);
     for screen in [screen!("form-other-text"), screen!("form-other-two-lines")] {
         let typed = question(screen);
-        assert_eq!(typed.focus, QuestionFocus::OwnAnswer);
+        assert_eq!((typed.focus, typed.cursor), (QuestionFocus::OwnAnswer, None));
         assert_eq!(typed.options.len(), 3);
         assert!(!typed.allow_free_text, "a second answer would join the typed text");
         assert!(typed.options.iter().all(|option| !option.selected));

@@ -52,7 +52,8 @@
           ],
           "active_tab": 1,
           "review": [],
-          "allow_free_text": true
+          "allow_free_text": true,
+          "cursor": 0
         }
       }
     }

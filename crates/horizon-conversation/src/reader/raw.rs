@@ -944,6 +944,19 @@ pub struct RawQuestionForm {
     pub review: Option<RawQuestionReview>,
 }
 
+impl RawQuestionForm {
+    /// The form that asks to submit the given answers. `review` is absent when
+    /// the reader cannot prove its answer rows.
+    pub(crate) fn is_review(&self) -> bool {
+        self.review.is_some()
+            || matches!(self.options.as_slice(), [submit, cancel] if is_review_options(&submit.label, &cancel.label))
+    }
+}
+
+pub(crate) fn is_review_options(first: &str, second: &str) -> bool {
+    first == "Submit answers" && second == "Cancel"
+}
+
 fn sgr_to_token_class(fg: TerminalColor, attributes: CellAttributes) -> Option<TokenClass> {
     if attributes.contains(CellAttributes::DIM) {
         return Some(TokenClass::Comment);

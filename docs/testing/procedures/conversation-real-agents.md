@@ -417,6 +417,13 @@ of its queue into one request, one message per line. That is correct.
    Result: The field keeps the text. The line shows **Commands wait until the
    agent is ready. Draft kept.** The agent receives nothing.
 
+   Stop the turn about 3 s after its start. Start a turn that runs for 10 s or
+   longer.
+
+   Result: The button shows **Stop** without a change to **Send** until the
+   turn ends. This includes the second in which the clock of the agent has the
+   same value as at the Stop.
+
 5. Let the agent ask for a permission. Type a message and press `Enter`.
 
    Result: The prompt stays open. The field keeps the text and tells you the

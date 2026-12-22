@@ -212,9 +212,22 @@ const PROMPT_LINK_AND_CODE: &str =
 
 const MUTED_WORDS_NOT_CODE: &str = "Keeps muted gray words in a prose row as plain text, not inline code (CONV-142)";
 
+const SINGLE_SELECT_CURSOR: &str = "Gives the option row that has the terminal cursor in a single-select question";
+
 /// Every manifest entry whose `ConversationDocument` intentionally differs from
 /// `main`, paired with the specific reviewed reason.
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
+    ("q1-single-two-options.json", SINGLE_SELECT_CURSOR),
+    ("q2-single-four-options.json", SINGLE_SELECT_CURSOR),
+    ("q4-two-questions.json", SINGLE_SELECT_CURSOR),
+    ("q10-first-shore.json", SINGLE_SELECT_CURSOR),
+    ("q11-last-color.json", SINGLE_SELECT_CURSOR),
+    ("claude-question-multi-open.json", SINGLE_SELECT_CURSOR),
+    ("claude-question-multi-next.json", SINGLE_SELECT_CURSOR),
+    ("claude-question-mq-open.json", SINGLE_SELECT_CURSOR),
+    ("claude-question-mq-tab2.json", SINGLE_SELECT_CURSOR),
+    ("claude-question-mq-after-left.json", SINGLE_SELECT_CURSOR),
+    ("claude-question-mq-down-tab1.json", SINGLE_SELECT_CURSOR),
     (
         "c21-claude-wrapped-table.json",
         "Joins the prompt row that Claude Code wrapped above a table with wide records",

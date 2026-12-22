@@ -214,6 +214,7 @@ fn a_question_has_its_options_and_descriptions() {
     let short = question(screen!("question"));
     assert_eq!(short.title, "Which color?");
     assert!(!short.multi_select && short.allow_free_text);
+    assert_eq!((short.focus, short.cursor), (QuestionFocus::Choice, Some(0)));
     let options: Vec<(&str, Option<&str>)> = short
         .options
         .iter()

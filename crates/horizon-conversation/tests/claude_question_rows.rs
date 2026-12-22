@@ -70,7 +70,7 @@ fn a_filled_own_answer_is_a_ticked_option() {
 #[test]
 fn an_empty_own_answer_row_of_a_single_select_has_the_focus() {
     let question = question(screen!("single-own-empty"));
-    assert_eq!(question.focus, QuestionFocus::OwnAnswer);
+    assert_eq!((question.focus, question.cursor), (QuestionFocus::OwnAnswer, None));
     assert!(!question.multi_select && question.allow_free_text);
     assert_eq!(question.options.len(), 3);
 }

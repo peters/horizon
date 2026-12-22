@@ -291,8 +291,8 @@ pub struct Question {
     /// Where the terminal cursor stands. It decides which keys answer.
     #[serde(default, skip_serializing_if = "is_default")]
     pub focus: QuestionFocus,
-    /// Option under the terminal cursor of a multi-select question. A
-    /// single-select question marks that option as selected.
+    /// Option under the terminal cursor. `None` when the cursor is on another
+    /// row, or when the question is not open for an answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<usize>,
 }

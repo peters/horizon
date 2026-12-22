@@ -6,6 +6,7 @@ use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine, clamp_utf8, push_bounded};
 use crate::reader::raw::{
     RawQuestionForm, RawQuestionOption, RawQuestionReview, RawQuestionState, RawQuestionTab, RawReviewAnswer,
+    is_review_options,
 };
 
 fn is_box_char(ch: char) -> bool {
@@ -62,7 +63,7 @@ pub(crate) fn extract_trailing_question(
                 .any(|l| matches!(trim_spaces(l).chars().next().unwrap_or(' '), '└' | '╰'))
     });
     let has_other = opts.iter().any(|o| is_other_option_label(&o.label));
-    let review = if opts.len() == 2 && opts[0].label == "Submit answers" && opts[1].label == "Cancel" {
+    let review = if opts.len() == 2 && is_review_options(&opts[0].label, &opts[1].label) {
         tail.iter().rposition(|l| {
             trim_spaces(l) == "Review your answers" || (has_tab_switch_footer && is_answered_ask_header(l))
         })
