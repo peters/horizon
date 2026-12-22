@@ -917,9 +917,29 @@ panel is not on the home, and `Refused` with a detail in each of these states:
 
 When none of those states apply, the home types the agent's own command: Claude
 Code `/model <id>` and `/effort <level>`, Codex
-`/model <id> --reasoning=<level>`, and Agy `/model <id>-<level>`. Before each
-delayed write step, the home examines the live panel state again
-(`model_switch_step_state_allowed`). Command steps accept only an idle panel
+`/model <id> --reasoning=<level>`, and Agy `/model <id>-<level>`. The home ends
+each Claude Code command with Escape, which closes the completion list, and
+Enter. Claude Code clears its input field when it gets two Escape keys within
+approximately 0.8 seconds. Thus the home waits 1 second between the confirmation
+of `/model` and the `/effort` command. Without this wait, Claude Code deletes
+`/effort <level>` before Enter, the level does not change, and the action
+completes with `Refused`.
+
+The home confirms each command from the visible screen, because an agent on the
+alternate screen has no history. A phone can give the panel as few as 15 rows,
+and an older answer can scroll out at the top when the new one arrives. Thus the
+home does not compare totals. It counts only the run of matching answer lines
+after the last different answer, and it takes that count immediately before the
+first key of each command. Another model, another effort level, `Kept model as`
+and the answer to the other Claude Code command end a run. For Codex and Agy, a
+line that names another level of the model also ends it. Limit: when the same
+change comes again and its earlier answers already fill the screen, the count
+cannot grow and the action completes with `Refused`. This includes a level
+change in Agy when its answer names only the model.
+
+Before each delayed write step, the home examines the
+live panel state again (`model_switch_step_state_allowed`). Command steps
+accept only an idle panel
 (`WaitingForInput`). A confirmation answer to Claude Code's `Switch model?`
 question accepts only an idle panel or the parsed permission dialog. If the
 panel state changes between steps, or if Stop interrupts the panel, the home
@@ -1902,6 +1922,24 @@ An active Full subscriber can answer the current test request. The
 home rejects a stale ticket. A client cannot submit a decision to an
 older home that has not advertised support. SYNC-161 and SYNC-162 cover
 the access and response boundaries.
+
+### Two Claude Code commands in one model change
+
+Run `cargo nextest run -p horizon-core -- claude_never_gets_two_escapes`.
+A plan with a model and an effort level has more than 0.8 seconds of pauses
+between its two Escape keys. A plan without an effort level has one Escape key
+and no added wait. With a real Claude Code, do MODEL-02 step 8 of
+[the procedure](../testing/procedures/sync-agent-models.md).
+
+### Model confirmations on a short screen
+
+Run `cargo nextest run -p horizon-core -- short_screen a_screen_that_older_changes`
+and `cargo nextest run -p horizon-ui -- waits_for_a_new_answer_to_each_command`.
+A new answer counts when an older one scrolls out, also when the number of rows
+changes between the two reads. A command echo and an older answer do not count.
+With a real Claude Code and a real Codex, do MODEL-02 step 8 of
+[the procedure](../testing/procedures/sync-agent-models.md) on a panel with 15
+rows.
 
 ### The own upload as a sent file
 

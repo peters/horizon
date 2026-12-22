@@ -2,7 +2,6 @@
 //! agent's confirmation line, then puts the agent's saved default back. Every wait is a deadline that the frame loop
 //! checks, and every file read or write runs on a worker thread, so the UI thread never blocks.
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -132,8 +131,8 @@ pub(in crate::app::sync) struct ModelSwitchJob {
     /// The settings file that the job puts back; one job at a time may hold it.
     settings_path: Option<PathBuf>,
     steps: std::vec::IntoIter<SwitchStep>,
-    /// The confirmation and rejection lines on the screen before the first key, one tally for each `Confirm` step.
-    baselines: Option<VecDeque<ScreenTally>>,
+    /// The answers on the screen before the first key of the next command, for the `Confirm` step of that command.
+    baseline: Option<ScreenTally>,
     state: JobState,
 }
 
@@ -190,14 +189,9 @@ impl ModelSwitchJob {
         self.panel_id
     }
 
-    /// A job that waits for a confirmation, with the settings that it must put back.
+    /// A job before its first step, with the settings that it must put back.
     #[cfg(test)]
-    pub(super) fn confirming_for_test(
-        panel_id: PanelId,
-        saved: SavedSettings,
-        step: Confirmation,
-        deadline: Instant,
-    ) -> Self {
+    pub(super) fn ready_for_test(panel_id: PanelId, saved: SavedSettings, steps: Vec<SwitchStep>) -> Self {
         Self {
             device_id: "away-1".into(),
             input_seq: 1,
@@ -206,16 +200,35 @@ impl ModelSwitchJob {
             effort: String::new(),
             is_local: false,
             settings_path: None,
-            steps: Vec::new().into_iter(),
-            baselines: Some(VecDeque::new()),
-            state: JobState::Confirming(PendingConfirm {
-                before: ScreenTally::default(),
-                step,
-                answered: false,
-                deadline,
-                saved: Some(saved),
-            }),
+            steps: steps.into_iter(),
+            baseline: None,
+            state: JobState::Ready(Some(saved)),
         }
+    }
+
+    /// The number of steps after the answer that the job waits for; `None` when it does not wait for an answer.
+    #[cfg(test)]
+    pub(super) fn steps_after_answer(&self) -> Option<usize> {
+        matches!(self.state, JobState::Confirming(_)).then(|| self.steps.len())
+    }
+
+    /// A job that waits for a confirmation, with the settings that it must put back.
+    #[cfg(test)]
+    pub(super) fn confirming_for_test(
+        panel_id: PanelId,
+        saved: SavedSettings,
+        step: Confirmation,
+        deadline: Instant,
+    ) -> Self {
+        let mut job = Self::ready_for_test(panel_id, saved.clone(), Vec::new());
+        job.state = JobState::Confirming(PendingConfirm {
+            before: ScreenTally::default(),
+            step,
+            answered: false,
+            deadline,
+            saved: Some(saved),
+        });
+        job
     }
 }
 
@@ -660,7 +673,7 @@ impl HorizonApp {
             is_local,
             settings_path,
             steps: plan.steps.into_iter(),
-            baselines: None,
+            baseline: None,
             state,
         });
         None
@@ -751,7 +764,7 @@ impl HorizonApp {
                 JobState::Pausing(_, saved) => Flow::Next(JobState::Ready(saved)),
                 JobState::Confirming(pending) => self.poll_confirm(ctx, job, pending, now),
                 JobState::Restoring(rx, deadline, failure) => poll_restore(rx, deadline, failure, now),
-                JobState::Ready(saved) if job.baselines.is_none() => self.take_baselines(job, saved),
+                JobState::Ready(saved) if job.baseline.is_none() => self.take_baseline(job, saved, now),
                 JobState::Ready(saved) => self.run_next_step(ctx, job, saved, now),
             };
             match flow {
@@ -765,19 +778,21 @@ impl HorizonApp {
         }
     }
 
-    /// Count the confirmation lines of each `Confirm` step before the first key, so that an older confirmation on
-    /// the screen does not count.
-    fn take_baselines(&self, job: &mut ModelSwitchJob, saved: Option<SavedSettings>) -> Flow {
-        let text = match self.panel_screen(job.panel_id) {
-            Screen::Gone => return panel_closed(),
-            Screen::Busy => return Flow::Wait(JobState::Ready(saved)),
-            Screen::Text(text) => text,
-        };
-        let counts = job.steps.as_slice().iter().filter_map(|step| match step {
-            SwitchStep::Confirm(confirmation) => Some(confirmation.tally(&text)),
+    /// Count the answers for the next `Confirm` step before the first key of its command, so that an older answer on
+    /// the screen does not count. Each command needs its own count: the answer to one command changes the next one.
+    fn take_baseline(&self, job: &mut ModelSwitchJob, saved: Option<SavedSettings>, now: Instant) -> Flow {
+        let next = job.steps.as_slice().iter().find_map(|step| match step {
+            SwitchStep::Confirm(confirmation) => Some(confirmation),
             _ => None,
         });
-        job.baselines = Some(counts.collect());
+        job.baseline = Some(match next {
+            None => ScreenTally::default(),
+            Some(confirmation) => match self.panel_screen(job.panel_id) {
+                Screen::Gone => return fail_after_keys(saved, closed_failure(), now),
+                Screen::Busy => return Flow::Wait(JobState::Ready(saved)),
+                Screen::Text(text) => confirmation.tally(&text),
+            },
+        });
         Flow::Next(JobState::Ready(saved))
     }
 
@@ -822,7 +837,7 @@ impl HorizonApp {
             }
             Some(SwitchStep::Pause(wait)) => Flow::Next(JobState::Pausing(now + wait, saved)),
             Some(SwitchStep::Confirm(step)) => {
-                let before = job.baselines.as_mut().and_then(VecDeque::pop_front).unwrap_or_default();
+                let before = job.baseline.take().unwrap_or_default();
                 let deadline = now + step.timeout;
                 Flow::Next(JobState::Confirming(PendingConfirm {
                     before,
@@ -976,10 +991,6 @@ fn restore_failed(failure: Option<Failure>) -> Flow {
 
 fn closed_failure() -> Failure {
     (SyncInputOutcome::TargetMissing, "panel closed on home".into())
-}
-
-fn panel_closed() -> Flow {
-    Flow::Done(SyncInputOutcome::TargetMissing, "panel closed on home".into())
 }
 
 fn refused(detail: &str) -> Flow {

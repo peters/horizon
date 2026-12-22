@@ -137,6 +137,7 @@ fn home_model_switch_puts_the_settings_back_when_the_agent_does_not_confirm() {
     let step = Confirmation {
         marker: "Set model to",
         value: "sonnet".into(),
+        other_levels: Vec::new(),
         timeout: Duration::from_secs(8),
         question: None,
         rejection: None,

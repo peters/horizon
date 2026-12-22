@@ -158,7 +158,18 @@ account.
    `Set model to` and the name of that model from the catalog, for example
    `Opus 4.6`.
 
-8. Run the automatic checks:
+8. Give the Claude Code panel a height of 15 rows. From the away client, send
+   `SetAgentModelAction` for it six times with the same model: first with the
+   effort `max`, then `high`, `max`, `high`, `max` and `high`. Wait for the
+   result of each action before you send the next one. Then do the same with the
+   Codex panel, with the levels `high` and `low`.
+
+   Result: each action completes with `Delivered`. Claude Code shows
+   `Set effort level to …` and Codex shows `Model changed to …` with the new
+   level after each action. No action
+   completes with `the agent did not confirm the change`.
+
+9. Run the automatic checks:
 
    ```sh
    cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- agent_model model_switch model_in_use
