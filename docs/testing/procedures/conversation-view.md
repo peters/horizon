@@ -2613,7 +2613,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Replay `scripts/conversation-smoke/fixtures/question-long.txt` for it. The
   files `question-one.txt`, `question-several.txt` and `question-multiple.txt`
   show the other card forms.
-  Result: the question wraps and all its text is in view. Set the text size to
+  Result: the question wraps and all its text is in view. Limit: the title of a
+  card has at most four lines (CONV-110). At a panel width of 320 points and a
+  text size of 150 % or more, the title of this question can end with an
+  ellipsis. The full text is in Terminal view. Set the text size to
   Auto and compare the panel widths 520 and 2,400 points. Result: the text, the
   buttons and the key badges of the card are larger at 2,400 points, as the
   text of the conversation is.

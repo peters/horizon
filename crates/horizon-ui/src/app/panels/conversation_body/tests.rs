@@ -209,8 +209,12 @@ fn start_home_with_live_agent(
     let sub = SyncSubscriber::start(s_cfg).expect("sub");
 
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !sub.hub_supports_conversation() {
-        assert!(Instant::now() < deadline, "timed out waiting for conversation-v1");
+    // The hub answers `PanelClosed` to a subscription for a panel that it does not know yet.
+    while !sub.hub_supports_conversation() || sub.board_summary().is_none_or(|s| s.panels.is_empty()) {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the synced catalog and conversation-v1"
+        );
         std::thread::sleep(Duration::from_millis(15));
     }
     sub.set_conversation_subscriptions(vec![horizon_core::sync::SyncPanelRef {
