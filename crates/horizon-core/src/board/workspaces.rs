@@ -429,6 +429,13 @@ impl Board {
             terminal.close_holder();
         }
         if let Some(browser) = panel.browser_mut() {
+            for (signal, guard) in browser.take_retiring_shutdown_signals() {
+                self.retired_browser_shutdown_signals
+                    .push(super::shutdown::RetiredBrowserShutdown {
+                        signal,
+                        _profile_guard: guard,
+                    });
+            }
             return Some(if track_persistent_signal {
                 browser.close_permanently_tracked()
             } else {

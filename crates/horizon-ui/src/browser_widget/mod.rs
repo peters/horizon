@@ -72,6 +72,7 @@ pub struct BrowserUiState {
     /// suppress the replacement session's first `SetViewport` command.
     active_backend: Option<BackendKind>,
     texture: Option<TextureHandle>,
+    frame_slot_ptr: usize,
     seq: u64,
     /// Last viewport size sent to the active backend (responsive layout and
     /// input geometry follow the panel).
@@ -176,6 +177,16 @@ impl BrowserUiState {
         } else {
             None
         };
+    }
+
+    pub(super) fn needs_frame_upload(&self, slot: &Arc<horizon_core::browser::FrameSlot>, seq: u64) -> bool {
+        let slot_ptr = Arc::as_ptr(slot) as usize;
+        self.frame_slot_ptr != slot_ptr || self.seq != seq
+    }
+
+    pub(super) fn note_frame_uploaded(&mut self, slot: &Arc<horizon_core::browser::FrameSlot>, seq: u64) {
+        self.frame_slot_ptr = Arc::as_ptr(slot) as usize;
+        self.seq = seq;
     }
 
     pub(crate) fn reset_rendering(&mut self) {
@@ -907,6 +918,23 @@ mod tests {
             state.zoom.needs_send(),
             "replacement backend must receive the saved zoom"
         );
+    }
+
+    #[test]
+    fn frame_slot_swap_forces_upload_even_when_sequence_number_matches() {
+        let slot_a = std::sync::Arc::new(horizon_core::browser::FrameSlot::new());
+        let slot_b = std::sync::Arc::new(horizon_core::browser::FrameSlot::new());
+        let mut state = BrowserUiState::default();
+
+        assert!(state.needs_frame_upload(&slot_a, 1));
+        state.note_frame_uploaded(&slot_a, 1);
+        assert!(!state.needs_frame_upload(&slot_a, 1));
+        assert!(state.needs_frame_upload(&slot_a, 2));
+
+        // Swapping to a fresh FrameSlot whose sequence starts back at 1 must still upload.
+        assert!(state.needs_frame_upload(&slot_b, 1));
+        state.note_frame_uploaded(&slot_b, 1);
+        assert!(!state.needs_frame_upload(&slot_b, 1));
     }
 
     #[test]

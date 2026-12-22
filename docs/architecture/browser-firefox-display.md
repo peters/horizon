@@ -89,14 +89,35 @@ report a display connection failure. Do not start a second browser on another
 display. The existing rollback rule still applies if a change of engine
 fails.
 
+When switching a live non-shared browser panel between different engines
+(for example Firefox and Chromium), each engine uses its own profile
+subdirectory (`<panel_root>/firefox` vs `<panel_root>/chromium`) and
+dynamic driver ports. `BrowserPanelState::switch_backend` retires the old
+session into `retiring_teardowns` (drained during panel close and board
+shutdown), swaps the panel and `SyncBrowserHandle` onto a fresh `FrameSlot`
+(causing `BrowserFrameExporter` to start a new H.264 stream with an immediate
+key frame), and launches the target engine in parallel instead of blocking on
+the old process to exit. Switching back to an engine whose teardown is still
+in flight defers via `PendingRelaunch` until that engine releases its profile.
+
 See the [display trust boundary](../review/trust-boundaries/browser-display.md),
 the [Linux setup guide](../guides/linux-browser-webgl.md)
 and the [Linux setup and test procedure](../testing/procedures/browser-firefox-display.md).
 
 ## Verification
 
-- Run `cargo test -p horizon-core browser::x11_display` on Linux. Only the
-  matching local engine gets an explicit display configuration. A local
+- Run `cargo test -p horizon-core browser::backend_switch` and
+  `cargo test -p horizon-core browser::x11_display` on Linux.
+  `retiring_teardown_of_other_backend_does_not_block_target_backend` verifies
+  that a retiring Chromium teardown does not block Firefox from launching in
+  parallel while switching back to Chromium still defers until teardown
+  completes. `swap_frame_slot_isolates_retiring_frames_and_updates_sync_handle`
+  verifies that late frames written by the retiring driver never appear in the
+  replacement `FrameSlot` or synced stream, and
+  `frame_slot_swap_forces_upload_even_when_sequence_number_matches` verifies
+  that the local browser widget uploads the replacement slot's texture even
+  when its sequence number matches the retired slot. Only the matching local engine gets
+  an explicit display configuration. A local
   Firefox launch without its setting requests the automatic private display,
   unless a conflicting launch argument is present. A local Chromium launch
   has `--enable-unsafe-swiftshader` exactly once, with or without an X11

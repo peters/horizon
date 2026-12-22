@@ -39,7 +39,7 @@ pub(crate) type SyncBrowserScrollFn = Arc<dyn Fn() -> Option<PageScrollState> + 
 /// and interactive action sink to `horizon-sync-pub` off the UI thread.
 #[derive(Clone)]
 pub struct SyncBrowserHandle {
-    frame_slot: Arc<FrameSlot>,
+    frame_slot: Arc<Mutex<Arc<FrameSlot>>>,
     live_check: SyncBrowserLiveFn,
     action_sink: SyncBrowserActionSink,
     #[cfg(test)]
@@ -49,6 +49,15 @@ pub struct SyncBrowserHandle {
 impl SyncBrowserHandle {
     #[must_use]
     pub fn new(frame_slot: Arc<FrameSlot>, live_check: SyncBrowserLiveFn, action_sink: SyncBrowserActionSink) -> Self {
+        Self::new_shared(Arc::new(Mutex::new(frame_slot)), live_check, action_sink)
+    }
+
+    #[must_use]
+    pub fn new_shared(
+        frame_slot: Arc<Mutex<Arc<FrameSlot>>>,
+        live_check: SyncBrowserLiveFn,
+        action_sink: SyncBrowserActionSink,
+    ) -> Self {
         Self {
             frame_slot,
             live_check,
@@ -59,8 +68,8 @@ impl SyncBrowserHandle {
     }
 
     #[must_use]
-    pub fn frame_slot(&self) -> &Arc<FrameSlot> {
-        &self.frame_slot
+    pub fn frame_slot(&self) -> Arc<FrameSlot> {
+        Arc::clone(&self.frame_slot.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     #[must_use]
@@ -69,7 +78,7 @@ impl SyncBrowserHandle {
         if let Some(reader) = &self.scroll_override {
             return reader();
         }
-        self.frame_slot.page_scroll_state()
+        self.frame_slot().page_scroll_state()
     }
 
     #[cfg(test)]

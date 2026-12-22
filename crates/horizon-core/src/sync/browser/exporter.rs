@@ -66,6 +66,7 @@ impl HomeEncodeDecision {
 #[derive(Default)]
 struct PanelExportState {
     demand: Option<BrowserWatchDemand>,
+    last_slot_ptr: usize,
     last_frame_seq: u64,
     last_content_hash: u64,
     last_scroll_overlay: Option<BrowserScrollOverlay>,
@@ -240,13 +241,14 @@ impl BrowserFrameExporter {
             budget.remove_panel(id);
             (
                 state.demand,
+                state.last_slot_ptr,
                 state.last_slot,
                 state.last_key_frame_epoch,
                 state.force_key_frame,
                 state.h264,
                 state.h264_failures,
                 state.last_scroll_overlay,
-            ) = (None, None, 0, false, None, 0, None);
+            ) = (None, 0, None, 0, false, None, 0, None);
         }
     }
 
@@ -262,11 +264,12 @@ impl BrowserFrameExporter {
         if demand.active_watchers == 0 {
             (
                 entry.demand,
+                entry.last_slot_ptr,
                 entry.last_slot,
                 entry.h264,
                 entry.force_key_frame,
                 entry.last_scroll_overlay,
-            ) = (None, None, None, false, None);
+            ) = (None, 0, None, None, false, None);
             budget.remove_panel(&panel_id);
             return;
         }
@@ -386,6 +389,20 @@ impl BrowserFrameExporter {
             budget.remove_panel(panel_id);
             demand.max_fps
         };
+        let current_slot = browser.frame_slot();
+        let slot_ptr = Arc::as_ptr(&current_slot) as usize;
+        let slot_swapped = state.last_slot_ptr != 0 && state.last_slot_ptr != slot_ptr;
+        if slot_swapped {
+            state.last_frame_seq = 0;
+            state.last_content_hash = 0;
+            state.last_scroll_overlay = None;
+            state.last_slot = None;
+            state.h264 = None;
+            if use_h264 {
+                state.force_key_frame = true;
+            }
+        }
+        state.last_slot_ptr = slot_ptr;
         let min_interval = export_interval(effective_fps);
         let force_key = use_h264 && state.force_key_frame;
         let slot = if force_key {
@@ -393,7 +410,7 @@ impl BrowserFrameExporter {
         } else {
             due_slot(state.last_slot, now, min_interval)?
         };
-        let frame_data = browser.frame_slot.latest()?;
+        let frame_data = current_slot.latest()?;
         let expected_rgb = (frame_data.width as usize)
             .saturating_mul(frame_data.height as usize)
             .saturating_mul(3);

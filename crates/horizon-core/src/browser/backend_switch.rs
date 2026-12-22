@@ -1,8 +1,17 @@
 use std::sync::Arc;
+use std::time::Duration;
 
-use browserctl_core::{BackendKind, BrowserConfig};
+use browserctl_core::{BackendKind, BrowserConfig, BrowserSession, BrowserShutdownSignal, FrameSlot};
 
-use super::{BrowserPanelState, BrowserStatus, shared_session};
+use super::{BrowserPanelState, BrowserStatus, FORCED_CHROME_SHUTDOWN_WAIT, shared_session};
+
+/// A superseded engine whose process is still finishing shutdown in parallel
+/// while a different backend has already started in its own profile directory.
+pub(super) struct RetiringTeardown {
+    backend: BackendKind,
+    signal: BrowserShutdownSignal,
+    profile_guard: Option<shared_session::PersistentProfileShutdownGuard>,
+}
 
 /// What a panel goes back to when the engine it changed to cannot start.
 pub(super) struct BackendRollback {
@@ -13,9 +22,15 @@ pub(super) struct BackendRollback {
 }
 
 impl BrowserPanelState {
-    /// Stop the exact current driver and queue a replacement using another
-    /// backend. The replacement starts only after the old process has been
-    /// reaped, so panel switching cannot overlap profile or port ownership.
+    /// Stop the current driver and launch a replacement using another backend.
+    ///
+    /// Because Chromium and Firefox own disjoint profile subdirectories
+    /// (`<panel_root>/chromium` vs `<panel_root>/firefox`) and separate driver
+    /// ports, a live cross-backend switch retires the old session in the
+    /// background, isolates the replacement on a fresh [`FrameSlot`], and starts
+    /// the new engine immediately without waiting for the old process to exit.
+    /// Switching back to the retiring engine before its teardown finishes still
+    /// defers until that backend releases its profile lock.
     /// When the replacement cannot start, the panel goes back to the backend
     /// that it had (see [`Self::roll_back_failed_backend_switch`]).
     pub fn switch_backend(&mut self, backend: BackendKind) {
@@ -57,20 +72,86 @@ impl BrowserPanelState {
             })
         });
         self.persisted_config_changed = true;
-        self.frame_slot.clear();
-        self.frame_slot.clear_backend_capabilities();
-        self.launch_session(target);
-        if old_persistent.is_some()
-            && let Some(group) = old_group
-            && Arc::strong_count(&group) == 1
-        {
-            let hold_guard = self
-                .teardown_signal
-                .as_ref()
-                .is_some_and(|signal| !signal.is_complete());
-            self.retiring_profile_guard = shared_session::register_closing(&old_config, group, hold_guard);
+        if let Some(old_session) = self.session.take() {
+            let old_signal = BrowserSession::shutdown_signal(*old_session);
+            let profile_guard = if old_persistent.is_some()
+                && let Some(group) = old_group
+                && Arc::strong_count(&group) == 1
+            {
+                let hold_guard = !old_signal.is_complete();
+                shared_session::register_closing(&old_config, group, hold_guard)
+            } else {
+                None
+            };
+            self.retiring_teardowns.push(RetiringTeardown {
+                backend: old_config.backend,
+                signal: old_signal,
+                profile_guard,
+            });
+            self.swap_frame_slot();
+            self.launch_session(target);
+        } else {
+            self.frame_slot.clear();
+            self.frame_slot.clear_backend_capabilities();
+            self.launch_session(target);
+            if old_persistent.is_some()
+                && let Some(group) = old_group
+                && Arc::strong_count(&group) == 1
+            {
+                let hold_guard = self
+                    .teardown_signal
+                    .as_ref()
+                    .is_some_and(|signal| !signal.is_complete());
+                self.retiring_profile_guard = shared_session::register_closing(&old_config, group, hold_guard);
+            }
         }
         self.backend_rollback = rollback;
+    }
+
+    fn swap_frame_slot(&mut self) {
+        let fresh = Arc::new(FrameSlot::new());
+        if let Some(bridge) = &self.sync_publisher {
+            bridge.replace_frame_slot(Arc::clone(&fresh));
+        }
+        self.frame_slot = fresh;
+    }
+
+    pub(super) fn prune_retiring_teardowns(&mut self) {
+        let before = self.retiring_teardowns.len();
+        self.retiring_teardowns.retain(|item| !item.signal.is_complete());
+        if self.retiring_teardowns.len() != before {
+            shared_session::prune_idle_closing_profiles();
+        }
+    }
+
+    pub(super) fn has_retiring_backend(&self, backend: BackendKind) -> bool {
+        self.retiring_teardowns
+            .iter()
+            .any(|item| item.backend == backend && !item.signal.is_complete())
+    }
+
+    pub(crate) fn take_retiring_shutdown_signals(
+        &mut self,
+    ) -> Vec<(
+        BrowserShutdownSignal,
+        Option<shared_session::PersistentProfileShutdownGuard>,
+    )> {
+        self.retiring_teardowns
+            .drain(..)
+            .map(|item| (item.signal, item.profile_guard))
+            .collect()
+    }
+
+    pub(super) fn wait_all_shutdown_signals(&mut self, timeout: Duration) -> bool {
+        let mut all_ok = self
+            .take_shutdown_signal()
+            .is_none_or(|signal| signal.wait(timeout) || signal.force_cleanup(FORCED_CHROME_SHUTDOWN_WAIT));
+        for (signal, _guard) in self.take_retiring_shutdown_signals() {
+            if !(signal.wait(timeout) || signal.force_cleanup(FORCED_CHROME_SHUTDOWN_WAIT)) {
+                all_ok = false;
+            }
+        }
+        all_ok
     }
 
     /// The new backend reached `Ready`: the change is complete.
@@ -132,6 +213,8 @@ impl BrowserPanelState {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use browserctl_core::BackendKind;
     use browserctl_core::session::BrowserShutdownSignal;
 
@@ -226,5 +309,49 @@ mod tests {
         assert!(!panel.roll_back_failed_backend_switch());
         assert_eq!(panel.backend(), other);
         drop(completion);
+    }
+
+    #[test]
+    fn retiring_teardown_of_other_backend_does_not_block_target_backend() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut panel = BrowserPanelState::inert();
+        panel.config.backend = BackendKind::FirefoxBidi;
+        panel.retiring_teardowns.push(super::RetiringTeardown {
+            backend: BackendKind::ChromiumCdp,
+            signal: BrowserShutdownSignal::for_test(rx),
+            profile_guard: None,
+        });
+
+        assert!(
+            panel.retry_ready(),
+            "a retiring Chromium session must not block Firefox from starting in parallel"
+        );
+
+        // Switching back to Chromium while its retiring session is still running must wait.
+        panel.config.backend = BackendKind::ChromiumCdp;
+        assert!(!panel.retry_ready());
+
+        tx.send(()).expect("complete retiring teardown");
+        assert!(panel.retry_ready());
+        assert!(panel.retiring_teardowns.is_empty());
+    }
+
+    #[test]
+    fn swap_frame_slot_isolates_retiring_frames_and_updates_sync_handle() {
+        let mut panel = BrowserPanelState::inert();
+        let old_slot = Arc::clone(&panel.frame_slot);
+        let sync_handle = panel.sync_handle();
+        let _ = old_slot.store_rgb(8, 8, vec![10; 8 * 8 * 3]);
+        assert_eq!(sync_handle.frame_slot().latest().map(|f| f.width), Some(8));
+
+        panel.swap_frame_slot();
+        assert!(!Arc::ptr_eq(&old_slot, &panel.frame_slot));
+        assert!(Arc::ptr_eq(&panel.frame_slot, &sync_handle.frame_slot()));
+        assert!(sync_handle.frame_slot().latest().is_none());
+
+        // A late frame from the retiring old driver must not appear in the active slot.
+        let _ = old_slot.store_rgb(16, 16, vec![99; 16 * 16 * 3]);
+        assert!(panel.frame_slot.latest().is_none());
+        assert!(sync_handle.frame_slot().latest().is_none());
     }
 }

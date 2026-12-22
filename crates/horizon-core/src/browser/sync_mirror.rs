@@ -124,6 +124,7 @@ impl MirrorEngineOffer {
 }
 
 pub(super) struct SyncPublisherBridge {
+    frame_slot: Arc<Mutex<Arc<browserctl_core::FrameSlot>>>,
     live: Arc<AtomicBool>,
     waker: Arc<Mutex<Option<BrowserEventWaker>>>,
     action_tx: Sender<horizon_sync_protocol::BrowserAction>,
@@ -134,15 +135,20 @@ pub(super) struct SyncPublisherBridge {
 }
 
 impl SyncPublisherBridge {
-    pub(super) fn new(live: bool) -> Self {
+    pub(super) fn new(frame_slot: Arc<browserctl_core::FrameSlot>, live: bool) -> Self {
         let (action_tx, action_rx) = channel();
         Self {
+            frame_slot: Arc::new(Mutex::new(frame_slot)),
             live: Arc::new(AtomicBool::new(live)),
             waker: Arc::new(Mutex::new(None)),
             action_tx,
             action_rx,
             away_viewport: Cell::new(None),
         }
+    }
+
+    pub(super) fn replace_frame_slot(&self, frame_slot: Arc<browserctl_core::FrameSlot>) {
+        *self.frame_slot.lock().unwrap_or_else(PoisonError::into_inner) = frame_slot;
     }
 
     pub(super) fn set_waker(&self, waker: BrowserEventWaker) {
@@ -304,14 +310,15 @@ impl BrowserPanelState {
     /// Build an off-UI-thread [`SyncBrowserHandle`] for `SyncPublisher`.
     pub fn sync_handle(&mut self) -> SyncBrowserHandle {
         let alive = self.status.is_alive();
+        let initial_slot = Arc::clone(&self.frame_slot);
         let bridge = self
             .sync_publisher
-            .get_or_insert_with(|| SyncPublisherBridge::new(alive));
+            .get_or_insert_with(|| SyncPublisherBridge::new(initial_slot, alive));
         bridge.live.store(alive, Ordering::Release);
         let live_flag = Arc::clone(&bridge.live);
         let waker_slot = Arc::clone(&bridge.waker);
         let tx = bridge.action_tx.clone();
-        let slot = Arc::clone(&self.frame_slot);
+        let slot = Arc::clone(&bridge.frame_slot);
         let is_live = Arc::new(move || live_flag.load(Ordering::Acquire));
         let action_sink = Arc::new(move |action| {
             let sent = tx.send(action).is_ok();
@@ -320,7 +327,7 @@ impl BrowserPanelState {
             }
             sent
         });
-        SyncBrowserHandle::new(slot, is_live, action_sink)
+        SyncBrowserHandle::new_shared(slot, is_live, action_sink)
     }
 
     pub(super) fn sync_mirror_capabilities() -> BackendCapabilities {

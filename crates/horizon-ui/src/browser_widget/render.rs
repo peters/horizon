@@ -208,9 +208,9 @@ pub fn show_body(
         f32::from(u16::try_from(height).unwrap_or(0xFFFF)),
     ];
 
-    // Update the texture only when a new frame actually arrived —
+    // Update the texture only when a new frame or a swapped FrameSlot arrived —
     // screencasts are change-driven, so idle pages do no work here.
-    if state.seq != data.seq {
+    if state.needs_frame_upload(&browser.frame_slot, data.seq) {
         let image = egui::epaint::ColorImage::from_rgb([width, height], &data.rgb);
         let options = egui::TextureOptions::LINEAR;
         let resize_needed = state
@@ -223,7 +223,7 @@ pub fn show_body(
         } else if let Some(handle) = state.texture.as_mut() {
             handle.set(image, options);
         }
-        state.seq = data.seq;
+        state.note_frame_uploaded(&browser.frame_slot, data.seq);
     }
     let Some(texture) = &state.texture else {
         return BodyOutput {
