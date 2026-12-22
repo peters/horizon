@@ -946,6 +946,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: The bubble fits the message. A long word can use several lines.
 - **CV-21** Set automatic text size. Open one turn, then a long conversation
   with a picture, code and a table. Set the view to each width in this table.
+  For code and tables, replay
+  `scripts/conversation-smoke/fixtures/wide-conversation.txt`. For a next
+  message suggestion, replay `suggestion.txt` in the same folder.
   Result: the text column has the width in the table. Allow one point for
   rounding. The text, the status line and the composer have the same left and
   right edges. No side has an empty area wider than the side padding.
@@ -2540,6 +2543,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   card is one line. The choices show, with the selected choice in view. When
   not all choices fit, the list of choices has a visible scrollbar.
   Make the panel 900 points high and use a question of about 160 characters.
+  Replay `scripts/conversation-smoke/fixtures/question-long.txt` for it. The
+  files `question-one.txt`, `question-several.txt` and `question-multiple.txt`
+  show the other card forms.
   Result: the question wraps and all its text is in view. Set the text size to
   Auto and compare the panel widths 520 and 2,400 points. Result: the text, the
   buttons and the key badges of the card are larger at 2,400 points, as the

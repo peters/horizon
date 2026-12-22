@@ -1,0 +1,44 @@
+❯ Explain how the harbour forecast handles a buoy that stops reporting.
+
+● The buoy network reports tide height every ten minutes, and the forecast service blends those readings with the
+  harmonic model for the harbour. When a buoy goes quiet, the service holds its last good reading for thirty
+  minutes, lowers the weight of that station step by step, and then drops it from the blend until two clean readings
+  arrive in a row.
+
+  I moved the blend into its own module so the scheduler no longer owns any forecast math. The scheduler now asks
+  for a forecast and gets either a complete curve or a clear reason why there is none, which keeps the retry rules
+  in one place and makes the failure visible on the harbour page.
+
+  - Readings older than thirty minutes never enter the blend
+  - A station returns after two clean readings in a row
+  - The harbour page names the stations that are missing
+
+❯ Good. Now write the note for the harbour crew. Keep it short, say what changes on the page, and tell them what to
+  do when a station is missing for more than a day, because they asked about that twice last month.
+
+● Harbour forecast, what changes for you
+
+  1. The page names each station that is missing, with the time of its last reading.
+  2. The curve stays complete while at least one station reports.
+  3. If a station is missing for more than a day, check the buoy lamp first, then call the station desk.
+
+  The note is ready to send. I kept the station desk number out of it because it is already printed on the page.
+
+✻ Cooked for 41s
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Alarm 
+
+When should the harbour page raise an alarm for a missing station?
+
+❯ 1. After one hour (Recommended)
+     Matches the time the crew needs to reach the buoy
+  2. After six hours
+     Fewer alarms in rough weather
+  3. Never
+     The crew reads the page every morning
+  4. Type something
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
