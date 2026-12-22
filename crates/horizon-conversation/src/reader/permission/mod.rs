@@ -17,7 +17,7 @@ use crate::model::{
 use crate::reader::agent_common::codex::{has_live_codex_composer, is_proved_codex_person_line};
 use crate::reader::agent_common::has_live_agy_composer;
 use crate::reader::claude::history::ClaudeLinePositions;
-use crate::reader::claude::input_box_span;
+use crate::reader::claude::{ends_earlier_form, input_box_span};
 use crate::reader::common::{STATUS_GLYPHS, is_border, is_hint_line, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 
@@ -338,6 +338,7 @@ fn permission_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> 
                     s.starts_with("● ")
                         || s.starts_with("⏺ ")
                         || t.starts_with('⎿')
+                        || ends_earlier_form(&lines[..=last_idx], i)
                         || STATUS_GLYPHS
                             .iter()
                             .any(|g| s.starts_with(g) && s[g.len()..].starts_with(' '))

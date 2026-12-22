@@ -6,6 +6,7 @@
 
 mod agent;
 mod content;
+mod replay;
 mod rig;
 mod short;
 mod width;

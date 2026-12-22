@@ -119,7 +119,17 @@ impl HorizonApp {
         }
     }
 
-    /// False means the final key was refused. A pending or lost receipt is
+    /// The reason of the home, if it refused the text of the message that still waits for its Enter.
+    pub(super) fn waiting_delivery_refusal(&self, panel_id: PanelId) -> Option<String> {
+        let composer = self.panel_render_caches.conversation_composers.get(&panel_id)?;
+        let (node, remote) = self.sync.remote_panel_key(panel_id)?;
+        let subscriber = self.sync.subscriber()?;
+        composer
+            .deliveries
+            .waiting_refusal(Some((subscriber, node.as_str(), remote.as_str())))
+    }
+
+    /// False means the key was refused. A pending or lost receipt is
     /// not a refusal and must never restore a draft after it was sent.
     pub(super) fn write_delayed_composer_step(&mut self, panel_id: PanelId, bytes: &[u8], now: Instant) -> bool {
         if self.has_pending_model_switch(panel_id) {
@@ -149,15 +159,18 @@ impl HorizonApp {
             .and_then(|(node, remote)| self.sync.subscriber().map(|sub| (sub, node.as_str(), remote.as_str())));
         let result = panel
             .terminal()
-            .filter(|terminal| {
-                bytes == SUBMIT_ENTER_BYTES && composer.deliveries.can_finish(terminal.instance_id(), target)
-            })
+            .filter(|terminal| composer.deliveries.can_finish(terminal.instance_id(), target))
             .map_or(SyncInputDispatch::Refused, |terminal| {
                 terminal.write_input_with_receipt(bytes)
             });
         let refused = matches!(result, SyncInputDispatch::Refused);
+        if bytes != SUBMIT_ENTER_BYTES && !refused {
+            // The key to the Submit row of a multi-select question. The Enter that ends the message comes next.
+            return true;
+        }
         let reason = composer.deliveries.waiting_refusal(target).filter(|_| refused);
         if !composer.deliveries.finish(result, now) {
+            self.delayed_composer_writes.cancel_panel(panel_id);
             composer.set_submit_error(
                 reason.unwrap_or_else(|| "Delivery unknown. Check the terminal before sending again.".to_owned()),
             );

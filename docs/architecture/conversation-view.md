@@ -593,7 +593,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Ink redraw cuts in at ANSI-styled start-screen notices immediately before a
   column-0 `❯ ` prompt, those proved notices are stripped under the same cell
   styling rules while plain unstyled content before the first prompt on a
-  resumed session survives. A proved 3-row styled redrawn banner (`Claude Code
+  resumed session survives. One notice does not need a style (`CONV-158`): the
+  first text of the page that ends with `· /<command> to open`. The service
+  supplies this notice, and it wraps on a narrow panel, so a page can start
+  at its second row. Its last words are the proof, and
+  `tests/claude_start_notice.rs` examines it and replies that look almost the
+  same. A proved 3-row styled redrawn banner (`Claude Code
   v<digit>` at column 0 or 1 with colored block-drawing cells on all three rows
   and no closing fence within 24 lines before the next non-`/clear`
   conversation marker) also breaks out of an unclosed code fence from an
@@ -844,6 +849,16 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   first tab. If the person skips a question, the marks can be on the wrong
   tabs until the answers are complete. The rule lives in
   `reader/line_format/codex_question_form.rs`.
+- **A list and a table in a reply are not a question (`CONV-150`).** A
+  question of Claude Code can show a box, and a table starts with the same
+  characters. A numbered list looks like the options. Before, a finished reply
+  with both became an open question when no input field was below it, and the
+  text after the first list row was lost. A box is thus a question only with an
+  option that has the cursor `❯`, or with the footer that names the keys. A box
+  without its last border also counts, because the program can still paint it,
+  but not a table border with `┬`. The limit is a form in a closed box before
+  its cursor and its footer are on the screen: the next read shows it. The rule
+  lives in `reader/claude/question.rs`.
 - **Wrapped continuation rows (`reader/wrap.rs`, `CONV-74`).** Both Claude Code
   and Codex wrap long prose lines with hard newlines (`WRAPLINE = false`) and a
   2-space continuation indent rather than terminal soft wrap. Block kind is
@@ -2279,6 +2294,17 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   the first word of a reply arrives, the program shows the marker alone. That
   marker adds no block and does not go into the message above it. The limit:
   text without cell styles gives no proof, so the rules for the words apply.
+- **An activity row does not need its key hint
+  (`reader/claude/activity_row.rs`, `CONV-159`).** Claude Code writes
+  `(ctrl+o to expand)` at the end of an activity row in some sessions and omits
+  it in others. The reader used that text to find the row. Without it, the row
+  became a part of the prompt or the reply above it. The paint now finds the
+  row: muted text, bold numbers and an empty row above it. The reader then adds
+  the key hint to its own copy of the text, so all later rules see one form.
+  The same pass joins an activity row that wraps on a narrow panel. The limit:
+  no recording with styles shows a row without the key hint. The reader expects
+  the same paint in both forms. Text without cell styles gives no proof, so
+  such a row stays text.
 - **The row before a dialog is status (`reader/claude/waiting_row.rs`,
   `CONV-149`).** Before a dialog opens, a muted row such as
   `Waiting for permission…` replaces the live status row for some frames. The
@@ -3547,6 +3573,24 @@ can still occupy the field below it (`CONV-102`). The `Starting` state covers
 the short window where a document exists before the process starts
 (`AgentProcessLife::NotStarted`).
 
+#### An older form above the open form
+
+A full repaint can move an old Claude Code form into the history, directly
+above the form that is open now. The digit `1` is `Red` in one form and
+approves a command in the other. The card must thus never show the older form.
+
+The reader looks for the open form only below the key row of the form before
+it. A key row starts with `Esc to cancel`, `Enter to select` or
+`↑/↓ to navigate`, contains `Esc to cancel`, and has a rule from the first
+column as the next row with text. The rule is necessary, because a command can
+print the text of a key row. Claude Code indents the text of a command, so that
+text cannot hide the lines above it. The rule applies to questions and to
+permission prompts.
+
+Limits: when a narrow terminal breaks the key row inside `Esc to cancel`, the
+reader does not find the end of the older form. The rule applies to Claude Code
+only.
+
 #### Submit of a multi-select question
 
 In Claude Code, `Enter` on an option row or on the own-answer row of a
@@ -3581,8 +3625,13 @@ answer.
    view, because `Space` ticks this row in the terminal. A ticked row gets the
    light fill on top of its accent color, because `Space` removes its tick.
    Without a cursor on an option, the card does not forward `Space`.
+8. On an away device, `\t` goes out while the text of the own answer still
+   waits for its `\r`. The composer keeps the draft until the home accepts
+   the `\r`. If the home refused the text, no `\t` or `\r` goes out, and the
+   card shows the reason of the home.
 
-Limits: a device without this rule still writes a `\r` of its own.
+Limits: a device without this rule still writes a `\r` of its own. The home
+checks the row for such a device after an own answer (`SYNC-172`).
 
 #### Composer key consumption and draft-change rules
 
@@ -4192,6 +4241,17 @@ plays the same sequences. `tall-question` stops after a high card goes away, whi
 is the largest free space at rest. `long-group` ends with one long tool group and a
 short reply, which is the boundary case for a high panel.
 
+The synthetic agents write the sequences that a developer knows. A recording of
+a real program finds the other ones. `conversation_jump_tests/replay.rs` shows
+recorded terminal bytes to the same panel body with their own timing. It keeps
+the terminal size of the recording and shows a synchronized update as one change,
+as the terminal does. The test is ignored in the ordinary run, because a recording can hold a
+private conversation: the recordings stay out of the repository and the report
+has no text of them. Write each new kind of movement as a synthetic
+scenario. `cargo nextest run -p horizon-ui -- conversation_jump_tests::replay`
+checks how the replay divides the bytes. The boundary cases are a sequence that
+is cut between two reads and an update without an end.
+
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and
 `cargo nextest run -p horizon-core -- sync_own_uploads`. A Claude Code
@@ -4299,6 +4359,11 @@ checks that the row is the second call of the tool row group before it.
 working verb. Boundary case: `reply_text_with_the_same_words_stays_reply_text`
 keeps a row in the reply color, a row without cell styles, a row that does not
 start with a tool verb and a row with text after the key hint as reply text.
+
+For `CONV-159`, run
+`cargo nextest run --locked -p horizon-conversation --test claude_activity_row`.
+A row without the key hint gives the same document as the row with it. The same
+words with the paint of a reply or a thinking preview stay text.
 
 For `CONV-149`, run
 `cargo nextest run -p horizon-conversation --test claude_marker_paint`. The
@@ -4735,6 +4800,17 @@ The tests read recorded Codex 0.179.0 screens of 120 and 60 columns. The lock
 and the command center each give an agent overlay, and none of their rows is
 in the reply. The boundary cases are a command center without its heading and
 the same words above a live composer, which stays ready for a message.
+
+For a reply with a list and a table, run
+`cargo nextest run -p horizon-conversation --test claude_question_rows`.
+`a_reply_with_a_list_and_a_table_is_not_a_question` reads a recorded reply of
+Claude Code 2.1.355 to each row below the start of its table. No read gives a
+question, and the list stays in the reply. The other tests of the file are the
+boundary: the real forms stay questions.
+`an_older_form_in_the_history_is_not_the_open_question` and
+`an_older_form_in_the_history_is_not_the_open_permission` put an older form
+above each open form: the card is equal to the card without the older form.
+`a_command_that_prints_a_key_row_stays_complete` is the boundary case.
 
 For the question card of CONV-128, run
 `cargo nextest run -p horizon-conversation -p horizon-core -- codex_queue_form`.

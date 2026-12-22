@@ -90,7 +90,7 @@ pub(super) struct Rig {
     pub(super) column_changes: Vec<f32>,
     /// Movements of the text while the view removes surplus space below the end.
     pub(super) closing_moves: Vec<f32>,
-    trace: bool,
+    pub(super) trace: bool,
 }
 
 impl Rig {
@@ -113,7 +113,24 @@ impl Rig {
         rig
     }
 
+    /// An empty terminal of `size` rows and columns that a recording fills.
+    pub(super) fn recorded(kind: PanelKind, shape: Setup, size: (u16, u16)) -> Self {
+        let terminal = Terminal::new_static(size.0, size.1, 6_000, false, b"", false);
+        Self::with_terminal(kind, shape, PANEL_HEIGHT, terminal, &[])
+    }
+
     fn build(kind: PanelKind, shape: Setup, height: f32, payload: &[u8], files: &[(&str, Vec<u8>)]) -> Self {
+        let terminal = Terminal::new_static(36, 120, 6_000, false, payload, false);
+        Self::with_terminal(kind, shape, height, terminal, files)
+    }
+
+    fn with_terminal(
+        kind: PanelKind,
+        shape: Setup,
+        height: f32,
+        terminal: Terminal,
+        files: &[(&str, Vec<u8>)],
+    ) -> Self {
         let mut cfg = fixture_config();
         cfg.features.conversation_view = true;
         cfg.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
@@ -128,7 +145,6 @@ impl Rig {
         app.sidebar_visible = false;
         app.canvas_view = CanvasViewState::default();
         let ws = app.board.create_workspace(WORKSPACE);
-        let terminal = Terminal::new_static(36, 120, 6_000, false, payload, false);
         let mut panel = Panel::from_content(PANEL, ws, kind, PanelContent::Terminal(terminal));
         if !files.is_empty() {
             let directory = temp.path().join("tide-files");
@@ -196,10 +212,39 @@ impl Rig {
     }
 
     pub(super) fn feed(&mut self, bytes: &str) {
+        self.feed_raw(bytes.as_bytes());
+    }
+
+    pub(super) fn feed_raw(&mut self, bytes: &[u8]) {
         self.panel_mut()
             .terminal_mut()
             .expect("terminal")
-            .feed_static_bytes(bytes.as_bytes());
+            .feed_static_bytes(bytes);
+    }
+
+    /// Show and record one frame, `seconds` after the last one. The terminal
+    /// keeps the size of the recording, for which the agent wrote its lines.
+    pub(super) fn step_recorded(&mut self, seconds: f64, size: (u16, u16)) {
+        self.app.sync.test_keep_terminal_size(PANEL, size.0, size.1);
+        self.frame_time = seconds;
+        self.step(Vec::new());
+        self.frame_time = FRAME_TIME;
+        let terminal = self.panel().terminal().expect("terminal");
+        assert_eq!((terminal.rows(), terminal.cols()), size, "the panel changed the size");
+    }
+
+    /// The view shows the last document while the agent draws again.
+    pub(super) fn holds_document(&self) -> bool {
+        self.app
+            .panel_render_caches
+            .conversation_views
+            .get(&PANEL)
+            .is_some_and(|view| view.place_hold.held().is_some())
+    }
+
+    /// Distance that a person can scroll up from the end.
+    pub(super) fn room_above(&self) -> f32 {
+        self.last.as_ref().map_or(0.0, |sample| sample.offset)
     }
 
     /// Write `bytes`, then show and record frames until the view is at rest.
@@ -306,11 +351,16 @@ impl Rig {
 
     /// Turn the wheel until the end is about `points` below the viewport.
     pub(super) fn read_higher(&mut self, points: f32) {
+        assert!(self.leave_end(points), "the wheel must leave the end");
+    }
+
+    /// Turn the wheel, and tell whether the view stays away from the end.
+    pub(super) fn leave_end(&mut self, points: f32) -> bool {
         let known = self.jumps.len();
         self.turn_wheel(points);
         self.run_to_rest();
-        assert!(!self.view().is_following_tail(), "the wheel must leave the end");
         self.jumps.truncate(known);
+        !self.view().is_following_tail()
     }
 
     /// Turn the wheel and wait until its movement ends. The movement is not recorded.

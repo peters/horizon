@@ -1,6 +1,6 @@
 //! Interactive trailing question card and answer-review parser for Claude Code.
 
-use super::is_result_hook;
+use super::{ends_earlier_form, is_result_hook};
 use crate::QuestionFocus;
 use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine, clamp_utf8, push_bounded};
@@ -56,6 +56,7 @@ pub(crate) fn extract_trailing_question(
     let unclosed_box = first_box.is_some_and(|i| {
         let lead = trim_spaces(&tail[i]).chars().next().unwrap_or(' ');
         matches!(lead, '┌' | '╭')
+            && !tail[i].contains('┬')
             && !tail[i + 1..]
                 .iter()
                 .any(|l| matches!(trim_spaces(l).chars().next().unwrap_or(' '), '└' | '╰'))
@@ -69,9 +70,13 @@ pub(crate) fn extract_trailing_question(
         None
     };
 
+    let has_cursor = opts.iter().any(|o| o.cursor);
+    // A numbered list and a table in a reply have the same characters as a form in a box. Only a form has a cursor
+    // or a footer with its keys.
     let looks_like_question = review.is_some()
-        || (first_box.is_some() && (first_opt.is_some() || unclosed_box))
-        || (opts.iter().any(|o| o.cursor) && (has_other || has_footer))
+        || (first_box.is_some() && !opts.is_empty() && (has_cursor || has_footer))
+        || unclosed_box
+        || (has_cursor && (has_other || has_footer))
         || (has_footer && !opts.is_empty() && tail.iter().any(|line| is_submit_row_with_cursor(line)));
     if !looks_like_question {
         return None;
@@ -140,6 +145,7 @@ fn question_tail_start(lines: &[String], last_idx: usize) -> usize {
                     .iter()
                     .any(|g| s.starts_with(g) && s[g.len()..].starts_with(' '))
                 || is_result_hook(s)
+                || ends_earlier_form(&lines[..=last_idx], i)
                 || ((t == "❯" || s.starts_with("❯ "))
                     && parse_option(s).is_none()
                     && !(is_submit_row_with_cursor(s) && follows_checkbox_row(&lines[..i])))

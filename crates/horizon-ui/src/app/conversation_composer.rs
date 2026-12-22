@@ -709,11 +709,15 @@ impl HorizonApp {
                     ctx.request_repaint();
                 }
                 StepAdvanceOutcome::Aborted { reason, restore_draft } => {
+                    let refusal = self.waiting_delivery_refusal(panel_id);
                     self.cancel_delivery(panel_id);
                     self.keep_unwritten_draft(ctx, panel_id, restore_draft);
                     let live_state = live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now);
                     if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                        composer.set_canceled_enter(&reason, live_state);
+                        match refusal {
+                            Some(refusal) => composer.set_submit_error(refusal),
+                            None => composer.set_canceled_enter(&reason, live_state),
+                        }
                     }
                     ctx.request_repaint();
                 }

@@ -4,7 +4,8 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers};
-use horizon_conversation::{ComposerDraft, ComposerError, PROMPT_SUBMIT_ENTER_DELAY};
+use horizon_conversation::{ComposerDraft, ComposerError, PROMPT_SUBMIT_ENTER_DELAY, QuestionFocus};
+use horizon_core::PanelAgentState;
 use horizon_core::sync::{SimulatedLinkRequest, SyncInputDelivery, SyncInputDispatch};
 use horizon_netsim::CustomLinkParams;
 
@@ -179,4 +180,79 @@ fn only_a_wholly_refused_text_returns_and_the_reason_is_one_bounded_line() {
     assert!(east.draft.is_none(), "the text of this message is in the terminal");
     assert_eq!(east.reason, "The other device did not accept the message.");
     assert_eq!(messages.outstanding(), 2);
+}
+
+macro_rules! multi_select_screen {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../../../../horizon-conversation/tests/fixtures/claude-2-1-355-multi-",
+            $name,
+            ".txt"
+        ))
+    };
+}
+
+fn show_question(pair: &mut SyncedAway, screen: &str, text: &str, focus: QuestionFocus) {
+    let ansi = format!("\x1b[H\x1b[J{}", screen.replace('\n', "\r\n"));
+    pair.show_at_home(ansi.as_bytes(), text);
+    run_until(pair, "the question on the away device", |pair| {
+        matches!(
+            pair.away_app.live_panel_agent_state(pair.away_panel_id, pair.t0),
+            Some(PanelAgentState::QuestionOpen(question)) if question.focus() == focus
+        )
+    });
+}
+
+/// The key to the Submit row goes out between the text and the Enter. The away device once held that key back.
+#[test]
+fn sync_own_answer_of_a_multi_select_question_reaches_the_submit_row_and_is_submitted() {
+    let mut pair = synced_away_claude_panel();
+    show_question(
+        &mut pair,
+        multi_select_screen!("open"),
+        "Which fruits?",
+        QuestionFocus::Choice,
+    );
+    pair.away_app.board.focus(pair.away_panel_id);
+    let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
+    typed(&mut pair, "Fig");
+    enter(&mut pair);
+    assert_eq!(sent_inputs(&pair), 1, "{:?}", composer(&pair).submit_error());
+
+    show_question(
+        &mut pair,
+        multi_select_screen!("own-filled"),
+        "Fig",
+        QuestionFocus::OwnAnswer,
+    );
+    let after_text = pair.t0 + PROMPT_SUBMIT_ENTER_DELAY;
+    pair.away_app
+        .poll_delayed_composer_writes_at(&pair.away_ctx, after_text);
+    assert_eq!(composer(&pair).submit_error(), None);
+    assert_eq!(sent_inputs(&pair), 2, "the key to the Submit row");
+
+    let too_early = after_text + PROMPT_SUBMIT_ENTER_DELAY;
+    pair.away_app.poll_delayed_composer_writes_at(&pair.away_ctx, too_early);
+    assert_eq!(sent_inputs(&pair), 2, "no Enter on the own-answer row");
+
+    show_question(
+        &mut pair,
+        multi_select_screen!("submit-row"),
+        "Fig",
+        QuestionFocus::Submit,
+    );
+    let on_submit_row = too_early + PROMPT_SUBMIT_ENTER_DELAY;
+    pair.away_app
+        .poll_delayed_composer_writes_at(&pair.away_ctx, on_submit_row);
+    assert_eq!(sent_inputs(&pair), 3, "the Enter");
+    run_until(&mut pair, "the answers of the home", |pair| {
+        let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
+        subscriber.input_records().iter().all(|record| record.acked)
+    });
+    let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
+    for record in subscriber.input_records() {
+        assert_eq!(format!("{:?}", record.outcome), "Some(Delivered)", "{}", record.detail);
+    }
+    assert_eq!(composer(&pair).submit_error(), None);
+    assert!(composer(&pair).draft.is_empty());
 }

@@ -23,10 +23,15 @@ macro_rules! screen {
 const CODEX_FORM: &str = screen!("codex-0-179-0-form");
 const CODEX_OTHER_TEXT: &str = screen!("codex-0-179-0-form-other-text");
 const CLAUDE_MULTI: &str = screen!("claude-2-1-355-multi-open");
+const CLAUDE_MULTI_ROW: &str = screen!("claude-2-1-355-multi-own-empty");
+const CLAUDE_MULTI_FILLED: &str = screen!("claude-2-1-355-multi-own-filled");
+const CLAUDE_MULTI_LEFT: &str = screen!("claude-2-1-355-multi-own-left");
+const CLAUDE_MULTI_SUBMIT: &str = screen!("claude-2-1-355-multi-submit-row");
 const CLAUDE_OWN_ANSWER: &str = screen!("claude-2-1-355-single-own-empty");
 const CLAUDE_REVIEW: &str = screen!("claude-2-1-355-tabs-review");
 const AGY_QUESTION: &str = screen!("agy-1-6-2-question");
 const AGY_TEXT_FIELD: &str = screen!("agy-1-6-2-own-answer-open");
+const AGY_MULTI_ROW: &str = screen!("agy-1-6-2-multi-select-own-answer");
 const AGY_COMMAND: &str = screen!("agy-1-6-2-command");
 const IDLE: &str = "\x1b[2m• \x1b[0mAll done.\n";
 
@@ -386,4 +391,100 @@ fn sync_reply_text_only_answers_the_open_question() {
         assert_eq!(home.input(&reply(text)), Ok(()));
         assert_eq!(home.writes(), text.as_bytes());
     }
+}
+
+/// A released device sends its own answer to a multi-select question as arrow keys, text without paste marks, Tab
+/// and Enter. It does not look at the screen between them.
+#[test]
+fn sync_multi_select_without_its_own_answer_is_never_submitted() {
+    let mut home = Home::new(PanelKind::Claude, CLAUDE_MULTI);
+    assert_eq!(home.send(b"\x1b[B"), Ok(()));
+    assert_eq!(home.send(b"Fig"), refused(CHOOSE), "the cursor is on an option");
+    assert_eq!(home.send(b"\t"), refused(CHOOSE), "Tab goes to the Submit row");
+    home.show(CLAUDE_MULTI_SUBMIT);
+    assert_eq!(home.send(b"\r"), refused(CHOOSE), "Enter submits without the answer");
+    assert_eq!(home.writes(), b"\x1b[B");
+}
+
+#[test]
+fn sync_multi_select_with_an_own_answer_of_one_letter_is_never_submitted_without_it() {
+    let mut home = Home::new(PanelKind::Claude, CLAUDE_MULTI);
+    assert_eq!(home.send(b"F"), Ok(()), "a letter can be a key of the prompt");
+    assert_eq!(home.send(b"\t"), refused(CHOOSE));
+    assert_eq!(home.send(b"\r"), refused(CHOOSE));
+    assert_eq!(home.writes(), b"F");
+}
+
+#[test]
+fn sync_multi_select_with_its_own_answer_is_submitted() {
+    for text in [b"Fig".as_slice(), b"F", b"\x1b[200~Fig\x1b[201~"] {
+        for (after_tab, delay) in [
+            (CLAUDE_MULTI_SUBMIT, Duration::from_secs(5)),
+            // The screen can still show the text row when the Enter arrives.
+            (CLAUDE_MULTI_FILLED, Duration::from_millis(50)),
+        ] {
+            let mut home = Home::new(PanelKind::Claude, CLAUDE_MULTI_ROW);
+            assert_eq!(home.send(text), Ok(()), "{text:?}");
+            home.show(CLAUDE_MULTI_FILLED);
+            home.wait(Duration::from_secs(2));
+            assert_eq!(home.send(b"\t"), Ok(()), "{text:?}");
+            home.show(after_tab);
+            home.wait(delay);
+            assert_eq!(home.send(b"\r"), Ok(()), "{text:?} {delay:?}");
+            assert_eq!(home.writes(), [text, b"\t\r"].concat());
+        }
+    }
+}
+
+#[test]
+fn sync_multi_select_submit_stops_when_the_cursor_or_the_question_changed() {
+    for (after_tab, delay) in [
+        (CLAUDE_MULTI_LEFT, Duration::from_millis(50)),
+        (CLAUDE_MULTI_FILLED, Duration::from_secs(5)),
+        (CLAUDE_REVIEW, Duration::from_millis(50)),
+        (IDLE, Duration::from_millis(50)),
+    ] {
+        let mut home = Home::new(PanelKind::Claude, CLAUDE_MULTI_ROW);
+        assert_eq!(home.send(b"Fig"), Ok(()));
+        home.show(CLAUDE_MULTI_FILLED);
+        assert_eq!(home.send(b"\t"), Ok(()));
+        home.show(after_tab);
+        home.wait(delay);
+        assert_eq!(home.send(b"\r"), refused(CHANGED));
+        assert_eq!(home.writes(), b"Fig\t");
+    }
+    let mut home = Home::new(PanelKind::Claude, CLAUDE_MULTI_ROW);
+    assert_eq!(home.send(b"Fig"), Ok(()));
+    home.show(CLAUDE_REVIEW);
+    assert_eq!(home.send(b"\t"), refused(CHANGED));
+    assert_eq!(home.send(b"\r"), refused(CHANGED));
+}
+
+/// The ticks alone are a complete answer. A released device moves to the Submit row by arrow keys, a newer one by Tab.
+#[test]
+fn sync_multi_select_of_ticks_alone_is_submitted() {
+    for moves in [b"\x1b[B".as_slice(), b"\t"] {
+        let mut home = Home::new(PanelKind::Claude, CLAUDE_MULTI);
+        assert_eq!(home.send(b"2"), Ok(()));
+        assert_eq!(home.send(moves), Ok(()));
+        home.show(CLAUDE_MULTI_SUBMIT);
+        assert_eq!(home.send(b"\r"), Ok(()));
+        assert_eq!(home.writes(), [b"2", moves, b"\r"].concat());
+    }
+}
+
+/// The own-answer row of Agy is a button. Text on it is keys of the form, so a digit in the text would tick an option.
+#[test]
+fn sync_own_answer_of_agy_needs_the_key_that_opens_its_text_field() {
+    for text in [b"2 figs".as_slice(), PASTE] {
+        let mut home = Home::new(PanelKind::Agy, AGY_MULTI_ROW);
+        assert_eq!(home.send(text), refused(CHOOSE));
+        assert_eq!(home.send(b"\t"), refused(CHOOSE));
+        assert_eq!(home.send(b"\r"), refused(CHOOSE));
+        assert_eq!(home.writes(), b"");
+    }
+    let mut home = Home::new(PanelKind::Agy, AGY_MULTI_ROW);
+    assert_eq!(home.send(KEY_AND_PASTE), Ok(()));
+    home.show(AGY_TEXT_FIELD);
+    assert_eq!(home.send(b"\r"), Ok(()));
 }

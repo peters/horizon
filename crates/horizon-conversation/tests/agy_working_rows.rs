@@ -116,10 +116,29 @@ fn the_edit_and_search_rows_are_tools() {
 }
 
 #[test]
-fn a_reply_that_starts_with_a_tool_word_is_text() {
-    let doc = read("● Editing the plan took an hour.", "? for shortcuts");
+fn the_subagent_rows_are_tools() {
+    let doc = read(
+        "● Spawned 2 subagents (ctrl+o to expand)\n● Messaged 1 subagent (ctrl+o to expand)",
+        "? for shortcuts",
+    );
     let found = blocks(&doc);
-    assert!(found[1].starts_with("agent "), "{found:?}");
+    assert_eq!(found.len(), 2, "{found:?}");
+    for name in ["Spawned 2 subagents", "Messaged 1 subagent"] {
+        assert!(found[1].contains(name), "{name}: {found:?}");
+    }
+    assert!(!found[1].contains("ctrl+o"), "{found:?}");
+}
+
+#[test]
+fn a_reply_that_starts_with_a_tool_word_is_text() {
+    for text in [
+        "Editing the plan took an hour.",
+        "Spawned processes stop with the panel.",
+    ] {
+        let doc = read(&format!("● {text}"), "? for shortcuts");
+        let found = blocks(&doc);
+        assert!(found[1].starts_with("agent "), "{found:?}");
+    }
 }
 
 #[test]
