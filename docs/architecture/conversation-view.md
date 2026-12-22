@@ -2410,11 +2410,14 @@ The conversation view has a text field below the conversation.
   window. `card_text.rs` holds the rule: at 15-point conversation text or less
   a card has its base sizes, and above that all its text, buttons, key badges
   and marks grow in the same proportion. A panel body below 720 points limits
-  the factor to the body height divided by 360, and never below 1. Thus large
-  text does not push the choices out of a short panel. Padding, gaps, the
+  the factor to the body height divided by 360. A narrow composer limits it to
+  the width inside the composer divided by 300. No limit makes the factor less
+  than 1. Thus large text does not push the choices and the message field out
+  of a short or narrow panel. Padding, gaps, the
   model button and the action row of the composer keep their size
   (`card_text_and_its_boxes_grow_with_the_conversation_text`,
-  `card_scale_follows_the_body_text_and_gives_way_in_a_short_panel`).
+  `card_scale_follows_the_body_text_and_gives_way_in_a_short_or_narrow_panel`,
+  `narrow_panel_with_large_text_keeps_the_choices_and_the_message_field`).
 
   An open card has four parts. The title is the text that the person answers,
   thus a long title wraps. It has one line for each 150 points of the panel

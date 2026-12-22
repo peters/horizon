@@ -13,6 +13,8 @@ use super::FieldText;
 const BASE_BODY_SIZE: f32 = 15.0;
 /// Panel height that the card needs for each 1.0 of its scale.
 const HEIGHT_PER_SCALE: f32 = 360.0;
+/// Width inside the composer that the card needs for each 1.0 of its scale.
+const WIDTH_PER_SCALE: f32 = 300.0;
 
 /// The scale travels in the style of the card `Ui`, so each part of the card
 /// reads the same value and a new part cannot miss it.
@@ -50,12 +52,14 @@ pub(super) fn title_galley(ui: &Ui, mut job: LayoutJob, most_rows: usize) -> Arc
 /// conversation text does not make the card smaller: its base sizes are
 /// already the smallest readable sizes.
 ///
-/// A short panel limits the scale, so the choices of the card stay readable
-/// in it. The limit reads the panel and not the card, so it cannot change
-/// with the height that the card gets.
-pub(super) fn set_card_scale(ui: &mut Ui, field_text: FieldText, panel_height: f32) {
-    let room = (panel_height / HEIGHT_PER_SCALE).max(1.0);
-    let scale = (field_text.size / BASE_BODY_SIZE).max(1.0).min(room);
+/// A short or a narrow panel limits the scale, so the choices of the card
+/// stay readable in it. The limit reads the panel and the width of the
+/// composer, not the card, so it cannot change with the height that the card
+/// gets.
+pub(super) fn set_card_scale(ui: &mut Ui, field_text: FieldText, panel_height: f32, width: f32) {
+    let tall = (panel_height / HEIGHT_PER_SCALE).max(1.0);
+    let wide = (width / WIDTH_PER_SCALE).max(1.0);
+    let scale = (field_text.size / BASE_BODY_SIZE).max(1.0).min(tall).min(wide);
     ui.style_mut()
         .text_styles
         .insert(scale_style(), FontId::proportional(scale));
@@ -76,11 +80,11 @@ mod tests {
     use super::*;
     use crate::test_egui::DiscardTextures as _;
 
-    fn scale(body_size: f32, panel_height: f32) -> f32 {
+    fn scale(body_size: f32, panel_height: f32, width: f32) -> f32 {
         let mut scale = 0.0;
         let _ = egui::Context::default()
             .run_ui(egui::RawInput::default(), |ui| {
-                set_card_scale(ui, FieldText::for_body_size(body_size, 1.0), panel_height);
+                set_card_scale(ui, FieldText::for_body_size(body_size, 1.0), panel_height, width);
                 scale = ui.scope(|ui| card_scale(ui)).inner;
             })
             .discard_textures();
@@ -88,22 +92,28 @@ mod tests {
     }
 
     #[test]
-    fn card_scale_follows_the_body_text_and_gives_way_in_a_short_panel() {
-        for (body_size, panel_height, expected) in [
-            (12.0, 900.0, 1.0),
-            (15.0, 900.0, 1.0),
-            (18.0, 900.0, 1.2),
-            (30.0, 900.0, 2.0),
-            (30.0, f32::INFINITY, 2.0),
-            (30.0, 540.0, 1.5),
-            (30.0, 138.0, 1.0),
-            (30.0, 0.0, 1.0),
-            (30.0, f32::NAN, 1.0),
+    fn card_scale_follows_the_body_text_and_gives_way_in_a_short_or_narrow_panel() {
+        for (body_size, panel_height, width, expected) in [
+            (12.0, 900.0, 1200.0, 1.0),
+            (15.0, 900.0, 1200.0, 1.0),
+            (18.0, 900.0, 1200.0, 1.2),
+            (30.0, 900.0, 1200.0, 2.0),
+            (30.0, f32::INFINITY, 1200.0, 2.0),
+            (30.0, 540.0, 1200.0, 1.5),
+            (30.0, 138.0, 1200.0, 1.0),
+            (30.0, 0.0, 1200.0, 1.0),
+            (30.0, f32::NAN, 1200.0, 1.0),
+            (30.0, 900.0, f32::NAN, 1.0),
+            (30.0, 900.0, f32::INFINITY, 2.0),
+            (30.0, 900.0, 450.0, 1.5),
+            (30.0, 900.0, 245.0, 1.0),
+            (30.0, 900.0, 0.0, 1.0),
+            (30.0, 540.0, 390.0, 1.3),
         ] {
-            let got = scale(body_size, panel_height);
+            let got = scale(body_size, panel_height, width);
             assert!(
                 (got - expected).abs() < 0.001,
-                "body {body_size}, panel {panel_height}: {got}, expected {expected}"
+                "body {body_size}, panel {panel_height}, width {width}: {got}, expected {expected}"
             );
         }
     }

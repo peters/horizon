@@ -2273,7 +2273,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Type an answer that is not one of the options into the free-text input of
   the card and press `Enter`. Result: the answer arrives at the agent, the
   input becomes empty, no error shows and the card does not change into a
-  confirmation.
+  confirmation. Ask for a single-question choice one more time, set the panel
+  to 320 by 700 points and the text size to 150 %. Result: the choices wrap
+  between words, and the card and the message field are in the panel together.
 - **CV-132** Check the Codex questions that can wait (CONV-127).
   1. In the test workspace, start a local Codex panel with the stand-in
      below as its command. Use a terminal of 120 columns and 30 rows.

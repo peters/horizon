@@ -244,7 +244,7 @@ pub(super) fn show_active_card(
     } = input;
     let space = layout.card;
     let outer_style = ui.style().clone();
-    set_card_scale(ui, layout.field_text, layout.panel_height);
+    set_card_scale(ui, layout.field_text, layout.panel_height, layout.wrap_width);
     let question = props.question.filter(|_| props.agent_state == AgentState::Asking);
     let queued = props.agent_kind == Some(AgentKind::Codex)
         && question.is_some_and(|q| QuestionCardForm::from_question(q) == QuestionCardForm::Queued);
