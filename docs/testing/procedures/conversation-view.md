@@ -903,6 +903,12 @@ that names the design.
       In a reply, change the mode row between updates.
       Check both reply paragraphs, both equal entries and the draft.
       Check that the receiver gets no input.
+  16. In a real Claude Code panel, ask for a command that runs for
+      20 seconds. While it runs, send two more messages. Expect
+      **2 queued** above the composer and no new bubble in the history.
+      Check that the list stays while the marker of the tool blinks and
+      when a tip appears below the live status. Repeat with a light
+      theme. When the command ends, the messages move to the history.
 
 ### 6.3 Drawing
 

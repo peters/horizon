@@ -146,11 +146,14 @@ fn extract_claude_input_field(
         return (AgentInputField::Unavailable, None);
     };
     let first_body = strip_prompt_lead(first_plain, '❯');
-    let cont_terms = &draft_terms[1..];
     let cont_plain = &draft[1..];
     if draft.len() == 1 && (trim_spaces(first_body).is_empty() || is_queue_edit_hint(first_term)) {
         return (AgentInputField::Empty, None);
     }
+    let dimmed: Vec<TerminalLine> = draft_terms.iter().map(claude::with_dim_field_hint).collect();
+    let (Some(first_term), Some(cont_terms)) = (dimmed.first(), dimmed.get(1..)) else {
+        return (AgentInputField::Unavailable, None);
+    };
     if is_all_dim_suggestion_span(first_term, cont_terms, allow_inverse_cursor) {
         let suggestion = on_screen
             .then(|| {

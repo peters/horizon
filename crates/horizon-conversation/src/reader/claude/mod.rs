@@ -8,6 +8,7 @@ pub(crate) mod history;
 mod input_box;
 mod marker;
 mod notice_span;
+mod palette;
 mod pending;
 mod question;
 
@@ -47,6 +48,7 @@ use history::{
 };
 use input_box::{MAX_INPUT_BOX_SCAN_LINES, is_input_box_line, is_styled_unshaded_claude_live_draft};
 pub(crate) use input_box::{drop_input_box_end, input_box_span};
+pub(crate) use palette::with_dim_field_hint;
 pub(crate) use pending::{is_queue_edit_hint, mode_label};
 use question::extract_trailing_question;
 
@@ -134,7 +136,7 @@ pub(crate) fn read_with_stability_with_min_width(
     let claude_tail_busy = trailing_question.is_none()
         && trailing_permission.is_none()
         && has_claude_interrupt_footer(&plain_slice, terminal_slice, body_end);
-    let queued = if trailing_question.is_none() && trailing_permission.is_none() && open_reply.is_none() {
+    let queued = if trailing_question.is_none() && trailing_permission.is_none() {
         pending::take(&mut plain_slice, terminal_slice, &positions, body_end, claude_tail_busy)
     } else {
         None

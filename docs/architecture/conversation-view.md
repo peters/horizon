@@ -2964,7 +2964,8 @@ by the reader's live `AgentInputField` observation
     soon as the reader confirms `AgentInputField::Empty`.
 - In a one-line Claude Code input box, the cursor can invert the first
   letter of `Press up to edit queued messages`. Testing that letter for
-  dim text alone would leave **Send** blocked after a Stop. The shared
+  dim text alone would leave **Send** blocked after a Stop. The light
+  themes mute the other letters and do not dim them. The shared
   input reader and the queue reader recognize the same styled hint.
   The input reader can see the hint while the queue itself redraws.
   It reports an empty field even then. The same words typed in Terminal
@@ -3482,14 +3483,24 @@ The question count and `shift+← to answer` follow the separate question
 rules.
 
 For a program with a background band on each person prompt, read the
-queue before the history pass can remove repeated rows. Require a
-submitted prompt with the usual text color. A reply marker or reply
-paragraphs can follow it. Keep the reply. Each pending prompt and its
+queue before the history pass can remove repeated rows. Require work
+of the current turn above the queue: a submitted prompt with the usual
+text color, or the marker of a reply or a tool call in the paint of the
+program. The marker of a tool call is muted while the tool runs, and it
+is blank in each second frame. A long turn moves the prompt out of the
+live tail, thus the nearest marker is sufficient. If one reply fills the
+full tail, no marker is necessary. This also applies to a reply that
+continues from above the reader window. A row with a prompt symbol but
+no band is a quotation and stops the search. Each pending prompt and its
 text must have the same muted color as the next **Queued** control.
 Require a blank row between messages.
 
 Match the background band, the prompt and message colors and both
-borders to one known palette. Check the mode label in the same
+borders to one known palette. `reader/claude/palette.rs` lists the
+palettes of the six themes of Claude Code 2.1.355 and the earlier colors
+that a restored terminal can show. Two palettes can have the same band,
+thus try each of them. When the program changes its colors, add a palette
+there. Check the mode label in the same
 palette when it confirms the queue. The two dark themes share a
 band and use different colors for the automatic and plan labels.
 Use one color for the whole label. The manual label uses the muted
@@ -3500,8 +3511,12 @@ change color as it moves. Its symbol and first word must have a color.
 
 The control has a hook and the key hint `ctrl+enter` or `ctrl+x ctrl+s`
 with `to send now`. Require a complete input box. Check the cursor
-on the edit hint. All letters after the cursor must be dim. Spaces
-between words can be plain. Check the interrupt hint below the box.
+on the edit hint. All letters after the cursor must be dim or, in a light
+theme, muted. Spaces between words can be plain. The color of the field
+marker does not identify the hint: a hint that is read as a draft stops
+the next message. The same rule applies to a prompt suggestion in an
+empty field. Typed text always has the default color.
+The live status can have a tip below it. Check the interrupt hint below the box.
 With a spinner, an ellipsis can follow the last letter of the interrupt
 hint on a verified mode row. An incomplete word does not qualify.
 The muted effort control can share the row with the interrupt and
@@ -3935,6 +3950,12 @@ In manual mode with 40 columns, **interrupt…** can keep the list.
 At 39 columns, **interrup…** must keep the original message text.
 In plan mode, keep the same reply and list when the mode shortcut
 appears. Change the color of one label word. Expect no list.
+
+Run `cargo test -p horizon-conversation --test pending_messages_tools`.
+In each theme of Claude Code 2.1.355 the list must stay below a running
+tool, a long turn and a reply that is longer than the reader window. The
+same rows without the paint of the program must stay text. A hint or a
+suggestion in an empty field must not become a draft.
 
 During a live redraw, the reader can separate an indented `└ Tip:` and
 up to three dim continuation rows from the reply. Each continuation must
