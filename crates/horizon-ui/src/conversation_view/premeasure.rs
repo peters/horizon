@@ -5,6 +5,8 @@
 //! settle heights and restore the active [`super::virtual_list::ScrollAnchor`]
 //! in a single paint pass without one-frame content jumps or extra repaints.
 
+use std::time::Duration;
+
 use egui::{Align, Layout, Pos2, Rect, Sense, Ui, Vec2};
 use horizon_conversation::{BlockBody, BlockId, ConversationDocument, Embed, Node};
 
@@ -17,7 +19,7 @@ use super::cache::CachedBlockLayout;
 use super::inline::GalleyPool;
 use super::style::ConversationMetrics;
 use super::viewport::block_layout_cache_key;
-use super::virtual_list::{AnchorRestoreMode, ScrollAnchor, VirtualListState};
+use super::virtual_list::{AnchorRestoreMode, ScrollAnchor, SpaceMotion, VirtualListState};
 use super::{ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
 
 /// Bounded number of local pre-measure iterations per frame.
@@ -69,6 +71,20 @@ impl EmbedPainter for SizingEmbedPainter<'_> {
 }
 
 impl ConversationView {
+    /// Whether the view removes the surplus of the space below the end now.
+    #[cfg(test)]
+    pub(crate) const fn is_closing_space(&self) -> bool {
+        self.virtual_list.is_closing_space()
+    }
+
+    /// Whether the text from `first_line` to the end, or all loaded text, is
+    /// shorter than the viewport.
+    pub(crate) fn has_room_above(&self, first_line: Option<u64>) -> bool {
+        self.place_hold
+            .metrics()
+            .is_some_and(|metrics| self.virtual_list.has_room_above(first_line, &metrics))
+    }
+
     /// Measure any unmeasured blocks or changed embeds intersecting the viewport
     /// (plus overscan) before `ScrollArea::show_viewport`, keeping the active
     /// anchor or tail-follow position exact in the same frame.
@@ -89,6 +105,13 @@ impl ConversationView {
         content_pad_y: f32,
     ) -> f32 {
         let scroll_pad_top = metrics.scroll_pad_top;
+        let motion = SpaceMotion::read(ui);
+        let change_in = self
+            .virtual_list
+            .update_tail_slack(viewport_height, content_pad_y, scroll_pad_top, motion);
+        if let Some(seconds) = change_in {
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(seconds));
+        }
         let scroll_area_y = VirtualListState::scroll_area_offset_y(ui, self.id_salt);
         let mut paint_y =
             self.virtual_list
@@ -155,6 +178,9 @@ impl ConversationView {
             any_unmeasurable_embed |= unmeasurable;
 
             self.virtual_list.flush_offsets(metrics.block_gap);
+            let _ = self
+                .virtual_list
+                .update_tail_slack(viewport_height, content_pad_y, scroll_pad_top, motion);
 
             let next_paint_y = self.resolve_premeasure_target_y(
                 paint_y,

@@ -1,0 +1,253 @@
+//! Free space below the last block.
+//!
+//! The text above the end can only move up when the conversation gets shorter
+//! or the viewport gets taller. A scroll offset that follows the end exactly
+//! then moves that text down, although the person did not scroll. The list
+//! keeps the first visible block in place and leaves the space below the last
+//! block free. New text fills this space before the view scrolls again. When the
+//! conversation comes to rest with a large space, one eased move removes the
+//! surplus.
+
+use egui::Ui;
+use egui::text_selection::LabelSelectionState;
+use horizon_conversation::ConversationDocument;
+
+use super::super::scroll_anim::{SCROLL_ANIM_DURATION_SECS, ease_out_cubic};
+use super::super::style::ConversationMetrics;
+use super::{ScrollAnchor, VirtualListState};
+
+/// Part of the viewport that can stay free below the end of a conversation
+/// that is at rest.
+const MAX_REST_SLACK_FRACTION: f32 = 0.2;
+/// Part of the viewport that a document fills, unless the agent is in the
+/// middle of a redraw. Smaller than the content at rest, because it is compared
+/// with estimated heights.
+const REDRAW_CONTENT_FRACTION: f32 = 0.4;
+/// Frame time in seconds that an agent can use to draw removed text again.
+pub(in crate::conversation_view) const REDRAW_SECONDS: f64 = 0.2;
+
+/// Time in seconds without a movement of the pointer over the text before the
+/// surplus of the space goes away.
+const POINTER_QUIET_SECONDS: f64 = 1.0;
+/// Surplus that is too small for a move, because the scroll area puts the offset
+/// on whole pixels.
+const MIN_SURPLUS_PX: f32 = 1.0;
+
+/// Growth of the space that is only rounding. The scroll area puts the offset on
+/// its grid, and each frame would add that difference to the space.
+const ROUNDING_PX: f32 = 0.1;
+
+/// Space below the last block and the text that it holds in place.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct TailSlack {
+    height: f32,
+    /// Space that the held text needs, without the limit for a view at rest.
+    needed: f32,
+    /// First visible block of the last painted frame. `None` at the start of
+    /// the conversation, where a shorter end moves no text and no older page
+    /// can come in.
+    place: Option<ScrollAnchor>,
+    panel_height: Option<f32>,
+    grown_at: f64,
+    closing: Option<Closing>,
+}
+
+/// The eased move that removes the surplus of the space.
+#[derive(Clone, Copy, Debug)]
+struct Closing {
+    since: f64,
+    /// Part of the move that the last painted frame shows.
+    painted: f32,
+    /// Part of the move that the present frame shows. A frame calculates the
+    /// space more than one time, so only a painted frame moves [`Self::painted`].
+    shown: f32,
+}
+
+/// When and how the surplus of the space can go away.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::conversation_view) struct SpaceMotion {
+    now: f64,
+    /// Remaining frame time in seconds until the person is quiet. `None` while a
+    /// pointer button is down or text is selected: the next input wakes the view.
+    quiet_in: Option<f64>,
+    /// The person asked for no animation.
+    instant: bool,
+}
+
+impl SpaceMotion {
+    /// Read the input state. `ui` covers the message area.
+    pub(in crate::conversation_view) fn read(ui: &Ui) -> Self {
+        let (now, is_down, still_for) = ui.input(|input| {
+            let pointer = &input.pointer;
+            (input.time, pointer.any_down(), pointer.time_since_last_movement())
+        });
+        let is_selecting = || ui.ctx().plugin::<LabelSelectionState>().lock().has_selection();
+        let quiet_in = if is_down || is_selecting() {
+            None
+        } else if ui.rect_contains_pointer(ui.max_rect()) {
+            Some(POINTER_QUIET_SECONDS - f64::from(still_for))
+        } else {
+            Some(0.0)
+        };
+        Self {
+            now,
+            quiet_in,
+            instant: ui.style().animation_time <= 0.0,
+        }
+    }
+}
+
+impl VirtualListState {
+    /// Free space below the last block, part of [`Self::total_height`].
+    #[must_use]
+    pub const fn tail_slack(&self) -> f32 {
+        self.tail_slack.height
+    }
+
+    /// Forget the held text, for example when the person asks for the end.
+    pub(super) fn clear_tail_slack(&mut self) {
+        self.tail_slack.height = 0.0;
+        self.tail_slack.needed = 0.0;
+        self.tail_slack.place = None;
+        self.tail_slack.closing = None;
+    }
+
+    /// Whether the view removes the surplus of the free space now.
+    #[cfg(test)]
+    pub(in crate::conversation_view) const fn is_closing_space(&self) -> bool {
+        self.tail_slack.closing.is_some()
+    }
+
+    /// A person who makes the panel higher asks for more text, not for space.
+    pub fn note_panel_height(&mut self, panel_height: f32) {
+        if self
+            .tail_slack
+            .panel_height
+            .replace(panel_height)
+            .is_some_and(|last| (last - panel_height).abs() > 0.5)
+        {
+            self.clear_tail_slack();
+        }
+    }
+
+    /// Whether `doc` is too short to keep the text of a view at the end.
+    #[must_use]
+    pub fn loses_tail_text(&self, doc: &ConversationDocument, metrics: &ConversationMetrics) -> bool {
+        let needed = self.last_viewport_height.unwrap_or(0.0) * REDRAW_CONTENT_FRACTION;
+        self.follow_tail
+            && self
+                .tail_slack
+                .place
+                .is_some_and(|place| !self.holds_text_below(place, needed, doc, metrics))
+    }
+
+    /// The held text in `doc`, before the slots of the last document go away.
+    pub(super) fn surviving_tail_place(&self, doc: &ConversationDocument, scroll_pad_top: f32) -> Option<ScrollAnchor> {
+        self.surviving_anchor(self.tail_slack.place?, doc, scroll_pad_top)
+    }
+
+    pub(super) const fn set_tail_place(&mut self, place: Option<ScrollAnchor>) {
+        self.tail_slack.place = place;
+    }
+
+    /// Keep the held text at its screen pixel below a list top that moved.
+    pub(super) fn shift_tail_place(&mut self, delta: f32) {
+        if let Some(place) = &mut self.tail_slack.place {
+            place.within_px += delta;
+        }
+    }
+
+    /// Record the text that the painted frame shows at the top.
+    pub fn note_painted_place(&mut self, viewport_height: f32, scroll_pad_top: f32) {
+        if let Some(closing) = &mut self.tail_slack.closing {
+            closing.painted = closing.shown;
+            self.tail_slack.needed = self.tail_slack.height;
+        }
+        // An older page can come in above text that starts at offset zero.
+        self.tail_slack.place = if self.scroll_offset_y > 0.0 || self.synced_history.has_more_above {
+            self.premeasure_anchor(self.scroll_offset_y, viewport_height, scroll_pad_top)
+        } else {
+            None
+        };
+    }
+
+    /// Whether the text from `first_line` to the end, or all loaded text, is
+    /// shorter than the viewport.
+    ///
+    /// The space for text that is not loaded and the free space below the end
+    /// are room too.
+    pub fn has_room_above(&self, first_line: Option<u64>, metrics: &ConversationMetrics) -> bool {
+        let viewport_height = self.last_viewport_height.unwrap_or(0.0);
+        let start = first_line.map_or(0.0, |line| {
+            let first = self.slots.partition_point(|slot| slot.id.line() < line);
+            self.slots.get(first).map_or(self.loaded_height, |slot| slot.y_start)
+        });
+        let text = self.loaded_height - start + metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+        viewport_height > 0.0 && text <= viewport_height
+    }
+
+    /// Calculate the free space for the current heights.
+    ///
+    /// Returns the frame time in seconds until the space has to change again.
+    pub(in crate::conversation_view) fn update_tail_slack(
+        &mut self,
+        viewport_height: f32,
+        content_pad_y: f32,
+        scroll_pad_top: f32,
+        motion: SpaceMotion,
+    ) -> Option<f64> {
+        self.tail_slack.height = 0.0;
+        let before = std::mem::take(&mut self.tail_slack.needed);
+        let closing = self.tail_slack.closing.take();
+        let place = self.tail_slack.place?;
+        self.find_slot(place.block_id)?;
+        let wanted = self.restore_anchor(place, scroll_pad_top, super::AnchorRestoreMode::ExactPx);
+        if wanted <= 0.0 || viewport_height <= 0.0 {
+            return None;
+        }
+        let end = self.total_height() + content_pad_y - viewport_height;
+        let slack = (wanted - end).max(0.0);
+        let slack = if slack > before && slack <= before + ROUNDING_PX {
+            before
+        } else {
+            slack
+        };
+        if slack > before + 0.5 {
+            self.tail_slack.grown_at = motion.now;
+        }
+        self.tail_slack.height = slack;
+        self.tail_slack.needed = slack;
+        // A document that fits in the view has space below it in all cases.
+        let at_rest = (viewport_height * MAX_REST_SLACK_FRACTION).max(-end);
+        if !self.follow_tail || slack <= at_rest + MIN_SURPLUS_PX {
+            return None;
+        }
+        let redraw = REDRAW_SECONDS - (motion.now - self.tail_slack.grown_at);
+        let wait = motion.quiet_in?.max(redraw);
+        if wait > 0.0 {
+            return Some(wait);
+        }
+        self.close_space(slack - at_rest, closing, motion);
+        Some(0.0)
+    }
+
+    /// Take the next part of `surplus` away. The text goes down by the same distance.
+    fn close_space(&mut self, surplus: f32, closing: Option<Closing>, motion: SpaceMotion) {
+        let mut closing = closing.unwrap_or(Closing {
+            since: motion.now,
+            painted: 0.0,
+            shown: 0.0,
+        });
+        #[allow(clippy::cast_possible_truncation)]
+        let time = ((motion.now - closing.since) / SCROLL_ANIM_DURATION_SECS) as f32;
+        closing.shown = if motion.instant { 1.0 } else { ease_out_cubic(time) };
+        let part = if closing.shown >= 1.0 {
+            1.0
+        } else {
+            (closing.shown - closing.painted) / (1.0 - closing.painted)
+        };
+        self.tail_slack.height -= surplus * part;
+        self.tail_slack.closing = Some(closing);
+        self.pending_scroll_to_bottom = true;
+    }
+}

@@ -377,16 +377,17 @@ pub(super) fn show_conversation_body(
         zoom: panel.conversation_text_size().factor(),
         hide_trailing_question: question.is_some(),
         pointer_interactive,
-        history: super::conversation_paging::history_extent_input(panel, remote_snap.as_ref(), is_remote),
+        history: super::conversation_paging::shown_extent(conversation_view, panel, remote_snap.as_ref(), is_remote),
         history_paging_supported,
         history_start: super::conversation_paging::history_start_for_panel(panel, is_remote),
         lane_rows: why_goal.why_strip_enabled,
+        panel_height: Some(body_rect.height()),
         ..ConversationViewOptions::default()
     };
     let id_salt = format!("panel_{}", panel.id.0);
     let composer_kbd_id = conversation_composer::composer_text_edit_id(&id_salt);
     let conv_columns = conversation_view
-        .columns_for_document(&render_doc, history_generation, body_rect.width(), conv_options.zoom)
+        .columns_for_document(&render_doc, conv_options.history, body_rect.width(), conv_options.zoom)
         .placed(ViewPlacement::of(ui.ctx(), body_rect));
     conv_options.columns = Some(conv_columns);
     let field_text = FieldText::for_body_size(conv_columns.layout.body_size, ui.ctx().pixels_per_point());
@@ -551,7 +552,7 @@ pub(super) fn show_conversation_body(
             composer.request_focus();
         }
     }
-    let list_rect = pending::show(
+    find_pre.list_rect = pending::show(
         ui,
         ui.scope_id()
             .with(("pending_messages", panel.id.0, remote_stream_epoch)),
@@ -560,13 +561,13 @@ pub(super) fn show_conversation_body(
         queued,
         conv_options.pointer_interactive,
     );
-    find_pre.list_rect = list_rect;
+    conv_options.list_top = Some(find_pre.list_rect.min.y - body_rect.min.y);
     if find_state.is_open() && render_doc.status.is_some() {
         let metrics = crate::conversation_view::style::ConversationMetrics::for_columns(
             &conv_columns,
             crate::theme::current_theme(),
         );
-        conv_options.show_status_line = list_rect.height() >= metrics.status_height + metrics.body_line_height;
+        conv_options.show_status_line = find_pre.list_rect.height() >= metrics.status_height + metrics.body_line_height;
     }
     let nav_ctx = conversation_find::build_nav_key_context(
         ui,
@@ -697,8 +698,8 @@ pub(super) fn show_conversation_body(
     // A receipt may arrive while typing the next draft. Never resize the transcript to show it.
     let sending_hint = sending.and_then(|draft| {
         let room = conv_output.scroll_viewport_height - conv_output.total_height;
-        if !find_state.is_open() && pending::sending_fits(list_rect, room, &conv_columns) {
-            pending::show_sending(ui, list_rect, &conv_columns, draft);
+        if !find_state.is_open() && pending::sending_fits(find_pre.list_rect, room, &conv_columns) {
+            pending::show_sending(ui, find_pre.list_rect, &conv_columns, draft);
             None
         } else if composer.draft.is_empty() {
             Some(pending::sending_hint(draft))

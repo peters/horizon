@@ -1269,8 +1269,12 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   loaded, `ConversationSource` drops the loaded older pages and returns
   `history_view()` to the post-resize tail. In the desktop UI
   (`app/panels/conversation_paging.rs`), bounded `request_page_containing` calls
-  restore the saved reading anchor when `coordinates_preserved` is true, and the
-  view returns to the newest messages when `coordinates_preserved` is false.
+  restore the saved reading anchor when `coordinates_preserved` is true. When
+  `coordinates_preserved` is false, the view finds the text again by its content.
+  See **Hold during a new transcript** under
+  [Scroll anchor](#scroll-anchor-virtual_list-and-premeasure). The view returns
+  to the newest messages only after a column width change that leaves no message
+  near the reading position.
 
 ### 4. The desktop draws blocks with its own egui renderer
 
@@ -1335,7 +1339,12 @@ the full document in each frame and has no block model.
   message of the person, `ViewColumns::without_outline` gives the space to the
   column. The first message opens the space, and the text wraps again one
   time. The space then stays open while the same history grows, also when that
-  message leaves the loaded part. The draft field that stays below the
+  message leaves the loaded part. An agent that prints its transcript again
+  starts a new history, and the last page of a long turn has no message of the
+  person. The space stays open until the complete new history shows agent text
+  without such a message. Thus a redraw does not make the text wide and then
+  narrow again
+  (`app::panels::conversation_jump_tests::width`). The draft field that stays below the
   terminal (`CV-107`) has no outline beside it and uses the full width too
   (`text_has_the_space_of_the_outline_until_the_person_writes`,
   `first_message_opens_the_outline_in_the_painted_view`).
@@ -1348,6 +1357,15 @@ the full document in each frame and has no block model.
   The outline keeps the top and bottom of each row (`row_spans`) for one
   galley key. A binary search finds the current row and the first visible
   row. A steady frame skips rows outside the view.
+  At the end of the conversation, the current row is the newest turn and the
+  list shows it. The reading line is at the top of the view, so it gives an
+  older turn when the last turns are short, and the list then hid the turn that
+  the person had just written. The person can still scroll the list. When the
+  list gets lower, for example because the composer grows, the list shows the
+  current row again if it was in view. Limit: a click on a turn so near the end
+  that the view stops at the end marks the newest turn. Verify with
+  `at_the_end_the_outline_shows_and_marks_the_newest_turn` and
+  `at_the_end_the_person_can_scroll_the_outline`.
   `ViewColumns::placed` puts the left edge of the outline and of the column
   of a wide view on whole physical pixels. An outline click and the jump
   from the why sheet use `BlockAlign::TopInset`: the top of the message
@@ -1410,8 +1428,74 @@ conversation renderer:
 
 - **Invariant.** While the view does not follow the tail, the anchor block
   stays at the same screen pixel in the same frame across any document or
-  layout change. While the view follows the tail, the bottom stays at the
-  bottom in the same frame.
+  layout change. While the view follows the tail, new text moves the older text
+  up. Text never moves down by itself, except as given in **Stated limits**.
+- **The anchor is the text, not the line (`CONV-153`).** A `BlockId` is a line of
+  the terminal log. An agent that clears the scrollback and prints its transcript
+  again gives each message a new line. A pin on the line number then moves the
+  person to other text. When the ID of the anchor does not continue in the next
+  document, `surviving_anchor.rs` finds the message by its content hash. Equal
+  neighbors identify a message that occurs more than one time. If the anchor
+  message changed, the nearest message that survives holds its own pixel:
+  first a visible one, then one outside the viewport. The content index is
+  built only when an ID does not continue, so a usual frame does not pay for it.
+- **Hold during a new transcript.** A clear of the scrollback removes the text
+  before the agent prints it again, and the new transcript arrives in parts.
+  `place_hold.rs` keeps the last painted document on the screen until the new
+  document, with its older pages, holds the reading position. If the new
+  transcript is only shorter, the hold ends after 0.5 seconds without a change.
+  If a compaction removed the text, the hold continues until the person goes to
+  the newest messages. The person then reads complete text, and
+  **Jump to live** stays available.
+- **Free space below the end.** The end of a conversation gets shorter when a
+  status line, a question or a live tool row goes away, and the message area
+  gets taller when the composer shrinks. A view that follows the end exactly
+  then moves the text down. `tail_slack.rs` keeps the first visible message in
+  its place and leaves the space below the last message free. New text fills
+  that space before the view scrolls again. At rest, the free space is at most
+  20 % of the message area, because a person sees a larger space as an empty
+  panel. One eased move of 190 ms removes the surplus. It goes in one direction,
+  and new text during the move takes the space that is left. The move starts
+  0.2 seconds after the text got shorter. It waits while a pointer button is
+  down, while text is selected, and until the pointer over the text is still for
+  one second. With animation off, the surplus goes away in one frame. A new
+  panel height, a new width
+  or a jump to the end removes the space, because the person asked for a new
+  layout. The interface rounds each position to 1/32 point. Growth of the space
+  of at most 0.1 points in a frame is rounding, not shorter text, and the view
+  ignores it. Without this limit the space grew a little in each idle frame.
+- **A row above the list covers text and does not move it.** The **Why** strip
+  comes with the first message of the person, and the find bar comes when the
+  person opens it. Each of them moves the top edge of the list. The panel gives
+  that edge to the list (`ConversationViewOptions::list_top`), and
+  `reading_row.rs` adds the difference to the scroll offset in the same frame.
+  At the end of the conversation the last row keeps its place instead. The list
+  remembers the place that the first such change left. When the edge returns at
+  the same width and text size, the view goes back to exactly that place, also
+  if the panel had a different size in between. A scroll or a jump of the person
+  removes the remembered place. Limit: a view at the start of the conversation
+  has no text above it, so the text moves up with the edge when a row of this
+  type goes away and no place is remembered.
+- **The reading row at a change of width or text size.** A message that the top
+  edge cuts gets a different number of lines, and the part of it that stays in
+  view gets a different height. An anchor in that message moves all rows below
+  it. Thus the anchor is the first message that starts in the upper sixth of the
+  view. If no message starts there, the anchor is the cut message, by the
+  fraction of its height. The view holds this row until the person scrolls or
+  jumps, so a slow drag of the panel edge has one anchor, and a drag back
+  returns the same row. A larger part than one sixth is not used, because a
+  person who reads a long message then loses the line. The position that a panel
+  saves before a change of width does not replace a held row, because it is from
+  an earlier frame.
+- **Hold at the end during a redraw.** An agent can erase its live rows in one
+  write and print them in the next one. If the document between the two writes
+  is too short to hold the text, the view keeps the last painted document for at
+  most 0.2 seconds.
+- **Frame trace.** `RUST_LOG=horizon::conversation_scroll=trace` writes one event
+  for each frame (`scroll_trace.rs`): the offset, the heights, the follow state
+  and the screen position of each visible message. An event identifies a message
+  by its content hash and contains no text. The trace makes no text without this
+  target.
 - **Return to the last reply.** The **Jump to live** strip takes space
   below the text. Reserve at most 35 % of the message area, up to 36 points
   at normal text size. The button needs at least 16 points with a point of
@@ -1455,8 +1539,10 @@ conversation renderer:
   on that first block, keep the next block at its pixel if both are
   visible and the first surviving block has the next block's ID and
   content hash. Require older history above the previous window and an
-  earlier start in the new document. Keep the usual fallback if the
-  next block changed. Leave explicit jumps, reflow and tail following
+  earlier start in the new document. If the next block changed too, use the
+  content match of `surviving_anchor.rs`: the view keeps the nearest message
+  that survives at its pixel and does not go to the top. Leave explicit jumps,
+  reflow and tail following
   alone. Verify both outcomes in `anchor_tests::paged_history::joined_group`
   and [CV-96](../testing/procedures/conversation-view.md).
 - **Same-frame convergence.** Before the `ScrollArea` paints,
@@ -1487,8 +1573,11 @@ conversation renderer:
   pin without renumbering `BlockId`. `ConversationViewOutput::first_visible_block`
   reports the first visible `BlockId` for each frame.
 - **Stated limits.** If the anchored block itself is evicted from the loaded
-  document, `restore_anchor` resets the view to the top (`0.0`, or the top of
-  loaded content right below any unloaded top reserve). On a live
+  document and no message near it survives, `restore_anchor` resets the view to
+  the top (`0.0`, or the top of loaded content right below any unloaded top
+  reserve). At the end of a conversation, the text moves down one time, with an
+  eased move, when the free space at rest is more than 20 % of the message area,
+  and without one when a redraw takes more than 0.2 seconds. On a live
   width drag, `LayoutInputs` restores the anchor by `within_fraction` within
   the same block rather than clamping pixel offsets.
 
@@ -1722,7 +1811,19 @@ the single S3 scroll-anchor path (`CONV-69`):
   recalibrates on layout changes, uses smoothed density calibration
   (`CALIBRATION_SMOOTHING_ALPHA = 0.08`), and caps unloaded height at
   `MAX_UNLOADED_SPACER_HEIGHT = 4_000_000.0` so 24,000 rows at 4x zoom do not
-  clip. In the visible part of this space, `viewport.rs` paints one static row,
+  clip. A local panel whose loaded text is shorter than the view loads older
+  pages by itself until the text fills the view, all rows are loaded, or the
+  page limit applies (`conversation_paging.rs`, `has_room_above`). A view without
+  a scroll range is always at the end, and the end was the condition that
+  stopped the load, so a high panel showed a short reply below an empty area
+  until the person scrolled. The visible text does not move: the pages come in
+  above it. The pages stay while the tail alone is shorter than the view. Limits:
+  an away panel waits for a scroll, because a request uses the network of the
+  person (`CONV-138`). A reply that is longer than the parse window blocks older
+  pages while it continues (`CONV-59`), but that reply fills the view. Verify
+  with `conversation_jump_tests::short`; the boundary case there is a history
+  that is shorter than the view. In the visible part of the top space,
+  `viewport.rs` paints one static row,
   even when no message is in view. The reserve sets the position. It cannot
   tell whether the panel has requested a page. When paging is available,
   `top_status` selects `"Scroll up for earlier messages"` if there is another
@@ -1737,7 +1838,11 @@ the single S3 scroll-anchor path (`CONV-69`):
   layout height and zero idle repaints. The end of the label can tell
   the reader whether the source lost messages. Keep the full wording
   on a narrow panel. Wrap the text and reduce its size only as needed
-  to fit the original padding. Base the fit on the full band so the
+  to fit its band. The band is the upper 18 points of the padding at a body
+  size of 14 points. The lower 10 points (`top_label_gap`) stay free, so the
+  label does not touch the first message. The padding is the same with and
+  without a label, so a label that appears does not move the text
+  (`fitted_history_tests`). Base the fit on the full band so the
   text does not change size as it scrolls out of view. One pure function,
   `top_status::top_status`, selects the row from `has_more_above`,
   `loading_older` and the proof state `HistoryStart`:
@@ -3902,6 +4007,27 @@ zoom, a short mirror with **View & approve** still shows the question
 and one **Reply** field. A click on its draft focuses that field. Resizing
 with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
+
+For `CONV-153`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
+and [CV-150](../testing/procedures/conversation-view.md#66-performance). The
+tests connect a synthetic agent to a real terminal and a real panel body. They
+compare the screen position of each message in consecutive frames, at panel
+widths of 380, 800, 1600 and 3000 points and text sizes of 100 % and 150 %. A
+movement of more than one physical pixel without input is a failure. A change of
+the follow state without input and an animation that reverses are also failures.
+At the end of the conversation, only a movement down is a failure. The module
+`width` also counts the changes of the column width: one when the first message
+of the person opens the outline, and none when an agent prints a long turn
+again. It drags the panel edge in small steps across the limits of the outline
+and of the text size. The **Why** strip opens with that first message, and the text
+must keep its place. `cargo nextest run -p horizon-ui -- anchor_tests::reading_row`
+checks the row above the list, the return to the remembered place, and that a
+person who scrolled in between does not go back. Boundary cases: `cargo nextest run -p horizon-ui -- anchor_tests::changed_ids` checks
+repeated messages, a changed anchor and removed text, and
+`cargo nextest run -p horizon-ui -- anchor_tests::end_space` checks the limits
+of the free space: the surplus goes away in one move and in one direction, and
+the move waits for the pointer and for a selection. The jump tests count the
+frames of this move separately (`closing_moves`).
 
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and

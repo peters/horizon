@@ -27,7 +27,7 @@ fn older_page_completing_a_clipped_group_keeps_the_next_answer_at_its_pixel() {
 }
 
 #[test]
-fn older_page_with_a_changed_next_answer_keeps_the_eviction_fallback() {
+fn older_page_with_a_changed_next_answer_keeps_the_answer_after_it_at_its_pixel() {
     check_page_join(false, true);
 }
 
@@ -56,7 +56,8 @@ fn check_page_join(more_above: bool, change_answer: bool) {
     let before = capture_default(&ctx, &mut clock, size, &mut view, &tail, options);
     assert_eq!(before.output.first_visible_block, Some(BlockId::new(500)));
     assert!(before.output.request_older_history);
-    let answer = marker(538);
+    // The first answer that the older page does not change.
+    let answer = marker(if change_answer { 539 } else { 538 });
     let y = find_text_y(&before.shapes, &answer).expect("answer after the partial group");
     let mut older = make_uniform_blocks(350, 91, 1);
     older.push(group(441, 97));
@@ -76,11 +77,7 @@ fn check_page_join(more_above: bool, change_answer: bool) {
     };
     for _ in 0..3 {
         let frame = capture_default(&ctx, &mut clock, size, &mut view, &complete, options);
-        if change_answer {
-            assert_eq!(frame.output.first_visible_block, Some(BlockId::new(350)));
-        } else {
-            let current = find_text_y(&frame.shapes, &answer).expect("visible answer after completing the group");
-            assert_exact_y(current, y, "page completed the first group");
-        }
+        let current = find_text_y(&frame.shapes, &answer).expect("visible answer after completing the group");
+        assert_exact_y(current, y, "page completed the first group");
     }
 }

@@ -63,7 +63,9 @@ need a real window, a real agent or two machines.
    For offline smoke runs without signed-in agent accounts, run agent panels
    with `scripts/conversation-smoke/replay_fixture.py --fixture <path>` against
    committed synthetic captures under
-   `crates/horizon-conversation/tests/fixtures/terminal/`.
+   `crates/horizon-conversation/tests/fixtures/terminal/`. For an agent that
+   changes its screen while you look at it, use `--live <scenarios>` instead of
+   `--fixture`. `--live all` runs each scenario. `--help` lists them.
 
 3. Make one workspace in the demo project.
 
@@ -1329,8 +1331,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   8. Scroll up on the away panel.
   9. Select **Jump to live**.
      Result: The panel shows the last reply again.
-  10. Repeat the first four steps on a local panel. The page stays in
-      view with **Start of conversation** at the top.
+  10. Do steps 1 to 3 again on a local panel, but do not scroll.
+      Result: the older page comes in without a scroll. The reply does not
+      move. The page stays in view with **Start of conversation** at the top.
   11. Repeat steps 1 to 4 with 24 tool calls in one group.
       Number the commands from 01 to 24.
   12. On the away desktop, select **24 tool calls** once.
@@ -3012,6 +3015,77 @@ board for the run before and the run after.
      Ten identical exchanges without a redraw signal all remain visible.
      Check that each streamed prefix of the overlapping case agrees with
      a fresh read.
+- **CV-150** Measure each movement of the text (`CONV-153`).
+  1. Run
+     `cargo nextest run -p horizon-ui --success-output immediate -- conversation_jump_tests`.
+     Result: all tests pass. Each `JUMPS|` line shows a count of 0.
+  2. Set `RUST_LOG=horizon=info,horizon::conversation_scroll=trace` for the
+     candidate. Keep its log in a file.
+  3. Open a Claude Code panel of 950 by 660 points with the command
+     `scripts/conversation-smoke/replay_fixture.py` and the arguments
+     `--live redraw,compact --start-after 14`.
+     Result: the Conversation view shows 40 turns.
+  4. Before the 14 seconds end, scroll up 14 wheel steps. Move the pointer out
+     of the panel.
+     Result: **Jump to live** is in view.
+  5. Wait until the agent has printed its transcript again and has compacted it.
+     Do not touch the panel.
+     Result: the same messages stay at the same height on the screen in each
+     frame. **Jump to live** stays in view.
+  6. In the log, compare consecutive events that have `discarded=false`. The
+     value `blocks` gives the content hash and the screen position of each
+     visible message.
+     Result: after the last wheel step, no message moves more than one physical
+     pixel, and `following` stays `false`.
+  7. Click **Jump to live**.
+     Result: the newest message is in view.
+  8. Open a new panel with the arguments
+     `--live stream,tools,table,question,queue,status --start-after 14`. Do not
+     scroll.
+     Result: new text moves the older text up. No text moves down when the
+     question, the queue row, the status line or a live tool row goes away.
+     `following` stays `true`.
+  9. Do step 8 again, but scroll up 14 wheel steps before the 14 seconds end.
+     Result: no message moves.
+  10. At the end of the conversation, type six lines in the composer. Then
+      delete them.
+      Result: the text moves up when the composer grows. It does not move down
+      when the composer shrinks, if the free space below the last message is at
+      most 20 % of the message area.
+      Then type 20 lines and delete them. Keep the pointer out of the messages.
+      Result: a larger space gets smaller in one smooth move down, and at most
+      20 % of the message area stays free. Do this step again with a word
+      selected in the last reply.
+      Result: the text does not move until you remove the selection.
+  11. Set the panel height to a larger value.
+      Result: the message area fills with text. No free space stays below the
+      last message.
+  12. Make the panel 2,700 points wide. If the minimap covers the lower right
+      corner of the panel, push Ctrl+Shift+M. Scroll up 14 wheel steps. Note
+      the first row that is completely in view.
+  13. Drag the lower right corner slowly to 1,250 points, and then back to 2,700
+      points.
+      Result: the noted message stays at the top of the view. The text size
+      changes in small steps. The outline closes and opens again without a step
+      of the text column. At the end the noted row is at its first position.
+  14. Open an agent that prints text before the person writes, in a panel of
+      1,600 points or more. Scroll up. Send the first message from a different
+      device or with the terminal of the panel.
+      Result: the outline opens one time. The row at the top of the view stays
+      in place.
+  15. Scroll up in a conversation with more than one screen of text. Note the
+      position of a row in the middle of the view. Press Ctrl+F, and then Esc.
+      Result: the find bar covers the upper text. The noted row does not move
+      when the bar opens or closes.
+  16. Scroll to the first message of the conversation.
+      Result: free space separates **No earlier messages** from the first
+      message.
+  17. Make a panel 1,600 points high. Start an agent that prints 80 turns, then
+      900 tool calls in one group, and then a reply of five lines. Do not
+      scroll.
+      Result: older messages fill the area above the tool group by themselves.
+      The reply does not move while they come in. No request repeats after the
+      panel is full.
 
 ### 6.7 Away devices
 
@@ -3219,8 +3293,8 @@ board for the run before and the run after.
   page arrive. Compare the numbers just before and after the notch, then
   again after the page settles. Repeat at **200 %** and in a wider panel.
   The two views share at least one answer. Shared lines move by one
-  scroll step and stay there. If the next answer has changed, the view
-  uses the usual eviction fallback. Run
+  scroll step and stay there. If the next answer has changed, the answer
+  after it stays in place. Run
   `cargo test --locked -p horizon-ui anchor_tests::paged_history::joined_group`
   for a middle page, the first page and a changed answer.
 
@@ -3586,6 +3660,11 @@ board for the run before and the run after.
   a reply before the person writes. Result: no outline shows, and the text and
   the composer fill the panel with equal padding. Send a message. Result: the
   outline opens one time with that message, and the text moves to its right.
+  Open a conversation with more turns than the outline can show, and select
+  **Jump to live**. Result: the outline shows the newest turn and marks it with
+  the accent bar. Scroll the outline up with the wheel. Result: the outline
+  stays where you put it. Scroll it down again and type six lines in the
+  composer. Result: the newest turn stays in view in the outline.
 
 <a id="cv-105"></a>
 

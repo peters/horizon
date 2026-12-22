@@ -235,6 +235,7 @@ impl ConversationView {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let top_reserve = self.virtual_list.top_reserve_height();
         let loaded_height = self.virtual_list.loaded_height();
+        let content_height = loaded_height + self.virtual_list.tail_slack();
         let loaded_origin = self.virtual_list.loaded_origin_y(metrics.scroll_pad_top);
         #[allow(clippy::cast_possible_truncation)]
         let adj_min_y = (f64::from(viewport.min.y) - loaded_origin) as f32;
@@ -261,7 +262,7 @@ impl ConversationView {
             self.paint_top_indicator_row(ui, loading_layout, metrics, options, doc.blocks.is_empty());
         if visible.is_empty() {
             self.cache.trim_to_budget(frame);
-            return Self::render_empty_viewport(ui, full_w, loaded_height, top_reserve, metrics, loading_row_rect);
+            return Self::render_empty_viewport(ui, full_w, content_height, top_reserve, metrics, loading_row_rect);
         }
 
         let slot_top_spacer = self
@@ -274,7 +275,7 @@ impl ConversationView {
         let (combined_top, pad_bottom) = combined_vertical_padding(subpixel_residual, top_spacer_f64, metrics);
         let expected_end_y = f64::from(origin_pos.y)
             + f64::from(combined_top)
-            + (f64::from(loaded_height) - f64::from(slot_top_spacer))
+            + (f64::from(content_height) - f64::from(slot_top_spacer))
             + f64::from(pad_bottom);
         if combined_top > 0.0 {
             ui.allocate_exact_size(Vec2::new(full_w, combined_top), Sense::hover());
@@ -495,7 +496,7 @@ fn paint_static_top_row_if_visible(
         (
             11.5 * metrics.zoom,
             pad_min_y,
-            pad_min_y + f64::from(metrics.scroll_pad_top),
+            pad_min_y + f64::from(metrics.scroll_pad_top - metrics.top_label_gap),
         )
     } else {
         return None;
@@ -582,7 +583,7 @@ fn top_row_galley(
         let full = shape(label);
         if full.elided { shape(short) } else { full }
     } else {
-        let bounds = Vec2::new(layout.column_width, metrics.scroll_pad_top);
+        let bounds = Vec2::new(layout.column_width, metrics.scroll_pad_top - metrics.top_label_gap);
         let galley = fit_history_label(ui, label, font_size, color, bounds);
         *cached_loading_row = Some(CachedStatusGalley {
             text: label.to_owned(),
@@ -612,7 +613,7 @@ fn fit_history_label(
         return best;
     }
 
-    // Only on a cache miss. Fit the complete label to the fixed padding, independent of how far
+    // Only on a cache miss. Fit the complete label to its fixed band, independent of how far
     // the reader has scrolled into it. Five steps bound the cost and narrow the size interval to 1/32.
     let (mut low, mut high) = (0.0, font_size);
     for _ in 0..5 {

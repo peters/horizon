@@ -5,6 +5,7 @@
 
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color as TerminalColor, NamedColor};
+use egui::emath::GuiRounding;
 use egui::{Color32, CornerRadius, FontId, Margin, Stroke};
 use horizon_conversation::TokenClass;
 
@@ -227,6 +228,11 @@ impl ViewPlacement {
     }
 }
 
+/// Height of the band above the first message that holds its static label, before zoom.
+const TOP_LABEL_BAND: f32 = 18.0;
+/// Free space between that band and the first message, before zoom.
+const TOP_LABEL_GAP: f32 = 10.0;
+
 /// Horizontal geometry of one conversation view. The transcript, its chrome and
 /// the composer read the reading column from this one value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -332,7 +338,10 @@ pub struct ConversationMetrics {
     /// because egui can move the origin of the scroll content by part of a pixel.
     pub column_x: Option<f32>,
     pub wide: Option<WideLayout>,
+    /// Space above the first message. Its upper part holds the static label.
     pub scroll_pad_top: f32,
+    /// Lower part of `scroll_pad_top`, free between the label and the first message.
+    pub top_label_gap: f32,
     pub scroll_pad_bottom: f32,
     pub block_gap: f32,
     pub node_gap: f32,
@@ -411,7 +420,9 @@ impl ConversationMetrics {
             column_left,
             column_x: columns.wide_column_x(),
             wide,
-            scroll_pad_top: 18.0 * z,
+            // On the grid of egui, so the origin of the list adds no rounding of its own.
+            scroll_pad_top: (TOP_LABEL_BAND * z).round_ui() + (TOP_LABEL_GAP * z).round_ui(),
+            top_label_gap: (TOP_LABEL_GAP * z).round_ui(),
             scroll_pad_bottom: 10.0 * z,
             block_gap: em(1.1),
             node_gap: em(0.75),

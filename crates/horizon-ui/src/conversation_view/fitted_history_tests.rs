@@ -246,7 +246,11 @@ fn history_start_fits_the_top_padding_without_moving_the_reply() {
                 clip.contains_rect(bounds),
                 "{label} {bounds:?} outside {clip:?} at {width} pt, zoom {zoom}"
             );
-            assert!(bounds.bottom() <= reply.top());
+            let gap = reply.top() - bounds.bottom();
+            assert!(
+                gap >= 8.0 * zoom,
+                "{label}: {gap} pt above the text at {width} pt, zoom {zoom}"
+            );
             assert_eq!(find_text_rect(&frame.shapes, "wide column"), Some(reply));
             assert!(!frame.output.request_older_history);
         }
