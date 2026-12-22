@@ -1,12 +1,14 @@
 //! Input belongs to the field until a deliberate terminal handoff.
 
 use super::{
-    IDLE_CLAUDE_TRANSCRIPT, WORKING_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, frame, key_press,
-    key_release, stop_recovery::TestClock, take_writes, wait_for_attachment_count, wait_for_doc,
+    IDLE_CLAUDE_TRANSCRIPT, REFUSES_WHILE_WORKING, WORKING_GROK_TRANSCRIPT, add_capturing_panel, app_with_flag, frame,
+    key_press, key_release, stop_recovery::TestClock, take_writes, wait_for_attachment_count, wait_for_doc,
 };
 use egui::{Color32, ColorImage, Event, ImeEvent, Key, Modifiers};
 use horizon_conversation::PROMPT_SUBMIT_ENTER_DELAY;
 use horizon_core::{PanelId, PanelKind};
+
+mod enter_order;
 
 fn blur(ctx: &egui::Context, app: &mut super::HorizonApp, id: PanelId) {
     app.panel_render_caches
@@ -106,8 +108,8 @@ fn busy_panel_takes_first_text_without_forwarding_enter() {
     let (_temp, ctx, mut app) = app_with_flag(true);
     let (id, writes) = add_capturing_panel(
         &mut app,
-        PanelKind::Claude,
-        WORKING_CLAUDE_TRANSCRIPT,
+        REFUSES_WHILE_WORKING,
+        WORKING_GROK_TRANSCRIPT,
         [40.0, 40.0],
         [760.0, 560.0],
     );

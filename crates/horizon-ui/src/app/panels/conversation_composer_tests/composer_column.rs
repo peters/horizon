@@ -305,6 +305,7 @@ fn composer_and_column_start_on_the_same_whole_pixel_at_a_fractional_scale() {
 fn draft_with_pictures(
     app: &mut super::HorizonApp,
     ctx: &egui::Context,
+    kind: PanelKind,
     transcript: &[u8],
     size: [f32; 2],
     percent: u16,
@@ -313,7 +314,7 @@ fn draft_with_pictures(
     use horizon_conversation::{AssetRef, ComposerAttachment};
 
     ctx.set_fonts(crate::app::bootstrap::configure_fonts());
-    let (id, writes) = add_capturing_panel(app, PanelKind::Claude, transcript, [40.0, 40.0], size);
+    let (id, writes) = add_capturing_panel(app, kind, transcript, [40.0, 40.0], size);
     let _ = app
         .board
         .panel_mut(id)
@@ -348,7 +349,9 @@ fn draft_with_pictures(
 
 #[test]
 fn short_working_panel_keeps_the_controls_inside_on_the_refusal_frame_and_afterwards() {
-    use super::{WORKING_CLAUDE_TRANSCRIPT, find_text_rect, frame, key_press, key_release, take_writes};
+    use super::{
+        REFUSES_WHILE_WORKING, WORKING_GROK_TRANSCRIPT, find_text_rect, frame, key_press, key_release, take_writes,
+    };
     use egui::{Key, Modifiers};
 
     for (width, height, zoom, percent, pictures) in [
@@ -363,7 +366,8 @@ fn short_working_panel_keeps_the_controls_inside_on_the_refusal_frame_and_afterw
         let (id, writes) = draft_with_pictures(
             &mut app,
             &ctx,
-            WORKING_CLAUDE_TRANSCRIPT,
+            REFUSES_WHILE_WORKING,
+            WORKING_GROK_TRANSCRIPT,
             [width, height],
             percent,
             pictures,
@@ -447,7 +451,15 @@ fn short_working_panel_keeps_the_controls_inside_on_the_refusal_frame_and_afterw
 fn short_idle_panel_keeps_the_model_picker_available_next_to_ten_attachments() {
     let (_temp, ctx, mut app) = app_with_flag(true);
     app.sync.test_agent_catalogs = vec![super::model_picker::catalog_for(PanelKind::Claude)];
-    let (id, writes) = draft_with_pictures(&mut app, &ctx, IDLE_CLAUDE_TRANSCRIPT, [320.0, 220.0], 200, 10);
+    let (id, writes) = draft_with_pictures(
+        &mut app,
+        &ctx,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [320.0, 220.0],
+        200,
+        10,
+    );
     let composer = &app.panel_render_caches.conversation_composers[&id];
     let chip = composer.last_model_chip_screen_rect().expect("model chip");
     let count = composer.last_tray_count_screen_rect().expect("count");
@@ -463,11 +475,13 @@ fn short_idle_panel_keeps_the_model_picker_available_next_to_ten_attachments() {
 
 #[test]
 fn short_working_panel_keeps_the_closed_summary_legible_through_a_refusal() {
-    use super::{frame, key_press, key_release, take_writes};
+    use super::{REFUSES_WHILE_WORKING, WORKING_GROK_TRANSCRIPT, frame, key_press, key_release, take_writes};
     use egui::{Key, Modifiers, Shape};
 
     let quote = "Åge by pøyl.";
-    let transcript = format!("\x1b[?2004h❯ {quote}\r\n\r\n⏺ Checking the map.\r\n✽ Working... (esc to interrupt)\r\n");
+    let transcript = std::str::from_utf8(WORKING_GROK_TRANSCRIPT)
+        .expect("UTF-8")
+        .replace("Run the tide workspace tests.", quote);
     for (width, height, zoom, percent, pictures) in [
         (320.0, 260.0, 0.5, 200, 1),
         (320.0, 220.0, 1.0, 200, 1),
@@ -479,6 +493,7 @@ fn short_working_panel_keeps_the_closed_summary_legible_through_a_refusal() {
         let (id, writes) = draft_with_pictures(
             &mut app,
             &ctx,
+            REFUSES_WHILE_WORKING,
             transcript.as_bytes(),
             [width, height],
             percent,
@@ -524,7 +539,7 @@ fn short_working_panel_keeps_the_closed_summary_legible_through_a_refusal() {
 
 #[test]
 fn picture_draft_stays_unsent_and_keeps_the_reading_position_across_a_held_press() {
-    use super::{WORKING_CLAUDE_TRANSCRIPT, find_text_rect, frame, take_writes};
+    use super::{REFUSES_WHILE_WORKING, WORKING_GROK_TRANSCRIPT, find_text_rect, frame, take_writes};
     use egui::{Event, Modifiers, PointerButton};
     use std::fmt::Write as _;
 
@@ -539,7 +554,7 @@ fn picture_draft_stays_unsent_and_keeps_the_reading_position_across_a_held_press
     let mut replay = transcript.into_bytes();
     replay.extend_from_slice(IDLE_CLAUDE_TRANSCRIPT);
     let (_temp, ctx, mut app) = app_with_flag(true);
-    let (id, writes) = draft_with_pictures(&mut app, &ctx, &replay, [320.0, 520.0], 100, 2);
+    let (id, writes) = draft_with_pictures(&mut app, &ctx, REFUSES_WHILE_WORKING, &replay, [320.0, 520.0], 100, 2);
     app.panel_render_caches
         .conversation_composers
         .get_mut(&id)
@@ -560,7 +575,7 @@ fn picture_draft_stays_unsent_and_keeps_the_reading_position_across_a_held_press
         let _ = frame(&ctx, &mut app, vec![]);
     }
     let offset = app.panel_render_caches.conversation_views[&id].scroll_offset_y();
-    for (working, update) in [(true, WORKING_CLAUDE_TRANSCRIPT), (false, IDLE_CLAUDE_TRANSCRIPT)] {
+    for (working, update) in [(true, WORKING_GROK_TRANSCRIPT), (false, IDLE_CLAUDE_TRANSCRIPT)] {
         let pos = app.panel_render_caches.conversation_composers[&id]
             .last_send_button_screen_rect()
             .expect("Send")

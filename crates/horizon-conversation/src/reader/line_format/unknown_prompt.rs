@@ -2,12 +2,14 @@
 
 use crate::model::{PermissionPrompt, PermissionPromptKind};
 
-const SUBMIT_HINTS: [&str; 2] = ["enter to submit answer", "enter to submit all"];
+const SUBMIT_HINTS: [&str; 3] = ["enter to submit answer", "enter to submit all", "enter to confirm"];
+/// Codex asks this before it sends a form with skipped questions.
+const CONFIRM_HEADER: &str = "Submit with unanswered questions?";
 
 /// The fallback card shows the lines of a Codex question form, so the body
 /// ends above the header of that form and the lines are not agent text too.
-/// The cut needs proof: the header `Question <n>/<m> (<k> unanswered)` below
-/// the last message marker, and a submit hint in the last lines of the
+/// The cut needs proof: the header `Question <n>/<m> (<k> unanswered)` or the
+/// title of the confirm form below the last message marker, and a submit hint in the last lines of the
 /// prompt, below the last blank line. A prompt that the reader only guesses keeps its
 /// lines in the body, because the guess can be text of the reply.
 pub(super) fn body_end_above_question_form(
@@ -54,29 +56,37 @@ pub(super) fn body_end_above_question_form(
 
 /// A person or agent marker at the start of the line. The selected option
 /// of the form has the same sign, but it is indented.
-fn is_message_marker(line: &str) -> bool {
+pub(super) fn is_message_marker(line: &str) -> bool {
     line.starts_with("\u{203a} ") || line.starts_with("\u{2022} ")
 }
 
-/// `Question <n>/<m> (<k> unanswered)`, alone on its line.
-fn is_question_header(line: &str) -> bool {
-    let Some(rest) = line.trim().strip_prefix("Question ") else {
-        return false;
-    };
-    let Some((position, rest)) = rest.split_once(" (") else {
-        return false;
-    };
-    let Some((index, total)) = position.split_once('/') else {
-        return false;
-    };
-    let Some(unanswered) = rest.strip_suffix(" unanswered)") else {
-        return false;
-    };
-    [index, total, unanswered].iter().all(|number| is_number(number))
+pub(super) struct QuestionHeader {
+    pub index: usize,
+    pub total: usize,
+    pub unanswered: usize,
 }
 
-fn is_number(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+/// `Question <n>/<m> (<k> unanswered)`, alone on its line.
+pub(super) fn question_header(line: &str) -> Option<QuestionHeader> {
+    let (position, rest) = line.trim().strip_prefix("Question ")?.split_once(" (")?;
+    let (index, total) = position.split_once('/')?;
+    let unanswered = rest.strip_suffix(" unanswered)")?;
+    Some(QuestionHeader {
+        index: number(index)?,
+        total: number(total)?,
+        unanswered: number(unanswered)?,
+    })
+}
+
+fn is_question_header(line: &str) -> bool {
+    question_header(line).is_some() || line.trim() == CONFIRM_HEADER
+}
+
+fn number(text: &str) -> Option<usize> {
+    if !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 #[cfg(test)]

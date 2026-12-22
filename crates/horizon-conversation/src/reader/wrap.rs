@@ -12,7 +12,7 @@ use std::collections::HashSet;
 
 use super::agent_common::full_row_band_bg;
 use super::common::{is_border, trim_spaces};
-use super::input::{TerminalLine, display_width};
+use super::input::{TerminalColor, TerminalLine, display_width};
 use super::layout::tables::is_table_rule;
 use super::layout::{CODE_MARK, QUOTE_BAR};
 
@@ -113,11 +113,31 @@ fn starts_reply_fence(prev: &str, current: &str) -> bool {
     })
 }
 
+/// How a row relates to the row above it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RowFlow {
+    /// The program wrapped the row above into this row.
+    Wrapped,
+    /// The first word fits on the row above, in the width that the prompt band
+    /// of the turn proves. Thus the author started this row.
+    Authored,
+    /// No prompt band proves the width, or the first word almost fits.
+    #[default]
+    Unproved,
+}
+
+impl RowFlow {
+    #[must_use]
+    pub(crate) const fn is_wrapped(self) -> bool {
+        matches!(self, Self::Wrapped)
+    }
+}
+
 /// Per-line wrapped-continuation classification and width stability bounds
 /// computed for a terminal slice.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WrapInfo {
-    is_wrapped: Vec<bool>,
+    flow: Vec<RowFlow>,
     /// Maximum non-border display width observed in `0..end`.
     pub(crate) max_line_width: usize,
     /// Earliest index achieving `max_line_width`, if any.
@@ -134,7 +154,12 @@ impl WrapInfo {
     /// `plain_slice[idx - 1]`.
     #[must_use]
     pub(crate) fn is_wrapped(&self, idx: usize) -> bool {
-        self.is_wrapped.get(idx).copied().unwrap_or(false)
+        self.flow(idx).is_wrapped()
+    }
+
+    #[must_use]
+    pub(crate) fn flow(&self, idx: usize) -> RowFlow {
+        self.flow.get(idx).copied().unwrap_or_default()
     }
 }
 
@@ -401,16 +426,17 @@ pub(crate) fn compute_wrap_info_with_min_width(
     }
 
     let window_wrap_cols = max_line_width.max(min_window_width).max(MIN_WRAP_COLS);
-    let mut is_wrapped = vec![false; end];
+    let mut flow = vec![RowFlow::Unproved; end];
     let mut min_soft_wrap_threshold: Option<usize> = None;
-    let mut cur_band_width: Option<usize> = None;
+    let mut cur_band = PromptBand::default();
     let mut prev_quote_rail: Option<QuoteRail> = None;
     let mut in_fence: Option<(char, usize)> = None;
+    let mut fence_band: Option<TerminalColor> = None;
     let mut in_result = false;
 
     for i in 0..end {
         let is_claude_person = plain_slice[i].starts_with("❯ ") || plain_slice[i].starts_with("❯\u{00A0}");
-        if is_claude_person {
+        if is_claude_person || (in_fence.is_some() && leaves_fence(plain_slice, terminal_slice, i, fence_band)) {
             in_fence = None;
             in_result = false;
             prev_quote_rail = None;
@@ -422,14 +448,14 @@ pub(crate) fn compute_wrap_info_with_min_width(
             continue;
         }
         if is_col0_person_prompt(&plain_slice[i]) {
-            cur_band_width = scan_turn_prompt_band_width(plain_slice, terminal_slice, i, end);
+            cur_band = scan_turn_prompt_band(plain_slice, terminal_slice, i, end);
         }
 
-        let (wrap_cols, uses_window_width) = match cur_band_width {
+        let (wrap_cols, uses_window_width) = match cur_band.width {
             Some(bw) => (bw, false),
             None => (window_wrap_cols, true),
         };
-        let prev_was_wrapped = i > 0 && is_wrapped[i - 1];
+        let prev_was_wrapped = i > 0 && flow[i - 1].is_wrapped();
         let check = WrapCheck {
             plain_slice,
             idx: i,
@@ -441,7 +467,13 @@ pub(crate) fn compute_wrap_info_with_min_width(
             allow_col0_prose,
         };
         let wrapped = is_wrapped_continuation(&check, &mut min_soft_wrap_threshold);
-        is_wrapped[i] = wrapped;
+        flow[i] = if wrapped {
+            RowFlow::Wrapped
+        } else if cur_band.is_even && starts_below_a_short_row(plain_slice, i, wrap_cols) {
+            RowFlow::Authored
+        } else {
+            RowFlow::Unproved
+        };
 
         if !wrapped {
             let trimmed = trim_spaces(&plain_slice[i]);
@@ -460,12 +492,15 @@ pub(crate) fn compute_wrap_info_with_min_width(
             if !in_result && prev_quote_rail.is_none() {
                 let fence_target = col0_after.map_or(trimmed, trim_spaces);
                 update_fence(&mut in_fence, fence_target);
+                if in_fence.is_some() {
+                    fence_band = full_row_band_bg(&terminal_slice[i]);
+                }
             }
         }
     }
 
     WrapInfo {
-        is_wrapped,
+        flow,
         max_line_width,
         earliest_max_line_width_idx,
         max_line_width_idx,
@@ -473,26 +508,62 @@ pub(crate) fn compute_wrap_info_with_min_width(
     }
 }
 
+/// The program keeps some columns free at the right edge, and more in a nested
+/// block. A row that ends this near to the edge does not prove a line break.
+const WRAP_MARGIN_COLS: usize = 8;
+
+/// Return `true` when the first word of row `idx` fits on the row above it.
+fn starts_below_a_short_row(plain: &[String], idx: usize, wrap_cols: usize) -> bool {
+    let Some(prev) = idx.checked_sub(1).and_then(|prev| plain.get(prev)) else {
+        return false;
+    };
+    let first_word = first_word_display_width(trim_spaces(&plain[idx]));
+    !trim_spaces(prev).is_empty()
+        && first_word > 0
+        && str_display_width(prev) + 1 + first_word + WRAP_MARGIN_COLS < wrap_cols
+}
+
+/// An open fence cannot cross to the other speaker. A fence that the person
+/// left open ends with the band of the prompt, and a prompt with a band ends
+/// a fence that a reply left open.
+fn leaves_fence(plain: &[String], lines: &[TerminalLine], idx: usize, fence_band: Option<TerminalColor>) -> bool {
+    let band = full_row_band_bg(&lines[idx]);
+    band != fence_band && (fence_band.is_some() || is_col0_person_prompt(&plain[idx]))
+}
+
+/// The padded width of a prompt band.
+#[derive(Clone, Copy, Default)]
+struct PromptBand {
+    width: Option<usize>,
+    /// The program drew the band at this width. The rows have equal widths, and
+    /// the terminal did not continue a row, which would fill it to the edge.
+    is_even: bool,
+}
+
 /// Inspect the `Person` prompt band starting at `person_idx` (looking only at
 /// `>= person_idx` so `Person`-aligned paged joins stay bit-for-bit identical
 /// to one-shot builds) and return its padded terminal width when present.
-fn scan_turn_prompt_band_width(
+fn scan_turn_prompt_band(
     plain_slice: &[String],
     terminal_slice: &[TerminalLine],
     person_idx: usize,
     end: usize,
-) -> Option<usize> {
-    let band_bg = full_row_band_bg(&terminal_slice[person_idx])?;
-    let mut best: Option<usize> = None;
+) -> PromptBand {
+    let mut band = PromptBand::default();
+    let Some(band_bg) = full_row_band_bg(&terminal_slice[person_idx]) else {
+        return band;
+    };
     for j in person_idx..end {
         if full_row_band_bg(&terminal_slice[j]) != Some(band_bg) {
             break;
         }
         if let Some(w) = padded_band_width(&plain_slice[j], &terminal_slice[j]) {
-            best = Some(best.map_or(w, |cur| cur.max(w)));
+            band.is_even =
+                !terminal_slice[j].is_soft_wrapped() && band.width.is_none_or(|cur| band.is_even && cur == w);
+            band.width = Some(band.width.map_or(w, |cur| cur.max(w)));
         }
     }
-    best
+    band
 }
 
 #[cfg(test)]

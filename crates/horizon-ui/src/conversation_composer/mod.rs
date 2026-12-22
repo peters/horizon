@@ -34,6 +34,7 @@ mod card_text;
 mod choice_confirm;
 pub(crate) mod delivery;
 mod drops;
+mod enter_order;
 mod fallback_dock;
 mod focus_height;
 mod frame;
@@ -123,6 +124,8 @@ pub struct ComposerWidgetState {
     submit_error: Option<ComposerInlineRefusal>,
     /// A state transition clears stale refusals.
     last_panel_state: Option<PanelAgentState>,
+    /// The app put a draft back. The editor has the caret of the empty field.
+    caret_to_end: bool,
     /// Clear stale send refusals when a model switch ends.
     last_model_change_pending: bool,
     /// Text and attachments to restore if a submit aborts before all writes finish.
@@ -133,8 +136,8 @@ pub struct ComposerWidgetState {
     pub(crate) deliveries: delivery::Deliveries,
     ime_composing: bool,
     focus_intent: FocusIntent,
-    /// Repeats of a withheld Enter cannot make a send deliberate.
-    pub(crate) waiting_for_enter_release: bool,
+    /// Keeps the order of Enter and the edits of one frame (`enter_order.rs`).
+    pub(crate) enter: enter_order::EnterOrder,
     /// The transfer completed before the field received this frame's key events.
     pub(crate) received_native_paste: bool,
     last_text_edit_id: Option<Id>,
@@ -205,6 +208,7 @@ impl ComposerWidgetState {
             image_pastes: Vec::new(),
             submit_error: None,
             last_panel_state: None,
+            caret_to_end: false,
             last_model_change_pending: false,
             last_submitted_draft: None,
             deliveries: delivery::Deliveries::new(),
@@ -212,7 +216,7 @@ impl ComposerWidgetState {
             unsent: unsent::UnsentDrafts::new(),
             ime_composing: false,
             focus_intent: FocusIntent::RequestField,
-            waiting_for_enter_release: false,
+            enter: enter_order::EnterOrder::new(),
             received_native_paste: false,
             last_text_edit_id: None,
             last_drop_rect: None,
@@ -372,14 +376,6 @@ impl ComposerWidgetState {
         self.last_submitted_draft.take()
     }
 
-    /// Restore a previously submitted [`ComposerDraft`] (text and attachments)
-    /// when the field is still empty so typed text is never lost silently.
-    pub fn restore_draft_if_empty(&mut self, draft: ComposerDraft) {
-        if self.draft.is_empty() && !draft.is_empty() {
-            self.draft = draft;
-        }
-    }
-
     /// Recover a prompt that the agent restored into its own terminal input
     /// field after Stop.
     ///
@@ -427,9 +423,11 @@ impl ComposerWidgetState {
     }
 
     fn apply_recovery_event(&mut self, event: RecoveryEvent) {
+        let was_empty = self.draft.is_empty();
         let draft = std::mem::take(&mut self.draft);
         let stash = std::mem::take(&mut self.recovery_stash);
         let outcome = transition_recovery(RecoveryState { draft, stash }, event);
+        self.caret_to_end |= was_empty;
         self.draft = outcome.state.draft;
         self.recovery_stash = outcome.state.stash;
         for entry in outcome.push_history {
@@ -890,10 +888,10 @@ fn show_with_editor(
     state
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
-    let has_non_whitespace_draft = !state.draft.is_empty_or_whitespace();
-    let messages = plan_composer_messages(panel_state, has_non_whitespace_draft, state.last_send_result());
+    let has_text = !state.draft.is_empty_or_whitespace();
+    let messages = plan_composer_messages(panel_state, props.agent_kind, has_text, state.last_send_result());
     let placeholder = resolve_placeholder(props, panel_state, messages.placeholder);
-    let option_keys_disabled = panel_state.has_option_keys() && has_non_whitespace_draft;
+    let option_keys_disabled = panel_state.has_option_keys() && has_text;
     let vertical_resp = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
         let card = CardInput {

@@ -94,18 +94,14 @@ pub(super) fn extract_command_target_and_description(
             .unwrap_or(first_rule);
         if first_rule < last_rule {
             let cmd_lines = clean_command_lines(&body_slice[(first_rule + 1)..last_rule]);
-            let mut desc_parts = Vec::new();
-            if let Some(before) = join_description_lines(&body_slice[..first_rule]) {
-                desc_parts.push(before);
-            }
+            let mut desc = join_description_lines(&body_slice[..first_rule]);
             if let Some(after) = join_description_lines(&body_slice[(last_rule + 1)..]) {
-                desc_parts.push(after);
+                desc = Some(match desc {
+                    Some(before) if before.ends_with(['.', '!', '?', ':']) => format!("{before} {after}"),
+                    Some(before) => format!("{before}. {after}"),
+                    None => after,
+                });
             }
-            let desc = if desc_parts.is_empty() {
-                None
-            } else {
-                Some(desc_parts.join(" "))
-            };
             return (target, cmd_lines, desc);
         }
         let after = &body_slice[(first_rule + 1)..];
@@ -632,6 +628,38 @@ pub(super) fn extract_codex_permission_metadata(lines: &[String]) -> (Option<Str
 fn strip_ascii_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let head = text.get(..prefix.len())?;
     head.eq_ignore_ascii_case(prefix).then_some(&text[prefix.len()..])
+}
+
+/// Reads `Description:` and `Destination:` when they are all that a Codex edit
+/// prompt holds. The diff itself stands in the conversation above the prompt.
+pub(super) fn extract_codex_edit_metadata(lines: &[String]) -> Option<(String, PermissionPromptField)> {
+    let mut rows = lines.iter().map(|line| trim_spaces(line)).filter(|row| !row.is_empty());
+    let mut description = trim_spaces(rows.next()?.strip_prefix("Description:")?).to_owned();
+    let mut destination: Option<String> = None;
+    for row in rows {
+        if looks_like_diff_line(row) {
+            return None;
+        }
+        if destination.is_none()
+            && let Some(first) = row.strip_prefix("Destination:")
+        {
+            destination = Some(trim_spaces(first).to_owned());
+            continue;
+        }
+        let part = destination.as_mut().unwrap_or(&mut description);
+        if !part.is_empty() {
+            part.push(' ');
+        }
+        part.push_str(row);
+    }
+    let value = destination.filter(|value| !value.is_empty())?;
+    Some((
+        description,
+        PermissionPromptField {
+            label: "Destination".to_owned(),
+            value,
+        },
+    ))
 }
 
 pub(super) fn build_bounded_code(language: Option<&str>, lines: &[String]) -> Option<PermissionPromptCode> {

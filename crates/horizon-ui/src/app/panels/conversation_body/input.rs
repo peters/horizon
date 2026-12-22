@@ -122,19 +122,37 @@ pub(super) fn native_field_target(ctx: &egui::Context, panel: PanelId, available
 }
 
 /// Give the existing editor the original events before it handles this frame.
-/// Enter runs before the editor applies text. Never send the previous draft
-/// during focus acquisition or while the same frame can still change it.
-pub(super) fn claim_field_keys(ui: &Ui, composer: &mut ComposerWidgetState, nav: NavKeyContext) -> bool {
-    if !nav.panel_active || nav.model_picker_open || egui::Popup::is_any_open(ui.ctx()) {
-        return false;
-    }
+/// Enter runs before the editor applies text, so an Enter after an edit waits
+/// for the next frame. Never send the previous draft during focus acquisition.
+/// `takes_message` is `None` while the field cannot use the keyboard.
+pub(super) fn claim_field_keys(
+    ui: &Ui,
+    composer: &mut ComposerWidgetState,
+    nav: NavKeyContext,
+    takes_message: Option<bool>,
+) -> bool {
     // A view change can leave the other view's keyboard widget focused for
     // this frame. Honor a pending field request without making a new one
     // while an unrelated widget owns the keyboard.
-    if nav.other_widget_focused && !composer.wants_focus() {
+    let Some(takes_message) = takes_message.filter(|_| {
+        nav.panel_active
+            && !nav.model_picker_open
+            && !egui::Popup::is_any_open(ui.ctx())
+            && (!nav.other_widget_focused || composer.wants_focus())
+    }) else {
+        composer.keep_waiting_text();
         return false;
+    };
+    let ordered = nav.composer_focused && !composer.waiting_for_paste();
+    // With an empty draft, Enter selects an option of an open prompt.
+    let ordered = ordered && (takes_message || !composer.draft.text.trim().is_empty());
+    let pass = ui.ctx().cumulative_pass_nr();
+    if composer.enter.is_late(pass) {
+        composer.keep_waiting_text();
     }
-    ui.input_mut(|input| {
+    let (held, later) = ui.input_mut(|input| {
+        composer.enter.resume(&mut input.events);
+        let later = ordered && composer.enter.split(&mut input.events, pass);
         let mut edit = std::mem::take(&mut composer.received_native_paste);
         let mut enter = false;
         let mut handoff = false;
@@ -165,9 +183,9 @@ pub(super) fn claim_field_keys(ui: &Ui, composer: &mut ComposerWidgetState, nav:
             && (edit
                 || composer.waiting_for_paste()
                 || !nav.composer_focused
-                || (repeat && composer.waiting_for_enter_release));
-        composer.waiting_for_enter_release =
-            input.key_down(Key::Enter) && (held || (composer.waiting_for_enter_release && !enter));
+                || (repeat && composer.enter.wait_for_release));
+        composer.enter.wait_for_release =
+            input.key_down(Key::Enter) && (held || (composer.enter.wait_for_release && !enter));
         if held {
             input.events.retain(|event| {
                 !matches!(event,
@@ -175,8 +193,12 @@ pub(super) fn claim_field_keys(ui: &Ui, composer: &mut ComposerWidgetState, nav:
                 )
             });
         }
-        held
-    })
+        (held, later)
+    });
+    if later {
+        ui.ctx().request_repaint();
+    }
+    held
 }
 
 fn is_conversation_nav_terminal_event(event: &TerminalInputEvent, filter_escape: bool) -> bool {

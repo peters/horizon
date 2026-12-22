@@ -903,6 +903,12 @@ that names the design.
       In a reply, change the mode row between updates.
       Check both reply paragraphs, both equal entries and the draft.
       Check that the receiver gets no input.
+  16. In a real Claude Code panel, ask for a command that runs for
+      20 seconds. While it runs, send two more messages. Expect
+      **2 queued** above the composer and no new bubble in the history.
+      Check that the list stays while the marker of the tool blinks and
+      when a tip appears below the live status. Repeat with a light
+      theme. When the command ends, the messages move to the history.
 
 ### 6.3 Drawing
 
@@ -2122,8 +2128,26 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Conversation, check the count of three and the order, then let the queue
   drain. An unstyled copy of the queue hint alone cannot produce a preview.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
-  replaces **Send**; when a draft exists, both the red **Stop** button and a
-  disabled **Send** button stay visible. Include a picture and repeat
+  replaces **Send**; when a draft exists, both the red **Stop** button and
+  the **Send** button stay visible.
+
+  With Claude Code, Codex and Agy, look for **Agent is working · Enter
+  sends**. Press Enter. The receiver gets one paste and one Enter while the
+  agent works, and the field becomes empty. Type `/compact` and press Enter.
+  The field keeps the text, the receiver gets nothing and the line shows
+  **Commands wait until the agent is ready. Draft kept.** Run
+  `cargo nextest run -p horizon-ui -- working_send`.
+
+  Type ` now` after the refusal. The field shows `/compact now`.
+
+  Send a message of three lines with a tool that types without a pause
+  (`xdotool type --delay 0`, Shift+Enter between the lines, then Enter). Do
+  this in a panel with a long conversation. The receiver gets the three
+  complete lines in order, one time. Run
+  `cargo nextest run -p horizon-ui -- enter_order`.
+
+  With another agent kind, for example Grok, **Send** is disabled.
+  Include a picture and repeat
   with a narrow panel. Look for **Not queued · Support unknown**
   between the draft and the buttons. Remove the text and leave the
   picture. The same line stays visible. Check that the field has no
@@ -2172,11 +2196,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the draft stays separate from any pending list. A fresh send delivers
   the text and both pictures once.
   On a separate test panel, use a receiver that records each input.
-  Have it show a working status immediately after the first paste.
+  Have it show a permission prompt immediately after the first paste.
   Send one line with a picture from an idle panel. Check for **Final
   Enter canceled. Check Terminal before retrying.** and the original
   draft with its picture. Use a test clock for the next run
-  (`cargo nextest run -p horizon-ui -- work_after_paste_cancels_the_final_enter`).
+  (`cargo nextest run -p horizon-ui -- prompt_after_paste_cancels_the_final_enter`).
   If a new draft and picture are in the field before the 250 ms delay
   ends, only that draft and picture stay in the field. Switch to **Terminal** and
   back. Let the receiver show an idle prompt. The notice clears.
@@ -2232,7 +2256,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   In an isolated test panel, use the screen from
   `send_after_stop_distinguishes_the_queue_edit_hint_from_a_typed_draft`.
   Keep the queue visible and type a new message in Conversation.
-  Enter during work sends nothing. Click **Stop** and keep the screen
+  Do not send it yet. Click **Stop** and keep the screen
   unchanged for two seconds. With the cursor on the first letter of
   `Press up to edit queued messages` and every later letter dim, click
   **Send**. The receiver gets only the new message and one Enter after
@@ -2375,7 +2399,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       that the draft is intact and the form appears once.
       Repeat with `--activity --no-preview --busy` on a fresh stand-in
       with a draft and with an empty field. The interrupt footer gives
-      the same result. Enter must leave the draft unsent.
+      the same result. Enter sends the draft one time, because Codex adds
+      a message to the turn that runs.
       Press Esc twice within 300 ms. Check that the stand-in shows no
       unexpected input and a draft stays intact. The captured terminal test
       `codex_queue_without_previews_keeps_the_live_status_escape_and_stop`
@@ -2517,10 +2542,28 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   during the 4 seconds. Click outside the candidate window to remove focus,
   then click back inside. Result: the byte log records `ESC[O` one time on
   focus loss and `ESC[I` one time on focus regain.
-- **CV-39i** In Claude Code, ask for a multi-question form whose first question
-  is multi-select. Result: a read-only card with **Open terminal view** shows,
-  the card has no option buttons, and the tab bar does not leak into the
-  person bubble.
+- **CV-39i** In Claude Code, ask for two multi-select questions in one form.
+  Result: the card shows the two tab titles and the options of the first
+  question with check boxes. The tab bar is not in the person bubble.
+  Click two options, then **Submit**. Result: the terminal shows the same two
+  ticks and goes to the second question. No other option gets a tick. Do the
+  same for the second question, then push `1` on the review card. Result: the
+  agent repeats exactly the options that the cards showed.
+  Ask for one multi-select question. Tick one option, type an answer of your
+  own and push `Enter`. Result: the agent gets the option and the typed text.
+  Ask again. In Terminal view, move the cursor to the row `Type something
+  else`. Go back to Conversation view and click the first option. Result: the
+  option gets a tick, and the answer row stays empty.
+  In Terminal view, move the cursor to the second option. Go back to
+  Conversation view. Result: the second option has a light fill and no tick.
+  Push `Space` with an empty field. Result: the second option gets a tick.
+  Automated checks:
+
+  ```bash
+  cargo nextest run -p horizon-conversation --test claude_question_rows
+  cargo nextest run -p horizon-core -- question_plan
+  cargo nextest run -p horizon-ui -- question_submit
+  ```
 - **CV-39j** Set the panel width to 380 points, then to 520 points. For each
   width, show a permission prompt whose second option names a long scope (for
   example `Yes, and don't ask again for commands that read files in
@@ -3584,14 +3627,18 @@ board for the run before and the run after.
 - **CV-124** Start Codex in a Conversation view panel. Press `Shift+Tab`
   until the footer shows `Plan mode`. Send
   `Plan a label for notes.txt. Ask via request_user_input: Sand or Rock. One-line plan. No files or shell.`
-  and wait for the question. Result: the question, its options and its key
-  hints show one time, in the **Unrecognized prompt** card, and the reply
-  above the card does not show them. Press `Ctrl+F` and search for
-  `unanswered`. Result: Find reports no match in an agent message. Click
-  **Open terminal view**. Result: the terminal shows one question. Do the
-  task again with the panel at a narrow width, where the key hints fill two
-  or more lines, and with a prompt that asks two questions in one call.
-  Result: each question shows one time. Known limits: outside Plan mode
+  and wait for the question. Result: a question card shows the question and
+  its options one time, and the reply above the card does not show them.
+  Press `Ctrl+F` and search for `unanswered`. Result: Find reports no match
+  in an agent message. Switch to the Terminal view. Result: the terminal
+  shows one question. Press `Tab`. Switch to the Conversation view. Result:
+  the **Unrecognized prompt** card shows the form with the notes field. Go
+  to the Terminal view, press `Esc` and go back. Result: the question card
+  shows again. Click the second option. Result: Codex continues with that
+  answer. Do the task again with the panel at a narrow width, where the
+  options and the key hints fill two or more lines, and with a prompt that
+  asks two questions in one call. Result: each question shows one time, and
+  two tabs show which question is open. Known limits: outside Plan mode
   Codex shows the question as `Queued follow-up inputs`, a different form,
   which this step does not cover, and a header that the terminal wraps keeps the earlier
   behavior (the lines show in the reply and in the card).

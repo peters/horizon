@@ -46,6 +46,22 @@ fn incoming_edit(ctx: &egui::Context) -> bool {
 }
 
 impl ComposerWidgetState {
+    /// Restore a previously submitted [`ComposerDraft`] (text and attachments)
+    /// when the field is still empty so typed text is never lost silently.
+    pub fn restore_draft_if_empty(&mut self, draft: ComposerDraft) {
+        if self.draft.is_empty() && !draft.is_empty() {
+            self.draft = draft;
+            self.caret_to_end = true;
+        }
+    }
+
+    /// The next typed character must follow the text that came back.
+    pub(super) fn place_caret_after_restored_text(&mut self, ctx: &egui::Context, text_edit_id: Id) {
+        if std::mem::take(&mut self.caret_to_end) {
+            set_cursor_to_end(ctx, text_edit_id, &self.draft.text);
+        }
+    }
+
     pub(crate) fn keep_after_canceled_enter(&mut self, ctx: &egui::Context, pasting: bool, draft: ComposerDraft) {
         if draft.is_empty() {
             return;
@@ -56,7 +72,7 @@ impl ComposerWidgetState {
             // Each submit reserves one place before the paste. No other event adds a draft.
             self.unsent.0.push_back(draft);
         } else {
-            self.draft = draft;
+            self.restore_draft_if_empty(draft);
         }
     }
 
@@ -93,7 +109,7 @@ impl ComposerWidgetState {
         });
         if simultaneous {
             super::input::consume_key_event(ctx, Key::Enter);
-            self.waiting_for_enter_release = true;
+            self.enter.wait_for_release = true;
         }
     }
 

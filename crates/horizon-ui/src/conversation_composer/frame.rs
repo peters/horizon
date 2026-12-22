@@ -308,8 +308,12 @@ pub(super) fn show_active_card(
         measure.settle_fixed_heights(ui, with_composer, alone);
         state.card_measure = Some(measure);
     }
+    // The keys of this frame came before the card and can be refused here, so
+    // the card's own actions are kept apart from them.
+    let mut card_actions = actions.split_off(actions_before.min(actions.len()));
     if let Some(measure) = &state.card_measure {
         keep_readable_answers(actions, previous.as_ref(), measure);
+        keep_readable_answers(&mut card_actions, previous.as_ref(), measure);
     }
     ui.set_style(outer_style);
     state.settle_marked_choice(ui, key);
@@ -324,9 +328,11 @@ pub(super) fn show_active_card(
     if !settled {
         ui.ctx().request_repaint();
     }
-    actions[actions_before..]
+    let acted = card_actions
         .iter()
-        .any(|action| !matches!(action, ComposerAction::SwitchToTerminal))
+        .any(|action| !matches!(action, ComposerAction::SwitchToTerminal));
+    actions.append(&mut card_actions);
+    acted
 }
 
 /// The composer while an open card has the panel body alone: no field, no
@@ -437,7 +443,7 @@ pub(super) fn show_composer_frame(
                 Some(to_global.map_or(field_result.field_rect, |transform| transform * field_result.field_rect));
         }
 
-        let frame_messages = show_field_notice(ui, state, panel_state, plain_editor, working_draft);
+        let frame_messages = show_field_notice(ui, state, panel_state, props.agent_kind, plain_editor, working_draft);
         let mut insert_slash = false;
         // A release can share the frame with a paste. The field collects the pixels after the row.
         let receiving_image = was_focused
@@ -459,6 +465,7 @@ pub(super) fn show_composer_frame(
             &row_props,
             &row_result,
             ActionRowClickContext {
+                agent_kind: props.agent_kind,
                 height_focused: frame_layout.height_focused,
                 panel_active: props.active,
                 insert_slash,
@@ -583,6 +590,7 @@ fn record_action_row_geometry(
 
 #[derive(Clone, Copy)]
 struct ActionRowClickContext {
+    agent_kind: Option<AgentKind>,
     height_focused: bool,
     panel_active: bool,
     insert_slash: bool,
@@ -629,7 +637,7 @@ fn handle_action_row_clicks(
     if (row_result.send_clicked || blocked_press) && row_props.enabled {
         if model_change_pending {
             state.set_send_refusal(ComposerError::ModelSwitchInFlight.to_string(), panel_state);
-        } else if let Some(message) = super::input::blocked_send_message(panel_state) {
+        } else if let Some(message) = super::input::blocked_send_message(panel_state, click_ctx.agent_kind) {
             state.set_send_refusal(message, panel_state);
         } else if row_result.send_clicked || row_props.submit_notice.is_some() {
             commit_submit(state, actions);
@@ -706,7 +714,7 @@ fn build_action_row_props<'a>(
     enabled: bool,
     hint: Option<&'a str>,
 ) -> ActionRowProps<'a> {
-    let send_allowed = panel_state.can_send() && !props.model_change_pending;
+    let send_allowed = panel_state.can_send_to(props.agent_kind) && !props.model_change_pending;
     let hold = state.submit_hold.filter(|_| send_allowed);
     let submit_notice = hold.map(super::input::SubmitHold::message);
     let hint = match hold {
@@ -732,6 +740,7 @@ fn build_action_row_props<'a>(
     let model_enabled = enabled && click_state == ModelChipClickState::CanOpen;
     ActionRowProps {
         agent_state: props.agent_state,
+        refuses_while_working: !panel_state.can_send_to(props.agent_kind),
         stop_behind_card: props.stop_behind_card
             && panel_state == PanelAgentState::QuestionOpen(QuestionCardForm::Queued),
         process_life: props.process_life,

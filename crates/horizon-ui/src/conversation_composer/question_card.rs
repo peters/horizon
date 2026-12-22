@@ -104,7 +104,7 @@ pub(super) fn show_question_card(
     card_notice: Option<(&str, CardNoticeTone)>,
     actions: &mut Vec<ComposerAction>,
 ) -> CardMeasure {
-    let mut measure = CardMeasure::default();
+    let mut measure = CardMeasure::for_question(question.multi_select);
     let has_prompt = question.prompt.as_deref().is_some_and(|prompt| !prompt.is_empty());
     let has_body = has_prompt || !question.review.is_empty();
     let gaps = 1
@@ -146,7 +146,7 @@ pub(super) fn show_question_card(
         }
 
         if has_choices {
-            let selected = question.options.iter().position(|option| option.selected);
+            let selected = question.cursor_option();
             let mut choice_rects = Vec::with_capacity(question.options.len());
             measure.choices = show_card_choices(ui, card, |ui, edge_gap| {
                 ui.spacing_mut().item_spacing.y = 8.0;
@@ -161,7 +161,7 @@ pub(super) fn show_question_card(
                             selected: option.selected,
                             multi_select: question.multi_select,
                             enabled,
-                            marked,
+                            marked: marked || (question.multi_select && selected == Some(index)),
                         },
                     );
                     let rect = choice.outer;

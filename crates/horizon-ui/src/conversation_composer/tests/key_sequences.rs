@@ -1,8 +1,8 @@
 use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::{
     AgentState, ComposerAction, ComposerDraft, ComposerKey, KeyInput, PermissionPrompt, PermissionPromptCode,
-    PermissionPromptForm, PermissionPromptKind, PermissionPromptOption, Question, QuestionCardForm, QuestionOption,
-    QuestionReviewAnswer, resolve_key_action,
+    PermissionPromptForm, PermissionPromptKind, PermissionPromptOption, Question, QuestionCardForm, QuestionFocus,
+    QuestionOption, QuestionReviewAnswer, resolve_key_action,
 };
 use horizon_core::{ComposerKeyClass, PanelAgentState, plan_composer_key_rule};
 
@@ -104,6 +104,8 @@ fn sample_choice_only_question() -> Question {
         tabs: Vec::new(),
         active_tab: None,
         review: Vec::new(),
+        focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 
@@ -799,6 +801,8 @@ fn esc_with_draft_text_closes_overlay_permission_and_question_while_keeping_draf
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     };
 
     let asking_cases: [(&str, Option<&PermissionPrompt>, Option<&Question>); 5] = [

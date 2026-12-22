@@ -116,3 +116,47 @@ fn partially_drawn_rgb_field_preserves_an_equal_submitted_turn() {
         Some("Harbor trips today")
     );
 }
+
+/// Styles of the real 0.179.0 input box: `»` for the ultra effort and `!` for
+/// a shell command.
+#[test]
+fn special_live_markers_are_the_input_box() {
+    let ultra = format!("\x1b[1;38;2;191;144;253;48;2;{BG}m»\x1b[22;38;2;{FG}m ");
+    let shell = format!("\x1b[1;38;5;9;48;2;{BG}m!\x1b[22;38;2;{FG}m ");
+    for (marker, body, field) in [
+        (&ultra, "\x1b[2mAsk Codex to do anything\x1b[22m", None),
+        (&ultra, "Then rake the leaves", Some("Then rake the leaves")),
+        (&shell, "ls garden", Some("!ls garden")),
+        (&shell, "", Some("!")),
+    ] {
+        let mut input = screen(marker, body, false);
+        if marker == &shell {
+            let label = format!("{:52}\x1b[38;5;9mShell mode\x1b[0m", "");
+            input.lines.push(TerminalLine::from_raw(&label));
+        }
+        let doc = build(AgentKind::Codex, &input, None);
+        assert_eq!(doc.blocks.len(), 1, "{body:?} {:?}", doc.blocks);
+        assert!(matches!(doc.blocks[0].body, BlockBody::Person(_)));
+        assert!(doc.status.as_ref().is_some_and(|s| s.text.contains("Working")));
+        assert_eq!(extract_agent_input_field(AgentKind::Codex, &input).text(), field);
+    }
+}
+
+#[test]
+fn special_markers_need_the_band_and_a_plain_space() {
+    for marker in [
+        "\x1b[1;38;2;191;144;253m»\x1b[22;39m ",
+        "\x1b[1;38;2;191;144;253;48;2;43;47;55m» \x1b[22m",
+        "\x1b[38;2;224;230;241;48;2;43;47;55m» ",
+        "\x1b[1;38;5;9;48;2;40;80;190m!\x1b[22m ",
+        "» ",
+        "! ",
+    ] {
+        let input = screen(marker, "Visible text", false);
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Codex, &input),
+            AgentInputField::Unavailable,
+            "{marker:?}"
+        );
+    }
+}

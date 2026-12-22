@@ -97,6 +97,17 @@ pub(super) fn working_claude_screen() -> &'static [u8] {
     .as_bytes()
 }
 
+/// A permission prompt in the place of the input field.
+pub(super) fn permission_claude_screen() -> &'static [u8] {
+    concat!(
+        "\x1b[?2004h\x1b[2J\x1b[H\x1b[39m❯ Clean build_dir.\r\n\r\n● Checking.\r\n\r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "Bash command\r\n\r\n  rm -rf build_dir\r\n\r\nDo you want to proceed?\r\n",
+        "❯ 1. Yes\r\n  2. No\r\n\r\nEsc to cancel\r\n"
+    )
+    .as_bytes()
+}
+
 #[test]
 fn desktop_stop_case_a_moves_restored_prompt_to_empty_composer_and_clears_terminal_field() {
     let (_tmp, ctx, mut app) = app_with_flag(true);

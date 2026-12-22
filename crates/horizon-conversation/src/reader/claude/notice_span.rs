@@ -26,6 +26,9 @@ const MESSAGE_NOTICE_PREFIX: &str = "› Message from ";
 const RECAP_SYMBOL: &str = "※ ";
 const RECAP_PREFIX: &str = "※ recap: ";
 const RECAP_INDENT: &str = "  ";
+/// The program ends a recap with this hint. A wide terminal shows the whole
+/// recap on one row, and then only the hint proves that the row is complete.
+const RECAP_END: &str = " (turn off recaps in /config)";
 const MIN_CONTINUATION_INDENT: usize = 2;
 
 /// Tracks whether the body scan is inside a program notice span.
@@ -86,7 +89,7 @@ fn recap_end(rows: &[TerminalLine], idx: usize, status: Option<usize>) -> Option
     }
     for (next, row) in rows.iter().enumerate().skip(idx + 1) {
         if row.text.trim().is_empty() {
-            return (next > idx + 1).then_some(next);
+            return (next > idx + 1 || line.text.trim_end().ends_with(RECAP_END)).then_some(next);
         }
         if !row.text.starts_with(RECAP_INDENT) || !recap_body(row, RECAP_INDENT.len()) {
             return None;

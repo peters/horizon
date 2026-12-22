@@ -289,6 +289,8 @@ struct LogicalLineAccumulator {
     line_cells: usize,
     line_bytes: usize,
     in_logical_line: bool,
+    /// The current logical line has more than one terminal row.
+    soft_wrapped: bool,
     remaining_links: usize,
     last_link: Option<Arc<str>>,
 }
@@ -305,6 +307,7 @@ impl LogicalLineAccumulator {
             line_cells: 0,
             line_bytes: 0,
             in_logical_line: false,
+            soft_wrapped: false,
             remaining_links: CONVERSATION_MAX_LINKS_PER_SNAPSHOT,
             last_link: None,
         }
@@ -335,6 +338,7 @@ impl LogicalLineAccumulator {
     }
 
     fn push_row(&mut self, text: &str, row_runs: &[SnapshotRun], shared_links: &[Arc<str>], wrapped: bool) {
+        self.soft_wrapped = self.in_logical_line;
         self.in_logical_line = true;
         for run in row_runs {
             let Some(mut piece) = text.get(run.start as usize..run.end as usize) else {
@@ -389,11 +393,15 @@ impl LogicalLineAccumulator {
 
     fn flush_logical_line(&mut self) {
         self.flush_part();
-        if let Some(line) = self.line.take() {
+        if let Some(mut line) = self.line.take() {
+            if self.soft_wrapped {
+                line.mark_soft_wrapped();
+            }
             self.lines.push(line);
             self.line_start_hrows.push(self.current_start_hrow.take());
         }
         self.in_logical_line = false;
+        self.soft_wrapped = false;
     }
 
     fn finish(mut self, first_hrow: u64) -> (Vec<TerminalLine>, Vec<Option<u64>>) {

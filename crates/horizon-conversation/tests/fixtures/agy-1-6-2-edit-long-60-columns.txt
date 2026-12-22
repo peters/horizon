@@ -1,0 +1,45 @@
+[1m[33mCreate file[0m
+[90m────────────────────────────────────────────────────────────
+
+[1m[37m/home/demo/work/p3-long.md[0m  [32m+60[39m
+[37m  [90m 1 [39m[48;5;65m [32m+  [39m1. Line one
+[37m[49m  [90m 2 [39m[48;5;65m [32m+  [39m2. Line two
+[37m[49m  [90m 3 [39m[48;5;65m [32m+  [39m3. Line three
+[37m[49m  [90m 4 [39m[48;5;65m [32m+  [39m4. Line four
+[37m[49m  [90m 5 [39m[48;5;65m [32m+  [39m5. Line five
+[37m[49m  [90m 6 [39m[48;5;65m [32m+  [39m6. Line six
+[37m[49m  [90m 7 [39m[48;5;65m [32m+  [39m7. Line seven
+[37m[49m  [90m 8 [39m[48;5;65m [32m+  [39m8. Line eight
+[37m[49m  [90m 9 [39m[48;5;65m [32m+  [39m9. Line nine
+[37m[49m  [90m10 [39m[48;5;65m [32m+  [39m10. Line ten
+[37m[49m  [90m11 [39m[48;5;65m [32m+  [39m11. Line eleven
+[37m[49m  [90m12 [39m[48;5;65m [32m+  [39m12. Line twelve
+[37m[49m  [90m13 [39m[48;5;65m [32m+  [39m13. Line thirteen
+[37m[49m  [90m14 [39m[48;5;65m [32m+  [39m14. Line fourteen
+[37m[49m  [90m15 [39m[48;5;65m [32m+  [39m15. Line fifteen
+[37m[49m  [90m16 [39m[48;5;65m [32m+  [39m16. Line sixteen
+[37m[49m  [90m17 [39m[48;5;65m [32m+  [39m17. Line seventeen
+[37m[49m  [90m18 [39m[48;5;65m [32m+  [39m18. Line eighteen
+[37m[49m  [90m19 [39m[48;5;65m [32m+  [39m19. Line nineteen
+[37m[49m  [90m20 [39m[48;5;65m [32m+  [39m20. Line twenty
+[37m[49m  [90m21 [39m[48;5;65m [32m+  [39m21. Line twenty-one
+[37m[49m  [90m22 [39m[48;5;65m [32m+  [39m22. Line twenty-two
+[37m[49m  [90m23 [39m[48;5;65m [32m+  [39m23. Line twenty-three
+[37m[49m  [90m24 [39m[48;5;65m [32m+  [39m24. Line twenty-four
+[37m[49m  [90m25 [39m[48;5;65m [32m+  [39m25. Line twenty-five
+[37m[49m  [90m26 [39m[48;5;65m [32m+  [39m26. Line twenty-six
+[37m[49m  [90m27 [39m[48;5;65m [32m+  [39m27. Line twenty-seven
+[37m[49m  [90m28 [39m[48;5;65m [32m+  [39m28. Line twenty-eight
+[37m[49m  [90m29 [39m[48;5;65m [32m+  [39m29. Line twenty-nine
+[37m[49m  [90m30 [39m[48;5;65m [32m+  [39m30. Line thirty
+[37m[49m  [90m31 [39m[48;5;65m [32m+  [39m31. Line thirty-one
+[37m[49m  [90m32 [39m[48;5;65m [32m+  [39m32. Line thirty-two
+[37m[49m  [90m33 [39m[48;5;65m [32m+  [39m33. Line thirty-three
+[90m[49m  … 27 more lines (f for full diff)[39m
+
+[1mAllow creation of this file?[0m
+[94m> 1. Yes, allow creation[39m
+  2. No, deny creation
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94mf[0m[90m full diff[39m
+[90mesc to cancel[39m   		[33m⚑ 1 needs you[2m[39m · alt+[ agents

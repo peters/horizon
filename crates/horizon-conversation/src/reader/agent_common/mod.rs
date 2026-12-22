@@ -16,7 +16,7 @@ use crate::reader::input::{
 };
 use crate::reader::layout::{AnswerLine, LayoutColors, QUOTE_BAR};
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawStatus};
-use crate::reader::wrap::{WrapInfo, is_pipe_table_row};
+use crate::reader::wrap::{RowFlow, WrapInfo, is_pipe_table_row};
 
 pub(crate) use tail::{
     drop_agent_tail, has_live_agy_composer, is_agent_empty_prompt, is_agent_footer_hint, open_code_composer_bottom_edge,
@@ -174,7 +174,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             self.active = Some(ActiveBlock::continued_reply(None));
         }
         if let Some(active) = self.active.as_mut() {
-            active.append_prose(title, None, false, false, None, None);
+            active.append_prose(title, None, false, RowFlow::Unproved, None, None);
         }
     }
 
@@ -211,7 +211,8 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
     ) {
         let index = usize::try_from(line_no.saturating_sub(self.window_base)).unwrap_or(0);
         let in_fence = self.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
-        let is_wrapped = self.active_prose_can_wrap() && self.colors.wrap.is_wrapped(index);
+        let flow = self.prose_flow(index);
+        let is_wrapped = flow.is_wrapped();
         let last_quoted = self.active.as_ref().is_some_and(ActiveBlock::last_is_quoted);
         let quoted = if in_fence || (is_wrapped && !last_quoted) {
             None
@@ -246,15 +247,24 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             let reference = self.colors.reference(index, is_quoted);
             let table = self.colors.linked_tables.get(&index);
             if let Some(active) = self.active.as_mut() {
-                active.append_prose(text, line_for_para, is_quoted, is_wrapped, reference, table);
+                active.append_prose(text, line_for_para, is_quoted, flow, reference, table);
             }
         } else {
             self.start_prose(false, text, terminal_line, is_quoted, line_no);
         }
     }
 
+    /// The flow of a row that can continue the open paragraph.
+    fn prose_flow(&self, index: usize) -> RowFlow {
+        if self.active_prose_can_wrap() {
+            self.colors.wrap.flow(index)
+        } else {
+            RowFlow::default()
+        }
+    }
+
     pub fn append_person_continuation(&mut self, text: &str, terminal_line: &TerminalLine, index: usize) {
-        let is_wrapped = self.active_prose_can_wrap() && self.colors.wrap.is_wrapped(index);
+        let flow = self.prose_flow(index);
         let line_for_para = if self.on_answer.is_none() {
             Some(terminal_line)
         } else {
@@ -265,7 +275,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             if line_for_para.is_some() {
                 self.upload_rows.record(active);
             }
-            active.append_prose(text, line_for_para, false, is_wrapped, None, table);
+            active.append_prose(text, line_for_para, false, flow, None, table);
         }
     }
 
@@ -352,7 +362,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
                     None
                 };
                 if let Some(active) = self.active.as_mut() {
-                    active.append_prose(trimmed, line_for_para, false, false, None, None);
+                    active.append_prose(trimmed, line_for_para, false, RowFlow::Unproved, None, None);
                 }
             }
         }

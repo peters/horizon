@@ -140,6 +140,18 @@ pub const fn model_command_for_agent(kind: AgentKind) -> Option<&'static str> {
     }
 }
 
+/// Whether `text` starts with a slash command, such as `/compact`.
+///
+/// A path such as `/etc/hosts` is not a command, because its first word holds
+/// a second slash.
+#[must_use]
+pub fn is_slash_command(text: &str) -> bool {
+    text.split_whitespace()
+        .next()
+        .and_then(|word| word.strip_prefix('/'))
+        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +182,15 @@ mod tests {
         assert_eq!(model_command_for_agent(AgentKind::Codex), Some("/model"));
         assert_eq!(model_command_for_agent(AgentKind::Agy), Some("/model"));
         assert_eq!(model_command_for_agent(AgentKind::OpenCode), None);
+    }
+
+    #[test]
+    fn a_command_is_one_slash_word_and_a_path_is_text() {
+        for text in ["/compact", "  /model sonnet", "/plugin:run now", "/a\nsecond line"] {
+            assert!(is_slash_command(text), "{text:?}");
+        }
+        for text in ["", "/", "/ note", "/srv/notes.txt is ready", "use /compact", "a/b"] {
+            assert!(!is_slash_command(text), "{text:?}");
+        }
     }
 }

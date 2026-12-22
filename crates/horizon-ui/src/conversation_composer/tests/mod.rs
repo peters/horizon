@@ -18,7 +18,7 @@ mod stop_control;
 
 use egui::{Event, ImeEvent, Key, Modifiers, MouseWheelUnit, OutputCommand, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::{
-    AgentState, AssetRef, ComposerAction, ComposerAttachment, ComposerLimits, Question, QuestionOption,
+    AgentState, AssetRef, ComposerAction, ComposerAttachment, ComposerLimits, Question, QuestionFocus, QuestionOption,
 };
 
 use super::focus_height::MAX_FIELD_LINES;
@@ -171,6 +171,8 @@ fn sample_question() -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 
@@ -299,6 +301,8 @@ fn sample_mq_tab2_and_review() -> (Question, Question) {
         active_tab: Some(1),
         review: Vec::new(),
         allow_free_text: true,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     };
     let review = Question {
         title: "Review your answers".to_owned(),
@@ -338,6 +342,8 @@ fn sample_mq_tab2_and_review() -> (Question, Question) {
             },
         ],
         allow_free_text: false,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     };
     (tab2, review)
 }

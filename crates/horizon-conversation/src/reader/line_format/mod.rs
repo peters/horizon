@@ -3,11 +3,12 @@
 
 mod agy_activity;
 mod agy_rows;
+mod tail_card;
 mod unknown_prompt;
 
-use agy_rows::{is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot};
+use agy_rows::{agy_question_text, is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot};
 
-use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
+use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{
     drop_codex_tail_with_info, is_codex_live_composer_prompt, is_codex_model_change_notice,
     is_proved_codex_person_line, row_belongs_to_band_bg, skip_codex_model_change_notices, skip_codex_welcome_commands,
@@ -27,10 +28,8 @@ use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layou
 use crate::reader::live_status::{
     has_codex_interrupt_footer, line_format_live_status_index, parse_line_format_live_status,
 };
-use crate::reader::permission::{
-    extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind,
-};
-use crate::reader::raw::{RawBlockContent, RawDocument, RawStatus};
+use crate::reader::permission::{is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind};
+use crate::reader::raw::RawDocument;
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
@@ -38,6 +37,7 @@ use crate::reader::{OpenReply, ParseWindow};
 
 mod codex_activity;
 mod codex_cut_prompt;
+mod codex_question_form;
 mod codex_question_history;
 mod codex_queue;
 mod codex_rows;
@@ -48,6 +48,7 @@ mod hook_notice;
 
 use codex_queue::QuestionTail;
 use codex_tool_rows::codex_tool_header;
+pub(crate) use tail_card::TailCard;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
@@ -87,20 +88,17 @@ pub(crate) fn read_with_stability_with_min_width(
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
-    let trailing_permission = extract_trailing_permission(kind, terminal_slice, &plain_slice);
-    let trailing = trailing_permission.as_ref();
-    let recognized_permission_start = trailing
-        .filter(|(_, prompt)| prompt.kind != PermissionPromptKind::Unknown)
-        .map(|(start_idx, _)| *start_idx);
+    let tail_card = TailCard::read(kind, terminal_slice, &plain_slice);
+    let trailing = tail_card.permission();
     let (body_end, unproved_plain_tail_cut) = resolve_line_format_body_end(
         kind,
         terminal_slice,
         &plain_slice,
-        recognized_permission_start,
+        tail_card.proved_start(),
         has_trailing_sentinel,
     );
     let body_end = unknown_prompt::body_end_above_question_form(&plain_slice, body_end, trailing);
-    if body_end == 0 && trailing_permission.is_none() {
+    if body_end == 0 && tail_card.is_none() {
         let mut stability = ReaderStability::default();
         if let Some(idx) = unproved_plain_tail_cut {
             stability.clamp_stable_before(window_base.saturating_add(idx as u64));
@@ -109,7 +107,7 @@ pub(crate) fn read_with_stability_with_min_width(
     }
 
     let codex_tail_busy = kind == AgentKind::Codex
-        && trailing_permission.is_none()
+        && tail_card.is_none()
         && has_codex_interrupt_footer(terminal_slice, &plain_slice, body_end);
 
     let agy_trailing_rail_start = if kind == AgentKind::Agy {
@@ -138,7 +136,7 @@ pub(crate) fn read_with_stability_with_min_width(
 
     // As before, read waiting previews after menu cleanup and before
     // layout can mistake the indented queue rows for a code block.
-    let queued = if kind == AgentKind::Codex && trailing_permission.is_none() {
+    let queued = if kind == AgentKind::Codex && tail_card.is_none() {
         QuestionTail::waiting(terminal_slice, &plain_slice, body_end)
     } else {
         opened
@@ -159,7 +157,7 @@ pub(crate) fn read_with_stability_with_min_width(
             parse_line_format(terminal_slice, lines, body_end, window, state, queued.as_ref())
         },
     );
-    let perm_start = apply_line_format_tail_state(&mut body_out, codex_tail_busy, trailing_permission);
+    let form_start = tail_card.apply(&mut body_out, codex_tail_busy, window_base);
 
     let stability = ReaderStability::for_line_format(
         window_base,
@@ -172,7 +170,7 @@ pub(crate) fn read_with_stability_with_min_width(
             pending_model_echo,
             banner_open_fence,
             unstripped_menu_start,
-            perm_start,
+            form_start,
             unproved_plain_tail_cut,
             body_out.agy_live_tail_start,
         ],
@@ -181,48 +179,14 @@ pub(crate) fn read_with_stability_with_min_width(
     (body_out.doc, stability)
 }
 
-fn apply_line_format_tail_state(
-    body_out: &mut LineFormatBodyOutput,
-    codex_tail_busy: bool,
-    trailing_permission: Option<(usize, PermissionPrompt)>,
-) -> Option<usize> {
-    if codex_tail_busy
-        && !body_out.ended_with_completed_marker
-        && !matches!(
-            body_out.doc.blocks.last().map(|b| &b.content),
-            Some(RawBlockContent::Question(_))
-        )
-        && body_out.doc.has_conversation_form
-        && body_out.doc.status.is_none()
-    {
-        body_out.doc.status = Some(RawStatus {
-            symbol: "•".to_owned(),
-            text: "Working…".to_owned(),
-        });
-    }
-    let perm_start = trailing_permission.as_ref().map(|(s, _)| *s);
-    if let Some((_, mut prompt)) = trailing_permission {
-        let recognized = prompt.kind != PermissionPromptKind::Unknown;
-        if recognized || body_out.doc.has_conversation_form {
-            if recognized {
-                body_out.doc.has_conversation_form = true;
-            } else if let Some(title) = body_out.prompt_title {
-                title.clone_into(&mut prompt.title);
-            }
-            body_out.doc.permission_prompt = Some(prompt);
-        }
-    }
-    perm_start
-}
-
 fn resolve_line_format_body_end(
     kind: AgentKind,
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
-    recognized_permission_start: Option<usize>,
+    known_card_start: Option<usize>,
     has_trailing_sentinel: bool,
 ) -> (usize, Option<usize>) {
-    if let Some(start_idx) = recognized_permission_start {
+    if let Some(start_idx) = known_card_start {
         let body_end = (0..start_idx)
             .rev()
             .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
@@ -789,7 +753,7 @@ fn is_codex_worked_timing_line(
         return false;
     }
     let Some(rest) = trimmed.strip_prefix("Worked for ") else {
-        return codex_rows::is_restored_clock_row(&plain_slice[idx]);
+        return codex_rows::is_dim_note_row(&plain_slice[idx]);
     };
     if let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) {
         is_duration_token(trim_spaces(duration)) && is_codex_timestamp_token(trim_spaces(time_part))
@@ -864,6 +828,15 @@ fn parse_line_person(
     None
 }
 
+fn text_bullet(text: &str) -> LineBullet {
+    LineBullet {
+        tool_name: None,
+        text: text.to_owned(),
+        closed: true,
+        has_rail: false,
+    }
+}
+
 fn parse_line_bullet(
     plain: &str,
     terminal_line: &TerminalLine,
@@ -880,6 +853,9 @@ fn parse_line_bullet(
             closed: true,
             has_rail,
         });
+    }
+    if let Some(text) = agy_question_text(kind, plain, terminal_line) {
+        return Some(text_bullet(text));
     }
     let lead = if kind == AgentKind::Agy {
         strip_left(plain, 2)
@@ -935,12 +911,7 @@ fn parse_line_bullet(
                 has_rail: false,
             });
         }
-        return Some(LineBullet {
-            tool_name: None,
-            text: rest.to_owned(),
-            closed: true,
-            has_rail: false,
-        });
+        return Some(text_bullet(rest));
     }
     if let Some((name, arg, closed)) = parse_tool_call(rest) {
         return Some(LineBullet {
@@ -958,12 +929,7 @@ fn parse_line_bullet(
             has_rail: false,
         })
     } else {
-        (!is_agy_blink_frame(kind, lead)).then(|| LineBullet {
-            tool_name: None,
-            text: rest.to_owned(),
-            closed: true,
-            has_rail: false,
-        })
+        (!is_agy_blink_frame(kind, lead)).then(|| text_bullet(rest))
     }
 }
 

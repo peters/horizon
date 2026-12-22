@@ -2,8 +2,8 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockDelta, BlockId, CodeToken, ConversationDocument, DocumentLimits, Embed, EmbedKind,
-    Inline, InlineStyle, ListItem, MAX_PROMPT_SUGGESTION_BYTES, Node, Question, QuestionOption, QuestionReviewAnswer,
-    QuestionTab, StatusLine, TokenClass, ToolCall,
+    Inline, InlineStyle, ListItem, MAX_PROMPT_SUGGESTION_BYTES, Node, Question, QuestionFocus, QuestionOption,
+    QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
 };
 use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1, ConversationAgentSentFiles, ConversationBlock,
@@ -130,6 +130,8 @@ fn sample_question_block() -> Block {
                 answer: "tide-pool".to_owned(),
             }],
             allow_free_text: true,
+            focus: QuestionFocus::OwnAnswer,
+            cursor: Some(1),
         }),
     }
 }

@@ -1,6 +1,7 @@
 //! Interactive trailing question card and answer-review parser for Claude Code.
 
 use super::is_result_hook;
+use crate::QuestionFocus;
 use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine, clamp_utf8, push_bounded};
 use crate::reader::raw::{
@@ -45,7 +46,12 @@ pub(crate) fn extract_trailing_question(
     let has_footer = lower_last.contains("esc to cancel")
         || (lower_last.contains("to select")
             && (lower_last.contains("to navigate") || lower_last.contains("to confirm")));
-    let has_arrow_tab_switch = lower_last.contains("←/→ to switch");
+    // On the own-answer row and on the Submit row the footer names Enter in
+    // another way and does not name the keys that switch between questions.
+    let has_typed_row_footer = lower_last.contains("to navigate")
+        && lower_last.contains("esc to cancel")
+        && (lower_last.contains("enter to confirm") || lower_last.contains("enter to submit"));
+    let has_arrow_tab_switch = has_typed_row_footer || lower_last.contains("←/→ to switch");
     let has_tab_switch_footer = has_arrow_tab_switch || lower_last.contains("tab to switch");
     let unclosed_box = first_box.is_some_and(|i| {
         let lead = trim_spaces(&tail[i]).chars().next().unwrap_or(' ');
@@ -65,7 +71,8 @@ pub(crate) fn extract_trailing_question(
 
     let looks_like_question = review.is_some()
         || (first_box.is_some() && (first_opt.is_some() || unclosed_box))
-        || (opts.iter().any(|o| o.cursor) && (has_other || has_footer));
+        || (opts.iter().any(|o| o.cursor) && (has_other || has_footer))
+        || (has_footer && !opts.is_empty() && tail.iter().any(|line| is_submit_row_with_cursor(line)));
     if !looks_like_question {
         return None;
     }
@@ -105,6 +112,21 @@ pub(crate) fn extract_trailing_question(
     Some((tail_start + start, RawQuestionState::Fallback { raw_lines: raw }))
 }
 
+/// The `Submit` or `Next` row of a multi-select form with the cursor on it.
+fn is_submit_row_with_cursor(line: &str) -> bool {
+    trim_spaces(line)
+        .strip_prefix('❯')
+        .is_some_and(|label| matches!(trim_spaces(label), "Submit" | "Next"))
+}
+
+fn follows_checkbox_row(above: &[String]) -> bool {
+    above
+        .iter()
+        .rfind(|line| !line.is_empty())
+        .and_then(|line| parse_option(line))
+        .is_some_and(|option| option.has_box)
+}
+
 fn question_tail_start(lines: &[String], last_idx: usize) -> usize {
     let win = last_idx.saturating_sub(60);
     (win..=last_idx)
@@ -118,7 +140,9 @@ fn question_tail_start(lines: &[String], last_idx: usize) -> usize {
                     .iter()
                     .any(|g| s.starts_with(g) && s[g.len()..].starts_with(' '))
                 || is_result_hook(s)
-                || ((t == "❯" || s.starts_with("❯ ")) && parse_option(s).is_none())
+                || ((t == "❯" || s.starts_with("❯ "))
+                    && parse_option(s).is_none()
+                    && !(is_submit_row_with_cursor(s) && follows_checkbox_row(&lines[..i])))
         })
         .map_or(win, |i| i + 1)
 }
@@ -230,6 +254,7 @@ fn build_review_state(
         submit_option_number: None,
         is_multi_select: false,
         cursor_number,
+        focus: QuestionFocus::Choice,
         review: confirmed,
     })
 }
@@ -246,7 +271,6 @@ struct RawOptRow {
 struct StrictHeader {
     tabs: Vec<RawQuestionTab>,
     active_tab: Option<usize>,
-    is_ask_tab_bar: bool,
     box_start: usize,
 }
 
@@ -265,7 +289,6 @@ fn parse_strict_header(
         .filter(|_| has_tab_switch_footer)
         .filter(|line| parse_tabs(line).is_none())
         .and_then(|line| parse_ask_tabs_with_active(line, terminal_slice.get(first_idx), has_arrow_tab_switch));
-    let is_ask_tab_bar = ask_tabs.is_some();
     let (tabs, active_tab) = match ask_tabs {
         Some((tabs, active)) => {
             let valid_active = active.filter(|&idx| idx < tabs.len());
@@ -288,7 +311,6 @@ fn parse_strict_header(
     StrictHeader {
         tabs,
         active_tab,
-        is_ask_tab_bar,
         box_start,
     }
 }
@@ -302,7 +324,6 @@ fn parse_strict(
     let StrictHeader {
         tabs,
         active_tab,
-        is_ask_tab_bar,
         box_start,
     } = parse_strict_header(terminal_slice, slice, has_tab_switch_footer, has_arrow_tab_switch);
     let (question_text, box_next) = parse_box(slice, box_start)?;
@@ -361,21 +382,27 @@ fn parse_strict(
         .map(|o| o.num)
         .or_else(|| submit.map(|(n, _)| n));
 
-    let other = raw.pop()?;
-    if !is_other_option_label(&other.label) {
-        return None;
-    }
+    let submit_has_cursor = submit.is_some_and(|(_, has_cursor)| has_cursor);
+    let own_answer_has_cursor = raw.last().is_some_and(|row| row.cursor);
+    let is_multi_select = raw.first().is_some_and(|row| row.has_box);
+    // A typed own answer replaces the `Type something` label. In a multi-select
+    // it is then one more ticked option, which its digit switches on and off.
+    let other_number = match raw.last() {
+        Some(last) if is_other_option_label(&last.label) => raw.pop().map(|other| other.num),
+        Some(last) if is_multi_select && last.has_box && submit.is_some() => None,
+        _ => return None,
+    };
     let box_count = raw.iter().filter(|o| o.has_box).count();
     if raw.len() < 2 || (box_count != 0 && box_count != raw.len()) {
         return None;
     }
-    let is_multi_select = box_count == raw.len();
-    // In the `Ask <tabs> Submit` form, Enter toggles the option under the
-    // cursor instead of moving to the next tab, so the Submit bytes of a
-    // multi-select tab are not proved and it stays on the read-only card.
-    if is_multi_select && is_ask_tab_bar {
-        return None;
-    }
+    let focus = if submit_has_cursor {
+        QuestionFocus::Submit
+    } else if own_answer_has_cursor {
+        QuestionFocus::OwnAnswer
+    } else {
+        QuestionFocus::Choice
+    };
     let options = raw
         .into_iter()
         .map(|o| RawQuestionOption {
@@ -391,10 +418,11 @@ fn parse_strict(
         active_tab,
         question: question_text,
         options,
-        other_option_number: Some(other.num),
+        other_option_number: other_number,
         submit_option_number: submit.map(|(n, _)| n),
         is_multi_select,
         cursor_number: cursor,
+        focus,
         review: None,
     })
 }

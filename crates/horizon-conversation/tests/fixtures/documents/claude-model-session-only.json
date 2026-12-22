@@ -678,45 +678,12 @@
             "name": "Read",
             "argument": "1 file",
             "preview": []
-          }
-        ]
-      }
-    },
-    {
-      "id": 148,
-      "body": {
-        "Agent": [
+          },
           {
-            "Paragraph": [
-              {
-                "text": "Updated",
-                "style": 1,
-                "link": null
-              },
-              {
-                "text": " ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "plan",
-                "style": 1,
-                "link": null
-              },
-              {
-                "text": " Claude is exploring and planning an approach.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 151,
-      "body": {
-        "ToolRun": [
+            "name": "Updated plan",
+            "argument": "",
+            "preview": []
+          },
           {
             "name": "Read",
             "argument": "1 file",

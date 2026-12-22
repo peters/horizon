@@ -112,6 +112,7 @@ pub(super) fn paint_option_indicator(
 /// Inputs for painting the bottom control row.
 pub(super) struct ActionRowProps<'a> {
     pub(super) agent_state: AgentState,
+    pub(super) refuses_while_working: bool,
     /// Stop shows beside Send: the agent works behind the card of waiting questions.
     pub(super) stop_behind_card: bool,
     pub(super) process_life: AgentProcessLife,
@@ -223,7 +224,7 @@ pub(super) fn show_action_row(
             if working || props.stop_behind_card {
                 stop_visible = true;
                 if props.has_draft || props.stop_behind_card {
-                    let (clicked, pressed, rect) = paint_send_button(ui, props, working);
+                    let (clicked, pressed, rect) = paint_send_button(ui, props, working && props.refuses_while_working);
                     send_button_rect = Some(rect);
                     send_pressed = pressed;
                     if clicked {

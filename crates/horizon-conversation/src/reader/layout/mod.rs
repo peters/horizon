@@ -491,6 +491,12 @@ fn classify_marker_code_line(
     })
 }
 
+/// A row that starts with a character of the reader or with a list number is
+/// not code on its own.
+fn is_reserved_head(head: char, body: &str) -> bool {
+    is_not_code_head(head) || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'))
+}
+
 fn mark_code(
     mut out: Vec<String>,
     terminal_lines: &[TerminalLine],
@@ -508,10 +514,8 @@ fn mark_code(
     let mut after_codex_hook_indent: Option<usize> = None;
 
     for i in 0..end {
-        let marker_prefix = answer_indices
-            .contains(&i)
-            .then(|| agent_marker_prefix_len(&out[i]))
-            .flatten();
+        let is_answer = answer_indices.contains(&i);
+        let marker_prefix = is_answer.then(|| agent_marker_prefix_len(&out[i])).flatten();
         if let Some(marker_len) = marker_prefix {
             after_codex_hook_indent = None;
             run.flush(&mut out, &mut in_code);
@@ -549,11 +553,10 @@ fn mark_code(
             after_codex_hook_indent = None;
         }
 
-        let reserved = is_not_code_head(head)
-            || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'));
+        let reserved = is_reserved_head(head, body);
         let in_expression = reserved
             && run.follows_colored_answer()
-            && answer_indices.contains(&i)
+            && is_answer
             && prose_row::continues_expression(body, &terminal_lines[i], prose_color);
         if body.len() == line.len()
             || skip.contains(&i)
@@ -564,8 +567,8 @@ fn mark_code(
             continue;
         }
 
-        let is_hard = run.last_idx().is_some_and(|prev| prev + 1 == i) || !wrap.is_wrapped(i);
-        if !is_hard {
+        let is_below_code = run.last_idx().is_some_and(|prev| prev + 1 == i);
+        if !is_below_code && wrap.is_wrapped(i) {
             run.flush(&mut out, &mut in_code);
             continue;
         }
@@ -580,23 +583,18 @@ fn mark_code(
         } else {
             None
         };
-        let is_below_code = run.last_idx().is_some_and(|prev| prev + 1 == i);
-        if (!is_below_code
-            && answer_indices.contains(&i)
-            && prose_row::has_action_links(&terminal_lines[i], line_indent))
-            || prose.is_prose_row(i, &out, terminal_lines, is_below_code, wrap, prose_color)
+        let context = prose_row::Context {
+            is_below_code,
+            touches_code: is_below_code && run.pending_blanks.is_empty(),
+            prose_color,
+        };
+        if (!is_below_code && is_answer && prose_row::has_action_links(&terminal_lines[i], line_indent))
+            || prose.is_prose_row(i, &out, terminal_lines, wrap, context)
         {
             run.flush(&mut out, &mut in_code);
             continue;
         }
-        run.push_indented(
-            i,
-            line_indent,
-            answer_indices.contains(&i),
-            summary.as_ref(),
-            &mut out,
-            &mut in_code,
-        );
+        run.push_indented(i, line_indent, is_answer, summary.as_ref(), &mut out, &mut in_code);
     }
     run.flush(&mut out, &mut in_code);
     indented::mark_examples(

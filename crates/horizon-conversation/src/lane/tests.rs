@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::model::{
     AssetRef, Block, BlockBody, BlockId, ConversationDocument, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node,
-    Question, ToolCall, is_deceptive_display_char,
+    Question, QuestionFocus, ToolCall, is_deceptive_display_char,
 };
 use crate::reader::claude::history::{CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL};
 use crate::why::{WHY_SUMMARY_MAX_TEXT_BYTES, derive_why_summary, sanitize_and_bound};
@@ -347,6 +347,8 @@ fn document_position_non_paragraph_and_non_agent_exclusions() {
             active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
+            focus: QuestionFocus::Choice,
+            cursor: None,
         }),
     };
     for block in [

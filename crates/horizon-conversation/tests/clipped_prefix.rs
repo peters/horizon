@@ -221,3 +221,121 @@ fn a_result_at_a_known_cut_does_not_add_a_call_to_the_next_group() {
     assert_eq!(cut.blocks[0].body, BlockBody::ToolRun(calls[1..].to_vec()));
     assert_eq!(cut.blocks[1..], whole.blocks[1..]);
 }
+
+/// The rows that end a window: the input field of the agent program.
+fn input_frame(kind: AgentKind) -> Vec<String> {
+    match kind {
+        AgentKind::Claude => {
+            let rule = "─".repeat(120);
+            let prompt = "❯\u{a0}\x1b[7m \x1b[0m".to_owned();
+            vec![
+                String::new(),
+                rule.clone(),
+                prompt,
+                rule,
+                "  ? for shortcuts".to_owned(),
+            ]
+        }
+        AgentKind::Codex => vec![
+            String::new(),
+            "\x1b[1m›\x1b[22m \x1b[2mAsk Codex to do anything\x1b[22m".to_owned(),
+            String::new(),
+            "  GPT-6-Luna medium · /home/demo/tide-pool".to_owned(),
+        ],
+        _ => unreachable!(),
+    }
+}
+
+fn cut_window(kind: AgentKind, rows: &[&str]) -> TerminalLines {
+    let mut all: Vec<String> = rows.iter().map(|row| (*row).to_owned()).collect();
+    all.extend(input_frame(kind));
+    let mut input = TerminalLines::from_raw_lines(76, all);
+    input.lines[0].mark_preceded();
+    input
+}
+
+#[test]
+fn the_rest_of_a_reply_above_the_input_field_is_a_reply() {
+    let rows = [
+        "  The pumps are ready.",
+        "",
+        "  - North basin",
+        "    is full.",
+        "",
+        "  Open the gate.",
+    ];
+    for kind in READERS {
+        let input = cut_window(kind, &rows);
+        let doc = build(kind, &input, None);
+        assert!(doc.has_conversation_form, "{kind:?}");
+        assert_eq!(doc.blocks.len(), 1, "{kind:?}: {:?}", doc.blocks);
+        assert_eq!(doc.blocks[0].id.line(), 76);
+        let BlockBody::Agent(nodes) = &doc.blocks[0].body else {
+            panic!("{kind:?}: expected a reply: {:?}", doc.blocks[0].body);
+        };
+        assert_eq!(nodes.len(), 3, "{kind:?}: {nodes:?}");
+
+        let mut reader = IncrementalDocumentBuilder::new(kind);
+        assert_eq!(reader.build(&input).blocks, doc.blocks);
+
+        // The next prompt does not take the text away again.
+        let band = |row: &str| format!("\x1b[0;48;2;53;56;64m{row:120}\x1b[0m");
+        let turn = if kind == AgentKind::Claude {
+            vec![band("❯ Check"), String::new(), "● Sorted.".to_owned()]
+        } else {
+            let prompt = format!("\x1b[0;1;2;48;2;53;56;64m› \x1b[22m{:118}\x1b[0m", "Check");
+            let turn = [band(""), prompt, band("")];
+            turn.into_iter()
+                .chain([String::new(), "• Sorted.".to_owned()])
+                .collect()
+        };
+        let mut longer = rows.to_vec();
+        longer.push("");
+        longer.extend(turn.iter().map(String::as_str));
+        let longer = cut_window(kind, &longer);
+        let next = reader.build(&longer);
+        assert_eq!(next.blocks.len(), 3, "{kind:?}: {:?}", next.blocks);
+        assert_eq!(next.blocks[0], doc.blocks[0]);
+        assert_eq!(next.blocks, build(kind, &longer, None).blocks);
+    }
+}
+
+#[test]
+fn rows_that_are_not_reply_text_stay_out_of_the_replies_at_a_cut() {
+    let band = |row: &str| format!("\x1b[0;48;2;53;56;64m{row:120}\x1b[0m");
+    for kind in READERS {
+        let prompt = [band("  Read these charts"), band("  before sailing.")];
+        let hook = if kind == AgentKind::Claude {
+            "  ⎿  first"
+        } else {
+            "  └ first"
+        };
+        for rows in [
+            vec!["     12 + gate = open", "     13 + pump = ready"],
+            vec!["    second row of output", "    third row of output"],
+            vec![hook, "    second row of output"],
+            prompt.iter().map(String::as_str).collect(),
+        ] {
+            let doc = build(kind, &cut_window(kind, &rows), None);
+            assert!(
+                doc.blocks
+                    .iter()
+                    .all(|block| !matches!(block.body, BlockBody::Agent(_))),
+                "{kind:?} {rows:?}: {:?}",
+                doc.blocks
+            );
+        }
+
+        // Above an answer, or above a prompt without a band, the rows can be
+        // the rest of a prompt.
+        let markers = if kind == AgentKind::Claude {
+            ["● Sorted.", "❯ Check"]
+        } else {
+            ["• Sorted.", "› Check"]
+        };
+        for next in markers {
+            let doc = build(kind, &cut_window(kind, &["  before sailing.", "", next]), None);
+            assert_eq!(doc.blocks[0].id.line(), 78, "{kind:?}: {:?}", doc.blocks);
+        }
+    }
+}

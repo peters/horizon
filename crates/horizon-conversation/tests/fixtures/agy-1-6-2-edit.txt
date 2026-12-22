@@ -1,0 +1,20 @@
+[1m[34m> In the file README.md, append the line "synthetic change". Use your file editing tool, not the shell.[0m
+
+[32m●[39m [1m[33mExplored[0m 1 file [37m(README.md)[39m
+[33m●[39m [1m[33mEdited[0m 1 file [37m(README.md)[39m [37m(ctrl+o to expand)[39m
+
+[1m[33mPending edit[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[1m[37m/home/demo/work/README.md[0m  [32m+2[39m [31m-1[39m
+[37m  [90m1 [39m[48;5;131m [31m-  [39m# Demo
+[37m[49m  [90m1 [39m[48;5;65m [32m+  [39m# Demo
+[37m[49m  [90m2 [39m[48;5;65m [32m+  [39msynthetic change
+
+[49m  [1m[94mshift+tab[0m[90m to auto-approve file edits[39m
+[1mAccept this file edit?[0m
+[94m> 1. Yes, accept this change[39m
+  2. No, reject this change
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94mf[0m[90m full diff[39m
+[90mesc to cancel[39m                                                          [2mGemini Neon · high · [0m[33m⚑ 1 needs you[2m[39m · alt+[ agents

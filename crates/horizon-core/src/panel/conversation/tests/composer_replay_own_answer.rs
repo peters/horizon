@@ -1,7 +1,7 @@
 //! Replay of a person's own answer to a Claude Code question through the real
 //! reader, state derivation and checked write machine.
 
-use horizon_conversation::{AgentKind, QuestionCardForm};
+use horizon_conversation::{AgentKind, QuestionCardForm, QuestionFocus};
 
 use super::composer_replay::{parse_screen, replay_submit, sample_draft, state_from_screen};
 use crate::panel::conversation::composer::PanelAgentState;
@@ -51,6 +51,7 @@ fn claude_own_answer_in_the_edit_row_stays_a_question_and_gets_its_enter() {
             tab_count: 0,
             active_tab: None,
             has_cursor: true,
+            focus: QuestionFocus::Choice,
         })
     );
 
