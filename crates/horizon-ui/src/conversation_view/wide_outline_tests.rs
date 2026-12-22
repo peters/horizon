@@ -829,7 +829,7 @@ fn text_has_the_space_of_the_outline_until_the_person_writes() {
         .push(agent_block(1, "The survey started on its own schedule."));
 
     for (width, zoom) in [(320.0, 1.0), (1200.0, 1.0), (1680.0, 1.0), (5000.0, 1.0), (3400.0, 1.5)] {
-        let columns = view.columns_for_document(&doc, 0, width, zoom);
+        let columns = view.columns_for_document(&doc, HistoryExtentInput::default(), width, zoom);
         let side_pad = columns.layout.side_pad;
         assert_eq!(columns.wide, None, "{width} pt");
         assert!((columns.column_left - side_pad).abs() < 0.01, "{width} pt");
@@ -844,20 +844,32 @@ fn text_has_the_space_of_the_outline_until_the_person_writes() {
 
     doc.blocks.push(person_block(3, "Count the north end again."));
     doc.revision = 2;
-    let with_turn = view.columns_for_document(&doc, 0, 1680.0, 1.0);
+    let with_turn = view.columns_for_document(&doc, HistoryExtentInput::default(), 1680.0, 1.0);
     assert_eq!(with_turn, ViewColumns::for_view(1680.0, 1.0));
 
     doc.blocks.truncate(1);
     doc.revision = 3;
     assert_eq!(
-        view.columns_for_document(&doc, 0, 1680.0, 1.0),
+        view.columns_for_document(&doc, HistoryExtentInput::default(), 1680.0, 1.0),
         with_turn,
         "a message that leaves the loaded part does not change the width"
     );
+
+    // The agent prints its transcript again. The last page has no message of the person.
+    let next = |has_more_above| HistoryExtentInput {
+        history_generation: 1,
+        has_more_above,
+        ..HistoryExtentInput::default()
+    };
     assert_eq!(
-        view.columns_for_document(&doc, 1, 1680.0, 1.0).wide,
+        view.columns_for_document(&doc, next(true), 1680.0, 1.0),
+        with_turn,
+        "a part of the new history does not prove that the person did not write"
+    );
+    assert_eq!(
+        view.columns_for_document(&doc, next(false), 1680.0, 1.0).wide,
         None,
-        "a new history starts again"
+        "a complete new history without a message has no outline"
     );
 }
 
@@ -871,7 +883,7 @@ fn first_message_opens_the_outline_in_the_painted_view() {
         .push(agent_block(1, "The survey started on its own schedule."));
     let size = vec2(1680.0, 900.0);
     let paint = |view: &mut ConversationView, doc: &ConversationDocument, time: f64| {
-        let columns = view.columns_for_document(doc, 0, size.x, 1.0);
+        let columns = view.columns_for_document(doc, HistoryExtentInput::default(), size.x, 1.0);
         let options = ConversationViewOptions {
             columns: Some(columns),
             ..ConversationViewOptions::default()
