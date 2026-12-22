@@ -260,19 +260,29 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   (`BROWSER_ACTION_MAX_TTL_MS` / `MAX_DEVICE_ACTION_TTL_MS`) and rejects them
   from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`.
 - **Panel file transfers stay RAM-only, 1-in-flight, role-gated, rate-limited, and timed out.**
-  `PanelFileRelayState` (`crates/horizon-hub/src/panel_file.rs`) never reads or
+  `PanelFileRelayState` (`crates/horizon-hub/src/panel_file/mod.rs`) never reads or
   caches files and writes zero bytes to SQLite (skipping `touch_node_seen` on
-  `PanelFileChunk`). `register_session` records each peer's `Hello.capabilities`
-  and advertises `CAPABILITY_PANEL_FILE_FETCH_V1` (`"panel-file-fetch-v1"`) in
-  `Welcome.capabilities`. `handle_panel_file_request` refuses
+  `PanelFileChunk`). `register_session` records each peer's `Hello.capabilities`,
+  advertises `CAPABILITY_PANEL_FILE_FETCH_V1` (`"panel-file-fetch-v1"`) in
+  `Welcome.capabilities`, and echoes `CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1`
+  (`"panel-file-fetch-video-v1"`) in `Welcome.capabilities` when the connecting
+  peer declared it. `handle_panel_file_request` refuses
   `DeviceRole::ViewAndApprove` devices with `PanelFileOutcome::Refused`,
   enforces at most one active transfer per device and a bounded per-device rate
   window (`DEFAULT_PANEL_FILE_MAX_REQUESTS_PER_WINDOW = 20` per `60 s`, returning
   `PanelFileOutcome::RateLimited`), and returns `PanelFileOutcome::Unavailable`
   without forwarding when the target node is offline or lacks
-  `CAPABILITY_PANEL_FILE_FETCH_V1`. `handle_panel_file_chunk` enforces node
-  ownership, sequential 1-in-flight `PanelFileChunkAck` pacing, and cumulative
-  bytes up to `MAX_PANEL_FILE_BYTES` (`20 MiB`), queuing at most one chunk per
+  `CAPABILITY_PANEL_FILE_FETCH_V1`; it enables `allow_video` on the relay only
+  when both the requesting away device and the owning home node declared
+  `CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1`. `handle_panel_file_chunk` enforces node
+  ownership, sequential 1-in-flight `PanelFileChunkAck` pacing, cumulative
+  bytes up to `MAX_PANEL_FILE_BYTES` (`20 MiB`), and the relay's negotiated
+  fetch allowlist (`is_panel_file_fetch_media_type` and
+  `detect_panel_file_fetch_media_type` with `allow_video`: image/PDF always,
+  plus `video/mp4` and `video/quicktime` only when `allow_video` is true; an
+  unnegotiated MP4/QuickTime chunk becomes a terminal
+  `PanelFileOutcome::Refused` with an empty `media_type` so older peers never
+  receive a video MIME type), queuing at most one chunk per
   slot on the lower-priority outbound lane and passing non-`Ok` terminal
   outcomes (including `PanelFileOutcome::Disabled`) through unchanged while
   releasing the active relay slot. `sweep_expired_panel_files` cancels
@@ -531,7 +541,10 @@ Every network-share frame from an away device, every byte from the remote networ
   start code, byte cap, and `stream_id > 0` and does not parse H.264 NAL units.
   A subscriber's H.264 decoder must treat every relayed byte as untrusted input.
   On relayed `PanelFileChunk` frames the hub checks the wire bounds, the
-  sequence, the total size, that the media type is on the allowlist and stays
+  sequence, the total size, that the media type is on the relay's negotiated
+  allowlist (image/PDF, plus `video/mp4` and `video/quicktime` only when both
+  peers declared `panel-file-fetch-video-v1`; an unnegotiated video chunk
+  becomes `PanelFileOutcome::Refused` with an empty `media_type`) and stays
   the same in all chunks, and that the first bytes of chunk 0 agree with that
   media type. The home node owns path, panel-output, and file-content policy.
 - **An offline away device or an older home cannot complete self-revoke.**
