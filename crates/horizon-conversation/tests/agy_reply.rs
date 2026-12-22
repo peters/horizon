@@ -5,7 +5,7 @@ mod outline;
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, ConversationDocument};
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, Inline, Node};
 use outline::outline;
 
 const MUTED: &str = "\u{1b}[38;5;7m";
@@ -24,6 +24,24 @@ fn reply(rows: &str) -> Vec<String> {
 fn persons(doc: &ConversationDocument) -> usize {
     let is_person = |body: &BlockBody| matches!(body, BlockBody::Person(_));
     doc.blocks.iter().filter(|block| is_person(&block.body)).count()
+}
+
+/// The cells of the tables, one entry for each row.
+fn table_rows(rows: &str) -> Vec<String> {
+    let doc = read(&format!("> Vis en tabell.\n\n{rows}"));
+    let joined = |cell: &Vec<Inline>| cell.iter().map(|span| span.text.as_str()).collect::<String>();
+    let mut found = Vec::new();
+    for block in &doc.blocks {
+        let BlockBody::Agent(nodes) = &block.body else { continue };
+        for node in nodes {
+            if let Node::Table { head, rows } = node {
+                for row in std::iter::once(head).chain(rows) {
+                    found.push(row.iter().map(joined).collect::<Vec<_>>().join(" | "));
+                }
+            }
+        }
+    }
+    found
 }
 
 #[test]
@@ -116,4 +134,27 @@ fn a_prompt_goes_on_after_a_sentence_end() {
     };
     assert!(format!("{nodes:?}").contains("Bruk to strøk."), "{nodes:?}");
     assert_eq!(outline(&doc), ["text:Det er gjort."]);
+}
+
+#[test]
+fn a_wrapped_cell_continues_its_record() {
+    assert_eq!(
+        table_rows(
+            "   Vekst        │ Råd\n  ──────────────┼──────────────────────\n   Tomat        │ Vann jevnt og fjern\n        \
+             \u{20}       │ sideskudd\n   Vårløk       │ Så tett\n",
+        ),
+        [
+            "Vekst | Råd",
+            "Tomat | Vann jevnt og fjern sideskudd",
+            "Vårløk | Så tett"
+        ]
+    );
+}
+
+#[test]
+fn short_records_stay_apart() {
+    assert_eq!(
+        table_rows("   Vekst  │ Mai\n  ────────┼───────\n   Tomat  │ Ja\n   Agurk  │ Nei\n"),
+        ["Vekst | Mai", "Tomat | Ja", "Agurk | Nei"]
+    );
 }

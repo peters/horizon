@@ -2,6 +2,7 @@
 
 mod aligned;
 mod boxed;
+mod open;
 mod records;
 
 use std::borrow::Cow;
@@ -12,6 +13,9 @@ use crate::reader::common::trim_spaces;
 use crate::reader::input::{ReaderLimits, StyleRun, TerminalLine, display_width, find_line_runs};
 use crate::reader::raw::RawParagraph;
 use crate::reader::split_words::append_cell_row;
+
+/// The cells of a row, or `None` for a rule and for a row that joined another.
+type TableRow = Option<Vec<RawParagraph>>;
 
 fn is_rule_glyph(ch: char) -> bool {
     matches!(ch, '─' | '━' | '═')
@@ -109,7 +113,7 @@ struct PendingTable {
     outer_bordered: bool,
     has_top: bool,
     has_bottom: bool,
-    rows: Vec<Option<Vec<RawParagraph>>>,
+    rows: Vec<TableRow>,
 }
 
 fn data_rows_texts(rows: &[Option<Vec<RawParagraph>>]) -> Vec<Vec<&str>> {
@@ -291,6 +295,11 @@ fn collect_pending_tables(
             rule_group_starts(&lines[rule])
         };
 
+        let belongs = |row: &str| {
+            is_table_row(row, boxed, outer_bordered, &starts)
+                || (boxed && !outer_bordered && open::has_blank_first_cell(row, &lines[rule]))
+        };
+
         let ruled = has_records.then(|| aligned::ruled_extent(&lines[..end], rule, &starts));
         let wrapped = ruled
             .flatten()
@@ -301,7 +310,7 @@ fn collect_pending_tables(
             && lo > 0
             && !in_table.contains(&(lo - 1))
             && (!outer_bordered || !is_table_top_border(&lines[lo]))
-            && is_table_row(&lines[lo - 1], boxed, outer_bordered, &starts)
+            && belongs(&lines[lo - 1])
             && (!outer_bordered || !is_table_bottom_border(&lines[lo - 1]))
         {
             lo -= 1;
@@ -309,7 +318,7 @@ fn collect_pending_tables(
         while wrapped.is_none()
             && hi + 1 < end
             && (!outer_bordered || !is_table_bottom_border(&lines[hi]))
-            && is_table_row(&lines[hi + 1], boxed, outer_bordered, &starts)
+            && belongs(&lines[hi + 1])
             && (!outer_bordered || !is_table_top_border(&lines[hi + 1]))
         {
             hi += 1;
@@ -318,10 +327,25 @@ fn collect_pending_tables(
         for idx in lo..=hi {
             in_table.insert(idx);
         }
-        let mut rows: Vec<Option<Vec<RawParagraph>>> = (lo..=hi)
-            .map(|i| table_cells(&lines[i], &terminal_lines[i], if boxed { None } else { Some(&starts) }))
+        let widths = if boxed && !outer_bordered {
+            open::column_widths(&lines[rule])
+        } else {
+            Vec::new()
+        };
+        let columns = widths.len();
+        let mut rows: Vec<TableRow> = (lo..=hi)
+            .map(|i| {
+                table_cells(
+                    &lines[i],
+                    &terminal_lines[i],
+                    if boxed { None } else { Some(&starts) },
+                    columns,
+                )
+            })
             .collect();
-        if wrapped.is_some() || (boxed && (has_inner_rules(&rows) || boxed::is_one_record(&lines[lo..=hi]))) {
+        if columns > 0 && rows.iter().filter(|row| row.is_none()).count() == 1 {
+            open::merge_continued_rows(&mut rows, &widths);
+        } else if wrapped.is_some() || (boxed && (has_inner_rules(&rows) || boxed::is_one_record(&lines[lo..=hi]))) {
             merge_wrapped_rows(&mut rows, has_records);
         }
         pending_tables.push(PendingTable {
@@ -452,13 +476,13 @@ fn frame_close(lines: &[String], top: usize, end: usize) -> Option<usize> {
 }
 
 /// Two or more rules inside the table are rules between records.
-fn has_inner_rules(rows: &[Option<Vec<RawParagraph>>]) -> bool {
+fn has_inner_rules(rows: &[TableRow]) -> bool {
     let inner = rows.get(1..rows.len().saturating_sub(1)).unwrap_or_default();
     inner.iter().filter(|row| row.is_none()).count() >= 2
 }
 
 /// Join the rows between two rules.
-fn merge_wrapped_rows(rows: &mut [Option<Vec<RawParagraph>>], splits_words: bool) {
+fn merge_wrapped_rows(rows: &mut [TableRow], splits_words: bool) {
     let mut start = 0;
     while start < rows.len() {
         let stop = rows[start..]
@@ -504,7 +528,9 @@ fn rule_group_starts(line: &str) -> Vec<usize> {
     starts
 }
 
-fn table_cells(line: &str, terminal_line: &TerminalLine, starts: Option<&[usize]>) -> Option<Vec<RawParagraph>> {
+/// Cut a row into its cells. A blank cell at an edge is a cell only in a table
+/// without an outer border, where `columns` gives the number of its columns.
+fn table_cells(line: &str, terminal_line: &TerminalLine, starts: Option<&[usize]>, columns: usize) -> TableRow {
     if is_table_rule(line) {
         return None;
     }
@@ -540,10 +566,13 @@ fn table_cells(line: &str, terminal_line: &TerminalLine, starts: Option<&[usize]
         if !truncated {
             cell_slices.push((start, &line[start..]));
         }
-        if cell_slices.first().is_some_and(|(_, s)| s.bytes().all(|b| b == b' ')) {
+        if cell_slices.len() > columns && cell_slices.first().is_some_and(|(_, s)| s.bytes().all(|b| b == b' ')) {
             cell_slices.remove(0);
         }
-        if !truncated && cell_slices.last().is_some_and(|(_, s)| s.bytes().all(|b| b == b' ')) {
+        if !truncated
+            && cell_slices.len() > columns
+            && cell_slices.last().is_some_and(|(_, s)| s.bytes().all(|b| b == b' '))
+        {
             cell_slices.pop();
         }
         if cell_slices.len() > ReaderLimits::MAX_TABLE_COLUMNS {
