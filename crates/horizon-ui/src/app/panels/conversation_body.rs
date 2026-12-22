@@ -27,12 +27,12 @@ use horizon_core::{
     active_question, active_status_text, derive_agent_state_with_status,
 };
 
-use super::super::HorizonApp;
 use super::super::panel_chrome::view_toggle::remote_fallback;
 use super::super::sync::SyncController;
 use super::super::sync::file_download::{
     AutoSaveCandidate, ConversationFileDownloads, PendingSentFileAction, mirrored_sent_files_supported,
 };
+use super::super::{HorizonApp, conversation_composer::native_paste_pending};
 use super::conversation_find::{self, ConversationFindState, FindPaintSummary, FindPreShowInput};
 use super::conversation_why::{PreparedConversationDoc, WhyFrameInput, WhyGoalFrame, show_why_strip_row};
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
@@ -374,6 +374,7 @@ pub(super) fn show_conversation_body(
         ui.ctx().request_repaint_after(delay);
     }
 
+    composer.take_back_refused(ui.ctx(), native_paste_pending(ui.ctx(), panel.id), remote_sync);
     let Some((
         doc,
         render_doc,
@@ -391,7 +392,6 @@ pub(super) fn show_conversation_body(
         return ConversationBodyOutcome::Fallback(remote);
     };
     composer.leave_fallback();
-
     let now = stop_guard_now(ui.ctx());
     let auto_save_candidates = if let Some((sub, node_id, remote_panel_id)) = remote_sync
         && remote_conversation_active

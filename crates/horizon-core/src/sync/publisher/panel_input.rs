@@ -37,6 +37,9 @@ pub(super) const MAX_HELD_PER_PANEL: usize = 64;
 /// paste pairs with its continuation chunks or delayed Enter (`\r`) from the same `(panel_id, device_id)` because
 /// `ClientInputPayload::RawBytes` carries no wire pairing marker.
 pub(super) const PASTE_ENTER_GRACE: Duration = Duration::from_millis(1_000);
+/// How long a refused paste can still pair with a part that the network held back. The clock of the sender must then
+/// put that part within [`PASTE_ENTER_GRACE`].
+const REFUSED_PASTE_KEPT: Duration = Duration::from_secs(30);
 const MAX_REFUSED_PASTES: usize = 256;
 pub(super) const HOLD_FULL_DETAIL: &str = "the home is changing the model of this agent; send again in a moment";
 
@@ -86,11 +89,33 @@ enum RefusedPastePhase {
     AwaitingEnter,
 }
 
+/// When an input came to this home, and when the sender made it on its own clock.
+#[derive(Clone, Copy)]
+pub(super) struct InputTime {
+    pub(super) arrived: Instant,
+    pub(super) sent_at_ms: u64,
+}
+
 struct RefusedPaste {
     phase: RefusedPastePhase,
-    expires_at: Instant,
+    /// The last refused part.
+    last: InputTime,
     detail: String,
     tail: Vec<u8>,
+}
+
+impl RefusedPaste {
+    fn is_kept(&self, now: Instant) -> bool {
+        now < self.last.arrived + REFUSED_PASTE_KEPT
+    }
+
+    /// Whether an input at `time` belongs to this paste. A slow network can hold the Enter back, so the clock of
+    /// the sender counts too. Without it a late Enter would answer the prompt that refused the text.
+    fn pairs_with(&self, time: InputTime) -> bool {
+        let grace_ms = u64::try_from(PASTE_ENTER_GRACE.as_millis()).unwrap_or(u64::MAX);
+        time.arrived < self.last.arrived + PASTE_ENTER_GRACE
+            || time.sent_at_ms < self.last.sent_at_ms.saturating_add(grace_ms)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,7 +146,7 @@ pub(super) struct HeldPanelInputs {
     /// In-flight bracketed pastes per panel so a model change does not split a paste from its delayed Enter.
     active_pastes: HashMap<String, ActivePaste>,
     /// Recently refused bracketed pastes per `(panel_id, device_id)` so continuation chunks and the paired delayed
-    /// Enter (`\r`) are also refused within [`PASTE_ENTER_GRACE`].
+    /// Enter (`\r`) are also refused, see [`RefusedPaste::pairs_with`].
     refused_pastes: HashMap<(String, String), RefusedPaste>,
     /// `SetAgentModel` actions waiting briefly for an in-flight bracketed paste on the same panel to finish.
     deferred_board_actions: Vec<DeferredBoardAction>,
@@ -500,7 +525,7 @@ impl HeldPanelInputs {
 
     fn purge_expired_pastes(&mut self, now: Instant) {
         self.active_pastes.retain(|_, active| now < active.expires_at);
-        self.refused_pastes.retain(|_, refused| now < refused.expires_at);
+        self.refused_pastes.retain(|_, refused| refused.is_kept(now));
     }
 
     /// Check whether `bytes` is a continuation chunk or the paired follow-up Enter (`\r`) of a bracketed paste that
@@ -510,10 +535,14 @@ impl HeldPanelInputs {
         panel: &str,
         device_id: &str,
         bytes: &[u8],
-        now: Instant,
+        time: InputTime,
     ) -> Option<String> {
-        self.purge_expired_pastes(now);
+        self.purge_expired_pastes(time.arrived);
         let key = (panel.to_string(), device_id.to_string());
+        if !self.refused_pastes.get(&key)?.pairs_with(time) {
+            self.refused_pastes.remove(&key);
+            return None;
+        }
         let entry = self.refused_pastes.get_mut(&key)?;
         match entry.phase {
             RefusedPastePhase::InPaste => {
@@ -521,14 +550,14 @@ impl HeldPanelInputs {
                 match classify_paste_chunk_end(&entry.tail, bytes) {
                     PasteEndKind::EndsWithEnd => {
                         entry.phase = RefusedPastePhase::AwaitingEnter;
-                        entry.expires_at = now + PASTE_ENTER_GRACE;
+                        entry.last = time;
                         entry.tail.clear();
                     }
                     PasteEndKind::ContainsEndWithTrailing => {
                         self.refused_pastes.remove(&key);
                     }
                     PasteEndKind::NotEnded => {
-                        entry.expires_at = now + PASTE_ENTER_GRACE;
+                        entry.last = time;
                         update_paste_tail(&mut entry.tail, bytes);
                     }
                 }
@@ -567,9 +596,9 @@ impl HeldPanelInputs {
         device_id: &str,
         bytes: &[u8],
         detail: String,
-        now: Instant,
+        time: InputTime,
     ) {
-        self.purge_expired_pastes(now);
+        self.purge_expired_pastes(time.arrived);
         let removed_active = self
             .active_pastes
             .get(panel)
@@ -592,7 +621,7 @@ impl HeldPanelInputs {
                     key,
                     RefusedPaste {
                         phase: RefusedPastePhase::AwaitingEnter,
-                        expires_at: now + PASTE_ENTER_GRACE,
+                        last: time,
                         detail,
                         tail: Vec::new(),
                     },
@@ -605,7 +634,7 @@ impl HeldPanelInputs {
                     key,
                     RefusedPaste {
                         phase: RefusedPastePhase::InPaste,
-                        expires_at: now + PASTE_ENTER_GRACE,
+                        last: time,
                         detail,
                         tail,
                     },
@@ -615,12 +644,12 @@ impl HeldPanelInputs {
     }
 
     /// Refuse the Enter that follows refused text without paste marks.
-    fn refuse_enter_of_plain_text(&mut self, key: (String, String), detail: String, now: Instant) {
+    fn refuse_enter_of_plain_text(&mut self, key: (String, String), detail: String, time: InputTime) {
         self.insert_refused_paste(
             key,
             RefusedPaste {
                 phase: RefusedPastePhase::AwaitingEnter,
-                expires_at: now + PASTE_ENTER_GRACE,
+                last: time,
                 detail,
                 tail: Vec::new(),
             },
@@ -633,7 +662,7 @@ impl HeldPanelInputs {
             && let Some(oldest) = self
                 .refused_pastes
                 .iter()
-                .min_by_key(|(_, refused)| refused.expires_at)
+                .min_by_key(|(_, refused)| refused.last.arrived)
                 .map(|(k, _)| k.clone())
         {
             self.refused_pastes.remove(&oldest);

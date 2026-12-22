@@ -12,7 +12,7 @@ use horizon_conversation::composer::{BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
 use horizon_conversation::{ComposerError, QuestionCardForm, QuestionFocus};
 use horizon_sync_protocol::{ClientInput, ClientInputPayload, PromptDecision};
 
-use super::{HeldPanelInputs, PasteEndKind, classify_paste_chunk_end, update_paste_tail};
+use super::{HeldPanelInputs, InputTime, PasteEndKind, classify_paste_chunk_end, update_paste_tail};
 use crate::PanelAgentState;
 use crate::sync::SyncPanelRegistration;
 
@@ -114,13 +114,17 @@ pub(super) fn refusal(
     now: Instant,
 ) -> Option<String> {
     let key = (input.target_panel_id.clone(), input.device_id.clone());
+    let time = InputTime {
+        arrived: now,
+        sent_at_ms: input.created_at_ms,
+    };
     let (part, open, bytes) = match &input.payload {
         Some(ClientInputPayload::RawBytes(_)) if input.direct_terminal_input => {
             held.messages.0.remove(&key);
             return None;
         }
         Some(ClientInputPayload::RawBytes(bytes)) => {
-            if let Some(detail) = held.check_refused_paste_continuation(&key.0, &key.1, bytes, now) {
+            if let Some(detail) = held.check_refused_paste_continuation(&key.0, &key.1, bytes, time) {
                 held.messages.0.remove(&key);
                 return Some(detail);
             }
@@ -156,9 +160,9 @@ pub(super) fn refusal(
         Err(error) => {
             let detail = error.to_string();
             match part {
-                Part::PlainText => held.refuse_enter_of_plain_text(key, detail.clone(), now),
+                Part::PlainText => held.refuse_enter_of_plain_text(key, detail.clone(), time),
                 Part::PasteStart { .. } | Part::PasteRest | Part::Enter => {
-                    held.record_refused_paste(&key.0, &key.1, bytes, detail.clone(), now);
+                    held.record_refused_paste(&key.0, &key.1, bytes, detail.clone(), time);
                 }
                 Part::Digit(_) | Part::Reply => {}
             }

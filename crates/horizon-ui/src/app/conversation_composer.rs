@@ -38,6 +38,7 @@ use super::panels::conversation_body::{
     queued_questions_are_current,
 };
 use super::sync::{PanelKey, SyncController};
+pub(in crate::app) use dispatch::native_paste_pending;
 
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
 

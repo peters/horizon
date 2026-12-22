@@ -5,7 +5,16 @@ use horizon_sync_protocol::{
     SetAgentModelAction,
 };
 
-use super::{HeldPanelInputs, Hold, MAX_HELD_PER_PANEL, MAX_HOLD};
+use super::{HeldPanelInputs, Hold, InputTime, MAX_HELD_PER_PANEL, MAX_HOLD};
+
+/// An input that the sender made at the moment it arrived.
+fn sent(start: Instant, arrived: Instant) -> InputTime {
+    let elapsed = arrived.duration_since(start).as_millis();
+    InputTime {
+        arrived,
+        sent_at_ms: 1_000 + u64::try_from(elapsed).expect("short test time"),
+    }
+}
 
 fn change_for(panel: &str) -> BoardAction {
     BoardAction {
@@ -346,7 +355,7 @@ fn refused_paste_pairs_with_enter_within_grace_and_expires_after_grace() {
     paste.extend_from_slice(BRACKETED_PASTE_END);
 
     assert!(inputs.is_composer_paste_input("p-1", "away-1", &paste, t0));
-    inputs.record_refused_paste("p-1", "away-1", &paste, "permission open".into(), t0);
+    inputs.record_refused_paste("p-1", "away-1", &paste, "permission open".into(), sent(t0, t0));
 
     // Paired Enter from the same device within PASTE_ENTER_GRACE is refused.
     assert_eq!(
@@ -354,7 +363,10 @@ fn refused_paste_pairs_with_enter_within_grace_and_expires_after_grace() {
             "p-1",
             "away-1",
             SUBMIT_ENTER_BYTES,
-            t0 + super::PASTE_ENTER_GRACE.saturating_sub(Duration::from_millis(1)),
+            sent(
+                t0,
+                t0 + super::PASTE_ENTER_GRACE.saturating_sub(Duration::from_millis(1))
+            ),
         ),
         Some("permission open".into())
     );
@@ -364,21 +376,34 @@ fn refused_paste_pairs_with_enter_within_grace_and_expires_after_grace() {
             "p-1",
             "away-1",
             SUBMIT_ENTER_BYTES,
-            t0 + super::PASTE_ENTER_GRACE.saturating_sub(Duration::from_millis(1)),
+            sent(
+                t0,
+                t0 + super::PASTE_ENTER_GRACE.saturating_sub(Duration::from_millis(1))
+            ),
         ),
         None
     );
 
     // Record another refused paste; after PASTE_ENTER_GRACE expires, bare Enter passes as normal.
-    inputs.record_refused_paste("p-1", "away-1", &paste, "permission open".into(), t0);
+    inputs.record_refused_paste("p-1", "away-1", &paste, "permission open".into(), sent(t0, t0));
     // Another device's bare Enter is unaffected while away-1's refused paste is pending.
     assert_eq!(
-        inputs.check_refused_paste_continuation("p-1", "away-2", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(50)),
+        inputs.check_refused_paste_continuation(
+            "p-1",
+            "away-2",
+            SUBMIT_ENTER_BYTES,
+            sent(t0, t0 + Duration::from_millis(50))
+        ),
         None
     );
     // After grace expires, away-1's Enter is treated as a normal Enter.
     assert_eq!(
-        inputs.check_refused_paste_continuation("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + super::PASTE_ENTER_GRACE),
+        inputs.check_refused_paste_continuation(
+            "p-1",
+            "away-1",
+            SUBMIT_ENTER_BYTES,
+            sent(t0, t0 + super::PASTE_ENTER_GRACE)
+        ),
         None
     );
 }
@@ -395,23 +420,33 @@ fn refused_chunked_paste_including_split_end_marker_refuses_all_chunks_and_enter
     let chunk3 = b"1~";
 
     assert!(inputs.is_composer_paste_input("p-1", "away-1", &chunk1, t0));
-    inputs.record_refused_paste("p-1", "away-1", &chunk1, "permission open".into(), t0);
+    inputs.record_refused_paste("p-1", "away-1", &chunk1, "permission open".into(), sent(t0, t0));
 
     assert_eq!(
-        inputs.check_refused_paste_continuation("p-1", "away-1", chunk2, t0 + Duration::from_millis(10)),
+        inputs.check_refused_paste_continuation("p-1", "away-1", chunk2, sent(t0, t0 + Duration::from_millis(10))),
         Some("permission open".into())
     );
     assert_eq!(
-        inputs.check_refused_paste_continuation("p-1", "away-1", chunk3, t0 + Duration::from_millis(20)),
+        inputs.check_refused_paste_continuation("p-1", "away-1", chunk3, sent(t0, t0 + Duration::from_millis(20))),
         Some("permission open".into())
     );
     assert_eq!(
-        inputs.check_refused_paste_continuation("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(270)),
+        inputs.check_refused_paste_continuation(
+            "p-1",
+            "away-1",
+            SUBMIT_ENTER_BYTES,
+            sent(t0, t0 + Duration::from_millis(270))
+        ),
         Some("permission open".into())
     );
     // Bare Enter after the refused paste+Enter sequence completes passes.
     assert_eq!(
-        inputs.check_refused_paste_continuation("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(280)),
+        inputs.check_refused_paste_continuation(
+            "p-1",
+            "away-1",
+            SUBMIT_ENTER_BYTES,
+            sent(t0, t0 + Duration::from_millis(280))
+        ),
         None
     );
 }
@@ -440,10 +475,15 @@ fn inflight_paste_continuation_and_enter_are_classified_as_composer_submit() {
         "away-1",
         &end,
         "permission open".into(),
-        t0 + Duration::from_millis(20),
+        sent(t0, t0 + Duration::from_millis(20)),
     );
     assert_eq!(
-        inputs.check_refused_paste_continuation("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(270)),
+        inputs.check_refused_paste_continuation(
+            "p-1",
+            "away-1",
+            SUBMIT_ENTER_BYTES,
+            sent(t0, t0 + Duration::from_millis(270))
+        ),
         Some("permission open".into())
     );
 
@@ -461,8 +501,35 @@ fn inflight_paste_continuation_and_enter_are_classified_as_composer_submit() {
         "away-1",
         SUBMIT_ENTER_BYTES,
         "permission open".into(),
-        t0 + Duration::from_millis(650),
+        sent(t0, t0 + Duration::from_millis(650)),
     );
     // Refusing the paired Enter clears active_pastes so a subsequent bare Enter passes.
     assert!(!inputs.is_composer_paste_input("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(700),));
+}
+
+#[test]
+fn a_refused_paste_keeps_the_enter_that_the_network_held_back() {
+    let start = Instant::now();
+    let refuse = |held: &mut HeldPanelInputs| {
+        let paste = b"\x1b[200~message\x1b[201~".to_vec();
+        held.record_refused_paste("p-1", "away-1", &paste, "permission open".into(), sent(start, start));
+    };
+    let enter = |held: &mut HeldPanelInputs, arrived_ms: u64, sent_at_ms: u64| {
+        let time = InputTime {
+            arrived: start + Duration::from_millis(arrived_ms),
+            sent_at_ms: 1_000 + sent_at_ms,
+        };
+        held.check_refused_paste_continuation("p-1", "away-1", b"\r", time)
+    };
+
+    let mut held = HeldPanelInputs::default();
+    refuse(&mut held);
+    assert_eq!(enter(&mut held, 12_000, 250).as_deref(), Some("permission open"));
+    assert_eq!(enter(&mut held, 12_010, 260), None, "one paste takes one Enter");
+
+    refuse(&mut held);
+    assert_eq!(enter(&mut held, 12_000, 11_900), None, "a later Enter is a new key");
+
+    refuse(&mut held);
+    assert_eq!(enter(&mut held, 30_000, 250), None, "the refusal is not kept for ever");
 }
