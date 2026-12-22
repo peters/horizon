@@ -458,6 +458,13 @@ answer that the card did not show is a defect of the highest priority.
    Result: Each card shows the options of its own question. The agent receives
    the options that you clicked.
 
+   Ask again. Do not click an option on the first card. In Agy, **Submit** is
+   off, and `Enter` in the empty field sends nothing and tells you the reason.
+   Click an option. **Submit** goes on and **Skip** goes off. Click the same
+   option again. **Skip** goes on. Click **Skip**.
+
+   Result: The next question opens. The first question has no answer.
+
 4. Ask again. In Terminal view, move the cursor to the row for your own
    answer. Go back to Conversation view and click an option.
 

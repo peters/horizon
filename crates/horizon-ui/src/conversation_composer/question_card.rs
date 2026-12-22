@@ -2,8 +2,10 @@
 //! text, the options and the actions, and the card of a queued question.
 
 use egui::{CornerRadius, FontId, Margin, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use horizon_conversation::{ComposerAction, Question, QuestionTab, escape_untrusted_display_text};
-use horizon_core::CardNoticeTone;
+use horizon_conversation::{
+    AgentKind, ComposerAction, ComposerError, Question, QuestionCardForm, QuestionTab, escape_untrusted_display_text,
+};
+use horizon_core::{CardNoticeTone, question_skip_refusal, question_submit_refusal};
 
 use self::option::{OptionLook, show_question_option};
 use super::card_space::{
@@ -99,6 +101,7 @@ pub(super) fn show_queued_card(
 pub(super) fn show_question_card(
     ui: &mut Ui,
     card: CardFrame<'_>,
+    kind: Option<AgentKind>,
     question: &Question,
     enabled: bool,
     card_notice: Option<(&str, CardNoticeTone)>,
@@ -189,10 +192,13 @@ pub(super) fn show_question_card(
         } else if question.multi_select {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if answers_choice(&show_question_action_button(ui, "Submit", true, enabled)) {
+                let form = QuestionCardForm::from_question(question);
+                let submit_refusal = kind.and_then(|kind| question_submit_refusal(kind, form));
+                if show_answer_button(ui, "Submit", true, enabled, submit_refusal) {
                     actions.push(ComposerAction::SubmitQuestion);
                 }
-                if answers_choice(&show_question_action_button(ui, "Skip", false, enabled)) {
+                let skip_refusal = kind.and_then(|kind| question_skip_refusal(kind, form));
+                if show_answer_button(ui, "Skip", false, enabled, skip_refusal) {
                     actions.push(ComposerAction::SkipQuestion);
                 }
             });
@@ -295,6 +301,19 @@ fn show_question_tab_chip(ui: &mut Ui, label: &str, active: bool, clickable: boo
         );
     }
     clickable && response.clicked()
+}
+
+/// A button that is off because of `refusal` tells the reason on hover.
+/// Returns whether one click answered the card.
+fn show_answer_button(ui: &mut Ui, label: &str, primary: bool, enabled: bool, refusal: Option<ComposerError>) -> bool {
+    let response = show_question_action_button(ui, label, primary, enabled && refusal.is_none());
+    let clicked = answers_choice(&response);
+    if let Some(reason) = refusal {
+        response.on_hover_ui(|ui| {
+            ui.label(reason.to_string());
+        });
+    }
+    clicked
 }
 
 fn show_question_action_button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> egui::Response {

@@ -30,7 +30,7 @@ pub use super::composer_messages::{
 };
 pub use super::question_plan::{
     answers_question, follow_up_steps, plan_question_option_bytes, plan_question_skip_bytes,
-    plan_question_submit_bytes, plan_question_tab_switch_bytes,
+    plan_question_submit_bytes, plan_question_tab_switch_bytes, question_skip_refusal, question_submit_refusal,
 };
 pub use super::stop_recovery::{
     MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP,

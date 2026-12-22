@@ -63,7 +63,13 @@ fn an_option_sends_its_own_number() {
     }
 }
 
-/// On the own-answer row a digit is text, so the key goes up first.
+/// Codex shows a long paste as one short marker.
+fn folded_paste() -> String {
+    screen!("form-other-text").replace("Fig", "[Pasted Content 3199 chars]")
+}
+
+/// On the own-answer row a digit is text, so the key goes up first. Up leaves
+/// the row at once, also from the last line of a text with several lines.
 #[test]
 fn an_option_leaves_the_own_answer_row_first() {
     let second = ComposerAction::AnswerQuestion { option: 1 };
@@ -71,6 +77,7 @@ fn an_option_leaves_the_own_answer_row_first() {
         screen!("form-other-empty"),
         screen!("form-other-text"),
         screen!("form-other-two-lines"),
+        &folded_paste(),
     ] {
         assert_eq!(bytes(&second, screen), b"\x1b[A2");
     }
@@ -88,8 +95,13 @@ fn an_own_answer_gets_its_enter_on_its_own_row() {
         assert_eq!(written, vec![first.to_vec(), b"\r".to_vec()]);
         assert!(draft.is_empty());
     }
-    let (written, _, error) = send("first line\nsecond line", FORM, screen!("form-other-two-lines"));
-    assert_eq!((written.len(), error), (2, None));
+    for (text, later) in [
+        ("first line\nsecond line", screen!("form-other-two-lines")),
+        (&"long text ".repeat(320), &folded_paste()),
+    ] {
+        let (written, _, error) = send(text, FORM, later);
+        assert_eq!((written.len(), error), (2, None), "{text}");
+    }
 }
 
 /// With the cursor on an option, Enter chooses that option.
