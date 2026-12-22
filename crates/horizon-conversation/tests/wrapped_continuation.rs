@@ -626,3 +626,30 @@ fn wrapped_continuation_preserves_display_width_of_combining_and_wide_scalars() 
     // Keep line used.
     line.text.clear();
 }
+
+/// A fence that a person leaves open ends with the prompt. The rows of the
+/// reply keep their wrapped rows, also when a row starts with a list sign.
+#[test]
+fn an_open_fence_in_a_prompt_does_not_reach_the_reply() {
+    let band = |text: &str| format!("\x1b[0;48;2;53;56;64m{text:<78}\x1b[0m");
+    let reply = [
+        "\x1b[0;2m• \x1b[0mThe tide table has the height of the water for each hour of the day in the",
+        "  1. quarter of the year, and the ports are in the same order as before.",
+    ];
+    for prompt in [["› Check this:", "  ```</result>"], ["› Check this:", "  ~~~ text"]] {
+        let mut rows: Vec<String> = prompt.iter().map(|row| band(row)).collect();
+        rows.extend([band(""), String::new()]);
+        rows.extend(reply.iter().map(|row| (*row).to_owned()));
+        let doc = build(
+            AgentKind::Codex,
+            &TerminalLines::from_raw_lines(0, rows.iter().map(String::as_str)),
+            None,
+        );
+        assert_eq!(doc.validate(), Ok(()));
+        assert_eq!(doc.blocks.len(), 2, "{doc:#?}");
+        let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+            panic!("no reply: {doc:#?}");
+        };
+        assert!(matches!(&nodes[..], [Node::Paragraph(_)]), "{nodes:#?}");
+    }
+}

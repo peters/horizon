@@ -12,7 +12,7 @@ use std::collections::HashSet;
 
 use super::agent_common::full_row_band_bg;
 use super::common::{is_border, trim_spaces};
-use super::input::{TerminalLine, display_width};
+use super::input::{TerminalColor, TerminalLine, display_width};
 use super::layout::tables::is_table_rule;
 use super::layout::{CODE_MARK, QUOTE_BAR};
 
@@ -406,11 +406,12 @@ pub(crate) fn compute_wrap_info_with_min_width(
     let mut cur_band_width: Option<usize> = None;
     let mut prev_quote_rail: Option<QuoteRail> = None;
     let mut in_fence: Option<(char, usize)> = None;
+    let mut fence_band: Option<TerminalColor> = None;
     let mut in_result = false;
 
     for i in 0..end {
         let is_claude_person = plain_slice[i].starts_with("❯ ") || plain_slice[i].starts_with("❯\u{00A0}");
-        if is_claude_person {
+        if is_claude_person || (in_fence.is_some() && leaves_fence(plain_slice, terminal_slice, i, fence_band)) {
             in_fence = None;
             in_result = false;
             prev_quote_rail = None;
@@ -460,6 +461,9 @@ pub(crate) fn compute_wrap_info_with_min_width(
             if !in_result && prev_quote_rail.is_none() {
                 let fence_target = col0_after.map_or(trimmed, trim_spaces);
                 update_fence(&mut in_fence, fence_target);
+                if in_fence.is_some() {
+                    fence_band = full_row_band_bg(&terminal_slice[i]);
+                }
             }
         }
     }
@@ -471,6 +475,14 @@ pub(crate) fn compute_wrap_info_with_min_width(
         max_line_width_idx,
         min_soft_wrap_threshold,
     }
+}
+
+/// An open fence cannot cross to the other speaker. A fence that the person
+/// left open ends with the band of the prompt, and a prompt with a band ends
+/// a fence that a reply left open.
+fn leaves_fence(plain: &[String], lines: &[TerminalLine], idx: usize, fence_band: Option<TerminalColor>) -> bool {
+    let band = full_row_band_bg(&lines[idx]);
+    band != fence_band && (fence_band.is_some() || is_col0_person_prompt(&plain[idx]))
 }
 
 /// Inspect the `Person` prompt band starting at `person_idx` (looking only at

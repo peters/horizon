@@ -748,6 +748,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   when the width test suggests a wrap. An inline example with further words
   stays subject to the wrap test. A language tag can contain ASCII letters,
   digits, or the characters `_ - + # .`.
+  A person can paste text with a fence that has no end, for example
+  ```` ```</result> ````. Rows in a fence are not wrapped rows. Thus the open
+  fence made each row of all later replies a new row, and their wrapped rows
+  became lists or code. Now the fence ends with the background band of the
+  prompt, and a prompt with a band ends a fence that a reply left open. A
+  prompt without a band keeps the earlier behavior.
   `wrap_cols` comes from the current turn's padded full-row prompt background
   band when present (surviving terminal resizes and staying turn-local across
   paged joins), or otherwise the window maximum non-border display width floored
