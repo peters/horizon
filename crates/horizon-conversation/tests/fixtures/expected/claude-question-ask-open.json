@@ -442,32 +442,16 @@
                 {
                   "linkURI": null,
                   "style": 0,
-                  "text": "The notes.txt file is a low tide survey that records barnacles on the high rock, mussels in the mid-zone, and sea stars in the "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "print"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": "("
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "f\""
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": "{animal.title()} lives in {habitat}.\")"
+                  "text": "The notes.txt file is a low tide survey that records barnacles on the high rock, mussels in the mid-zone, and sea stars in the"
                 }
               ]
             }
           ],
-          "text": "The notes.txt file is a low tide survey that records barnacles on the high rock, mussels in the mid-zone, and sea stars in the print(f\"{animal.title()} lives in {habitat}.\")"
+          "text": "The notes.txt file is a low tide survey that records barnacles on the high rock, mussels in the mid-zone, and sea stars in the"
+        },
+        {
+          "rows": null,
+          "text": "⁣print(f\"{animal.title()} lives in {habitat}.\")"
         }
       ]
     },

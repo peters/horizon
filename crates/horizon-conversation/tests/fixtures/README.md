@@ -96,6 +96,17 @@ the start screen. The name tells where the terminal cursor is.
   its typed answer, its `Next` row, the second question and the last page
   with the answers.
 
+## Claude Code 2.1.355 code blocks
+
+The `claude-2-1-355-code-*.txt` files are replies of Claude Code 2.1.355 at
+120 columns, with the SGR colors of the terminal. A local test server sent
+synthetic Markdown. The excerpts omit the request and the input field.
+
+- `code-blocks` has 40 sentences, each with one code block. The languages are
+  different, and many rows have no color. See `CONV-151`.
+- `code-touching` has code blocks directly above and below text and lists.
+- `code-on-marker-row` starts with code on the marker row.
+
 ## Agy 1.6.2 forms
 
 The `agy-1-6-2-*.txt` files are forms of Agy 1.6.2 with the SGR colors of

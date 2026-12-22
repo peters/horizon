@@ -24,7 +24,7 @@ use crate::reader::common::{
     skip_leading_banner, strip_embedded_banners, strip_left, trim_right, trim_spaces,
 };
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
-use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
+use crate::reader::layout::{AnswerLine, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
 use crate::reader::live_status::{
     has_codex_interrupt_footer, line_format_live_status_index, parse_line_format_live_status,
 };
@@ -150,8 +150,11 @@ pub(crate) fn read_with_stability_with_min_width(
         terminal_slice,
         body_end,
         window_base,
-        allow_col0_prose,
-        min_window_width,
+        LayoutRules {
+            allow_col0_prose,
+            has_partly_colored_code: false,
+            min_window_width,
+        },
         |lines, colors, on_answer| {
             let state = LineFormatState::new(kind, window_base, colors, on_answer);
             parse_line_format(terminal_slice, lines, body_end, window, state, queued.as_ref())

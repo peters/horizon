@@ -268,7 +268,7 @@ fn starts_with_hashes(text: &str) -> bool {
     title.len() < text.len() && title.starts_with(' ')
 }
 
-fn is_plain_color(color: TerminalColor, prose_color: TerminalColor) -> bool {
+pub(super) fn is_plain_color(color: TerminalColor, prose_color: TerminalColor) -> bool {
     color == prose_color || color == TerminalColor::DefaultForeground
 }
 
@@ -347,7 +347,7 @@ fn is_statement_sign(ch: char, previous: char) -> bool {
     matches!(ch, '=' | '{' | '}' | '[' | ']') || (ch == '(' && previous != ' ')
 }
 
-fn has_code_sign(row: &str) -> bool {
+pub(super) fn has_code_sign(row: &str) -> bool {
     let mut previous = ' ';
     for ch in row.chars() {
         if ch == ';' || is_statement_sign(ch, previous) {

@@ -3,6 +3,7 @@
 
 pub(crate) mod tables;
 
+mod code_groups;
 mod indented;
 mod prose_row;
 
@@ -53,6 +54,15 @@ impl LayoutColors {
     }
 }
 
+/// What the layout pass must know about the program that wrote the rows.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LayoutRules {
+    pub allow_col0_prose: bool,
+    /// The program colors only a part of its code, with the basic palette.
+    pub has_partly_colored_code: bool,
+    pub min_window_width: usize,
+}
+
 /// Run the two-pass layout normalization shared by all agent formats:
 /// frames and tables first, then prose color inference and code-block marking
 /// when any line carries ANSI styling.
@@ -64,8 +74,7 @@ pub(crate) fn mark_layout<F, T>(
     terminal_lines: &[TerminalLine],
     end: usize,
     window_base: u64,
-    allow_col0_prose: bool,
-    min_window_width: usize,
+    rules: LayoutRules,
     parse: F,
 ) -> (T, LayoutStability)
 where
@@ -81,8 +90,8 @@ where
         terminal_lines,
         end,
         Some(&normalized.in_table),
-        allow_col0_prose,
-        min_window_width,
+        rules.allow_col0_prose,
+        rules.min_window_width,
     );
     let max_line_width = wrap.max_line_width;
     let earliest_max_line_width_line = wrap
@@ -129,15 +138,14 @@ where
         .collect();
     let has_styled_answer_lines = !body.is_empty();
     let prov = provisional_prose_color_info(&body, terminal_lines);
-    let (marked_lines, in_code) = mark_code(
-        normalized.lines,
-        terminal_lines,
-        end,
-        &normalized.in_table,
-        &body,
-        prov.color,
-        &wrap,
-    );
+    let context = CodeContext {
+        skip: &normalized.in_table,
+        answers: body.iter().filter(|a| !a.quoted).map(|a| a.index).collect(),
+        prose_color: prov.color,
+        wrap: &wrap,
+        has_partly_colored_code: rules.has_partly_colored_code,
+    };
+    let (marked_lines, in_code) = mark_code(normalized.lines, terminal_lines, end, &context);
     let prose_lines: Vec<AnswerLine> = body.into_iter().filter(|a| !in_code.contains(&a.index)).collect();
     let (mut colors, prose_info) = resolve_prose_colors_info(&prose_lines, terminal_lines);
     colors.linked_tables = normalized.linked;
@@ -497,23 +505,46 @@ fn is_reserved_head(head: char, body: &str) -> bool {
     is_not_code_head(head) || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'))
 }
 
+struct CodeContext<'a> {
+    skip: &'a HashSet<usize>,
+    /// Rows of the reply that are not in a quote.
+    answers: HashSet<usize>,
+    prose_color: TerminalColor,
+    wrap: &'a WrapInfo,
+    has_partly_colored_code: bool,
+}
+
 fn mark_code(
     mut out: Vec<String>,
     terminal_lines: &[TerminalLine],
     end: usize,
-    skip: &HashSet<usize>,
-    answers: &[AnswerLine],
-    prose_color: TerminalColor,
-    wrap: &WrapInfo,
+    context: &CodeContext<'_>,
 ) -> (Vec<String>, HashSet<usize>) {
+    let &CodeContext {
+        skip,
+        answers: ref answer_indices,
+        prose_color,
+        wrap,
+        has_partly_colored_code,
+    } = context;
     let mut in_code = HashSet::new();
-    let answer_indices: HashSet<usize> = answers.iter().filter(|a| !a.quoted).map(|a| a.index).collect();
+    if has_partly_colored_code {
+        for group in code_groups::find(&out[..end], terminal_lines, context) {
+            group.mark(&mut out);
+            in_code.extend(group.rows);
+        }
+    }
 
     let mut run = CodeRunState::default();
     let mut prose = prose_row::ProseGroups::default();
     let mut after_codex_hook_indent: Option<usize> = None;
 
     for i in 0..end {
+        if in_code.contains(&i) {
+            // A rule of a program marked the row before this pass.
+            run.flush(&mut out, &mut in_code);
+            continue;
+        }
         let is_answer = answer_indices.contains(&i);
         let marker_prefix = is_answer.then(|| agent_marker_prefix_len(&out[i])).flatten();
         if let Some(marker_len) = marker_prefix {
@@ -600,7 +631,7 @@ fn mark_code(
     indented::mark_examples(
         &mut out[..end],
         terminal_lines,
-        &answer_indices,
+        answer_indices,
         prose_color,
         &mut in_code,
     );

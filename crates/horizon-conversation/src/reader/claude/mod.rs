@@ -26,7 +26,7 @@ use crate::reader::common::{
     skip_leading_banner, trim_right, trim_spaces,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
-use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
+use crate::reader::layout::{AnswerLine, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
 use crate::reader::live_status::{claude_live_status_span, has_claude_interrupt_footer};
 use crate::reader::permission::{
     extract_trailing_permission_with_claude_positions, is_prompt_option_line_in_list, permission_tail_lookback_start,
@@ -159,8 +159,11 @@ pub(crate) fn read_with_stability_with_min_width(
         terminal_slice,
         body_end,
         window_base,
-        false,
-        min_window_width,
+        LayoutRules {
+            allow_col0_prose: false,
+            has_partly_colored_code: true,
+            min_window_width,
+        },
         |lines, colors, on_answer| {
             parse_claude_body(
                 terminal_slice,
