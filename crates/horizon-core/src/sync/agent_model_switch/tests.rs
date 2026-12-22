@@ -64,6 +64,33 @@ fn claude_changes_model_then_effort_and_puts_its_settings_back() {
 }
 
 #[test]
+fn claude_never_gets_two_escapes_inside_its_double_escape_window() {
+    let cat = catalog(SyncPanelKind::Claude, &[("sonnet", "Sonnet", &["low", "high"])]);
+    let window = Duration::from_millis(800);
+    for effort in ["", "high"] {
+        let plan = plan_model_switch(SyncPanelKind::Claude, Some(&cat), "sonnet", effort).expect("plan");
+        // Only the planned pauses count: Claude Code can confirm the model at once.
+        let mut since_escape: Option<Duration> = None;
+        let mut escapes = 0;
+        for step in &plan.steps {
+            match step {
+                SwitchStep::Pause(pause) => since_escape = since_escape.map(|passed| passed + *pause),
+                SwitchStep::Send(bytes) if bytes == &[ESCAPE] => {
+                    assert!(
+                        since_escape.is_none_or(|passed| passed > window),
+                        "Claude Code clears the command: {since_escape:?}"
+                    );
+                    since_escape = Some(Duration::ZERO);
+                    escapes += 1;
+                }
+                SwitchStep::Send(_) | SwitchStep::Confirm(_) => {}
+            }
+        }
+        assert_eq!(escapes, if effort.is_empty() { 1 } else { 2 });
+    }
+}
+
+#[test]
 fn codex_sends_one_session_command_and_waits_before_enter() {
     let cat = catalog(
         SyncPanelKind::Codex,
@@ -131,6 +158,85 @@ fn only_a_new_confirmation_line_counts() {
     assert_eq!(confirmation.count(before), 1);
     assert_eq!(confirmation.count(&after), 2);
     assert_eq!(confirmation.count("❯ Set model to haiku please"), 0);
+}
+
+/// The last `rows` lines of `transcript`, which is what a panel without scrollback shows.
+fn screen(transcript: &[&str], rows: usize) -> String {
+    transcript[transcript.len().saturating_sub(rows)..].join("\n")
+}
+
+#[test]
+fn a_new_answer_counts_when_an_older_one_scrolls_out_of_a_short_screen() {
+    let model = confirmation("Set model to", "Opus");
+    let effort = confirmation("Set effort level to", "high");
+    let turn = |level: &'static str| {
+        [
+            "❯ /model opus",
+            "  ⎿  Set model to Opus 5.6 and saved",
+            "❯ /effort",
+            level,
+        ]
+    };
+    let (max, high) = (
+        "  ⎿  Set effort level to max (this session only)",
+        "  ⎿  Set effort level to high (saved)",
+    );
+    let mut transcript: Vec<&str> = [high, max, high, max].into_iter().flat_map(turn).collect();
+    let answers = turn(high);
+    // A resize between the two reads changes how many older answers the screen shows.
+    for (rows_before, rows_after) in [(4, 4), (8, 8), (12, 8), (16, 5), (8, 12)] {
+        let before = model.count(&screen(&transcript, rows_before));
+        transcript.push(answers[0]);
+        assert_eq!(
+            model.count(&screen(&transcript, rows_after)),
+            before,
+            "an echo is no answer"
+        );
+        transcript.push(answers[1]);
+        assert!(
+            model.count(&screen(&transcript, rows_after)) > before,
+            "{rows_before} to {rows_after} rows"
+        );
+
+        let before = effort.count(&screen(&transcript, rows_before));
+        transcript.push(answers[2]);
+        assert_eq!(
+            effort.count(&screen(&transcript, rows_after)),
+            before,
+            "an echo is no answer"
+        );
+        transcript.push(answers[3]);
+        assert!(
+            effort.count(&screen(&transcript, rows_after)) > before,
+            "{rows_before} to {rows_after} rows"
+        );
+        transcript.truncate(16);
+    }
+}
+
+/// Codex 0.179 names the model and the level in one line, and its last three answers fill a short screen.
+#[test]
+fn codex_level_change_counts_on_a_screen_that_older_changes_of_the_same_model_fill() {
+    let cat = catalog(SyncPanelKind::Codex, &[("gpt-6", "GPT-6", &["low", "high", "xhigh"])]);
+    let plan = plan_model_switch(SyncPanelKind::Codex, Some(&cat), "gpt-6", "low").expect("plan");
+    let Some(SwitchStep::Confirm(low)) = plan.steps.last() else {
+        panic!("the plan ends with a confirmation");
+    };
+    let line = |level: &str| format!("• Model changed to gpt-6 {level} for this\nsession only\n\n");
+    let before = [line("low"), line("xhigh"), line("high")].concat();
+    let after = [line("xhigh"), line("high"), line("low")].concat();
+    assert_eq!(low.count(&before), 0);
+    assert_eq!(low.count(&after), 1);
+    assert_eq!(low.count("• Model changed to gpt-6 (High)"), 0);
+    // A line that names no known level still confirms the model.
+    assert_eq!(low.count("• Model changed to gpt-6"), 1);
+    assert_eq!(low.count("• Model changed to gpt-6 for this session only"), 1);
+
+    let any_level = plan_model_switch(SyncPanelKind::Codex, Some(&cat), "gpt-6", "").expect("plan");
+    let Some(SwitchStep::Confirm(any_level)) = any_level.steps.last() else {
+        panic!("the plan ends with a confirmation");
+    };
+    assert_eq!(any_level.count("• Model changed to gpt-6 high"), 1);
 }
 
 /// The screen of Claude Code 2.1.337 in a conversation with a prompt cache, after `/model sonnet` and Enter.
@@ -249,7 +355,7 @@ fn claude_kept_model_line_counts_as_a_new_rejection() {
         confirmation.tally(&accepted),
         ScreenTally {
             confirmed: 1,
-            rejected: 2
+            rejected: 0
         }
     );
 }

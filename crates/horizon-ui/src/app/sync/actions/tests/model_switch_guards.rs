@@ -18,7 +18,7 @@ use crate::app::test_support::test_app;
 
 type CapturedWrites = Arc<Mutex<Vec<Vec<u8>>>>;
 
-const IDLE_CLAUDE_SCREEN: &[u8] = concat!(
+pub(super) const IDLE_CLAUDE_SCREEN: &[u8] = concat!(
     "\x1b[?2004h\x1b[3J\x1b[2J\x1b[H\x1b[39m● Previous reply\r\n\r\n",
     "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────\r\n",
     "\x1b[39m❯\u{00A0}\r\n",
@@ -95,7 +95,7 @@ fn decode_codex_idle() -> Vec<u8> {
     decode_fixture(&idle)
 }
 
-fn claude_catalog() -> SyncAgentModelCatalog {
+pub(super) fn claude_catalog() -> SyncAgentModelCatalog {
     SyncAgentModelCatalog {
         node_id: String::new(),
         kind: SyncPanelKind::Claude as i32,
@@ -110,7 +110,7 @@ fn claude_catalog() -> SyncAgentModelCatalog {
     }
 }
 
-fn add_capturing_home_panel(
+pub(super) fn add_capturing_home_panel(
     app: &mut HorizonApp,
     kind: PanelKind,
     replay: &[u8],

@@ -25,6 +25,9 @@ const ESCAPE: u8 = 0x1b;
 const ENTER: u8 = b'\r';
 const POPUP_SETTLE: Duration = Duration::from_millis(400);
 const ESCAPE_SETTLE: Duration = Duration::from_millis(150);
+/// Claude Code 2.1 clears its input field when two Escape keys arrive within about 800 ms, and each command ends
+/// with one. The second command must therefore start later than that, or Enter submits an empty field.
+const DOUBLE_ESCAPE_GUARD: Duration = Duration::from_millis(1_000);
 const CODEX_ENTER_DELAY: Duration = Duration::from_millis(1_000);
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CONFIRMATION_LINE_CHARS: usize = 4_096;
@@ -33,6 +36,11 @@ const MAX_CONFIRMATION_VALUE_LOWER_CHARS: usize = MAX_CONFIRMATION_VALUE_CHARS *
 const MAX_CONFIRMATION_SCREEN_LINES: usize = MAX_SYNC_SCROLLBACK_LINES;
 const CLAUDE_SETTINGS_KEYS: &[&str] = &["model", "modelSettings", "effortLevel"];
 const AGY_SETTINGS_KEYS: &[&str] = &["model"];
+const SET_MODEL: &str = "Set model to";
+const KEPT_MODEL: &str = "Kept model as";
+const SET_EFFORT: &str = "Set effort level to";
+/// The answers of Claude Code to its two commands. One of them ends a run of the others in a [`ScreenTally`].
+const CLAUDE_ANSWERS: &[&str] = &[SET_MODEL, KEPT_MODEL, SET_EFFORT];
 /// Claude Code 2.1 asks this in a conversation that has a prompt cache; its first choice is selected.
 const CLAUDE_SWITCH_QUESTION: AgentQuestion = AgentQuestion {
     title: "Switch model?",
@@ -40,7 +48,7 @@ const CLAUDE_SWITCH_QUESTION: AgentQuestion = AgentQuestion {
     keys: &[ENTER],
 };
 const CLAUDE_KEPT_MODEL: Rejection = Rejection {
-    marker: "Kept model as",
+    marker: KEPT_MODEL,
     detail: "Claude Code kept the current model",
 };
 
@@ -57,6 +65,9 @@ pub enum SwitchStep {
 pub struct Confirmation {
     pub marker: &'static str,
     pub value: String,
+    /// The levels that the change did not ask for. A line that names one of them after the value is the answer to
+    /// another change.
+    pub other_levels: Vec<String>,
     pub timeout: Duration,
     /// A question that the agent can ask before it makes the change, and the keys that accept it.
     pub question: Option<AgentQuestion>,
@@ -79,7 +90,12 @@ pub struct Rejection {
     pub detail: &'static str,
 }
 
-/// The confirmation and rejection lines of one change on a screen.
+/// The run of confirmation or rejection lines of one change that ends the answers on a screen.
+///
+/// Only the lines after the last different answer count. A total over the whole screen would stay the same when an
+/// older confirmation scrolls out at the top while the new one arrives, which happens on the short screen that a
+/// phone gives a panel. The same change twice in a row still ends a longer run, so a run that already fills the
+/// screen cannot confirm it again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScreenTally {
     pub confirmed: usize,
@@ -97,27 +113,44 @@ pub(crate) fn prefix_chars(text: &str, max_chars: usize) -> &str {
 }
 
 impl Confirmation {
-    /// The number of lines of `screen` that confirm this change. The change is confirmed when the number grows
-    /// after the command, so an older confirmation on the screen does not count.
+    /// The number of lines at the end of the answers on `screen` that confirm this change. The change is confirmed
+    /// when the number grows after the command, so an older confirmation on the screen does not count.
     #[must_use]
     pub fn count(&self, screen: &str) -> usize {
         self.tally(screen).confirmed
     }
 
-    /// The confirmation and rejection lines of `screen`. Compare two tallies: an older line does not count.
+    /// The run of confirmation or rejection lines that ends the answers on `screen`. Compare it with a tally from
+    /// just before the command: an older line does not count.
     #[must_use]
     pub fn tally(&self, screen: &str) -> ScreenTally {
         let value = prefix_chars(&self.value, MAX_CONFIRMATION_VALUE_CHARS).to_lowercase();
         let mut tally = ScreenTally::default();
         for raw_line in screen.lines().take(MAX_CONFIRMATION_SCREEN_LINES) {
             let line = prefix_chars(raw_line, MAX_CONFIRMATION_LINE_CHARS);
-            if line.contains(self.marker) && names_value(line, &value) {
-                tally.confirmed += 1;
+            if line.contains(self.marker) && self.names_change(line, &value) {
+                tally = ScreenTally {
+                    confirmed: tally.confirmed + 1,
+                    rejected: 0,
+                };
             } else if self.rejection.is_some_and(|r| line.contains(r.marker)) {
-                tally.rejected += 1;
+                tally = ScreenTally {
+                    confirmed: 0,
+                    rejected: tally.rejected + 1,
+                };
+            } else if line.contains(self.marker) || CLAUDE_ANSWERS.iter().any(|answer| line.contains(answer)) {
+                tally = ScreenTally::default();
             }
         }
         tally
+    }
+
+    fn names_change(&self, line: &str, value: &str) -> bool {
+        text_after_value(line, value).is_some_and(|rest| {
+            let level = rest.split_whitespace().next().unwrap_or_default();
+            let level = level.trim_matches(|c: char| !c.is_alphanumeric());
+            !self.other_levels.iter().any(|other| other.eq_ignore_ascii_case(level))
+        })
     }
 
     /// The keys that accept the question on `screen`, when the agent asks it and its accept choice names the value.
@@ -146,21 +179,25 @@ impl Confirmation {
 /// Whether `line` names `value` (lower case) as a whole name: `Opus 5` is not named by `Set model to Opus 5.5`,
 /// and `gpt-6` is not named by `gpt-6-mini`.
 fn names_value(line: &str, value: &str) -> bool {
+    text_after_value(line, value).is_some()
+}
+
+/// The lowercase text of `line` after the first place that holds `value` as a whole name.
+fn text_after_value(line: &str, value: &str) -> Option<String> {
     let value = prefix_chars(value, MAX_CONFIRMATION_VALUE_LOWER_CHARS);
     if value.is_empty() {
-        return false;
+        return None;
     }
     let line = prefix_chars(line, MAX_CONFIRMATION_LINE_CHARS).to_lowercase();
-    line.match_indices(value).any(|(start, matched)| {
-        let Some(after) = line.get(start + matched.len()..) else {
-            return false;
-        };
+    line.match_indices(value).find_map(|(start, matched)| {
+        let after = line.get(start + matched.len()..)?;
         let mut rest = after.chars();
-        match rest.next() {
+        let whole = match rest.next() {
             None => true,
             Some('.') => !rest.next().is_some_and(char::is_alphanumeric),
             Some(next) => !(next.is_alphanumeric() || matches!(next, '-' | '_')),
-        }
+        };
+        whole.then(|| after.to_owned())
     })
 }
 
@@ -218,11 +255,12 @@ pub fn plan_model_switch(
             steps.push(SwitchStep::Confirm(Confirmation {
                 question: Some(CLAUDE_SWITCH_QUESTION),
                 rejection: Some(CLAUDE_KEPT_MODEL),
-                ..confirmation("Set model to", &model.label)
+                ..confirmation(SET_MODEL, &model.label)
             }));
             if !effort.is_empty() {
+                steps.push(SwitchStep::Pause(DOUBLE_ESCAPE_GUARD));
                 steps.extend(command_steps(&format!("/effort {effort}")));
-                steps.push(confirm("Set effort level to", effort));
+                steps.push(confirm(SET_EFFORT, effort));
             }
             ModelSwitchPlan {
                 steps,
@@ -240,7 +278,10 @@ pub fn plan_model_switch(
                 SwitchStep::Send(command.into_bytes()),
             ];
             steps.extend([SwitchStep::Pause(CODEX_ENTER_DELAY), SwitchStep::Send(vec![ENTER])]);
-            steps.push(confirm("Model changed to", model_id));
+            steps.push(SwitchStep::Confirm(Confirmation {
+                other_levels: other_levels(&model.efforts, effort),
+                ..confirmation("Model changed to", model_id)
+            }));
             ModelSwitchPlan { steps, settings: None }
         }
         SyncPanelKind::Agy => {
@@ -260,7 +301,10 @@ pub fn plan_model_switch(
                 format!("{model_id}-{level}")
             };
             let mut steps = command_steps(&format!("/model {target}"));
-            steps.push(confirm("Model set to", &model.label));
+            steps.push(SwitchStep::Confirm(Confirmation {
+                other_levels: other_levels(&model.efforts, level),
+                ..confirmation("Model set to", &model.label)
+            }));
             ModelSwitchPlan {
                 steps,
                 settings: home_dir().map(|home| {
@@ -294,7 +338,7 @@ pub fn plan_claude_effort_switch(
         return Err(SwitchRefusal::UnknownEffort);
     }
     let mut steps = command_steps(&format!("/effort {effort}"));
-    steps.push(confirm("Set effort level to", effort));
+    steps.push(confirm(SET_EFFORT, effort));
     Ok(ModelSwitchPlan {
         steps,
         settings: claude_settings_path().map(|path| AgentSettingsFile::new(path, CLAUDE_SETTINGS_KEYS)),
@@ -313,6 +357,14 @@ fn command_steps(command: &str) -> Vec<SwitchStep> {
     ]
 }
 
+/// The levels of a model that a change to `requested` does not name. Without a level, any level confirms the change.
+fn other_levels(efforts: &[String], requested: &str) -> Vec<String> {
+    if requested.is_empty() {
+        return Vec::new();
+    }
+    efforts.iter().filter(|level| *level != requested).cloned().collect()
+}
+
 fn confirm(marker: &'static str, value: &str) -> SwitchStep {
     SwitchStep::Confirm(confirmation(marker, value))
 }
@@ -321,6 +373,7 @@ fn confirmation(marker: &'static str, value: &str) -> Confirmation {
     Confirmation {
         marker,
         value: prefix_chars(value, MAX_CONFIRMATION_VALUE_CHARS).to_owned(),
+        other_levels: Vec::new(),
         timeout: CONFIRM_TIMEOUT,
         question: None,
         rejection: None,
