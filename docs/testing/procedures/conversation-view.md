@@ -3070,7 +3070,7 @@ board for the run before and the run after.
       position of a row in the middle of the view. Press Ctrl+F, and then Esc.
       Result: the find bar covers the upper text. The noted row does not move
       when the bar opens or closes.
-  16. Scroll to the first message of an away panel.
+  16. Scroll to the first message of the conversation.
       Result: free space separates **No earlier messages** from the first
       message.
 
