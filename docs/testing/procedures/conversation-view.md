@@ -2476,20 +2476,21 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-133** Check the open Codex form (CONV-128).
   1. Follow steps 1 to 5 of CV-132 with the stand-in at 120 columns.
      After **Answer**, read the end of the reply in **Conversation**.
-     The reply ends before the queue. **Question in Terminal** has `1 of 2`,
-     `Which color?`, `2. Gold` and the submit row. Scroll within the
-     card if necessary. There are no clickable choices.
-  2. Select **Open terminal view**. Check the position, choices and
-     selected row against the card. The draft stays in the composer
-     when you return to **Conversation**.
-  3. Repeat with the invented badge questions in step 9 of CV-132.
-     Answer the first in **Terminal**. Check that the submitted answer
-     survives and the next numbered form stays inside its card.
-     Finish the questions. Check the next reply and unsent draft.
-  4. Repeat step 17 of CV-132 and click **Answer**.
-     Result: **Question in Terminal** has `Which fruit?`, the choices and
-     the submit row without a position. The reply contains no queue,
-     question or status.
+     Result: the reply ends before the queue. The card has `Question 1 of
+     2`, `Which color?` and the choices as buttons. The draft stays.
+  2. Select **Terminal**. Check the question, the choices and the row with
+     the cursor against the card. Go back to **Conversation**.
+     Result: the numbers of the choices agree. The draft stays.
+  3. Repeat with the invented badge questions in step 9 of CV-132 and a real
+     Codex 0.179 agent. Choose the second choice of the first question in
+     the card. Type an own answer for the second question and push `Enter`.
+     Result: Codex shows the second choice and the own answer after `↪ Re:`.
+     No answer goes to a different question.
+  4. Repeat step 17 of CV-132 and click **Answer**. Type an own answer in
+     **Terminal** in the `Other` row, and do not submit it. Go back to
+     **Conversation**.
+     Result: the choices stay available. The card takes no second own
+     answer. The reply contains no queue, question or status.
   5. Run both regression checks.
 
      ```sh

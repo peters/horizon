@@ -109,6 +109,10 @@ screen.
 
 - `queue-after-message` is a waiting question directly below the message.
 - `queue-long-60-columns` is a waiting question with choices of several rows.
+- `form*` is the form after `Shift+Left`. In `form-other-*` the cursor is on
+  the `Other` row, which is empty or holds typed text of one or two rows.
+  `form-first-of-two` and `form-last-of-two` have a position row.
+  `form-answered` is the screen after the answer. See `CONV-128`.
 
 ## Agy 1.6.2 forms
 

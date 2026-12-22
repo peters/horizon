@@ -2886,7 +2886,8 @@ open. A blocking choice card would take keys that belong to a new message.
   of the terminal, so a reader of the document must not find the notice
   from its words. A remaining partial preview, a fence,
   tool output and a plain-text copy keep their text.
-  A fully opened form has the title **Question in Terminal**.
+  A fully opened form is a question card, or a read-only card with the
+  title **Question in Terminal** (`CONV-128`).
 - A Device Sync client without a terminal keyboard cannot press the
   shortcut of the notice (SYNC-170). The home sends the count in
   `ConversationBlock.waiting_questions` (field `7`) on the divider block.
@@ -2938,8 +2939,9 @@ open. A blocking choice card would take keys that belong to a new message.
   `Enter` checks as a new prompt. Check the same group again before
   the delayed key. An interrupt, a different group, unread output or
   an open form cancels the key. The message has no option digit.
-  Use **Terminal** to answer the questions. On an away desktop,
-  the form can switch the panel to the terminal fallback.
+  Answer the questions in the card of the open form (`CONV-128`). When
+  the form is not proven, use **Terminal**. On an away desktop, such a
+  form can switch the panel to the terminal fallback.
 - The question list scrolls in the same space as the body of other cards.
   The title and **Answer** stay outside the list. A countdown update
   keeps the scroll position. A different group cancels a held click.
@@ -2979,9 +2981,44 @@ checks.
 
 #### The open Codex form (CONV-128)
 
-The open form already has a read-only card with **Open terminal view**.
-Copying its choices into the preceding reply changes who appears to have
-said them. Keep that card and stop the reply at the queue marker.
+Before, the open form had only a read-only card with **Open terminal
+view**. After **Answer**, the person had to go to **Terminal** to choose.
+On an away device without a terminal there was no answer at all. Thus
+the open form of Codex 0.179 is a question card with its choices when
+the screen proves the form. The proof is all of these items:
+
+- the queue marker, one empty row, and an optional dim position such as
+  `1 of 2`;
+- the question in the color of the queue, with an indent of two spaces;
+- choices with consecutive numbers from 1, exactly one of them with the
+  cursor in bold, and `Other` as the last choice;
+- the complete submit, skip and navigation keys in bold, and nothing
+  below them.
+
+The keys were tried in Codex 0.179.0:
+
+- The digit of a choice chooses it and submits it. One write holds one
+  digit, thus a click cannot choose a different row.
+- On the `Other` row a digit is text. The card then writes `Up`
+  (`\x1b[A`) and the digit in one write.
+- An own answer writes the digit of `Other` and the bracketed paste in
+  one write. `Enter` chooses the row with the cursor. Thus the `\r` goes
+  out only when the terminal shows the same question with the cursor on
+  the `Other` row. The check runs for not more than 3 seconds. Without
+  this proof, no `\r` goes out, the draft comes back, and the card shows
+  why.
+- When the `Other` row already holds text, the card takes no own answer,
+  because a second paste would join the first one.
+- The position is a label. It is not a button, because Codex uses
+  different keys for the first and the last question.
+- `Esc` closes the form and does not stop the agent, so the card shows
+  no **Stop**.
+
+A screen that is surely the open form but does not prove each choice
+keeps the read-only card **Question in Terminal**. Copying the choices
+into the preceding reply changes who appears to have said them. Thus
+the reply always stops at the queue marker. The rules below apply to
+the read-only card.
 
 Read the original rows before menu cleanup removes a selected option.
 Require an exact, uncut match to the trailing fallback text, a valid
@@ -2996,7 +3033,7 @@ empty and shows only the submit, skip and main prompt hints. Accept this
 form with two empty rows below the queue marker. A question text that
 contains ` of ` is not a position. A cut menu or different shortcuts
 can still leave extra text in the reply. The terminal stays available
-for answering. The reader adds no buttons, input bytes or wire fields.
+for answering. The question card uses the wire fields that exist.
 
 #### One send at a time in each composer (CONV-23)
 
@@ -4273,6 +4310,14 @@ Try the button while the status symbol moves. The two local redraw tests
 limit the number of layout passes to one to exercise the case where
 the reader finishes in a later frame. They check the exact bytes and
 the draft, including a digit typed during the check.
+
+For the question card of CONV-128, run
+`cargo nextest run -p horizon-conversation -p horizon-core -- codex_queue_form`.
+The tests read recorded Codex 0.179.0 screens. Each choice writes its own
+digit. An own answer gets its `Enter` only on the `Other` row. The boundary
+cases are a cursor on a choice, a different question, the waiting group and a
+closed form: no `Enter` goes out and the draft stays. A form with a changed row
+gives no choices.
 
 For CONV-128, follow [CV-133](../testing/procedures/conversation-view.md).
 Compare the reply before and after the form opens. Check the fallback

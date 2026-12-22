@@ -47,10 +47,10 @@ pub enum ExpectedPanelStates {
     /// cards; `Fallback` is accepted only for the follow-up step of a
     /// free-text submit that was already validated against `initial_form`.
     FreeTextQuestionEdit { initial_form: QuestionCardForm },
-    /// The same multi-select question as `form`, with the terminal cursor on a
-    /// `row` where Enter submits and does not tick an option. The step waits a
+    /// The same question as `form`, with the terminal cursor on a `row` where
+    /// Enter submits and neither ticks nor chooses an option. The step waits a
     /// short time for the terminal to show that row.
-    MultiSelectRow { form: QuestionCardForm, row: QuestionFocus },
+    QuestionRow { form: QuestionCardForm, row: QuestionFocus },
     /// Exact single state match.
     Exact(PanelAgentState),
 }
@@ -76,8 +76,8 @@ impl ExpectedPanelStates {
                 | PanelAgentState::Exited
                 | PanelAgentState::AlternateScreen => false,
             },
-            Self::MultiSelectRow { form, row } => {
-                matches!(current, PanelAgentState::QuestionOpen(now) if form.is_same_multi_select(now) && now.focus() == row)
+            Self::QuestionRow { form, row } => {
+                matches!(current, PanelAgentState::QuestionOpen(now) if form.is_same_question(now) && now.focus() == row)
             }
             Self::Exact(expected) => current == expected,
         }
@@ -89,7 +89,7 @@ impl ExpectedPanelStates {
     pub fn can_follow(self, current: PanelAgentState) -> bool {
         matches!(
             (self, current),
-            (Self::MultiSelectRow { form, .. }, PanelAgentState::QuestionOpen(now)) if form.is_same_multi_select(now)
+            (Self::QuestionRow { form, .. }, PanelAgentState::QuestionOpen(now)) if form.is_same_question(now)
         )
     }
 

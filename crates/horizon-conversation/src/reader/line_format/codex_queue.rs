@@ -1,5 +1,6 @@
 //! CONV-127 and CONV-128. A waiting group owns a question card. An open
-//! group already has a read-only fallback, so it only ends the reply.
+//! group that is not a question card (`codex_queue_form`) already has a
+//! read-only fallback, so it only ends the reply.
 
 use super::codex_status::{MAX_DETAIL_ROWS, detail_rows, live_status_rows, status_text};
 use super::codex_tool_rows::is_program_bold;
@@ -28,6 +29,8 @@ pub(super) fn tail_margin(body: &[String]) -> usize {
     }
 }
 
+pub(super) const QUEUE_MARKER: &str = "• Queued follow-up inputs";
+
 struct Previews {
     start: usize,
     questions: Vec<String>,
@@ -50,9 +53,7 @@ impl QuestionTail {
             return None;
         };
         let box_start = locate_codex_composer_span(terminal, lines)?.box_start;
-        if hint != "    shift+← to answer"
-            || header != "• Queued follow-up inputs"
-            || !box_follows(terminal, lines, end, box_start)
+        if hint != "    shift+← to answer" || header != QUEUE_MARKER || !box_follows(terminal, lines, end, box_start)
         {
             return None;
         }
@@ -134,7 +135,7 @@ impl QuestionTail {
         };
         let queue = question_row.checked_sub(3)?;
         if queue >= end
-            || lines[queue] != "• Queued follow-up inputs"
+            || lines[queue] != QUEUE_MARKER
             || !lines[queue + 1..header].iter().all(String::is_empty)
             || count > DocumentLimits::MAX_QUESTION_TABS
             || position >= count
@@ -285,6 +286,23 @@ impl QuestionTail {
     }
 }
 
+/// First row of the open group whose marker is at `queue`: the previews of its
+/// questions, or a single proved status. `place` is the number of the open
+/// question and the count. An unrelated preview stays in the reply.
+pub(super) fn open_group_start(
+    terminal: &[TerminalLine],
+    lines: &[String],
+    queue: usize,
+    question: &[String],
+    (number, count): (usize, usize),
+) -> usize {
+    match QuestionTail::previews(terminal, lines, queue, queue + 1, count, "") {
+        Some(Previews { start, questions, .. }) if same_question(question, &questions[number - 1]) => start,
+        Some(_) => queue,
+        None => standalone_activity(terminal, lines, queue, queue + 1).unwrap_or(queue),
+    }
+}
+
 // No preview to match. Keep the entire earlier paragraph, including
 // tool summaries, and remove only a single proved status and its gap.
 fn standalone_activity(terminal: &[TerminalLine], lines: &[String], queue: usize, end: usize) -> Option<usize> {
@@ -381,7 +399,7 @@ fn parse_count(row: &str) -> Option<(usize, Option<u16>)> {
     (count > 0 && count <= DocumentLimits::MAX_QUESTION_TABS && unit == expected).then_some((count, seconds_left))
 }
 
-fn decimal(value: &str) -> Option<u16> {
+pub(super) fn decimal(value: &str) -> Option<u16> {
     if !value.bytes().all(|b| b.is_ascii_digit()) || (value.len() > 1 && value.starts_with('0')) {
         return None;
     }

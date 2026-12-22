@@ -10,12 +10,12 @@ use crate::reader::input::{CellAttributes, TerminalLine, is_chromatic_color};
 use crate::reader::raw::{RawQuestionForm, RawQuestionOption, RawQuestionTab};
 
 /// The digits `1` to `9` are the only keys that select an option.
-const MAX_OPTIONS: usize = 9;
+pub(super) const MAX_OPTIONS: usize = 9;
 /// A narrow panel wraps the options over many rows.
-const MAX_FORM_ROWS: usize = 120;
+pub(super) const MAX_FORM_ROWS: usize = 120;
 /// Two cells before the text and one free row above and below it.
 const INDENT: &str = "  ";
-const OPTION_TEXT_INDENT: &str = "       ";
+pub(super) const OPTION_TEXT_INDENT: &str = "       ";
 /// Codex adds this option to each question. Its description names a key of
 /// the terminal that a card does not have.
 const NONE_LABEL: &str = "None of the above";
@@ -138,7 +138,7 @@ fn read_options(terminal: &[TerminalLine], rows: &[String]) -> Option<(Vec<RawQu
 
 /// `  › 1. label` at the cursor and `    1. label` elsewhere. Return whether
 /// the cursor is there and the place of the label.
-fn option_start(row: &str, number: usize) -> Option<(bool, usize)> {
+pub(super) fn option_start(row: &str, number: usize) -> Option<(bool, usize)> {
     let (has_cursor, rest) = if let Some(rest) = row.strip_prefix("  \u{203a} ") {
         (true, rest)
     } else {
@@ -211,7 +211,7 @@ impl OptionRows {
 
 /// Join wrapped rows. A narrow column can also break between a word and its
 /// punctuation.
-fn join_rows<'a>(rows: impl Iterator<Item = Option<&'a str>>) -> Option<String> {
+pub(super) fn join_rows<'a>(rows: impl Iterator<Item = Option<&'a str>>) -> Option<String> {
     let mut text = String::new();
     for row in rows {
         let row = row?.trim();

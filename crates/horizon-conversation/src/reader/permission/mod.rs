@@ -28,6 +28,7 @@ use body::{
 use rows::{has_question_frame, join_wrapped_labels, without_command_gutter};
 
 pub(crate) use agy::{AgyForm, AgyFormContent, open_agy_form};
+pub(crate) use body::terminal_question;
 
 const TAIL_SCAN_LIMIT: usize = 80;
 

@@ -40,6 +40,7 @@ mod codex_cut_prompt;
 mod codex_question_form;
 mod codex_question_history;
 mod codex_queue;
+mod codex_queue_form;
 mod codex_rows;
 mod codex_status;
 mod codex_tool_header;
