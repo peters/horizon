@@ -1,16 +1,16 @@
-//! Full-window `HorizonApp` regression tests for the rule that keyboard focus
-//! never changes the composer height: only the visual lines of the draft do.
+//! Full-window `HorizonApp` regression tests for composer focus-height sizing:
+//! 1 line when unfocused and empty, at least 3 lines when focused or holding a
+//! draft, and growing with draft lines up to the panel-clamped maximum.
 
 use std::fmt::Write as _;
 
-use egui::{Event, FullOutput, Pos2, Rect};
+use egui::{FullOutput, Pos2, Rect};
 use horizon_core::{PanelId, PanelKind};
 
 use super::focus_height::{
     assert_list_flush_above_composer, panel_field_text, pointer_step, quiet_conversation_app, wait_for_panels_settled,
 };
 use super::{HorizonApp, add_capturing_panel, find_text_rect, frame};
-use crate::conversation_composer::ComposerWidgetState;
 
 const COMPOSER_BOTTOM_MARGIN: f32 = 12.0;
 const LAST_ROW: &str = "Turn 12 verified";
@@ -48,6 +48,7 @@ struct DrawnLayout {
     composer: Rect,
     transcript: Rect,
     last_row: Rect,
+    placeholder: Option<Rect>,
 }
 
 fn drawn_layout(app: &HorizonApp, panel_id: PanelId, out: &FullOutput, label: &str) -> DrawnLayout {
@@ -59,6 +60,7 @@ fn drawn_layout(app: &HorizonApp, panel_id: PanelId, out: &FullOutput, label: &s
             .unwrap_or_else(|| panic!("{label}: composer rect")),
         transcript: app.panel_render_caches.conversation_views[&panel_id].last_scroll_rect(),
         last_row: find_text_rect(out, LAST_ROW).unwrap_or_else(|| panic!("{label}: last transcript row visible")),
+        placeholder: find_text_rect(out, PLACEHOLDER),
     }
 }
 
@@ -87,45 +89,6 @@ fn assert_layout_unchanged(now: DrawnLayout, rest: DrawnLayout, label: &str) {
         rest.last_row,
         now.last_row
     );
-}
-
-struct Probe<'a> {
-    ctx: &'a egui::Context,
-    app: &'a mut HorizonApp,
-    panel_id: PanelId,
-    rest: DrawnLayout,
-}
-
-impl Probe<'_> {
-    /// Run one frame and assert that it drew the rest layout.
-    fn step(&mut self, events: Vec<Event>, label: &str) {
-        let out = frame(self.ctx, self.app, events);
-        let now = drawn_layout(self.app, self.panel_id, &out, label);
-        assert_layout_unchanged(now, self.rest, label);
-        assert_list_flush_above_composer(self.app, self.panel_id, label);
-    }
-
-    /// Press, hold and release the primary button at `pos`, one frame each,
-    /// then two frames without input.
-    fn click(&mut self, pos: Pos2, label: &str) {
-        self.step(pointer_step(pos, true), &format!("{label}: press"));
-        self.step(Vec::new(), &format!("{label}: hold"));
-        self.step(pointer_step(pos, false), &format!("{label}: release"));
-        self.step(Vec::new(), &format!("{label}: frame 1 after release"));
-        self.step(Vec::new(), &format!("{label}: frame 2 after release"));
-    }
-
-    fn composer(&mut self) -> &mut ComposerWidgetState {
-        self.app
-            .panel_render_caches
-            .conversation_composers
-            .get_mut(&self.panel_id)
-            .expect("composer")
-    }
-
-    fn has_focus(&self) -> bool {
-        self.app.panel_render_caches.conversation_composers[&self.panel_id].has_focus(self.ctx)
-    }
 }
 
 fn settled_long_panel(ctx: &egui::Context, app: &mut HorizonApp) -> PanelId {
@@ -163,7 +126,7 @@ fn set_draft_and_focus(ctx: &egui::Context, app: &mut HorizonApp, panel_id: Pane
 }
 
 #[test]
-fn focus_in_and_out_of_an_empty_composer_keeps_every_frame_at_the_rest_layout() {
+fn focus_in_and_out_of_an_empty_composer_grows_to_three_lines_and_collapses_cleanly() {
     let (_temp, ctx, mut app) = quiet_conversation_app();
     let panel_id = settled_long_panel(&ctx, &mut app);
     let (shell_id, _) = add_capturing_panel(&mut app, PanelKind::Shell, b"$ ", [840.0, 40.0], [320.0, 220.0]);
@@ -173,6 +136,7 @@ fn focus_in_and_out_of_an_empty_composer_keeps_every_frame_at_the_rest_layout() 
     let rest_out = frame(&ctx, &mut app, Vec::new());
     let rest = drawn_layout(&app, panel_id, &rest_out, "rest");
     let line_h = panel_field_text(&ctx, &app, panel_id).line_height;
+    let focused_min_h = 3.0 * line_h;
     assert!(
         (rest.field_height - line_h).abs() < 0.01,
         "rest field is 1 line ({line_h}), got {}",
@@ -180,69 +144,71 @@ fn focus_in_and_out_of_an_empty_composer_keeps_every_frame_at_the_rest_layout() 
     );
     let field_pos = find_text_rect(&rest_out, PLACEHOLDER).expect("placeholder").center();
     let transcript_pos = Pos2::new(rest.transcript.center().x, rest.transcript.min.y + 24.0);
-    let band_pos = Pos2::new(rest.composer.center().x, rest.composer.min.y - 2.0);
 
-    let mut probe = Probe {
-        ctx: &ctx,
-        app: &mut app,
-        panel_id,
-        rest,
+    let assert_field_lines = |app: &HorizonApp, out: &FullOutput, expected_h: f32, label: &str| {
+        let now = drawn_layout(app, panel_id, out, label);
+        assert!(
+            (now.field_height - expected_h).abs() < 0.01,
+            "{label}: expected field height {expected_h}, got {}",
+            now.field_height
+        );
+        assert_list_flush_above_composer(app, panel_id, label);
+        let placeholder = now.placeholder.expect("placeholder visible");
+        assert!(
+            now.last_row.max.y <= placeholder.min.y,
+            "{label}: last transcript row {:?} must stay above composer placeholder {:?}",
+            now.last_row,
+            placeholder
+        );
+        now
     };
-    assert!(!probe.has_focus(), "precondition: the composer starts without focus");
 
-    // Pointer path: click in, click out, click in.
-    probe.click(field_pos, "click into the empty field");
-    assert!(probe.has_focus(), "a click into the field gives it keyboard focus");
-    probe.click(transcript_pos, "click on the transcript");
-    probe.composer().release_focus(&ctx);
-    probe.step(Vec::new(), "focus released");
-    probe.step(Vec::new(), "frame after focus released");
-    assert!(!probe.has_focus(), "the composer lost keyboard focus");
-    probe.click(field_pos, "second click into the empty field");
-    assert!(probe.has_focus(), "the second click gives keyboard focus again");
+    // Click into the empty field -> grows to 3 lines while keeping the last row visible.
+    let _ = frame(&ctx, &mut app, pointer_step(field_pos, true));
+    let _ = frame(&ctx, &mut app, pointer_step(field_pos, false));
+    let focused_out = frame(&ctx, &mut app, Vec::new());
+    assert!(app.panel_render_caches.conversation_composers[&panel_id].has_focus(&ctx));
+    let focused_layout = assert_field_lines(&app, &focused_out, focused_min_h, "focused empty field");
+    assert!(focused_layout.composer.height() > rest.composer.height() + 30.0);
 
-    // A press on an action row button while the field has focus.
-    let send_pos = probe
-        .composer()
-        .last_send_button_screen_rect()
-        .map(|rect| rect.center());
-    if let Some(send_pos) = send_pos {
-        probe.click(send_pos, "click on Send with an empty draft");
-    }
+    // Click on the transcript -> focus leaves and the empty field returns to 1 line.
+    let _ = frame(&ctx, &mut app, pointer_step(transcript_pos, true));
+    let _ = frame(&ctx, &mut app, pointer_step(transcript_pos, false));
+    let blurred_out = frame(&ctx, &mut app, Vec::new());
+    assert!(!app.panel_render_caches.conversation_composers[&panel_id].has_focus(&ctx));
+    let blurred_layout = assert_field_lines(&app, &blurred_out, line_h, "blurred empty field");
+    assert_layout_unchanged(blurred_layout, rest, "blur returns to exact rest layout");
 
-    // A press in the composer band outside the text field.
-    probe.composer().release_focus(&ctx);
-    probe.step(Vec::new(), "focus released before the band press");
-    probe.click(band_pos, "click in the gap above the composer");
+    // Programmatic focus request grows immediately on the same frame.
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer")
+        .request_focus();
+    let req_out = frame(&ctx, &mut app, Vec::new());
+    assert!(app.panel_render_caches.conversation_composers[&panel_id].has_focus(&ctx));
+    assert_field_lines(&app, &req_out, focused_min_h, "programmatic focus request");
 
-    // Programmatic focus request, as a why strip action or a view switch makes.
-    probe.composer().release_focus(&ctx);
-    probe.step(Vec::new(), "focus released before the focus request");
-    probe.composer().request_focus();
-    probe.step(Vec::new(), "focus requested");
-    probe.step(Vec::new(), "frame after focus requested");
-    assert!(probe.has_focus(), "the focus request gives keyboard focus");
-
-    // Panel focus leaves for another panel and returns.
-    probe.app.focus_panel_and_sync_composer(shell_id);
-    probe.step(Vec::new(), "another panel focused");
-    probe.step(Vec::new(), "frame after another panel focused");
-    probe.app.focus_panel_and_sync_composer(panel_id);
-    probe.step(Vec::new(), "panel focused again");
-    probe.step(Vec::new(), "frame after panel focused again");
+    // Switching panel focus away collapses to 1 line, and returning grows back to 3 lines.
+    app.focus_panel_and_sync_composer(shell_id);
+    let away_out = frame(&ctx, &mut app, Vec::new());
+    assert_field_lines(&app, &away_out, line_h, "panel focus moved away");
+    app.focus_panel_and_sync_composer(panel_id);
+    let back_out = frame(&ctx, &mut app, Vec::new());
+    assert_field_lines(&app, &back_out, focused_min_h, "panel focus returned");
 }
 
 #[test]
-fn draft_lines_alone_set_the_field_height_with_and_without_focus() {
+fn draft_keeps_minimum_three_lines_with_and_without_focus() {
     let (_temp, ctx, mut app) = quiet_conversation_app();
     let panel_id = settled_long_panel(&ctx, &mut app);
     let line_h = panel_field_text(&ctx, &app, panel_id).line_height;
 
     for (label, text, lines) in [
-        ("empty draft", "", 1.0_f32),
-        ("1-line draft", "Check the tide table", 1.0),
-        ("2-line draft", "Check the tide table\nand the harbour log", 2.0),
+        ("1-line draft", "Check the tide table", 3.0_f32),
+        ("2-line draft", "Check the tide table\nand the harbour log", 3.0),
         ("3-line draft", "Line one\nLine two\nLine three", 3.0),
+        ("4-line draft", "Line one\nLine two\nLine three\nLine four", 4.0),
     ] {
         let mut drawn = Vec::new();
         for focused in [true, false, true] {

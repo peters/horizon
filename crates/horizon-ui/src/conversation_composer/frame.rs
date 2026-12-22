@@ -233,7 +233,8 @@ pub(super) fn show_active_card(
     input: CardInput<'_>,
     layout: &ComposerFrameLayout,
     actions: &mut Vec<ComposerAction>,
-) {
+) -> bool {
+    let actions_before = actions.len();
     let CardInput {
         enabled,
         option_keys_disabled,
@@ -317,6 +318,9 @@ pub(super) fn show_active_card(
     if !settled {
         ui.ctx().request_repaint();
     }
+    actions[actions_before..]
+        .iter()
+        .any(|action| !matches!(action, ComposerAction::SwitchToTerminal))
 }
 
 /// The composer while an open card has the panel body alone: no field, no
@@ -337,9 +341,17 @@ pub(super) fn hide_composer_frame(ui: &Ui, state: &mut ComposerWidgetState, text
     Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ComposerFrameFlags {
+    pub(super) show_refusal: bool,
+    pub(super) enabled: bool,
+    pub(super) was_focused: bool,
+    pub(super) card_acted: bool,
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "composer frame painter takes widget state, props, focus snapshot, single-source frame layout, and output"
+    reason = "composer frame painter takes widget state, props, frame flags, single-source frame layout, and output"
 )]
 pub(super) fn show_composer_frame(
     ui: &mut Ui,
@@ -347,14 +359,18 @@ pub(super) fn show_composer_frame(
     props: &ComposerProps<'_>,
     text_edit_id: Id,
     placeholder: &str,
-    show_refusal: bool,
-    enabled: bool,
-    was_focused: bool,
+    flags: ComposerFrameFlags,
     mut frame_layout: ComposerFrameLayout,
     output: &mut ComposerOutput,
 ) -> Rect {
+    let ComposerFrameFlags {
+        show_refusal,
+        enabled,
+        was_focused,
+        card_acted,
+    } = flags;
     let focused_now =
-        ui.memory(|mem| mem.has_focus(text_edit_id)) || (state.model_picker.is_open() && frame_layout.focus_cue);
+        ui.memory(|mem| mem.has_focus(text_edit_id)) || (state.model_picker.is_open() && frame_layout.height_focused);
     let mut frame = composer_container_frame(focused_now, enabled, props.file_drop_hovered);
     let plain_editor = props.plain_editor(state);
     let had_draft = !state.draft.is_empty();
@@ -437,7 +453,7 @@ pub(super) fn show_composer_frame(
             &row_props,
             &row_result,
             ActionRowClickContext {
-                focus_cue: frame_layout.focus_cue,
+                height_focused: frame_layout.height_focused,
                 panel_active: props.active,
                 insert_slash,
             },
@@ -445,7 +461,9 @@ pub(super) fn show_composer_frame(
         );
 
         let keep_press = props.send_click_blocked || receiving_image || state.has_unsent_drafts();
-        if was_focused && enabled && row_result.keeps_focus(ui, keep_press) {
+        let keep_card_focus =
+            card_acted && (was_focused || frame_layout.height_focused) && !state.model_picker.is_open();
+        if enabled && ((was_focused && row_result.keeps_focus(ui, keep_press)) || keep_card_focus) {
             ui.memory_mut(|mem| mem.request_focus(text_edit_id));
             lock_composer_focus(ui, text_edit_id);
         }
@@ -559,7 +577,7 @@ fn record_action_row_geometry(
 
 #[derive(Clone, Copy)]
 struct ActionRowClickContext {
-    focus_cue: bool,
+    height_focused: bool,
     panel_active: bool,
     insert_slash: bool,
 }
@@ -614,7 +632,7 @@ fn handle_action_row_clicks(
     if row_result.model_clicked && row_props.model_enabled {
         let opened = state.model_picker.toggle();
         if opened {
-            state.height.latch_picker_focus(click_ctx.focus_cue);
+            state.height.latch_picker_focus(click_ctx.height_focused);
         } else {
             state.height.clear_picker_lock();
             if click_ctx.panel_active {

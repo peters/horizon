@@ -152,14 +152,14 @@ fn rect_eq(a: Rect, b: Rect) -> bool {
         && (a.max.y - b.max.y).abs() < 0.01
 }
 
-fn assert_short_working_panel_clamp_and_stop_stability(ctx: &egui::Context, app: &mut HorizonApp) {
+fn assert_short_working_panel_clamp_and_stop_stability(ctx: &egui::Context, app: &mut HorizonApp, focused_rect: Rect) {
     let (short_id, short_writes) = add_capturing_panel(
         app,
         PanelKind::Claude,
         WORKING_CLAUDE_TRANSCRIPT,
         [40.0, -280.0],
-        // 76 pt head + 16 pt panel padding + 200 pt body: the empty composer is 1 line
-        // while why strip (34 pt) + status (28 pt) keep positive scroll height.
+        // 76 pt head + 16 pt panel padding + 200 pt body: focused composer clamps
+        // (60 < 69 pt) while why strip (34 pt) + status (28 pt) keep positive scroll height.
         [420.0, 292.0],
     );
     let _ = wait_for_doc(ctx, app, short_id);
@@ -180,12 +180,12 @@ fn assert_short_working_panel_clamp_and_stop_stability(ctx: &egui::Context, app:
         let _ = frame(ctx, app, Vec::new());
         // Working panels display the live status row between the scroll list and composer.
         assert_list_above_composer(app, short_id, "very short panel");
-        let short_line_h = panel_field_text(ctx, app, short_id).line_height;
-        let short_field_h = app.panel_render_caches.conversation_composers[&short_id].last_rendered_field_height();
-        assert!(
-            (short_field_h - short_line_h).abs() < 0.01,
-            "very short panel focused={focused}: expected 1 line {short_line_h}, got {short_field_h}"
-        );
+        let short_rect = app.panel_render_caches.conversation_composers[&short_id]
+            .last_drop_rect()
+            .expect("short");
+        if focused {
+            assert!(short_rect.height() < focused_rect.height());
+        }
         assert!(
             app.panel_render_caches.conversation_views[&short_id]
                 .last_scroll_rect()
@@ -217,7 +217,7 @@ fn horizon_app_focus_height_short_panel_and_press_release_stability() {
     );
     let _ = wait_for_doc(&ctx, &mut app, panel_id);
 
-    // 1. Focus release case (testing clicking back to focus): a click keeps the rest height.
+    // 1. Focus release case (testing clicking back to focus): rest height -> click grows immediately to 3 lines.
     {
         let comp = app
             .panel_render_caches
@@ -242,8 +242,8 @@ fn horizon_app_focus_height_short_panel_and_press_release_stability() {
         .expect("focused");
     assert!(app.panel_render_caches.conversation_composers[&panel_id].has_focus(&ctx));
     assert!(
-        rect_eq(focused_rect, rest_rect),
-        "focus must not change the composer rect: {rest_rect:?} -> {focused_rect:?}"
+        focused_rect.height() > rest_rect.height() + 30.0,
+        "focus click must grow composer to 3 lines: {rest_rect:?} -> {focused_rect:?}"
     );
     assert_list_flush_above_composer(&app, panel_id, "after focus click");
     let last_row = find_text_rect(&focus_out, "Turn 12 verified").expect("last row visible");
@@ -275,9 +275,9 @@ fn horizon_app_focus_height_short_panel_and_press_release_stability() {
         super::delivery::finish_single_submit(&ctx, &mut app, &writes);
     }
 
-    // 3. Very short working panel (292 pt outer -> 200 pt body): keeps the empty field at 1 line,
+    // 3. Very short working panel (292 pt outer -> 200 pt body): clamps focused height,
     //    leaves both status line and transcript visible, and keeps Stop fixed across press and release.
-    assert_short_working_panel_clamp_and_stop_stability(&ctx, &mut app);
+    assert_short_working_panel_clamp_and_stop_stability(&ctx, &mut app, focused_rect);
 }
 
 #[test]
@@ -408,6 +408,7 @@ fn assert_matrix_cell(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64
 
     let active = cell.panel_focused && cell.interactive;
     let pre_comp = &app.panel_render_caches.conversation_composers[&cell.panel_id];
+    let pre_has_focus = active && pre_comp.has_focus(ctx);
     let pre_wants = pre_comp.wants_focus();
     assert_eq!(
         pre_wants,
@@ -420,8 +421,9 @@ fn assert_matrix_cell(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64
     let field_text = panel_field_text(ctx, app, cell.panel_id);
     let line_h = field_text.line_height;
     let share_cap = (cell.body_height * 0.30).min(8.0 * line_h).max(line_h);
-    // Focus is not an input: every focus cell of the matrix expects the height of the draft lines.
-    let desired_lines = f32::from(u8::try_from(cell.draft_lines.clamp(1, 8)).expect("<= 8"));
+    let expected_focused = pre_has_focus || (active && pre_wants);
+    let min_lines = if expected_focused || cell.draft_lines > 0 { 3 } else { 1 };
+    let desired_lines = f32::from(u8::try_from(cell.draft_lines.max(min_lines).min(8)).expect("<= 8"));
     let expected_height = (desired_lines * line_h).min(share_cap).max(line_h);
     let comp = &app.panel_render_caches.conversation_composers[&cell.panel_id];
     let ctx_label = format!(
@@ -711,7 +713,8 @@ fn multiple_conversation_panels_with_one_focused_produce_zero_idle_repaints() {
     }
 
     let rest_h = panel_field_text(&ctx, &app, p3).line_height;
-    // Verify the 1-line height with and without focus and no empty band under the panels.
+    let focused_min_h = 3.0 * rest_h;
+    // Verify the 3-line focused height on p3 and 1-line rest height on unfocused panels.
     let c3 = &app.panel_render_caches.conversation_composers[&p3];
     assert!(
         c3.has_focus(&ctx) && !c3.wants_focus(),
@@ -720,7 +723,7 @@ fn multiple_conversation_panels_with_one_focused_produce_zero_idle_repaints() {
         c3.wants_focus(),
         app.board.focused
     );
-    assert!((c3.last_rendered_field_height() - rest_h).abs() < 0.01);
+    assert!((c3.last_rendered_field_height() - focused_min_h).abs() < 0.01);
     assert_list_flush_above_composer(&app, p3, "focused panel 3");
 
     for (label, id) in [("unfocused panel 1", p1), ("unfocused panel 2", p2)] {
@@ -769,11 +772,13 @@ fn multiple_conversation_panels_with_one_focused_produce_zero_idle_repaints() {
         assert_eq!(c.field_settle_repaint_count(), 0);
     }
 
-    // Switching focus to panel 2 keeps all three fields at 1 line on the same frame.
+    // Switching focus to panel 2 grows panel 2 to 3 lines and collapses panel 3 cleanly on the same frame.
     app.focus_panel_and_sync_composer(p2);
     let _ = run_idle_step(&ctx, &mut app, &mut clock, false);
     assert!(app.panel_render_caches.conversation_composers[&p2].has_focus(&ctx));
-    assert!((app.panel_render_caches.conversation_composers[&p2].last_rendered_field_height() - rest_h).abs() < 0.01);
+    assert!(
+        (app.panel_render_caches.conversation_composers[&p2].last_rendered_field_height() - focused_min_h).abs() < 0.01
+    );
     assert!((app.panel_render_caches.conversation_composers[&p3].last_rendered_field_height() - rest_h).abs() < 0.01);
     assert!((app.panel_render_caches.conversation_composers[&p1].last_rendered_field_height() - rest_h).abs() < 0.01);
     for id in [p1, p2, p3] {

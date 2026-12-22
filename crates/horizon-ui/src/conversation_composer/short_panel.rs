@@ -8,7 +8,8 @@ use horizon_core::{ComposerVisibleMessages, PanelAgentState, plan_composer_messa
 use super::attachments::{AttachmentTrayResult, show_attachment_tiles};
 use super::card_space::CardMeasure;
 use super::focus_height::{
-    AttachmentTrayLayout, ComposerFieldLayout, ComposerFrameLayout, ComposerLayoutInput, attachment_tray_layout,
+    AttachmentTrayLayout, ComposerFieldLayout, ComposerFrameLayout, ComposerLayoutInput, MAX_FIELD_LINES,
+    REST_FIELD_LINES, attachment_tray_layout,
 };
 use super::paint::{COMPOSER_MARGIN, CTRL_SIZE, SECTION_GAP, TILE_SIZE};
 use super::space_order::{Flex, SpaceDemand, SpacePlan, TrayMode, plan_space};
@@ -140,6 +141,7 @@ fn show_inline_notice(ui: &mut Ui, text: &str, fit: bool) {
 /// The height is a whole number of lines and at least one line.
 pub(super) fn fit_field_to_plan(
     want: ComposerFieldLayout,
+    draft_lines: usize,
     planned_height: f32,
     line_height: f32,
 ) -> ComposerFieldLayout {
@@ -152,10 +154,12 @@ pub(super) fn fit_field_to_plan(
         return want;
     };
     let height = ((planned_height / line_height).floor() * line_height).max(line_height);
+    let content_lines = draft_lines.clamp(REST_FIELD_LINES, MAX_FIELD_LINES + 1);
+    let content_height = f32::from(u8::try_from(content_lines).unwrap_or(u8::MAX)) * line_height;
     ComposerFieldLayout {
         height,
         max_height: want.max_height.min(height),
-        is_scrolling: true,
+        is_scrolling: content_height > height,
     }
 }
 

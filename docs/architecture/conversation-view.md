@@ -2116,27 +2116,27 @@ can still flag the form as an approval. An older hub can drop the flag.
 
 The conversation view has a text field below the conversation.
 
-- `Enter` sends. `Shift+Enter` adds a line. One pure height rule
-  (`conversation_composer::focus_height::composer_field_layout`) is evaluated
-  once per frame via `ComposerWidgetState::plan_frame_layout` and passed to
-  both the panel body height reservation and the composer widget, with no
-  animation loop. Keyboard focus is not an input of the height rule.
+- `Enter` sends. `Shift+Enter` adds a line. One pure focus rule
+  (`conversation_composer::focus_height::composer_focus_for_layout`) and one
+  pure height rule (`composer_field_layout`) are evaluated once per frame via
+  `ComposerWidgetState::plan_frame_layout` and passed to both the panel body
+  height reservation and the composer widget, with no animation loop.
   One `FieldText` per frame (from `text_layout` in `conversation_view::style`
   and the frame's `pixels_per_point`, with `line_height` rounded to a whole
   pixel via `round(1.5 * size * pixels_per_point) / pixels_per_point`, falling
   back to `1.0` when `pixels_per_point` is not finite or not above `0`) sets the
   typed text, hint text, and line height of the field, while composer controls
-  keep their size. The field is 1 line tall when the draft is empty or has 1
-  visual line, with focus and without focus. The field grows line by line with
-  the visual lines of the draft
-  up to `min(8 lines, 30 % of panel body height)` (floored at 1 line on very
-  short panels), then scrolls inside. A focus change never changes the field
-  height, so a click into the field or out of it does not move the transcript.
-  The focus ring and the caret show focus. Because the 30 % share stays fixed,
-  showing all 8 lines without scrolling requires a panel body at least 613
-  points tall at 15-point text (1 pixel per point) and 720 points tall at
-  18-point text; shorter panels clamp at 30 % and scroll inside. A draft keeps
-  its height when focus leaves the field.
+  keep their size. The field is 1 line tall when unfocused and empty (including
+  unfocused or non-interactive panels with a pending focus request). When the
+  field has focus or holds a draft, it has a minimum height of 3 lines and grows
+  line by line with the visual lines of the draft up to
+  `min(8 lines, 30 % of panel body height)` (floored at 1 line on very short
+  panels), then scrolls inside when the draft content exceeds that height.
+  Because the 30 % share stays fixed, showing all 8 lines without scrolling
+  requires a panel body at least 613 points tall at 15-point text (1 pixel per
+  point) and 720 points tall at 18-point text; shorter panels clamp at 30 % and
+  scroll inside. A draft keeps its height when focus leaves the field; clearing
+  an unfocused draft returns the field to 1 line.
 
   In a field with focus, an edit can move the text cursor to a new line.
   A reduction in field height can also hide a line that was in view.
@@ -2150,18 +2150,19 @@ The conversation view has a text field below the conversation.
   draft has no effect on this rule. The composer caches
   the wrapped line count by text, wrap width, font size, and font atlas epoch so
   pointer-only frames do no text shaping and request no repaints, and one-frame
-  dynamic card or in-frame edit settle repaints are bounded to at most one extra
-  repaint. When the field grows, the transcript keeps its scroll anchor
-  (bottom-anchored in follow mode, pinned offset when scrolled up). **Stop**
-  and **Send** stay fixed under the pointer across a click. A press on
+  dynamic card or in-frame edit or focus settle repaints are bounded to at most
+  one extra repaint. When the field grows or shrinks, the transcript keeps its
+  scroll anchor (bottom-anchored in follow mode, pinned offset when scrolled
+  up). A press-to-release focus lock keeps **Stop** and **Send** fixed under the
+  pointer across a click, a model-picker focus lock keeps the height steady
+  while the picker is open, and clicking an open card button while focused keeps
+  focus in the composer so the card does not move under the pointer. A press on
   **Send** or **Stop** has no time limit: the release acts after a short press
   and after a long press, if the pointer is still on the control. A release
   away from the control does nothing
   (`long_press_on_send_sends_the_draft_on_release`,
   `long_press_on_stop_interrupts_on_release`,
-  `long_press_released_off_the_control_does_nothing`). One pure focus cue
-  (`composer_focus_cue`) keeps the focus ring steady while the model picker is
-  open; it does not change a height.
+  `long_press_released_off_the_control_does_nothing`).
 - The crate decides what a send writes to the terminal: one line and a
   carriage return, or a bracketed paste for more than one line, with the paths
   of attached files before the text. Each surface calls the same function.
