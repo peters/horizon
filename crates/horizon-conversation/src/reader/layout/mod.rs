@@ -4,6 +4,7 @@
 pub(crate) mod tables;
 
 mod code_groups;
+mod hook_output;
 mod indented;
 mod prose_row;
 mod text_rows;
@@ -210,17 +211,6 @@ fn is_not_code_head(ch: char) -> bool {
             | '╭'
             | '╰'
     )
-}
-
-fn is_preceded_by_codex_bullet(lines: &[String], idx: usize) -> bool {
-    let start = idx.saturating_sub(2);
-    (start..idx)
-        .rev()
-        .find(|&j| !lines[j].trim().is_empty())
-        .is_some_and(|prev| {
-            let trimmed = lines[prev].trim_start_matches(' ');
-            trimmed.starts_with("• ") || trimmed.starts_with("● ")
-        })
 }
 
 struct CodeRunItem {
@@ -536,21 +526,14 @@ fn mark_code(
         answers: ref answer_indices,
         prose_color,
         wrap,
-        code_style,
+        ..
     } = context;
-    let mut in_code = HashSet::new();
-    if code_style == CodeStyle::PartlyColored {
-        for group in code_groups::find(&out[..end], terminal_lines, context) {
-            group.mark(&mut out);
-            in_code.extend(group.rows);
-        }
-    }
-
+    let mut in_code = code_groups::mark_all(&mut out[..end], terminal_lines, context);
     let text = text_rows::find(&out[..end], terminal_lines, context);
 
     let mut run = CodeRunState::default();
     let mut prose = prose_row::ProseGroups::default();
-    let mut after_codex_hook_indent: Option<usize> = None;
+    let mut hook = hook_output::HookOutput::default();
 
     for i in 0..end {
         if text.breaks.contains(&i) {
@@ -564,7 +547,7 @@ fn mark_code(
         let is_answer = answer_indices.contains(&i);
         let marker_prefix = is_answer.then(|| agent_marker_prefix_len(&out[i])).flatten();
         if let Some(marker_len) = marker_prefix {
-            after_codex_hook_indent = None;
+            hook.end();
             run.flush(&mut out, &mut in_code);
             if let Some(item) = classify_marker_code_line(i, &out[i], marker_len, &terminal_lines[i], skip, prose_color)
             {
@@ -578,7 +561,7 @@ fn mark_code(
         let body = line.trim_start_matches(' ');
         let line_indent = line.len() - body.len();
         let Some(head) = body.chars().next() else {
-            after_codex_hook_indent = None;
+            hook.end();
             if run.last_is_answer() && (run.can_bridge_blank() || run.is_candidate_start()) {
                 run.pending_blanks.push(i);
             } else {
@@ -587,17 +570,9 @@ fn mark_code(
             continue;
         };
 
-        if body.starts_with("└ ") && line_indent > 0 && line_indent <= 4 && is_preceded_by_codex_bullet(&out, i) {
-            after_codex_hook_indent = Some(line_indent);
+        if hook.owns(&out, i, body, line_indent) {
             run.flush(&mut out, &mut in_code);
             continue;
-        }
-        if let Some(hook_indent) = after_codex_hook_indent {
-            if line_indent > hook_indent {
-                run.flush(&mut out, &mut in_code);
-                continue;
-            }
-            after_codex_hook_indent = None;
         }
 
         let reserved = is_reserved_head(head, body);

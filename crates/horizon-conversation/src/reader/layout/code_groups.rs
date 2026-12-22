@@ -6,11 +6,12 @@
 //! rows that touch each other. One proven row makes the group a code block.
 //! A row of plain sentences or a list item ends the group.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use super::prose_row::{Context, ProseGroups, first_visible_run, has_code_sign, is_plain_color};
 use super::{
-    CODE_MARK, CellAttributes, CodeContext, TerminalColor, TerminalLine, agent_marker_prefix_len,
+    CODE_MARK, CellAttributes, CodeContext, CodeStyle, TerminalColor, TerminalLine, agent_marker_prefix_len,
     inspect_line_runs_from, is_code_candidate, is_code_colored, text_rows, trim_spaces,
 };
 
@@ -25,10 +26,10 @@ const MAX_COMMAND_WORDS: usize = 7;
 const MIN_SENTENCE_WORDS: usize = 3;
 
 /// Adjacent rows of one code block, with the blank rows inside it.
-pub(super) struct CodeGroup {
-    pub(super) rows: Range<usize>,
+struct CodeGroup {
+    rows: Range<usize>,
     /// Bytes of the reply marker when the block starts on the marker row.
-    pub(super) marker: Option<usize>,
+    marker: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +56,20 @@ struct Candidate {
     is_proven: bool,
 }
 
-pub(super) fn find(out: &[String], lines: &[TerminalLine], context: &CodeContext<'_>) -> Vec<CodeGroup> {
+/// Mark the code blocks of a program that colors only a part of its code, and
+/// give their rows.
+pub(super) fn mark_all(out: &mut [String], lines: &[TerminalLine], context: &CodeContext<'_>) -> HashSet<usize> {
+    let mut marked = HashSet::new();
+    if context.code_style == CodeStyle::PartlyColored {
+        for group in find(out, lines, context) {
+            group.mark(out);
+            marked.extend(group.rows);
+        }
+    }
+    marked
+}
+
+fn find(out: &[String], lines: &[TerminalLine], context: &CodeContext<'_>) -> Vec<CodeGroup> {
     let rows = Rows {
         out,
         lines,
@@ -67,7 +81,7 @@ pub(super) fn find(out: &[String], lines: &[TerminalLine], context: &CodeContext
 
 impl CodeGroup {
     /// Mark the rows and keep the indentation relative to the block.
-    pub(super) fn mark(&self, out: &mut [String]) {
+    fn mark(&self, out: &mut [String]) {
         let base = if self.marker.is_some() {
             MARKER_COLS
         } else {
