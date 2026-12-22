@@ -265,23 +265,6 @@ const MESSAGE_ROW: DocTableRow = DocTableRow {
     submit_q: None,
 };
 
-/// A multi-select form without a proved `Submit` row.
-const fn multi_select(
-    option_count: usize,
-    free_text_option: Option<usize>,
-    tab_count: usize,
-    active_tab: Option<usize>,
-) -> PanelAgentState {
-    PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
-        option_count,
-        free_text_option,
-        tab_count,
-        active_tab,
-        has_cursor: true,
-        submit_steps: None,
-    })
-}
-
 /// Single source of truth mirrored by the Markdown table under
 /// `#### Composer PTY write table` in `docs/architecture/conversation-view.md`.
 pub(super) const DECISION_TABLE: &[DocTableRow] = &[
@@ -438,7 +421,22 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
     },
     DocTableRow {
         doc_label: "`MultiSelect` (`free_text` `1`..`9`)",
-        states: &[multi_select(2, Some(3), 1, None), multi_select(2, Some(3), 2, Some(0))],
+        states: &[
+            PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+                option_count: 2,
+                free_text_option: Some(3),
+                tab_count: 1,
+                active_tab: None,
+                has_cursor: true,
+            }),
+            PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+                option_count: 2,
+                free_text_option: Some(3),
+                tab_count: 2,
+                active_tab: Some(0),
+                has_cursor: true,
+            }),
+        ],
         submit: SubmitRule::DigitPasteDelayedEnter,
         stop: StopRule::EscOrGrokCtrlC,
         digits: DigitRule::QuestionOptionDigit,
@@ -455,9 +453,27 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
     DocTableRow {
         doc_label: "`MultiSelect` (no free text or `> 9`)",
         states: &[
-            multi_select(2, None, 1, None),
-            multi_select(9, Some(10), 1, None),
-            multi_select(2, None, 2, Some(0)),
+            PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+                option_count: 2,
+                free_text_option: None,
+                tab_count: 1,
+                active_tab: None,
+                has_cursor: true,
+            }),
+            PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+                option_count: 9,
+                free_text_option: Some(10),
+                tab_count: 1,
+                active_tab: None,
+                has_cursor: true,
+            }),
+            PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+                option_count: 2,
+                free_text_option: None,
+                tab_count: 2,
+                active_tab: Some(0),
+                has_cursor: true,
+            }),
         ],
         submit: SubmitRule::RefusedQuestionRequiresChoice,
         stop: StopRule::EscOrGrokCtrlC,

@@ -89,10 +89,8 @@ pub(super) struct CardMeasure {
     pub(super) choices: CardPart,
     /// Height of the choice that stays visible when the list is smallest.
     pub(super) choice_least: f32,
-    /// The choice that `Enter` or `Space` acts on.
+    /// The choice that the card showed as selected.
     pub(super) selected: Option<usize>,
-    /// `Enter` sends the checked choices, as the **Submit** button does.
-    pub(super) enter_sends: bool,
     /// Rectangle of each choice, in the order of the options.
     pub(super) choice_rects: Vec<ChoiceRect>,
     /// Height to restore when estimating the card next to the editor.

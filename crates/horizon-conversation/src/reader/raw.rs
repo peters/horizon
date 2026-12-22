@@ -905,14 +905,6 @@ pub struct RawQuestionForm {
     pub review: Option<RawQuestionReview>,
 }
 
-impl RawQuestionForm {
-    /// Rows from the cursor down to the row that sends a multi-select answer.
-    #[must_use]
-    pub fn submit_steps(&self) -> Option<usize> {
-        self.submit_option_number?.checked_sub(self.cursor_number?)
-    }
-}
-
 fn sgr_to_token_class(fg: TerminalColor, attributes: CellAttributes) -> Option<TokenClass> {
     if attributes.contains(CellAttributes::DIM) {
         return Some(TokenClass::Comment);

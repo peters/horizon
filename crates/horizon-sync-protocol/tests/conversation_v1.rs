@@ -130,7 +130,6 @@ fn sample_question_block() -> Block {
                 answer: "tide-pool".to_owned(),
             }],
             allow_free_text: true,
-            submit_steps: Some(4),
         }),
     }
 }

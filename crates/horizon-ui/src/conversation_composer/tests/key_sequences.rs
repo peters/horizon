@@ -101,7 +101,6 @@ fn sample_choice_only_question() -> Question {
         ],
         multi_select: false,
         allow_free_text: false,
-        submit_steps: None,
         tabs: Vec::new(),
         active_tab: None,
         review: Vec::new(),
@@ -800,7 +799,6 @@ fn esc_with_draft_text_closes_overlay_permission_and_question_while_keeping_draf
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
-        submit_steps: None,
     };
 
     let asking_cases: [(&str, Option<&PermissionPrompt>, Option<&Question>); 5] = [

@@ -211,17 +211,9 @@ const PROMPT_LINK_AND_CODE: &str =
 
 const MUTED_WORDS_NOT_CODE: &str = "Keeps muted gray words in a prose row as plain text, not inline code (CONV-142)";
 
-const SUBMIT_PLACE: &str = "Adds the rows from the cursor to the row that sends a multi-select answer (CONV-31)";
-
 /// Every manifest entry whose `ConversationDocument` intentionally differs from
 /// `main`, paired with the specific reviewed reason.
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
-    ("q13-last-colors.json", SUBMIT_PLACE),
-    ("q16-only-shapes.json", SUBMIT_PLACE),
-    ("q3-multi-select.json", SUBMIT_PLACE),
-    ("q6-multi-long-question.json", SUBMIT_PLACE),
-    ("q8-answered-tab.json", SUBMIT_PLACE),
-    ("q9-border-under-footer.json", SUBMIT_PLACE),
     (
         "claude-after-compact.json",
         "Hides the repainted `/model` echo that repeats on the row above the echo with the `Set model to` result",

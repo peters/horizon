@@ -17,7 +17,6 @@ use horizon_conversation::{
     plan_submit_bytes,
 };
 
-use super::multi_select_keys::{forwarded_key_bytes, from_option_row};
 use super::source::AgentProcessLife;
 use crate::agents::AgentStatus;
 
@@ -27,7 +26,6 @@ pub use super::composer_keys::{ComposerKeyClass, ComposerKeyRule, ComposerKeyWri
 pub use super::composer_messages::{
     CardNoticeTone, ComposerLastSendResult, ComposerVisibleMessages, plan_composer_messages,
 };
-pub use super::multi_select_keys::plan_question_submit_bytes;
 pub use super::stop_recovery::{
     MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP,
     STOP_RESTORE_OBSERVE_WINDOW, StopPromptRecovery, StopRecoveryStep, check_input_field_for_composer_send,
@@ -397,7 +395,7 @@ pub fn plan_panel_submit_with_input_field(
     input_field: &AgentInputField,
     clearing_stopped_prompt: bool,
 ) -> Result<TerminalWritePlan, ComposerError> {
-    let prefix = match state {
+    let prefix_digit = match state {
         PanelAgentState::Starting => return Err(ComposerError::AgentStarting),
         PanelAgentState::Exited => return Err(ComposerError::AgentExited),
         PanelAgentState::Working => return Err(ComposerError::AgentBusy),
@@ -409,7 +407,7 @@ pub fn plan_panel_submit_with_input_field(
                 let Some(digit) = form.free_text_digit() else {
                     return Err(ComposerError::QuestionRequiresChoice);
                 };
-                Some(from_option_row(form, &[digit]))
+                Some(digit)
             }
             QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => {
                 return Err(ComposerError::QuestionRequiresChoice);
@@ -429,7 +427,9 @@ pub fn plan_panel_submit_with_input_field(
         plan.initial = strip_bracketed_paste(&plan.initial);
     }
 
-    if let Some(mut prefixed) = prefix {
+    if let Some(digit) = prefix_digit {
+        let mut prefixed = Vec::with_capacity(1 + plan.initial.len());
+        prefixed.push(digit);
         prefixed.extend_from_slice(&plan.initial);
         plan.initial = prefixed;
     }
@@ -454,7 +454,7 @@ pub fn strip_bracketed_paste(bytes: &[u8]) -> Vec<u8> {
 pub fn plan_question_option_bytes(form: QuestionCardForm, option: usize) -> Option<TerminalWritePlan> {
     let digit = form.option_digit(option)?;
     Some(TerminalWritePlan {
-        initial: from_option_row(form, &[digit]),
+        initial: vec![digit],
         follow_up: None,
     })
 }
@@ -492,13 +492,28 @@ pub fn plan_permission_option_bytes(
     }
 }
 
+/// Plan the terminal bytes for clicking **Submit** on a multi-select question card.
+#[must_use]
+pub fn plan_question_submit_bytes(form: QuestionCardForm) -> Option<TerminalWritePlan> {
+    match form {
+        QuestionCardForm::MultiSelect { .. } => Some(TerminalWritePlan {
+            initial: b"\r".to_vec(),
+            follow_up: None,
+        }),
+        QuestionCardForm::SingleSelect { .. }
+        | QuestionCardForm::Review { .. }
+        | QuestionCardForm::Queued
+        | QuestionCardForm::Fallback => None,
+    }
+}
+
 /// Plan the terminal bytes for clicking **Skip** on a multi-select question card.
 #[must_use]
 pub fn plan_question_skip_bytes(form: QuestionCardForm) -> Option<TerminalWritePlan> {
     match form {
         QuestionCardForm::MultiSelect { tab_count, .. } => {
             let bytes = if tab_count > 1 {
-                from_option_row(form, b"\t")
+                b"\t".to_vec()
             } else {
                 b"\x1b".to_vec()
             };
@@ -543,8 +558,12 @@ pub fn plan_question_tab_switch_bytes(form: QuestionCardForm, target: usize) -> 
     } else {
         (ForwardedKey::ArrowRight.terminal_bytes(), target - current)
     };
+    let mut initial = Vec::with_capacity(step_bytes.len() * steps);
+    for _ in 0..steps {
+        initial.extend_from_slice(step_bytes);
+    }
     Some(TerminalWritePlan {
-        initial: from_option_row(form, &step_bytes.repeat(steps)),
+        initial,
         follow_up: None,
     })
 }
@@ -557,7 +576,7 @@ pub fn plan_question_tab_switch_bytes(form: QuestionCardForm, target: usize) -> 
 pub fn plan_forwarded_key(key: ForwardedKey, state: PanelAgentState) -> ComposerWriteOutcome {
     match plan_composer_key_rule(ComposerKeyClass::from_forwarded(key), state).terminal_write {
         ComposerKeyWrite::Write => ComposerWriteOutcome::Write(TerminalWritePlan {
-            initial: forwarded_key_bytes(key, state),
+            initial: key.terminal_bytes().to_vec(),
             follow_up: None,
         }),
         ComposerKeyWrite::Refuse | ComposerKeyWrite::NoWrite => ComposerWriteOutcome::NoWrite,

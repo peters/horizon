@@ -845,7 +845,6 @@ mod tests {
                 active_tab: None,
                 review: Vec::new(),
                 allow_free_text: false,
-                submit_steps: None,
             }),
         }
     }

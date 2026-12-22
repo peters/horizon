@@ -609,8 +609,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   active tab. On every question tab and review screen, the highlighted option
   always equals the terminal's `❯` cursor row (with no local UI override); if
   the cursor row cannot be determined with certainty, no option is highlighted
-  and `Enter` is not offered or forwarded. A multi-select tab is a card too, see
-  **Multi-select questions of Claude Code** below. All readers derive
+  and `Enter` is not offered or forwarded. A multi-select tab stays on a
+  read-only card with **Open terminal view**, because Enter toggles the option
+  under the cursor there instead of moving to the next tab. All readers derive
   active working state only by position and positive structure in each program's
   live region directly above or below the input box (`live_status.rs`), never by
   matching status text mid-body. In Claude Code, a live status row directly
@@ -3055,59 +3056,6 @@ by the reader's live `AgentInputField` observation
 | `Starting` | Refused (`AgentStarting`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentStarting`) |
 | `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
 | `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
-
-**Multi-select questions of Claude Code.** A multi-select form has a last row
-`Submit`, or `Next` when more questions follow. `Enter` sends the form only
-while the cursor is on that row. On an option row it toggles the option, so one
-`Enter` from the card changed an answer and sent nothing. The digits, the text
-of an own answer and the keys that change the tab have their usual meaning only
-while the cursor is on an option row.
-
-The reader gives the number of rows from the cursor down to the last row in
-`Question.submit_steps`. The value is absent when the form has no last row or
-no cursor. The rules are:
-
-- **Submit** and `Enter` write one `Down` for each of these rows, and then
-  `\r`.
-- From the last row, a digit, an own answer, `Tab`, `Left` and `Right` get two
-  `Up` keys first. From the row for the own answer they get one.
-- `Up`, `Down`, `Space` and `Escape` go to the program unchanged.
-- All keys go in one write, so no other input can come between them.
-- `Space` acts on the option at the cursor. When the cursor is on another row,
-  the card does not send it.
-- Without the value, the form gets the plain keys of the tables in this
-  section.
-- The cursor row is not a part of the identity of the card. A move of the
-  cursor does not make a new card.
-
-A multi-select tab was a read-only card before, because the keys to go to the
-next tab were not known. The keys above were sent to Claude Code 2.1.355, from
-each row, in a form with one question and in a form with tabs. That proof
-removes the reason, and the tab is now a normal card.
-
-Limits: while the cursor is on a row with an own answer that the person typed,
-the program shows a text field and the form stays on the fallback card. The
-field `submit_steps` is optional in the wire format. A device that does not
-know it behaves as before.
-
-The card can refuse a key that came before it in the same frame. The card keeps
-its own actions apart from these keys, because a refused key makes the list of
-actions shorter. Before this rule, `Enter` or `Space` on a card without a
-checked option stopped the application.
-
-Verification:
-`multi_select_keys::submit_and_enter_go_to_the_submit_row_first`,
-`multi_select_keys::an_option_digit_works_from_the_two_last_rows`,
-`multi_select_keys::a_typed_answer_starts_from_an_option_row` and
-`multi_select_keys::the_tab_keys_work_from_the_two_last_rows` in `horizon-core`
-compare the bytes with the keys that the program accepted;
-`a_form_without_a_proved_place_gets_the_plain_keys` is the boundary case. The
-tests in `crates/horizon-conversation/tests/claude_multi_select.rs` read the
-form with the cursor on each row, and
-`a_reply_that_ends_with_submit_is_not_a_question` keeps a reply a reply. In
-`horizon-ui`,
-`multi_select_enter_sends_and_space_toggles_the_choice_at_the_cursor` and
-`a_refused_key_on_a_card_without_a_cursor_does_nothing` cover the card.
 
 A panel without a conversation document shows Terminal view. A kept draft
 can still occupy the field below it (`CONV-102`). The `Starting` state covers

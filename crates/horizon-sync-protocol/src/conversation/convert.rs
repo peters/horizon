@@ -609,7 +609,6 @@ fn question_from_model(q: &Question) -> ConversationQuestion {
             .collect(),
         allow_free_text: q.allow_free_text,
         active_tab: q.active_tab.and_then(|idx| u32::try_from(idx).ok()),
-        submit_steps: q.submit_steps.and_then(|steps| u32::try_from(steps).ok()),
     }
 }
 
@@ -645,7 +644,6 @@ fn question_to_model(pb: &ConversationQuestion) -> Question {
             })
             .collect(),
         allow_free_text: pb.allow_free_text,
-        submit_steps: pb.submit_steps.map(|steps| steps as usize),
     }
 }
 
@@ -681,6 +679,5 @@ fn question_into_model(pb: ConversationQuestion) -> Question {
             })
             .collect(),
         allow_free_text: pb.allow_free_text,
-        submit_steps: pb.submit_steps.map(|steps| steps as usize),
     }
 }

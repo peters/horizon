@@ -443,7 +443,6 @@ fn model_picker_shows_visible_block_notice_while_working_or_card_open_and_esc_do
         ],
         multi_select: false,
         allow_free_text: false,
-        submit_steps: None,
         tabs: Vec::new(),
         active_tab: None,
         review: Vec::new(),

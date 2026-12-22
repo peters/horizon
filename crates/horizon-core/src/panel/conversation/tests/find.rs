@@ -179,7 +179,6 @@ fn block_lines_skips_questions() {
             active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
-            submit_steps: None,
         }),
     };
 
