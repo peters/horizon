@@ -15,8 +15,13 @@ const HEALTHY_QUEUE_BASE_MS: f64 = 30.0;
 const HEALTHY_QUEUE_RTT_RATIO: f64 = 0.10;
 const HEALTHY_QUEUE_RTT_CAP_MS: f64 = 30.0;
 const SATURATION_QUEUE_DEADBAND_MS: f64 = 30.0;
+const REBASELINE_SPREAD_BASE_MS: f64 = 25.0;
+const REBASELINE_SPREAD_RTT_RATIO: f64 = 0.05;
+const REBASELINE_SPREAD_RTT_CAP_MS: f64 = 15.0;
 const MIN_RTT_WINDOW: Duration = Duration::from_secs(30);
 const MIN_RTT_WINDOW_SAMPLES: u32 = 8;
+const DEGRADED_REBASELINE_WINDOW: Duration = Duration::from_secs(20);
+const DEGRADED_REBASELINE_MIN_SAMPLES: u32 = 8;
 const CONGESTION_IN_FLIGHT: usize = 6;
 const STEP_DOWN_HOLD: Duration = Duration::from_millis(1_500);
 const STEP_DOWN_COOLDOWN: Duration = Duration::from_secs(2);
@@ -41,6 +46,10 @@ fn saturation_queue_threshold_ms(min_rtt_ms: f64) -> f64 {
     healthy_queue_limit_ms(min_rtt_ms) + SATURATION_QUEUE_DEADBAND_MS
 }
 
+fn rebaseline_max_spread_ms(min_rtt_ms: f64) -> f64 {
+    REBASELINE_SPREAD_BASE_MS + (min_rtt_ms * REBASELINE_SPREAD_RTT_RATIO).min(REBASELINE_SPREAD_RTT_CAP_MS)
+}
+
 /// Per-(subscriber, panel) baseline-relative ACK queuing-delay and in-flight
 /// congestion controller with hysteresis.
 ///
@@ -49,9 +58,12 @@ fn saturation_queue_threshold_ms(min_rtt_ms: f64) -> f64 {
 /// links with full bandwidth-delay pipe depth) stay at full quality when
 /// queuing delay is low, while sustained bufferbloat, window saturation paired
 /// with rising queuing delay, or ACK timeouts step bitrate, dimensions, and
-/// frame rate down across four discrete tiers without oscillating. The baseline
-/// only rises after a completed healthy Tier-0 window, never while degraded or
-/// congested, so sustained bufferbloat cannot become the new baseline.
+/// frame rate down across four discrete tiers without oscillating. At Tier 0
+/// the baseline rises across a completed 30 s non-congested window; while
+/// degraded (`tier > 0`), it only rises if RTT remains flat and non-oscillating
+/// with zero timeouts across a 20 s stability window after stepping down
+/// (indicating a propagation-delay shift rather than a rate-sensitive or
+/// oscillating queue).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct AdaptiveQualityState {
     tier: u8,
@@ -59,6 +71,10 @@ pub(crate) struct AdaptiveQualityState {
     window_min_ms: Option<f64>,
     window_samples: u32,
     window_started_at: Option<Instant>,
+    degraded_min_ms: Option<f64>,
+    degraded_max_ms: Option<f64>,
+    degraded_samples: u32,
+    degraded_started_at: Option<Instant>,
     ewma_rtt_ms: Option<f64>,
     congested_since: Option<Instant>,
     healthy_since: Option<Instant>,
@@ -116,7 +132,7 @@ impl AdaptiveQualityState {
         self.congested_since = None;
         self.congested_samples = 0;
 
-        if self.tier == 0 && sample_ms > min_rtt && (sample_ms - min_rtt) < saturation_threshold_ms {
+        if self.tier == 0 && sample_ms > min_rtt {
             let _ = self.window_started_at.get_or_insert(now);
             self.window_min_ms = Some(self.window_min_ms.map_or(sample_ms, |prev| prev.min(sample_ms)));
             self.window_samples = self.window_samples.saturating_add(1);
@@ -159,18 +175,22 @@ impl AdaptiveQualityState {
         let Some(mut min_rtt) = self.min_rtt_ms else {
             self.min_rtt_ms = Some(sample_ms);
             self.reset_baseline_window(now);
+            self.clear_degraded_window();
             return sample_ms;
         };
 
         if sample_ms <= min_rtt {
             self.min_rtt_ms = Some(sample_ms);
             self.reset_baseline_window(now);
+            self.clear_degraded_window();
             return sample_ms;
         }
 
-        // Only allow the RTT baseline to rise across a completed healthy Tier-0 window,
-        // never while degraded or congested (so sustained bufferbloat cannot become the baseline).
-        if self.tier == 0 && self.congested_since.is_none() {
+        if self.tier > 0 {
+            return self.update_degraded_baseline(min_rtt, sample_ms, now);
+        }
+
+        if self.congested_since.is_none() {
             if let Some(started_at) = self.window_started_at {
                 if now.saturating_duration_since(started_at) >= MIN_RTT_WINDOW {
                     if self.window_samples >= MIN_RTT_WINDOW_SAMPLES
@@ -188,6 +208,30 @@ impl AdaptiveQualityState {
         min_rtt
     }
 
+    fn update_degraded_baseline(&mut self, mut min_rtt: f64, sample_ms: f64, now: Instant) -> f64 {
+        let started_at = *self.degraded_started_at.get_or_insert(now);
+        let d_min = self.degraded_min_ms.map_or(sample_ms, |prev| prev.min(sample_ms));
+        let d_max = self.degraded_max_ms.map_or(sample_ms, |prev| prev.max(sample_ms));
+        self.degraded_min_ms = Some(d_min);
+        self.degraded_max_ms = Some(d_max);
+        self.degraded_samples = self.degraded_samples.saturating_add(1);
+
+        let elapsed = now.saturating_duration_since(started_at);
+        if (d_max - d_min) > rebaseline_max_spread_ms(d_min) {
+            if elapsed >= DEGRADED_REBASELINE_WINDOW {
+                self.clear_degraded_window();
+            }
+            return min_rtt;
+        }
+
+        if self.degraded_samples >= DEGRADED_REBASELINE_MIN_SAMPLES && elapsed >= DEGRADED_REBASELINE_WINDOW {
+            min_rtt = d_min;
+            self.min_rtt_ms = Some(min_rtt);
+            self.clear_degraded_window();
+        }
+        min_rtt
+    }
+
     fn reset_baseline_window(&mut self, now: Instant) {
         self.window_started_at = Some(now);
         self.window_min_ms = None;
@@ -198,6 +242,13 @@ impl AdaptiveQualityState {
         self.window_started_at = None;
         self.window_min_ms = None;
         self.window_samples = 0;
+    }
+
+    fn clear_degraded_window(&mut self) {
+        self.degraded_started_at = None;
+        self.degraded_min_ms = None;
+        self.degraded_max_ms = None;
+        self.degraded_samples = 0;
     }
 
     /// Apply the active tier scaling to a subscriber's browser watch target.
@@ -257,6 +308,7 @@ impl AdaptiveQualityState {
 
     fn reset_windows(&mut self, now: Instant) {
         self.clear_baseline_window();
+        self.clear_degraded_window();
         self.congested_since = None;
         self.healthy_since = None;
         self.congested_samples = 0;
@@ -425,17 +477,20 @@ mod tests {
         assert!(!abr.record_ack(Duration::from_millis(25), 1, t0));
         assert_eq!(abr.tier(), 0);
 
-        // Hold 300 ms bufferbloat at low in-flight depth (<= 4) for 65 s, well past the
-        // 30 s MIN_RTT_WINDOW. The controller must reach Tier 3 and never step back up
-        // while the link remains congested.
+        // Hold oscillating bufferbloat around 300 ms EWMA (250-350 ms queue swing) at
+        // low in-flight depth (<= 4) for 65 s, well past both the 30 s Tier-0 window
+        // and 20 s degraded stability window. The controller must reach Tier 3 and
+        // never step back up while the queue remains bloated.
+        let bloated_rtts = [250u64, 290, 340, 310, 260, 350];
         let mut t = t0;
         let mut max_tier = 0u8;
-        for _ in 0..130 {
+        for i in 0..130usize {
             t += Duration::from_millis(500);
-            let _ = abr.record_ack(Duration::from_millis(300), 2, t);
+            let rtt = Duration::from_millis(bloated_rtts[i % bloated_rtts.len()]);
+            let _ = abr.record_ack(rtt, 2, t);
             assert!(
                 abr.tier() >= max_tier,
-                "tier stepped up from {max_tier} to {} during sustained 300 ms congestion at +{}s",
+                "tier stepped up from {max_tier} to {} during sustained ~300 ms bufferbloat at +{}s",
                 abr.tier(),
                 t.saturating_duration_since(t0).as_secs()
             );
@@ -449,6 +504,82 @@ mod tests {
             let _ = abr.record_ack(Duration::from_millis(25), 1, t);
         }
         assert_eq!(abr.tier(), 0);
+    }
+
+    #[test]
+    fn low_first_sample_then_steady_higher_rtt_recovers_after_timeout() {
+        let t0 = Instant::now();
+
+        // Case A: 40 ms initial sample, then steady 115 ms at Tier 0 past the 30 s
+        // baseline window, followed by an ACK timeout -> recovers to Tier 0.
+        let mut after_window = AdaptiveQualityState::default();
+        assert!(!after_window.record_ack(Duration::from_millis(40), 2, t0));
+        let mut t = t0;
+        for _ in 0..70 {
+            t += Duration::from_millis(500);
+            assert!(!after_window.record_ack(Duration::from_millis(115), 2, t));
+        }
+        assert_eq!(after_window.tier(), 0);
+        t += Duration::from_secs(1);
+        assert!(after_window.record_timeout(t));
+        assert_eq!(after_window.tier(), 2);
+        for _ in 0..40 {
+            t += Duration::from_millis(500);
+            let _ = after_window.record_ack(Duration::from_millis(115), 2, t);
+        }
+        assert_eq!(after_window.tier(), 0);
+
+        // Case B: 40 ms initial sample, then steady 115 ms with an early timeout
+        // before the 30 s Tier-0 window finishes -> degraded stability window
+        // re-baselines to 115 ms and recovers to Tier 0.
+        let mut early_timeout = AdaptiveQualityState::default();
+        assert!(!early_timeout.record_ack(Duration::from_millis(40), 2, t0));
+        let mut t2 = t0;
+        for _ in 0..6 {
+            t2 += Duration::from_millis(500);
+            assert!(!early_timeout.record_ack(Duration::from_millis(115), 2, t2));
+        }
+        t2 += Duration::from_secs(1);
+        assert!(early_timeout.record_timeout(t2));
+        assert_eq!(early_timeout.tier(), 2);
+        for _ in 0..90 {
+            t2 += Duration::from_millis(500);
+            let _ = early_timeout.record_ack(Duration::from_millis(115), 2, t2);
+        }
+        assert_eq!(early_timeout.tier(), 0);
+    }
+
+    #[test]
+    fn low_first_sample_then_steady_high_rtt_rebaselines_off_tier_three() {
+        let t0 = Instant::now();
+
+        // 40 ms initial sample followed by steady 170 ms propagation delay: initially
+        // steps down because queue_delay = 130 ms >= 120 ms, then observes flat RTT
+        // after the rate drop, re-baselines to 170 ms, and recovers to Tier 0.
+        let mut abr = AdaptiveQualityState::default();
+        assert!(!abr.record_ack(Duration::from_millis(40), 2, t0));
+        let mut t = t0;
+        let mut reached_degraded = false;
+        for _ in 0..140 {
+            t += Duration::from_millis(500);
+            let _ = abr.record_ack(Duration::from_millis(170), 2, t);
+            if abr.tier() == MAX_TIER {
+                reached_degraded = true;
+            }
+        }
+        assert!(reached_degraded);
+        assert_eq!(abr.tier(), 0);
+
+        // Also recovers when the new mobile route has light radio jitter (+/- 12 ms).
+        let mut mobile = AdaptiveQualityState::default();
+        assert!(!mobile.record_ack(Duration::from_millis(40), 2, t0));
+        let jitter = [158u64, 170, 182, 166, 174];
+        let mut tm = t0;
+        for i in 0..140usize {
+            tm += Duration::from_millis(500);
+            let _ = mobile.record_ack(Duration::from_millis(jitter[i % jitter.len()]), 2, tm);
+        }
+        assert_eq!(mobile.tier(), 0);
     }
 
     #[test]

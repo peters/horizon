@@ -693,10 +693,18 @@ congestion (`queue_delay >= 120 ms`, or in-flight window `>= 6/8` paired with
 FPS) and steps back up after `6 s` of clean delivery (`queue_delay <= 30 ms +
 min(min_rtt * 0.10, 30 ms)`), maintaining at least a `30 ms` hysteresis
 deadband at every base RTT and allowing high-base-RTT links with deep windows
-to recover cleanly after a timeout. The RTT baseline drops immediately on any
-lower sample and only rises across a completed 30 s healthy Tier-0 window
-(`>= 8` samples), never while degraded or congested, so sustained bufferbloat
-past 30 s cannot become the new baseline. The hub applies each subscriber's tier
+to recover cleanly after a timeout. The RTT baseline drops immediately on any lower sample. At Tier 0, it rises to
+the windowed minimum across a completed 30 s non-congested window (`>= 8`
+samples); while degraded (`tier > 0`), it rises only when RTT stays flat and
+non-oscillating (`max - min <= 25 ms + min(min_rtt * 0.05, 15 ms)`) with zero
+ACK timeouts across a 20 s stability window (`>= 8` samples) after stepping
+down. That lets a handover or outlier initial sample (for example 40 ms ->
+steady 115 ms or 170 ms) re-baseline and recover to Tier 0 while preventing
+oscillating bufferbloat from becoming the new baseline. Limit: a completely
+constant, jitter-free RTT elevation that does not fall after stepping down to
+Tier 3 and causes no ACK timeouts is indistinguishable from a propagation-delay
+shift and re-baselines after 20 s; if stepping back up introduces queuing delay
+or timeouts, the controller steps back down again. The hub applies each subscriber's tier
 before aggregating `BrowserWatchDemand` and `DeviceWatchDemand`, requiring no
 wire protocol change. Frame pacing uses the existing `frame_pacing` module
 with `MAX_BROWSER_FPS = 20`. The
@@ -2174,8 +2182,16 @@ Run `cargo nextest run -p horizon-core -p horizon-hub -- browser_quality_to_bitr
   single RTT spike does not trigger a step-down, sustained queuing bloat above
   the baseline steps down cleanly, and brief recovery does not oscillate;
   `sustained_congestion_past_baseline_window_never_steps_up` verifies sustained
-  300 ms bufferbloat held past the 30 s `MIN_RTT_WINDOW` stays at Tier 3
-  without raising the baseline and recovers once queuing clears;
+  oscillating bufferbloat around 300 ms EWMA held past the 30 s Tier-0 and 20 s
+  degraded windows stays at Tier 3 without raising the baseline and recovers
+  once queuing clears;
+  `low_first_sample_then_steady_higher_rtt_recovers_after_timeout` verifies a
+  40 ms initial sample followed by steady 115 ms RTT and an ACK timeout (both
+  after and before the 30 s Tier-0 window) re-baselines and recovers to Tier 0;
+  `low_first_sample_then_steady_high_rtt_rebaselines_off_tier_three` verifies a
+  40 ms initial sample followed by steady 170 ms (or 170 +/- 12 ms mobile) RTT
+  re-baselines after the rate drop and recovers to Tier 0 instead of sticking
+  at Tier 3;
   `window_saturation_with_moderate_queuing_delay_steps_down` verifies paired
   in-flight saturation and moderate queuing delay steps down;
   `steady_moderate_rtt_recovers_after_ack_timeout` and

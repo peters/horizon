@@ -233,9 +233,11 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   in-memory `AdaptiveQualityState` (`crates/horizon-hub/src/abr.rs`) driven only
   by hub-local monotonic windowed-minimum RTT baseline, queuing delay, and
   paired in-flight window saturation (never peer clocks or extra wire fields).
-  The baseline only rises after a completed 30 s healthy Tier-0 window (never
-  while degraded or congested), and window saturation counts as congestion only
-  when queuing delay also rises above baseline. Its four
+  The baseline drops immediately on any lower sample, rises at Tier 0 across a
+  completed 30 s non-congested window, and while degraded (`tier > 0`) rises
+  only when RTT stays flat and non-oscillating with zero timeouts across a 20 s
+  stability window after stepping down; window saturation counts as congestion
+  only when queuing delay also rises above baseline. Its four
   discrete tiers only scale that subscriber's requested quality, even
   dimensions, and frame rate downward within existing protocol bounds (never
   above the subscriber's watch target) with hysteresis (`>= 1.5 s` sustained
