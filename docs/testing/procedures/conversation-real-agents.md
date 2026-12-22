@@ -468,7 +468,16 @@ answer that the card did not show is a defect of the highest priority.
    Result: One menu card opens the terminal. The list of the menu is not a
    message.
 
-7. Do steps 1 to 6 with a terminal width of 60 columns and of 200 columns.
+7. For Codex, open one conversation in a terminal outside Horizon with
+   `codex -c mcp_servers.x.command='"true"' resume <id>`. Keep it open. Start a
+   Codex panel with `resume <id>` as its arguments. Send a message in
+   Conversation view.
+
+   Result: The card shows **This conversation is open in another app** and
+   **Open terminal view**. The field keeps the message and shows the reason.
+   The lock is not a part of the reply.
+
+8. Do steps 1 to 7 with a terminal width of 60 columns and of 200 columns.
 
    Result: The results are the same.
 

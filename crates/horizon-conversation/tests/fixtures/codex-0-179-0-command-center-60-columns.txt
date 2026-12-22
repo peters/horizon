@@ -1,0 +1,40 @@
+  [1mAgent command center[0;2m  Group: Project  ^g[0m
+  [1;4m All 10 [0m [2m Needs you 0 [0m [2m Working 0 [0m [2m Ready 0 [0m           [2m›[0m
+  [2m────────────────────────────────────────────────────────[0m
+      [2mTasks[0m
+  [2m/home/demo/work/  10[0m
+  [1;7m› [48;2;128;128;128m○[49m Reply ready                                         [0m
+  [1;7m    Inactive · master                                   [0m
+    [38;2;128;128;128m○[39m [38;2;180;190;254mReply with the word ready only.[39m
+  [2m    Inactive · master                                   [0m
+    [38;2;128;128;128m○[39m [38;2;242;205;205mReply with the word ready only.[39m
+  [2m    Inactive · master                                   [0m
+    [38;2;128;128;128m○[39m [38;2;137;220;235mReply with the word ready only.[39m
+  [2m    Inactive · master                                   [0m
+    [38;2;128;128;128m○[39m [38;2;180;190;254mReply with the word ready only.[39m
+  [2m    Inactive · master                                   [0m
+    [38;2;128;128;128m○[39m [38;2;180;190;254mReply with the word ready only.[39m
+  [2m    Inactive · master                                   [0m
+    [38;2;128;128;128m○[39m [38;2;137;220;235mReply with the word ready only.[39m
+  [2m    Inactive · master                                   [0m
+    [38;2;128;128;128m○[39m [38;2;242;205;205mReply with the word ready only.[39m
+  [2m    Inactive · master                                   [0m
+    [38;2;128;128;128m○[39m [38;2;180;190;254mReply with the word ready only.[39m
+  [2m    Inactive · master                                   [0m
+    [38;2;128;128;128m○[39m [38;2;235;160;172mReply with the word ready only.[39m
+  [2m    Inactive · master                                   [0m
+
+      Show more
+
+
+
+
+
+
+
+
+
+
+
+
+  [1m?[0m help · [1mesc[0m back · [1m↑/↓[0m move · [1menter[0m open · [1mn[0m new
