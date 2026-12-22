@@ -708,6 +708,16 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.
+- **Codex screens without an input field (`CONV-164`).** Codex shows a lock
+  when another app has the conversation open, and it has a command center with
+  a list of agents. Both screens ignore a paste, and single letters and
+  `Enter` are commands there. Horizon read them as a ready agent, so it cleared
+  the draft and the message was lost. Each screen is now an agent overlay with
+  the title of the screen. The composer keeps the draft and gives the reason.
+  The reader accepts the lock only with its row of keys below it, and the
+  command center only from its row of keys. It examines them only when Codex
+  has no live composer, so the same words in a reply change nothing. The keys
+  of these screens have no buttons on the card: a person uses the terminal.
 - **Rows of an approval prompt (`CONV-30`).** Claude Code draws a command
   between two dashed rules, with the gutter ` │` before each row. The reader
   removes this gutter only when each row between the rules has it. The frame
@@ -4651,6 +4661,12 @@ at home before the message arrives. The normal case is a refusal before the
 Enter. The second case has a slow connection, so the refusal comes after the
 Enter, with and without a next draft. The boundary cases are a partly
 refused text and a missing result: the draft does not come back.
+
+For `CONV-164`, run `cargo nextest run -p horizon-conversation --test codex_screens`.
+The tests read recorded Codex 0.179.0 screens of 120 and 60 columns. The lock
+and the command center each give an agent overlay, and none of their rows is
+in the reply. The boundary cases are a command center without its heading and
+the same words above a live composer, which stays ready for a message.
 
 For the question card of CONV-128, run
 `cargo nextest run -p horizon-conversation -p horizon-core -- codex_queue_form`.
