@@ -282,6 +282,18 @@ the next word with the same column rules as the previous line.
    matching heading and record boundaries identify the table. The
    ordinary input box still hides the draft.
 
+   Codex changes the form of a table that is too wide (`CONV-154`). It
+   draws a record for each table row: a label and its value beside it, or
+   the value below the label. Without a rule for this form, the labels and
+   values became one paragraph or a block of code. The reader makes the
+   same table as in a wide terminal, so a change of width does not change
+   the kind of the block. The proof is the style of the labels, the column
+   of the values and the same labels in each record. Two bold rows are not
+   sufficient, because a reply can have two titles with a blank row between
+   them. `tests/codex_table_records.rs` examines both forms, a heading above
+   the table and two bold rows that must stay text. It also compares the
+   full, streamed and paged documents.
+
    A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
    applies the link after the Markdown step so the parser cannot change the
    target. The full label must equal the target byte for byte, and the

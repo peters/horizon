@@ -92,7 +92,8 @@ pub(crate) fn mark_layout<F, T>(
 where
     F: Fn(&[String], &LayoutColors, Option<&mut dyn FnMut(AnswerLine)>) -> T,
 {
-    let normalized = tables::mark_tables_and_frames(plain, terminal_lines, end);
+    let normalized =
+        tables::mark_tables_and_frames(plain, terminal_lines, end, rules.code_style == CodeStyle::SetApart);
     let unstable_from_line = normalized
         .unstable_from_idx
         .map(|idx| window_base.saturating_add(idx as u64));

@@ -3810,6 +3810,19 @@ board for the run before and the run after.
   5. Change the width of the panel to 60 columns. Wait for the replay, then
      repeat steps 3 and 4.
      Result: the result is the same. The notice can use two rows.
+- **CV-154** Check a wide Codex table in a narrow panel (`CONV-154`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_table_records`.
+     Result: all tests pass.
+  2. In an isolated test panel of 200 columns, ask Codex for a table of four
+     garden beds with five columns. Ask for a sentence of 20 words in two of
+     the columns.
+     Result: Conversation shows one table with five columns and four rows.
+  3. Change the width of the panel to 90 columns, and then to 60 columns.
+     Open Terminal at each width.
+     Result: Terminal shows a label and a value for each field.
+  4. Open Conversation at each width.
+     Result: the table has the same columns, rows and text as in step 2. The
+     text above and below the table is not in the table.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
