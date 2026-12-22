@@ -2,7 +2,7 @@
 //! [`Question`] blocks.
 
 use crate::markdown::parse::truncate_utf8;
-use crate::model::{DocumentLimits, Question, QuestionOption, QuestionReviewAnswer, QuestionTab};
+use crate::model::{DocumentLimits, Question, QuestionFocus, QuestionOption, QuestionReviewAnswer, QuestionTab};
 use crate::reader::{RawQuestionForm, RawQuestionState};
 
 /// Convert a reader question state into a bounded [`Question`].
@@ -80,7 +80,8 @@ fn convert_queued(questions: &[String], seconds_left: Option<u16>) -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
-        submit_steps: None,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 
@@ -160,7 +161,11 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
         active_tab,
         review,
         allow_free_text: form.other_option_number.is_some(),
-        submit_steps: form.submit_steps(),
+        focus: form.focus,
+        cursor: form
+            .cursor_number
+            .filter(|_| form.is_multi_select)
+            .and_then(|number| form.options.iter().position(|option| option.number == number)),
     }
 }
 
@@ -195,7 +200,8 @@ fn convert_fallback(raw_lines: &[String]) -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
-        submit_steps: None,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 

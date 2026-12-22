@@ -5,6 +5,7 @@
 //! kinds so an unrecognized interactive prompt never leaves the composer in a
 //! state that accepts free text and sends Enter into it.
 
+mod agy;
 mod body;
 mod rows;
 
@@ -25,6 +26,8 @@ use body::{
     extract_tool_target_description_and_payload, is_dashed_rule, strip_outer_dashed_rules, trim_outer_blank_lines,
 };
 use rows::{has_question_frame, join_wrapped_labels, without_command_gutter};
+
+pub(crate) use agy::{AgyForm, AgyFormContent, open_agy_form};
 
 const TAIL_SCAN_LIMIT: usize = 80;
 

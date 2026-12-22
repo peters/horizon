@@ -3,6 +3,7 @@
 use crate::model::AgentKind;
 use crate::reader::agent_common::is_heavy_rail;
 use crate::reader::common::trim_spaces;
+use crate::reader::input::{CellAttributes, TerminalLine};
 
 /// Agy draws a running tool with a dot that blinks between `●` and `○`.
 const BLINK_FRAME: &str = "○ ";
@@ -16,6 +17,18 @@ pub(super) fn strip_agy_dot(lead: &str) -> Option<&str> {
 /// rows with that mark are not replies (CONV-143).
 pub(super) fn is_agy_blink_frame(kind: AgentKind, lead: &str) -> bool {
     kind == AgentKind::Agy && lead.starts_with(BLINK_FRAME)
+}
+
+/// The question that Agy repeats above the answer of the person. The program
+/// draws its mark in bold, so `? ` in a message or a reply does not count.
+pub(super) fn agy_question_text<'a>(kind: AgentKind, plain: &'a str, line: &TerminalLine) -> Option<&'a str> {
+    let text = plain.strip_prefix("? ").filter(|_| kind == AgentKind::Agy)?;
+    let has_bold_mark = line
+        .runs
+        .first()
+        .is_some_and(|run| run.start == 0 && run.attributes.contains(CellAttributes::BOLD));
+    let text = trim_spaces(text);
+    (line.has_ansi() && has_bold_mark && !text.is_empty()).then_some(text)
 }
 
 pub(super) fn is_agy_person_start(plain: &str) -> bool {

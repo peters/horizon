@@ -1,0 +1,20 @@
+[1m[34m> Read the file /home/demo/untrusted/note.txt with your[0m
+[1m[34m  file viewing tool and tell me its first word. Do not use[0m
+[1m[34m  the shell.[0m
+
+[37m○[39m [37mThought for 4.8s[39m [37m(Target path lies within an untruste...)[39m
+[33m●[39m [1m[33mExplored[0m 1 file [37m(note.txt)[39m [37m(ctrl+o to expand)[39m
+
+[1m[33mFile access[0m
+[90m────────────────────────────────────────────────────────────
+
+[37mRead: /home/demo/untrusted/note.txt[39m
+[37mReason: outside workspace[39m
+
+[1mAllow access to this file?[0m
+[94m> 1. Yes, allow access[39m
+  2. Yes, and always allow non-workspace access
+  3. No, deny access
+
+  [1m[94m↑/↓[0m[90m Navigate[39m
+[90mesc to cancel[39m   		[33m⚑ 1 needs you[2m[39m · alt+[ agents

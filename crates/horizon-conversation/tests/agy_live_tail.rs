@@ -5,6 +5,7 @@ use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
     AgentKind, BlockBody, ConversationDocument, IncrementalDocumentBuilder, Node, PermissionPromptKind,
+    extract_model_info,
 };
 
 fn lines(screen: &str) -> TerminalLines {
@@ -252,6 +253,58 @@ enter to select · esc to cancel";
     assert!(prose_doc.queued_previews.is_empty(), "{prose_doc:?}");
 }
 
+/// Agy 1.6.2 with two messages in its queue: the footer names the queue and only
+/// the last entry shows the key hint.
+const QUEUED_FOOTER_SCREEN: &str = "\
+> [k-01] Run the shell command sleep 25.
+○ Thought for 5.4s (Running the command)
+● Running (sleep 25) (ctrl+o to expand)
+⣾ Running command... 4s
+  └ Tip: Use @ to mention files and give the model more context.
+▸ [k-02] Reply with the word
+  green.
+▸ [k-03] Reply with the word ok only. (alt+m to send immediately)
+RULE
+>
+RULE
+  Press up to edit queued messages                  Gemini Neon · high";
+
+#[test]
+fn agy_queue_footer_keeps_the_status_and_every_queued_message() {
+    let doc = read(&QUEUED_FOOTER_SCREEN.replace("RULE", &"─".repeat(70)));
+    assert_eq!(doc.validate(), Ok(()));
+    assert!(doc.has_conversation_form);
+    assert_eq!(doc.permission_prompt, None);
+    assert_eq!(
+        doc.status.as_ref().map(|s| s.text.as_str()),
+        Some("Running command... 4s")
+    );
+    assert_eq!(
+        doc.queued_previews,
+        [
+            "[k-02] Reply with the word green.",
+            "[k-03] Reply with the word ok only."
+        ]
+    );
+    assert_eq!(agent_text(&doc), "");
+}
+
+#[test]
+fn agy_queue_reader_keeps_a_finished_turn_row_and_prose_out_of_the_queue() {
+    for row in [
+        "▸ Worked for 12s",
+        "▸ Thought for 3s",
+        "▸ Literal prose marker\n\n  More reply text.",
+    ] {
+        let screen = format!(
+            "> Check notifications\n● Ran 1 command (git status)\n\n{row}\n\
+             ▸ Next message (alt+m to send immediately)\n{rule}\n>\n{rule}\n  Press up to edit queued messages",
+            rule = "─".repeat(70)
+        );
+        assert_eq!(read(&screen).queued_previews, ["Next message"], "{row:?}");
+    }
+}
+
 #[test]
 fn agy_live_tail_incremental_matches_full_build() {
     let finished_screen = "\
@@ -265,11 +318,26 @@ fn agy_live_tail_incremental_matches_full_build() {
 ? for shortcuts";
     let mut builder = IncrementalDocumentBuilder::new(AgentKind::Agy);
     let mut previous = None;
-    for screen in [WORKING_SCREEN, TIP_AND_QUEUE_SCREEN, finished_screen] {
+    let queued = QUEUED_FOOTER_SCREEN.replace("RULE", &"─".repeat(70));
+    for screen in [WORKING_SCREEN, TIP_AND_QUEUE_SCREEN, &queued, finished_screen] {
         let input = lines(screen);
         let full = build(AgentKind::Agy, &input, previous.as_ref());
         assert_eq!(builder.build(&input), &full);
         assert_eq!(full.permission_prompt, None);
         previous = Some(full);
+    }
+}
+
+#[test]
+fn agy_model_name_does_not_take_the_text_of_the_composer_footer() {
+    for hint in ["? for shortcuts", "esc to cancel", "Press up to edit queued messages"] {
+        let rule = "─".repeat(70);
+        let screen = format!("> Hi\n\n  Hello.\n{rule}\n>\n{rule}\n  {hint}        auto · Gemini 4 Neon · high");
+        let model = extract_model_info(AgentKind::Agy, &lines(&screen)).expect("model in the footer");
+        assert_eq!(
+            (model.model.as_str(), model.effort.as_deref()),
+            ("Gemini 4 Neon", Some("high")),
+            "{hint}"
+        );
     }
 }

@@ -145,7 +145,7 @@ impl FallbackComposerInput<'_> {
                 available,
                 left,
                 terminal.bottom(),
-                PanelAgentState::Exited.composer_placeholder(),
+                PanelAgentState::Exited.composer_placeholder(None),
             );
         }
         terminal

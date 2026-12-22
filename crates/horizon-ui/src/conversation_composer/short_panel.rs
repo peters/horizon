@@ -3,6 +3,7 @@
 //! form.
 
 use egui::{Rect, ScrollArea, Ui};
+use horizon_conversation::{AgentKind, is_slash_command};
 use horizon_core::{ComposerVisibleMessages, PanelAgentState, plan_composer_messages};
 
 use super::attachments::{AttachmentTrayResult, show_attachment_tiles};
@@ -89,6 +90,7 @@ pub(super) fn show_field_notice(
     ui: &mut Ui,
     state: &ComposerWidgetState,
     panel_state: PanelAgentState,
+    kind: Option<AgentKind>,
     plain_editor: bool,
     working_draft: bool,
 ) -> ComposerVisibleMessages {
@@ -97,7 +99,14 @@ pub(super) fn show_field_notice(
         // Typing the first character or removing the last can change the slot after layout.
         ui.ctx().request_repaint();
     }
-    let mut messages = plan_composer_messages(panel_state, has_draft, state.last_send_result());
+    let mut messages = plan_composer_messages(panel_state, kind, has_draft, state.last_send_result());
+    if !messages.show_inline_refusal
+        && panel_state.takes_message_while_working(kind)
+        && state.draft.attachments.is_empty()
+        && is_slash_command(&state.draft.text)
+    {
+        messages.action_row_hint = Some("Commands wait for the agent");
+    }
     if messages.show_inline_refusal
         && let Some(text) = state.submit_error()
     {
@@ -109,7 +118,11 @@ pub(super) fn show_field_notice(
                 .line_height(Some(WORKING_LINE_HEIGHT))
                 .color(crate::theme::FG_DIM());
             ui.add(egui::Label::new(text).truncate())
-                .on_hover_text("This session has not confirmed how to queue a message.");
+                .on_hover_text(if panel_state.can_send_to(kind) {
+                    "The agent reads the message during this turn or right after it."
+                } else {
+                    "This session has not confirmed how to queue a message."
+                });
         } else {
             ui.allocate_space(egui::vec2(0.0, WORKING_LINE_HEIGHT));
         }

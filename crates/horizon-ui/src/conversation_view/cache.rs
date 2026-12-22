@@ -775,6 +775,7 @@ fn hash_question(h: &mut Fnv64, question: &Question) {
             h.write_usize(idx);
         }
     }
+    h.write_u8(question.focus as u8);
     h.write_usize(question.review.len());
     for item in &question.review {
         h.write_str(&item.question);

@@ -28,7 +28,7 @@
           ],
           "review": [],
           "allow_free_text": true,
-          "submit_steps": 3
+          "cursor": 0
         }
       }
     }

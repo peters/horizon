@@ -63,7 +63,7 @@
           ],
           "review": [],
           "allow_free_text": true,
-          "submit_steps": 5
+          "cursor": 0
         }
       }
     }

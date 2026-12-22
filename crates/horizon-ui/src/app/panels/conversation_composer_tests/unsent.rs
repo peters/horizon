@@ -1,10 +1,12 @@
 //! A second draft can exist by the time the first paste loses its Enter.
 
 use egui::{Key, Modifiers};
-use horizon_conversation::{AssetRef, ComposerAttachment, ComposerDraft, PROMPT_SUBMIT_ENTER_DELAY, StatusLine};
+use horizon_conversation::{AssetRef, ComposerAttachment, ComposerDraft, PROMPT_SUBMIT_ENTER_DELAY};
 use horizon_core::{ConversationTextSize, PanelKind, PanelView};
 
-use super::stop_recovery::{TestClock, empty_claude_screen, feed_screen, working_claude_screen};
+use super::stop_recovery::{
+    TestClock, empty_claude_screen, feed_screen, permission_claude_screen, working_claude_screen,
+};
 use super::{
     add_capturing_panel, app_with_flag, click_at, find_text_rect, frame, key_press, key_release, take_writes,
     wait_for_conversation, wait_for_doc,
@@ -52,10 +54,9 @@ fn canceled_enter_keeps_both_pictures_through_a_view_change() {
         let _ = frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
         assert_eq!(take_writes(&writes), [first.validate_submit().expect("paste").initial]);
         field(&mut app, &next);
-        feed_screen(&app, id, working_claude_screen());
-        let _ = wait_for_conversation(&ctx, &mut app, id, "working", |conv| {
-            conv.current()
-                .is_some_and(|doc| doc.status.as_ref().is_some_and(StatusLine::is_active_work))
+        feed_screen(&app, id, permission_claude_screen());
+        let _ = wait_for_conversation(&ctx, &mut app, id, "permission", |conv| {
+            conv.current().is_some_and(|doc| doc.permission_prompt.is_some())
         });
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
         assert!(!app.delayed_composer_writes.has_pending_for_panel(id));

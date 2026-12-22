@@ -1,0 +1,21 @@
+[1m[34m> Use your tool for asking the user a question. Ask two questions in one call, both multi-select.[0m
+[1m[34m  First: Which fruits? Options: Apple, Pear. Second: Which colors? Options: Red, Blue. Wait for my[0m
+[1m[34m  answers.[0m
+
+[37m▸ Thought for 4s, 216 tokens[39m
+[37m  The schema for the question utility requires an array containing the question text, option set...[39m
+
+[1m[33m?[0m Which fruits?
+[1m[33m?[0m Which colors?
+
+[1m[33mQuestion[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[1m[39mQuestion 1/2: Which fruits?[0m
+
+[94m> 1. [ ] Apple[39m
+  2. [ ] Pear
+  3. Write-in...
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94m→[0m[90m Next · [1m[94mspace[0m[90m Toggle · [1m[94menter[0m[90m Submit · [1m[94mesc[0m[90m Skip[39m
+[90mesc to cancel[39m                                      [2mGemini Neon · high · [0m[33m⚑ 1 needs you[2m[39m · alt+[ agents

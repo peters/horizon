@@ -102,7 +102,8 @@ pub(super) struct OptionLook {
     pub(super) selected: bool,
     pub(super) multi_select: bool,
     pub(super) enabled: bool,
-    /// The option waits for the second press of its key.
+    /// The option waits for the second press of its key, or has the terminal
+    /// cursor of a multi-select question.
     pub(super) marked: bool,
 }
 

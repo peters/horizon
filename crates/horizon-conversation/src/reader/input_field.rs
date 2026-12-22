@@ -6,13 +6,13 @@
 //! with foreign text, and so restored prompts after Stop can be moved back to
 //! the composer and cleared with screen-confirmed emptiness.
 
-use crate::model::{AgentKind, PermissionPromptKind};
+use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{locate_codex_composer_span, special_field_marker};
 use crate::reader::agent_common::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, is_dim_placeholder};
 use crate::reader::claude::{self, input_box_span, is_queue_edit_hint};
 use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
-use crate::reader::permission::extract_trailing_permission;
+use crate::reader::line_format::TailCard;
 use crate::reader::prompt_suggestion::{extract_dim_prompt_suggestion, is_all_dim_suggestion_span};
 
 /// Observed state of the agent's own terminal input field.
@@ -230,8 +230,9 @@ fn extract_line_agent_input_field(
     slice_start: usize,
     screen_start: usize,
 ) -> (AgentInputField, Option<String>) {
-    if let Some((_, prompt)) = extract_trailing_permission(kind, terminal_slice, plain_slice)
-        && prompt.kind != PermissionPromptKind::Unknown
+    if TailCard::read(kind, terminal_slice, plain_slice)
+        .proved_start()
+        .is_some()
     {
         return (AgentInputField::Unavailable, None);
     }

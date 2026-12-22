@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::{CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, TokenClass};
+use crate::{CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, QuestionFocus, TokenClass};
 
 use super::claude::history::is_muted_fg;
 use super::input::{
@@ -902,15 +902,9 @@ pub struct RawQuestionForm {
     /// One-based option number currently marked by the terminal cursor (`❯`),
     /// or `None` when the cursor row cannot be determined with certainty.
     pub cursor_number: Option<usize>,
+    /// Kind of row under the terminal cursor.
+    pub focus: QuestionFocus,
     pub review: Option<RawQuestionReview>,
-}
-
-impl RawQuestionForm {
-    /// Rows from the cursor down to the row that sends a multi-select answer.
-    #[must_use]
-    pub fn submit_steps(&self) -> Option<usize> {
-        self.submit_option_number?.checked_sub(self.cursor_number?)
-    }
 }
 
 fn sgr_to_token_class(fg: TerminalColor, attributes: CellAttributes) -> Option<TokenClass> {

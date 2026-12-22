@@ -3,7 +3,7 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, Question, QuestionCardForm};
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, Question, QuestionFocus};
 
 const FORMS: &str = include_str!("fixtures/claude-multi-select-2-1-355.txt");
 
@@ -41,11 +41,11 @@ fn options(question: &Question) -> Vec<(&str, bool)> {
 
 #[test]
 fn a_multi_select_form_is_a_card_with_the_cursor_on_each_row() {
-    for (name, hose, steps, cursor) in [
-        ("tabs-option", false, 4, Some(0)),
-        ("tabs-next", true, 0, None),
-        ("lone-free-row", true, 1, None),
-        ("lone-submit", false, 0, None),
+    for (name, hose, focus, cursor) in [
+        ("tabs-option", false, QuestionFocus::Choice, Some(0)),
+        ("tabs-next", true, QuestionFocus::Submit, None),
+        ("lone-free-row", true, QuestionFocus::OwnAnswer, None),
+        ("lone-submit", false, QuestionFocus::Submit, None),
     ] {
         let question = question(name);
         assert_eq!(
@@ -54,8 +54,7 @@ fn a_multi_select_form_is_a_card_with_the_cursor_on_each_row() {
             "{name}"
         );
         assert!(question.allow_free_text, "{name}");
-        assert_eq!(question.submit_steps, Some(steps), "{name}");
-        assert_eq!(question.cursor_option(), cursor, "{name}");
+        assert_eq!((question.focus, question.cursor_option()), (focus, cursor), "{name}");
     }
 }
 
@@ -79,10 +78,10 @@ fn a_multi_select_tab_keeps_its_tabs_and_their_answers() {
 
 #[test]
 fn a_typed_answer_is_a_checked_option() {
-    for (name, hose, steps, cursor) in [
-        ("typed-submit", true, 0, None),
-        ("typed-option", true, 2, Some(2)),
-        ("tabs-typed-next", false, 0, None),
+    for (name, hose, focus, cursor) in [
+        ("typed-submit", true, QuestionFocus::Submit, None),
+        ("typed-option", true, QuestionFocus::Choice, Some(2)),
+        ("tabs-typed-next", false, QuestionFocus::Submit, None),
     ] {
         let question = question(name);
         assert_eq!(
@@ -92,17 +91,8 @@ fn a_typed_answer_is_a_checked_option() {
         );
         assert_eq!(question.options[3].description, None, "{name}");
         assert!(!question.allow_free_text, "{name}");
-        assert_eq!(question.submit_steps, Some(steps), "{name}");
-        assert_eq!(question.cursor_option(), cursor, "{name}");
+        assert_eq!((question.focus, question.cursor_option()), (focus, cursor), "{name}");
     }
-}
-
-#[test]
-fn the_cursor_place_does_not_make_a_different_card() {
-    let form = |name| QuestionCardForm::from_question(&question(name));
-    assert!(form("tabs-option").is_same_card(form("tabs-next")));
-    assert!(form("lone-free-row").is_same_card(form("lone-submit")));
-    assert!(!form("tabs-option").is_same_card(form("lone-submit")));
 }
 
 /// `Submit` in a reply is a word. It makes a form only below checkboxes.

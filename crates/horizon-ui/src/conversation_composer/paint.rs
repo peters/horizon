@@ -161,7 +161,7 @@ pub(super) fn show_question_card(
     card_notice: Option<(&str, CardNoticeTone)>,
     actions: &mut Vec<ComposerAction>,
 ) -> CardMeasure {
-    let mut measure = CardMeasure::default();
+    let mut measure = CardMeasure::for_question(question.multi_select);
     let has_prompt = question.prompt.as_deref().is_some_and(|prompt| !prompt.is_empty());
     let has_body = has_prompt || !question.review.is_empty();
     let gaps = 1
@@ -218,7 +218,7 @@ pub(super) fn show_question_card(
                             selected: option.selected,
                             multi_select: question.multi_select,
                             enabled,
-                            marked,
+                            marked: marked || (question.multi_select && selected == Some(index)),
                         },
                     );
                     let rect = choice.outer;
@@ -236,7 +236,6 @@ pub(super) fn show_question_card(
             });
             measure.choice_least = least_choice_height(&choice_rects, selected);
             measure.selected = selected;
-            measure.enter_sends = question.submit_steps.is_some();
             measure.choice_rects = choice_rects;
         }
 
@@ -452,6 +451,7 @@ pub(super) fn paint_option_indicator(painter: &egui::Painter, center: Pos2, sele
 /// Inputs for painting the bottom control row.
 pub(super) struct ActionRowProps<'a> {
     pub(super) agent_state: AgentState,
+    pub(super) refuses_while_working: bool,
     /// Stop shows beside Send: the agent works behind the card of waiting questions.
     pub(super) stop_behind_card: bool,
     pub(super) process_life: AgentProcessLife,
@@ -563,7 +563,7 @@ pub(super) fn show_action_row(
             if working || props.stop_behind_card {
                 stop_visible = true;
                 if props.has_draft || props.stop_behind_card {
-                    let (clicked, pressed, rect) = paint_send_button(ui, props, working);
+                    let (clicked, pressed, rect) = paint_send_button(ui, props, working && props.refuses_while_working);
                     send_button_rect = Some(rect);
                     send_pressed = pressed;
                     if clicked {

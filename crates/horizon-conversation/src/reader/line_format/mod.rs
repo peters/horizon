@@ -6,7 +6,7 @@ mod agy_rows;
 mod tail_card;
 mod unknown_prompt;
 
-use agy_rows::{is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot};
+use agy_rows::{agy_question_text, is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot};
 
 use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{
@@ -48,7 +48,7 @@ mod hook_notice;
 
 use codex_queue::QuestionTail;
 use codex_tool_rows::codex_tool_header;
-use tail_card::TailCard;
+pub(crate) use tail_card::TailCard;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
@@ -157,7 +157,7 @@ pub(crate) fn read_with_stability_with_min_width(
             parse_line_format(terminal_slice, lines, body_end, window, state, queued.as_ref())
         },
     );
-    let perm_start = tail_card.apply(&mut body_out, codex_tail_busy, window_base);
+    let form_start = tail_card.apply(&mut body_out, codex_tail_busy, window_base);
 
     let stability = ReaderStability::for_line_format(
         window_base,
@@ -170,7 +170,7 @@ pub(crate) fn read_with_stability_with_min_width(
             pending_model_echo,
             banner_open_fence,
             unstripped_menu_start,
-            perm_start,
+            form_start,
             unproved_plain_tail_cut,
             body_out.agy_live_tail_start,
         ],
@@ -828,6 +828,15 @@ fn parse_line_person(
     None
 }
 
+fn text_bullet(text: &str) -> LineBullet {
+    LineBullet {
+        tool_name: None,
+        text: text.to_owned(),
+        closed: true,
+        has_rail: false,
+    }
+}
+
 fn parse_line_bullet(
     plain: &str,
     terminal_line: &TerminalLine,
@@ -844,6 +853,9 @@ fn parse_line_bullet(
             closed: true,
             has_rail,
         });
+    }
+    if let Some(text) = agy_question_text(kind, plain, terminal_line) {
+        return Some(text_bullet(text));
     }
     let lead = if kind == AgentKind::Agy {
         strip_left(plain, 2)
@@ -899,12 +911,7 @@ fn parse_line_bullet(
                 has_rail: false,
             });
         }
-        return Some(LineBullet {
-            tool_name: None,
-            text: rest.to_owned(),
-            closed: true,
-            has_rail: false,
-        });
+        return Some(text_bullet(rest));
     }
     if let Some((name, arg, closed)) = parse_tool_call(rest) {
         return Some(LineBullet {
@@ -922,12 +929,7 @@ fn parse_line_bullet(
             has_rail: false,
         })
     } else {
-        (!is_agy_blink_frame(kind, lead)).then(|| LineBullet {
-            tool_name: None,
-            text: rest.to_owned(),
-            closed: true,
-            has_rail: false,
-        })
+        (!is_agy_blink_frame(kind, lead)).then(|| text_bullet(rest))
     }
 }
 

@@ -662,8 +662,8 @@ fn an_open_fence_in_a_prompt_does_not_reach_the_reply() {
 /// a short row then has a break of its author, for both speakers.
 #[test]
 fn a_short_row_keeps_the_line_break_of_its_author() {
-    let gates = ["09:10 gate A opens", "09:12 gate B opens", "water level 214 cm"];
-    let long = [
+    let log = ["09:10 gate A opens", "09:12 gate B opens", "water level 214 cm"];
+    let full_rows = [
         "The table has the height of the water for each hour of the day and the",
         "names of the ports.",
     ];
@@ -680,12 +680,12 @@ fn a_short_row_keeps_the_line_break_of_its_author() {
         let row = |text: String| format!("{band}{text}{}\x1b[0m", " ".repeat(78 - str_cols(&text)));
         let mut rows = vec![
             row(String::new()),
-            format!("{band}\x1b[1;2m› \x1b[22m{:<76}\x1b[0m", gates[0]),
+            format!("{band}\x1b[1;2m› \x1b[22m{:<76}\x1b[0m", log[0]),
         ];
-        rows.extend(gates[1..].iter().chain(&long).map(|text| row(format!("  {text}"))));
+        rows.extend(log[1..].iter().chain(&full_rows).map(|text| row(format!("  {text}"))));
         rows.extend([row(String::new()), String::new()]);
-        rows.push(format!("\x1b[0;2m• \x1b[0m{}", gates[0]));
-        rows.extend(gates[1..].iter().chain(&long).map(|text| format!("  {text}")));
+        rows.push(format!("\x1b[0;2m• \x1b[0m{}", log[0]));
+        rows.extend(log[1..].iter().chain(&full_rows).map(|text| format!("  {text}")));
         let mut input = TerminalLines::from_raw_lines(0, rows.iter().map(String::as_str));
         if narrow_terminal {
             input.lines[4].mark_soft_wrapped();
@@ -700,7 +700,7 @@ fn a_short_row_keeps_the_line_break_of_its_author() {
         doc
     };
 
-    let expected = format!("{}\n{}", gates.join("\n"), long.join(" "));
+    let expected = format!("{}\n{}", log.join("\n"), full_rows.join(" "));
     let banded = build_turn("\x1b[0;48;2;53;56;64m", false);
     assert_eq!(text(&banded.blocks[0].body), expected);
     assert_eq!(text(&banded.blocks[1].body), expected);

@@ -17,8 +17,8 @@ pub(super) fn finish_single_submit(ctx: &egui::Context, app: &mut super::Horizon
 }
 
 #[test]
-fn work_after_paste_cancels_the_final_enter_and_keeps_the_current_draft() {
-    use super::stop_recovery::{empty_claude_screen, feed_screen, working_claude_screen};
+fn prompt_after_paste_cancels_the_final_enter_and_keeps_the_current_draft() {
+    use super::stop_recovery::{empty_claude_screen, feed_screen, permission_claude_screen};
     use super::wait_for_conversation;
 
     for next in [false, true] {
@@ -65,13 +65,9 @@ fn work_after_paste_cancels_the_final_enter_and_keeps_the_current_draft() {
             original
         };
 
-        feed_screen(&app, id, working_claude_screen());
-        let _ = wait_for_conversation(&ctx, &mut app, id, "working", |conv| {
-            conv.current().is_some_and(|doc| {
-                doc.status
-                    .as_ref()
-                    .is_some_and(horizon_conversation::StatusLine::is_active_work)
-            })
+        feed_screen(&app, id, permission_claude_screen());
+        let _ = wait_for_conversation(&ctx, &mut app, id, "permission", |conv| {
+            conv.current().is_some_and(|doc| doc.permission_prompt.is_some())
         });
         assert!(app.delayed_composer_writes.has_pending_for_panel(id));
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
@@ -82,14 +78,16 @@ fn work_after_paste_cancels_the_final_enter_and_keeps_the_current_draft() {
         assert_eq!(composer.draft, expected);
         assert_eq!(take_writes(&writes), [] as [Vec<u8>; 0]);
         assert!(
-            find_text_rect(&output, "Final Enter canceled. Check Terminal before retrying.").is_some(),
+            composer
+                .submit_error()
+                .is_some_and(|text| text.contains("before Enter was sent")),
             "expected the canceled Enter notice, got {:?}",
             composer.submit_error()
         );
 
         feed_screen(&app, id, empty_claude_screen());
         let _ = wait_for_conversation(&ctx, &mut app, id, "idle", |conv| {
-            conv.current().is_some_and(|doc| doc.status.is_none())
+            conv.current().is_some_and(|doc| doc.permission_prompt.is_none())
         });
         app.poll_delayed_composer_writes_at(&ctx, clock.advance(PROMPT_SUBMIT_ENTER_DELAY));
         let composer = &app.panel_render_caches.conversation_composers[&id];

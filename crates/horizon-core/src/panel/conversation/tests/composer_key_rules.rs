@@ -1,12 +1,12 @@
 use std::fs;
 use std::path::PathBuf;
 
-use horizon_conversation::{ForwardedKey, PermissionPromptForm};
+use horizon_conversation::{AgentKind, ForwardedKey, PermissionPromptForm};
 
 use super::composer_table::{DECISION_TABLE, DigitRule, TabNavRule};
 use crate::panel::conversation::composer::{
     CardNoticeTone, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, ComposerLastSendResult, ComposerWriteOutcome,
-    PanelAgentState, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
+    PanelAgentState, plan_composer_key_rule, plan_composer_messages, plan_composer_submit_rule, plan_forwarded_key,
 };
 
 fn format_key_rule_cell(rule: ComposerKeyRule) -> &'static str {
@@ -20,6 +20,30 @@ fn format_key_rule_cell(rule: ComposerKeyRule) -> &'static str {
         (ComposerKeyWrite::NoWrite, false, false) => "`-/P/N`",
         other => panic!("unexpected ComposerKeyRule combination: {other:?}"),
     }
+}
+
+/// The `SubmitText` cell. A state with one rule for each agent kind shows that
+/// rule. `Working` names the kinds that take a message during a turn.
+fn submit_cell_per_kind(state: PanelAgentState) -> String {
+    let default_cell = format_key_rule_cell(plan_composer_submit_rule(state, None));
+    let differing = [
+        AgentKind::Claude,
+        AgentKind::Codex,
+        AgentKind::OpenCode,
+        AgentKind::Agy,
+        AgentKind::KiloCode,
+        AgentKind::Pi,
+        AgentKind::Grok,
+    ]
+    .into_iter()
+    .filter(|kind| format_key_rule_cell(plan_composer_submit_rule(state, Some(*kind))) != default_cell)
+    .collect::<Vec<_>>();
+    if differing.is_empty() {
+        return default_cell.to_owned();
+    }
+    assert_eq!(differing, [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy]);
+    let cell = format_key_rule_cell(plan_composer_submit_rule(state, Some(AgentKind::Claude)));
+    format!("{cell} for Claude Code, Codex and Agy, else {default_cell}")
 }
 
 fn parse_markdown_table_under(heading: &str) -> (Vec<String>, Vec<Vec<String>>) {
@@ -55,6 +79,16 @@ fn parse_markdown_table_under(heading: &str) -> (Vec<String>, Vec<Vec<String>>) 
         .map(parse_cells)
         .collect();
     (headers, rows)
+}
+
+fn tab_nav_cell(rule: TabNavRule, state: PanelAgentState) -> &'static str {
+    let tab = plan_composer_key_rule(ComposerKeyClass::Tab, state);
+    let arrows = plan_composer_key_rule(ComposerKeyClass::ArrowLeftRight, state);
+    match rule {
+        TabNavRule::IfTabsGtOne => "`W/C/N` if `tabs > 1`, else `-/C/N`",
+        TabNavRule::NoWrite if tab == arrows => format_key_rule_cell(tab),
+        TabNavRule::NoWrite => "`-/P/D` (`Tab`), `-/P/N` (arrows)",
+    }
 }
 
 /// Exhaustive check of the three-column (`write / consume / draft`) key-rule
@@ -93,22 +127,15 @@ fn three_column_key_rule_table_matches_doc_and_write_rules() {
             let ctrl_c = plan_composer_key_rule(ComposerKeyClass::CtrlC, state);
             assert_eq!(esc, ctrl_c, "Esc and CtrlC rules must match in {label}");
 
-            let tab = plan_composer_key_rule(ComposerKeyClass::Tab, state);
-            let arrows = plan_composer_key_rule(ComposerKeyClass::ArrowLeftRight, state);
-            let expected_tab_cell = match spec.tab_left_right {
-                TabNavRule::IfTabsGtOne => "`W/C/N` if `tabs > 1`, else `-/C/N`",
-                TabNavRule::NoWrite if tab == arrows => format_key_rule_cell(tab),
-                TabNavRule::NoWrite => "`-/P/D` (`Tab`), `-/P/N` (arrows)",
-            };
-
+            let expected_submit_cell = submit_cell_per_kind(state);
             let expected_cells = [
                 spec.doc_label,
-                format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::SubmitText, state)),
+                expected_submit_cell.as_str(),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::ShiftEnterEmpty, state)),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::OptionKey, state)),
                 format_key_rule_cell(esc),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::ShiftTab, state)),
-                expected_tab_cell,
+                tab_nav_cell(spec.tab_left_right, state),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::EnterEmpty, state)),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::SpaceEmpty, state)),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::ArrowUpDown, state)),
@@ -147,8 +174,8 @@ fn three_column_key_rule_table_matches_doc_and_write_rules() {
 
             // Whenever option keys are active, a non-whitespace draft must visibly say they are off
             // on the card without repeating it in the action-row hint.
-            let empty_msgs = plan_composer_messages(state, false, ComposerLastSendResult::None);
-            let draft_msgs = plan_composer_messages(state, true, ComposerLastSendResult::None);
+            let empty_msgs = plan_composer_messages(state, None, false, ComposerLastSendResult::None);
+            let draft_msgs = plan_composer_messages(state, None, true, ComposerLastSendResult::None);
             if state.has_option_keys() {
                 let (card_text, _) = draft_msgs
                     .card_notice
@@ -217,7 +244,7 @@ fn assert_visible_messages_for_cell(
         "{} [{state:?}] draft={has_draft} last_send={last_send_result:?}",
         row.doc_label
     );
-    let msgs = plan_composer_messages(state, has_draft, last_send_result);
+    let msgs = plan_composer_messages(state, None, has_draft, last_send_result);
 
     assert!(!msgs.placeholder.is_empty(), "placeholder must be non-empty in {label}");
 
@@ -329,7 +356,7 @@ fn visible_messages_table_matches_write_rule_and_never_duplicates() {
         option_count: 3,
         has_default: true,
     });
-    let empty_parsed = plan_composer_messages(parsed, false, ComposerLastSendResult::None);
+    let empty_parsed = plan_composer_messages(parsed, None, false, ComposerLastSendResult::None);
     assert_eq!(empty_parsed.card_notice, None);
     assert_eq!(
         empty_parsed.action_row_hint,
@@ -337,7 +364,7 @@ fn visible_messages_table_matches_write_rule_and_never_duplicates() {
     );
     assert!(!empty_parsed.show_inline_refusal);
 
-    let draft_parsed = plan_composer_messages(parsed, true, ComposerLastSendResult::None);
+    let draft_parsed = plan_composer_messages(parsed, None, true, ComposerLastSendResult::None);
     assert_eq!(
         draft_parsed.card_notice,
         Some((
@@ -348,21 +375,56 @@ fn visible_messages_table_matches_write_rule_and_never_duplicates() {
     assert_eq!(draft_parsed.action_row_hint, None);
     assert!(!draft_parsed.show_inline_refusal);
 
-    let refused_parsed = plan_composer_messages(parsed, true, ComposerLastSendResult::RefusedSend);
+    let refused_parsed = plan_composer_messages(parsed, None, true, ComposerLastSendResult::RefusedSend);
     assert_eq!(refused_parsed.card_notice, None);
     assert_eq!(refused_parsed.action_row_hint, None);
     assert!(refused_parsed.show_inline_refusal);
 
     // Empty field with RefusedSend must never show inline refusal in any state.
-    let empty_refused = plan_composer_messages(PanelAgentState::Working, false, ComposerLastSendResult::RefusedSend);
+    let empty_refused = plan_composer_messages(
+        PanelAgentState::Working,
+        None,
+        false,
+        ComposerLastSendResult::RefusedSend,
+    );
     assert!(!empty_refused.show_inline_refusal);
 
     let unknown = PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown);
-    let empty_unknown = plan_composer_messages(unknown, false, ComposerLastSendResult::None);
+    let empty_unknown = plan_composer_messages(unknown, None, false, ComposerLastSendResult::None);
     assert_eq!(
         empty_unknown.card_notice,
         Some(("Open Terminal view to respond to this prompt.", CardNoticeTone::Body))
     );
     assert_eq!(empty_unknown.action_row_hint, None);
     assert_eq!(empty_unknown.placeholder, "Prompt not recognized");
+}
+
+#[test]
+fn working_guidance_says_enter_sends_only_for_an_agent_that_takes_the_message() {
+    let working = PanelAgentState::Working;
+    for (kind, takes) in [
+        (AgentKind::Claude, true),
+        (AgentKind::Codex, true),
+        (AgentKind::Agy, true),
+        (AgentKind::OpenCode, false),
+        (AgentKind::KiloCode, false),
+        (AgentKind::Pi, false),
+        (AgentKind::Grok, false),
+    ] {
+        let kind = Some(kind);
+        assert_eq!(working.can_send_to(kind), takes, "{kind:?}");
+        let draft = plan_composer_messages(working, kind, true, ComposerLastSendResult::None);
+        let hint = draft.action_row_hint.expect("guidance");
+        assert_eq!(hint.contains("Enter sends"), takes, "{kind:?}: {hint}");
+        let rule = plan_composer_submit_rule(working, kind);
+        let waiting = plan_composer_submit_rule(PanelAgentState::WaitingForInput, kind);
+        assert_eq!(rule == waiting, takes, "{kind:?}");
+        for state in [
+            PanelAgentState::OverlayOpen,
+            PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown),
+            PanelAgentState::Exited,
+        ] {
+            assert!(!state.can_send_to(kind), "{state:?} {kind:?}");
+        }
+    }
 }

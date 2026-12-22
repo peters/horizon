@@ -971,7 +971,7 @@ fn multi_question_review_with_unknown_rows_keeps_options_without_answers() {
 }
 
 #[test]
-fn a_multi_select_tab_is_a_card_and_an_unanswered_review_stays_on_the_fallback_card() {
+fn a_multi_select_tab_is_a_usable_card_and_an_unanswered_review_stays_on_fallback_card() {
     let multi_select = "\
 ❯ Ask me which animals to log.
 ──────────────────────────────────────────────────────────
@@ -1000,14 +1000,13 @@ fn a_multi_select_tab_is_a_card_and_an_unanswered_review_stays_on_the_fallback_c
 
   ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel";
     let multi_doc = build_from_screen(AgentKind::Claude, multi_select);
-    assert!(multi_doc.permission_prompt.is_none());
+    assert_eq!(multi_doc.permission_prompt, None);
     let question = trailing_question(&multi_doc);
-    assert_eq!(question.options.len(), 3);
-    assert_eq!(
-        question.submit_steps,
-        Some(4),
-        "the card needs the way to `Next`, because Enter toggles the option under the cursor"
-    );
+    assert_eq!(question.title, "Which animals to log?");
+    let labels: Vec<_> = question.options.iter().map(|option| option.label.as_str()).collect();
+    assert_eq!(labels, ["Crabs", "Snails", "Starfish"]);
+    assert!(question.multi_select && question.options.iter().all(|option| !option.selected));
+    assert_eq!(tab_states(question), [("Animals", false), ("Weather", false)]);
     assert!(!person_texts(&multi_doc).contains("Animals   Weather"));
 
     let review_doc = build_from_screen(AgentKind::Claude, unanswered_review);

@@ -30,6 +30,7 @@ mod nav_keys;
 mod pasted_image;
 mod permission_card;
 mod prompt_suggestion;
+mod question_submit;
 mod scroll_anchor_idle;
 mod stop_guard_matrix;
 mod stop_recovery;
@@ -38,6 +39,8 @@ mod stop_window;
 mod unsent;
 mod view_tab_focus;
 mod visible_field;
+mod working_send;
+use working_send::{REFUSES_WHILE_WORKING, WORKING_GROK_TRANSCRIPT};
 
 const VIEWPORT: [f32; 2] = [1280.0, 1400.0];
 const IDLE_CLAUDE_TRANSCRIPT: &[u8] = b"\
@@ -335,14 +338,14 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
     crate::terminal_widget::set_test_stop_guard_now(&ctx, Some(Instant::now()));
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
-        PanelKind::Claude,
-        WORKING_CLAUDE_TRANSCRIPT,
+        REFUSES_WHILE_WORKING,
+        WORKING_GROK_TRANSCRIPT,
         [40.0, 40.0],
         [760.0, 560.0],
     );
     let _ = wait_for_doc(&ctx, &mut app, panel_id);
 
-    // Attempt to send while agent is working.
+    // No check proves what this agent does with a message during a turn.
     let _ = frame(&ctx, &mut app, vec![Event::Text("Do not lose this".to_owned())]);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
     assert!(take_writes(&writes).is_empty(), "working agent must block submit");
@@ -435,9 +438,9 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
     // Forget the Stop to verify the repeated Escape.
     app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().reset();
 
-    // The first Escape while working forwards 0x1B.
+    // The first Escape while working sends the Stop key of this agent.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
-    assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
+    assert_eq!(take_writes(&writes), vec![b"\x03".to_vec()]);
 
     // A repeated Escape inside the Stop window writes zero bytes.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
@@ -615,44 +618,11 @@ fn assert_single_select_and_free_text_question_card() {
 }
 
 #[test]
-fn question_cards_answer_by_click_and_key_for_single_multi_review_and_free_text() {
+fn question_cards_answer_by_click_and_key_for_single_review_and_free_text() {
     // 1. Single-select + free text ("Type something")
     assert_single_select_and_free_text_question_card();
 
-    // 2. Multi-select with Space, option click, Skip, and Submit
-    {
-        let (_temp, ctx, mut app) = app_with_flag(true);
-        let ansi = QUESTION_MULTI_FIXTURE.replace('\n', "\r\n");
-        let (panel_id, writes) = add_capturing_panel(
-            &mut app,
-            PanelKind::Claude,
-            ansi.as_bytes(),
-            [40.0, 40.0],
-            [760.0, 680.0],
-        );
-        let out = wait_for_doc(&ctx, &mut app, panel_id);
-
-        // Space forwards ' ' to toggle highlighted option.
-        let _ = frame(
-            &ctx,
-            &mut app,
-            vec![key_press(Key::Space, Modifiers::NONE), Event::Text(" ".to_owned())],
-        );
-        assert_eq!(take_writes(&writes), vec![b" ".to_vec()]);
-
-        // The Submit button goes from the first option to the Submit row of
-        // the form, where Enter sends.
-        let submit_rect = find_text_rect(&out, "Submit").expect("Submit button");
-        let _ = click_at(&ctx, &mut app, submit_rect.center());
-        assert_eq!(take_writes(&writes), vec![b"\x1b[B\x1b[B\x1b[B\r".to_vec()]);
-
-        // Click Skip button sends Esc ('\x1b') for single-tab multi-select.
-        let skip_rect = find_text_rect(&out, "Skip").expect("Skip button");
-        let _ = click_at(&ctx, &mut app, skip_rect.center());
-        assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
-    }
-
-    // 3. Review list card
+    // 2. Review list card
     {
         let (_temp, ctx, mut app) = app_with_flag(true);
         let ansi = QUESTION_REVIEW_FIXTURE.replace('\n', "\r\n");

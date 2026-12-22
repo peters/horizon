@@ -12,13 +12,15 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::reader::RawQuestionState;
-use crate::{AssetRef, DocumentLimits, PermissionPrompt, PermissionPromptKind, Question};
+use crate::{AssetRef, DocumentLimits, PermissionPrompt, PermissionPromptKind, Question, QuestionFocus};
 
 pub use bytes::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, DelayedWrite, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
     TerminalWritePlan, format_attachment_ref, plan_submit_bytes, sanitize_for_paste,
 };
-pub use commands::{SlashCommand, filter_slash_commands, model_command_for_agent, slash_commands_for_agent};
+pub use commands::{
+    SlashCommand, filter_slash_commands, is_slash_command, model_command_for_agent, slash_commands_for_agent,
+};
 pub use history::PromptHistory;
 
 /// Centralized size and count bounds for the conversation composer.
@@ -54,6 +56,8 @@ pub enum ComposerError {
     EmptySubmission,
     #[error("wait for the agent to finish or press Stop before sending")]
     AgentBusy,
+    #[error("Commands wait until the agent is ready. Draft kept.")]
+    CommandWhileWorking,
     #[error("Draft kept. Wait for the previous send, then try again.")]
     SubmitInProgress,
     #[error("starting the agent")]
@@ -133,6 +137,7 @@ pub enum QuestionCardForm {
         tab_count: usize,
         active_tab: Option<usize>,
         has_cursor: bool,
+        focus: QuestionFocus,
     },
     /// Multi-select checkbox list with `option_count` numbered choices (`1..=option_count`).
     MultiSelect {
@@ -141,9 +146,7 @@ pub enum QuestionCardForm {
         tab_count: usize,
         active_tab: Option<usize>,
         has_cursor: bool,
-        /// Rows from the cursor down to the row that sends the answer
-        /// ([`Question::submit_steps`]).
-        submit_steps: Option<u16>,
+        focus: QuestionFocus,
     },
     /// Review-your-answers confirmation card (`Submit answers` / `Cancel`).
     /// Never has a free-text entry.
@@ -192,7 +195,7 @@ impl QuestionCardForm {
                         tab_count,
                         active_tab,
                         has_cursor: form.cursor_number.is_some(),
-                        submit_steps: form.submit_steps().and_then(|steps| u16::try_from(steps).ok()),
+                        focus: form.focus,
                     }
                 } else {
                     let has_cursor = form
@@ -204,6 +207,7 @@ impl QuestionCardForm {
                         tab_count,
                         active_tab,
                         has_cursor,
+                        focus: form.focus,
                     }
                 }
             }
@@ -241,7 +245,7 @@ impl QuestionCardForm {
                 tab_count,
                 active_tab,
                 has_cursor: true,
-                submit_steps: question.submit_steps.and_then(|steps| u16::try_from(steps).ok()),
+                focus: question.focus,
             }
         } else {
             let has_cursor = question.options.iter().filter(|o| o.selected).count() == 1;
@@ -251,21 +255,67 @@ impl QuestionCardForm {
                 tab_count,
                 active_tab,
                 has_cursor,
+                focus: question.focus,
             }
         }
     }
 
-    /// Whether `other` is the same card, wherever its cursor stands.
+    /// Row under the terminal cursor. A card without option rows of its own
+    /// kind has the default.
     #[must_use]
-    pub fn is_same_card(self, other: Self) -> bool {
-        self.without_cursor_place() == other.without_cursor_place()
+    pub const fn focus(self) -> QuestionFocus {
+        match self {
+            Self::SingleSelect { focus, .. } | Self::MultiSelect { focus, .. } => focus,
+            Self::Review { .. } | Self::Queued | Self::Fallback => QuestionFocus::Choice,
+        }
     }
 
-    const fn without_cursor_place(mut self) -> Self {
-        if let Self::MultiSelect { submit_steps, .. } = &mut self {
-            *submit_steps = None;
+    /// Whether `now` can be this same multi-select question after the cursor
+    /// moved, options changed or the person's own answer was typed. The filled
+    /// own answer is one more ordinary option.
+    #[must_use]
+    pub fn is_same_multi_select(self, now: Self) -> bool {
+        match (self, now) {
+            (
+                Self::MultiSelect {
+                    option_count,
+                    tab_count,
+                    active_tab,
+                    ..
+                },
+                Self::MultiSelect {
+                    option_count: now_count,
+                    tab_count: now_tabs,
+                    active_tab: now_tab,
+                    ..
+                },
+            ) => {
+                tab_count == now_tabs
+                    && active_tab == now_tab
+                    && (option_count == now_count || self.gained_own_answer(now) || now.gained_own_answer(self))
+            }
+            _ => false,
         }
-        self
+    }
+
+    /// Whether `now` shows text in the own-answer row that was empty in `self`.
+    #[must_use]
+    pub fn gained_own_answer(self, now: Self) -> bool {
+        match (self, now) {
+            (
+                Self::MultiSelect {
+                    option_count,
+                    free_text_option: Some(own),
+                    ..
+                },
+                Self::MultiSelect {
+                    option_count: now_count,
+                    free_text_option: None,
+                    ..
+                },
+            ) => own == option_count + 1 && now_count == own,
+            _ => false,
+        }
     }
 
     /// ASCII digit byte (`b'1'..=b'9'`) that opens this card's free-text

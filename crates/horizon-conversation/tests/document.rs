@@ -15,7 +15,8 @@ use horizon_conversation::reader::{
     RawQuestionState, RawQuestionTab, RawReviewAnswer, RawStatus, ReaderLimits, TerminalLines, read,
 };
 use horizon_conversation::{
-    AgentKind, BlockBody, BlockId, ConversationDocument, DocumentLimits, InlineStyle, Node, TokenClass, changed_blocks,
+    AgentKind, BlockBody, BlockId, ConversationDocument, DocumentLimits, InlineStyle, Node, QuestionFocus, TokenClass,
+    changed_blocks,
 };
 use proptest::prelude::*;
 use serde::Deserialize;
@@ -211,17 +212,9 @@ const PROMPT_LINK_AND_CODE: &str =
 
 const MUTED_WORDS_NOT_CODE: &str = "Keeps muted gray words in a prose row as plain text, not inline code (CONV-142)";
 
-const SUBMIT_PLACE: &str = "Adds the rows from the cursor to the row that sends a multi-select answer (CONV-31)";
-
 /// Every manifest entry whose `ConversationDocument` intentionally differs from
 /// `main`, paired with the specific reviewed reason.
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
-    ("q13-last-colors.json", SUBMIT_PLACE),
-    ("q16-only-shapes.json", SUBMIT_PLACE),
-    ("q3-multi-select.json", SUBMIT_PLACE),
-    ("q6-multi-long-question.json", SUBMIT_PLACE),
-    ("q8-answered-tab.json", SUBMIT_PLACE),
-    ("q9-border-under-footer.json", SUBMIT_PLACE),
     (
         "claude-after-compact.json",
         "Hides the repainted `/model` echo that repeats on the row above the echo with the `Set model to` result",
@@ -342,6 +335,30 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
     ("c29-claude-scrollback-redraw.json", MUTED_WORDS_NOT_CODE),
     ("claude-model-picker-expanded.json", MUTED_WORDS_NOT_CODE),
     ("claude-status-overlay.json", MUTED_WORDS_NOT_CODE),
+    (
+        "q13-last-colors.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q16-only-shapes.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q3-multi-select.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q6-multi-long-question.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q8-answered-tab.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
+    (
+        "q9-border-under-footer.json",
+        "Adds the option under the terminal cursor of a multi-select question",
+    ),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare
@@ -897,6 +914,7 @@ fn assert_tool_and_question_limits() {
                     .collect(),
                 active_tab: None,
                 question: "Pick?".to_owned(),
+                focus: QuestionFocus::Choice,
                 options: (1..=100)
                     .map(|i| RawQuestionOption {
                         number: i,

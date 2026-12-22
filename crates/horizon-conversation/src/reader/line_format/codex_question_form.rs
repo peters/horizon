@@ -5,7 +5,7 @@
 //! Any other form stays in the read-only fallback card.
 
 use super::unknown_prompt::{QuestionHeader, question_header};
-use crate::model::{AgentKind, DocumentLimits};
+use crate::model::{AgentKind, DocumentLimits, QuestionFocus};
 use crate::reader::input::{CellAttributes, TerminalLine, is_chromatic_color};
 use crate::reader::raw::{RawQuestionForm, RawQuestionOption, RawQuestionTab};
 
@@ -68,6 +68,7 @@ impl CodexQuestionForm {
                 submit_option_number: None,
                 is_multi_select: false,
                 cursor_number: Some(cursor),
+                focus: QuestionFocus::Choice,
                 review: None,
             },
         })

@@ -22,6 +22,22 @@ const AGENT_FOOTER_HINTS: &[&str] = &[
     "tab to queue",
 ];
 
+/// First footer segment of Agy below a composer that takes text: idle, working,
+/// and with messages in its queue (Agy 1.6.2).
+const AGY_COMPOSER_FOOTERS: &[&str] = &["? for shortcuts", "esc to cancel", "press up to edit queued messages"];
+
+/// Text of an Agy footer after its composer hint: the mode, model and effort.
+#[must_use]
+pub(crate) fn after_agy_footer_hint(footer: &str) -> &str {
+    AGY_COMPOSER_FOOTERS
+        .iter()
+        .find_map(|hint| {
+            let (head, rest) = footer.split_at_checked(hint.len())?;
+            head.eq_ignore_ascii_case(hint).then(|| trim_spaces(rest))
+        })
+        .unwrap_or(footer)
+}
+
 /// Drop trailing composer box, draft prompt, and footer hints from an agent window.
 #[must_use]
 pub(crate) fn drop_agent_tail(terminal_slice: &[TerminalLine], plain_slice: &[String], kind: AgentKind) -> usize {
@@ -140,7 +156,7 @@ pub(crate) fn has_live_agy_composer(terminal_slice: &[TerminalLine], plain_slice
     footer.iter().any(|line| {
         trim_spaces(line).split("  ").flat_map(|col| col.split('·')).any(|seg| {
             let s = trim_spaces(seg);
-            s.eq_ignore_ascii_case("? for shortcuts") || s.eq_ignore_ascii_case("esc to cancel")
+            AGY_COMPOSER_FOOTERS.iter().any(|hint| s.eq_ignore_ascii_case(hint))
         })
     })
 }

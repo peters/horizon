@@ -1,0 +1,17 @@
+[1m[34m> Use your tool for asking the user questions. Ask two questions in one call: Which color? (Red,[0m
+[1m[34m  Green) and Which shape? (Circle, Square). Wait for my answers.[0m
+
+[37m▸ Thought for 3s, 265 tokens[39m
+[37m  Target schema mandates two distinct inquiries encapsulated within a single structural call, re...[39m
+
+[1m[33m?[0m Which color?
+[1m[34m> Green[0m
+[1m[33m?[0m Which shape?
+[1m[34m> Circle[0m
+
+  Got it — you chose [1mGreen[0m and [1mCircle[0m.
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[94m>[39m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts[39m                                                                   [2mGemini Neon · high

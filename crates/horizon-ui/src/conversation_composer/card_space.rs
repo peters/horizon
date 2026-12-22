@@ -89,10 +89,10 @@ pub(super) struct CardMeasure {
     pub(super) choices: CardPart,
     /// Height of the choice that stays visible when the list is smallest.
     pub(super) choice_least: f32,
-    /// The choice that `Enter` or `Space` acts on.
+    /// The choice that the card showed as selected.
     pub(super) selected: Option<usize>,
-    /// `Enter` sends the checked choices, as the **Submit** button does.
-    pub(super) enter_sends: bool,
+    /// Enter submits the ticked options and does not choose one.
+    pub(super) enter_submits: bool,
     /// Rectangle of each choice, in the order of the options.
     pub(super) choice_rects: Vec<ChoiceRect>,
     /// Height to restore when estimating the card next to the editor.
@@ -121,6 +121,15 @@ pub(super) struct ChoiceFrame {
 }
 
 impl CardMeasure {
+    /// A card that is not painted yet. Enter on a multi-select sends the
+    /// ticked options, so it needs no choice in view.
+    pub(super) fn for_question(multi_select: bool) -> Self {
+        Self {
+            enter_submits: multi_select,
+            ..Self::default()
+        }
+    }
+
     /// Budget each step against the same regular frame. At half canvas
     /// zoom, the panel heading can use an extra 38 points. A passive tab
     /// summary may share the title row when smaller gaps alone cannot

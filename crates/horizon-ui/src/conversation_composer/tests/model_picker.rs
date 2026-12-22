@@ -10,7 +10,9 @@ mod access;
 use std::time::Instant;
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
-use horizon_conversation::{AgentKind, AgentState, ComposerAction, PermissionPrompt, Question, QuestionOption};
+use horizon_conversation::{
+    AgentKind, AgentState, ComposerAction, PermissionPrompt, Question, QuestionFocus, QuestionOption,
+};
 use horizon_core::sync::{SyncAgentEffortOption, SyncAgentModelCatalog, SyncAgentModelOption, SyncPanelKind};
 use horizon_core::{ModelSwitchRefusal, chip_state, current_label, effective_selection};
 
@@ -443,10 +445,11 @@ fn model_picker_shows_visible_block_notice_while_working_or_card_open_and_esc_do
         ],
         multi_select: false,
         allow_free_text: false,
-        submit_steps: None,
         tabs: Vec::new(),
         active_tab: None,
         review: Vec::new(),
+        focus: QuestionFocus::Choice,
+        cursor: None,
     };
 
     assert_blocked_picker_case(

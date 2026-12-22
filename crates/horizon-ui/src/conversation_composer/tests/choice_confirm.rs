@@ -537,7 +537,7 @@ fn a_pointer_press_in_the_confirmation_frame_cancels_the_mark() {
 /// checked choice.
 #[test]
 fn multi_select_enter_sends_and_space_toggles_the_choice_at_the_cursor() {
-    use horizon_conversation::ForwardedKey;
+    use horizon_conversation::{ForwardedKey, QuestionFocus};
 
     let mut question = tall_question();
     question.multi_select = true;
@@ -545,24 +545,29 @@ fn multi_select_enter_sends_and_space_toggles_the_choice_at_the_cursor() {
     for option in &mut question.options {
         option.selected = false;
     }
-    let submit_row = question.options.len() + 1;
     let enter = ComposerAction::ForwardKey(ForwardedKey::Enter);
     let space = ComposerAction::ForwardKey(ForwardedKey::Space);
     let roomy = 900.0;
-    for (cursor_row, toggles) in [(0, true), (1, true), (submit_row - 1, false), (submit_row, false)] {
-        question.submit_steps = Some(submit_row - cursor_row);
+    for (focus, cursor, toggles) in [
+        (QuestionFocus::Choice, Some(0), true),
+        (QuestionFocus::Choice, Some(1), true),
+        (QuestionFocus::OwnAnswer, None, false),
+        (QuestionFocus::Submit, None, false),
+    ] {
+        question.focus = focus;
+        question.cursor = cursor;
         let mut panel = CardPanel::new(Card::Question(question.clone()), 440.0, 14.0);
         panel.settle(roomy);
         assert_eq!(
             press(&mut panel, roomy, vec![key(Key::Enter)]),
             vec![enter.clone()],
-            "cursor row {cursor_row}"
+            "{focus:?} {cursor:?}"
         );
         let expected = if toggles { vec![space.clone()] } else { Vec::new() };
         assert_eq!(
             press(&mut panel, roomy, vec![key(Key::Space), Event::Text(" ".to_owned())]),
             expected,
-            "cursor row {cursor_row}"
+            "{focus:?} {cursor:?}"
         );
     }
 }
@@ -579,8 +584,13 @@ fn a_refused_key_on_a_card_without_a_cursor_does_nothing() {
         question.multi_select = multi_select;
         let mut panel = CardPanel::new(Card::Question(question.clone()), 440.0, 14.0);
         panel.settle(900.0);
-        for code in [Key::Enter, Key::Space] {
-            assert_eq!(press(&mut panel, 900.0, vec![key(code)]), Vec::new(), "{code:?}");
-        }
+        // Enter on a multi-select sends the ticked options and chooses none.
+        let sent = if multi_select {
+            vec![ComposerAction::ForwardKey(horizon_conversation::ForwardedKey::Enter)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(press(&mut panel, 900.0, vec![key(Key::Enter)]), sent);
+        assert_eq!(press(&mut panel, 900.0, vec![key(Key::Space)]), Vec::new());
     }
 }

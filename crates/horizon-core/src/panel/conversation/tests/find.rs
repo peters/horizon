@@ -1,6 +1,6 @@
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle,
-    ListItem, Node, Question, QuestionOption, StatusLine, ToolCall,
+    ListItem, Node, Question, QuestionFocus, QuestionOption, StatusLine, ToolCall,
 };
 use horizon_terminal::{MAX_MATCHES, SearchOptions, search_lines};
 
@@ -179,7 +179,8 @@ fn block_lines_skips_questions() {
             active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
-            submit_steps: None,
+            focus: QuestionFocus::Choice,
+            cursor: None,
         }),
     };
 

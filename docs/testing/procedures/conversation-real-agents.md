@@ -29,9 +29,9 @@ real-agent rounds exposed on Claude Code and Codex.
 
 | Agent kind | Applicable tasks | Real-program check status |
 |---|---|---|
-| Claude Code | `CRA-01` to `CRA-08` | Checked with real Claude Code 2.1.340. |
-| Codex | `CRA-01` to `CRA-07` (with `--no-alt-screen`; skip Claude-only cards and `--resume`) | Checked with real Codex 0.174.0. |
-| Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07` | Not checked with the real program; needs the operator's own sign-in. |
+| Claude Code | `CRA-01` to `CRA-10` | Checked with real Claude Code 2.1.340. `CRA-09` checked with 2.1.355. |
+| Codex | `CRA-01` to `CRA-07` (with `--no-alt-screen`; skip Claude-only cards and `--resume`), `CRA-09` | Checked with real Codex 0.174.0. `CRA-09` checked with 0.179.0. |
+| Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07`, `CRA-09`, `CRA-10` | `CRA-09` checked with real Agy 1.6.2. The other tasks are not checked. |
 | Grok | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; requested browser sign-in approval and enters alternate screen by default. |
 | Pi | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested past launch; the installed executable was absent on the test machine. |
 | OpenCode | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; not installed on the test machine. |
@@ -292,8 +292,8 @@ Applies to: Claude Code (all steps), Codex (steps 1 and 2).
    question and a two-tab multi-question form.
 
    Result: No `Ask` header leaks into the person bubble, single-question click
-   and digit keys work, multi-select shows check boxes, **Submit** sends all
-   checked options one time, and multi-question tabs show the active tab.
+   and digit keys work, multi-select shows check boxes, and multi-question tabs
+   show the active tab.
 
 5. On the two-tab multi-question form, answer Tab 1, move back with `Left` or a
    tab click, change Tab 1, answer Tab 2 with option `2` and examine the
@@ -385,10 +385,92 @@ Applies to: Claude Code.
    panel opens cleanly in Conversation view with zero leaked start notices, the
    model chip shows the active model and a follow-up recalls `BARNACLE_42`.
 
+### 6.9 CRA-09: Messages during a turn
+
+Applies to: Claude Code, Codex, Agy.
+
+Give each message its own number, for example `[k-01]`. After each step,
+compare the messages in the session file of the agent with the messages that
+you sent. Each message must occur one time and complete. Agy joins the messages
+of its queue into one request, one message per line. That is correct.
+
+1. Send a message to an idle agent. Then send one with three lines and one
+   with 5,000 characters.
+
+   Result: The agent receives each message one time with all its lines.
+
+2. Start a long answer. Send a message while the text streams. Start a turn
+   that runs `sleep 20`. Send three messages while the command runs.
+
+   Result: **Send** is active and the hint is **Agent is working · Enter
+   sends**. The field becomes empty after each send. The agent receives each
+   message one time. Codex adds the messages to the turn that runs.
+
+3. Send a message near the end of a turn, and one immediately after you start
+   a turn. Repeat ten times.
+
+   Result: No message is lost. No message stays in the input field of the
+   agent.
+
+4. Type `/compact` during a turn and press `Enter`.
+
+   Result: The field keeps the text. The line shows **Commands wait until the
+   agent is ready. Draft kept.** The agent receives nothing.
+
+5. Let the agent ask for a permission. Type a message and press `Enter`.
+
+   Result: The prompt stays open. The field keeps the text and tells you the
+   reason. The agent does not run the command.
+
+### 6.10 CRA-10: The answer is the option that the card shows
+
+Applies to: Claude Code, Agy.
+
+For each question, compare the answer in the session file of the agent with
+the options that had a tick or a highlight on the card. They must be equal. An
+answer that the card did not show is a defect of the highest priority.
+
+1. Ask for one multi-select question with three fruits. Click the second
+   option and then **Submit**.
+
+   Result: The agent receives only the second fruit.
+
+2. Do step 1 again with an answer of your own in the field.
+
+   Result: The agent receives the second fruit and your text. The text has no
+   digit in front of it.
+
+3. Ask for two multi-select questions in one form. Answer them with the cards
+   and push **Submit** on the last card.
+
+   Result: Each card shows the options of its own question. The agent receives
+   the options that you clicked.
+
+4. Ask again. In Terminal view, move the cursor to the row for your own
+   answer. Go back to Conversation view and click an option.
+
+   Result: The option gets a tick. No digit goes into the answer row.
+
+5. Ask for one harmless command and one file edit in a mode that asks for
+   permission. Read the card. Click the answer that refuses.
+
+   Result: The card has the full command or the diff, and all answers of the
+   terminal. The agent reports that you refused. The file did not change.
+
+6. Open a menu of the agent in Terminal view, for example `/model`. Go to
+   Conversation view.
+
+   Result: One menu card opens the terminal. The list of the menu is not a
+   message.
+
+7. Do steps 1 to 6 with a terminal width of 60 columns and of 200 columns.
+
+   Result: The results are the same.
+
 ## 7. Pass criteria
 
-- Every applicable task (`CRA-01` to `CRA-08`) passes for Claude Code and
-  (`CRA-01` to `CRA-07`) for Codex, or any failure is recorded as a defect or
+- Every applicable task (`CRA-01` to `CRA-10`) passes for Claude Code and
+  (`CRA-01` to `CRA-07` and `CRA-09`) for Codex, or any failure is recorded as a defect or
   accepted known limit in the report.
 - No candidate build produces worse output than `origin/main` on any recorded
   screen.

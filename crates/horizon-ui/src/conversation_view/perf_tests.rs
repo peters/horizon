@@ -1,7 +1,7 @@
 //! Performance and cache-bound regression tests for [`super::ConversationView`].
 
 use egui::Vec2;
-use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
+use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node, QuestionFocus};
 
 use super::tests::{run_frame, test_ctx};
 use super::{
@@ -837,7 +837,8 @@ fn word_wise_question_hash_changes_on_every_field() {
             answer: "Dev".to_owned(),
         }],
         allow_free_text: false,
-        submit_steps: None,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     };
     let q_base = hash_block_body(&BlockBody::Question(base_question.clone()));
     let mut q_title = base_question.clone();

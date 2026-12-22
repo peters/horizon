@@ -609,8 +609,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   active tab. On every question tab and review screen, the highlighted option
   always equals the terminal's `❯` cursor row (with no local UI override); if
   the cursor row cannot be determined with certainty, no option is highlighted
-  and `Enter` is not offered or forwarded. A multi-select tab is a card too, see
-  **Multi-select questions of Claude Code** below. All readers derive
+  and `Enter` is not offered or forwarded. A multi-select tab is a card with
+  ticks; see [the checked row](#submit-of-a-multi-select-question). All readers derive
   active working state only by position and positive structure in each program's
   live region directly above or below the input box (`live_status.rs`), never by
   matching status text mid-body. In Claude Code, a live status row directly
@@ -978,7 +978,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   reader emitted the status, tip, and queued rows as reply prose. Now
   `has_live_agy_composer` (`reader/agent_common/tail.rs`) exempts a paired
   Agy composer whose inner rows hold no numbered options (`1. ...`) and
-  whose footer holds `? for shortcuts` or `esc to cancel` with no
+  whose footer holds `? for shortcuts`, `esc to cancel` or
+  `Press up to edit queued messages` with no
   prompt-navigation hints (`enter to select`, `to navigate`,
   `enter to confirm`, `press enter to confirm`). Directly above a proved
   live Agy composer, `reader/line_format/agy_activity.rs` reads up to 24
@@ -993,6 +994,41 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   entry longer than 8 rows or a tail older than 24 rows stays in the reply,
   and a standalone `└ Tip:` without a live status row directly above it is
   not removed.
+- **Agy 1.6.2 forms (`CONV-160`).** Agy closes its composer when it needs
+  an answer. It paints a form at the same place: a bold heading at column 0,
+  a rule of the full terminal width, the text, one or two rows of key hints
+  and the footer `esc to cancel`. The reader knew none of these forms. A
+  permission prompt was thus an unknown prompt without answers, a question
+  was reply text, and the list of a menu was a message of the person.
+
+  `reader/permission/agy/` reads a form only with this proof: the footer or
+  hint row is the last row, the hint block stands directly above it, and the
+  heading is bold and stands directly above its rule. Text of a command, of a
+  diff or of a reply does not give this proof. The forms are:
+
+  | Form | Result |
+  |---|---|
+  | `Command`, `Pending edit`, `Create file`, `File access` and other headings with a numbered list of answers | A permission card with the command, the diff or the fields, and one button for each answer |
+  | `Question`, with one or several questions, with or without checkboxes | A question card with the options, the ticks, the cursor row and one tab for each question |
+  | An open text field (`Your answer:`, or **Amend** of a command) | A card with the text and no answers, because a digit is text there |
+  | A menu such as `Switch Model` | A menu card that opens the terminal |
+  | The trust question for a folder | No conversation form. The panel shows the terminal, because the form takes only arrow keys and stands before the first message |
+
+  The answers must have the numbers 1 to n without a gap, one cursor, and a
+  text that Agy uses for a yes or a no. If one of these is missing, the card
+  shows the raw text without answers and opens the terminal. This rule costs a
+  click when Agy gets a new form, but it cannot send a wrong answer.
+
+  A row `? ` with a bold mark is a question that Agy asked before. It is text
+  of the agent, and the `> ` row below it is the answer of the person.
+- **Agy 1.6.2 queue footer (`CONV-147`).** With messages in its queue, Agy
+  1.6.2 shows `Press up to edit queued messages` in the footer and the key
+  hint `(alt+m to send immediately)` on the newest entry only. The reader did
+  not know this footer. It lost the working status, the queue and **Stop**,
+  and it read the footer text as the model name. Now the three footers are one
+  list (`AGY_COMPOSER_FOOTERS`) for the composer check and the model name. An
+  entry without the key hint is a queued message only directly above an entry
+  that has it. A `▸ Worked for 12s` row and a live status row end the queue.
 - **Muted words in a paragraph are not inline code (`CONV-142`).** In a
   prose row, the reader marks a run as inline code when its color is not the
   prose color of the row. Claude Code shows some program notices in gray
@@ -2409,11 +2445,43 @@ The conversation view has a text field below the conversation.
   markers, and `AgentStatus::Idle` do not set the working state. While the
   agent works and the field is empty, the red **Stop** button (`Stop (Esc)`)
   replaces **Send**. While the agent works and a draft exists, the red **Stop**
-  button and a disabled **Send** button stay visible side by side.
-  The desktop needs a confirmed queue action for this session before
-  it can paste into a busy terminal. The program name, a working status
-  and even an existing queue do not tell us what Enter or Tab will do.
-  Do not try either key to find out. In the ordinary editor, show
+  button and the **Send** button stay visible side by side.
+  **A message during a turn.** Claude Code, Codex and Agy take a
+  message while they work. **Send** and Enter then use the same paste
+  and delayed Enter as in an idle panel, and the hint is
+  **Agent is working · Enter sends**. This replaces the earlier rule
+  that no agent gets text during a turn. The reason for the earlier
+  rule was that a working status does not tell us what Enter does.
+  Live checks now tell us that for these agents. Claude Code 2.1.355
+  and Agy 1.6.2 put the message in a queue and run it after the turn.
+  Agy joins the messages of its queue into one request, one per line.
+  Codex 0.179.0 adds the message to the turn that runs. Each message
+  reached the agent one time. `AgentKind::accepts_message_while_working`
+  holds the list. Add an agent only after the same live check
+  ([CRA-09](../testing/procedures/conversation-real-agents.md)).
+  A slash command is different: during a turn, `/status` opens a menu
+  at once, and Codex discards `/compact`. Refuse a draft that starts
+  with a slash command, keep it and show
+  **Commands wait until the agent is ready. Draft kept.** A path such
+  as `/srv/notes.txt` is text, not a command.
+  A question, a permission prompt, an agent menu or an exit still
+  blocks a message, because Enter there selects an option.
+  **Text and Enter in one frame.** A slow frame can hold the last
+  characters and Enter, or several lines with Shift+Enter between them.
+  The composer handles Enter before the editor applies text. Earlier, the
+  field kept such an Enter back and asked for a second one, and it put the
+  line breaks before the text of the frame. Now one frame has edits or one
+  Enter, and the later keys wait for the next frame
+  (`conversation_composer/enter_order.rs`). The order of the keys decides
+  what the message holds. This rule does not apply while the field gets the
+  focus, while a paste is on its way, in a frame with text from an input
+  method, or with an empty draft when the panel cannot take a message.
+  There a plain Enter in the frame of an edit still sends nothing. If the
+  field loses the keyboard first, the waiting text goes into the draft and
+  the waiting Enter is dropped. When the app puts a refused draft back, the
+  caret goes to its end.
+  An agent that has no check of its queue (OpenCode, Kilo Code, Pi and
+  Grok) still refuses a message during a turn. In the ordinary editor, show
   **Not queued · Support unknown** below a draft, including a
   picture alone. Use the existing padding so an attachment count or
   a long model name cannot displace the hint or move the transcript.
@@ -2422,9 +2490,12 @@ The conversation view has a text field below the conversation.
   when **Send** is enabled. A press on the
   disabled arrow cannot arm a send on release. An interruption in the
   active button's press also cancels a held gesture. The user must send
-  the draft explicitly once the panel accepts text. If the panel shows
-  `Working` when the final Enter is due after a paste, the desktop
-  cancels that Enter. The refusal tells the person to check **Terminal**.
+  the draft explicitly once the panel accepts text. For an agent that
+  takes messages during a turn, the turn can start or end between the
+  paste and the final Enter. For each agent, the desktop cancels that
+  Enter if a question, a permission prompt or a menu opens or the agent
+  exits. For the other agents it also cancels when work starts.
+  The refusal tells the person to check **Terminal**.
   The paste can already be in the terminal. A canceled final Enter
   returns the entire first draft to an empty field. If a new draft
   or a picture paste occupies the field, keep the first draft and
@@ -2980,7 +3051,8 @@ inline reason and the draft stays in the field. When a delayed `\r` timer fires
 after a paste, `DelayedTerminalWrites::advance_due_guarded` checks the live terminal
 state again and drops the `\r` with an inline reason (restoring the draft) if
 the state changed (a question card or permission prompt opened, the card form
-changed, the agent started working or exited, or an alternate screen started).
+changed, the agent exited, or an alternate screen started). A turn that starts
+drops the `\r` only for an agent that does not take a message during a turn.
 The **Model control** column below mirrors `plan_composer_action_with_prompt`
 for `SelectModel` refusals (`OpenModelPicker` always emits `NoWrite` so opening
 the picker never writes `/model` to the PTY); catalog-backed choices from the
@@ -3023,7 +3095,12 @@ by the reader's live `AgentInputField` observation
   input reader and the queue reader recognize the same styled hint.
   The input reader can see the hint while the queue itself redraws.
   It reports an empty field even then. The same words typed in Terminal
-  stay a draft. The working state still prevents a send.
+  stay a draft and prevent a send.
+- A person can send more messages during the turn. After Stop, Agy puts all
+  the messages of its queue back into its field, one per line. Recovery
+  compares the field with the newest messages of the turn (at most 16) and
+  puts them back as one draft with their pictures. If the joined draft is
+  over a composer limit, Horizon does not clear the field.
 - If the field holds foreign text (text that does not match what the composer
   last sent, such as text typed in Terminal view), Horizon never clears it.
   Desktop composer submits are refused with
@@ -3042,7 +3119,7 @@ by the reader's live `AgentInputField` observation
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `WaitingForInput` | Paste + delayed `\r` | `\x03` | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Open | Paste + delayed `\r` (if recorded) |
 | `Queued` | Paste + delayed `\r` | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`QuestionRequiresChoice`) |
-| `Working` | Refused (`AgentBusy`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`AgentBusy`) |
+| `Working` | Paste + delayed `\r` (Claude Code, Codex, agy; no slash command), else refused (`AgentBusy`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`AgentBusy`) |
 | `PermissionOpen(Parsed)` | Refused (`PermissionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option bytes (`send_bytes`) | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`PermissionRequiresChoice`) |
 | `PermissionOpen(Unknown)` | Refused (`UnknownPromptRequiresTerminal`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`UnknownPromptRequiresTerminal`) |
 | `OverlayOpen` | Refused (`OverlayRequiresTerminal`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`OverlayRequiresTerminal`) |
@@ -3056,63 +3133,50 @@ by the reader's live `AgentInputField` observation
 | `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
 | `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
 
-**Multi-select questions of Claude Code.** A multi-select form has a last row
-`Submit`, or `Next` when more questions follow. `Enter` sends the form only
-while the cursor is on that row. On an option row it toggles the option, so one
-`Enter` from the card changed an answer and sent nothing. The digits, the text
-of an own answer and the keys that change the tab have their usual meaning only
-while the cursor is on an option row.
-
-The reader gives the number of rows from the cursor down to the last row in
-`Question.submit_steps`. The value is absent when the form has no last row or
-no cursor. The rules are:
-
-- **Submit** and `Enter` write one `Down` for each of these rows, and then
-  `\r`.
-- From the last row, a digit, an own answer, `Tab`, `Left` and `Right` get two
-  `Up` keys first. From the row for the own answer they get one.
-- `Up`, `Down`, `Space` and `Escape` go to the program unchanged.
-- All keys go in one write, so no other input can come between them.
-- `Space` acts on the option at the cursor. When the cursor is on another row,
-  the card does not send it.
-- Without the value, the form gets the plain keys of the tables in this
-  section.
-- The cursor row is not a part of the identity of the card. A move of the
-  cursor does not make a new card.
-
-A multi-select tab was a read-only card before, because the keys to go to the
-next tab were not known. The keys above were sent to Claude Code 2.1.355, from
-each row, in a form with one question and in a form with tabs. That proof
-removes the reason, and the tab is now a normal card.
-
-Limits: while the cursor is on a row with an own answer that the person typed,
-the program shows a text field and the form stays on the fallback card. The
-field `submit_steps` is optional in the wire format. A device that does not
-know it behaves as before.
-
-The card can refuse a key that came before it in the same frame. The card keeps
-its own actions apart from these keys, because a refused key makes the list of
-actions shorter. Before this rule, `Enter` or `Space` on a card without a
-checked option stopped the application.
-
-Verification:
-`multi_select_keys::submit_and_enter_go_to_the_submit_row_first`,
-`multi_select_keys::an_option_digit_works_from_the_two_last_rows`,
-`multi_select_keys::a_typed_answer_starts_from_an_option_row` and
-`multi_select_keys::the_tab_keys_work_from_the_two_last_rows` in `horizon-core`
-compare the bytes with the keys that the program accepted;
-`a_form_without_a_proved_place_gets_the_plain_keys` is the boundary case. The
-tests in `crates/horizon-conversation/tests/claude_multi_select.rs` read the
-form with the cursor on each row, and
-`a_reply_that_ends_with_submit_is_not_a_question` keeps a reply a reply. In
-`horizon-ui`,
-`multi_select_enter_sends_and_space_toggles_the_choice_at_the_cursor` and
-`a_refused_key_on_a_card_without_a_cursor_does_nothing` cover the card.
+For `MultiSelect` in Claude Code, `Enter` (empty) and the delayed `\r` of
+**Submit text** first write `\t`. The `\r` goes out only on the checked row
+that [the next section](#submit-of-a-multi-select-question) defines.
 
 A panel without a conversation document shows Terminal view. A kept draft
 can still occupy the field below it (`CONV-102`). The `Starting` state covers
 the short window where a document exists before the process starts
 (`AgentProcessLife::NotStarted`).
+
+#### Submit of a multi-select question
+
+In Claude Code, `Enter` on an option row or on the own-answer row of a
+multi-select question ticks that row. It does not submit. A digit is a letter
+of the answer while the cursor is in the own-answer row. A card that writes
+`\r` or a digit without knowledge of the cursor row can thus give a wrong
+answer.
+
+1. The reader gives each question a `focus`: `Choice`, `OwnAnswer` or
+   `Submit`. `Submit` is the row `Submit` or `Next` below the options. The
+   protocol carries the value as `ConversationQuestionFocus`. A home without
+   this field gives `Choice`.
+2. The **Submit** button and `Enter` write `\t` when the cursor is on a
+   different row. Then they wait until the terminal shows the same question
+   with the cursor on the `Submit` row, and only then write `\r`. The check
+   runs each 50 ms for not more than 3 seconds. Without this proof, no `\r`
+   goes out, and the card shows why. When the cursor is already on the
+   `Submit` row, `\r` goes out immediately.
+3. A digit from the card, and the digit before a typed answer, get the prefix
+   `Up` (`\x1b[A`) when the cursor is in the own-answer row. The two keys go
+   out in one write.
+4. A typed own answer of a multi-select question is one more ticked option.
+   Its digit removes the tick and sets it again.
+5. A second answer to the same card does nothing while the first one waits
+   for its row.
+6. agy submits a multi-select question with `Enter` on an option row. For
+   agy, the checked row is thus `Choice`, and a cursor on its `Write-in` row
+   gets `Up` first. The digit of the `Write-in` row opens its text field, and
+   one `Enter` in this field submits the ticks and the text.
+7. `Question.cursor` is the option under the terminal cursor of a
+   multi-select question. The card gives this row a light fill and keeps it in
+   view, because `Space` ticks this row in the terminal. Without a cursor on
+   an option, the card does not forward `Space`.
+
+Limits: a device without this rule still writes a `\r` of its own.
 
 #### Composer key consumption and draft-change rules
 
@@ -3154,7 +3218,7 @@ write zero PTY bytes, including `Esc` while `Working`.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `WaitingForInput` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 | `Queued` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
-| `Working` | `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
+| `Working` | `W/C/D` for Claude Code, Codex and Agy, else `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 | `PermissionOpen(Parsed)` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
 | `PermissionOpen(Unknown)` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
 | `OverlayOpen` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
@@ -3729,6 +3793,17 @@ a live status row, keeps unboxed `esc to cancel` prompts, numbered options
 inside rules, prompt-navigation footers, and standalone prose examples
 guarded or visible, and matches the incremental builder across transitions.
 
+For `CONV-160`, run
+`cargo nextest run -p horizon-conversation --test agy_forms` and
+`cargo nextest run -p horizon-core -- agy_forms`. The tests read recorded
+Agy 1.6.2 screens at 60 and 100 to 120 columns. Each form gives one complete
+card, and no row of the form is in the conversation. Each answer writes the
+digit of the option that the card shows. A message never goes into a
+permission prompt, a menu or an open text field, also when the form opens
+between the paste and its `Enter`. Rows of a command that look like answers
+stay in the command. A list with a gap, with two cursors or with an unknown
+last answer has no buttons.
+
 For the rows of an approval prompt in `CONV-30`, run
 `cargo nextest run -p horizon-conversation --test prompt_rows`. A Claude Code
 command with a gutter gives a typed prompt with the exact command, also when a
@@ -3747,6 +3822,19 @@ in the default color, stays a reply.
 `a_command_of_the_person_is_not_a_reply` checks a `You ran` row that passes
 and one that fails. `a_reply_that_begins_with_you_ran_stays_a_reply` checks
 the same words with a dim bullet and without styles.
+
+For the checked row of `CONV-31`, run
+`cargo nextest run -p horizon-conversation --test claude_question_rows`,
+`cargo nextest run -p horizon-core -- question_plan` and
+`cargo nextest run -p horizon-ui -- question_submit`. Real screens of Claude
+Code 2.1.355 give the correct `focus` on an option, on the empty and the typed
+own-answer row and on the `Submit` or `Next` row. **Submit** writes `\t`, and
+no `\r` goes out while the screen shows the cursor on an option. The `\r` goes
+out after the screen shows the `Submit` row. A different question in that time
+gives no `\r`. A digit from the own-answer row has `Up` before it.
+`multi_select_enter_sends_and_space_toggles_the_choice_at_the_cursor` checks
+that `Space` goes out only with the cursor on an option. Do `CV-39i` with a
+real agent.
 
 For `CONV-146`, run
 `cargo nextest run -p horizon-conversation --test claude_collapsed_rows`. The

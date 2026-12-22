@@ -295,11 +295,16 @@ fn send_after_stop_distinguishes_the_queue_edit_hint_from_a_typed_draft() {
         let source = app.board.panel(id).expect("panel").conversation();
         assert_eq!(source.current().expect("queue").queued_previews, ["Blue pier"]);
         let _ = frame(&ctx, &mut app, vec![Event::Text("Next bay".into())]);
-        let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-        assert_eq!(written(&writes), b"");
-        let composer = &app.panel_render_caches.conversation_composers[&id];
-        assert_eq!(composer.draft.text, "Next bay");
-        assert!(composer.submit_error().is_some_and(|s| s.contains("Not queued")));
+        if is_draft {
+            let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+            assert_eq!(written(&writes), b"");
+            let composer = &app.panel_render_caches.conversation_composers[&id];
+            assert_eq!(composer.draft.text, "Next bay");
+            assert_eq!(
+                composer.submit_error(),
+                Some(ComposerError::TerminalInputNotEmpty.to_string().as_str())
+            );
+        }
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
         assert_eq!(written(&writes), b"\x1b");
         clock.advance(STOP_FALLBACK_RELEASE_AFTER);

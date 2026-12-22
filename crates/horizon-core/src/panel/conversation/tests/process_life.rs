@@ -44,10 +44,10 @@ fn process_life_covers_unstarted_waiting_placeholder_and_failed_start() {
     assert_eq!(fresh.process_life(), AgentProcessLife::NotStarted);
     let fresh_state = derive_agent_state(None, fresh.process_life(), false);
     assert_eq!(fresh_state, PanelAgentState::Starting);
-    assert_eq!(fresh_state.composer_placeholder(), "Starting the agent");
+    assert_eq!(fresh_state.composer_placeholder(None), "Starting the agent");
     assert!(
         !fresh_state
-            .composer_placeholder()
+            .composer_placeholder(None)
             .to_ascii_lowercase()
             .contains("ended")
     );
@@ -150,7 +150,7 @@ fn process_life_covers_real_exit_and_restart() {
         derive_agent_state(None, exited_source.process_life(), false),
         PanelAgentState::Exited
     );
-    assert_eq!(PanelAgentState::Exited.composer_placeholder(), "This agent ended.");
+    assert_eq!(PanelAgentState::Exited.composer_placeholder(None), "This agent ended.");
 
     // 6. Restart transitions through NotStarted (waiting placeholder) and back to Alive.
     let mut restart_board = Board::new();
@@ -243,7 +243,7 @@ fn not_started_refuses_send_and_model_switch_with_typed_starting_error() {
         }
     );
 
-    let msgs = plan_composer_messages(state, false, ComposerLastSendResult::None);
+    let msgs = plan_composer_messages(state, None, false, ComposerLastSendResult::None);
     assert_eq!(msgs.placeholder, "Starting the agent");
     assert!(!msgs.show_inline_refusal);
     assert_eq!(msgs.card_notice, None);

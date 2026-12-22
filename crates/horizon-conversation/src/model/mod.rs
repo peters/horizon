@@ -288,25 +288,43 @@ pub struct Question {
     /// Whether the question allows a free-text custom answer.
     #[serde(default)]
     pub allow_free_text: bool,
-    /// Rows from the agent's cursor down to the row that sends a multi-select
-    /// answer (`Submit` or `Next`). `Some(0)` means that Enter sends it now.
-    /// `None` when the form has no such row or the place is not proved.
+    /// Where the terminal cursor stands. It decides which keys answer.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub focus: QuestionFocus,
+    /// Option under the terminal cursor of a multi-select question. A
+    /// single-select question marks that option as selected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub submit_steps: Option<usize>,
+    pub cursor: Option<usize>,
 }
 
 impl Question {
-    /// Index of the option that Enter or Space acts on. A single-select form
-    /// marks it. The marks of a multi-select form are the checked options, so
-    /// the place of the cursor comes from [`Question::submit_steps`].
+    /// Index of the option that Enter or Space acts on in the terminal.
     #[must_use]
     pub fn cursor_option(&self) -> Option<usize> {
-        let Some(steps) = self.submit_steps else {
-            return self.options.iter().position(|option| option.selected);
-        };
-        let submit_row = self.options.len() + usize::from(self.allow_free_text);
-        submit_row.checked_sub(steps).filter(|row| *row < self.options.len())
+        if self.multi_select {
+            self.cursor.filter(|index| *index < self.options.len())
+        } else {
+            self.options.iter().position(|option| option.selected)
+        }
     }
+}
+
+/// Row under the terminal cursor of an open question. The same key means
+/// something else on each row: a digit picks an option on [`Self::Choice`], but
+/// is text on [`Self::OwnAnswer`], and Enter submits only on [`Self::Submit`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum QuestionFocus {
+    /// An option row, or a row that the reader cannot name.
+    #[default]
+    Choice,
+    /// The row for the person's own answer.
+    OwnAnswer,
+    /// The `Submit` or `Next` row below the options.
+    Submit,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// One tab header inside a multi-question [`Question`].
@@ -379,4 +397,20 @@ pub enum AgentKind {
     KiloCode,
     Pi,
     Grok,
+}
+
+impl AgentKind {
+    /// Whether the agent keeps a message that it receives while it works.
+    ///
+    /// Checked with a live session of each agent that returns `true`: a paste
+    /// and a separate Enter reach its session one time. Claude Code and agy
+    /// queue the message; Codex adds it to the running turn. Add an agent here
+    /// only after the same check.
+    #[must_use]
+    pub const fn accepts_message_while_working(self) -> bool {
+        match self {
+            Self::Claude | Self::Codex | Self::Agy => true,
+            Self::OpenCode | Self::KiloCode | Self::Pi | Self::Grok => false,
+        }
+    }
 }

@@ -3,7 +3,7 @@
 //! kind, and panel working-status fallback.
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
-use horizon_conversation::{AgentKind, AgentState, ComposerAction, ConversationDocument};
+use horizon_conversation::{AgentKind, AgentState, ComposerAction, ConversationDocument, QuestionFocus};
 use horizon_core::{
     AgentStatus, ComposerWriteOutcome, InterruptDecision, InterruptPath, PanelAgentState, StopGuard,
     derive_agent_state_with_status, plan_composer_action,
@@ -481,7 +481,8 @@ fn waiting_card() -> horizon_conversation::Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
-        submit_steps: None,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 

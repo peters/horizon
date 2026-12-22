@@ -4,7 +4,8 @@ use std::time::Instant;
 use egui::{Context, Pos2, RawInput, Rect, Vec2};
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockId, CodeToken, ConversationDocument, ConversationDocumentBuilder, DocumentLimits,
-    Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, Question, QuestionOption, StatusLine, TokenClass, ToolCall,
+    Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, Question, QuestionFocus, QuestionOption, StatusLine,
+    TokenClass, ToolCall,
 };
 
 use super::style::ConversationMetrics;
@@ -241,7 +242,8 @@ fn full_showcase_document() -> ConversationDocument {
                 active_tab: None,
                 review: Vec::new(),
                 allow_free_text: false,
-                submit_steps: None,
+                focus: QuestionFocus::Choice,
+                cursor: None,
             }),
         })
         .expect("question block");
@@ -648,7 +650,8 @@ fn framed_block_samples() -> Vec<(&'static str, Block)> {
                     active_tab: None,
                     review: Vec::new(),
                     allow_free_text: false,
-                    submit_steps: None,
+                    focus: QuestionFocus::Choice,
+                    cursor: None,
                 }),
             },
         ),
