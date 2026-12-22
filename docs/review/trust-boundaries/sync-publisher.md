@@ -324,7 +324,7 @@ input.
      the home serves from them. An agent keeps and prints pictures there, and
      that is the main use of the fetch. These folders also hold the sign-in
      files of the agent. Four checks guard those files: the first bytes must
-     be those of a PNG, JPEG, GIF, WebP or PDF file (a JSON or text file of
+     be those of a PNG, JPEG, GIF, WebP, PDF, MP4, or QuickTime file (a JSON or text file of
      credentials is refused by its type), the panel must show the full path,
      the file must be a regular file of the home user, and it must be
      `20 MiB` or smaller.
@@ -334,7 +334,7 @@ input.
      text name is refused. The list cannot name each program that keeps a
      secret in the home folder. The limit that stays for such a folder is the
      type check: the home sends only a file whose first bytes are those of a
-     PNG, JPEG, GIF, WebP or PDF file, and only when the panel shows its full
+     PNG, JPEG, GIF, WebP, PDF, MP4, or QuickTime file, and only when the panel shows its full
      path.
   3. Before opening the path, `std::fs::symlink_metadata` on the canonical path
      confirms that the target is a regular file, so the node never opens a
@@ -346,7 +346,7 @@ input.
      so files put in a shared `/tmp` by another user are never served) of
      `1..=20 MiB` (`MAX_PANEL_FILE_BYTES`).
   5. The leading bytes read from that open descriptor match PNG, JPEG, GIF,
-     WebP, or PDF (`detect_allowed_panel_file_media_type`). The file name is
+     WebP, PDF, MP4, or QuickTime (`detect_allowed_panel_file_media_type`). The file name is
      never trusted.
   6. Later chunks of at most `256 KiB` (`MAX_PANEL_FILE_CHUNK_BYTES`) read from
      that same open `File` handle only after each `PanelFileChunkAck`, with at

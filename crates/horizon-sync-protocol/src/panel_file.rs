@@ -14,12 +14,14 @@ pub const PANEL_FILE_MEDIA_JPEG: &str = "image/jpeg";
 pub const PANEL_FILE_MEDIA_GIF: &str = "image/gif";
 pub const PANEL_FILE_MEDIA_WEBP: &str = "image/webp";
 pub const PANEL_FILE_MEDIA_PDF: &str = "application/pdf";
+pub const PANEL_FILE_MEDIA_MP4: &str = "video/mp4";
+pub const PANEL_FILE_MEDIA_QUICKTIME: &str = "video/quicktime";
 pub const PANEL_FILE_MEDIA_OCTET_STREAM: &str = "application/octet-stream";
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
 use ProtocolValidationError as VErr;
 
-/// Inspect leading file bytes and return the canonical MIME type for allowed image or PDF formats.
+/// Inspect leading file bytes and return the canonical MIME type for allowed image, PDF, or video formats.
 /// File names and extensions are never consulted.
 #[must_use]
 pub fn detect_allowed_panel_file_media_type(header: &[u8]) -> Option<&'static str> {
@@ -38,6 +40,17 @@ pub fn detect_allowed_panel_file_media_type(header: &[u8]) -> Option<&'static st
     if header.len() >= 5 && &header[0..5] == b"%PDF-" {
         return Some(PANEL_FILE_MEDIA_PDF);
     }
+    if header.len() >= 12 && &header[4..8] == b"ftyp" {
+        let box_size = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        if box_size >= 12 {
+            return match &header[8..12] {
+                b"qt  " => Some(PANEL_FILE_MEDIA_QUICKTIME),
+                b"isom" | b"iso2" | b"iso3" | b"iso4" | b"iso5" | b"iso6" | b"mp41" | b"mp42" | b"avc1" | b"M4V "
+                | b"M4VH" | b"M4VP" | b"dash" | b"MSNV" | b"mp71" => Some(PANEL_FILE_MEDIA_MP4),
+                _ => None,
+            };
+        }
+    }
     None
 }
 
@@ -50,6 +63,8 @@ pub fn is_allowed_panel_file_media_type(media_type: &str) -> bool {
             | PANEL_FILE_MEDIA_GIF
             | PANEL_FILE_MEDIA_WEBP
             | PANEL_FILE_MEDIA_PDF
+            | PANEL_FILE_MEDIA_MP4
+            | PANEL_FILE_MEDIA_QUICKTIME
     )
 }
 
@@ -211,6 +226,31 @@ mod tests {
         assert_eq!(
             detect_allowed_panel_file_media_type(b"%PDF-1.7\n"),
             Some(PANEL_FILE_MEDIA_PDF)
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"),
+            Some(PANEL_FILE_MEDIA_MP4)
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"\x00\x00\x00\x1cftypmp42\x00\x00\x00\x00"),
+            Some(PANEL_FILE_MEDIA_MP4)
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00"),
+            Some(PANEL_FILE_MEDIA_MP4)
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"\x00\x00\x00\x14ftypqt  \x00\x00\x02\x00"),
+            Some(PANEL_FILE_MEDIA_QUICKTIME)
+        );
+        assert_eq!(detect_allowed_panel_file_media_type(b"\x00\x00\x00\x0bftypisom"), None);
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00"),
+            None
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00"),
+            None
         );
         assert_eq!(detect_allowed_panel_file_media_type(b"RIFF\x24\x00\x00\x00WAVE"), None);
         assert_eq!(detect_allowed_panel_file_media_type(b"<svg></svg>"), None);

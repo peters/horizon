@@ -4,9 +4,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    MAX_PANEL_FILE_BYTES, PANEL_FILE_MEDIA_GIF, PANEL_FILE_MEDIA_JPEG, PANEL_FILE_MEDIA_PDF, PANEL_FILE_MEDIA_PNG,
-    PANEL_FILE_MEDIA_WEBP, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest,
-    detect_allowed_panel_file_media_type, is_allowed_panel_file_media_type,
+    MAX_PANEL_FILE_BYTES, PANEL_FILE_MEDIA_GIF, PANEL_FILE_MEDIA_JPEG, PANEL_FILE_MEDIA_MP4, PANEL_FILE_MEDIA_PDF,
+    PANEL_FILE_MEDIA_PNG, PANEL_FILE_MEDIA_QUICKTIME, PANEL_FILE_MEDIA_WEBP, PanelFileChunk, PanelFileChunkAck,
+    PanelFileOutcome, PanelFileRequest, detect_allowed_panel_file_media_type, is_allowed_panel_file_media_type,
 };
 use thiserror::Error;
 
@@ -33,6 +33,8 @@ impl FetchedPanelFile {
             PANEL_FILE_MEDIA_GIF => Some(".gif"),
             PANEL_FILE_MEDIA_WEBP => Some(".webp"),
             PANEL_FILE_MEDIA_PDF => Some(".pdf"),
+            PANEL_FILE_MEDIA_MP4 => Some(".mp4"),
+            PANEL_FILE_MEDIA_QUICKTIME => Some(".mov"),
             _ => None,
         }
     }
@@ -395,6 +397,16 @@ mod tests {
         assert_eq!(handle.progress(), (24, 24));
         let file = handle.try_recv().and_then(Result::ok).expect("file");
         assert_eq!((file.bytes.len(), file.suffix()), (24, Some(".png")));
+        let mp4 = FetchedPanelFile {
+            media_type: PANEL_FILE_MEDIA_MP4.into(),
+            ..file.clone()
+        };
+        assert_eq!(mp4.suffix(), Some(".mp4"));
+        let mov = FetchedPanelFile {
+            media_type: PANEL_FILE_MEDIA_QUICKTIME.into(),
+            ..file.clone()
+        };
+        assert_eq!(mov.suffix(), Some(".mov"));
         let unknown = FetchedPanelFile {
             media_type: "text/html".into(),
             ..file

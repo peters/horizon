@@ -660,7 +660,8 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use horizon_sync_protocol::{
-        PANEL_FILE_MEDIA_GIF, PANEL_FILE_MEDIA_JPEG, PANEL_FILE_MEDIA_PDF, PANEL_FILE_MEDIA_PNG, PANEL_FILE_MEDIA_WEBP,
+        PANEL_FILE_MEDIA_GIF, PANEL_FILE_MEDIA_JPEG, PANEL_FILE_MEDIA_MP4, PANEL_FILE_MEDIA_PDF, PANEL_FILE_MEDIA_PNG,
+        PANEL_FILE_MEDIA_QUICKTIME, PANEL_FILE_MEDIA_WEBP,
     };
     use tempfile::TempDir;
 
@@ -673,6 +674,8 @@ mod tests {
     const GIF_BYTES: &[u8] = b"GIF89a\x01\x00\x01\x00test-gif";
     const WEBP_BYTES: &[u8] = b"RIFF\x18\x00\x00\x00WEBPVP8 test-webp";
     const PDF_BYTES: &[u8] = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n";
+    const MP4_BYTES: &[u8] = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2";
+    const MOV_BYTES: &[u8] = b"\x00\x00\x00\x14ftypqt  \x00\x00\x02\x00qt  ";
 
     fn mk_req(req_id: u64, path: impl Into<String>) -> PanelFileRequest {
         PanelFileRequest {
@@ -718,12 +721,14 @@ mod tests {
         let policy = PanelFilePolicy::new(Some(home.clone()), Some(temp.clone()));
         let mut svc = PanelFileNodeService::new(policy);
 
-        let samples: [(&str, &[u8], &str); 5] = [
+        let samples: [(&str, &[u8], &str); 7] = [
             ("chart.png", PNG_BYTES, PANEL_FILE_MEDIA_PNG),
             ("photo.jpg", JPEG_BYTES, PANEL_FILE_MEDIA_JPEG),
             ("anim.gif", GIF_BYTES, PANEL_FILE_MEDIA_GIF),
             ("shot.webp", WEBP_BYTES, PANEL_FILE_MEDIA_WEBP),
             ("report.pdf", PDF_BYTES, PANEL_FILE_MEDIA_PDF),
+            ("clip.mp4", MP4_BYTES, PANEL_FILE_MEDIA_MP4),
+            ("demo.mov", MOV_BYTES, PANEL_FILE_MEDIA_QUICKTIME),
         ];
 
         for (idx, (name, content, expected_mime)) in samples.into_iter().enumerate() {

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use horizon_sync_protocol::{
     PanelFileChunk, PanelFileDiscard, PanelFileDiscardOutcome, PanelFileDiscardReply, PanelFileOutcome,
-    PanelFileUploadReply, PanelUploadProgress, discard_reply, is_allowed_panel_file_media_type, upload_reply,
+    PanelFileUploadReply, PanelUploadProgress, discard_reply, is_legacy_panel_upload_media_type, upload_reply,
     validate_panel_file_path,
 };
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, openat, unlinkat};
@@ -68,7 +68,7 @@ pub(super) fn saved_file_name(id: Uuid, file_name: &str, media_type: &str) -> St
             .and_then(|e| e.to_str())
             .filter(|e| (1..=MAX_EXTENSION_LEN).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
             .map(str::to_ascii_lowercase)
-    } else if is_allowed_panel_file_media_type(media_type) {
+    } else if is_legacy_panel_upload_media_type(media_type) {
         media_type.split_once('/').map(|(_, e)| e.to_ascii_lowercase())
     } else {
         None
@@ -371,7 +371,7 @@ fn save(
     first.data = data.to_vec();
     first.total_size = data.len() as u64;
     first.last = true;
-    if first.media_type == "image/png" && horizon_sync_protocol::detect_allowed_panel_file_media_type(data).is_none() {
+    if first.media_type == "image/png" && horizon_sync_protocol::detect_legacy_panel_upload_media_type(data).is_none() {
         first.media_type = horizon_sync_protocol::PANEL_FILE_MEDIA_OCTET_STREAM.into();
     }
     progress.accept(&first)?;

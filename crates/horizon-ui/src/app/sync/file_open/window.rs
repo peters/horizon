@@ -38,7 +38,7 @@ const LOADING_FRAME: Duration = Duration::from_millis(32);
 const FADE_SECONDS: f32 = 0.15;
 const REFUSED_RULES: [&str; 3] = [
     "this panel showed the full path",
-    "the file is a picture or a PDF, 20 MB or smaller",
+    "the file is a picture, PDF, or MP4/MOV video, 20 MB or smaller",
     "the file is in a folder that the home may send from",
 ];
 const TEMPORARY_COPY: &str = "This copy is temporary. Horizon removes it when it closes.";
@@ -234,6 +234,8 @@ fn kind_tag(kind: FileKind) -> (&'static str, Color32) {
         FileKind::WebP => ("WEBP", theme::PALETTE_CYAN()),
         FileKind::Bmp => ("BMP", theme::PALETTE_CYAN()),
         FileKind::Pdf => ("PDF", theme::PALETTE_YELLOW()),
+        FileKind::Mp4 => ("MP4", theme::ACCENT()),
+        FileKind::Mov => ("MOV", theme::ACCENT()),
     }
 }
 
@@ -245,6 +247,8 @@ fn kind_name(kind: FileKind) -> &'static str {
         FileKind::WebP => "WebP picture",
         FileKind::Bmp => "BMP picture",
         FileKind::Pdf => "PDF document",
+        FileKind::Mp4 => "MP4 video",
+        FileKind::Mov => "QuickTime video",
     }
 }
 
@@ -382,16 +386,23 @@ fn document_card(ui: &mut Ui, body: Rect, kind: FileKind) {
         ui.painter()
             .rect_filled(bar, CornerRadius::same(2), theme::BORDER_STRONG());
     }
-    let (title, text) = if kind == FileKind::Pdf {
-        (
+    let (title, text) = match kind {
+        FileKind::Pdf => (
             "PDF document",
             "Horizon cannot show this page. Open the file to read it.",
-        )
-    } else {
-        (
+        ),
+        FileKind::Mp4 => (
+            "MP4 video",
+            "Horizon cannot play this video here. Open the file to watch it.",
+        ),
+        FileKind::Mov => (
+            "QuickTime video",
+            "Horizon cannot play this video here. Open the file to watch it.",
+        ),
+        _ => (
             "Picture without a preview",
             "Horizon cannot show this picture here. Open the file to see it.",
-        )
+        ),
     };
     let column = Rect::from_min_size(
         Pos2::new(page.right() + 24.0, page.center().y - 34.0),
@@ -478,6 +489,8 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
                             "Open"
                         } else if ready.kind == FileKind::Pdf {
                             "Open in the PDF viewer"
+                        } else if ready.kind.is_video() {
+                            "Open in the video player"
                         } else {
                             "Open in the image viewer"
                         };

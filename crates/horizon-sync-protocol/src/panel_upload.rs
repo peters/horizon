@@ -1,8 +1,9 @@
 use crate::{
-    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, MAX_PANEL_FILE_CHUNKS, PANEL_FILE_MEDIA_OCTET_STREAM,
-    PanelFileChunk, PanelFileDiscard, PanelFileDiscardOutcome, PanelFileDiscardReply, PanelFileOutcome,
-    PanelFileUploadReply, ProtocolValidationError, detect_allowed_panel_file_media_type,
-    is_allowed_panel_file_media_type, validate_panel_file_path, validate_sync_id,
+    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, MAX_PANEL_FILE_CHUNKS, PANEL_FILE_MEDIA_GIF,
+    PANEL_FILE_MEDIA_JPEG, PANEL_FILE_MEDIA_OCTET_STREAM, PANEL_FILE_MEDIA_PDF, PANEL_FILE_MEDIA_PNG,
+    PANEL_FILE_MEDIA_WEBP, PanelFileChunk, PanelFileDiscard, PanelFileDiscardOutcome, PanelFileDiscardReply,
+    PanelFileOutcome, PanelFileUploadReply, ProtocolValidationError, detect_allowed_panel_file_media_type,
+    validate_panel_file_path, validate_sync_id,
 };
 
 /// Maximum size of one panel file upload when the home declares `panel-file-upload-any-v1`.
@@ -17,17 +18,38 @@ const _: () = assert!(MAX_PANEL_UPLOAD_BYTES == (MAX_PANEL_UPLOAD_CHUNKS as u64)
 /// Maximum number of unacknowledged upload chunks a device with `panel-file-upload-window-v1` may have in flight.
 pub const PANEL_FILE_UPLOAD_WINDOW: usize = 8;
 
+/// Returns `true` for the legacy image/PDF MIME types accepted on panel uploads
+/// without `panel-file-upload-any-v1` (and preserved for bidirectional wire
+/// compatibility under `panel-file-upload-any-v1`).
+#[must_use]
+pub fn is_legacy_panel_upload_media_type(media_type: &str) -> bool {
+    matches!(
+        media_type,
+        PANEL_FILE_MEDIA_PNG
+            | PANEL_FILE_MEDIA_JPEG
+            | PANEL_FILE_MEDIA_GIF
+            | PANEL_FILE_MEDIA_WEBP
+            | PANEL_FILE_MEDIA_PDF
+    )
+}
+
+/// Inspect leading file bytes for the legacy image/PDF upload allowlist.
+#[must_use]
+pub fn detect_legacy_panel_upload_media_type(header: &[u8]) -> Option<&'static str> {
+    detect_allowed_panel_file_media_type(header).filter(|media_type| is_legacy_panel_upload_media_type(media_type))
+}
+
 /// Inspect leading file bytes for a panel upload: returns the canonical image/PDF MIME type when the
 /// signature matches, or [`PANEL_FILE_MEDIA_OCTET_STREAM`] otherwise.
 #[must_use]
 pub fn detect_panel_upload_media_type(header: &[u8]) -> &'static str {
-    detect_allowed_panel_file_media_type(header).unwrap_or(PANEL_FILE_MEDIA_OCTET_STREAM)
+    detect_legacy_panel_upload_media_type(header).unwrap_or(PANEL_FILE_MEDIA_OCTET_STREAM)
 }
 
 /// Returns `true` for every MIME type accepted on a panel upload with `panel-file-upload-any-v1`.
 #[must_use]
 pub fn is_allowed_panel_upload_media_type(media_type: &str) -> bool {
-    is_allowed_panel_file_media_type(media_type) || media_type == PANEL_FILE_MEDIA_OCTET_STREAM
+    is_legacy_panel_upload_media_type(media_type) || media_type == PANEL_FILE_MEDIA_OCTET_STREAM
 }
 
 /// The hub and the home use the same sequence and length checks on an upload.
@@ -88,7 +110,7 @@ impl PanelUploadProgress {
             let media_ok = if self.allow_any {
                 detect_panel_upload_media_type(&chunk.data) == chunk.media_type.as_str()
             } else {
-                detect_allowed_panel_file_media_type(&chunk.data) == Some(chunk.media_type.as_str())
+                detect_legacy_panel_upload_media_type(&chunk.data) == Some(chunk.media_type.as_str())
             };
             if !media_ok {
                 return Err(PanelFileOutcome::Refused);
