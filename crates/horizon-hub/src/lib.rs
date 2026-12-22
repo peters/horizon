@@ -11,6 +11,7 @@
 //! assert!(cfg.validate().is_ok());
 //! ```
 
+mod abr;
 mod auth;
 mod browser;
 mod conversation;

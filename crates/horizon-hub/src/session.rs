@@ -23,8 +23,8 @@ use tungstenite::{Message, WebSocket};
 use crate::auth::{AuthenticatedDevice, UpgradeCallback};
 use crate::browser::{
     BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, collect_slot_ready_browser_frames,
-    flush_deferred_browser_key_frame_requests, ingest_browser_frame, on_node_disconnect, recompute_browser_demands,
-    request_browser_key_frame, slot_has_ready_browser_frames, sync_node_browser_demands,
+    flush_deferred_browser_key_frame_requests, ingest_browser_frame, on_browser_ack_timeout, on_node_disconnect,
+    recompute_browser_demands, slot_has_ready_browser_frames, sync_node_browser_demands,
 };
 use crate::conversation::{
     ConversationSlotState, flush_pending_node_control, flush_pending_resyncs_for_session, handle_conversation_delta,
@@ -37,8 +37,8 @@ use crate::conversation::{
 };
 use crate::device::{
     DeviceSlotState, apply_device_frame_ack, apply_device_watch, collect_slot_ready_frames,
-    flush_deferred_key_frame_requests, ingest_device_frame, on_node_device_disconnect, recompute_device_demands,
-    request_device_key_frame, slot_has_ready_frames, sync_node_device_demands,
+    flush_deferred_key_frame_requests, ingest_device_frame, on_device_ack_timeout, on_node_device_disconnect,
+    recompute_device_demands, slot_has_ready_frames, sync_node_device_demands,
 };
 use crate::folder_list::{
     handle_folder_list_reply, handle_folder_list_request, on_client_disconnect as on_folder_list_client_disconnect,
@@ -642,10 +642,10 @@ fn collect_media_lane(st: &mut HubState, conn_id: u64, out: &mut Vec<SyncEnvelop
         )
     };
     for key in timed_out_browser_keys {
-        request_browser_key_frame(st, &key, now);
+        on_browser_ack_timeout(st, &key, now);
     }
     for key in timed_out_device_keys {
-        request_device_key_frame(st, &key, now);
+        on_device_ack_timeout(st, &key, now);
     }
     flush_deferred_browser_key_frame_requests(st, now);
     flush_deferred_key_frame_requests(st, now);
@@ -807,10 +807,10 @@ fn dispatch_payload(
         }
         EnvelopePayload::BrowserWatch(watch) => apply_browser_watch(st, cid, watch, Instant::now()),
         EnvelopePayload::BrowserFrame(frame) => return ingest_browser_frame(st, owned, frame, Instant::now()),
-        EnvelopePayload::BrowserFrameAck(ack) => apply_browser_frame_ack(st, cid, &ack),
+        EnvelopePayload::BrowserFrameAck(ack) => apply_browser_frame_ack(st, cid, &ack, Instant::now()),
         EnvelopePayload::DeviceWatch(watch) => apply_device_watch(st, cid, watch, Instant::now()),
         EnvelopePayload::DeviceFrame(frame) => return ingest_device_frame(st, owned, frame, Instant::now()),
-        EnvelopePayload::DeviceFrameAck(ack) => apply_device_frame_ack(st, cid, &ack),
+        EnvelopePayload::DeviceFrameAck(ack) => apply_device_frame_ack(st, cid, &ack, Instant::now()),
         EnvelopePayload::PanelFileRequest(req) if owned.is_none() => {
             return handle_panel_file_request(st, cid, req, FileOperation::Fetch, Instant::now());
         }

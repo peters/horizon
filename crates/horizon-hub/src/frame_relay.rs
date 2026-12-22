@@ -1,6 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+use crate::abr::AdaptiveQualityState;
+
 pub(crate) type PanelKey = (String, String);
 
 /// Maximum time a subscriber's in-flight frame can remain unacknowledged before
@@ -333,6 +335,7 @@ pub(crate) struct FramePacer {
     last_sent_rev: HashMap<PanelKey, u64>,
     h264_cursors: HashMap<PanelKey, H264Cursor>,
     last_key_frame_epoch: HashMap<PanelKey, u64>,
+    abr: HashMap<PanelKey, AdaptiveQualityState>,
 }
 
 impl FramePacer {
@@ -359,6 +362,12 @@ impl FramePacer {
         self.last_sent_rev.retain(|k, _| watches.contains_key(k));
         self.h264_cursors.retain(|k, _| watches.contains_key(k));
         self.last_key_frame_epoch.retain(|k, _| watches.contains_key(k));
+        self.abr.retain(|k, _| watches.contains_key(k));
+    }
+
+    #[must_use]
+    pub(crate) fn adaptive_quality(&self, key: &PanelKey) -> AdaptiveQualityState {
+        self.abr.get(key).copied().unwrap_or_default()
     }
 
     pub(crate) fn rewind_h264_cursor(&mut self, key: &PanelKey, group_id: Option<u64>) {
@@ -369,17 +378,30 @@ impl FramePacer {
         cursor.skip_group_id = None;
     }
 
-    pub(crate) fn ack(&mut self, key: &PanelKey, frame_rev: u64) {
-        if let Some(&(in_flight_rev, _)) = self.in_flight.get(key)
+    pub(crate) fn ack(&mut self, key: &PanelKey, frame_rev: u64, now: Instant) -> bool {
+        let mut ack_sample: Option<(Duration, usize)> = None;
+        if let Some(&(in_flight_rev, sent_at)) = self.in_flight.get(key)
             && frame_rev >= in_flight_rev
         {
             self.in_flight.remove(key);
+            ack_sample = Some((now.saturating_duration_since(sent_at), 1));
         }
         if let Some(cursor) = self.h264_cursors.get_mut(key) {
+            let depth_before = cursor.in_flight.len();
+            let mut matched_sent_at = None;
             while cursor.in_flight.front().is_some_and(|&(rev, _)| rev <= frame_rev) {
-                cursor.in_flight.pop_front();
+                if let Some((_, sent_at)) = cursor.in_flight.pop_front() {
+                    matched_sent_at = Some(sent_at);
+                }
+            }
+            if let Some(sent_at) = matched_sent_at {
+                ack_sample = Some((now.saturating_duration_since(sent_at), depth_before));
             }
         }
+        if let Some((rtt, depth)) = ack_sample {
+            return self.abr.entry(key.clone()).or_default().record_ack(rtt, depth, now);
+        }
+        false
     }
 
     pub(crate) fn has_ready_frames<'a, F: RelayFrame>(
@@ -449,6 +471,7 @@ impl FramePacer {
                 cursor.group_id = None;
                 cursor.next_index = 0;
                 cursor.skip_group_id = cache.has_h264_group(&key);
+                let _ = self.abr.entry(key.clone()).or_default().record_timeout(now);
                 timed_out.push(key);
                 continue;
             }
@@ -507,6 +530,7 @@ impl FramePacer {
         self.in_flight.retain(|k, _| k.0 != node_id);
         self.last_sent_rev.retain(|k, _| k.0 != node_id);
         self.h264_cursors.retain(|k, _| k.0 != node_id);
+        self.abr.retain(|k, _| k.0 != node_id);
     }
 }
 

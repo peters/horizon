@@ -509,10 +509,11 @@ connects again one time, without backoff, so that its `Hello` advertises
 `device-video-v1`.
 
 Each watched H.264 panel runs one single-thread, low-complexity (`Complexity::Low`),
-screen-content real-time, constrained baseline encoder
+screen-content real-time, constrained baseline encoder with adaptive quantization
+enabled (`adaptive_quantization(true)`)
 (no B-frames) on even downscaled dimensions (no upscaling, bounded by
 `sync.device_mirror.max_height`, default `1080`) using a reusable per-stream
-lookup-table pixel scaler buffer (`scale_pixels_into`) with zero per-frame scaling
+fixed-point bilinear pixel scaler (`scale_pixels_into`) with zero per-frame scaling
 heap allocations. Watcher `quality` (`30` to `90`) maps
 piecewise linearly to target bitrate: `30` -> `500` kbit/s, `50` -> `1.0` Mbit/s,
 `55` -> `1.25` Mbit/s, `70` -> `2.0` Mbit/s, `75` -> `2.5` Mbit/s, `90` -> `4.0` Mbit/s.
@@ -669,15 +670,26 @@ no full-frame RGBA copy), the same `EncodeBudgetController` (owned by
 spikes from steady-state cost, and shared across device and H.264 browser panels
 under `sync.device_mirror.encode_budget_percent`), and the same
 `DeviceVideoLibraryManager` (`SYNC-116`). Browser quality (`30` to `85`) maps
-to target bitrate through `browser_quality_to_bitrate_bps`, which uses its own
-piecewise linear curve rather than the device panel curve: `10_000` bit/s for
-each quality point up to `75` (`300` kbit/s at `30`, `750` kbit/s at `75`),
-then `750_000 + (q - 75) * 50_000` up to `1,250` kbit/s at `85`. For the
-browser quality presets (`MirrorPictureQuality`), this gives: **Data saver**
-`35` -> `350` kbit/s and `40` -> `400` kbit/s; **Balanced** `55` -> `550` kbit/s
-and `75` -> `750` kbit/s; **Sharp** `70` -> `700` kbit/s and `85` -> `1,250`
-kbit/s. The curve stays at or below `quality_to_bitrate_bps` and at or above
-`MIN_H264_BITRATE_BPS`. Frame pacing uses the existing `frame_pacing` module
+to target bitrate through `browser_quality_to_bitrate_bps`, which uses a
+text-sharp piecewise linear curve bounded at or below `quality_to_bitrate_bps`:
+`30` -> `400` kbit/s, `50` -> `900` kbit/s, `75` -> `2.00` Mbit/s, and
+`85` -> `3.00` Mbit/s. For the browser quality presets (`MirrorPictureQuality`),
+this gives: **Data saver** `35` -> `525` kbit/s and `40` -> `650` kbit/s;
+**Balanced** `55` -> `1,120` kbit/s and `75` -> `2,000` kbit/s; **Sharp**
+`70` -> `1,780` kbit/s and `85` -> `3,000` kbit/s.
+
+To keep streams smooth over congested mobile links without penalizing fast LAN
+or Wi-Fi links, `horizon-hub` runs a per-(subscriber, panel)
+`AdaptiveQualityState` controller (`crates/horizon-hub/src/abr.rs`) driven by
+`BrowserFrameAck` / `DeviceFrameAck` RTT and H.264 in-flight window saturation.
+Healthy links remain at Tier 0 (100% requested quality, dimensions, and FPS).
+Sustained congestion (`EWMA RTT >= 180 ms` or in-flight window `>= 6/8` for at
+least `1.5 s`, or an immediate `3 s` ACK timeout) steps down across 4 discrete
+tiers (`100%` -> `82%` quality -> `65%` quality / `80%` dims / `80%` FPS ->
+`45%` quality / `65%` dims / `60%` FPS) and steps back up only after `6 s` of
+clean delivery (`EWMA RTT <= 80 ms` and in-flight `<= 2/8`), preventing encoder
+restart oscillation. The hub applies each subscriber's tier before aggregating
+`BrowserWatchDemand` and `DeviceWatchDemand`, requiring no wire protocol change. Frame pacing uses the existing `frame_pacing` module
 with `MAX_BROWSER_FPS = 20`. The
 compile-time kill switch (`BROWSER_VIDEO_ADVERTISED`) is `true` by default, so
 both home and away sides negotiate `browser-video-v1` when
@@ -2133,6 +2145,24 @@ and `cargo nextest run -p horizon-core -- sync_input_viewport wheel_and_pointer_
   `sync_input_viewport_prefers_css_scroll_viewport_over_raw_frame_pixels`
   verify edge clamping at `norm = 1.0` and CSS viewport precedence over raw
   pixel dimensions.
+
+### Adaptive H.264 quality, bilinear downscaling, and hub ABR
+
+Run `cargo nextest run -p horizon-core -p horizon-hub -- browser_quality_to_bitrate scale_rgb_for_h264 abr::`.
+
+- Normal case: `scale_rgb_for_h264_borrows_unchanged_and_scales_when_needed`
+  verifies zero-copy unchanged borrow, solid-color invariance, and bilinear
+  blending of 1-pixel stripes during 2:1 downscaling;
+  `browser_quality_to_bitrate_maps_presets_clamps_and_stays_bounded` verifies
+  the sharper curve stays monotonic and bounded by `quality_to_bitrate_bps`;
+  `healthy_acks_stay_at_tier_zero_and_preserve_target` verifies zero degradation
+  on fast links.
+- Failure and boundary cases:
+  `sustained_high_rtt_steps_down_and_sustained_low_rtt_recovers_with_hysteresis`
+  verifies a single RTT spike does not trigger a step-down, sustained congestion
+  steps down cleanly, and brief recovery does not oscillate;
+  `ack_timeout_steps_down_immediately_and_clamps_within_protocol_bounds`
+  verifies immediate timeout backoff and even dimension clamping.
 
 ### Mandatory verification for changes
 
