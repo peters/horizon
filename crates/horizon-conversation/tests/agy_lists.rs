@@ -87,6 +87,51 @@ fn a_sentence_below_a_short_item_is_its_own_paragraph() {
     );
 }
 
+/// Agy paints a heading without its marker (CONV-179).
+#[test]
+fn a_painted_heading_keeps_its_level() {
+    let doc = read(
+        "  \u{1b}[1m Vårplan for bedene \u{1b}[0m\n\n  \u{1b}[1;4m1. Planlegging og oppsett\u{1b}[0m\n\n  Start med \
+         \u{1b}[1mjorda\u{1b}[0m.\n\n  \u{1b}[1mVann og næring\u{1b}[0m\n\n  \u{1b}[1mViktig:\u{1b}[0m Sjekk ventilen.\n\n  \
+         1. \u{1b}[1mRens\u{1b}[0m\n",
+    );
+    let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+        panic!("a reply: {:?}", doc.blocks[1]);
+    };
+    let levels: Vec<_> = nodes
+        .iter()
+        .map(|node| match node {
+            Node::Heading { level, .. } => Some(*level),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(levels, [Some(1), Some(2), None, Some(3), None, None]);
+    assert_eq!(
+        outline(&doc)[1..4],
+        [
+            "text:1. Planlegging og oppsett",
+            "text:Start med jorda.",
+            "text:Vann og næring"
+        ]
+    );
+}
+
+/// Agy paints a task without a bullet (CONV-179).
+#[test]
+fn painted_tasks_are_a_task_list() {
+    let doc = read(
+        "  Arbeid i drivhuset:\n\n  [✓] Rens rennene\n  [ ] Test ventilen i det lange bedet ved\n  østveggen\n  [ ] Vann urtene\n",
+    );
+    let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+        panic!("a reply: {:?}", doc.blocks[1]);
+    };
+    let Some(Node::List { items, .. }) = nodes.get(1) else {
+        panic!("a task list: {nodes:?}");
+    };
+    let tasks: Vec<_> = items.iter().map(|item| item.task).collect();
+    assert_eq!(tasks, [Some(true), Some(false), Some(false)]);
+}
+
 /// The depth and the text of each paragraph in the lists of `nodes`.
 fn levels(nodes: &[Node], depth: usize, out: &mut Vec<(usize, String)>) {
     for node in nodes {

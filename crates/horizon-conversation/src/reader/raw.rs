@@ -121,6 +121,10 @@ pub struct RawParagraph {
     pub text: String,
     /// End of a marked opening row. A wrapped continuation cancels this boundary.
     pub(crate) opening_row_end: Option<NonZeroUsize>,
+    /// Level of a heading that the program painted without a marker.
+    pub(crate) painted_heading: Option<u8>,
+    /// The program paints `[✓]` and `[ ]` in the place of a bullet.
+    pub(crate) painted_tasks: bool,
     prose_color: Option<TerminalColor>,
     spans: Vec<ParagraphSpan>,
     code_tokens: Vec<CodeToken>,
@@ -148,6 +152,8 @@ impl RawParagraph {
             list_content_column: list_marker_display_width(&text),
             text,
             opening_row_end: None,
+            painted_heading: None,
+            painted_tasks: false,
             prose_color,
             spans: Vec::new(),
             code_tokens: Vec::new(),

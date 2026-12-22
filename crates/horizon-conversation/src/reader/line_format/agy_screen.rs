@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use crate::model::AgentKind;
 use crate::reader::common::trim_spaces;
-use crate::reader::input::{TerminalColor, TerminalLine};
+use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
 use crate::reader::layout::CODE_MARK;
 use crate::reader::live_status::parse_line_format_live_status;
 use crate::reader::wrap::{ItemMarker, item_marker};
@@ -93,6 +93,29 @@ fn is_thought_preview(plain: &[String], lines: &[TerminalLine], idx: usize) -> b
             .is_none_or(|below| below.is_empty() || parse_line_format_live_status(AgentKind::Agy, below).is_some())
         && (row.ends_with("...")
             || single_color(&lines[idx]).is_some_and(|color| single_color(&lines[idx - 1]) == Some(color)))
+}
+
+/// The level of a heading. Agy paints the title without its marker: bold with a
+/// space at each end for level one, bold and underlined for level two, and only
+/// bold for the others.
+pub(super) fn heading_level(line: &TerminalLine) -> Option<u8> {
+    let text = line.text.trim_end();
+    if indent(text) < 2 || indent(text) > 3 {
+        return None;
+    }
+    let mut title = line.runs.iter().filter(|run| {
+        line.text
+            .get(run.start..run.end)
+            .is_some_and(|text| !text.trim().is_empty())
+    });
+    let attributes = title.next()?.attributes;
+    if !attributes.contains(CellAttributes::BOLD) {
+        return None;
+    }
+    if attributes.contains(CellAttributes::UNDERLINE) {
+        return (indent(text) == 2).then_some(2);
+    }
+    Some(if indent(text) == 3 { 1 } else { 3 })
 }
 
 /// The color of a row that has one color, and not the color of a reply.

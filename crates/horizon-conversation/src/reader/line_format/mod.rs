@@ -398,6 +398,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
                 .append_agent(plain, terminal_line, line_no, allow_ascii, self.kind == AgentKind::Grok);
             if record && let Some(active) = self.builder.active.as_mut() {
                 active.record_list_indent(plain, before, self.kind == AgentKind::Agy);
+                if self.kind == AgentKind::Agy {
+                    active.mark_painted_row(plain, agy_screen::heading_level(terminal_line));
+                }
             }
         } else {
             self.builder.append_pre_marker(plain, terminal_line, line_no);
