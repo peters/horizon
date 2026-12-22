@@ -6,8 +6,8 @@ use horizon_conversation::{AssetRef, BlockId, Embed, EmbedKind};
 use horizon_core::conversation_assets::ImageLoadFailure;
 
 use super::embed::{
-    EmbedOpenPolicy, ImageEmbedPaintState, embed_failure_label, paint_image_embed_with_policy,
-    paint_unknown_embed_with_policy,
+    EmbedOpenPolicy, ImageEmbedPaintState, PlaceholderVisual, embed_failure_label, image_embed_total_height,
+    paint_image_embed_with_policy, paint_unknown_embed_with_policy,
 };
 use super::embed_open_tests::{find_open_rects, raw_input, setup_ctx};
 use super::style::ConversationMetrics;
@@ -176,6 +176,73 @@ fn long_file_name_is_elided_in_the_failure_card_and_open_stays_whole() {
         (left_gap - right_gap).abs() <= 1.5,
         "Open must end at the right padding, got {right_gap} against {left_gap}"
     );
+}
+
+/// Size of the card of a picture row in `state`, painted alone in a view `view_width` wide.
+fn picture_card_size(ctx: &Context, view_width: f32, state: ImageEmbedPaintState) -> (Vec2, ConversationMetrics) {
+    let embed = Embed {
+        kind: EmbedKind::Image,
+        asset: AssetRef::new("tide-curve.png"),
+        width: 0,
+        height: 0,
+        fallback: String::new(),
+    };
+    let metrics = ConversationMetrics::for_view(view_width, 1.0, crate::theme::ResolvedTheme::Dark);
+    let mut size = Vec2::ZERO;
+    let mut full = ctx.run_ui(raw_input(Vec2::new(view_width, 900.0)), |ui| {
+        let row = ui.scope(|ui| {
+            let _ = paint_image_embed_with_policy(
+                ui,
+                BlockId::new(1),
+                &embed,
+                metrics.column_width,
+                &metrics,
+                state,
+                EmbedOpenPolicy::Local,
+            );
+        });
+        size = row.response.rect.size();
+    });
+    full.textures_delta.clear();
+    (size, metrics)
+}
+
+/// A picture is not made larger than its file, so a card as wide as a very wide column would be
+/// an almost empty box. The width follows the picture and is the same in each state of the row.
+#[test]
+fn picture_card_is_as_wide_as_its_picture_in_each_state() {
+    let ctx = setup_ctx();
+    for view_width in [320.0_f32, 520.0, 1200.0, 2400.0, 5000.0] {
+        for dims in [None, Some([120, 90]), Some([640, 400]), Some([6000, 600])] {
+            let states = [
+                ImageEmbedPaintState::Placeholder {
+                    known_size: dims,
+                    byte_len: None,
+                    visual: PlaceholderVisual::Static,
+                },
+                ImageEmbedPaintState::Failed {
+                    failure: ImageLoadFailure::Missing,
+                    box_size: dims,
+                },
+                ImageEmbedPaintState::Ready {
+                    texture_id: egui::TextureId::default(),
+                    file_size: dims.unwrap_or([640, 400]),
+                    byte_len: None,
+                    standard_box: dims.is_none(),
+                },
+            ];
+            for state in states {
+                let (card, metrics) = picture_card_size(&ctx, view_width, state);
+                let what = format!("{dims:?} at {view_width} pt: {card:?}");
+                assert!((card.y - image_embed_total_height(dims, metrics.column_width, &metrics)).abs() < 0.01);
+                let picture = dims.map_or(0.0, |[w, h]| {
+                    metrics.embed_image_box_size(w, h, metrics.column_width - 2.0).1.x
+                });
+                let expected = picture.max(400.0 * metrics.zoom).min(metrics.column_width - 2.0) + 2.0;
+                assert!((card.x - expected).abs() <= 1.0, "{what}, expected {expected}");
+            }
+        }
+    }
 }
 
 /// A name that is wider than the card ends with an ellipsis. **Open** stays whole in the card.

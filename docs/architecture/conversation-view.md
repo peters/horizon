@@ -3093,6 +3093,15 @@ sizes a picture from its original pixel dimensions (`original_width` x
   `EmbedPainter::known_image_size`), `measure_image_embed_height`, placeholder
   paint, and decoded picture paint so layout shift is 0 px whenever dimensions
   are known. Unknown-size pictures use a fixed `188.0` pt standard box at 1x.
+- **Width of the picture card on the desktop:** the card is as wide as its
+  picture, at least 400 points (scaled by the text size of the panel) and at
+  most the reading column. A picture is not made larger than its file, so a
+  card with the width of a very wide column would be an almost empty box. The
+  least width keeps the caption and **Open** on one line. The width comes from
+  the box of the row, thus it is the same while the picture loads, after it
+  failed and after it arrived. The standard box has the least width. The
+  height does not change
+  (`picture_card_is_as_wide_as_its_picture_in_each_state`).
 - **One reserved box for each picture row (from the 2026-12 smoke round):**
   a picture row has the same box while it loads, after it failed, while it is
   retried and after the picture arrived. One function
