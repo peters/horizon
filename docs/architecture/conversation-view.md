@@ -1505,8 +1505,10 @@ conversation renderer:
   on that first block, keep the next block at its pixel if both are
   visible and the first surviving block has the next block's ID and
   content hash. Require older history above the previous window and an
-  earlier start in the new document. Keep the usual fallback if the
-  next block changed. Leave explicit jumps, reflow and tail following
+  earlier start in the new document. If the next block changed too, use the
+  content match of `surviving_anchor.rs`: the view keeps the nearest message
+  that survives at its pixel and does not go to the top. Leave explicit jumps,
+  reflow and tail following
   alone. Verify both outcomes in `anchor_tests::paged_history::joined_group`
   and [CV-96](../testing/procedures/conversation-view.md).
 - **Same-frame convergence.** Before the `ScrollArea` paints,

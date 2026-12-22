@@ -3280,8 +3280,8 @@ board for the run before and the run after.
   page arrive. Compare the numbers just before and after the notch, then
   again after the page settles. Repeat at **200 %** and in a wider panel.
   The two views share at least one answer. Shared lines move by one
-  scroll step and stay there. If the next answer has changed, the view
-  uses the usual eviction fallback. Run
+  scroll step and stay there. If the next answer has changed, the answer
+  after it stays in place. Run
   `cargo test --locked -p horizon-ui anchor_tests::paged_history::joined_group`
   for a middle page, the first page and a changed answer.
 

@@ -308,19 +308,6 @@ impl VirtualListState {
         }
     }
 
-    /// An older page completed the first block and the block after it changed
-    /// in the same revision. No text of the last document then proves the
-    /// position, so the view uses the eviction fallback.
-    fn page_completed_changed_blocks(&self, old: usize, successors: &Successors<'_>) -> bool {
-        old == 0
-            && self.synced_history.has_more_above
-            && self.slots.get(1).is_some_and(|next| {
-                successors
-                    .block_index(next.id)
-                    .is_some_and(|index| successors.hash_at(index) != next.content_hash)
-            })
-    }
-
     fn surviving_place(
         &self,
         anchor: ScrollAnchor,
@@ -340,9 +327,6 @@ impl VirtualListState {
         };
         if let Some(index) = successors.find(old) {
             return Some(same_block(index));
-        }
-        if self.page_completed_changed_blocks(old, &successors) {
-            return None;
         }
         let within = Self::pixels_within(anchor, mode, self.slots[old].height);
         let beside = |slot: &BlockSlot, index: usize| {
