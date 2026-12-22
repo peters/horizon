@@ -220,7 +220,7 @@ fn image_embed_vertical_heights(raw_body_h: f32, zoom: f32) -> (f32, f32, f32) {
 }
 
 /// Smallest width of a picture card at 1x zoom, with space for the caption and the failure text.
-const PICTURE_CARD_MIN_WIDTH: f32 = 400.0;
+const PICTURE_CARD_MIN_WIDTH: f32 = 480.0;
 
 /// Width inside the border of a picture card. The card is as wide as its picture, so a small
 /// picture has no empty area beside it in a wide panel. A row with the standard box has the

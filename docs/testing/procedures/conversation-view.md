@@ -2831,7 +2831,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   and **Open**; switching to **Terminal** shows the raw terminal and releases
   image textures, and switching back to **Conversation** restores the pictures.
   In a panel 2,400 points wide, each picture card is as wide as its picture,
-  and a small picture has a card about 545 points wide. No card is an almost
+  and a small picture has a card about 650 points wide. In a panel 520 points
+  wide, each picture card fills the column. No card is an almost
   empty box across the panel.
 - **CV-69** Start the frozen candidate binary on an isolated desktop with a
   private home and two agent panels (one wide and one narrow) that run a

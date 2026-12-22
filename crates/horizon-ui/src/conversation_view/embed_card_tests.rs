@@ -238,8 +238,13 @@ fn picture_card_is_as_wide_as_its_picture_in_each_state() {
                 let picture = dims.map_or(0.0, |[w, h]| {
                     metrics.embed_image_box_size(w, h, metrics.column_width - 2.0).1.x
                 });
-                let expected = picture.max(400.0 * metrics.zoom).min(metrics.column_width - 2.0) + 2.0;
+                let expected = picture.max(480.0 * metrics.zoom).min(metrics.column_width - 2.0) + 2.0;
                 assert!((card.x - expected).abs() <= 1.0, "{what}, expected {expected}");
+                // In a narrow panel a small card just short of the column looks like a wrong margin.
+                assert!(
+                    view_width > 520.0 || (card.x - metrics.column_width).abs() <= 1.0,
+                    "{what}"
+                );
             }
         }
     }

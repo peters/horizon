@@ -3105,8 +3105,9 @@ sizes a picture from its original pixel dimensions (`original_width` x
   paint, and decoded picture paint so layout shift is 0 px whenever dimensions
   are known. Unknown-size pictures use a fixed `188.0` pt standard box at 1x.
 - **Width of the picture card on the desktop:** the card is as wide as its
-  picture, at least 400 points (scaled by the text size of the panel) and at
-  most the reading column. A picture is not made larger than its file, so a
+  picture, at least 480 points (scaled by the text size of the panel) and at
+  most the reading column. Thus the card fills the column of a panel 520 points
+  wide or less. A picture is not made larger than its file, so a
   card with the width of a very wide column would be an almost empty box. The
   least width keeps the caption and **Open** on one line. The width comes from
   the box of the row, thus it is the same while the picture loads, after it
