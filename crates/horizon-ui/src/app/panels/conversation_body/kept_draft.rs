@@ -22,7 +22,7 @@ use super::composer::{
 };
 use super::images::{PanelComposerAttachmentImageCache, resolve_composer_attachment_thumbs};
 use super::input::primary_press_inside;
-use super::panel_process_life_and_alt_screen;
+use super::live_state::{inactive_mirror_state, panel_process_life_and_alt_screen};
 use crate::conversation_composer::{self, ComposerFrameLayout, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::{ViewColumns, ViewPlacement};
 use crate::terminal_widget::stop_guard_now;
@@ -108,7 +108,7 @@ pub(in crate::app::panels) fn show_fallback_composer(
 
 /// The home can report an exit or a wait before the terminal grid changes.
 fn fallback_agent_state(panel: &Panel, remote: Option<ConversationFallback>) -> PanelAgentState {
-    if let Some(state) = super::inactive_mirror_state(remote) {
+    if let Some(state) = inactive_mirror_state(remote) {
         return state;
     }
     let (process_life, alternate_screen) = match remote {
