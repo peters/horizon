@@ -3870,6 +3870,17 @@ board for the run before and the run after.
      logo, make the panel 60 columns wide. Send prompts until the logo is
      above the first row of the terminal. Look at Conversation.
      Result: no part of the notice is a reply or a code block.
+- **CV-159** Check activity rows without their key hint (`CONV-159`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_activity_row`.
+     Result: all tests pass.
+  2. In an isolated test panel of 120 columns, ask Claude Code to read one
+     file and to run one shell command. Look at the terminal and at
+     Conversation during the work and after it.
+     Result: each row such as `Read 1 file` is a tool row, also when the
+     terminal does not show `(ctrl+o to expand)`. It is not a part of the
+     prompt or the reply.
+  3. Make the panel 50 columns wide.
+     Result: the tool rows do not change.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`

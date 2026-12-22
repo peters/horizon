@@ -2075,6 +2075,17 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   the first word of a reply arrives, the program shows the marker alone. That
   marker adds no block and does not go into the message above it. The limit:
   text without cell styles gives no proof, so the rules for the words apply.
+- **An activity row does not need its key hint
+  (`reader/claude/activity_row.rs`, `CONV-159`).** Claude Code writes
+  `(ctrl+o to expand)` at the end of an activity row in some sessions and omits
+  it in others. The reader used that text to find the row. Without it, the row
+  became a part of the prompt or the reply above it. The paint now finds the
+  row: muted text, bold numbers and an empty row above it. The reader then adds
+  the key hint to its own copy of the text, so all later rules see one form.
+  The same pass joins an activity row that wraps on a narrow panel. The limit:
+  no recording with styles shows a row without the key hint. The reader expects
+  the same paint in both forms. Text without cell styles gives no proof, so
+  such a row stays text.
 - **The row before a dialog is status (`reader/claude/waiting_row.rs`,
   `CONV-149`).** Before a dialog opens, a muted row such as
   `Waiting for permission…` replaces the live status row for some frames. The
@@ -3946,6 +3957,11 @@ checks that the row is the second call of the tool row group before it.
 working verb. Boundary case: `reply_text_with_the_same_words_stays_reply_text`
 keeps a row in the reply color, a row without cell styles, a row that does not
 start with a tool verb and a row with text after the key hint as reply text.
+
+For `CONV-159`, run
+`cargo nextest run --locked -p horizon-conversation --test claude_activity_row`.
+A row without the key hint gives the same document as the row with it. The same
+words with the paint of a reply or a thinking preview stay text.
 
 For `CONV-149`, run
 `cargo nextest run -p horizon-conversation --test claude_marker_paint`. The
