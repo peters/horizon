@@ -3,6 +3,7 @@
 
 mod agy_activity;
 mod agy_rows;
+mod agy_screen;
 mod tail_card;
 mod unknown_prompt;
 
@@ -117,6 +118,7 @@ pub(crate) fn read_with_stability_with_min_width(
         && has_codex_interrupt_footer(terminal_slice, &plain_slice, body_end);
 
     let agy_trailing_rail_start = if kind == AgentKind::Agy {
+        agy_screen::prepare(&mut plain_slice[..body_end], terminal_slice);
         strip_agy_dismiss_tips(&mut plain_slice, body_end)
     } else {
         None
@@ -158,10 +160,10 @@ pub(crate) fn read_with_stability_with_min_width(
         window_base,
         LayoutRules {
             allow_col0_prose,
-            code_style: if kind == AgentKind::Codex {
-                CodeStyle::SetApart
-            } else {
-                CodeStyle::Colored
+            code_style: match kind {
+                AgentKind::Codex => CodeStyle::SetApart,
+                AgentKind::Agy => CodeStyle::Columns,
+                _ => CodeStyle::Colored,
             },
             min_window_width,
         },
@@ -224,7 +226,6 @@ struct LineFormatState<'a, 'b> {
     builder: TranscriptBuilder<'a, 'b>,
     person_band_bg: Option<TerminalColor>,
     person_is_bold: bool,
-    person_ended_sentence: bool,
     tool_has_rail: bool,
     /// First row after the last Codex boundary, notice or question title.
     boundary_rows_end: usize,
@@ -245,7 +246,6 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             builder: TranscriptBuilder::new(window_base, colors, on_answer),
             person_band_bg: None,
             person_is_bold: false,
-            person_ended_sentence: false,
             tool_has_rail: false,
             boundary_rows_end: 0,
             answer_band: None,
@@ -351,7 +351,6 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
                 None
             };
             self.person_is_bold = self.kind != AgentKind::Codex && has_bold_text(terminal_line);
-            self.person_ended_sentence = body.chars().last().is_some_and(|c| matches!(c, '.' | '!' | '?'));
             self.tool_has_rail = false;
             self.builder.start_prose(true, &body, terminal_line, false, line_no);
             return;
@@ -386,7 +385,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
     fn append_text_row(&mut self, plain: &str, terminal_line: &TerminalLine, line_no: u64) {
         if self.builder.saw_marker {
             let allow_ascii = !is_person_active(self.builder.active.as_ref());
-            let record = self.kind == AgentKind::Codex && !self.builder.is_dry_run();
+            let record = matches!(self.kind, AgentKind::Codex | AgentKind::Agy) && !self.builder.is_dry_run();
             let before = if record {
                 self.builder
                     .active
@@ -398,7 +397,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             self.builder
                 .append_agent(plain, terminal_line, line_no, allow_ascii, self.kind == AgentKind::Grok);
             if record && let Some(active) = self.builder.active.as_mut() {
-                active.record_list_indent(plain, before);
+                active.record_list_indent(plain, before, self.kind == AgentKind::Agy);
             }
         } else {
             self.builder.append_pre_marker(plain, terminal_line, line_no);
@@ -494,12 +493,11 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
                 && if self.person_is_bold {
                     has_bold_text(terminal_line)
                 } else {
-                    plain.starts_with("  ") && (self.kind != AgentKind::Agy || !self.person_ended_sentence)
+                    plain.starts_with("  ")
                 }
         });
         if continues {
             self.builder.append_person_continuation(trimmed, terminal_line, idx);
-            self.person_ended_sentence = trimmed.chars().last().is_some_and(|c| matches!(c, '.' | '!' | '?'));
             return true;
         }
         self.builder.flush();

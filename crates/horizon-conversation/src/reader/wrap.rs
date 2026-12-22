@@ -16,6 +16,10 @@ use super::input::{TerminalColor, TerminalLine, display_width};
 use super::layout::tables::is_table_rule;
 use super::layout::{CODE_MARK, QUOTE_BAR};
 
+mod columns;
+
+pub(crate) use columns::{ItemMarker, item_marker};
+
 /// Minimum terminal column width considered plausible for agent word-wrapping.
 ///
 /// Prevents short lead-in lines in compact snapshots (such as `"● Pipe rows:"`

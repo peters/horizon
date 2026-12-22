@@ -354,7 +354,7 @@ impl ActiveBlock {
         })
     }
 
-    pub(super) fn record_list_indent(&mut self, plain: &str, before: Option<ProsePosition>) {
+    pub(super) fn record_list_indent(&mut self, plain: &str, before: Option<ProsePosition>, wraps_below_marker: bool) {
         if self.prose_position() == before {
             return;
         }
@@ -366,7 +366,7 @@ impl ActiveBlock {
         } = self
             && let Some(last) = paragraphs.last_mut()
         {
-            last.record_list_indent(plain);
+            last.record_list_indent(plain, wraps_below_marker);
         }
     }
 
@@ -418,7 +418,7 @@ impl ActiveBlock {
                     colors.linked_tables.get(&index),
                 );
                 if record {
-                    self.record_list_indent(plain, before);
+                    self.record_list_indent(plain, before, false);
                 }
             }
             Self::PreMarker(lines) => {

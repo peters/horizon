@@ -38,7 +38,7 @@ pub(super) fn agy_tool(rest: &str) -> Option<(String, String)> {
     }
 }
 
-fn is_number(text: &str) -> bool {
+pub(super) fn is_number(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
