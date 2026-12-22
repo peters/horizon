@@ -39,13 +39,13 @@ fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<PaintedText>) {
     }
 }
 
-fn frame(
+fn run(
     ctx: &egui::Context,
     width: f32,
     events: Vec<Event>,
     state: &mut ComposerWidgetState,
     props: &ComposerProps<'_>,
-) -> (Vec<ComposerAction>, Vec<PaintedText>) {
+) -> (Vec<ComposerAction>, Vec<egui::epaint::ClippedShape>) {
     let mut actions = Vec::new();
     let full = ctx
         .run_ui(
@@ -61,8 +61,19 @@ fn frame(
             },
         )
         .discard_textures();
+    (actions, full.shapes)
+}
+
+fn frame(
+    ctx: &egui::Context,
+    width: f32,
+    events: Vec<Event>,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+) -> (Vec<ComposerAction>, Vec<PaintedText>) {
+    let (actions, shapes) = run(ctx, width, events, state, props);
     let mut texts = Vec::new();
-    for clipped in &full.shapes {
+    for clipped in &shapes {
         collect(&clipped.shape, clipped.clip_rect, &mut texts);
     }
     (actions, texts)
@@ -240,6 +251,44 @@ fn question_option_text_wraps_beside_badge_inside_card_in_dark_and_light() {
                 assert!(pair[0].rect.bottom() < pair[1].rect.top());
             }
         }
+    }
+}
+
+/// egui gives the scroll area of the command the space down to the largest
+/// box height. The fade of a command with one line must not use that space.
+#[test]
+fn fade_of_a_long_command_stays_inside_the_command_box() {
+    let mut prompt = long_scope_prompt();
+    let code = prompt.code.as_mut().expect("the sample has a command");
+    code.text = "count ".repeat(80).trim().to_owned();
+    let command = code.text.clone();
+    let mut props = ComposerProps::new("command_fade");
+    props.permission_prompt = Some(&prompt);
+    let mut state = ComposerWidgetState::new();
+    let ctx = egui::Context::default();
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        shapes = run(&ctx, 520.0, Vec::new(), &mut state, &props).1;
+    }
+    let mut texts = Vec::new();
+    let mut fades = Vec::new();
+    for clipped in &shapes {
+        collect(&clipped.shape, clipped.clip_rect, &mut texts);
+        if let egui::Shape::Rect(shape) = &clipped.shape
+            && shape.rect.width() < 7.0
+            && shape.fill.a() > 0
+            && shape.fill.a() < 255
+        {
+            fades.push(shape.rect);
+        }
+    }
+    let line = only(&texts, &command).rect;
+    assert_eq!(fades.len(), 4, "{fades:?}");
+    for fade in fades {
+        assert!(
+            fade.top() >= line.top() - 1.0 && fade.bottom() <= line.bottom() + 1.0,
+            "fade {fade:?} leaves the command line {line:?}"
+        );
     }
 }
 

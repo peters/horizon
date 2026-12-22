@@ -11,6 +11,8 @@ mod conversation_composer;
 #[path = "../src/mono_text.rs"]
 #[allow(dead_code)]
 mod mono_text;
+#[path = "../src/overflow_cue.rs"]
+mod overflow_cue;
 #[path = "../src/conversation_view/style.rs"]
 #[allow(dead_code)]
 mod style;

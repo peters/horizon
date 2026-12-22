@@ -1214,7 +1214,11 @@ the full document in each frame and has no block model.
 - A code block without a fence language omits the left language label and keeps
   only the **Copy** control in its header. Every horizontally scrollable code
   block or permission command box shows a visible horizontal scrollbar and a
-  right-edge fade cue whenever a line exceeds the box width.
+  right-edge fade cue whenever a line exceeds the box width. The two boxes
+  share one function for the cue (`overflow_cue.rs`). The cue ends at the last
+  line of the content: egui reports the space down to the largest box height,
+  and a cue of that height covers the choices below a short command
+  (`fade_of_a_long_command_stays_inside_the_command_box`).
   For code, compare the width of the longest unwrapped line with the
   available width inside the padding, rounded up as in the scroll area.
   Reserve the full height of the bar in the first frame if the line

@@ -25,6 +25,7 @@ use super::card_space::{
 use super::choice_confirm::ChoiceMark;
 use super::prompt_plan::show_prompt_plan_box;
 use crate::mono_text::paint_mono_galley;
+use crate::overflow_cue::paint_horizontal_overflow_cue;
 use crate::theme;
 use crate::typeface::{self, Weight};
 
@@ -425,26 +426,7 @@ fn show_prompt_code_box(ui: &mut Ui, id_salt: &str, code: &PermissionPromptCode,
                     let _ = paint_mono_galley(ui, rect.min, galley, theme::FG());
                 }
             });
-        let inner = scroll_out.inner_rect;
-        if scroll_out.content_size.x > inner.width() + 1.0
-            && scroll_out.state.clamped_offset().x + inner.width() < scroll_out.content_size.x - 1.0
-        {
-            let fade_w = 20.0_f32.min(inner.width() * 0.25);
-            if fade_w > 2.0 {
-                let steps = 4u8;
-                let step_w = fade_w / f32::from(steps);
-                let bg = theme::BG();
-                let painter = ui.painter();
-                for step in 0..steps {
-                    let frac = (f32::from(step) + 1.0) / f32::from(steps);
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let fill = theme::alpha(bg, (frac * frac * 215.0).round().clamp(0.0, 255.0) as u8);
-                    let x0 = inner.max.x - fade_w + f32::from(step) * step_w;
-                    let strip = Rect::from_min_max(pos2(x0, inner.min.y), pos2(x0 + step_w + 0.5, inner.max.y));
-                    painter.rect_filled(strip, 0.0, fill);
-                }
-            }
-        }
+        paint_horizontal_overflow_cue(ui, &scroll_out, theme::BG(), 1.0);
     });
 
     if code.truncated {

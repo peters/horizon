@@ -2248,7 +2248,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Result: the Bash card shows the command alone, the Edit card keeps unchanged
   `-` lines in neutral color, the Fetch card shows `url` and `prompt` as fields
   without key-hint chrome in the header, and the Plan card shows **Plan
-  approval** with wrapped Markdown prose and the real options. Press `1` or
+  approval** with wrapped Markdown prose and the real options. Use a command
+  that is wider than the card: the fade at its right edge stays inside the
+  command box and does not cover the options below. Press `1` or
   click an option. Result: the chosen option runs.
 - **CV-39** In Claude Code, ask for a single-question choice (`Ask · <topic>`
   with `Type something else`) and a multi-question `Ask <tabs> Submit` form
