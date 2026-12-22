@@ -64,9 +64,11 @@ pub(crate) fn extract_trailing_question(
     });
     let has_other = opts.iter().any(|o| is_other_option_label(&o.label));
     let review = if opts.len() == 2 && is_review_options(&opts[0].label, &opts[1].label) {
-        tail.iter().rposition(|l| {
-            trim_spaces(l) == "Review your answers" || (has_tab_switch_footer && is_answered_ask_header(l))
-        })
+        tail.iter()
+            .rposition(|l| {
+                trim_spaces(l) == "Review your answers" || (has_tab_switch_footer && is_answered_ask_header(l))
+            })
+            .or_else(|| unanswered_review_header(&tail[..first_opt?], has_tab_switch_footer))
     } else {
         None
     };
@@ -247,7 +249,9 @@ fn build_review_state(
                 (tabs, review_active)
             },
         );
-    let confirmed = if ask_tabs.is_empty() {
+    let confirmed = if let Some(topic) = parse_single_question_header(&tail[rev_idx]) {
+        read_single_question_review(&tail[(rev_idx + 1)..first_o], topic)
+    } else if ask_tabs.is_empty() {
         read_question_review(&tail[start..])
     } else {
         read_ask_question_review(&tail[(rev_idx + 1)..first_o], &ask_tabs)
@@ -642,6 +646,23 @@ fn is_answered_ask_header(line: &str) -> bool {
     parse_ask_tabs(line).is_some_and(|tabs| tabs.iter().all(|tab| tab.is_answered))
 }
 
+/// The header of a review page with a question that has no answer. The header
+/// alone is the same as that of an open question, so each question must also
+/// have its answer row below the header.
+fn unanswered_review_header(above_options: &[String], has_tab_switch_footer: bool) -> Option<usize> {
+    (0..above_options.len()).rev().find(|&header| {
+        let rows = &above_options[header + 1..];
+        match parse_single_question_header(&above_options[header]) {
+            Some(topic) => read_single_question_review(rows, topic).is_some(),
+            None => {
+                has_tab_switch_footer
+                    && parse_ask_tabs(&above_options[header])
+                        .is_some_and(|tabs| read_ask_question_review(rows, &tabs).is_some())
+            }
+        }
+    })
+}
+
 fn split_multi_space_tabs_with_ranges(text: &str) -> Vec<(&str, usize, usize)> {
     let mut tabs = Vec::new();
     let mut start: Option<usize> = None;
@@ -821,6 +842,19 @@ fn read_ask_question_review(lines: &[String], tabs: &[RawQuestionTab]) -> Option
     Some(RawQuestionReview {
         tabs: tabs.iter().map(|tab| tab.title.clone()).collect(),
         answers,
+    })
+}
+
+/// The review page of one question: its only row is `<topic>:  <answer>`.
+fn read_single_question_review(lines: &[String], topic: &str) -> Option<RawQuestionReview> {
+    let tab = RawQuestionTab {
+        title: topic.to_owned(),
+        is_answered: false,
+    };
+    let review = read_ask_question_review(lines, &[tab])?;
+    Some(RawQuestionReview {
+        tabs: Vec::new(),
+        ..review
     })
 }
 
