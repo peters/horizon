@@ -15,7 +15,7 @@ use crate::reader::common::{
 use crate::reader::input::{
     CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, display_width, is_zero_width,
 };
-use crate::reader::layout::{AnswerLine, LayoutColors, mark_layout};
+use crate::reader::layout::{AnswerLine, CodeStyle, LayoutColors, LayoutRules, mark_layout};
 use crate::reader::live_status::parse_boxed_live_status;
 use crate::reader::permission::{extract_trailing_permission, strip_embedded_prompt_menus};
 use crate::reader::raw::RawDocument;
@@ -106,8 +106,11 @@ pub(crate) fn read_with_stability_with_min_width(
         terminal_slice,
         body_end,
         window_base,
-        true,
-        min_window_width,
+        LayoutRules {
+            allow_col0_prose: true,
+            code_style: CodeStyle::Colored,
+            min_window_width,
+        },
         |lines, colors, on_answer| parse_boxed_format(terminal_slice, lines, body_end, window, kind, colors, on_answer),
     );
     let perm_start = trailing_permission.as_ref().map(|(s, _)| *s);

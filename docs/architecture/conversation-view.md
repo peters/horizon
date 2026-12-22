@@ -945,6 +945,25 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   colors across all of its text, without a link or a background band.
   A minus sign must touch a letter or digit. A decimal point must have
   a digit on each side. A list marker followed by a space is separate.
+- Claude Code colors only the keywords, names, strings and comments of its
+  code (`CONV-151`). A rule that examines one row at a time loses the rows
+  without a color, and it loses the indentation when the first row is one of
+  them. Thus the reader examines the rows that touch each other as one group.
+  One proven row makes the group a code block. A plain sentence or a list
+  item ends the group, also without a blank row, because Claude Code draws no
+  blank row between code and text in a list. Do not apply the rule to an
+  agent that colors all of its code: there, an uncolored row is text.
+  `tests/code_groups.rs` examines 40 blocks from the real program, text that
+  touches code, and colored sentences that must stay text.
+- A row with only inline code looks like a row of code, and a row of YAML or
+  of a diff looks like a list item. The color of one row cannot separate
+  them. Thus the reader uses the form of each program (`CONV-152`). Codex
+  puts a blank row around each code block and colors all of its characters.
+  Claude Code gives inline code one accent color, and code the basic palette.
+  A list marker has the color of its space, but the `-` of code has its own
+  color. Do not use these rules for an agent that draws code in a different
+  form. `tests/text_rows.rs` examines replies of both programs, and it
+  examines the document after each streamed row.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When

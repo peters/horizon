@@ -1,0 +1,275 @@
+[0;38;2;255;255;255m●[0m Case 0 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;6mcd[0m garden
+  npm install
+  npm run water
+
+  Case 1 shows that a short rest is good for the soil before the next round:
+
+  ./water --dry-run
+  [0;38;5;6mcat[0m beds.txt
+
+  Case 2 shows that the shed holds the rake, the hose and the two spades:
+
+  [0;38;5;12mfor[0m bed [0;38;5;12min[0m north south; [0;38;5;12mdo[0m
+    [0;38;5;6mecho[0m $bed
+  [0;38;5;12mdone[0m
+
+  Case 3 shows that most of the seeds arrive in spring when the days are longer:
+
+  [0;38;5;12mif[0m [ -f beds ]; [0;38;5;12mthen[0m
+    rake beds
+  [0;38;5;12mfi[0m
+  water beds
+
+  Case 4 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;12mfor[0m row [0;38;5;12min[0m rows:
+      close(row)
+  finish(rows)
+
+  Case 5 shows that a short rest is good for the soil before the next round:
+
+  [0;38;5;12mif[0m dry:
+      water
+  [0;38;5;12melse[0m:
+      rest
+
+  Case 6 shows that the shed holds the rake, the hose and the two spades:
+
+  [0;38;5;12mimport[0m garden
+  garden.start()
+
+  Case 7 shows that most of the seeds arrive in spring when the days are longer:
+
+  [0;38;5;12mtry[0m:
+      sow()
+  [0;38;5;12mexcept[0m OSError:
+      [0;38;5;12mpass[0m
+  sleep([0;38;5;2m1[0m)
+
+  Case 8 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;12mif[0m bed.dry {
+      bed.[0;38;5;3mwater[0m();
+  }
+  bed.[0;38;5;3mclose[0m();
+
+  Case 9 shows that a short rest is good for the soil before the next round:
+
+  [0;38;5;12mstruct[0m [0;38;5;12mBed[0m {
+      litres: [0;2;38;5;6mu32[0m,
+      crop: Crop,
+  }
+
+  Case 10 shows that the shed holds the rake, the hose and the two spades:
+
+  [0;38;5;12mmatch[0m bed {
+      Bed::North => [0;38;5;3mwater[0m(),
+      Bed::South => [0;38;5;3mrest[0m(),
+  }
+  [0;38;5;3mrake[0m();
+
+  Case 11 shows that most of the seeds arrive in spring when the days are longer:
+
+  [0;38;5;12mloop[0m {
+      bed.[0;38;5;3mwater[0m();
+  }
+
+  Case 12 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;12mif[0m (dry) {
+    [0;38;5;3mwater[0m();
+  }
+  [0;38;5;3mclose[0m();
+
+  Case 13 shows that a short rest is good for the soil before the next round:
+
+  [0;38;5;12mconst[0m bed = beds.north;
+  bed.[0;38;5;3mwater[0m();
+  bed.[0;38;5;3mclose[0m();
+
+  Case 14 shows that the shed holds the rake, the hose and the two spades:
+
+  [0;38;5;12mexport[0m [0;38;5;12mdefault[0m {
+    bed,
+    crop,
+  }
+
+  Case 15 shows that most of the seeds arrive in spring when the days are longer:
+
+  [0;38;5;12mtype[0m [0;38;5;12mBed[0m = {
+    [0;38;5;6mlitres[0m: [0;38;5;6mnumber[0m;
+    [0;38;5;6mcrop[0m: [0;38;5;12mCrop[0m;
+  }
+
+  Case 16 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;12mreturn[0m beds
+    .[0;38;5;3mfilter[0m(isDry)
+    .[0;38;5;3mmap[0m(water);
+
+  Case 19 shows that most of the seeds arrive in spring when the days are longer:
+
+  [0;38;5;12mwhile[0m (dry) {
+    water();
+  }
+  rest();
+
+  Case 20 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;12mforeach[0m ([0;38;5;12mvar[0m bed [0;38;5;12min[0m beds)
+  {
+      bed.Water();
+  }
+  Done();
+
+  Case 21 shows that a short rest is good for the soil before the next round:
+
+  [0;38;5;12mif[0m (dry) {
+      water();
+  }
+  rest();
+
+  Case 22 shows that the shed holds the rake, the hose and the two spades:
+
+  {
+    [0;38;5;6m"bed"[0m: [0;38;5;1m"north"[0m,
+    [0;38;5;6m"litres"[0m: [0;38;5;2m12[0m,
+    [0;38;5;6m"dry"[0m: [0;38;5;12mtrue[0m
+  }
+
+  Case 23 shows that most of the seeds arrive in spring when the days are longer:
+
+  {
+    [0;38;5;6m"beds"[0m: [
+      {
+        [0;38;5;6m"crop"[0m: [0;38;5;1m"beans"[0m
+      }
+    ]
+  }
+
+  Case 24 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;6mbeds:[0m
+    [0;38;5;6mnorth:[0m
+      [0;38;5;6mcrop:[0m [0;38;5;1mcarrots[0m
+    [0;38;5;6msouth:[0m
+      [0;38;5;6mcrop:[0m [0;38;5;1mbeans[0m
+
+  Case 25 shows that a short rest is good for the soil before the next round:
+
+  [bed]
+  [0;38;5;6mcrop[0m = [0;38;5;1m"beans"[0m
+  [0;38;5;6mlitres[0m = [0;38;5;2m12[0m
+
+  Case 26 shows that the shed holds the rake, the hose and the two spades:
+
+  [0;38;5;8m<[0;38;5;12mdiv[0;38;5;8m>[0m
+    [0;38;5;8m<[0;38;5;12mp[0;38;5;8m>[0mNorth[0;38;5;8m</[0;38;5;12mp[0;38;5;8m>[0m
+  [0;38;5;8m</[0;38;5;12mdiv[0;38;5;8m>[0m
+
+  Case 27 shows that most of the seeds arrive in spring when the days are longer:
+
+  .bed {
+    color: green;
+  }
+
+  Case 28 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;12mselect[0m crop
+  [0;38;5;12mfrom[0m beds
+  [0;38;5;12mwhere[0m dry
+  [0;38;5;12morder[0m [0;38;5;12mby[0m crop;
+
+  Case 29 shows that a short rest is good for the soil before the next round:
+
+  [0;38;5;1m-crop:[0m [0;38;5;1mbeans[0m
+  [0;38;5;2m+crop:[0m [0;38;5;2mcarrots[0m
+   bed: north
+
+  Case 30 shows that the shed holds the rake, the hose and the two spades:
+
+  [0;38;5;12mif[0m dry {
+      water()
+  }
+  rest()
+
+  Case 31 shows that most of the seeds arrive in spring when the days are longer:
+
+  [0;38;5;12mif[0m (dry) {
+      water()
+  }
+  rest()
+
+  Case 32 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;12mif[0m dry
+    water
+  [0;38;5;12mend[0m
+  rest
+
+  Case 33 shows that a short rest is good for the soil before the next round:
+
+  [0;38;5;12mif[0m dry [0;38;5;12mthen[0m
+    water()
+  [0;38;5;12mend[0m
+  rest()
+
+  Case 34 shows that the shed holds the rake, the hose and the two spades:
+
+  [0;38;5;12mFROM[0m garden
+  [0;38;5;12mRUN[0m water
+  [0;38;5;12mCOPY[0m beds .
+
+  Case 36 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;2;177;185;249mnorth -> beans[0m
+  [0;38;2;177;185;249msouth -> carrots[0m
+
+  Case 38 shows that the shed holds the rake, the hose and the two spades:
+
+  beds/
+    north
+    south
+
+  Case 41 shows that a short rest is good for the soil before the next round:
+
+  [0;38;5;12mlet[0m bed = north;
+
+  Case 42 shows that the shed holds the rake, the hose and the two spades:
+
+  [0;38;5;12mfn[0m [0;38;5;3mwater[0m() {
+      [0;38;5;12mif[0m dry {
+          [0;38;5;3mopen[0m();
+      }
+      [0;38;5;12mif[0m wet {
+          [0;38;5;3mclose[0m();
+      }
+      rest
+  }
+
+  Case 43 shows that most of the seeds arrive in spring when the days are longer:
+
+  [0;38;5;12mdef[0m [0;38;5;3mf[0m(a):
+      [0;38;5;12mif[0m a:
+          [0;38;5;12mreturn[0m a
+      b = a
+
+      c = b
+      [0;38;5;12mreturn[0m c
+
+  Case 44 shows that the pump stays off at night and nobody needs to look at it:
+
+  [0;38;5;12mwhile[0m (dry) {
+    [0;38;5;3mwater[0m();
+
+    [0;38;5;3mrest[0m();
+  }
+  [0;38;5;3mclose[0m();
+
+  Case 45 shows that a short rest is good for the soil before the next round:
+
+  [0;38;5;12mreturn[0m;
+  }
+  }

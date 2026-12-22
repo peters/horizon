@@ -828,31 +828,33 @@
           {
             "Paragraph": [
               {
-                "text": "The notes.txt file is a low tide survey that records barnacles on the high rock, mussels in the mid-zone, and sea stars in the ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "print",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": "(",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "f\"",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": "{animal.title()} lives in {habitat}.\")",
+                "text": "The notes.txt file is a low tide survey that records barnacles on the high rock, mussels in the mid-zone, and sea stars in the",
                 "style": 0,
                 "link": null
               }
             ]
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "print(f\"{animal.title()} lives in {habitat}.\")",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 5
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 6,
+                    "end": 8
+                  },
+                  "class": "String"
+                }
+              ]
+            }
           }
         ]
       }

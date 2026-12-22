@@ -1,0 +1,152 @@
+//! Text with inline code and code that looks like a list (CONV-152).
+//!
+//! The fixtures are replies of Codex 0.179.0 and Claude Code 2.1.355 to
+//! synthetic requests.
+
+use horizon_conversation::document::{IncrementalDocumentBuilder, build, build_paged_document};
+use horizon_conversation::model::{AgentKind, ConversationDocument};
+use horizon_conversation::reader::TerminalLines;
+use outline::outline;
+
+mod outline;
+
+const CODEX_TEXT: &str = include_str!("fixtures/codex-0-179-0-text-and-code.txt");
+const CODEX_LIST: &str = include_str!("fixtures/codex-0-179-0-list-like-code.txt");
+const CLAUDE_LIST: &str = include_str!("fixtures/claude-2-1-355-list-like-code.txt");
+
+/// The reply between its request and the input field of the program.
+fn screen<'a>(kind: AgentKind, reply: &[&'a str]) -> Vec<&'a str> {
+    let rule = "\x1b[0;38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────\x1b[0m";
+    let (request, field) = if kind == AgentKind::Codex {
+        (
+            "\x1b[1;2m› \x1b[0mShow the plan",
+            vec!["", "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m"],
+        )
+    } else {
+        (
+            "\x1b[0;38;2;168;168;168;48;2;50;50;50m❯ \x1b[0;38;2;255;255;255;48;2;50;50;50mShow the plan\x1b[0m",
+            vec![
+                "",
+                rule,
+                "❯\u{a0}\x1b[0;7m \x1b[0m",
+                rule,
+                "  \x1b[0;38;2;168;168;168m⏸ manual mode on · ? for shortcuts\x1b[0m",
+            ],
+        )
+    };
+    [request, ""]
+        .into_iter()
+        .chain(reply.iter().copied())
+        .chain(field)
+        .collect()
+}
+
+fn document(kind: AgentKind, reply: &str) -> ConversationDocument {
+    let rows = screen(kind, &reply.lines().collect::<Vec<_>>());
+    build(kind, &TerminalLines::from_raw_lines(1, rows), None)
+}
+
+fn code(kind: AgentKind, reply: &str) -> Vec<String> {
+    let entries = outline(&document(kind, reply)).into_iter();
+    entries
+        .filter_map(|entry| entry.strip_prefix("code:").map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn codex_text_with_inline_code_stays_text_beside_code() {
+    assert_eq!(
+        code(AgentKind::Codex, CODEX_TEXT),
+        [
+            "if (pump->isReady(water::Bed::kNorth)) {\n    pump->open(water::Bed::kNorth);\n    cout << \"The north bed gets water.\";\n}",
+            "curl https://garden.example/beds.txt\necho Water the north bed now.",
+            "beds:\n  - north\n  - south",
+        ]
+    );
+    let entries = outline(&document(AgentKind::Codex, CODEX_TEXT));
+    for start in [
+        "text:openNorthBedWithTheLongHose reports whether",
+        "text:garden.py (/work/garden/garden.py) Types: NorthBed, SouthBed",
+        "text:beds id TEXT PK, garden_id",
+        "text:Checks: npm run lint:garden and npx garden-check",
+        "text:garden.example Beds: https://api.garden.example/v1/north/bed",
+    ] {
+        assert!(
+            entries.iter().any(|entry| entry.starts_with(start)),
+            "{start}: {entries:#?}"
+        );
+    }
+}
+
+#[test]
+fn code_that_looks_like_a_list_is_one_code_block() {
+    for (kind, reply) in [(AgentKind::Codex, CODEX_LIST), (AgentKind::Claude, CLAUDE_LIST)] {
+        let entries = outline(&document(kind, reply));
+        assert_eq!(
+            entries,
+            [
+                "text:The plan for the beds:",
+                "code:beds:\n  - name: north\n    water: true\n    litres: 12\n    tools:\n      - rake\n      - \"long hose\"\n  \
+                 - name: south\n    ports: [8080, 9090]\n\nsteps:\n- uses: garden/water@v2\n- run: npm test",
+                "text:Change the rows:",
+                "code:- old bed\n+ new bed",
+                "text:north stays open",
+                "text:See the plan (https://garden.example/plan) and beds.txt",
+                "text:Rest for a day",
+                "code:- north\n- south",
+                "text:Then rest.",
+            ],
+            "{kind:?}"
+        );
+    }
+}
+
+/// The colors of a theme can leave the default text of the code uncolored.
+/// Then the rows give no proof, and the general rule decides.
+#[test]
+fn codex_code_with_uncolored_text_is_one_code_block() {
+    let reply = "\x1b[0;2m• \x1b[0mRun the pump:\n\n  \
+        \x1b[0;34mfor\x1b[0m bed \x1b[0;34min\x1b[0m beds:\n      \
+        \x1b[0;36mwater\x1b[0m(bed)\n  \
+        \x1b[0;36mrest\x1b[0m(\x1b[0;33m10\x1b[0m)";
+    assert_eq!(
+        code(AgentKind::Codex, reply),
+        ["for bed in beds:\n    water(bed)\nrest(10)"]
+    );
+}
+
+/// Claude Code paints a block without a language like inline code.
+#[test]
+fn claude_block_in_the_accent_color_stays_code() {
+    let accent = "\x1b[0;38;2;177;185;249m";
+    let reply = format!(
+        "\x1b[0;38;2;255;255;255m● \x1b[0mRun this:\n\n  {accent}cd garden\x1b[0m\n  {accent}water beds\x1b[0m"
+    );
+    assert_eq!(code(AgentKind::Claude, &reply), ["cd garden\nwater beds"]);
+
+    let reply = format!(
+        "\x1b[0;38;2;255;255;255m● \x1b[0mThe names are here:\n\n  \
+         Types: {accent}NorthBed\x1b[0m, {accent}SouthBed\x1b[0m, {accent}Rake\x1b[0m\n  \
+         Tools: {accent}hose\x1b[0m, {accent}spade\x1b[0m"
+    );
+    assert_eq!(code(AgentKind::Claude, &reply), Vec::<String>::new());
+}
+
+#[test]
+fn pages_and_streamed_steps_agree_with_the_full_document() {
+    for (kind, reply) in [
+        (AgentKind::Codex, CODEX_TEXT),
+        (AgentKind::Codex, CODEX_LIST),
+        (AgentKind::Claude, CLAUDE_LIST),
+    ] {
+        let reply: Vec<&str> = reply.lines().collect();
+        let mut incremental = IncrementalDocumentBuilder::new(kind);
+        for end in 1..=reply.len() {
+            let input = TerminalLines::from_raw_lines(1, screen(kind, &reply[..end]));
+            let full = build(kind, &input, None);
+            assert_eq!(incremental.build(&input).blocks, full.blocks, "{kind:?} row {end}");
+            let paged = build_paged_document(kind, &input, 4).to_document();
+            assert_eq!(paged.blocks, full.blocks, "{kind:?} row {end}");
+        }
+    }
+}

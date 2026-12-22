@@ -114,6 +114,28 @@ screen.
   `form-first-of-two` and `form-last-of-two` have a position row.
   `form-answered` is the screen after the answer. See `CONV-128`.
 
+## Claude Code 2.1.355 code blocks
+
+The `claude-2-1-355-code-*.txt` files are replies of Claude Code 2.1.355 at
+120 columns, with the SGR colors of the terminal. A local test server sent
+synthetic Markdown. The excerpts omit the request and the input field.
+
+- `code-blocks` has 40 sentences, each with one code block. The languages are
+  different, and many rows have no color. See `CONV-151`.
+- `code-touching` has code blocks directly above and below text and lists.
+- `code-on-marker-row` starts with code on the marker row.
+
+## Codex 0.179.0 and Claude Code 2.1.355 text and code
+
+The files are replies at 120 columns, with the SGR colors of the terminal. A
+local test server sent synthetic Markdown. The excerpts omit the request and
+the input field. See `CONV-152`.
+
+- `codex-0-179-0-text-and-code` has paragraphs and lists with much inline
+  code directly before and after code blocks.
+- `codex-0-179-0-list-like-code` and `claude-2-1-355-list-like-code` have the
+  same reply with YAML and a diff between text and a list.
+
 ## Agy 1.6.2 forms
 
 The `agy-1-6-2-*.txt` files are forms of Agy 1.6.2 with the SGR colors of

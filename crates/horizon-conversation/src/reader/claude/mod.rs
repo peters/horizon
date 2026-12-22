@@ -26,7 +26,7 @@ use crate::reader::common::{
     skip_leading_banner, trim_right, trim_spaces,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
-use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
+use crate::reader::layout::{AnswerLine, CodeStyle, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
 use crate::reader::live_status::{claude_live_status_span, has_claude_interrupt_footer};
 use crate::reader::permission::{
     extract_trailing_permission_with_claude_positions, is_prompt_option_line_in_list, permission_tail_lookback_start,
@@ -109,26 +109,22 @@ pub(crate) fn read_with_stability_with_min_width(
     tool_paint::restore_blank_markers(&mut plain_slice, terminal_slice);
     let positions = ClaudeLinePositions::classify(&plain_slice, terminal_slice, plain_slice.len());
 
+    let card = detect_claude_trailing_card(terminal_slice, &plain_slice, &positions);
+    let card_start = card.start();
     let ClaudeTrailingCard {
         question: trailing_question,
         permission: trailing_permission,
-    } = detect_claude_trailing_card(terminal_slice, &plain_slice, &positions);
+    } = card;
 
-    let body_end = if let Some((start_idx, _)) = &trailing_question {
-        (0..*start_idx)
-            .rev()
-            .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
-            .map_or(0, |i| i + 1)
-    } else if let Some((start_idx, prompt)) = &trailing_permission
-        && prompt.kind != PermissionPromptKind::Unknown
-    {
-        (0..*start_idx)
-            .rev()
-            .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
-            .map_or(0, |i| i + 1)
-    } else {
-        drop_input_box_end(&plain_slice, terminal_slice)
-    };
+    let body_end = card_start.map_or_else(
+        || drop_input_box_end(&plain_slice, terminal_slice),
+        |start| {
+            plain_slice[..start]
+                .iter()
+                .rposition(|row| !row.is_empty() && !is_border(row))
+                .map_or(0, |row| row + 1)
+        },
+    );
 
     if body_end == 0 && trailing_question.is_none() && trailing_permission.is_none() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
@@ -159,8 +155,11 @@ pub(crate) fn read_with_stability_with_min_width(
         terminal_slice,
         body_end,
         window_base,
-        false,
-        min_window_width,
+        LayoutRules {
+            allow_col0_prose: false,
+            code_style: CodeStyle::PartlyColored,
+            min_window_width,
+        },
         |lines, colors, on_answer| {
             parse_claude_body(
                 terminal_slice,
@@ -219,6 +218,17 @@ fn place_permission(doc: &mut RawDocument, prompt: PermissionPrompt) {
 struct ClaudeTrailingCard {
     question: Option<(usize, RawQuestionState)>,
     permission: Option<(usize, PermissionPrompt)>,
+}
+
+impl ClaudeTrailingCard {
+    /// The first row of a card that the reader knows.
+    fn start(&self) -> Option<usize> {
+        match (&self.question, &self.permission) {
+            (Some((start, _)), _) => Some(*start),
+            (None, Some((start, prompt))) if prompt.kind != PermissionPromptKind::Unknown => Some(*start),
+            _ => None,
+        }
+    }
 }
 
 fn detect_claude_trailing_card(

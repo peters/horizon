@@ -77,7 +77,7 @@ impl ProseGroups {
     }
 }
 
-fn is_prose_paragraph(rows: &[String], lines: &[TerminalLine], context: Context) -> bool {
+pub(super) fn is_prose_paragraph(rows: &[String], lines: &[TerminalLine], context: Context) -> bool {
     let Context {
         is_below_code,
         touches_code,
@@ -268,16 +268,16 @@ fn starts_with_hashes(text: &str) -> bool {
     title.len() < text.len() && title.starts_with(' ')
 }
 
-fn is_plain_color(color: TerminalColor, prose_color: TerminalColor) -> bool {
+pub(super) fn is_plain_color(color: TerminalColor, prose_color: TerminalColor) -> bool {
     color == prose_color || color == TerminalColor::DefaultForeground
 }
 
 /// The first character that is not a space has the plain text color.
-fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
+pub(super) fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
     first_visible_run(line).is_some_and(|run| is_plain_color(run.fg, prose_color))
 }
 
-fn first_visible_run(line: &TerminalLine) -> Option<&StyleRun> {
+pub(super) fn first_visible_run(line: &TerminalLine) -> Option<&StyleRun> {
     line.runs.iter().find(|run| {
         line.text
             .get(run.start..run.end)
@@ -347,7 +347,7 @@ fn is_statement_sign(ch: char, previous: char) -> bool {
     matches!(ch, '=' | '{' | '}' | '[' | ']') || (ch == '(' && previous != ' ')
 }
 
-fn has_code_sign(row: &str) -> bool {
+pub(super) fn has_code_sign(row: &str) -> bool {
     let mut previous = ' ';
     for ch in row.chars() {
         if ch == ';' || is_statement_sign(ch, previous) {
