@@ -581,10 +581,15 @@ fn mark_code(
             None
         };
         let is_below_code = run.last_idx().is_some_and(|prev| prev + 1 == i);
+        let context = prose_row::Context {
+            is_below_code,
+            touches_code: is_below_code && run.pending_blanks.is_empty(),
+            prose_color,
+        };
         if (!is_below_code
             && answer_indices.contains(&i)
             && prose_row::has_action_links(&terminal_lines[i], line_indent))
-            || prose.is_prose_row(i, &out, terminal_lines, is_below_code, wrap, prose_color)
+            || prose.is_prose_row(i, &out, terminal_lines, wrap, context)
         {
             run.flush(&mut out, &mut in_code);
             continue;

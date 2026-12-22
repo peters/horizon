@@ -972,6 +972,18 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   an open paragraph can show as code until the row with the sentence end
   arrives; (5) a sentence directly above code with no blank line between
   them takes the first code row into its paragraph, as before.
+  Technical replies also have plain code signs in normal sentences, for
+  example `(a = b)`, `[1]` or `f(x)`, and lists of links have few plain words.
+  Two more proofs apply to them. In the first, links have the only color of
+  the paragraph. In the second, the paragraph is a long text: 12 or more
+  uncolored words, a plain or strong start, one accent color besides links and
+  strong text, and an uncolored sentence end. Each sentence with a code sign
+  must have 12 or more uncolored words itself, and three or more for each
+  sign. A command or a statement with one accent color is shorter. The number
+  is for one sentence, because several short commands together can have many
+  words. These proofs do not apply to a paragraph that touches a code row.
+  Limits: a short sentence with a code sign and a colored word, and a list of
+  colored names with few plain words, can still show as code.
 - **Semicolons between clauses (`CONV-134`).** In a paragraph with one
   accent color, a plain semicolon can separate two parts of one sentence.
   The sentence must start with an uncolored capital letter. This keeps
