@@ -3014,7 +3014,7 @@ board for the run before and the run after.
      Ten identical exchanges without a redraw signal all remain visible.
      Check that each streamed prefix of the overlapping case agrees with
      a fresh read.
-- **CV-150** Measure each movement of the text (`CONV-149`).
+- **CV-150** Measure each movement of the text (`CONV-151`).
   1. Run
      `cargo nextest run -p horizon-ui --success-output immediate -- conversation_jump_tests`.
      Result: all tests pass. Each `JUMPS|` line shows a count of 0.

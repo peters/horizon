@@ -1402,7 +1402,7 @@ conversation renderer:
   stays at the same screen pixel in the same frame across any document or
   layout change. While the view follows the tail, new text moves the older text
   up. Text never moves down by itself, except as given in **Stated limits**.
-- **The anchor is the text, not the line (`CONV-149`).** A `BlockId` is a line of
+- **The anchor is the text, not the line (`CONV-151`).** A `BlockId` is a line of
   the terminal log. An agent that clears the scrollback and prints its transcript
   again gives each message a new line. A pin on the line number then moves the
   person to other text. When the ID of the anchor does not continue in the next
@@ -3956,7 +3956,7 @@ and one **Reply** field. A click on its draft focuses that field. Resizing
 with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
 
-For `CONV-149`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
+For `CONV-151`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
 and [CV-150](../testing/procedures/conversation-view.md#66-performance). The
 tests connect a synthetic agent to a real terminal and a real panel body. They
 compare the screen position of each message in consecutive frames, at panel
