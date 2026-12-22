@@ -983,15 +983,25 @@ by the agent. The same panel and file checks apply to every request.
   panel's `ConversationAssetRoots` from real panel data:
   1. `panel.launch_cwd` (agent panels keep their original launch directory even
      if the agent changes directory),
-  2. `panel.attached_files()` (local file paths dropped, picked, or pasted into
+  2. `agent_output_dirs` (`default_agent_output_dirs` for local non-transient
+     agent panels only: `~/.gemini/antigravity-cli/{brain,scratch,media_cas}`
+     and `~/.gemini/tmp` for Agy; `${CLAUDE_CONFIG_DIR:-~/.claude}/{image-cache,paste-cache,downloads}`
+     for Claude Code; `${CODEX_HOME:-~/.codex}/{generated_images,attachments,cache,.tmp}`
+     for Codex; relative env overrides are ignored, and always empty for
+     transient, synced-mirror, and non-agent panels;
+     root agent configuration folders holding sign-in files stay excluded, and
+     every file still undergoes confined `openat`/`O_NOFOLLOW` traversal,
+     private upload tree isolation, size caps, and raster image decoding for
+     inline pictures),
+  3. `panel.attached_files()` (local file paths dropped, picked, or pasted into
      that panel through `app/file_drop.rs` or submitted through the conversation
      composer in `app/conversation_composer.rs`, deduplicated and bounded at
      `MAX_PANEL_ATTACHED_FILES = 128`; a **Send** on a synced-mirror panel
      records nothing here, because its paths are paths that the home saved
      and name no file of this device),
-  3. `panel_upload` (`PanelUploadScope` for `(local_node_id, panel.local_id)`
+  4. `panel_upload` (`PanelUploadScope` for `(local_node_id, panel.local_id)`
      only, always `None` for transient and synced-mirror panels), and
-  4. `doc.agent_sent_files` (explicit sent-file markers recorded by
+  5. `doc.agent_sent_files` (explicit sent-file markers recorded by
      `horizon_conversation::document::build` from non-code, non-quote AGENT
      blocks only).
   Each agent panel in Conversation view constructs its `ConversationImageCache`

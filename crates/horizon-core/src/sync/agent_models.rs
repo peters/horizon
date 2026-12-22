@@ -259,12 +259,7 @@ fn read_catalog(kind: SyncPanelKind, stop: &AtomicBool) -> Option<AgentModelCata
 
 /// The folder of Claude Code's settings and caches: `CLAUDE_CONFIG_DIR`, else `~/.claude`.
 pub(super) fn claude_config_dir() -> Option<PathBuf> {
-    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
-        Some(dir) => Some(PathBuf::from(dir)),
-        None => std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(|home| PathBuf::from(home).join(".claude")),
-    }
+    crate::local_store::claude_config_dir()
 }
 
 fn read_models(kind: SyncPanelKind, stop: &AtomicBool) -> Option<Vec<AgentModelOption>> {

@@ -465,9 +465,13 @@ fn scan_tool_preview_line(line: &str, dir: &ToolDir, out: &mut Vec<Embed>, seen:
     // Structured output prefixes such as `Wrote out/chart.png`, `Saved: shots/a.png`.
     for prefix in [
         "Wrote ",
+        "Wrote: ",
         "Saved ",
+        "Saved: ",
         "Created ",
+        "Created: ",
         "Generated ",
+        "Generated: ",
         "Output: ",
         "Image: ",
         "File: ",
@@ -1122,8 +1126,16 @@ mod tests {
         );
         assert!(tool_assets("ls shots", &["bar.png", "check-ios-01.jpg  check-ios-02.jpg"]).is_empty());
         assert_eq!(
-            tool_assets("render", &["Wrote bar.png", "shots/check-ios-01.jpg", "shots/*.png"]),
-            ["bar.png", "shots/check-ios-01.jpg"]
+            tool_assets(
+                "render",
+                &[
+                    "Wrote bar.png",
+                    "Saved: shots/colon.png",
+                    "shots/check-ios-01.jpg",
+                    "shots/*.png"
+                ]
+            ),
+            ["bar.png", "shots/colon.png", "shots/check-ios-01.jpg"]
         );
     }
 

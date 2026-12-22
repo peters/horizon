@@ -718,3 +718,126 @@ fn own_upload_behind_symlinked_home_and_cache_resolves_and_isolates_other_panel(
         );
     }
 }
+
+#[test]
+fn default_agent_output_dirs_scopes_each_agent_kind_to_non_credential_subdirs() {
+    use crate::conversation_assets::{PanelConversationAssetSource, agent_output_dirs_from_roots};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let home = tmp.path();
+
+    assert!(agent_output_dirs_from_roots(PanelKind::Agy, None, None, None).is_empty());
+    assert!(agent_output_dirs_from_roots(PanelKind::Shell, Some(home), None, None).is_empty());
+    assert!(agent_output_dirs_from_roots(PanelKind::Ssh, Some(home), None, None).is_empty());
+
+    let agy_dirs = agent_output_dirs_from_roots(PanelKind::Agy, Some(home), None, None);
+    assert_eq!(
+        agy_dirs,
+        vec![
+            home.join(".gemini/antigravity-cli/brain"),
+            home.join(".gemini/antigravity-cli/scratch"),
+            home.join(".gemini/antigravity-cli/media_cas"),
+            home.join(".gemini/tmp"),
+        ]
+    );
+    let claude_dirs = agent_output_dirs_from_roots(PanelKind::Claude, Some(home), None, None);
+    assert_eq!(
+        claude_dirs,
+        vec![
+            home.join(".claude/image-cache"),
+            home.join(".claude/paste-cache"),
+            home.join(".claude/downloads"),
+        ]
+    );
+    let codex_dirs = agent_output_dirs_from_roots(PanelKind::Codex, Some(home), None, None);
+    assert_eq!(
+        codex_dirs,
+        vec![
+            home.join(".codex/generated_images"),
+            home.join(".codex/attachments"),
+            home.join(".codex/cache"),
+            home.join(".codex/.tmp"),
+        ]
+    );
+
+    // Artifact inside the agent's brain folder resolves, while credential files in the root
+    // agent config folder stay outside allowed roots.
+    let brain_scratch = home.join(".gemini/antigravity-cli/brain/session-1/scratch");
+    fs::create_dir_all(&brain_scratch).expect("mkdir brain scratch");
+    let shot = brain_scratch.join("capture.png");
+    fs::write(&shot, make_png(16, 12)).expect("write shot");
+    let creds = home.join(".gemini/oauth_creds.json");
+    fs::write(&creds, b"{\"token\":\"secret\"}").expect("write creds");
+
+    let doc = horizon_conversation::ConversationDocument::default();
+    let local_source = PanelConversationAssetSource::local(None, Vec::new()).with_agent_output_dirs(agy_dirs.clone());
+    let roots = local_source.roots_for_document(&doc);
+    assert!(resolve_asset(&AssetRef::new(shot.display().to_string()), &roots).is_ok());
+    assert_eq!(
+        resolve_asset(&AssetRef::new(creds.display().to_string()), &roots),
+        Err(AssetResolveError::OutsideAllowedRoots)
+    );
+
+    // Disallowed (transient/mirror) sources ignore agent_output_dirs completely.
+    let disallowed = PanelConversationAssetSource::disallowed().with_agent_output_dirs(agy_dirs);
+    assert!(disallowed.agent_output_dirs.is_empty());
+    assert_eq!(
+        resolve_asset(
+            &AssetRef::new(shot.display().to_string()),
+            &disallowed.roots_for_document(&doc)
+        ),
+        Err(AssetResolveError::OutsideAllowedRoots)
+    );
+}
+
+#[test]
+fn agent_output_dirs_honors_claude_config_dir_and_codex_home_overrides() {
+    use std::path::Path;
+
+    use crate::conversation_assets::{PanelConversationAssetSource, agent_output_dirs_from_roots};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let home = tmp.path().join("home");
+    let custom_claude = tmp.path().join("custom-claude");
+    let custom_codex = tmp.path().join("custom-codex");
+
+    assert_eq!(
+        agent_output_dirs_from_roots(PanelKind::Claude, Some(&home), Some(&custom_claude), None),
+        vec![
+            custom_claude.join("image-cache"),
+            custom_claude.join("paste-cache"),
+            custom_claude.join("downloads"),
+        ]
+    );
+    let custom_codex_dirs = agent_output_dirs_from_roots(PanelKind::Codex, Some(&home), None, Some(&custom_codex));
+    assert_eq!(
+        custom_codex_dirs,
+        vec![
+            custom_codex.join("generated_images"),
+            custom_codex.join("attachments"),
+            custom_codex.join("cache"),
+            custom_codex.join(".tmp"),
+        ]
+    );
+    assert!(
+        agent_output_dirs_from_roots(PanelKind::Claude, Some(&home), Some(Path::new("rel/claude")), None).is_empty()
+    );
+    assert!(agent_output_dirs_from_roots(PanelKind::Codex, Some(&home), None, Some(Path::new("rel/codex"))).is_empty());
+
+    let codex_images = custom_codex.join("generated_images");
+    fs::create_dir_all(&codex_images).expect("mkdir codex images");
+    let codex_shot = codex_images.join("diagram.png");
+    fs::write(&codex_shot, make_png(16, 12)).expect("write codex shot");
+    let codex_auth = custom_codex.join("auth.json");
+    fs::write(&codex_auth, b"{\"token\":\"secret\"}").expect("write codex auth");
+
+    let doc = horizon_conversation::ConversationDocument::default();
+    let codex_roots = PanelConversationAssetSource::local(None, Vec::new())
+        .with_agent_output_dirs(custom_codex_dirs)
+        .roots_for_document(&doc);
+    assert!(resolve_asset(&AssetRef::new(codex_shot.display().to_string()), &codex_roots).is_ok());
+    assert_eq!(
+        resolve_asset(&AssetRef::new(codex_auth.display().to_string()), &codex_roots),
+        Err(AssetResolveError::OutsideAllowedRoots)
+    );
+}
