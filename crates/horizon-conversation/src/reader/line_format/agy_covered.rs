@@ -171,9 +171,12 @@ fn better(best: (usize, usize), other: (usize, usize)) -> (usize, usize) {
 /// An equal row counts more than a row that changed.
 fn score(old: &[String], new: &[String]) -> usize {
     let rows = old.iter().zip(new).enumerate().filter(|(_, (old, _))| !old.is_empty());
-    rows.map(|(idx, (known, now))| match known == now {
-        true => 2,
-        false => usize::from(is_same_row(known, now, idx + 1 == old.len())),
+    rows.map(|(idx, (known, now))| {
+        if known == now {
+            2
+        } else {
+            usize::from(is_same_row(known, now, idx + 1 == old.len()))
+        }
     })
     .sum()
 }
