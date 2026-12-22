@@ -126,7 +126,7 @@ impl Session {
         self.inner.send_input(events);
     }
 
-    pub(super) fn set_options(&self, options: ViewOptions) {
+    fn apply_options_locked(&self, options: ViewOptions) {
         self.inner.set_options(options);
         #[cfg(test)]
         {
@@ -135,10 +135,11 @@ impl Session {
     }
 
     pub(super) fn set_own_options(&self, own: ViewOptions, demanded_fps: u32) {
-        *self.own_options.lock().unwrap_or_else(PoisonError::into_inner) = own;
-        self.set_options(ViewOptions {
-            max_fps: effective_source_fps(own.max_fps, demanded_fps),
-            ..own
+        let mut guard = self.own_options.lock().unwrap_or_else(PoisonError::into_inner);
+        *guard = own;
+        self.apply_options_locked(ViewOptions {
+            max_fps: effective_source_fps(guard.max_fps, demanded_fps),
+            ..*guard
         });
     }
 
@@ -151,16 +152,17 @@ impl Session {
             let Some(session) = weak.upgrade() else {
                 return;
             };
-            let own = *own_options.lock().unwrap_or_else(PoisonError::into_inner);
+            let guard = own_options.lock().unwrap_or_else(PoisonError::into_inner);
             let next = ViewOptions {
-                max_fps: effective_source_fps(own.max_fps, demanded_fps),
-                ..own
+                max_fps: effective_source_fps(guard.max_fps, demanded_fps),
+                ..*guard
             };
             session.set_options(next);
             #[cfg(test)]
             {
                 *applied.lock().unwrap_or_else(PoisonError::into_inner) = next;
             }
+            drop(guard);
         })
     }
 
@@ -548,5 +550,37 @@ mod tests {
         assert_eq!(effective_source_fps(20, 60), 30);
         assert_eq!(effective_source_fps(35, 0), 30);
         assert_eq!(effective_source_fps(1, 0), 1);
+    }
+
+    #[test]
+    fn rate_listener_and_set_own_options_keep_latest_view_options_under_concurrency() {
+        let img = ColorImage::filled([4, 4], egui::Color32::BLUE);
+        let session = Arc::new(Session::pending_frame(img.clone(), img, ViewOptions::default()));
+        let listener = session.rate_listener();
+
+        let worker = std::thread::spawn(move || {
+            for _ in 0..2_000 {
+                listener(30);
+            }
+        });
+
+        for step in 1..=2_000usize {
+            session.set_own_options(
+                ViewOptions {
+                    max_width: 640 + step,
+                    max_height: 480 + step,
+                    max_fps: 15,
+                    ..ViewOptions::default()
+                },
+                30,
+            );
+        }
+
+        worker.join().expect("listener thread");
+
+        let final_applied = session.applied_options();
+        assert_eq!(final_applied.max_width, 2_640);
+        assert_eq!(final_applied.max_height, 2_480);
+        assert_eq!(final_applied.max_fps, 30);
     }
 }

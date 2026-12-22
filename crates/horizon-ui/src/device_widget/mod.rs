@@ -298,7 +298,7 @@ impl DeviceUiState {
             return;
         }
         self.applied_sync_demanded_fps = demanded;
-        session.set_options(self.effective_view_options(demanded));
+        session.set_own_options(self.controls.options, demanded);
     }
 
     /// An undrawn viewer stays live: its evidence and texture follow the
@@ -760,8 +760,12 @@ impl DeviceUiState {
         bridge.attach_live_arc_source(reader, live_check);
         bridge.set_input_dispatcher(dispatcher);
         bridge.set_sync_rate_listener(Some(session.rate_listener()));
+        let latest_demanded = bridge.sync_demanded_fps();
+        if latest_demanded != demanded {
+            session.set_own_options(self.controls.options, latest_demanded);
+        }
         self.bridge = Some(BridgeGuard(Arc::downgrade(bridge)));
-        self.applied_sync_demanded_fps = demanded;
+        self.applied_sync_demanded_fps = latest_demanded;
         self.session = Some(session);
     }
 
