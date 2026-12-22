@@ -243,7 +243,7 @@ pub fn show_body(
     let scale = frame_scale(body_rect.size(), vec2(frame_size[0], frame_size[1]), responsive);
     let rect = Rect::from_center_size(body_rect.center(), vec2(frame_size[0] * scale, frame_size[1] * scale));
     paint_browser_frame(ui, rect, texture);
-    let page_scroll = browser.page_scroll_state();
+    let page_scroll = browser.frame_slot.page_scroll_state();
     paint_page_scrollbar(ui, rect, page_scroll);
     paint_nested_scrollbars(ui, rect, page_scroll, &browser.frame_slot.nested_scrollbars());
     let native_select_menu = show_native_select(ui, browser, state, rect, frame_size);

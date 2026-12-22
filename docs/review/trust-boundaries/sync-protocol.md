@@ -161,7 +161,15 @@ input.
   H.264 Annex B start code (`00 00 01` or `00 00 00 01`). JPEG and WebP refuse
   `key_frame = true` or `stream_id != 0` and validate optional `dirty_rect`
   strictly inside the viewport without integer overflow. H.264 requires
-  `stream_id > 0` and refuses `dirty_rect`.
+  `stream_id > 0` and refuses `dirty_rect`. Optional `scroll_overlay` (field
+  `12`, `BrowserScrollOverlay`) is peer-supplied display geometry: every float
+  must be finite, `scroll_x` and `scroll_y` must lie in
+  `[0.0, MAX_COORDINATE_MAGNITUDE]` (`1_000_000.0`), and `viewport_width`,
+  `viewport_height`, `client_width`, `client_height`, `content_width`, and
+  `content_height` must lie in `(0.0, MAX_COORDINATE_MAGNITUDE]`. Cross-field
+  consistency (such as `scroll <= content - client`) is not guaranteed on the
+  wire; consumers clamp defensively before rendering. Older peers ignore field
+  `12`.
   `BrowserAction::NavigateUrl` allows only `http://` and `https://` URLs with a
   non-empty authority and no whitespace or control characters (refusing
   `file://`, `javascript:`, `chrome://`, `about:`, and `data:`). Pointer and

@@ -276,27 +276,16 @@ pub(crate) fn sanitize_browser_frame(frame: BrowserFrame) -> VResult<BrowserFram
 }
 
 fn validate_scroll_overlay(overlay: &BrowserScrollOverlay) -> VResult {
-    let all_finite = [
-        overlay.scroll_x,
-        overlay.scroll_y,
-        overlay.viewport_width,
-        overlay.viewport_height,
-        overlay.client_width,
-        overlay.client_height,
-        overlay.content_width,
-        overlay.content_height,
-    ]
-    .into_iter()
-    .all(f32::is_finite);
-    let ok = all_finite
-        && overlay.scroll_x >= 0.0
-        && overlay.scroll_y >= 0.0
-        && overlay.viewport_width > 0.0
-        && overlay.viewport_height > 0.0
-        && overlay.client_width > 0.0
-        && overlay.client_height > 0.0
-        && overlay.content_width > 0.0
-        && overlay.content_height > 0.0;
+    let valid_offset = |v: f32| v.is_finite() && (0.0..=MAX_COORDINATE_MAGNITUDE).contains(&v);
+    let valid_span = |v: f32| v.is_finite() && v > 0.0 && v <= MAX_COORDINATE_MAGNITUDE;
+    let ok = valid_offset(overlay.scroll_x)
+        && valid_offset(overlay.scroll_y)
+        && valid_span(overlay.viewport_width)
+        && valid_span(overlay.viewport_height)
+        && valid_span(overlay.client_width)
+        && valid_span(overlay.client_height)
+        && valid_span(overlay.content_width)
+        && valid_span(overlay.content_height);
     ensure(ok, VErr::InvalidGeometry("browser_frame.scroll_overlay"))
 }
 

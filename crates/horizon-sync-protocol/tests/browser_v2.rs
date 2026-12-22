@@ -938,7 +938,15 @@ fn browser_frame_scroll_overlay_roundtrip_and_validation() {
             ..overlay
         },
         BrowserScrollOverlay {
+            scroll_y: horizon_sync_protocol::MAX_COORDINATE_MAGNITUDE + 1.0,
+            ..overlay
+        },
+        BrowserScrollOverlay {
             viewport_width: 0.0,
+            ..overlay
+        },
+        BrowserScrollOverlay {
+            content_height: 3e38,
             ..overlay
         },
         BrowserScrollOverlay {

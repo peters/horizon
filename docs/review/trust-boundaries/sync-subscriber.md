@@ -245,7 +245,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   JPEG header dimensions against `MAX_BROWSER_VIEWPORT_WIDTH` (`1_920`) by
   `MAX_BROWSER_VIEWPORT_HEIGHT` (`1_200`) before allocating RGB buffers on
   `horizon-sync-sub`, writes decoded RGB8 directly into the attached
-  `FrameSlot`, and replies with `BrowserFrameAck`. When `BROWSER_VIDEO_ADVERTISED`
+  `FrameSlot`, applies or clears optional `BrowserFrame.scroll_overlay` (field
+  `12`, already validated against finite `[0.0, MAX_COORDINATE_MAGNITUDE]`
+  offsets and `(0.0, MAX_COORDINATE_MAGNITUDE]` spans in
+  `horizon-sync-protocol`) on `SyncBrowserMirrorHandle` in memory only (no disk
+  persistence and no execution or permission authority), and replies with
+  `BrowserFrameAck`. When `BROWSER_VIDEO_ADVERTISED`
   is enabled, `browser_video_codec_allows_h264` permits H.264, and the subscriber's
   `DeviceVideoLibraryManager` is ready, `SyncSubscriber` advertises
   `browser-video-v1` in `Hello`, rewrites `BrowserWatchTarget.preferred_format` to

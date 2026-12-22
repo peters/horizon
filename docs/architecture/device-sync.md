@@ -2104,7 +2104,8 @@ and `cargo nextest run -p horizon-core -- sync_input_viewport wheel_and_pointer_
   protobuf roundtrip, scroll-driven export over identical pixels, and mirror
   `PageScrollState` publish and clear.
 - Failure and boundary cases: `browser_frame_scroll_overlay_roundtrip_and_validation`
-  rejects negative offsets, zero viewport spans, and `NaN` values;
+  rejects negative offsets, zero viewport spans, values above
+  `MAX_COORDINATE_MAGNITUDE`, and `NaN` values;
   `wheel_and_pointer_coords_stay_within_viewport_bounds` and
   `sync_input_viewport_prefers_css_scroll_viewport_over_raw_frame_pixels`
   verify edge clamping at `norm = 1.0` and CSS viewport precedence over raw
