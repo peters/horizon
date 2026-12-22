@@ -2317,6 +2317,20 @@ The conversation view has a text field below the conversation.
   as `/srv/notes.txt` is text, not a command.
   A question, a permission prompt, an agent menu or an exit still
   blocks a message, because Enter there selects an option.
+  **Text and Enter in one frame.** A slow frame can hold the last
+  characters and Enter, or several lines with Shift+Enter between them.
+  The composer handles Enter before the editor applies text. Earlier, the
+  field kept such an Enter back and asked for a second one, and it put the
+  line breaks before the text of the frame. Now one frame has edits or one
+  Enter, and the later keys wait for the next frame
+  (`conversation_composer/enter_order.rs`). The order of the keys decides
+  what the message holds. This rule does not apply while the field gets the
+  focus, while a paste is on its way, in a frame with text from an input
+  method, or with an empty draft when the panel cannot take a message.
+  There a plain Enter in the frame of an edit still sends nothing. If the
+  field loses the keyboard first, the waiting text goes into the draft and
+  the waiting Enter is dropped. When the app puts a refused draft back, the
+  caret goes to its end.
   An agent that has no check of its queue (OpenCode, Kilo Code, Pi and
   Grok) still refuses a message during a turn. In the ordinary editor, show
   **Not queued · Support unknown** below a draft, including a

@@ -8,6 +8,8 @@ use egui::{Color32, ColorImage, Event, ImeEvent, Key, Modifiers};
 use horizon_conversation::PROMPT_SUBMIT_ENTER_DELAY;
 use horizon_core::{PanelId, PanelKind};
 
+mod enter_order;
+
 fn blur(ctx: &egui::Context, app: &mut super::HorizonApp, id: PanelId) {
     app.panel_render_caches
         .conversation_composers

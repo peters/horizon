@@ -2113,6 +2113,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   **Commands wait until the agent is ready. Draft kept.** Run
   `cargo nextest run -p horizon-ui -- working_send`.
 
+  Type ` now` after the refusal. The field shows `/compact now`.
+
+  Send a message of three lines with a tool that types without a pause
+  (`xdotool type --delay 0`, Shift+Enter between the lines, then Enter). Do
+  this in a panel with a long conversation. The receiver gets the three
+  complete lines in order, one time. Run
+  `cargo nextest run -p horizon-ui -- enter_order`.
+
   With another agent kind, for example Grok, **Send** is disabled.
   Include a picture and repeat
   with a narrow panel. Look for **Not queued · Support unknown**

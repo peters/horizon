@@ -604,11 +604,10 @@ impl HorizonApp {
         if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
             if let Some(draft) = submitted_draft {
                 composer.restore_draft_if_empty(draft);
-            } else if let ComposerAction::Submit { text, .. } = action
-                && composer.draft.is_empty()
-                && !text.is_empty()
-            {
-                let _ = composer.draft.set_text(text.clone());
+            } else if let ComposerAction::Submit { text, .. } = action {
+                let mut draft = horizon_conversation::ComposerDraft::new();
+                let _ = draft.set_text(text.clone());
+                composer.restore_draft_if_empty(draft);
             }
             composer.set_send_refusal(err.to_string(), agent_state);
         }

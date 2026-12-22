@@ -45,6 +45,7 @@ pub(super) fn handle_keyboard_events(
     text_edit_id: Id,
     output: &mut ComposerOutput,
 ) {
+    state.place_caret_after_restored_text(ui.ctx(), text_edit_id);
     let (cursor_on_first_line, cursor_on_last_line, cursor_char_idx) =
         cursor_line_flags(ui.ctx(), text_edit_id, &state.draft.text);
     let panel_state = panel_agent_state(props);
