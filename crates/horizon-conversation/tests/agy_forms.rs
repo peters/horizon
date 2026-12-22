@@ -87,6 +87,31 @@ fn a_wrapped_command_and_its_wrapped_answers_are_one_line_each() {
 }
 
 #[test]
+fn a_command_option_is_not_broken_in_the_answers() {
+    let rows = [
+        (
+            "that start with 'seq 1 3 > p1-probe.txt && cat p1-",
+            "that start with 'python3 -m unittest -",
+        ),
+        (
+            "probe.txt && echo 'alpha beta gamma delta epsil...'",
+            "v tests/test_vann.py'",
+        ),
+    ];
+    let screen = rows
+        .iter()
+        .fold(screen!("command-60-columns").to_string(), |screen, (row, next)| {
+            assert!(screen.contains(row), "{row}");
+            screen.replacen(row, next, 1)
+        });
+    assert_eq!(
+        prompt(&screen).options[1].label,
+        "Yes, and always allow in this conversation for commands that start with 'python3 -m unittest -v \
+         tests/test_vann.py'"
+    );
+}
+
+#[test]
 fn an_edit_prompt_has_its_file_and_its_diff() {
     let short = prompt(screen!("edit"));
     assert_eq!(short.kind, PermissionPromptKind::Edit);
