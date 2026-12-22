@@ -588,9 +588,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   active tab. On every question tab and review screen, the highlighted option
   always equals the terminal's `❯` cursor row (with no local UI override); if
   the cursor row cannot be determined with certainty, no option is highlighted
-  and `Enter` is not offered or forwarded. A multi-select tab stays on a
-  read-only card with **Open terminal view**, because Enter toggles the option
-  under the cursor there instead of moving to the next tab. All readers derive
+  and `Enter` is not offered or forwarded. A multi-select tab is a card with
+  ticks; see [the checked row](#submit-of-a-multi-select-question). All readers derive
   active working state only by position and positive structure in each program's
   live region directly above or below the input box (`live_status.rs`), never by
   matching status text mid-body. In Claude Code, a live status row directly
@@ -2983,10 +2982,46 @@ by the reader's live `AgentInputField` observation
 | `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
 | `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
 
+For `MultiSelect` in Claude Code, `Enter` (empty) and the delayed `\r` of
+**Submit text** first write `\t`. The `\r` goes out only on the checked row
+that [the next section](#submit-of-a-multi-select-question) defines.
+
 A panel without a conversation document shows Terminal view. A kept draft
 can still occupy the field below it (`CONV-102`). The `Starting` state covers
 the short window where a document exists before the process starts
 (`AgentProcessLife::NotStarted`).
+
+#### Submit of a multi-select question
+
+In Claude Code, `Enter` on an option row or on the own-answer row of a
+multi-select question ticks that row. It does not submit. A digit is a letter
+of the answer while the cursor is in the own-answer row. A card that writes
+`\r` or a digit without knowledge of the cursor row can thus give a wrong
+answer.
+
+1. The reader gives each question a `focus`: `Choice`, `OwnAnswer` or
+   `Submit`. `Submit` is the row `Submit` or `Next` below the options. The
+   protocol carries the value as `ConversationQuestionFocus`. A home without
+   this field gives `Choice`.
+2. The **Submit** button and `Enter` write `\t` when the cursor is on a
+   different row. Then they wait until the terminal shows the same question
+   with the cursor on the `Submit` row, and only then write `\r`. The check
+   runs each 50 ms for not more than 3 seconds. Without this proof, no `\r`
+   goes out, and the card shows why. When the cursor is already on the
+   `Submit` row, `\r` goes out immediately.
+3. A digit from the card, and the digit before a typed answer, get the prefix
+   `Up` (`\x1b[A`) when the cursor is in the own-answer row. The two keys go
+   out in one write.
+4. A typed own answer of a multi-select question is one more ticked option.
+   Its digit removes the tick and sets it again.
+5. A second answer to the same card does nothing while the first one waits
+   for its row.
+6. agy submits a multi-select question with `Enter` on an option row. For
+   agy, the checked row is thus `Choice`, and a cursor on its `Write-in` row
+   gets `Up` first.
+
+Limits: the card does not show the terminal cursor of a multi-select question.
+A device without this rule still writes a `\r` of its own.
 
 #### Composer key consumption and draft-change rules
 
@@ -3596,6 +3631,17 @@ lines, and two `Started` rows, an `Interacted with` row and a `Ran` row are
 four calls in one tool row group. A reply that starts with `Started` or
 `Interacted with`, with a dim bullet, without backticks or with a backtick
 in the default color, stays a reply.
+
+For the checked row of `CONV-31`, run
+`cargo nextest run -p horizon-conversation --test claude_question_rows`,
+`cargo nextest run -p horizon-core -- question_plan` and
+`cargo nextest run -p horizon-ui -- question_submit`. Real screens of Claude
+Code 2.1.355 give the correct `focus` on an option, on the empty and the typed
+own-answer row and on the `Submit` or `Next` row. **Submit** writes `\t`, and
+no `\r` goes out while the screen shows the cursor on an option. The `\r` goes
+out after the screen shows the `Submit` row. A different question in that time
+gives no `\r`. A digit from the own-answer row has `Up` before it. Do `CV-39i`
+with a real agent.
 
 For `CONV-146`, run
 `cargo nextest run -p horizon-conversation --test claude_collapsed_rows`. The

@@ -30,6 +30,7 @@ mod nav_keys;
 mod pasted_image;
 mod permission_card;
 mod prompt_suggestion;
+mod question_submit;
 mod scroll_anchor_idle;
 mod stop_guard_matrix;
 mod stop_recovery;
@@ -617,43 +618,11 @@ fn assert_single_select_and_free_text_question_card() {
 }
 
 #[test]
-fn question_cards_answer_by_click_and_key_for_single_multi_review_and_free_text() {
+fn question_cards_answer_by_click_and_key_for_single_review_and_free_text() {
     // 1. Single-select + free text ("Type something")
     assert_single_select_and_free_text_question_card();
 
-    // 2. Multi-select with Space, option click, Skip, and Submit
-    {
-        let (_temp, ctx, mut app) = app_with_flag(true);
-        let ansi = QUESTION_MULTI_FIXTURE.replace('\n', "\r\n");
-        let (panel_id, writes) = add_capturing_panel(
-            &mut app,
-            PanelKind::Claude,
-            ansi.as_bytes(),
-            [40.0, 40.0],
-            [760.0, 680.0],
-        );
-        let out = wait_for_doc(&ctx, &mut app, panel_id);
-
-        // Space forwards ' ' to toggle highlighted option.
-        let _ = frame(
-            &ctx,
-            &mut app,
-            vec![key_press(Key::Space, Modifiers::NONE), Event::Text(" ".to_owned())],
-        );
-        assert_eq!(take_writes(&writes), vec![b" ".to_vec()]);
-
-        // Click Submit button sends '\r'.
-        let submit_rect = find_text_rect(&out, "Submit").expect("Submit button");
-        let _ = click_at(&ctx, &mut app, submit_rect.center());
-        assert_eq!(take_writes(&writes), vec![b"\r".to_vec()]);
-
-        // Click Skip button sends Esc ('\x1b') for single-tab multi-select.
-        let skip_rect = find_text_rect(&out, "Skip").expect("Skip button");
-        let _ = click_at(&ctx, &mut app, skip_rect.center());
-        assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
-    }
-
-    // 3. Review list card
+    // 2. Review list card
     {
         let (_temp, ctx, mut app) = app_with_flag(true);
         let ansi = QUESTION_REVIEW_FIXTURE.replace('\n', "\r\n");

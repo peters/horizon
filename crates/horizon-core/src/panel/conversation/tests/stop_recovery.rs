@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
-    AgentInputField, AgentKind, ComposerAction, ComposerDraft, ComposerError, ComposerLimits, extract_agent_input_field,
+    AgentInputField, AgentKind, ComposerAction, ComposerDraft, ComposerError, ComposerLimits, QuestionFocus,
+    extract_agent_input_field,
 };
 
 use super::conversation_fixtures_root;
@@ -448,6 +449,7 @@ fn send_guard_does_not_block_question_card_answers_or_tab_navigation() {
         active_tab: Some(0),
         has_cursor: true,
         free_text_option: Some(2),
+        focus: QuestionFocus::Choice,
     };
     let state = PanelAgentState::QuestionOpen(form);
 

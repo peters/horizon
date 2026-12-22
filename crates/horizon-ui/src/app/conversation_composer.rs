@@ -19,8 +19,8 @@ use horizon_core::{
     ComposerWriteOutcome, Config, InterruptDecision, InterruptPath, ModelPickerRequest, ModelSwitchDecision,
     ModelSwitchInput, OutgoingPanelAction, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP,
     STOP_POST_COOLDOWN, StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep, active_permission, active_question,
-    active_status_text, classify_interrupt_like_action, current_label, decide_model_switch, match_current_label,
-    plan_composer_action_with_gate, strip_bracketed_paste, user_home_dir,
+    active_status_text, answers_question, classify_interrupt_like_action, current_label, decide_model_switch,
+    follow_up_steps, match_current_label, plan_composer_action_with_gate, strip_bracketed_paste, user_home_dir,
 };
 
 use crate::clipboard_image::PasteDestination;
@@ -269,6 +269,13 @@ impl HorizonApp {
             && queued_questions_are_current(&self.board, &self.sync, panel_id, composer, doc)
     }
 
+    fn take_submitted_draft(&mut self, panel_id: PanelId) -> Option<horizon_conversation::ComposerDraft> {
+        self.panel_render_caches
+            .conversation_composers
+            .get_mut(&panel_id)
+            .and_then(ComposerWidgetState::take_last_submitted_draft)
+    }
+
     fn execute_pty_composer_action(
         &mut self,
         ctx: &Context,
@@ -317,14 +324,7 @@ impl HorizonApp {
         }
 
         let submit = matches!(action, ComposerAction::Submit { .. });
-        let submitted_draft = if submit {
-            self.panel_render_caches
-                .conversation_composers
-                .get_mut(&panel_id)
-                .and_then(ComposerWidgetState::take_last_submitted_draft)
-        } else {
-            None
-        };
+        let submitted_draft = submit.then(|| self.take_submitted_draft(panel_id)).flatten();
         // The link can drop after the field handles Enter but before we start the paste.
         if submit && self.sync.composer_submit_offline(panel_id) {
             self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, OFFLINE_DRAFT_NOTICE);
@@ -332,6 +332,11 @@ impl HorizonApp {
         }
         // A second paste or opening a form could change what the pending Enter submits.
         let pending = submit && self.delayed_composer_writes.has_pending_for_panel(panel_id);
+        // The keys of one answer are still on their way. Another key now would
+        // land on a row that the card does not show.
+        if answers_question(action, agent_state) && self.delayed_composer_writes.has_pending_for_panel(panel_id) {
+            return;
+        }
         let uses_queue = matches!(action, ComposerAction::OpenQueuedQuestions) || (agent_state == QUEUED && submit);
         if pending || (uses_queue && !self.can_write_to_queue(panel_id, now, current_doc.as_deref())) {
             if submit {
@@ -474,15 +479,17 @@ impl HorizonApp {
             }
         }
         if let Some(follow_up) = plan.follow_up {
+            let steps = follow_up_steps(action, kind, agent_state, follow_up);
             if agent_state == QUEUED
                 && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
             {
                 composer.note_queued_submit();
             }
-            let delay = follow_up.delay;
             self.delayed_composer_writes
-                .schedule_message(panel_id, kind, agent_state, now, follow_up, submitted_draft);
-            ctx.request_repaint_after(delay);
+                .schedule_steps(panel_id, now, steps, submitted_draft);
+            if let Some(delay) = self.delayed_composer_writes.next_due_delay(now) {
+                ctx.request_repaint_after(delay);
+            }
         }
         ctx.request_repaint();
     }

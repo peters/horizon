@@ -288,6 +288,27 @@ pub struct Question {
     /// Whether the question allows a free-text custom answer.
     #[serde(default)]
     pub allow_free_text: bool,
+    /// Where the terminal cursor stands. It decides which keys answer.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub focus: QuestionFocus,
+}
+
+/// Row under the terminal cursor of an open question. The same key means
+/// something else on each row: a digit picks an option on [`Self::Choice`], but
+/// is text on [`Self::OwnAnswer`], and Enter submits only on [`Self::Submit`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum QuestionFocus {
+    /// An option row, or a row that the reader cannot name.
+    #[default]
+    Choice,
+    /// The row for the person's own answer.
+    OwnAnswer,
+    /// The `Submit` or `Next` row below the options.
+    Submit,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// One tab header inside a multi-question [`Question`].

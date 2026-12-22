@@ -10,15 +10,14 @@ use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
     AgentKind, AssetRef, ComposerAction, ComposerAttachment, ComposerDraft, ComposerError, ComposerKey,
     ConversationDocument, DelayedWrite, ForwardedKey, KeyInput, PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm,
-    PermissionPromptKind, QuestionCardForm, TerminalWritePlan, document, resolve_key_action,
+    PermissionPromptKind, QuestionCardForm, QuestionFocus, TerminalWritePlan, document, resolve_key_action,
 };
 
 use super::conversation_fixtures_root;
 use crate::panel::PanelId;
 use crate::panel::conversation::composer::{
-    CheckedWriteSequence, CheckedWriteStep, ComposerWriteOutcome, DelayedTerminalWrites, ExpectedPanelStates,
-    PanelAgentState, StepAdvanceOutcome, active_permission, derive_agent_state, plan_composer_action,
-    plan_composer_action_with_prompt,
+    CheckedWriteSequence, ComposerWriteOutcome, DelayedTerminalWrites, PanelAgentState, StepAdvanceOutcome,
+    active_permission, derive_agent_state, follow_up_steps, plan_composer_action, plan_composer_action_with_prompt,
 };
 
 pub(super) fn read_fixture_text(name: &str) -> String {
@@ -73,6 +72,20 @@ fn card_with_typed_free_text(recorded_card: &str, typed: &str) -> String {
     lines.join("\n")
 }
 
+/// Move the cursor of a recorded multi-select card to its Submit row.
+fn card_with_cursor_on_submit(card: &str) -> String {
+    let without_cursor = card.replace("\n❯ ", "\n  ");
+    assert!(without_cursor.contains("\n     Submit"), "no Submit row:\n{card}");
+    without_cursor.replacen("\n     Submit", "\n❯    Submit", 1)
+}
+
+fn question_focus(state: PanelAgentState) -> Option<QuestionFocus> {
+    match state {
+        PanelAgentState::QuestionOpen(form) => Some(form.focus()),
+        _ => None,
+    }
+}
+
 /// Toggle the first unchecked checkbox option in a recorded multi-select card.
 fn multi_select_after_toggle(recorded_card: &str) -> String {
     let mut toggled = false;
@@ -114,6 +127,17 @@ pub(super) fn replay_submit(
     kind: AgentKind,
     initial_state: PanelAgentState,
     post_paste_state: PanelAgentState,
+    draft: ComposerDraft,
+    bracketed_paste: bool,
+) -> (Vec<Vec<u8>>, ComposerDraft, Option<ComposerError>) {
+    replay_submit_steps(kind, initial_state, &[post_paste_state], draft, bracketed_paste)
+}
+
+/// [`replay_submit`] with one terminal state for each delayed write.
+fn replay_submit_steps(
+    kind: AgentKind,
+    initial_state: PanelAgentState,
+    step_states: &[PanelAgentState],
     mut draft: ComposerDraft,
     bracketed_paste: bool,
 ) -> (Vec<Vec<u8>>, ComposerDraft, Option<ComposerError>) {
@@ -128,7 +152,8 @@ pub(super) fn replay_submit(
         ComposerWriteOutcome::Write(plan) => {
             written.push(plan.initial);
             if let Some(follow_up) = plan.follow_up {
-                queue.schedule_submit_with_draft(panel_id, initial_state, t0, follow_up, Some(snapshot));
+                let steps = follow_up_steps(&action, kind, initial_state, follow_up);
+                queue.schedule_steps(panel_id, t0, steps, Some(snapshot));
             }
         }
         ComposerWriteOutcome::Refused(err) => {
@@ -142,21 +167,25 @@ pub(super) fn replay_submit(
 
     assert!(
         queue
-            .advance_due(t0 + Duration::from_millis(100), |_| Some(post_paste_state))
+            .advance_due(t0 + Duration::from_millis(100), |_| step_states.first().copied())
             .is_empty()
     );
 
     let mut visible_error = None;
-    for (_, outcome) in queue.advance_due(t0 + PROMPT_SUBMIT_ENTER_DELAY, |_| Some(post_paste_state)) {
-        match outcome {
-            StepAdvanceOutcome::Write { bytes, .. } => written.push(bytes),
-            StepAdvanceOutcome::Aborted { reason, restore_draft } => {
-                if let Some(restored) = restore_draft
-                    && draft.is_empty()
-                {
-                    draft = restored;
+    let mut due = t0;
+    for step_state in step_states {
+        due += PROMPT_SUBMIT_ENTER_DELAY;
+        for (_, outcome) in queue.advance_due(due, |_| Some(*step_state)) {
+            match outcome {
+                StepAdvanceOutcome::Write { bytes, .. } => written.push(bytes),
+                StepAdvanceOutcome::Aborted { reason, restore_draft } => {
+                    if let Some(restored) = restore_draft
+                        && draft.is_empty()
+                    {
+                        draft = restored;
+                    }
+                    visible_error = Some(reason);
                 }
-                visible_error = Some(reason);
             }
         }
     }
@@ -198,22 +227,38 @@ fn claude_question_card_fixtures_replay_free_text_through_real_reader() {
         // Feed the transitional screen where "Custom store" replaced "Type something."
         let transitional_screen = card_with_typed_free_text(&initial_screen, "Custom store");
         let transitional_state = state_from_screen(AgentKind::Claude, &transitional_screen);
-        assert_eq!(
-            transitional_state,
-            PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
-            "{fixture}: transitional edited row must parse as QuestionOpen(Fallback)"
-        );
+        // Enter on the typed answer of a multi-select only ticks it, so its
+        // Enter goes out on the Submit row.
+        let (enter_state, later_writes) = if is_multi {
+            assert_eq!(
+                question_focus(transitional_state),
+                Some(QuestionFocus::OwnAnswer),
+                "{fixture}"
+            );
+            let submit_row = card_with_cursor_on_submit(&transitional_screen);
+            let submit_state = state_from_screen(AgentKind::Claude, &submit_row);
+            assert_eq!(question_focus(submit_state), Some(QuestionFocus::Submit), "{fixture}");
+            (submit_state, vec![b"\t".to_vec(), b"\r".to_vec()])
+        } else {
+            assert_eq!(
+                transitional_state,
+                PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+                "{fixture}: transitional edited row must parse as QuestionOpen(Fallback)"
+            );
+            (transitional_state, vec![b"\r".to_vec()])
+        };
 
-        let (written, draft, err) = replay_submit(
+        let (written, draft, err) = replay_submit_steps(
             AgentKind::Claude,
             initial_state,
-            transitional_state,
+            &[transitional_state, enter_state],
             sample_draft("Custom store", false),
             true,
         );
-        let mut expected_first = vec![expected_digit];
-        expected_first.extend_from_slice(b"\x1b[200~Custom store\x1b[201~");
-        assert_eq!(written, vec![expected_first, b"\r".to_vec()], "{fixture}");
+        let mut expected = vec![vec![expected_digit]];
+        expected[0].extend_from_slice(b"\x1b[200~Custom store\x1b[201~");
+        expected.extend(later_writes);
+        assert_eq!(written, expected, "{fixture}");
         assert!(draft.is_empty(), "{fixture}: draft must clear after Enter completes");
         assert_eq!(err, None, "{fixture}: no error after completed free-text submit");
     }
@@ -222,51 +267,22 @@ fn claude_question_card_fixtures_replay_free_text_through_real_reader() {
 fn assert_multi_select_checked_sequence() {
     let q3_screen = read_fixture_text("q3-multi-select.txt");
     let q3_state = state_from_screen(AgentKind::Claude, &q3_screen);
-    let PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
-        option_count,
-        free_text_option,
-        tab_count,
-        ..
-    }) = q3_state
-    else {
-        panic!("expected multi-select for q3, got {q3_state:?}");
-    };
     let q3_toggled_state = state_from_screen(AgentKind::Claude, &multi_select_after_toggle(&q3_screen));
-    let expected_ms = ExpectedPanelStates::MultiSelectQuestion {
-        option_count,
-        free_text_option,
-        tab_count,
+    let submit = ComposerAction::SubmitQuestion;
+    let ComposerWriteOutcome::Write(plan) = plan_composer_action(&submit, AgentKind::Claude, q3_state, true) else {
+        panic!("expected a submit plan for q3");
     };
-    let mut seq = CheckedWriteSequence::from_steps(
-        vec![
-            CheckedWriteStep {
-                delay: Duration::ZERO,
-                bytes: b" ".to_vec(),
-                expected_states: expected_ms,
-            },
-            CheckedWriteStep {
-                delay: Duration::from_millis(50),
-                bytes: b"\r".to_vec(),
-                expected_states: expected_ms,
-            },
-        ],
-        None,
-    );
-    assert_eq!(
-        seq.advance(q3_state),
-        Some(StepAdvanceOutcome::Write {
-            bytes: b" ".to_vec(),
-            next_delay: Some(Duration::from_millis(50)),
-            restore_draft: None,
-        })
-    );
+    assert_eq!(plan.initial, b"\t", "Enter on an option would tick it");
+    let enter = plan.follow_up.expect("Enter on the Submit row");
+    let steps = follow_up_steps(&submit, AgentKind::Claude, q3_state, enter);
+    let mut seq = CheckedWriteSequence::from_steps(steps, None);
     assert_eq!(
         seq.advance(q3_toggled_state),
-        Some(StepAdvanceOutcome::Write {
-            bytes: b"\r".to_vec(),
-            next_delay: None,
+        Some(StepAdvanceOutcome::Aborted {
+            reason: ComposerError::SubmitStateChanged,
             restore_draft: None,
-        })
+        }),
+        "no Enter while the cursor is on an option"
     );
     assert_eq!(
         plan_composer_action(&ComposerAction::SkipQuestion, AgentKind::Claude, q3_state, true),
@@ -318,7 +334,7 @@ fn claude_question_card_fixtures_replay_click_key_multiselect_skip_escape_and_re
         })
     );
 
-    // Multi-select single-tab (q3-multi-select.txt): Space toggle -> Submit (\r) via checked sequence, plus Skip (\x1b).
+    // Multi-select single-tab (q3-multi-select.txt): Submit goes to the Submit row and holds its Enter there, plus Skip (\x1b).
     assert_multi_select_checked_sequence();
 
     // Multi-select multi-tab (q8-answered-tab.txt): Skip sends Tab (\t).
@@ -500,20 +516,37 @@ fn plain_prompt_negative_state_change_drops_enter_and_restores_draft() {
     let question = state_from_screen(AgentKind::Claude, &read_fixture_text("q4-two-questions.txt"));
     assert_eq!(working, PanelAgentState::Working);
 
+    // Claude Code takes a message while it works. OpenCode does not.
     let cases = [
-        ("started Working", working, ComposerError::AgentBusy),
-        ("question card appeared", question, ComposerError::SubmitStateChanged),
-        ("agent Exited", PanelAgentState::Exited, ComposerError::AgentExited),
+        (
+            "started Working",
+            AgentKind::OpenCode,
+            working,
+            ComposerError::AgentBusy,
+        ),
+        (
+            "question card appeared",
+            AgentKind::Claude,
+            question,
+            ComposerError::SubmitStateChanged,
+        ),
+        (
+            "agent Exited",
+            AgentKind::Claude,
+            PanelAgentState::Exited,
+            ComposerError::AgentExited,
+        ),
         (
             "entered AlternateScreen",
+            AgentKind::Claude,
             PanelAgentState::AlternateScreen,
             ComposerError::AlternateScreenActive,
         ),
     ];
 
-    for (label, changed_state, expected_err) in cases {
+    for (label, kind, changed_state, expected_err) in cases {
         let original = sample_draft("Keep this prompt safe", true);
-        let (written, draft, err) = replay_submit(AgentKind::Claude, idle, changed_state, original.clone(), true);
+        let (written, draft, err) = replay_submit(kind, idle, changed_state, original.clone(), true);
         assert_eq!(
             written,
             vec![b"\x1b[200~/home/demo/report.png Keep this prompt safe\x1b[201~".to_vec()],
@@ -819,6 +852,7 @@ fn real_claude_ask_question_and_overlays_replay_safely_through_total_write_rule(
             tab_count: 0,
             active_tab: None,
             has_cursor: true,
+            focus: QuestionFocus::Choice,
         })
     );
     assert_eq!(

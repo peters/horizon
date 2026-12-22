@@ -3,7 +3,8 @@
 
 use horizon_conversation::reader::TerminalLine;
 use horizon_conversation::{
-    AgentKind, BlockBody, ComposerAction, ComposerError, ForwardedKey, QuestionCardForm, TerminalWritePlan,
+    AgentKind, BlockBody, ComposerAction, ComposerError, ForwardedKey, QuestionCardForm, QuestionFocus,
+    TerminalWritePlan,
 };
 
 use super::composer_replay::{parse_screen, read_fixture_text, state_from_screen};
@@ -52,6 +53,7 @@ fn real_claude_multi_question_tabs_answer_by_digit_through_every_recorded_screen
         tab_count,
         active_tab,
         has_cursor: true,
+        focus: QuestionFocus::Choice,
     };
     let review_form = QuestionCardForm::Review {
         option_count: 2,

@@ -29,7 +29,7 @@ real-agent rounds exposed on Claude Code and Codex.
 
 | Agent kind | Applicable tasks | Real-program check status |
 |---|---|---|
-| Claude Code | `CRA-01` to `CRA-09` | Checked with real Claude Code 2.1.340. `CRA-09` checked with 2.1.355. |
+| Claude Code | `CRA-01` to `CRA-10` | Checked with real Claude Code 2.1.340. `CRA-09` checked with 2.1.355. |
 | Codex | `CRA-01` to `CRA-07` (with `--no-alt-screen`; skip Claude-only cards and `--resume`), `CRA-09` | Checked with real Codex 0.174.0. `CRA-09` checked with 0.179.0. |
 | Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07`, `CRA-09` | `CRA-09` checked with real Agy 1.6.2. The other tasks are not checked. |
 | Grok | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; requested browser sign-in approval and enters alternate screen by default. |
@@ -422,9 +422,42 @@ of its queue into one request, one message per line. That is correct.
    Result: The prompt stays open. The field keeps the text and tells you the
    reason. The agent does not run the command.
 
+### 6.10 CRA-10: The answer is the option that the card shows
+
+Applies to: Claude Code.
+
+For each question, compare the answer in the session file of the agent with
+the options that had a tick or a highlight on the card. They must be equal. An
+answer that the card did not show is a defect of the highest priority.
+
+1. Ask for one multi-select question with three fruits. Click the second
+   option and then **Submit**.
+
+   Result: The agent receives only the second fruit.
+
+2. Do step 1 again with an answer of your own in the field.
+
+   Result: The agent receives the second fruit and your text. The text has no
+   digit in front of it.
+
+3. Ask for two multi-select questions in one form. Answer them with the cards
+   and push **Submit** on the last card.
+
+   Result: Each card shows the options of its own question. The agent receives
+   the options that you clicked.
+
+4. Ask again. In Terminal view, move the cursor to the row for your own
+   answer. Go back to Conversation view and click an option.
+
+   Result: The option gets a tick. No digit goes into the answer row.
+
+5. Do steps 1 to 4 with a terminal width of 60 columns and of 200 columns.
+
+   Result: The results are the same.
+
 ## 7. Pass criteria
 
-- Every applicable task (`CRA-01` to `CRA-09`) passes for Claude Code and
+- Every applicable task (`CRA-01` to `CRA-10`) passes for Claude Code and
   (`CRA-01` to `CRA-07` and `CRA-09`) for Codex, or any failure is recorded as a defect or
   accepted known limit in the report.
 - No candidate build produces worse output than `origin/main` on any recorded

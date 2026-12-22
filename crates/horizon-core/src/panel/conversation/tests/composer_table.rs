@@ -3,11 +3,12 @@ use std::path::PathBuf;
 
 use horizon_conversation::{
     AgentKind, ComposerAction, ComposerError, ForwardedKey, PermissionPrompt, PermissionPromptForm,
-    PermissionPromptKind, PermissionPromptOption, QuestionCardForm, TerminalWritePlan,
+    PermissionPromptKind, PermissionPromptOption, QuestionCardForm, QuestionFocus, TerminalWritePlan,
 };
 
 use crate::panel::conversation::composer::{
     ComposerWriteOutcome, PanelAgentState, plan_composer_action, plan_composer_action_with_prompt, plan_forwarded_key,
+    plan_question_submit_bytes,
 };
 
 mod remote_input;
@@ -228,7 +229,6 @@ pub(super) struct DocTableRow {
     up_down: UpDownRule,
     slash_popup: bool,
     model_control: ModelControlRule,
-    submit_q: Option<&'static [u8]>,
 }
 
 impl DocTableRow {
@@ -268,7 +268,6 @@ const MESSAGE_ROW: DocTableRow = DocTableRow {
     up_down: UpDownRule::HistoryLocal,
     slash_popup: true,
     model_control: ModelControlRule::PasteDelayedEnter,
-    submit_q: None,
 };
 
 /// Single source of truth mirrored by the Markdown table under
@@ -297,7 +296,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::HistoryLocal,
         slash_popup: false,
         model_control: ModelControlRule::RefusedAgentBusy,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`PermissionOpen(Parsed)`",
@@ -322,7 +320,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::NoWrite,
         slash_popup: false,
         model_control: ModelControlRule::RefusedPermissionRequiresChoice,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`PermissionOpen(Unknown)`",
@@ -338,7 +335,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::NoWrite,
         slash_popup: false,
         model_control: ModelControlRule::RefusedUnknownPromptRequiresTerminal,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`OverlayOpen`",
@@ -354,7 +350,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::NoWrite,
         slash_popup: false,
         model_control: ModelControlRule::RefusedOverlayRequiresTerminal,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`SingleSelect` (`free_text` `1`..`9`)",
@@ -365,6 +360,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 1,
                 active_tab: None,
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
             PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
                 option_count: 2,
@@ -372,6 +368,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 2,
                 active_tab: Some(0),
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
         ],
         submit: SubmitRule::DigitPasteDelayedEnter,
@@ -385,7 +382,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::Arrows,
         slash_popup: false,
         model_control: ModelControlRule::RefusedQuestionRequiresChoice,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`SingleSelect` (no free text or `> 9`)",
@@ -396,6 +392,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 1,
                 active_tab: None,
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
             PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
                 option_count: 9,
@@ -403,6 +400,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 1,
                 active_tab: None,
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
             PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
                 option_count: 2,
@@ -410,6 +408,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 2,
                 active_tab: Some(0),
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
         ],
         submit: SubmitRule::RefusedQuestionRequiresChoice,
@@ -423,7 +422,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::Arrows,
         slash_popup: false,
         model_control: ModelControlRule::RefusedQuestionRequiresChoice,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`MultiSelect` (`free_text` `1`..`9`)",
@@ -434,6 +432,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 1,
                 active_tab: None,
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
             PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
                 option_count: 2,
@@ -441,6 +440,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 2,
                 active_tab: Some(0),
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
         ],
         submit: SubmitRule::DigitPasteDelayedEnter,
@@ -454,7 +454,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::Arrows,
         slash_popup: false,
         model_control: ModelControlRule::RefusedQuestionRequiresChoice,
-        submit_q: Some(b"\r"),
     },
     DocTableRow {
         doc_label: "`MultiSelect` (no free text or `> 9`)",
@@ -465,6 +464,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 1,
                 active_tab: None,
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
             PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
                 option_count: 9,
@@ -472,6 +472,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 1,
                 active_tab: None,
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
             PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
                 option_count: 2,
@@ -479,6 +480,7 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
                 tab_count: 2,
                 active_tab: Some(0),
                 has_cursor: true,
+                focus: QuestionFocus::Choice,
             }),
         ],
         submit: SubmitRule::RefusedQuestionRequiresChoice,
@@ -492,7 +494,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::Arrows,
         slash_popup: false,
         model_control: ModelControlRule::RefusedQuestionRequiresChoice,
-        submit_q: Some(b"\r"),
     },
     DocTableRow {
         doc_label: "`Review`",
@@ -521,7 +522,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::Arrows,
         slash_popup: false,
         model_control: ModelControlRule::RefusedQuestionRequiresChoice,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`Fallback`",
@@ -537,7 +537,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::NoWrite,
         slash_popup: false,
         model_control: ModelControlRule::RefusedQuestionRequiresChoice,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`Starting`",
@@ -553,7 +552,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::NoWrite,
         slash_popup: false,
         model_control: ModelControlRule::RefusedAgentStarting,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`Exited`",
@@ -569,7 +567,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::NoWrite,
         slash_popup: false,
         model_control: ModelControlRule::RefusedAgentExited,
-        submit_q: None,
     },
     DocTableRow {
         doc_label: "`AlternateScreen`",
@@ -585,7 +582,6 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::NoWrite,
         slash_popup: false,
         model_control: ModelControlRule::RefusedAlternateScreenActive,
-        submit_q: None,
     },
 ];
 
@@ -629,6 +625,15 @@ fn expected_write(bytes: &[u8]) -> ComposerWriteOutcome {
 
 fn expected_opt(bytes: Option<&[u8]>) -> ComposerWriteOutcome {
     bytes.map_or(ComposerWriteOutcome::NoWrite, expected_write)
+}
+
+fn expected_submit_q(state: PanelAgentState) -> ComposerWriteOutcome {
+    match state {
+        PanelAgentState::QuestionOpen(form @ QuestionCardForm::MultiSelect { .. }) => {
+            plan_question_submit_bytes(AgentKind::Claude, form)
+        }
+        _ => ComposerWriteOutcome::NoWrite,
+    }
 }
 
 fn expected_skip_q(state: PanelAgentState) -> Option<&'static [u8]> {
@@ -819,6 +824,13 @@ fn assert_forwarded_keys(
             expected,
             "ForwardKey({key:?}) in {label}"
         );
+        // Enter submits a multi-select card. It never ticks the option below the cursor.
+        let expected = match state {
+            PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect { .. }) if key == ForwardedKey::Enter => {
+                expected_submit_q(state)
+            }
+            _ => expected,
+        };
         assert_eq!(
             plan_composer_action_with_prompt(
                 &ComposerAction::ForwardKey(key),
@@ -902,7 +914,7 @@ fn decision_table_covers_every_state_and_key_cell() {
 
             assert_eq!(
                 plan_composer_action(&ComposerAction::SubmitQuestion, AgentKind::Claude, state, true),
-                expected_opt(row.submit_q),
+                expected_submit_q(state),
                 "SubmitQuestion in {label}"
             );
             assert_eq!(

@@ -5,7 +5,9 @@
 //!   nav-key audit table.
 
 use egui::{Event, Pos2, Vec2};
-use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Node, Question, QuestionOption};
+use horizon_conversation::{
+    Block, BlockBody, BlockId, ConversationDocument, Node, Question, QuestionFocus, QuestionOption,
+};
 
 use crate::theme::ResolvedTheme;
 
@@ -356,6 +358,7 @@ fn visible_line_range_and_anchor_agree_at_exact_loaded_origin_seam_and_hidden_sl
             active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
+            focus: QuestionFocus::Choice,
         }),
     };
     let hidden_doc = make_doc(vec![hidden_q], 1);

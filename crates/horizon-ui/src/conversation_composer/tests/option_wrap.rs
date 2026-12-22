@@ -3,7 +3,7 @@
 //! badge.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
-use horizon_conversation::{AgentState, ComposerAction, PermissionPrompt, Question, QuestionOption};
+use horizon_conversation::{AgentState, ComposerAction, PermissionPrompt, Question, QuestionFocus, QuestionOption};
 
 use super::prompt_card::sample_command_prompt;
 use super::{ComposerProps, ComposerWidgetState, show};
@@ -133,6 +133,7 @@ pub(super) fn long_question() -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        focus: QuestionFocus::Choice,
     }
 }
 
@@ -261,6 +262,7 @@ fn queued_question() -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        focus: QuestionFocus::Choice,
     }
 }
 

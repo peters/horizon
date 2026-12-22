@@ -86,6 +86,11 @@ pub(super) fn keep_readable_answers(
                 }
                 option
             }
+            ComposerAction::ForwardKey(ForwardedKey::Enter)
+                if current.enter_submits && previous.is_none_or(|before| before.enter_submits) =>
+            {
+                return true;
+            }
             ComposerAction::ForwardKey(ForwardedKey::Enter | ForwardedKey::Space) => {
                 let Some(selected) = current.selected else { return false };
                 if previous.is_some_and(|before| before.selected != Some(selected)) {

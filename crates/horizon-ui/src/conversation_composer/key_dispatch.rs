@@ -414,24 +414,7 @@ fn apply_resolved_key_action(
                 );
             }
         }
-        ComposerAction::InsertNewline => {
-            let rule = plan_composer_key_rule(ComposerKeyClass::ShiftEnterEmpty, panel_state);
-            if !frame_ctx.draft_empty_for_shortcuts || rule.consume {
-                consume_key_event(ctx, key);
-            }
-            if !frame_ctx.draft_empty_for_shortcuts || rule.may_change_draft {
-                match insert_newline_at_cursor(ctx, frame_ctx.text_edit_id, state, frame_ctx.cursor_char_idx) {
-                    Ok(()) => {
-                        output.user_edited_text = true;
-                        clear_error_if_valid(state);
-                        actions.push(ComposerAction::InsertNewline);
-                    }
-                    Err(err) => {
-                        state.set_submit_error(err.to_string());
-                    }
-                }
-            }
-        }
+        ComposerAction::InsertNewline => insert_newline_key(ctx, state, frame_ctx, key, output),
         ComposerAction::HistoryPrev | ComposerAction::HistoryNext
             if state.submit_pending || !state.unsent.is_empty() =>
         {
@@ -501,6 +484,30 @@ fn apply_resolved_key_action(
             }
         }
         other => actions.push(other),
+    }
+}
+
+/// Shift + Enter in the field.
+fn insert_newline_key(
+    ctx: &egui::Context,
+    state: &mut ComposerWidgetState,
+    frame_ctx: FrameKeyCtx,
+    key: Key,
+    output: &mut ComposerOutput,
+) {
+    let rule = plan_composer_key_rule(ComposerKeyClass::ShiftEnterEmpty, frame_ctx.panel_state);
+    if !frame_ctx.draft_empty_for_shortcuts || rule.consume {
+        consume_key_event(ctx, key);
+    }
+    if !frame_ctx.draft_empty_for_shortcuts || rule.may_change_draft {
+        match insert_newline_at_cursor(ctx, frame_ctx.text_edit_id, state, frame_ctx.cursor_char_idx) {
+            Ok(()) => {
+                output.user_edited_text = true;
+                clear_error_if_valid(state);
+                output.actions.push(ComposerAction::InsertNewline);
+            }
+            Err(err) => state.set_submit_error(err.to_string()),
+        }
     }
 }
 

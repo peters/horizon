@@ -13,7 +13,7 @@
 //! derive their behavior from [`plan_composer_key_rule`], so write planning,
 //! event consumption, and draft mutation cannot drift apart.
 
-use horizon_conversation::{AgentKind, ForwardedKey, PermissionPromptForm, QuestionCardForm};
+use horizon_conversation::{AgentKind, ForwardedKey, PermissionPromptForm, QuestionCardForm, QuestionFocus};
 
 use super::composer::PanelAgentState;
 
@@ -246,8 +246,17 @@ const fn rule_question_open(key: ComposerKeyClass, form: QuestionCardForm) -> Co
             tab_count, has_cursor, ..
         } => rule_structured_question(key, form.accepts_free_text(), tab_count, false, has_cursor),
         QuestionCardForm::MultiSelect {
-            tab_count, has_cursor, ..
-        } => rule_structured_question(key, form.accepts_free_text(), tab_count, true, has_cursor),
+            tab_count,
+            has_cursor,
+            focus,
+            ..
+        } => {
+            // Space ticks the option under the cursor. On the other rows it is
+            // text or a button press.
+            let on_option = matches!(focus, QuestionFocus::Choice);
+            let enter_submits = has_cursor || !on_option;
+            rule_structured_question(key, form.accepts_free_text(), tab_count, on_option, enter_submits)
+        }
         QuestionCardForm::Review {
             tab_count, has_cursor, ..
         } => rule_structured_question(key, false, tab_count, false, has_cursor),

@@ -78,3 +78,20 @@ screen. See `CONV-127` and `CONV-128`.
 2.1.351 with two tabs, with the SGR colors of `tmux capture-pane -e`.
 The synthetic request asked for a color and a shape. The excerpt omits
 the start screen.
+
+## Claude Code 2.1.355 question rows
+
+The `claude-2-1-355-*.txt` files are question forms of Claude Code
+2.1.355 at 100 columns, with the SGR colors of `tmux capture-pane -e`.
+The synthetic requests asked for fruits and colors. The excerpts omit
+the start screen. The name tells where the terminal cursor is.
+
+- `multi-*` is one multi-select question: on an option (`open`), on the
+  empty own-answer row (`own-empty`), on the typed answer (`own-filled`),
+  after `Up` from the typed answer (`own-left`) and on the `Submit` row
+  (`submit-row`).
+- `single-own-empty` is a single-choice question with the cursor on the
+  empty own-answer row.
+- `tabs-*` is a form with two multi-select questions: the first question,
+  its typed answer, its `Next` row, the second question and the last page
+  with the answers.

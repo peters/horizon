@@ -49,7 +49,7 @@ pub use model::{
     AgentKind, AssetRef, BACKGROUND_NOTICE_TOOL_NAME, Block, BlockBody, BlockId, CodeToken, ConversationDocument,
     ConversationDocumentBuilder, DocumentError, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node,
     PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind, PermissionPromptOption,
-    Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
+    Question, QuestionFocus, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
     escape_untrusted_display_text, is_background_notice_failure, is_background_notice_tool_call,
     is_deceptive_display_char, questions_waiting_label,
 };

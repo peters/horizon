@@ -9,7 +9,7 @@ use egui::{Event, ImeEvent, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2
 use horizon_conversation::{
     AgentKind, AgentState, AssetRef, Block, BlockBody, BlockId, ComposerAction, ComposerAttachment,
     ConversationDocument, Inline, InlineStyle, Node, PermissionPrompt, PermissionPromptKind, PermissionPromptOption,
-    Question, QuestionOption,
+    Question, QuestionFocus, QuestionOption,
 };
 
 use super::super::focus_height::MAX_PANEL_HEIGHT_SHARE;
@@ -873,6 +873,7 @@ fn assert_card_and_overlay_transitions(h: &mut SplitHarness) {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        focus: QuestionFocus::Choice,
     };
     for (label, agent_state, p_opt, q_opt) in [
         ("model overlay", AgentState::Idle, Some(&overlay), None),

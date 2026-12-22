@@ -81,6 +81,16 @@ fn parse_markdown_table_under(heading: &str) -> (Vec<String>, Vec<Vec<String>>) 
     (headers, rows)
 }
 
+fn tab_nav_cell(rule: TabNavRule, state: PanelAgentState) -> &'static str {
+    let tab = plan_composer_key_rule(ComposerKeyClass::Tab, state);
+    let arrows = plan_composer_key_rule(ComposerKeyClass::ArrowLeftRight, state);
+    match rule {
+        TabNavRule::IfTabsGtOne => "`W/C/N` if `tabs > 1`, else `-/C/N`",
+        TabNavRule::NoWrite if tab == arrows => format_key_rule_cell(tab),
+        TabNavRule::NoWrite => "`-/P/D` (`Tab`), `-/P/N` (arrows)",
+    }
+}
+
 /// Exhaustive check of the three-column (`write / consume / draft`) key-rule
 /// table against `docs/architecture/conversation-view.md`, `DECISION_TABLE`,
 /// and `plan_forwarded_key`.
@@ -117,14 +127,6 @@ fn three_column_key_rule_table_matches_doc_and_write_rules() {
             let ctrl_c = plan_composer_key_rule(ComposerKeyClass::CtrlC, state);
             assert_eq!(esc, ctrl_c, "Esc and CtrlC rules must match in {label}");
 
-            let tab = plan_composer_key_rule(ComposerKeyClass::Tab, state);
-            let arrows = plan_composer_key_rule(ComposerKeyClass::ArrowLeftRight, state);
-            let expected_tab_cell = match spec.tab_left_right {
-                TabNavRule::IfTabsGtOne => "`W/C/N` if `tabs > 1`, else `-/C/N`",
-                TabNavRule::NoWrite if tab == arrows => format_key_rule_cell(tab),
-                TabNavRule::NoWrite => "`-/P/D` (`Tab`), `-/P/N` (arrows)",
-            };
-
             let expected_submit_cell = submit_cell_per_kind(state);
             let expected_cells = [
                 spec.doc_label,
@@ -133,7 +135,7 @@ fn three_column_key_rule_table_matches_doc_and_write_rules() {
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::OptionKey, state)),
                 format_key_rule_cell(esc),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::ShiftTab, state)),
-                expected_tab_cell,
+                tab_nav_cell(spec.tab_left_right, state),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::EnterEmpty, state)),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::SpaceEmpty, state)),
                 format_key_rule_cell(plan_composer_key_rule(ComposerKeyClass::ArrowUpDown, state)),

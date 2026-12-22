@@ -10,7 +10,7 @@ mod access;
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
-use horizon_conversation::{AgentKind, ComposerAction, PermissionPromptForm, QuestionCardForm};
+use horizon_conversation::{AgentKind, ComposerAction, PermissionPromptForm, QuestionCardForm, QuestionFocus};
 use horizon_core::sync::{AgentSettingsFile, SwitchStep, SyncAgentModelCatalog, SyncAgentModelOption, SyncPanelKind};
 use horizon_core::{
     AgentStatus, Config, ModelChangeState, ModelPickerRequest, ModelSwitchDecision, ModelSwitchInput,
@@ -167,6 +167,7 @@ fn blocked_panel_states() -> [(PanelAgentState, ModelSwitchRefusal); 8] {
                 has_cursor: true,
                 free_text_option: None,
                 active_tab: None,
+                focus: QuestionFocus::Choice,
             }),
             ModelSwitchRefusal::QuestionOpen,
         ),

@@ -2513,10 +2513,25 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   during the 4 seconds. Click outside the candidate window to remove focus,
   then click back inside. Result: the byte log records `ESC[O` one time on
   focus loss and `ESC[I` one time on focus regain.
-- **CV-39i** In Claude Code, ask for a multi-question form whose first question
-  is multi-select. Result: a read-only card with **Open terminal view** shows,
-  the card has no option buttons, and the tab bar does not leak into the
-  person bubble.
+- **CV-39i** In Claude Code, ask for two multi-select questions in one form.
+  Result: the card shows the two tab titles and the options of the first
+  question with check boxes. The tab bar is not in the person bubble.
+  Click two options, then **Submit**. Result: the terminal shows the same two
+  ticks and goes to the second question. No other option gets a tick. Do the
+  same for the second question, then push `1` on the review card. Result: the
+  agent repeats exactly the options that the cards showed.
+  Ask for one multi-select question. Tick one option, type an answer of your
+  own and push `Enter`. Result: the agent gets the option and the typed text.
+  Ask again. In Terminal view, move the cursor to the row `Type something
+  else`. Go back to Conversation view and click the first option. Result: the
+  option gets a tick, and the answer row stays empty.
+  Automated checks:
+
+  ```bash
+  cargo nextest run -p horizon-conversation --test claude_question_rows
+  cargo nextest run -p horizon-core -- question_plan
+  cargo nextest run -p horizon-ui -- question_submit
+  ```
 - **CV-39j** Set the panel width to 380 points, then to 520 points. For each
   width, show a permission prompt whose second option names a long scope (for
   example `Yes, and don't ask again for commands that read files in

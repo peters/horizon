@@ -15,7 +15,8 @@ use horizon_conversation::reader::{
     RawQuestionState, RawQuestionTab, RawReviewAnswer, RawStatus, ReaderLimits, TerminalLines, read,
 };
 use horizon_conversation::{
-    AgentKind, BlockBody, BlockId, ConversationDocument, DocumentLimits, InlineStyle, Node, TokenClass, changed_blocks,
+    AgentKind, BlockBody, BlockId, ConversationDocument, DocumentLimits, InlineStyle, Node, QuestionFocus, TokenClass,
+    changed_blocks,
 };
 use proptest::prelude::*;
 use serde::Deserialize;
@@ -889,6 +890,7 @@ fn assert_tool_and_question_limits() {
                     .collect(),
                 active_tab: None,
                 question: "Pick?".to_owned(),
+                focus: QuestionFocus::Choice,
                 options: (1..=100)
                     .map(|i| RawQuestionOption {
                         number: i,

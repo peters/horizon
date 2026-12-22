@@ -7,7 +7,7 @@ use egui::{
 };
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Embed, EmbedKind, ListItem, Node,
-    Question, QuestionOption, ToolCall,
+    Question, QuestionFocus, QuestionOption, ToolCall,
 };
 
 use crate::test_egui::{DiscardTextures as _, with_theme};
@@ -785,6 +785,7 @@ fn question_option_hit_test_separates_neighbors_and_gap() {
                 active_tab: None,
                 review: Vec::new(),
                 allow_free_text: false,
+                focus: QuestionFocus::Choice,
             }),
         }],
         revision: 1,
