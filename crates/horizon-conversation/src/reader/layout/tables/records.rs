@@ -9,6 +9,7 @@ use std::ops::Range;
 use super::ReaderLimits;
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine, find_line_runs, is_chromatic_color};
 use crate::reader::raw::RawParagraph;
+use crate::reader::split_words::append_cell_row;
 use crate::reader::wrap::str_display_width;
 
 /// The space between the longest label and the values.
@@ -166,8 +167,7 @@ impl Rows<'_> {
             }
         };
         while self.lines.get(idx).is_some_and(|line| is_value_row(line, value_column)) {
-            let separator = if value.text.is_empty() { "" } else { " " };
-            value.append(self.cell(idx, value_column), separator);
+            append_cell_row(&mut value, self.cell(idx, value_column), true);
             idx += 1;
         }
         Some((Field { label: text, value }, idx))

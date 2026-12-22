@@ -10,6 +10,7 @@ use super::TABLE_RULE;
 use crate::reader::common::trim_spaces;
 use crate::reader::input::{ReaderLimits, StyleRun, TerminalLine, find_line_runs};
 use crate::reader::raw::RawParagraph;
+use crate::reader::split_words::append_cell_row;
 
 fn is_rule_glyph(ch: char) -> bool {
     matches!(ch, '─' | '━' | '═')
@@ -140,7 +141,8 @@ fn is_superseded_redraw_table(prev: &PendingTable, next: &PendingTable, lines: &
 /// Normalize single-column frames and tables in `lines[..end]`.
 ///
 /// Table rows become `| cell | cell |` and rule rows become [`TABLE_RULE`].
-/// With `has_records` the program can draw a wide table as records.
+/// With `has_records` the program can draw a wide table as records. It can
+/// also end a row of a cell inside a word.
 #[must_use]
 pub(crate) fn mark_tables_and_frames(
     mut lines: Vec<String>,
@@ -192,7 +194,7 @@ pub(crate) fn mark_tables_and_frames(
         top = close + 1;
     }
 
-    let (mut in_table, mut pending_tables) = collect_pending_tables(&lines, terminal_lines, end);
+    let (mut in_table, mut pending_tables) = collect_pending_tables(&lines, terminal_lines, end, has_records);
     if has_records {
         collect_records(&lines[..end], terminal_lines, &mut in_table, &mut pending_tables);
     }
@@ -268,6 +270,7 @@ fn collect_pending_tables(
     lines: &[String],
     terminal_lines: &[TerminalLine],
     end: usize,
+    has_records: bool,
 ) -> (HashSet<usize>, Vec<PendingTable>) {
     let mut in_table = HashSet::new();
     let mut pending_tables: Vec<PendingTable> = Vec::new();
@@ -314,7 +317,7 @@ fn collect_pending_tables(
             .map(|i| table_cells(&lines[i], &terminal_lines[i], if boxed { None } else { Some(&starts) }))
             .collect();
         if boxed || wrapped.is_some() {
-            merge_wrapped_rows(&mut rows);
+            merge_wrapped_rows(&mut rows, has_records);
         }
         pending_tables.push(PendingTable {
             lo,
@@ -443,7 +446,7 @@ fn frame_close(lines: &[String], top: usize, end: usize) -> Option<usize> {
     None
 }
 
-fn merge_wrapped_rows(rows: &mut [Option<Vec<RawParagraph>>]) {
+fn merge_wrapped_rows(rows: &mut [Option<Vec<RawParagraph>>], splits_words: bool) {
     if rows.len() < 3 {
         return;
     }
@@ -470,8 +473,7 @@ fn merge_wrapped_rows(rows: &mut [Option<Vec<RawParagraph>>]) {
                         if !cell.text.is_empty()
                             && let Some(target) = merged.get_mut(index)
                         {
-                            let sep = if target.text.is_empty() { "" } else { " " };
-                            target.append(cell, sep);
+                            append_cell_row(target, cell, splits_words);
                         }
                     }
                 }

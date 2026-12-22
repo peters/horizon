@@ -18,6 +18,7 @@ pub mod permission;
 pub(crate) mod program_notices;
 pub mod prompt_suggestion;
 pub mod raw;
+mod split_words;
 pub(crate) mod stability;
 pub(crate) mod timing;
 pub(crate) mod wrap;

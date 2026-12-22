@@ -3823,6 +3823,18 @@ board for the run before and the run after.
   4. Open Conversation at each width.
      Result: the table has the same columns, rows and text as in step 2. The
      text above and below the table is not in the table.
+- **CV-155** Check paths and words with hyphens at the end of a row (`CONV-155`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_split_words`.
+     Result: all tests pass.
+  2. In an isolated test panel of 70 columns, ask Codex to write a paragraph,
+     a list and a table that contain the path
+     `/work/garden/north-side/tools/beds/water-plan/summer.ts`.
+     Result: Terminal shows the path on two or more rows in one or more places.
+  3. Open Conversation. Select the path in the paragraph, the list and the
+     table, and copy each selection.
+     Result: each copied path is equal to the path in step 2 and has no space.
+  4. Change the width of the panel to 120 columns.
+     Result: the text in Conversation does not change.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`

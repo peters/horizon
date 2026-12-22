@@ -118,6 +118,8 @@ fn starts_reply_fence(prev: &str, current: &str) -> bool {
 pub(crate) enum RowFlow {
     /// The program wrapped the row above into this row.
     Wrapped,
+    /// The program broke a word between the row above and this row.
+    SplitWord,
     /// The first word fits on the row above, in the width that the prompt band
     /// of the turn proves. Thus the author started this row.
     Authored,
@@ -129,7 +131,7 @@ pub(crate) enum RowFlow {
 impl RowFlow {
     #[must_use]
     pub(crate) const fn is_wrapped(self) -> bool {
-        matches!(self, Self::Wrapped)
+        matches!(self, Self::Wrapped | Self::SplitWord)
     }
 }
 
@@ -160,6 +162,12 @@ impl WrapInfo {
     #[must_use]
     pub(crate) fn flow(&self, idx: usize) -> RowFlow {
         self.flow.get(idx).copied().unwrap_or_default()
+    }
+
+    pub(super) fn mark_split_word(&mut self, idx: usize) {
+        if let Some(flow) = self.flow.get_mut(idx) {
+            *flow = RowFlow::SplitWord;
+        }
     }
 }
 

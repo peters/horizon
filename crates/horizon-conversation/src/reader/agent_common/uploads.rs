@@ -14,7 +14,9 @@ pub(crate) struct UploadRows {
 }
 
 impl UploadRows {
-    pub(crate) fn record(&mut self, active: &ActiveBlock) {
+    /// Return true when the next row can continue an upload path. Then only
+    /// [`Self::finish`] decides whether the join has a separator.
+    pub(crate) fn record(&mut self, active: &ActiveBlock) -> bool {
         if let ActiveBlock::Prose {
             is_person: true,
             new_para: false,
@@ -24,9 +26,13 @@ impl UploadRows {
             && let [first] = paragraphs.as_slice()
             && first.text.starts_with(['/', '\''])
             && first.text.len() < MAX_PREFIX
-            && self.joins.last().is_none_or(|&prev| prev < first.text.len())
         {
-            self.joins.push(first.text.len());
+            if self.joins.last().is_none_or(|&prev| prev < first.text.len()) {
+                self.joins.push(first.text.len());
+            }
+            true
+        } else {
+            false
         }
     }
 

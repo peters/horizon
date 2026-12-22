@@ -294,6 +294,18 @@ the next word with the same column rules as the previous line.
    the table and two bold rows that must stay text. It also compares the
    full, streamed and paged documents.
 
+   Codex can end a row inside a word, after a slash or a hyphen
+   (`CONV-155`). A space at each join made copied paths incorrect. The
+   reader joins these rows without a space, in text and in table cells.
+   Only the characters at the join and the styles of the two parts are
+   proof, because the terminal does not keep the space at the end of a row.
+   Thus a folder name in the code color before plain text keeps its space,
+   but a space between two plain parts can be lost. The incorrect path was
+   much more frequent in recorded replies than this loss. Claude Code ends
+   a row at a space, so the rule does not apply there.
+   `tests/codex_split_words.rs` reads one reply in two widths and compares
+   the text with the source. It also examines the joins that keep a space.
+
    A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
    applies the link after the Markdown step so the parser cannot change the
    target. The full label must equal the target byte for byte, and the
