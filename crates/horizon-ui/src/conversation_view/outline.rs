@@ -77,6 +77,8 @@ pub(super) struct OutlineFrame<'a> {
     pub(super) id_salt: u64,
     pub(super) scroll_rect: Rect,
     pub(super) first_visible_block: Option<BlockId>,
+    /// The transcript shows its end, so the newest turn is the current one.
+    pub(super) at_end: bool,
     pub(super) atlas_epoch: u64,
     pub(super) pointer_interactive: bool,
     pub(super) metrics: &'a ConversationMetrics,
@@ -252,7 +254,11 @@ impl TurnOutlineState {
             self.last_outline_rect = Some(outline_rect);
         }
 
-        let current_index = current_row_index(&self.rows, frame.first_visible_block);
+        let current_index = if frame.at_end {
+            self.rows.len().checked_sub(1)
+        } else {
+            current_row_index(&self.rows, frame.first_visible_block)
+        };
         let current_block = current_index.map(|idx| self.rows[idx].block_id);
         let pixels_per_point = ui.ctx().pixels_per_point();
         let text_inset = (OUTLINE_TEXT_INSET_EM * metrics.body_size).round();
@@ -298,6 +304,14 @@ impl TurnOutlineState {
             self.rebuild_row_spans(ui, &spec);
         }
         let content_height = self.row_spans.last().map_or(0.0, |span| span.1);
+        // A lower list hides its last row, for example when the composer grows.
+        // Show the current row again if it was in view.
+        if viewport_height < self.last_viewport_height
+            && let Some(&(top, bottom)) = current_index.and_then(|idx| self.row_spans.get(idx))
+        {
+            self.keep_current_in_view |=
+                top >= self.scroll_offset_y && bottom <= self.scroll_offset_y + self.last_viewport_height;
+        }
         self.last_content_height = content_height;
         self.last_viewport_height = viewport_height;
 

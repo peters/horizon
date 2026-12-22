@@ -1338,6 +1338,15 @@ the full document in each frame and has no block model.
   The outline keeps the top and bottom of each row (`row_spans`) for one
   galley key. A binary search finds the current row and the first visible
   row. A steady frame skips rows outside the view.
+  At the end of the conversation, the current row is the newest turn and the
+  list shows it. The reading line is at the top of the view, so it gives an
+  older turn when the last turns are short, and the list then hid the turn that
+  the person had just written. The person can still scroll the list. When the
+  list gets lower, for example because the composer grows, the list shows the
+  current row again if it was in view. Limit: a click on a turn so near the end
+  that the view stops at the end marks the newest turn. Verify with
+  `at_the_end_the_outline_shows_and_marks_the_newest_turn` and
+  `at_the_end_the_person_can_scroll_the_outline`.
   `ViewColumns::placed` puts the left edge of the outline and of the column
   of a wide view on whole physical pixels. An outline click and the jump
   from the why sheet use `BlockAlign::TopInset`: the top of the message

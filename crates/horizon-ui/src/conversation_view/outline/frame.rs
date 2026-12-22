@@ -95,6 +95,7 @@ impl ConversationView {
             id_salt: self.id_salt,
             scroll_rect,
             first_visible_block: self.virtual_list.block_at_reading_line(metrics.scroll_pad_top),
+            at_end: self.virtual_list.is_following_tail(),
             atlas_epoch,
             pointer_interactive: options.pointer_interactive,
             metrics,

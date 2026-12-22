@@ -3647,6 +3647,11 @@ board for the run before and the run after.
   a reply before the person writes. Result: no outline shows, and the text and
   the composer fill the panel with equal padding. Send a message. Result: the
   outline opens one time with that message, and the text moves to its right.
+  Open a conversation with more turns than the outline can show, and select
+  **Jump to live**. Result: the outline shows the newest turn and marks it with
+  the accent bar. Scroll the outline up with the wheel. Result: the outline
+  stays where you put it. Scroll it down again and type six lines in the
+  composer. Result: the newest turn stays in view in the outline.
 
 <a id="cv-105"></a>
 
