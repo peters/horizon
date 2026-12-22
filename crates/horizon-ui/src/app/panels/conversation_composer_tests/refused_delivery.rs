@@ -37,8 +37,8 @@ fn sent_inputs(pair: &SyncedAway) -> usize {
     subscriber.input_records().len()
 }
 
-/// Send `North` from the away device while a permission opens at home. The home publishes its document in a
-/// frame, so without one the away device does not know about the permission.
+/// Send `North` from the away device while a permission opens at home. The home tells the away device about the
+/// permission from its own thread, so call [`slow_link`] first: the message then leaves before that news arrives.
 fn send_north(pair: &mut SyncedAway) {
     pair.show_at_home(permission_claude_screen(), "Esc to cancel");
     pair.away_app.board.focus(pair.away_panel_id);
@@ -54,7 +54,7 @@ fn send_north(pair: &mut SyncedAway) {
     assert_eq!(sent_inputs(pair), 1);
 }
 
-/// Hold the answer of the home back for longer than the delay of the Enter.
+/// Hold all news from the home back for longer than the delay of the Enter.
 fn slow_link(pair: &mut SyncedAway) {
     let slow = CustomLinkParams::validated(300, 0, 0.0, None, None, None, None).expect("valid link");
     let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
@@ -89,6 +89,7 @@ fn permission_reason() -> String {
 #[test]
 fn sync_message_refused_before_its_enter_comes_back_with_the_reason_of_the_home() {
     let mut pair = synced_away_claude_panel();
+    slow_link(&mut pair);
     send_north(&mut pair);
     run_until(&mut pair, "the refusal of the text", |pair| {
         let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
