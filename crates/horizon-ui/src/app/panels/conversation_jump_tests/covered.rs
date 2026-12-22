@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 use horizon_core::PanelKind;
 
 use super::agent::{Agent, Program, SCREEN_ROWS, other_prompt, other_reply};
-use super::matrix;
 use super::rig::{Rig, Setup};
+use super::{crossed_matrix, matrix};
 
 const RUNNING: &str = "\x1b[33m○\x1b[39m \x1b[1mEditing\x1b[0m 1 file (pier.txt)\r\n";
 const ENDED: &str = "\x1b[32m●\x1b[39m \x1b[1mEdited\x1b[0m 1 file (pier.txt)\r\n";
@@ -71,7 +71,7 @@ fn assert_kept(rig: &Rig, when: &str) {
 }
 
 fn at_the_end(name: &str, rows: usize) {
-    matrix(name, |setup| {
+    crossed_matrix(name, |setup| {
         let (mut agent, mut rig) = start_edit(setup);
         answer_forms(&mut agent, &mut rig, rows);
         assert!(rig.view().is_following_tail());
