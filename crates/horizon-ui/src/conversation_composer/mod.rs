@@ -43,6 +43,7 @@ mod paint;
 pub(crate) mod popup_place;
 mod prompt_card;
 mod prompt_plan;
+mod question_card;
 mod question_option;
 mod queued_open;
 mod recovery;

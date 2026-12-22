@@ -20,9 +20,10 @@ use super::key_dispatch::handle_keyboard_events;
 use super::model_picker::{ModelPickerOutcome, handle_model_picker_keys, parse_fallback_chip, show_model_picker_popup};
 use super::paint::{
     ActionRowProps, ActionRowResult, SECTION_GAP, StoppedDraftBannerAction, composer_container_frame, show_action_row,
-    show_question_card, show_queued_card, show_stopped_draft_banner,
+    show_stopped_draft_banner,
 };
 use super::prompt_card::show_permission_card;
+use super::question_card::{show_question_card, show_queued_card};
 use super::short_panel::{fit_action_row, show_field_notice, show_planned_tray};
 use super::slash_popup::{handle_slash_popup_keys, show_floating_slash_popup};
 use super::space_order::TrayMode;
