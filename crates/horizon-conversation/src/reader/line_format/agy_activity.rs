@@ -13,6 +13,8 @@ const AGY_QUEUE_MARKER: &str = "▸ ";
 const AGY_QUEUE_HINT: &str = " (alt+m to send immediately)";
 /// Stay inside the 26-row mutable tail of the line-format incremental reader.
 const MAX_TAIL_ROWS: usize = 24;
+/// The row below a queued message while Agy hands it to the agent.
+const AGY_QUEUE_SENDING: &str = "⎿  Sending to agent...";
 const MAX_QUEUED_ENTRY_ROWS: usize = 8;
 const MAX_TIP_CONT_ROWS: usize = 2;
 
@@ -35,11 +37,15 @@ impl AgyLiveTail {
         }
         let mut cut = trim_blank_end(lines, end);
         let first = cut.saturating_sub(MAX_TAIL_ROWS);
+        let is_sending = cut > first && lines[cut - 1].trim_start() == AGY_QUEUE_SENDING;
+        if is_sending {
+            cut -= 1;
+        }
         let mut queued_previews = Vec::new();
         while cut > first
             && queued_previews.len() < DocumentLimits::MAX_QUEUED_PREVIEWS
             // Agy 1.6.2 puts the key hint on the last entry only.
-            && (lines[cut - 1].ends_with(AGY_QUEUE_HINT) || !queued_previews.is_empty())
+            && (is_sending || lines[cut - 1].ends_with(AGY_QUEUE_HINT) || !queued_previews.is_empty())
         {
             let Some((entry_start, preview)) = read_queued_entry(lines, first, cut) else {
                 break;
@@ -47,17 +53,20 @@ impl AgyLiveTail {
             queued_previews.push(preview);
             cut = entry_start;
         }
+        if is_sending && queued_previews.is_empty() {
+            return None;
+        }
         cut = trim_blank_end(lines, cut);
         queued_previews.reverse();
 
         let mut status = None;
         if !ended_with_completed && cut > first {
-            if let Some(tip_start) = agy_tip_start(lines, first, cut) {
-                if tip_start > first
-                    && let Some(parsed) = parse_line_format_live_status(AgentKind::Agy, &lines[tip_start - 1])
+            if let Some(below) = agy_tip_start(lines, first, cut).or_else(|| agy_task_list_start(lines, first, cut)) {
+                if below > first
+                    && let Some(parsed) = parse_line_format_live_status(AgentKind::Agy, &lines[below - 1])
                 {
                     status = Some(parsed);
-                    cut = tip_start - 1;
+                    cut = below - 1;
                 }
             } else if let Some(parsed) = parse_line_format_live_status(AgentKind::Agy, &lines[cut - 1])
                 && (!queued_previews.is_empty() || (cut >= 2 && !lines[cut - 2].is_empty()))
@@ -178,6 +187,22 @@ fn agy_tip_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
             return None;
         }
         idx = idx.checked_sub(1)?;
+    }
+    None
+}
+
+/// The task list that Agy 1.6 hangs below its live row. The row itself has the
+/// count of the finished tasks.
+fn agy_task_list_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
+    let is_task = |text: &str| ["● ", "○ ", "✓ "].iter().any(|mark| text.starts_with(mark));
+    for idx in (first..end).rev() {
+        let row = lines[idx].trim_start();
+        if row.strip_prefix('⎿').is_some_and(|rest| is_task(rest.trim_start())) {
+            return Some(idx);
+        }
+        if !lines[idx].starts_with([' ', '\t']) || row.is_empty() {
+            return None;
+        }
     }
     None
 }

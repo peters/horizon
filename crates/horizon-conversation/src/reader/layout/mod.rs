@@ -66,6 +66,9 @@ pub(crate) enum CodeStyle {
     PartlyColored,
     /// The program colors all of its code and draws a blank row around it.
     SetApart,
+    /// Each part of a reply has its own column. The reader of the program
+    /// marked the code rows before this pass (CONV-171).
+    Columns,
 }
 
 /// What the layout pass must know about the program that wrote the rows.
@@ -110,6 +113,9 @@ where
     if is_set_apart {
         split_words::mark(&mut wrap, &terminal_lines[..end]);
     }
+    if rules.code_style == CodeStyle::Columns {
+        wrap.follow_columns(&normalized.lines[..end], &normalized.in_table, rules.min_window_width);
+    }
     let max_line_width = wrap.max_line_width;
     let earliest_max_line_width_line = wrap
         .earliest_max_line_width_idx
@@ -151,7 +157,7 @@ where
     }
     let body: Vec<AnswerLine> = answers
         .into_iter()
-        .filter(|a| !normalized.in_table.contains(&a.index))
+        .filter(|a| !normalized.in_table.contains(&a.index) && !a.text.starts_with(CODE_MARK))
         .collect();
     let has_styled_answer_lines = !body.is_empty();
     let prov = provisional_prose_color_info(&body, terminal_lines);
@@ -520,7 +526,22 @@ struct CodeContext<'a> {
     code_style: CodeStyle,
 }
 
+/// The code rows of the reply. Columns already marked them for a program that
+/// sets its code apart by columns; the colors decide for the other programs.
 fn mark_code(
+    lines: Vec<String>,
+    terminal_lines: &[TerminalLine],
+    end: usize,
+    context: &CodeContext<'_>,
+) -> (Vec<String>, HashSet<usize>) {
+    if context.code_style == CodeStyle::Columns {
+        let marked = (0..end).filter(|&row| lines[row].contains(CODE_MARK)).collect();
+        return (lines, marked);
+    }
+    mark_colored_code(lines, terminal_lines, end, context)
+}
+
+fn mark_colored_code(
     mut out: Vec<String>,
     terminal_lines: &[TerminalLine],
     end: usize,

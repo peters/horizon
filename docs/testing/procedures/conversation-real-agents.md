@@ -31,7 +31,7 @@ real-agent rounds exposed on Claude Code and Codex.
 |---|---|---|
 | Claude Code | `CRA-01` to `CRA-10` | Checked with real Claude Code 2.1.340. `CRA-09` and `CRA-10` checked with 2.1.355. |
 | Codex | `CRA-01` to `CRA-07` (with `--no-alt-screen`; skip Claude-only cards and `--resume`), `CRA-09`, `CRA-10` | Checked with real Codex 0.174.0. `CRA-09` and `CRA-10` checked with 0.179.0. |
-| Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07`, `CRA-09`, `CRA-10` | `CRA-09` checked with real Agy 1.6.2. The other tasks are not checked. |
+| Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07`, `CRA-09`, `CRA-10`, `CRA-11` | `CRA-09` checked with real Agy 1.6.2. Steps 1 to 5 of `CRA-11` checked with recordings of real Agy 1.6.2. The other tasks are not checked. |
 | Grok | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; requested browser sign-in approval and enters alternate screen by default. |
 | Pi | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested past launch; the installed executable was absent on the test machine. |
 | OpenCode | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; not installed on the test machine. |
@@ -480,6 +480,52 @@ answer that the card did not show is a defect of the highest priority.
 8. Do steps 1 to 7 with a terminal width of 60 columns and of 200 columns.
 
    Result: The results are the same.
+
+### 6.11 CRA-11: The reply has the form that the agent wrote
+
+Applies to: Agy.
+
+Do this task at 60, 100 and 200 columns. Compare the conversation with the
+text in the history of the agent, and not only with the terminal.
+
+1. Ask for a reply with two heading levels, a nested list with long items, a
+   task list, a code block and a paragraph below the code block.
+
+   Result: Each part has its own form. The nested items keep their level. No
+   word has a space in it, and no two words are joined.
+
+2. Ask for a table with one column of long sentences.
+
+   Result: The table has the number of records that the agent wrote. A long
+   cell is in one record.
+
+3. Ask for a file edit and a shell command that takes 20 seconds. Read the
+   conversation while the agent thinks and while the command runs.
+
+   Result: The status shows the work. The thought, the task list, the tips and
+   the counts are not in the reply.
+
+4. Send a message while the agent works.
+
+   Result: The message is in the queue one time. When the agent starts it, the
+   message is a prompt one time.
+
+5. Type `/` in Terminal view and move through the list of commands. Remove the
+   `/`. Open `/model` and close it.
+
+   Result: No command is a message of the person.
+
+6. Stop a turn while the agent thinks. Start Horizon again and open the same
+   session.
+
+   Result: The conversation is the same before and after the restart. The stop
+   notice is not reply text.
+
+7. Ask for an edit that changes one line in the middle of a file and one line
+   that is longer than the terminal. Read the card.
+
+   Result: The unchanged rows and the changed rows have the same left edge.
+   The long line is one row.
 
 ## 7. Pass criteria
 

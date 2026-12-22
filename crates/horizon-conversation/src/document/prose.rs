@@ -649,9 +649,10 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
             let is_task =
                 trimmed.starts_with(['☑', '☐']) && (observed > 0 || para.has_painted_task(line_start + padding));
             is_task.then_some(trimmed)
-        });
+        })
+        .or_else(|| (para.painted_tasks && painted_task(trimmed).is_some()).then_some(trimmed));
     if let Some(item) = after_marker {
-        let task = strip_task_marker(item);
+        let task = strip_task_marker(item).or_else(|| painted_task(item).filter(|_| para.painted_tasks));
         return ClassifiedLine::ListItem {
             indent,
             kind: if task.is_some() {
@@ -693,6 +694,14 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
         start: line_start,
         end: line_end,
     }
+}
+
+/// Agy paints a task without a bullet, and with a check mark (CONV-179).
+fn painted_task(text: &str) -> Option<(bool, usize)> {
+    [("[✓] ", true), ("[ ] ", false)]
+        .into_iter()
+        .find(|(marker, _)| text.starts_with(marker))
+        .map(|(marker, checked)| (checked, marker.len()))
 }
 
 fn strip_task_marker(text: &str) -> Option<(bool, usize)> {

@@ -8,7 +8,7 @@ use super::layout::tables::clamp_pipe_table_columns;
 use super::layout::{AnswerLine, CODE_MARK, LayoutColors, QUOTE_BAR, TABLE_RULE};
 use super::program_notices::{strip_program_key_hint_plain_and_raw, strip_program_key_hint_suffix};
 use super::raw::{RawBlockContent, RawParagraph};
-use super::wrap::{RowFlow, is_pipe_table_row, is_standalone};
+use super::wrap::{ItemMarker, RowFlow, is_pipe_table_row, is_standalone, item_marker};
 
 /// Prepend [`CODE_MARK`] to `text` when it is not already marked.
 #[must_use]
@@ -323,6 +323,23 @@ impl ActiveBlock {
         *last_len = text.chars().count();
     }
 
+    /// Keep what the paint tells about `plain`: a task, or the level of a
+    /// heading if it is the first row of its paragraph.
+    pub(super) fn mark_painted_row(&mut self, plain: &str, level: Option<u8>) {
+        if let Self::Prose {
+            is_person: false,
+            paragraphs,
+            ..
+        } = self
+            && let Some(last) = paragraphs.last_mut()
+        {
+            last.painted_tasks |= item_marker(plain.trim_start()) == Some(ItemMarker::Task);
+            if last.text.trim() == plain.trim() {
+                last.painted_heading = level;
+            }
+        }
+    }
+
     pub(super) fn prepare_list_row(&mut self, plain: &str) -> Option<ProsePosition> {
         let Self::Prose {
             is_person: false,
@@ -354,7 +371,7 @@ impl ActiveBlock {
         })
     }
 
-    pub(super) fn record_list_indent(&mut self, plain: &str, before: Option<ProsePosition>) {
+    pub(super) fn record_list_indent(&mut self, plain: &str, before: Option<ProsePosition>, wraps_below_marker: bool) {
         if self.prose_position() == before {
             return;
         }
@@ -366,7 +383,7 @@ impl ActiveBlock {
         } = self
             && let Some(last) = paragraphs.last_mut()
         {
-            last.record_list_indent(plain);
+            last.record_list_indent(plain, wraps_below_marker);
         }
     }
 
@@ -418,7 +435,7 @@ impl ActiveBlock {
                     colors.linked_tables.get(&index),
                 );
                 if record {
-                    self.record_list_indent(plain, before);
+                    self.record_list_indent(plain, before, false);
                 }
             }
             Self::PreMarker(lines) => {

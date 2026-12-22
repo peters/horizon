@@ -30,7 +30,7 @@
 //!
 //! | Signal | Position relative to input box | Positive structure | Means working | Must not count |
 //! |---|---|---|---|---|
-//! | Live status row | Directly above the `>` input box (final non-empty row before `body_end`, preceded by a blank line or `body_start`, outside any open code fence, and with no `▸ Thought for` / `○ Thought for` / `▾ Worked for` completed marker at or below it) | Indent 0–2, spinner (`⠋`–`⠏`, `·`, `✢`, `✳`, `✶`, `✻`, `✽`, `◦`) + space + either ellipsis word (`…`/`...`) or balanced trailing `(... esc to interrupt)` / `(... esc to cancel)` | Yes | `● `, `⏺ `, `• `, `> `, `│`, `▎`, `┃`, prose/code/quotes mid-body, completed timing markers (`▸ Thought for 5s`, `○ Thought for 5.3s`) |
+//! | Live status row | Directly above the `>` input box (final non-empty row before `body_end`, preceded by a blank line or `body_start`, outside any open code fence, and with no `▸ Thought for` / `○ Thought for` / `▾ Worked for` completed marker at or below it) | Indent 0–2, spinner (`⠋`–`⠏`, `·`, `✢`, `✳`, `✶`, `✻`, `✽`, `◦`) + space + either ellipsis word (`…`/`...`) or balanced trailing `(... esc to interrupt)` / `(... esc to cancel)`; or a Braille glyph at column 0 and a text that ends in `...`, with or without a duration after it. A tip or a task list can follow the row | Yes | `● `, `⏺ `, `• `, `> `, `│`, `▎`, `┃`, prose/code/quotes mid-body, completed timing markers (`▸ Thought for 5s`, `○ Thought for 5.3s`) |
 //!
 //! ## Grok (`AgentKind::Grok`)
 //!
@@ -302,10 +302,28 @@ pub(crate) fn parse_line_format_live_status(kind: AgentKind, plain: &str) -> Opt
         AgentKind::Codex => parse_codex_live_status(plain),
         AgentKind::Agy => {
             parse_spinner_live_status(plain, MAX_RAIL_INDENT, true, &["esc to interrupt", "esc to cancel"])
+                .or_else(|| parse_agy_live_thought(plain))
         }
         AgentKind::Grok => parse_spinner_live_status(plain, MAX_RAIL_INDENT, false, &["esc to interrupt", "ctrl+c to"]),
         _ => None,
     }
+}
+
+/// Agy 1.6 cuts its current thought to one spinner row, thus the ellipsis can
+/// stand after any number of words, with the time of the thought behind it
+/// (CONV-176).
+fn parse_agy_live_thought(plain: &str) -> Option<RawStatus> {
+    let glyph = plain.chars().next().filter(|&ch| is_braille_spinner(ch))?;
+    let text = trim_spaces(plain[glyph.len_utf8()..].strip_prefix(' ')?);
+    let thought = text
+        .split_whitespace()
+        .rev()
+        .find(|word| !is_duration_token(word))
+        .is_some_and(|word| word.ends_with("...") || word.ends_with('…'));
+    thought.then(|| RawStatus {
+        symbol: glyph.to_string(),
+        text: clamp_utf8(text, ReaderLimits::MAX_STATUS_BYTES).to_owned(),
+    })
 }
 
 /// Parse a live working status row for a boxed-format agent (`OpenCode`,
