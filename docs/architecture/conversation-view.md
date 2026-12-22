@@ -313,7 +313,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   attached slash, `@` file, queued-input, bottom-band overlay, and footer rows)
   bounds the trim. Some themes put a neutral RGB foreground on both live and
   submitted prompts. On a neutral full-width RGB band, a bold chevron followed
-  by a plain space of the same neutral foreground marks the live field. A link
+  by a plain space of a neutral foreground marks the live field. The color of
+  the marker is not evidence, because Codex draws it in a color of its own at
+  the max effort. A link
   on that row rules out this match. The bold and dim prefix on a submitted
   turn stays distinct. This keeps the busy timer and queued previews attached
   to the field, so Enter cannot interrupt an active turn through a mistaken
@@ -4305,7 +4307,11 @@ Compare incremental reads with a full read after each change.
    footer. `special_live_markers_are_the_input_box` checks the draft, the
    status and the reply for both markers.
    `special_markers_need_the_band_and_a_plain_space` keeps a quoted marker
-   in the reply.
+   in the reply. At the max effort, the `›` is bold in a color of its own,
+   and the space after it has the neutral text color. The space is thus the
+   evidence. `a_colored_live_marker_is_the_input_box` checks the draft and
+   the status, and `a_colored_marker_needs_the_band_and_a_plain_neutral_space`
+   checks the limits.
    A different label, a URL
    without OSC 8 and a target that
    fails the HTTPS check stay plain text
