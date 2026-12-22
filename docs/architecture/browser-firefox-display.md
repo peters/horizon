@@ -113,7 +113,10 @@ and the [Linux setup and test procedure](../testing/procedures/browser-firefox-d
   parallel while switching back to Chromium still defers until teardown
   completes. `swap_frame_slot_isolates_retiring_frames_and_updates_sync_handle`
   verifies that late frames written by the retiring driver never appear in the
-  replacement `FrameSlot` or synced stream. Only the matching local engine gets
+  replacement `FrameSlot` or synced stream, and
+  `frame_slot_swap_forces_upload_even_when_sequence_number_matches` verifies
+  that the local browser widget uploads the replacement slot's texture even
+  when its sequence number matches the retired slot. Only the matching local engine gets
   an explicit display configuration. A local
   Firefox launch without its setting requests the automatic private display,
   unless a conflicting launch argument is present. A local Chromium launch

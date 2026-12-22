@@ -449,9 +449,9 @@ impl BrowserPanelState {
             initial_url: self.pending_user_navigation.clone().or(initial_url),
             width,
             height,
-            // Reuse the panel's slot across (re)starts: frame sequence
-            // numbers stay monotonic, so a retried session's first frame is
-            // never mistaken for an unchanged one by the UI's seq check.
+            // Reuse the current slot across same-backend retries; cross-backend
+            // parallel switches swap onto a fresh slot, and consumers key frame
+            // upload deduplication on both slot identity and `seq`.
             frame_slot: Arc::clone(&self.frame_slot),
             coordination: Some(
                 self.handoff
