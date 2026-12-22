@@ -710,11 +710,14 @@ keeps that side on JPEG and prevents the library download there.
 `client_height`, `content_width`, `content_height`) whenever the home browser's
 sampled `PageScrollState` is scrollable along either axis. Backends whose
 screenshots omit native scrollbar gutters (such as Firefox WebDriver) therefore
-retain a visible scrollbar indicator on away devices without requiring a
+expose live root-page scroll geometry to Sync v2 clients without requiring a
 separate side-channel message; older peers ignore field `12`. When a page
 scrolls over visually identical pixels or becomes non-scrollable, a change in
-`scroll_overlay` triggers a frame update so away overlays stay current and
-clear cleanly. On the home, `BrowserPanelState::drain_sync_publisher_actions`
+`scroll_overlay` triggers a frame update so mirror state stays current and
+clears cleanly. `SyncSubscriber` applies and clears the overlay on
+`SyncBrowserMirrorHandle` (readable through `BrowserPanelState::page_scroll_state()`);
+wiring desktop `horizon-ui` mirror rendering to paint it is tracked as a
+separate UI follow-up. On the home, `BrowserPanelState::drain_sync_publisher_actions`
 maps normalized remote pointer and wheel coordinates against the browser's
 sampled CSS viewport (`page_scroll_state` viewport, falling back to
 `viewport_override`, frame dimensions, or launch viewport) and clamps them
