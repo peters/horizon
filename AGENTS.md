@@ -25,6 +25,10 @@ Companions of `horizon`:
 When you change a contract shared with a companion (API, package, model files, fixtures, deploy order), check that repo too and update `../company/docs/products.json` if the link itself changes.
 <!-- company-products:end -->
 
+## Questions to the user
+
+- When you need a choice or a yes/no from the user, ask it with the question tool of your client, if it has one. Horizon can then show the question and its options on each device of the user.
+
 ## Quick Start
 
 An AI agent given these instructions should be able to go from zero to a running Horizon binary.
