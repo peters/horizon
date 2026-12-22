@@ -338,8 +338,11 @@ pub struct ConversationMetrics {
     /// because egui can move the origin of the scroll content by part of a pixel.
     pub column_x: Option<f32>,
     pub wide: Option<WideLayout>,
-    /// Space above the first message. Its upper part holds the static label.
+    /// Space above the first message: the gap of a block, the band of the static
+    /// label and `top_label_gap`.
     pub scroll_pad_top: f32,
+    /// Upper part of `scroll_pad_top`, free above the label like above each block.
+    pub top_label_above: f32,
     /// Lower part of `scroll_pad_top`, free between the label and the first message.
     pub top_label_gap: f32,
     pub scroll_pad_bottom: f32,
@@ -385,6 +388,11 @@ pub struct ConversationMetrics {
 }
 
 impl ConversationMetrics {
+    /// Height of the band in `scroll_pad_top` that holds the static label.
+    pub(super) fn top_label_band(&self) -> f32 {
+        self.scroll_pad_top - self.top_label_above - self.top_label_gap
+    }
+
     /// Space from `origin_x` (the left edge of the scroll content) to the
     /// reading column. For a wide view with a known placement the column
     /// starts on its whole physical pixel, also when egui moved the origin.
@@ -421,7 +429,8 @@ impl ConversationMetrics {
             column_x: columns.wide_column_x(),
             wide,
             // On the grid of egui, so the origin of the list adds no rounding of its own.
-            scroll_pad_top: (TOP_LABEL_BAND * z).round_ui() + (TOP_LABEL_GAP * z).round_ui(),
+            scroll_pad_top: em(1.1).round_ui() + (TOP_LABEL_BAND * z).round_ui() + (TOP_LABEL_GAP * z).round_ui(),
+            top_label_above: em(1.1).round_ui(),
             top_label_gap: (TOP_LABEL_GAP * z).round_ui(),
             scroll_pad_bottom: 10.0 * z,
             block_gap: em(1.1),

@@ -3320,7 +3320,9 @@ board for the run before and the run after.
   Result: The local panel shows `"Start of conversation"` at the top.
   The mirror panel shows `"No earlier messages"` at the top.
   At 320 points and **200 %**, read both labels through the last word.
-  Check that each fits above the first message. Scroll away and return
+  Check that each fits above the first message. The space between the
+  **Why** row and the label must be as large as the space between two
+  messages. Scroll away and return
   to the top, then widen the panel. The same words must remain visible.
 
   Use a fresh local panel with 38 rows, 120 columns and a 24,000-row

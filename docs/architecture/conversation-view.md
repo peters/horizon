@@ -1877,9 +1877,10 @@ the single S3 scroll-anchor path (`CONV-69`):
   layout height and zero idle repaints. The end of the label can tell
   the reader whether the source lost messages. Keep the full wording
   on a narrow panel. Wrap the text and reduce its size only as needed
-  to fit its band. The band is the upper 18 points of the padding at a body
-  size of 14 points. The lower 10 points (`top_label_gap`) stay free, so the
-  label does not touch the first message. The padding is the same with and
+  to fit its band. At a body size of 14 points, the band is 18 points
+  high. The space above the band (`top_label_above`) is the gap of a block, so
+  the label does not touch the **Why** row. The 10 points below the band
+  (`top_label_gap`) stay free, so the label does not touch the first message. The padding is the same with and
   without a label, so a label that appears does not move the text
   (`fitted_history_tests`). Base the fit on the full band so the
   text does not change size as it scrolls out of view. One pure function,
@@ -5100,7 +5101,8 @@ Use the wheel during a restore and check that the new position stays.
 In `history_start_fits_the_top_padding_without_moving_the_reply`,
 compare the first reply with and without a history label. All three
 labels must fit above the same reply at 320 points and 200 % text
-size. Check the full text again after widening the panel. Use
+size. Above each label, there must be the same space as above a block, and
+the test fails if the label is nearer to the top of the list. Check the full text again after widening the panel. Use
 `CV-96` to check a local panel and an away panel.
 
 For `CONV-140`, run [CV-145](../testing/procedures/conversation-view.md#67-away-devices)

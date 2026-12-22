@@ -524,7 +524,7 @@ fn unknown_size_picture_uses_fixed_placeholder_with_bounded_shift_and_zero_ancho
     let mut view = ConversationView::new(302);
     let vp = Vec2::new(760.0, 320.0);
     let _ = run_view_frame(&ctx, &mut view, &doc, &mut cache, vp, 1.0, 1.0);
-    view.set_scroll_offset_y(240.0);
+    view.set_scroll_offset_y(256.5);
     let y_before = find_text_y(
         &run_view_frame(&ctx, &mut view, &doc, &mut cache, vp, 1.0, 1.05).0,
         "ANCHOR_ROW_05",

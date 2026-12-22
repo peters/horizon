@@ -492,11 +492,12 @@ fn paint_static_top_row_if_visible(
             reserve_min_y + f64::from(layout.top_reserve),
         )
     } else if metrics.scroll_pad_top >= 8.0 {
-        let pad_min_y = f64::from(layout.content_origin_y) + layout.subpixel_residual;
+        let label_min_y =
+            f64::from(layout.content_origin_y) + f64::from(metrics.top_label_above) + layout.subpixel_residual;
         (
             11.5 * metrics.zoom,
-            pad_min_y,
-            pad_min_y + f64::from(metrics.scroll_pad_top - metrics.top_label_gap),
+            label_min_y,
+            label_min_y + f64::from(metrics.top_label_band()),
         )
     } else {
         return None;
@@ -583,7 +584,7 @@ fn top_row_galley(
         let full = shape(label);
         if full.elided { shape(short) } else { full }
     } else {
-        let bounds = Vec2::new(layout.column_width, metrics.scroll_pad_top - metrics.top_label_gap);
+        let bounds = Vec2::new(layout.column_width, metrics.top_label_band());
         let galley = fit_history_label(ui, label, font_size, color, bounds);
         *cached_loading_row = Some(CachedStatusGalley {
             text: label.to_owned(),

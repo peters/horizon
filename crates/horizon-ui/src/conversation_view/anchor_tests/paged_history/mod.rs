@@ -466,7 +466,7 @@ fn scrollbar_estimate_recalibrates_on_layout_inputs_change_and_keeps_anchor_stab
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &doc, opts);
     let px_per_row_1x = view.virtual_list.scrollbar_estimate().px_per_row();
     let reserve_1x = view.top_reserve_height();
-    view.set_scroll_offset_y(reserve_1x + 1_200.0);
+    view.set_scroll_offset_y(reserve_1x + 1_216.5);
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &doc, opts);
     let settled_1x = capture_default(&ctx, &mut clock, size, &mut view, &doc, opts);
     let anchor_1x = settled_1x.output.first_visible_block.expect("anchor block at 1x");
@@ -520,7 +520,7 @@ fn assert_short_reserve_case(
 ) {
     let ctx = test_ctx();
     let mut clock = SteppedClock::new();
-    let size = Vec2::new(860.0, 700.0);
+    let size = Vec2::new(860.0, 766.0);
     let mut view = ConversationView::new(salt);
 
     let tail_doc = make_doc(make_uniform_blocks(500, 80, 2), 1);
@@ -541,7 +541,7 @@ fn assert_short_reserve_case(
     let reserve = view.top_reserve_height();
     let scroll_h = view.last_scroll_rect().height();
     assert!(
-        reserve > 0.0 && reserve + 28.0 * zoom < scroll_h - 40.0,
+        reserve > 0.0 && reserve + 44.5 * zoom < scroll_h - 40.0,
         "{label}: expected short top reserve < viewport (reserve={reserve}, scroll_h={scroll_h})"
     );
 
