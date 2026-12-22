@@ -240,7 +240,9 @@ fn detect_claude_trailing_card(
     plain_slice: &[String],
     positions: &ClaudeLinePositions,
 ) -> ClaudeTrailingCard {
-    if input_box_span(plain_slice, terminal_slice).is_some() {
+    if input_box_span(plain_slice, terminal_slice).is_some()
+        || input_box::unclosed_input_box_start(plain_slice, terminal_slice).is_some()
+    {
         return ClaudeTrailingCard {
             question: None,
             permission: None,

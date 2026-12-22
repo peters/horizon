@@ -2579,6 +2579,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   In Terminal view, move the cursor to the second option. Go back to
   Conversation view. Result: the second option has a light fill and no tick.
   Push `Space` with an empty field. Result: the second option gets a tick.
+  Answer the question. In Terminal view, type `1. first`, push `Shift+Enter`
+  or `Ctrl+J`, and type `2. Other`. Do not send the text. Go back to
+  Conversation view. Result: no question card and no permission card shows.
+  Remove the text in Terminal view.
   Automated checks:
 
   ```bash
