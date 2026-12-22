@@ -2109,6 +2109,9 @@ and `cargo nextest run -p horizon-core -- sync_input_viewport wheel_and_pointer_
 - Failure and boundary cases: `browser_frame_scroll_overlay_roundtrip_and_validation`
   rejects negative offsets, zero viewport spans, values above
   `MAX_COORDINATE_MAGNITUDE`, and `NaN` values;
+  `scroll_overlay_maps_scrollable_pages_and_skips_non_scrollable` verifies
+  over-limit spans and non-finite offsets are dropped and oversized offsets
+  clamp to `MAX_COORDINATE_MAGNITUDE` before export;
   `wheel_and_pointer_coords_stay_within_viewport_bounds` and
   `sync_input_viewport_prefers_css_scroll_viewport_over_raw_frame_pixels`
   verify edge clamping at `norm = 1.0` and CSS viewport precedence over raw

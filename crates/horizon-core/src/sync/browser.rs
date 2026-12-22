@@ -12,8 +12,8 @@ use browserctl_core::{
 use horizon_sync_protocol::{
     BrowserAction, BrowserActionKind, BrowserFrame, BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent,
     BrowserPanelMeta, BrowserPointerEvent, BrowserScrollOverlay, BrowserViewportResize, BrowserWheelEvent, DeviceRole,
-    MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH,
-    validate_browser_navigation_url,
+    MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_COORDINATE_MAGNITUDE, MIN_BROWSER_VIEWPORT_HEIGHT,
+    MIN_BROWSER_VIEWPORT_WIDTH, validate_browser_navigation_url,
 };
 use image::{ImageFormat, ImageReader};
 
@@ -365,18 +365,33 @@ fn blit_rgb_rect(dst: &mut [u8], dst_w: u32, rect: (u32, u32, u32, u32), src: &[
     Some(())
 }
 
-/// Convert a sampled [`PageScrollState`] into a wire [`BrowserScrollOverlay`]
-/// when the page is scrollable along at least one axis.
+/// Convert a sampled [`PageScrollState`] into a protocol-bounded wire
+/// [`BrowserScrollOverlay`] when the page is scrollable along at least one axis.
+/// Drops overlays with non-finite or out-of-range spans and clamps scroll
+/// offsets to `[0, MAX_COORDINATE_MAGNITUDE]` so the home publisher never emits
+/// a frame that protocol validation rejects.
 #[must_use]
 pub fn scroll_overlay_from_page_scroll(state: PageScrollState) -> Option<BrowserScrollOverlay> {
-    let scrollable = state.is_vertically_scrollable()
-        || (state.is_valid() && state.content_width > state.client_width + f32::EPSILON);
+    let valid_span = |v: f32| v.is_finite() && v > 0.0 && v <= MAX_COORDINATE_MAGNITUDE;
+    if !state.is_valid()
+        || !state.scroll_x.is_finite()
+        || !state.scroll_y.is_finite()
+        || !valid_span(state.viewport_width)
+        || !valid_span(state.viewport_height)
+        || !valid_span(state.client_width)
+        || !valid_span(state.client_height)
+        || !valid_span(state.content_width)
+        || !valid_span(state.content_height)
+    {
+        return None;
+    }
+    let scrollable = state.is_vertically_scrollable() || state.content_width > state.client_width + f32::EPSILON;
     if !scrollable {
         return None;
     }
     Some(BrowserScrollOverlay {
-        scroll_x: state.scroll_x.max(0.0),
-        scroll_y: state.scroll_y.max(0.0),
+        scroll_x: state.scroll_x.clamp(0.0, MAX_COORDINATE_MAGNITUDE),
+        scroll_y: state.scroll_y.clamp(0.0, MAX_COORDINATE_MAGNITUDE),
         viewport_width: state.viewport_width,
         viewport_height: state.viewport_height,
         client_width: state.client_width,
@@ -798,5 +813,26 @@ mod tests {
             ..scrollable
         };
         assert!(super::scroll_overlay_from_page_scroll(non_scrollable).is_none());
+
+        // Over-limit content spans and non-finite offsets are dropped instead of emitting invalid wire frames.
+        let over_limit_content = browserctl_core::PageScrollState {
+            content_height: horizon_sync_protocol::MAX_COORDINATE_MAGNITUDE + 1.0,
+            ..scrollable
+        };
+        assert!(super::scroll_overlay_from_page_scroll(over_limit_content).is_none());
+
+        let nan_offset = browserctl_core::PageScrollState {
+            scroll_y: f32::NAN,
+            ..scrollable
+        };
+        assert!(super::scroll_overlay_from_page_scroll(nan_offset).is_none());
+
+        // Over-limit finite scroll offsets clamp into protocol bounds.
+        let clamped_offset = super::scroll_overlay_from_page_scroll(browserctl_core::PageScrollState {
+            scroll_y: horizon_sync_protocol::MAX_COORDINATE_MAGNITUDE + 500.0,
+            ..scrollable
+        })
+        .expect("clamped overlay");
+        assert!((clamped_offset.scroll_y - horizon_sync_protocol::MAX_COORDINATE_MAGNITUDE).abs() < f32::EPSILON);
     }
 }
