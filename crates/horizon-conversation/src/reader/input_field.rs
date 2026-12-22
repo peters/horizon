@@ -739,14 +739,14 @@ mod tests {
         assert_eq!(tip_controls.input_field, AgentInputField::Empty);
         assert_eq!(tip_controls.prompt_suggestion, None);
 
-        // Codex dim prompt suggestion vs static placeholder.
+        // Codex dim prompt suggestion vs static rotating placeholders.
         let codex_suggestion = TerminalLines::from_raw_lines(
             0,
             [
                 "\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mHello",
                 "\x1b[2m• \x1b[0mHi there.",
                 "",
-                "\x1b[1m›\x1b[0m \x1b[2mSummarize the latest commit diff\x1b[0m",
+                "\x1b[1m›\x1b[0m \x1b[2mRun cargo test on the harbour crate\x1b[0m",
                 "  ? for shortcuts",
             ],
         );
@@ -754,22 +754,32 @@ mod tests {
         assert_eq!(codex_controls.input_field, AgentInputField::Empty);
         assert_eq!(
             codex_controls.prompt_suggestion.as_deref(),
-            Some("Summarize the latest commit diff")
+            Some("Run cargo test on the harbour crate")
         );
 
-        let codex_static = TerminalLines::from_raw_lines(
-            0,
-            [
-                "\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mHello",
-                "\x1b[2m• \x1b[0mHi there.",
-                "",
-                "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m",
-                "  ? for shortcuts",
-            ],
-        );
-        let codex_static_controls = extract_agent_controls(AgentKind::Codex, &codex_static, 0);
-        assert_eq!(codex_static_controls.input_field, AgentInputField::Empty);
-        assert_eq!(codex_static_controls.prompt_suggestion, None);
+        for static_example in [
+            "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m",
+            "\x1b[1m›\x1b[0m \x1b[2mExplain this codebase\x1b[0m",
+            "\x1b[1m›\x1b[0m \x1b[2;3mImplement {feature}\x1b[0m",
+            "\x1b[1m›\x1b[0m \x1b[2;3mWrite tests for @filename\x1b[0m",
+        ] {
+            let codex_static = TerminalLines::from_raw_lines(
+                0,
+                [
+                    "\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mHello",
+                    "\x1b[2m• \x1b[0mHi there.",
+                    "",
+                    static_example,
+                    "  ? for shortcuts",
+                ],
+            );
+            let codex_static_controls = extract_agent_controls(AgentKind::Codex, &codex_static, 0);
+            assert_eq!(codex_static_controls.input_field, AgentInputField::Empty);
+            assert_eq!(
+                codex_static_controls.prompt_suggestion, None,
+                "Codex static placeholder must not become a suggestion: {static_example}"
+            );
+        }
 
         // Agy dim prompt suggestion.
         let agy_suggestion = TerminalLines::from_raw_lines(

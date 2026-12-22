@@ -79,6 +79,10 @@ const fn is_dim_style(attributes: CellAttributes, fg: TerminalColor, bg: Termina
     (attributes.contains(CellAttributes::DIM) && is_achromatic_fg(fg)) || matches!(fg, TerminalColor::Ansi(8))
 }
 
+const fn is_suggestion_dim_style(attributes: CellAttributes, fg: TerminalColor, bg: TerminalColor) -> bool {
+    !attributes.contains(CellAttributes::ITALIC) && is_dim_style(attributes, fg, bg)
+}
+
 fn classify_first_line_dim(line: &TerminalLine) -> FirstLineDimKind {
     if !line.has_ansi() || line.has_links() || line.wrapped_message().is_some() {
         return FirstLineDimKind::NotDim;
@@ -247,6 +251,9 @@ pub(crate) fn extract_dim_prompt_suggestion(
     if !is_all_dim_suggestion_span(first_term, cont_terms, allow_inverse_cursor) {
         return None;
     }
+    if line_has_italic_body(first_term) || cont_terms.iter().any(line_has_italic_body) {
+        return None;
+    }
     let mut raw = String::new();
     let first_trimmed = trim_spaces(first_body);
     if !first_trimmed.is_empty() {
@@ -307,6 +314,17 @@ pub(crate) fn sanitize_prompt_suggestion(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+fn line_has_italic_body(line: &TerminalLine) -> bool {
+    line.runs.iter().any(|run| {
+        !is_suggestion_dim_style(run.attributes, run.fg, run.bg)
+            && is_dim_style(run.attributes, run.fg, run.bg)
+            && line
+                .text
+                .get(run.start..run.end)
+                .is_some_and(|s| s.chars().any(|ch| !matches!(ch, ' ' | '\u{00A0}' | '›' | '>' | '❯')))
+    })
+}
+
 fn is_static_placeholder(kind: AgentKind, text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     match kind {
@@ -318,10 +336,22 @@ fn is_static_placeholder(kind: AgentKind, text: &str) -> bool {
                 || lower == "type a message..."
         }
         AgentKind::Codex => {
-            lower == "ask codex to do anything"
-                || lower == "ask codex anything"
-                || lower == "ask codex to do anything..."
-                || lower == "type a message..."
+            matches!(
+                lower.as_str(),
+                "ask codex to do anything"
+                    | "ask codex anything"
+                    | "ask codex to do anything..."
+                    | "type a message..."
+                    | "explain this codebase"
+                    | "summarize recent commits"
+                    | "implement {feature}"
+                    | "find and fix a bug in @filename"
+                    | "write tests for @filename"
+                    | "improve documentation in @filename"
+                    | "run /review on my current changes"
+                    | "use /skills to list available skills"
+            ) || lower.contains("{feature}")
+                || lower.contains("@filename")
         }
         AgentKind::Agy => matches!(
             lower.as_str(),
@@ -452,12 +482,39 @@ mod tests {
             None
         );
 
-        let codex_default = TerminalLine::from_raw("\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m");
+        for codex_placeholder in [
+            "Ask Codex to do anything",
+            "Explain this codebase",
+            "Summarize recent commits",
+            "Implement {feature}",
+            "Find and fix a bug in @filename",
+            "Write tests for @filename",
+            "Improve documentation in @filename",
+            "Run /review on my current changes",
+            "Use /skills to list available skills",
+        ] {
+            let plain_dim = TerminalLine::from_raw(&format!("\x1b[1m›\x1b[0m \x1b[2m{codex_placeholder}\x1b[0m"));
+            assert_eq!(
+                extract_dim_prompt_suggestion(AgentKind::Codex, &plain_dim, codex_placeholder, &[], &[], 2, true),
+                None,
+                "static Codex placeholder must be filtered: {codex_placeholder}"
+            );
+            let italic_dim = TerminalLine::from_raw(&format!("\x1b[1m›\x1b[0m \x1b[2;3m{codex_placeholder}\x1b[0m"));
+            assert_eq!(
+                extract_dim_prompt_suggestion(AgentKind::Codex, &italic_dim, codex_placeholder, &[], &[], 2, true),
+                None,
+                "italic dim Codex placeholder must be filtered: {codex_placeholder}"
+            );
+        }
+
+        // Dim + italic text on Codex is also rejected as a static placeholder style.
+        let codex_italic_any = TerminalLine::from_raw("\x1b[1m›\x1b[0m \x1b[2;3mCheck the harbour tide log\x1b[0m");
+        assert!(is_dim_placeholder_line(&codex_italic_any));
         assert_eq!(
             extract_dim_prompt_suggestion(
                 AgentKind::Codex,
-                &codex_default,
-                "Ask Codex to do anything",
+                &codex_italic_any,
+                "Check the harbour tide log",
                 &[],
                 &[],
                 2,
