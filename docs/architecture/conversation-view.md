@@ -2870,7 +2870,16 @@ The conversation view has a text field below the conversation.
   switch cannot leave it in an old state. If the document shows the same
   working status text and the panel is quiet (`AgentStatus::Idle`) 2 s after a
   Stop, `StopGuard::effective_agent_state` shows **Send** again. This rule
-  changes the shown state only.
+  changes the shown state only. Terminal output 2 s or later after the Stop
+  ends the rule until the next Stop. The status text alone is not sufficient:
+  the clock in it has the same value again in a later turn, and the composer
+  then showed **Send** for up to 1 s and wrote a slash command to a working
+  agent. Verify with
+  `stop_guard::tests::decision::output_after_the_release_time_ends_the_stuck_state_until_the_next_stop`
+  and
+  `stop_guard::tests::later_turn::output_of_a_later_turn_shows_the_agent_as_working_when_its_status_repeats`.
+  The second test also has the boundary case: a stuck screen with no new
+  output shows **Send**.
 - An option of a permission card or a question card shows its full text at
   each panel width. An approval option states the scope of the approval, so
   Horizon does not cut the label and does not replace a part of it with an

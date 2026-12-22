@@ -366,6 +366,33 @@ fn stuck_working_status_shows_send_two_seconds_after_stop_and_never_swallows_a_k
 }
 
 #[test]
+fn output_after_the_release_time_ends_the_stuck_state_until_the_next_stop() {
+    let t0 = Instant::now();
+    let text = Some("Working (3s)");
+    let release = t0 + STOP_FALLBACK_RELEASE_AFTER;
+    let later = at_millis(t0, 60_000);
+    let shown =
+        |guard: &StopGuard, now| guard.effective_agent_state(PanelAgentState::Working, AgentStatus::Idle, text, now);
+    let mut guard = StopGuard::new();
+    guard.note_output(t0);
+    let _ = guard.apply_interrupt(InterruptPath::ComposerWhileWorking, text, t0);
+
+    // The last output of the stopped turn does not end the exception.
+    guard.note_output(at_millis(t0, 1_999));
+    assert_eq!(shown(&guard, later), PanelAgentState::WaitingForInput);
+
+    // A later turn prints, and its clock shows the same text again.
+    guard.note_output(release);
+    assert_eq!(shown(&guard, later), PanelAgentState::Working);
+
+    let _ = guard.apply_interrupt(InterruptPath::ComposerWhileWorking, text, later);
+    assert_eq!(
+        shown(&guard, later + STOP_FALLBACK_RELEASE_AFTER),
+        PanelAgentState::WaitingForInput
+    );
+}
+
+#[test]
 fn next_wake_names_the_window_end_then_the_stuck_check_then_nothing() {
     let t0 = Instant::now();
     let mut guard = StopGuard::new();
