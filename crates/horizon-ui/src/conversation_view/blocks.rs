@@ -44,10 +44,11 @@ pub(super) const fn can_descend_container(depth: usize) -> bool {
 }
 
 /// Compute `(margin, inner_max_width)` for a [`BlockBody::Person`] bubble inside
-/// `column_width`.
+/// `column_width`. In a wide column the bubble stops at `person_max_width`.
 #[must_use]
 pub(super) fn person_bubble_horizontal_metrics(column_width: f32, metrics: &ConversationMetrics) -> (Margin, f32) {
     let max_bubble_width = (column_width * metrics.person_max_width_ratio)
+        .min(metrics.person_max_width)
         .max(80.0)
         .min(column_width);
     let margin = metrics.person_bubble_margin(column_width);

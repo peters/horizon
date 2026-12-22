@@ -189,10 +189,7 @@ pub(super) fn paint_jump_to_live_strip(
     let pad_x = 12.0 * scale;
     let width = pad_x * 2.0 + arrow_w + gap + galley.size().x;
 
-    let center_x = match metrics.wide {
-        Some(wide) => strip_rect.min.x + wide.column_left + wide.column_width * 0.5,
-        None => strip_rect.center().x,
-    };
+    let center_x = strip_rect.min.x + metrics.column_left + metrics.column_width * 0.5;
     let rect = Rect::from_center_size(pos2(center_x, strip_rect.center().y), Vec2::new(width, height));
 
     if !strip_rect.contains_rect(rect) {
@@ -286,21 +283,11 @@ pub(super) fn paint_status_line(
     let Some(zoom) = status_scale(ui, status_rect.height(), metrics) else {
         return (0, false, None);
     };
-    let inner = if let Some(wide) = metrics.wide {
-        Rect::from_min_size(
-            pos2(status_rect.min.x + wide.column_left, status_rect.min.y),
-            Vec2::new(wide.column_width, status_rect.height()),
-        )
-        .intersect(status_rect)
-    } else {
-        let pad_x = metrics.status_pad_x * (zoom / metrics.zoom);
-        let max_w = (metrics.max_column_width + pad_x * 2.0).min(status_rect.width());
-        let centered = Rect::from_min_size(
-            pos2(status_rect.center().x - max_w * 0.5, status_rect.min.y),
-            Vec2::new(max_w, status_rect.height()),
-        );
-        centered.shrink2(Vec2::new(pad_x, 0.0))
-    };
+    let inner = Rect::from_min_size(
+        pos2(status_rect.min.x + metrics.column_left, status_rect.min.y),
+        Vec2::new(metrics.column_width, status_rect.height()),
+    )
+    .intersect(status_rect);
     if inner.width() <= 8.0 {
         return (0, false, None);
     }

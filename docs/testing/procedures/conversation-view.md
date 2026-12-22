@@ -945,14 +945,26 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   9. Set **Text size** to **Auto**.
      Result: The bubble fits the message. A long word can use several lines.
 - **CV-21** Set automatic text size. Open one turn, then a long conversation
-  with a picture, code and a table. Drag the view from 680 to 1,100, 1,680
-  and 2,400 points wide and back. The reading column measures 600, 725.5,
-  972 and 972 points respectively. Allow one point for rounding. The outline
-  and text stay centered as a group. The composer follows the text edges.
-  At 1,680 and 2,400 points, wide code and tables can use 1,080 points.
-  Keep a paragraph in view during the drag. Check both themes. Repeat at
-  80 % and 200 % text size. The column grows from 40 em to at most 54 em
-  after the outline appears. It stays within the view.
+  with a picture, code and a table. Set the view to each width in this table.
+  Result: the text column has the width in the table. Allow one point for
+  rounding. The text, the status line and the composer have the same left and
+  right edges. No side has an empty area wider than the side padding.
+
+  | View width | Text size | Text column | Outline |
+  | --- | --- | --- | --- |
+  | 320 | 15 | 275 | no |
+  | 520 | 15 | 475 | no |
+  | 800 | 18 | 746 | no |
+  | 1,200 | 18 | 1,146 | no |
+  | 1,680 | 18 | 1,311 | yes |
+  | 2,400 | 19 | 2,010.5 | yes |
+  | 3,400 | 21 | 2,969.5 | yes |
+  | 5,000 | 22 | 4,549 | yes |
+
+  Drag the panel edge slowly from 1,250 to 1,700 points and back. Result: the
+  outline opens at the left with no sudden move of the text. The lines keep
+  their breaks from 1,296 to 1,611 points. Keep a paragraph in view during the
+  drag. Check both themes. Repeat at 80 %, 150 % and 200 % text size.
 - **CV-22** Set the canvas zoom to 50 %, 100 %, 150 % and 200 %. Result: text
   is sharp at each zoom.
 - **CV-23** Check a closed tool run row `N tool calls`. Result: the row has no
@@ -1346,7 +1358,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   32. Repeat both cases with an empty input field. No action sends input to the test program.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
-  16, 17, 18 and 18 points. The text column is 431, 640, 680, 720 and 972
+  16, 17, 18 and 18 points. The text column is 431, 652, 689, 882 and 1,447
   points wide. The composer frame matches the left and right
   edges of the text column within 1 point. Show a code block with a line of 80
   characters at view widths 688, 740 and 936 points: the code block has no
@@ -3474,12 +3486,11 @@ board for the run before and the run after.
   visible, and zero bytes reach the PTY.
 - **CV-102** Open a Conversation view panel with at least 12 person messages
   (one longer than two outline lines and one containing a bidi override and a
-  control character). Check the panel at view widths 936, 1088, 1089, 1450, and
-  1816 pt at 100 % text size, and at 936 pt at 80 % text size, in dark and
-  light themes. Result: at 936 and 1088 pt (100 %), no outline shows and the
-  panel is pixel-identical to the base; at 1089, 1450, and 1816 pt (100 %) and
-  at 936 pt (80 %), the `Turns` outline sits 3 em to the left of the reading
-  column, the composer, status line, loading row, and **Jump to live** pill
+  control character). Check the panel at view widths 936, 1296, 1457, 1458, and
+  1816 pt at 100 % text size, and at 1250 pt at 80 % text size, in dark and
+  light themes. Result: at 936, 1296, and 1457 pt (100 %), no outline shows;
+  at 1458 and 1816 pt (100 %) and at 1250 pt (80 %), the `Turns` outline sits
+  at the left of the reading column, the composer, status line, loading row, and **Jump to live** pill
   align to the column, and the why strip, find bar, and vertical scroll bar
   keep the full view width. Clicking or pressing `Enter` or `Space` on a row
   smoothly scrolls that turn until the top of its message is near the line of
@@ -3494,8 +3505,8 @@ board for the run before and the run after.
   scroll bar at rest), wheel events over the empty band at its left scroll the
   transcript, dragging from an outline row does not select transcript text,
   hostile characters render as visible escapes, long rows elide after two
-  lines, and crossing the 1088 to 1089 pt step moves x only without re-laying
-  out prose or shifting the reading position. Open the why sheet and click
+  lines, and a drag from 1296 to 1611 pt moves x only, without a new line break
+  in the prose or a shift of the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
   the why strip.
 

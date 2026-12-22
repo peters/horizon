@@ -46,10 +46,10 @@ const OUTLINE_ACCENT_BAR_WIDTH: f32 = 2.0;
 /// leaving clear space for the 2 px accent bar.
 const OUTLINE_TEXT_INSET_EM: f32 = 0.65;
 
-/// Return the outline rect inside `scroll_rect` when wide mode is active.
+/// Return the outline rect inside `scroll_rect` when the view has room for the outline.
 #[must_use]
 pub(super) fn outline_rect_for_scroll_rect(scroll_rect: Rect, metrics: &ConversationMetrics) -> Option<Rect> {
-    let wide = metrics.wide?;
+    let wide = metrics.wide.filter(|wide| wide.outline_width > 0.0)?;
     Some(Rect::from_min_size(
         pos2(scroll_rect.min.x + wide.outline_left, scroll_rect.min.y),
         Vec2::new(wide.outline_width, scroll_rect.height()),

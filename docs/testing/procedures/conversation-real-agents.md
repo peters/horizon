@@ -369,8 +369,8 @@ Applies to: Claude Code, Codex.
    window sizes `1024x700`, `1600x1000` and `2560x1440`, and drag one panel
    narrower and wider while it streams.
 
-   At automatic text size, check that the reading column grows to 972 points
-   and stays centered with the outline. Keep the same paragraph in view as
+   At automatic text size, check that the conversation and the composer fill the
+   panel beside the outline, with equal side padding. Keep the same paragraph in view as
    the lines wrap. Check that the text stays readable in both themes.
 
 ### 6.8 CRA-08: Restart and restore

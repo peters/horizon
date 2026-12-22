@@ -160,16 +160,19 @@ fn wide_view_at_1816_pt_aligns_composer_to_column_and_keeps_full_width_chrome() 
 }
 
 #[test]
-fn composer_edges_equal_column_edges_on_both_sides_of_the_wide_step() {
+fn composer_edges_equal_column_edges_around_the_outline_start_and_at_wide_sizes() {
     // (text size percent, view width, wide expected): one width below and one at
-    // or above the 60.5 em step, at 100 % and at 150 %.
+    // or above the 72 em start of the outline space, at 100 % and at 150 %, and
+    // the widths of a very wide display.
     for (percent, target_view_width, expect_wide) in [
-        (100_u16, 1088.0_f32, false),
-        (100, 1089.0, true),
+        (100_u16, 1295.0_f32, false),
+        (100, 1296.0, true),
         (100, 1450.0, true),
-        (150, 1633.0, false),
-        (150, 1634.0, true),
-        (150, 1816.0, true),
+        (100, 3400.0, true),
+        (100, 5000.0, true),
+        (150, 1943.0, false),
+        (150, 1944.0, true),
+        (150, 2400.0, true),
     ] {
         let (_temp, ctx, mut app) = app_with_flag(true);
         let (panel_id, _writes) = add_capturing_panel(
@@ -190,7 +193,7 @@ fn composer_edges_equal_column_edges_on_both_sides_of_the_wide_step() {
             conv.current().is_some_and(|d| !d.blocks.is_empty())
         });
         let step = |ctx: &egui::Context, app: &mut super::HorizonApp| {
-            let input = raw_input([2000.0, 900.0], None);
+            let input = raw_input([target_view_width + 200.0, 900.0], None);
             let _ = run_app_frame_with_input(ctx, app, input);
         };
         step(&ctx, &mut app);

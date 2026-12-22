@@ -100,7 +100,7 @@ impl VirtualListState {
         let column_width = if raw_width.is_finite() && raw_width > 0.0 {
             raw_width
         } else {
-            metrics.max_column_width
+            metrics.column_width
         };
         let tail_changed = if geometry_changed || hide_changed || doc_changed {
             let changed = self.rebuild_slots(

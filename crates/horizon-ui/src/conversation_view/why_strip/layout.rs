@@ -8,7 +8,6 @@ use horizon_conversation::{BlockId, LaneSummary, WhyAsk, WhyQuestion, WhySummary
 use crate::theme::ResolvedTheme;
 use crate::typeface::{self, Weight};
 
-use super::super::style::ConversationMetrics;
 use super::plan::{
     CachedPlanSection, CachedStripLaneRight, PlanLayoutBuildParams, SHEET_COL_GAP, SHEET_LEFT_COL_WEIGHT,
     SHEET_RIGHT_COL_WEIGHT, SHEET_TWO_COL_MIN_WIDTH, STRIP_MIN_RIGHT_TEXT_WIDTH, STRIP_QUOTE_MIN_SHARE,
@@ -446,13 +445,10 @@ pub(super) fn sheet_layout_key(ui: &Ui, p: &SheetLayoutParams<'_>) -> SheetLayou
 pub(super) fn build_sheet_layout(ui: &Ui, key: SheetLayoutKey, p: &SheetLayoutParams<'_>) -> Option<SheetLayoutCache> {
     let newest = p.summary.newest()?;
     let zoom = p.zoom;
-    let metrics = ConversationMetrics::for_view(p.sheet_width, zoom, p.resolved_theme);
     let edge_w = (EDGE_BAR_WIDTH * zoom).max(2.0);
     let pad_x = SHEET_PAD_X * zoom;
     let pad_y = SHEET_PAD_Y * zoom;
-    let content_width = (p.sheet_width - edge_w - pad_x * 2.0)
-        .max(MIN_CONTENT_WIDTH)
-        .min(metrics.max_column_width);
+    let content_width = (p.sheet_width - edge_w - pad_x * 2.0).max(MIN_CONTENT_WIDTH);
 
     let (two_columns, why_col_width, plan_col_width) =
         sheet_column_widths(p.summary.lane.is_some(), content_width, zoom);

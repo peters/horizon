@@ -1134,27 +1134,41 @@ the full document in each frame and has no block model.
   chunk counts and geometry. An eviction or a change of width can
   require shaping the whole reply.
 - A panel that is not in view does no reader pass for the desktop.
-- The body text size comes from the view width in four whole-point automatic
-  steps (15 points below 688 points, then 16, 17 and 18 points from 688, 731
-  and 774 points) multiplied by the per-panel text size factor (80 % to 200 %,
-  rounded to half points), independent of canvas zoom. The text column starts
-  at up to 40 em of the body text size (720 points at the automatic size).
-  Two layout modes come from one pure geometry source (`ViewColumns` in
+- The conversation and the composer fill the panel. A fixed limit for the line
+  length left large empty areas in a wide panel, so there is no such limit.
+  The text column is the view width less 1.5 em of padding on each side, and
+  less the turn outline when the view has space for it. Three rules keep a
+  wide panel readable:
+  - The body text size comes from the view width: 15 points below 688 points,
+    then 16, 17 and 18 points from 688, 731 and 774 points. Above 1,800 points
+    it grows by one point for each 550 points of width, to at most 22 points.
+    The per-panel text size factor (80 % to 200 %, rounded to half points)
+    multiplies this size. For a factor above 100 % the growth starts at the
+    factor times 1,800 points. The canvas zoom has no effect.
+  - A message of the person uses at most 85 % of the column and at most 64 em.
+    It stays a bubble at the right edge of the column.
+  - A table shares its spare width between its columns.
+
+  All horizontal positions come from one pure geometry source (`ViewColumns` in
   `conversation_view/style.rs`, which holds the results of `text_layout`,
   `column_bounds` and `wide_layout`). The panel body calculates that value one
   time for each frame, gives it to the composer and sends it to the view in
   `ConversationViewOptions::columns`. The view uses it only when the width
-  and text size agree. Below 60.5 em (1,089 points at 100 % text size), the
-  text column sits in the center of the panel. At 60.5 em a 14.5 em turn
-  outline (`conversation_view/outline.rs`) sits 3 em to its left. Half of the
-  extra width goes to the text column until it reaches 54 em (972 points at
-  the automatic size). Split the remaining space equally between the outer
-  margins. Code and tables can extend to the right margin up to 60 em.
+  and text size agree. At 72 em (1,296 points at 100 % text size) space for
+  the turn outline (`conversation_view/outline.rs`) starts to open at the left
+  of the column. The space takes each additional point until it is 17.5 em
+  wide (1,611 points): 14.5 em for the outline and a gap of 3 em. The column
+  keeps its width in this range, so the text does not wrap again. Rows show
+  when the space is at least 9 em (1,458 points). Until 4.5 em the space is
+  equal on the two sides. Then the right part closes while the left part
+  opens, so no width moves the column by a step. Above 1,611 points the column
+  gets each additional point.
   Premeasure, viewport paint, the loading row, the
   composer, the status line, and the **Jump to live** pill all read their
   column x from that one source, while the why strip, the find bar, and the
-  vertical scroll bar keep the view width. At the 60.5 em threshold only the
-  x positions change. Reuse text layout when the wrap width stays the same.
+  vertical scroll bar keep the view width. While the outline
+  opens, only the x positions change. Reuse text layout when the wrap width
+  stays the same.
   The outline keeps the top and bottom of each row (`row_spans`) for one
   galley key. A binary search finds the current row and the first visible
   row. A steady frame skips rows outside the view.
@@ -1164,7 +1178,8 @@ the full document in each frame and has no block model.
   stops one `scroll_pad_top` below the top of the transcript, or the gap to
   the earlier block when that gap is smaller. The code text is
   0.78 em of the body text size, so a code line of 80 characters fits in a
-  column of 40 em.
+  column of 40 em. The why sheet uses the full view width too, less its own
+  padding, because its text edges must agree with the strip above it.
 - Keep the status line above the message field (CONV-18). Leave the
   space for the draft and controls unchanged (CONV-99). In a short
   panel, a line at the selected size can be taller than its space.
@@ -3038,8 +3053,7 @@ sizes a picture from its original pixel dimensions (`original_width` x
 `original_height`), using one shared rule:
 
 - **Inline conversation embed box:** preserve the exact aspect ratio inside the
-  reading column (at most 54 em of the body text size, 972 logical
-  points at the automatic size), never upscale beyond `1` logical point per file
+  reading column, never upscale beyond `1` logical point per file
   pixel (at most `2` screen pixels per file pixel on a 2x display), and bound
   the box height to `[64, 420]` logical points (scaled by the text size of the
   panel). One helper (`embed::image_embed_total_height`

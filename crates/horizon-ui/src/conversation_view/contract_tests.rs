@@ -14,7 +14,7 @@ use horizon_conversation::{
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
-use super::style::{ConversationMetrics, MAX_COLUMN_EM, text_layout, wide_layout};
+use super::style::{ConversationMetrics, text_layout, wide_layout};
 use super::tests::{linked, plain, run_frame, test_ctx};
 use super::{
     BlockAlign, ConversationAction, ConversationView, ConversationViewOptions, ConversationViewOutput, EmbedPainter,
@@ -189,7 +189,7 @@ fn run_borderless(
 }
 
 #[test]
-fn column_grows_with_available_space_and_centers_the_reading_group() {
+fn column_fills_the_view_beside_the_outline_at_every_width() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let doc = doc_with_blocks(vec![Block {
         id: BlockId::new(1),
@@ -199,7 +199,7 @@ fn column_grows_with_available_space_and_centers_the_reading_group() {
     }]);
 
     for width in [
-        476.0_f32, 600.0, 700.0, 740.0, 936.0, 1100.0, 1280.0, 1680.0, 1920.0, 2000.0, 2400.0,
+        320.0_f32, 476.0, 600.0, 700.0, 740.0, 936.0, 1100.0, 1280.0, 1680.0, 1920.0, 2000.0, 2400.0, 3400.0, 5000.0,
     ] {
         for zoom in [0.75_f32, 1.0, 1.5] {
             let ctx = test_ctx();
@@ -215,25 +215,16 @@ fn column_grows_with_available_space_and_centers_the_reading_group() {
             let col = layout.column_rect.expect("column rect measured");
             let expected = text_layout(width, zoom);
             assert!(
-                col.width() <= MAX_COLUMN_EM * expected.body_size + 0.5,
-                "width={width}, factor={zoom}: column width {} exceeded 54 em ({})",
-                col.width(),
-                MAX_COLUMN_EM * expected.body_size
-            );
-            assert!(
                 (col.width() - expected.column_width).abs() <= 1.0,
                 "width={width}, factor={zoom}: column width {} differed from expected {}",
                 col.width(),
                 expected.column_width
             );
-            if (zoom - 1.0).abs() < f32::EPSILON && width >= 774.0 {
-                let target = (720.0 + (width - 1089.0).max(0.0) * 0.5).min(972.0);
-                assert!(
-                    (col.width() - target).abs() <= 1.0,
-                    "width={width}: expected {target}, got {}",
-                    col.width()
-                );
-            }
+            let unused = width - col.width() - wide_layout(width, &expected).map_or(0.0, |wide| wide.outline_width);
+            assert!(
+                unused <= 12.0 * expected.body_size,
+                "width={width}, factor={zoom}: {unused} pt of the view is empty"
+            );
             if let Some(wide) = wide_layout(width, &expected) {
                 let expected_left = layout.scroll_rect.min.x + wide.column_left;
                 assert!(
@@ -384,9 +375,10 @@ fn resizing_with_unchanged_wrap_width_reuses_text_layout() {
 
     let mut view = ConversationView::new(103);
     let options = ConversationViewOptions::default();
+    // The outline opens in this range and takes each additional point of width.
     for widths in [
-        [936.0, 1000.0, 1089.0, 800.0, 774.0],
-        [1680.0, 1816.0, 2400.0, 2000.0, 1593.0],
+        [1296.0, 1350.0, 1450.0, 1611.0, 1300.0],
+        [1611.0, 1500.0, 1400.0, 1320.0, 1296.0],
     ] {
         for _ in 0..2 {
             let _ = run_borderless(&ctx, Vec2::new(widths[0], 600.0), &mut view, &doc, options);
