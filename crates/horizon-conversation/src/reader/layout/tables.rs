@@ -1,6 +1,7 @@
 //! Table and single-column frame normalization shared across agent formats.
 
 mod aligned;
+mod records;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -9,6 +10,7 @@ use super::TABLE_RULE;
 use crate::reader::common::trim_spaces;
 use crate::reader::input::{ReaderLimits, StyleRun, TerminalLine, find_line_runs};
 use crate::reader::raw::RawParagraph;
+use crate::reader::split_words::append_cell_row;
 
 fn is_rule_glyph(ch: char) -> bool {
     matches!(ch, '─' | '━' | '═')
@@ -101,6 +103,8 @@ fn is_table_bottom_border(line: &str) -> bool {
 struct PendingTable {
     lo: usize,
     hi: usize,
+    /// The rows of the terminal have different indents, but the table has one.
+    has_one_indent: bool,
     outer_bordered: bool,
     has_top: bool,
     has_bottom: bool,
@@ -137,16 +141,19 @@ fn is_superseded_redraw_table(prev: &PendingTable, next: &PendingTable, lines: &
 /// Normalize single-column frames and tables in `lines[..end]`.
 ///
 /// Table rows become `| cell | cell |` and rule rows become [`TABLE_RULE`].
+/// With `has_records` the program can draw a wide table as records. It can
+/// also end a row of a cell inside a word.
 #[must_use]
 pub(crate) fn mark_tables_and_frames(
     mut lines: Vec<String>,
     terminal_lines: &[TerminalLine],
     end: usize,
+    has_records: bool,
 ) -> NormalizedTables {
     let marked: Vec<(usize, String)> = (0..end)
         .filter_map(|i| {
-            let rest = lines[i].strip_prefix("● ").or_else(|| lines[i].strip_prefix("⏺ "))?;
-            if is_table_rule(rest) {
+            let rest = after_reply_marker(&lines[i])?;
+            if is_table_rule(rest) || (has_records && records::starts_beside_marker(rest, &terminal_lines[i])) {
                 let prefix: String = lines[i].chars().take(2).collect();
                 Some((i, prefix))
             } else {
@@ -156,7 +163,7 @@ pub(crate) fn mark_tables_and_frames(
         .collect();
 
     for (i, _) in &marked {
-        if let Some(rest) = lines[*i].strip_prefix("● ").or_else(|| lines[*i].strip_prefix("⏺ ")) {
+        if let Some(rest) = after_reply_marker(&lines[*i]) {
             lines[*i] = format!("  {rest}");
         }
     }
@@ -187,7 +194,10 @@ pub(crate) fn mark_tables_and_frames(
         top = close + 1;
     }
 
-    let (in_table, pending_tables) = collect_pending_tables(&lines, terminal_lines, end);
+    let (mut in_table, mut pending_tables) = collect_pending_tables(&lines, terminal_lines, end, has_records);
+    if has_records {
+        collect_records(&lines[..end], terminal_lines, &mut in_table, &mut pending_tables);
+    }
     let has_table_at_start = pending_tables.iter().any(|t| t.lo == 0);
     let trailing_table_start = pending_tables.iter().filter(|t| t.hi + 1 >= end).map(|t| t.lo).min();
     let unstable_from_idx = match (open_frame_start, trailing_table_start) {
@@ -206,7 +216,7 @@ pub(crate) fn mark_tables_and_frames(
                 line.clear();
             }
         } else {
-            emit_table_rows(&lines, table.lo..=table.hi, table.rows.clone(), target, &mut linked);
+            emit_table_rows(&lines, table, target, &mut linked);
         }
     }
 
@@ -225,10 +235,42 @@ pub(crate) fn mark_tables_and_frames(
     }
 }
 
+fn after_reply_marker(line: &str) -> Option<&str> {
+    ["● ", "⏺ ", "• "].iter().find_map(|marker| line.strip_prefix(marker))
+}
+
+fn collect_records(
+    lines: &[String],
+    terminal_lines: &[TerminalLine],
+    in_table: &mut HashSet<usize>,
+    pending_tables: &mut Vec<PendingTable>,
+) {
+    let mut idx = 0;
+    while idx < lines.len() {
+        let found = records::find(lines, terminal_lines, idx).filter(|found| !in_table.contains(&found.rows.start));
+        let Some(found) = found else {
+            idx += 1;
+            continue;
+        };
+        idx = found.rows.end;
+        in_table.extend(found.rows.clone());
+        pending_tables.push(PendingTable {
+            lo: found.rows.start,
+            hi: found.rows.end - 1,
+            has_one_indent: true,
+            outer_bordered: false,
+            has_top: false,
+            has_bottom: false,
+            rows: found.cells,
+        });
+    }
+}
+
 fn collect_pending_tables(
     lines: &[String],
     terminal_lines: &[TerminalLine],
     end: usize,
+    has_records: bool,
 ) -> (HashSet<usize>, Vec<PendingTable>) {
     let mut in_table = HashSet::new();
     let mut pending_tables: Vec<PendingTable> = Vec::new();
@@ -275,11 +317,12 @@ fn collect_pending_tables(
             .map(|i| table_cells(&lines[i], &terminal_lines[i], if boxed { None } else { Some(&starts) }))
             .collect();
         if boxed || wrapped.is_some() {
-            merge_wrapped_rows(&mut rows);
+            merge_wrapped_rows(&mut rows, has_records);
         }
         pending_tables.push(PendingTable {
             lo,
             hi,
+            has_one_indent: false,
             outer_bordered,
             has_top: outer_bordered && is_table_top_border(&lines[lo]),
             has_bottom: outer_bordered && is_table_bottom_border(&lines[hi]),
@@ -291,15 +334,19 @@ fn collect_pending_tables(
 
 fn emit_table_rows(
     plain: &[String],
-    range: std::ops::RangeInclusive<usize>,
-    rows: Vec<Option<Vec<RawParagraph>>>,
+    table: &PendingTable,
     out: &mut [String],
     linked: &mut HashMap<usize, RawParagraph>,
 ) {
     let mut emitted_data_rows = 0usize;
-    for (i, cells) in range.zip(rows) {
-        let lead_len = plain[i].bytes().take_while(|&b| b == b' ').count();
-        let lead = &plain[i][..lead_len];
+    for (i, cells) in (table.lo..=table.hi).zip(table.rows.iter().cloned()) {
+        let indented = if table.has_one_indent {
+            &plain[table.lo]
+        } else {
+            &plain[i]
+        };
+        let lead_len = indented.bytes().take_while(|&b| b == b' ').count();
+        let lead = &indented[..lead_len];
         let Some(cells) = cells else {
             if emitted_data_rows < ReaderLimits::MAX_TABLE_ROWS {
                 out[i] = format!("{lead}{TABLE_RULE}");
@@ -399,7 +446,7 @@ fn frame_close(lines: &[String], top: usize, end: usize) -> Option<usize> {
     None
 }
 
-fn merge_wrapped_rows(rows: &mut [Option<Vec<RawParagraph>>]) {
+fn merge_wrapped_rows(rows: &mut [Option<Vec<RawParagraph>>], splits_words: bool) {
     if rows.len() < 3 {
         return;
     }
@@ -426,8 +473,7 @@ fn merge_wrapped_rows(rows: &mut [Option<Vec<RawParagraph>>]) {
                         if !cell.text.is_empty()
                             && let Some(target) = merged.get_mut(index)
                         {
-                            let sep = if target.text.is_empty() { "" } else { " " };
-                            target.append(cell, sep);
+                            append_cell_row(target, cell, splits_words);
                         }
                     }
                 }

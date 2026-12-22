@@ -14,7 +14,7 @@ use super::agent_common::tail::{drop_agent_tail, has_live_agy_composer};
 use super::agent_common::{full_row_band_bg, parse_result_hook};
 use super::common::trim_right;
 use super::raw::{RawBlockContent, RawDocument};
-use super::{OpenReply, ReaderLimits, TerminalLine, TerminalLines, claude};
+use super::{OpenReply, TerminalLine, TerminalLines, claude, window_start};
 use crate::AgentKind;
 
 /// Columns that each agent program puts before the text of a reply. Tool
@@ -24,7 +24,7 @@ const REPLY_INDENT: usize = 2;
 /// Return the reply that the first line of a cut `input` continues, when the
 /// rows prove one. `doc` is the document of the same input without it.
 pub(super) fn find(kind: AgentKind, input: &TerminalLines, doc: &RawDocument) -> Option<OpenReply> {
-    let start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
+    let start = window_start(kind, input);
     let slice = &input.lines[start..];
     let window_base = input.base_line.saturating_add(start as u64);
     let first_marker = doc

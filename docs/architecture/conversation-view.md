@@ -188,6 +188,15 @@ the next word with the same column rules as the previous line.
    looks at zero extra cells. Without evidence of a cut, it keeps ordinary
    text at the beginning even when a restart changed the line numbers.
 
+   Codex cuts its own replay too (`CONV-153`). It writes only the last part
+   of a long session when it opens the session and when the terminal width
+   changes. One dim notice at the first column is above that part. The first
+   row below the notice can be in the middle of a prompt, a reply or tool
+   output, and the notice touches it. Without a rule, the notice and the rest
+   of the prompt become one block of code from the agent. Start the reader
+   input below the notice, and use the same rules as for each other cut. Do
+   not add rules for the notice itself.
+
    A live terminal can reattach in the middle of a control sequence.
    When its replay reaches the 2 MiB limit, the client checks at most
    the first 256 bytes once. If a synchronized update lost just the
@@ -273,6 +282,30 @@ the next word with the same column rules as the previous line.
    matching heading and record boundaries identify the table. The
    ordinary input box still hides the draft.
 
+   Codex changes the form of a table that is too wide (`CONV-154`). It
+   draws a record for each table row: a label and its value beside it, or
+   the value below the label. Without a rule for this form, the labels and
+   values became one paragraph or a block of code. The reader makes the
+   same table as in a wide terminal, so a change of width does not change
+   the kind of the block. The proof is the style of the labels, the column
+   of the values and the same labels in each record. Two bold rows are not
+   sufficient, because a reply can have two titles with a blank row between
+   them. `tests/codex_table_records.rs` examines both forms, a heading above
+   the table and two bold rows that must stay text. It also compares the
+   full, streamed and paged documents.
+
+   Codex can end a row inside a word, after a slash or a hyphen
+   (`CONV-155`). A space at each join made copied paths incorrect. The
+   reader joins these rows without a space, in text and in table cells.
+   Only the characters at the join and the styles of the two parts are
+   proof, because the terminal does not keep the space at the end of a row.
+   Thus a folder name in the code color before plain text keeps its space,
+   but a space between two plain parts can be lost. The incorrect path was
+   much more frequent in recorded replies than this loss. Claude Code ends
+   a row at a space, so the rule does not apply there.
+   `tests/codex_split_words.rs` reads one reply in two widths and compares
+   the text with the source. It also examines the joins that keep a space.
+
    A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
    applies the link after the Markdown step so the parser cannot change the
    target. The full label must equal the target byte for byte, and the
@@ -313,7 +346,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   attached slash, `@` file, queued-input, bottom-band overlay, and footer rows)
   bounds the trim. Some themes put a neutral RGB foreground on both live and
   submitted prompts. On a neutral full-width RGB band, a bold chevron followed
-  by a plain space of the same neutral foreground marks the live field. A link
+  by a plain space of a neutral foreground marks the live field. The color of
+  the marker is not evidence, because Codex draws it in a color of its own at
+  the max effort. A link
   on that row rules out this match. The bold and dim prefix on a submitted
   turn stays distinct. This keeps the busy timer and queued previews attached
   to the field, so Enter cannot interrupt an active turn through a mistaken
@@ -961,7 +996,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   puts a blank row around each code block and colors all of its characters.
   Claude Code gives inline code one accent color, and code the basic palette.
   A list marker has the color of its space, but the `-` of code has its own
-  color. Do not use these rules for an agent that draws code in a different
+  color. Codex paints strong text bold and in a color. Highlighted code has
+  no such run beside uncolored text, so that row is text. A paragraph can end
+  with a file link, which Codex draws as a title and a path in brackets. A
+  bracket after a path thus ends a long text, as a full stop does.
+  Do not use these rules for an agent that draws code in a different
   form. `tests/text_rows.rs` examines replies of both programs, and it
   examines the document after each streamed row.
 - A syntax-colored code run can start at an indented line that has one code
@@ -1430,7 +1469,7 @@ conversation renderer:
   stays at the same screen pixel in the same frame across any document or
   layout change. While the view follows the tail, new text moves the older text
   up. Text never moves down by itself, except as given in **Stated limits**.
-- **The anchor is the text, not the line (`CONV-153`).** A `BlockId` is a line of
+- **The anchor is the text, not the line (`CONV-156`).** A `BlockId` is a line of
   the terminal log. An agent that clears the scrollback and prints its transcript
   again gives each message a new line. A pin on the line number then moves the
   person to other text. When the ID of the anchor does not continue in the next
@@ -4017,7 +4056,7 @@ and one **Reply** field. A click on its draft focuses that field. Resizing
 with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
 
-For `CONV-153`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
+For `CONV-156`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
 and [CV-150](../testing/procedures/conversation-view.md#66-performance). The
 tests connect a synthetic agent to a real terminal and a real panel body. They
 compare the screen position of each message in consecutive frames, at panel
@@ -4591,7 +4630,11 @@ Compare incremental reads with a full read after each change.
    footer. `special_live_markers_are_the_input_box` checks the draft, the
    status and the reply for both markers.
    `special_markers_need_the_band_and_a_plain_space` keeps a quoted marker
-   in the reply.
+   in the reply. At the max effort, the `›` is bold in a color of its own,
+   and the space after it has the neutral text color. The space is thus the
+   evidence. `a_colored_live_marker_is_the_input_box` checks the draft and
+   the status, and `a_colored_marker_needs_the_band_and_a_plain_neutral_space`
+   checks the limits.
    A different label, a URL
    without OSC 8 and a target that
    fails the HTTPS check stay plain text

@@ -3021,7 +3021,7 @@ board for the run before and the run after.
      Ten identical exchanges without a redraw signal all remain visible.
      Check that each streamed prefix of the overlapping case agrees with
      a fresh read.
-- **CV-150** Measure each movement of the text (`CONV-153`).
+- **CV-150** Measure each movement of the text (`CONV-156`).
   1. Run
      `cargo nextest run -p horizon-ui --success-output immediate -- conversation_jump_tests`.
      Result: all tests pass. Each `JUMPS|` line shows a count of 0.
@@ -3924,6 +3924,48 @@ board for the run before and the run after.
   Select **Copy** on the code block. Check that the copy contains only
   the two commands. Make the panel narrow and check the same reply.
   Repeat with each available reader and on a paired away device.
+- **CV-153** Check the start of a long Codex session (`CONV-153`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_replay_notice`.
+     Result: all tests pass.
+  2. In an isolated test panel of 90 columns, ask Codex for five replies of
+     300 short numbered lines each. Close Codex.
+  3. Start `codex resume --last` in the same panel. Open Terminal and scroll
+     to the first row.
+     Result: the notice `Earlier messages are available` is above the first
+     rows of the replay.
+  4. Open Conversation and scroll to the top.
+     Result: no block contains the notice. The first rows below it are in a
+     reply, or in a prompt of the person when the replay starts in a prompt.
+     They are not a block of code.
+  5. Change the width of the panel to 60 columns. Wait for the replay, then
+     repeat steps 3 and 4.
+     Result: the result is the same. The notice can use two rows.
+- **CV-154** Check a wide Codex table in a narrow panel (`CONV-154`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_table_records`.
+     Result: all tests pass.
+  2. In an isolated test panel of 200 columns, ask Codex for a table of four
+     garden beds with five columns. Ask for a sentence of 20 words in two of
+     the columns.
+     Result: Conversation shows one table with five columns and four rows.
+  3. Change the width of the panel to 90 columns, and then to 60 columns.
+     Open Terminal at each width.
+     Result: Terminal shows a label and a value for each field.
+  4. Open Conversation at each width.
+     Result: the table has the same columns, rows and text as in step 2. The
+     text above and below the table is not in the table.
+- **CV-155** Check paths and words with hyphens at the end of a row (`CONV-155`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_split_words`.
+     Result: all tests pass.
+  2. In an isolated test panel of 70 columns, ask Codex to write a paragraph,
+     a list and a table that contain the path
+     `/work/garden/north-side/tools/beds/water-plan/summer.ts`.
+     Result: Terminal shows the path on two or more rows in one or more places.
+  3. Open Conversation. Select the path in the paragraph, the list and the
+     table, and copy each selection.
+     Result: each copied path is equal to the path in step 2 and has no space.
+  4. Change the width of the panel to 120 columns.
+     Result: the text in Conversation does not change.
+
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
      away mirror, `SYNC-171`) in Conversation view where the agent waits for

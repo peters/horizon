@@ -5,7 +5,8 @@
 //!
 //! - Codex draws a blank row before each code block. It colors each character
 //!   of highlighted code. A row that touches text above it is thus text, and
-//!   text after a fully colored block does not continue the block.
+//!   text after a fully colored block does not continue the block. Strong
+//!   text is bold with a color, and code has no such run beside plain text.
 //! - Claude Code colors the code of a known language with the basic palette. A
 //!   row of plain text with one accent color of the theme is thus text.
 
@@ -132,6 +133,7 @@ fn is_text(out: &[String], lines: &[TerminalLine], part: Range<usize>, context: 
     starts_item(&out[first])
         || is_uncolored_text(&out[first], &lines[first], context)
         || is_linked_title(&lines[first], context)
+        || lines[part.clone()].iter().any(|line| has_strong_text(line, context))
         || prose_row::starts_uncolored(&lines[first], context.prose_color)
             && prose_row::is_prose_paragraph(
                 &out[part.clone()],
@@ -149,6 +151,14 @@ fn is_uncolored_text(row: &str, line: &TerminalLine, context: &CodeContext<'_>) 
     visible_runs(line).all(|(_, run)| prose_row::is_plain_color(run.fg, context.prose_color))
         && body.starts_with(char::is_alphabetic)
         && (body.ends_with([':', '.', '?', '!']) || body.split_whitespace().count() >= MIN_TEXT_WORDS)
+}
+
+/// Strong text has a color and bold cells. Highlighted code has no plain
+/// character beside a colored one.
+fn has_strong_text(line: &TerminalLine, context: &CodeContext<'_>) -> bool {
+    let is_plain = |run: &super::StyleRun| prose_row::is_plain_color(run.fg, context.prose_color);
+    visible_runs(line).any(|(_, run)| is_plain(run))
+        && visible_runs(line).any(|(_, run)| !is_plain(run) && run.attributes.contains(CellAttributes::BOLD))
 }
 
 /// A bold title can hold a link. A code block has no link.

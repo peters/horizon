@@ -1,0 +1,29 @@
+[0;1;2;38;2;224;230;241;48;2;53;56;64m› [0;38;2;224;230;241;48;2;53;56;64mShow /work/garden/north-side/tools/beds/water-plan/summer.ts and the well-kept, hand-[0;48;2;53;56;64m   [0m
+[0;38;2;224;230;241;48;2;53;56;64m  made, slow-growing, half-shaded beds in it [paths][0;48;2;53;56;64m                                      [0m
+[0;48;2;53;56;64m                                                                                          [0m
+
+[0;2m• [0mThe north bed reads its water plan from [0;38;2;166;227;161m/work/garden/north-side/tools/beds/water-plan/[0m
+  [0;38;2;166;227;161msummer.ts[0m before the pump starts. The plan is in the summer file ([0;38;2;166;227;161m/work/garden/north-[0m
+  [0;38;2;166;227;161mside/tools/beds/water-plan/summer.ts:42[0m) and it holds a well-kept, hand-made, slow-
+  growing, frost-resistant, half-shaded, south-facing bed for the year.
+
+  [0;38;2;148;226;213m• [0mOpen [0;38;2;166;227;161m/work/garden/south-side/tools/beds/rest-plan/winter.ts[0m and then [0;38;2;166;227;161m/work/garden/[0m
+    [0;38;2;166;227;161msouth-side/tools/beds/rest-plan/[0m for the files that the shed needs.
+
+  [0;38;2;148;226;213m• [0mRake the pre-sown, half-dry, stone-free, well-watered, wind-sheltered, south-facing
+    beds in [0;38;2;166;227;161mtools/[0m then rest and sow.
+
+[0;1;38;2;249;226;175m   Bed      File                Kind[0m
+  [0;38;2;56;61;70m━━━━━━━  ━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m
+   North    [0;38;2;166;227;161m/work/garden/[0m       a well-kept, hand-made, slow-growing, frost-resistant bed
+            [0;38;2;166;227;161mnorth-side/[0m
+            [0;38;2;166;227;161mtools/beds/[0m
+            [0;38;2;166;227;161mwater-plan/[0m
+            [0;38;2;166;227;161msummer.ts[0m
+  [0;38;2;56;61;70m───────  ──────────────────  ───────────────────────────────────────────────────────────[0m
+   South    [0;38;2;166;227;161m/work/garden/[0m       a half-shaded, south-facing bed that rests
+            [0;38;2;166;227;161msouth-side/[0m
+            [0;38;2;166;227;161mtools/beds/rest-[0m
+            [0;38;2;166;227;161mplan/winter.ts[0m
+
+  That is all.

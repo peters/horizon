@@ -17,6 +17,7 @@ use super::input::{
     inspect_line_runs_from, is_zero_width,
 };
 use super::raw::{RawParagraph, list_item};
+use super::split_words;
 use super::stability::LayoutStability;
 use super::wrap::{WrapInfo, compute_wrap_info_with_min_width};
 
@@ -92,12 +93,13 @@ pub(crate) fn mark_layout<F, T>(
 where
     F: Fn(&[String], &LayoutColors, Option<&mut dyn FnMut(AnswerLine)>) -> T,
 {
-    let normalized = tables::mark_tables_and_frames(plain, terminal_lines, end);
+    let is_set_apart = rules.code_style == CodeStyle::SetApart;
+    let normalized = tables::mark_tables_and_frames(plain, terminal_lines, end, is_set_apart);
     let unstable_from_line = normalized
         .unstable_from_idx
         .map(|idx| window_base.saturating_add(idx as u64));
     let has_table_at_start = normalized.has_table_at_start;
-    let wrap = compute_wrap_info_with_min_width(
+    let mut wrap = compute_wrap_info_with_min_width(
         &normalized.lines,
         terminal_lines,
         end,
@@ -105,6 +107,9 @@ where
         rules.allow_col0_prose,
         rules.min_window_width,
     );
+    if is_set_apart {
+        split_words::mark(&mut wrap, &terminal_lines[..end]);
+    }
     let max_line_width = wrap.max_line_width;
     let earliest_max_line_width_line = wrap
         .earliest_max_line_width_idx

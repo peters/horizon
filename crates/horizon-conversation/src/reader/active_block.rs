@@ -308,7 +308,9 @@ impl ActiveBlock {
             });
             let separator = if use_newline {
                 "\n"
-            } else if is_wrapped && !*is_person && !last_code && last.completes_address(&continuation) {
+            } else if !last_code
+                && (flow == RowFlow::SplitWord || (is_wrapped && !*is_person && last.completes_address(&continuation)))
+            {
                 ""
             } else {
                 " "
@@ -615,7 +617,7 @@ fn should_join_with_newline(
     !prev_is_dash
         && (force_newline
             || match flow {
-                RowFlow::Wrapped => false,
+                RowFlow::Wrapped | RowFlow::SplitWord => false,
                 RowFlow::Authored => true,
                 RowFlow::Unproved => is_standalone(text) || hard_break || (ends_sent && last_len < 72),
             })
