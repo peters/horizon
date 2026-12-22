@@ -359,7 +359,7 @@ fn card_body_gives_up_height_before_the_choices_and_both_scroll_inside() {
             );
             if measure.choices.shown < measure.choices.want - 0.5 {
                 assert!(
-                    measure.body.shown <= super::super::card_space::CARD_BODY_LEAST + 0.5,
+                    measure.body.shown <= measure.body_least() + 0.5,
                     "{what}: the choices scroll only after the body is one line: {:?}",
                     measure.body
                 );
@@ -467,4 +467,17 @@ fn card_height_is_stable_after_it_settles() {
             },
         );
     }
+}
+
+/// Large text in a panel of 320 points. A card that grows as much as the text would cut its
+/// choices and take the lines of the message field.
+#[test]
+fn narrow_panel_with_large_text_keeps_the_choices_and_the_message_field() {
+    let mut panel = CardPanel::new(Card::Question(long_question()), 275.0, 22.5);
+    let res = panel.settle(560.0);
+    panel.assert_composer_inside(&res);
+    let field = res.output.field_rect.expect("the message field must show");
+    assert!(field.height() > 60.0, "the message field has one line: {field:?}");
+    let choices = panel.composer.card_measure().expect("card measure").choices;
+    assert!(choices.shown >= choices.want - 0.5, "the choices are cut: {choices:?}");
 }

@@ -37,12 +37,20 @@ fn key_event(key: Key, modifiers: Modifiers) -> Event {
     }
 }
 
+/// The program of the home panel shows each file that a test puts at [`NEXT_SCREEN`].
+const SHOW_NEXT_SCREENS: &str =
+    "for _ in $(seq 1500); do if [ -f next-screen ]; then cat next-screen; rm next-screen; fi; sleep 0.02; done";
+const NEXT_SCREEN: &str = "next-screen";
+
 fn spawn_home_claude_panel(home_tmp: &tempfile::TempDir, home_ctx: &egui::Context, home_app: &mut HorizonApp) {
     let transcript_path = home_tmp.path().join("claude_bg.bin");
     std::fs::write(&transcript_path, CLAUDE_DONE_WITH_BACKGROUND_SHELL).expect("write transcript");
     let home_term = Terminal::spawn(TerminalSpawnOptions {
         program: "/bin/sh".into(),
-        args: vec!["-c".into(), format!("cat '{}' && sleep 30", transcript_path.display())],
+        args: vec![
+            "-c".into(),
+            format!("stty -echo; cat '{}'; {SHOW_NEXT_SCREENS}", transcript_path.display()),
+        ],
         cwd: Some(home_tmp.path().to_path_buf()),
         rows: 40,
         cols: 120,
@@ -200,8 +208,25 @@ pub(super) struct SyncedAway {
     pub(super) away_app: HorizonApp,
     pub(super) away_panel_id: PanelId,
     pub(super) t0: Instant,
-    _home_tmp: tempfile::TempDir,
+    home_tmp: tempfile::TempDir,
     _home_svc: Arc<Mutex<SyncHomeService>>,
+}
+
+impl SyncedAway {
+    /// Let the program of the home panel paint `screen`, and wait until the home terminal shows `text`.
+    /// The home can tell the away device about the screen before this returns.
+    pub(super) fn show_at_home(&self, screen: &[u8], text: &str) {
+        let written = self.home_tmp.path().join("written-screen");
+        std::fs::write(&written, screen).expect("write screen");
+        std::fs::rename(&written, self.home_tmp.path().join(NEXT_SCREEN)).expect("show screen");
+        let terminal = self.home_app.board.panel(PanelId(1)).and_then(|panel| panel.terminal());
+        let terminal = terminal.expect("home terminal");
+        let until = Instant::now() + Duration::from_secs(5);
+        while !terminal.last_lines_text(40).contains(text) {
+            assert!(Instant::now() < until, "the home terminal never showed {text:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 pub(super) fn synced_away_claude_panel() -> SyncedAway {
@@ -260,7 +285,7 @@ pub(super) fn synced_away_claude_panel() -> SyncedAway {
         away_app,
         away_panel_id,
         t0,
-        _home_tmp: home_tmp,
+        home_tmp,
         _home_svc: home_svc,
     }
 }

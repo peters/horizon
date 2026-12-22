@@ -115,7 +115,7 @@
           "options": [
             {
               "label": "Submit answers",
-              "description": "Tide time: Evening Weather: Foggy",
+              "description": null,
               "selected": true
             },
             {

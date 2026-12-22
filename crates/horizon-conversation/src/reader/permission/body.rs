@@ -1,6 +1,8 @@
 //! Body, command, diff, and dashed-rule extraction helpers for permission prompts.
 
-use crate::model::{DocumentLimits, PermissionPromptCode, PermissionPromptField};
+use crate::model::{
+    DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
+};
 use crate::reader::common::trim_spaces;
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, clamp_utf8};
 
@@ -429,16 +431,21 @@ fn format_plan_line(plain: &str, term: &TerminalLine) -> String {
             continue;
         }
         if is_code_color {
-            if !in_code {
+            // Claude Code can colour the space beside the code. It belongs
+            // to the text, not to the span.
+            let code = slice.trim_matches(' ');
+            let leading = slice.len() - slice.trim_start_matches(' ').len();
+            pending_spaces.push_str(&slice[..leading]);
+            if in_code || !out.is_empty() {
                 out.push_str(&pending_spaces);
-                pending_spaces.clear();
+            }
+            pending_spaces.clear();
+            if !in_code {
                 out.push('`');
                 in_code = true;
-            } else if !pending_spaces.is_empty() {
-                out.push_str(&pending_spaces);
-                pending_spaces.clear();
             }
-            out.push_str(slice);
+            out.push_str(code);
+            pending_spaces.push_str(&slice[leading + code.len()..]);
         } else {
             if in_code {
                 out.push('`');
@@ -660,6 +667,23 @@ pub(super) fn extract_codex_edit_metadata(lines: &[String]) -> Option<(String, P
             value,
         },
     ))
+}
+
+/// Read-only card for a question whose `rows` do not prove the answers. It
+/// shows the rows and opens the terminal.
+pub(crate) fn terminal_question(rows: &[String]) -> PermissionPrompt {
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    PermissionPrompt {
+        kind: PermissionPromptKind::Unknown,
+        title: PermissionPrompt::TERMINAL_QUESTION_TITLE.to_owned(),
+        target: None,
+        environment: None,
+        description: None,
+        fields: Vec::new(),
+        code: build_bounded_code(None, &trim_outer_blank_lines(&rows)),
+        options: Vec::new(),
+        default_option: None,
+    }
 }
 
 pub(super) fn build_bounded_code(language: Option<&str>, lines: &[String]) -> Option<PermissionPromptCode> {

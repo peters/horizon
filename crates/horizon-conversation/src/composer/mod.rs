@@ -298,6 +298,34 @@ impl QuestionCardForm {
         }
     }
 
+    /// Whether `now` can be this same question after the cursor moved or the
+    /// person's own answer was typed.
+    #[must_use]
+    pub fn is_same_question(self, now: Self) -> bool {
+        match (self, now) {
+            (
+                Self::SingleSelect {
+                    option_count,
+                    free_text_option,
+                    tab_count,
+                    active_tab,
+                    ..
+                },
+                Self::SingleSelect {
+                    option_count: now_count,
+                    free_text_option: now_free_text,
+                    tab_count: now_tabs,
+                    active_tab: now_tab,
+                    ..
+                },
+            ) => {
+                (option_count, tab_count, active_tab) == (now_count, now_tabs, now_tab)
+                    && (now_free_text.is_none() || free_text_option == now_free_text)
+            }
+            _ => self.is_same_multi_select(now),
+        }
+    }
+
     /// Whether `now` shows text in the own-answer row that was empty in `self`.
     #[must_use]
     pub fn gained_own_answer(self, now: Self) -> bool {

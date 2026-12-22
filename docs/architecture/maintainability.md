@@ -554,7 +554,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     under `panels/conversation_body/` split picture and embed cache wiring and
     reconciliation (`images.rs`), composer layout reservation and rendering
     (`composer.rs`), click, action, and navigation key helpers (`input.rs`),
-    and the local upload-scope unit test (`tests.rs`), alongside focused UI
+    the current document and live agent state of local panels and mirrors
+    (`live_state.rs`, no painting), and the local upload-scope unit test
+    (`tests.rs`), alongside focused UI
     integration tests in `panels/conversation_tests.rs` and
     `panels/conversation_image_tests.rs`.
     `panels/conversation_paging.rs` (tested in

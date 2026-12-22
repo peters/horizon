@@ -1557,6 +1557,62 @@ a refused or in-flight paste, Escape, arrow keys, and typed characters in the
 terminal mirror) and explicit hook-based `PromptAction::Approve` and
 `PromptAction::Reject` retain their existing keys.
 
+**Messages and own answers (`SYNC-172`).** An away device decides from a
+screen that can be old, and a message and its Enter are separate inputs.
+Before this decision the home accepted each message while a question was open.
+The Enter then chose the option under the cursor. The home also accepted a
+late Enter of a message after a permission prompt or a question opened.
+
+Decision: the home reads the live terminal before each part of a message and
+before its Enter. `panel_input/message_guard.rs` has the rules. A message is a
+bracketed paste, text of two or more characters without control characters, or
+a reply to a hook prompt.
+
+- While a question is open, the home accepts text only for the own-answer row.
+  The number of that row can be in the same write as the paste. It can also
+  arrive directly before the text, or the cursor can be on the row. The number
+  of a different option before a paste causes a refusal of the full write.
+- The home keeps the message open for its Enter for 30 seconds, for each panel
+  and device. The next other input ends this time. The Enter of an ordinary
+  message is refused when a question, a permission prompt or an overlay is
+  open. The Enter of an own answer is refused when that question closed or the
+  cursor is on an option. The screen can show the row late, so for 1 second
+  the same question is sufficient.
+- A reply to a hook prompt can also be the number of an option when the form
+  has only one question.
+- The start of an ordinary message is refused when the input field of the
+  agent already has text. The away device cannot see that text. Without this
+  rule, the agent read the text and the message as one message. A grey
+  suggestion is not text. For 1 second after the Enter of the last message,
+  the screen can still show that message, so the home does not apply the rule.
+  A device can send one line in more than one input, so its own text in the
+  field is permitted until the Enter.
+- After a refused text, its Enter is refused too. A slow network can hold the
+  Enter back. The home therefore compares the times of the sender also: an
+  Enter that the device made less than 1 second after the text belongs to it,
+  for up to 30 seconds. Otherwise a late Enter would answer the prompt that
+  caused the refusal.
+- A refusal writes no byte and gives the reason. The text that arrived before
+  a refused Enter stays in the terminal, and the reason tells the person to
+  look there.
+
+Limits: after **Stop**, an agent can put the stopped message back in its
+field. Then the next message from an away device is refused until a person
+clears the field in the Terminal view. One character without a paste mark is
+a key, because the home cannot know its purpose. Escape, arrows, Tab, Enter without a message and
+Terminal-view input (`SYNC-167`) also stay direct input. The home cannot see a
+prompt that the agent did not paint yet. The waiting Codex notice is not an
+open question, so messages continue to pass there.
+
+Verification: the tests in `panel_input/message_guard/tests.rs` use the
+recorded screens of the three agents. For example,
+`sync_ordinary_message_never_reaches_an_open_question` and
+`sync_enter_of_an_earlier_message_never_answers_a_new_prompt` show the
+refusals. `sync_own_answer_in_separate_inputs_keeps_its_enter` shows the
+normal case. `sync_message_never_joins_the_text_of_the_home_field` shows the
+refusal for a used field and the send after a person cleared it. [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is
+the procedure.
+
 **Terminal-view input (`SYNC-167`).** The home cannot tell from the bytes
 alone whether a bracketed paste comes from the composer or from the
 Terminal view of a mirror. Without a mark, it applied the composer
@@ -1928,8 +1984,8 @@ home to open the form:
   conversation ends with the notice for the same count.
 - The key opens the question form. In the Codex input field the same key moves
   the cursor, and in an open form it selects the next question. It never
-  selects an answer. The person reads the questions in the open form before an
-  answer.
+  selects an answer. The open form then arrives as a question block with its
+  options (CONV-128). The person reads the question before an answer.
 - The capability `conversation-waiting-questions-v1` is in the `Hello` of a home
   that publishes conversations and in the `Welcome` of the hub. A device shows
   the action only when the block has the count and `Welcome` has the

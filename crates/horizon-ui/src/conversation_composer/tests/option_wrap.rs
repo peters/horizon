@@ -2,11 +2,12 @@
 //! card. No part of an approval scope is cut, and no text goes below a key
 //! badge.
 
-use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 use horizon_conversation::{AgentState, ComposerAction, PermissionPrompt, Question, QuestionFocus, QuestionOption};
 
 use super::prompt_card::sample_command_prompt;
 use super::{ComposerProps, ComposerWidgetState, show};
+use crate::conversation_composer::prompt_card::show_prompt_button;
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
@@ -23,6 +24,7 @@ struct PaintedText {
     clip: Rect,
     rows: usize,
     elided: bool,
+    size: f32,
 }
 
 fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<PaintedText>) {
@@ -33,19 +35,20 @@ fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<PaintedText>) {
             clip,
             rows: text.galley.rows.len(),
             elided: text.galley.elided,
+            size: text.galley.job.sections.first().map_or(0.0, |s| s.format.font_id.size),
         }),
         egui::Shape::Vec(shapes) => shapes.iter().for_each(|child| collect(child, clip, out)),
         _ => {}
     }
 }
 
-fn frame(
+fn run(
     ctx: &egui::Context,
     width: f32,
     events: Vec<Event>,
     state: &mut ComposerWidgetState,
     props: &ComposerProps<'_>,
-) -> (Vec<ComposerAction>, Vec<PaintedText>) {
+) -> (Vec<ComposerAction>, Vec<egui::epaint::ClippedShape>) {
     let mut actions = Vec::new();
     let full = ctx
         .run_ui(
@@ -61,8 +64,19 @@ fn frame(
             },
         )
         .discard_textures();
+    (actions, full.shapes)
+}
+
+fn frame(
+    ctx: &egui::Context,
+    width: f32,
+    events: Vec<Event>,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+) -> (Vec<ComposerAction>, Vec<PaintedText>) {
+    let (actions, shapes) = run(ctx, width, events, state, props);
     let mut texts = Vec::new();
-    for clipped in &full.shapes {
+    for clipped in &shapes {
         collect(&clipped.shape, clipped.clip_rect, &mut texts);
     }
     (actions, texts)
@@ -242,6 +256,140 @@ fn question_option_text_wraps_beside_badge_inside_card_in_dark_and_light() {
                 assert!(pair[0].rect.bottom() < pair[1].rect.top());
             }
         }
+    }
+}
+
+const LONG_TITLE: &str = "The new map changes the border of the two outer transects by up to four metres. \
+     How must the change reach the teams that count mussels at the north end this week?";
+
+/// The title is what the person answers. A tall panel shows all of it.
+#[test]
+fn long_question_title_wraps_and_is_cut_only_in_a_short_panel() {
+    let mut question = long_question();
+    question.title = LONG_TITLE.to_owned();
+    for width in [380.0, 520.0, 900.0] {
+        let mut state = ComposerWidgetState::new();
+        let mut props = ComposerProps::new("long_title");
+        props.agent_state = AgentState::Asking;
+        props.question = Some(&question);
+        let (_, texts) = settled(width, &mut state, &props);
+        let title = only(&texts, LONG_TITLE);
+        assert!(title.rows > 1, "{width} pt: {} line", title.rows);
+        assert_whole_and_inside(title, width);
+    }
+    for (body_height, whole) in [(super::card_space::SMALLEST_BODY, false), (900.0, true)] {
+        let mut panel =
+            super::card_space::CardPanel::new(super::card_space::Card::Question(question.clone()), 520.0, 14.0);
+        let res = panel.settle(body_height);
+        let mut texts = Vec::new();
+        for clipped in &res.full.shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        let title = only(&texts, LONG_TITLE);
+        assert_eq!(title.elided, !whole, "body {body_height}");
+        assert_eq!(title.rows > 1, whole, "body {body_height}: {} lines", title.rows);
+    }
+}
+
+/// egui gives the scroll area of the command the space down to the largest
+/// box height. The fade of a command with one line must not use that space.
+#[test]
+fn fade_of_a_long_command_stays_inside_the_command_box() {
+    let mut prompt = long_scope_prompt();
+    let code = prompt.code.as_mut().expect("the sample has a command");
+    code.text = "count ".repeat(80).trim().to_owned();
+    let command = code.text.clone();
+    let mut props = ComposerProps::new("command_fade");
+    props.permission_prompt = Some(&prompt);
+    let mut state = ComposerWidgetState::new();
+    let ctx = egui::Context::default();
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        shapes = run(&ctx, 520.0, Vec::new(), &mut state, &props).1;
+    }
+    let mut texts = Vec::new();
+    let mut fades = Vec::new();
+    for clipped in &shapes {
+        collect(&clipped.shape, clipped.clip_rect, &mut texts);
+        if let egui::Shape::Rect(shape) = &clipped.shape
+            && shape.rect.width() < 7.0
+            && shape.fill.a() > 0
+            && shape.fill.a() < 255
+        {
+            fades.push(shape.rect);
+        }
+    }
+    let line = only(&texts, &command).rect;
+    assert_eq!(fades.len(), 4, "{fades:?}");
+    for fade in fades {
+        assert!(
+            fade.top() >= line.top() - 1.0 && fade.bottom() <= line.bottom() + 1.0,
+            "fade {fade:?} leaves the command line {line:?}"
+        );
+    }
+}
+
+/// The card is a part of the conversation. Its text must not stay small when
+/// the person makes the conversation text larger.
+#[test]
+fn card_text_and_its_boxes_grow_with_the_conversation_text() {
+    let prompt = long_scope_prompt();
+    let question = long_question();
+    let first = question.options[0].label.clone();
+    let paint = |card: (Option<&PermissionPrompt>, Option<&Question>), body_size: f32| {
+        let mut state = ComposerWidgetState::new();
+        let mut props = ComposerProps::new("card_text_size");
+        props.agent_state = AgentState::Asking;
+        props.permission_prompt = card.0;
+        props.question = card.1;
+        props.field_text = super::super::FieldText::for_body_size(body_size, 1.0);
+        settled(900.0, &mut state, &props).1
+    };
+    for (card, needles) in [
+        ((Some(&prompt), None), ["Yes", LONG_REFUSAL, "1"]),
+        ((None, Some(&question)), [question.title.as_str(), first.as_str(), "1"]),
+    ] {
+        let regular = paint(card, 15.0);
+        let large = paint(card, 24.0);
+        for needle in needles {
+            let (before, after) = (only(&regular, needle), only(&large, needle));
+            assert!(
+                (after.size - 1.6 * before.size).abs() < 0.01,
+                "{needle:?}: {} pt beside 15 pt text, {} pt beside 24 pt text",
+                before.size,
+                after.size
+            );
+            assert_whole_and_inside(after, 900.0);
+        }
+    }
+}
+
+#[test]
+fn question_tabs_show_a_check_mark_only_for_an_answered_question() {
+    let mut question = long_question();
+    question.tabs = [("Survey area", true), ("Report", false)]
+        .map(|(title, answered)| horizon_conversation::QuestionTab {
+            title: title.to_owned(),
+            answered,
+        })
+        .into();
+    for active in [None, Some(1)] {
+        question.active_tab = active;
+        let mut state = ComposerWidgetState::new();
+        let mut props = ComposerProps::new("question_tabs");
+        props.agent_state = AgentState::Asking;
+        props.question = Some(&question);
+        let (_, texts) = settled(520.0, &mut state, &props);
+        let line: String = texts
+            .iter()
+            .map(|text| text.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            line.contains("\u{2713} Survey area") && line.contains("Report"),
+            "{line}"
+        );
+        assert!(!line.contains("[ ]") && !line.contains("[x]"), "{line}");
     }
 }
 
@@ -441,4 +589,235 @@ fn queued_card_scrolls_long_text_without_losing_the_action() {
         click_answer(&ctx, &mut state, &props, answer.center()),
         [ComposerAction::OpenQueuedQuestions]
     );
+}
+
+/// `Space` changes the tick of the option under the terminal cursor. The
+/// person must see that option, with a tick and without one.
+#[test]
+fn the_cursor_row_of_a_multi_select_question_shows_with_and_without_a_tick() {
+    let mut question = long_question();
+    question.multi_select = true;
+    question.options[1].selected = true;
+    question.options[2].selected = true;
+    let fill_of = |question: &Question, row: usize| {
+        let mut props = ComposerProps::new("cursor_row");
+        props.agent_state = AgentState::Asking;
+        props.question = Some(question);
+        let mut state = ComposerWidgetState::new();
+        let ctx = egui::Context::default();
+        let _ = run(&ctx, 520.0, Vec::new(), &mut state, &props);
+        let shapes = run(&ctx, 520.0, Vec::new(), &mut state, &props).1;
+        let mut texts = Vec::new();
+        for clipped in &shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        let label = only(&texts, &question.options[row].label).rect;
+        // The option box is the smallest filled box around the label.
+        shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape) if shape.rect.contains_rect(label) => Some((shape.rect.area(), shape.fill)),
+                _ => None,
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("the option has a box")
+            .1
+    };
+    for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        let _guard = with_theme(resolved);
+        for row in 0..3 {
+            question.cursor = None;
+            let plain = fill_of(&question, row);
+            question.cursor = Some(row);
+            assert_ne!(fill_of(&question, row), plain, "row {row} ({resolved:?})");
+        }
+        // The mark does not hide the tick.
+        question.cursor = Some(0);
+        let unticked = fill_of(&question, 0);
+        question.cursor = Some(1);
+        assert_ne!(fill_of(&question, 1), unticked, "{resolved:?}");
+    }
+}
+
+/// The scroll bar of a command or a file change belongs to the edge of its
+/// box. A bar at the end of the longest line stands in the middle of the box.
+#[test]
+fn the_scroll_bar_of_a_tall_command_is_at_the_right_edge_of_its_box() {
+    let mut prompt = long_scope_prompt();
+    let code = prompt.code.as_mut().expect("the sample has a command");
+    code.text = "count mussels\n".repeat(60);
+    let command = code.text.clone();
+    let mut props = ComposerProps::new("command_bar");
+    props.permission_prompt = Some(&prompt);
+    for width in [380.0, 900.0] {
+        let mut state = ComposerWidgetState::new();
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        // The bar opens with a short animation.
+        for _ in 0..20 {
+            shapes = run(&ctx, width, Vec::new(), &mut state, &props).1;
+        }
+        let mut texts = Vec::new();
+        for clipped in &shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        let text = texts
+            .iter()
+            .find(|text| text.text.trim_end() == command.trim_end())
+            .expect("the command is painted");
+        let rects = || {
+            shapes.iter().filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape) => Some(shape.rect),
+                _ => None,
+            })
+        };
+        let bar = rects()
+            .filter(|rect| (rect.width() - 6.0).abs() < 0.5 && rect.height() >= 24.0)
+            .max_by(|a, b| a.right().total_cmp(&b.right()))
+            .expect("a tall command has a scroll bar");
+        let code_box = rects()
+            .filter(|rect| {
+                rect.left() < text.rect.left() && rect.right() > bar.right() && rect.top() <= text.clip.top()
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .expect("the command has a box");
+        let gap = code_box.right() - bar.right();
+        assert!(gap <= 12.0, "{width} pt: the bar is {gap} pt from the edge of its box");
+    }
+}
+
+fn collect_boxes(shape: &egui::Shape, out: &mut Vec<Rect>) {
+    match shape {
+        egui::Shape::Rect(shape) => out.push(shape.rect),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|child| collect_boxes(child, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_short_option_follows_a_wrapped_option_without_an_empty_gap() {
+    const LAST: &str = "No, cancel";
+    let mut prompt = long_scope_prompt();
+    prompt.options[2].label = LAST.to_owned();
+    let mut props = ComposerProps::new("option_wrap_gap");
+    props.agent_state = AgentState::Asking;
+    props.permission_prompt = Some(&prompt);
+    for width in [320.0, 380.0, 520.0] {
+        let mut state = ComposerWidgetState::new();
+        let ctx = egui::Context::default();
+        let _ = run(&ctx, width, Vec::new(), &mut state, &props);
+        let (_, shapes) = run(&ctx, width, Vec::new(), &mut state, &props);
+        let (mut texts, mut boxes) = (Vec::new(), Vec::new());
+        for clipped in &shapes {
+            collect(&clipped.shape, clipped.clip_rect, &mut texts);
+            collect_boxes(&clipped.shape, &mut boxes);
+        }
+        let around = |label: &str| {
+            let text = only(&texts, label).rect;
+            let holds = boxes.iter().filter(|outer| outer.contains_rect(text));
+            *holds
+                .min_by(|a, b| a.area().total_cmp(&b.area()))
+                .unwrap_or_else(|| panic!("{label:?} has no box"))
+        };
+        assert!(only(&texts, PERSISTENT_SCOPE).rows > 1, "the option wraps at {width}");
+        let (wrapped, last) = (around(PERSISTENT_SCOPE), around(LAST));
+        let gap = last.top() - wrapped.bottom();
+        assert!((gap - 6.0).abs() < 0.6, "gap {gap} below the wrapped option at {width}");
+        let card = boxes
+            .iter()
+            .filter(|outer| outer.contains_rect(wrapped.expand(2.0)) && outer.contains_rect(last.expand(2.0)))
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .unwrap_or_else(|| panic!("no card box"));
+        let below = card.bottom() - last.bottom();
+        assert!(below < 16.0, "{below} empty points below the last option at {width}");
+    }
+}
+
+#[test]
+fn second_click_of_a_double_click_does_not_answer_the_next_card() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let first = long_question();
+    let mut second = long_question();
+    second.title = "Which shape?".to_owned();
+    let command = long_scope_prompt();
+    let mut props = ComposerProps::new("double_click");
+    props.agent_state = AgentState::Asking;
+    props.question = Some(&first);
+
+    let mut state = ComposerWidgetState::new();
+    let (ctx, texts) = settled(380.0, &mut state, &props);
+    let target = only(&texts, &first.options[1].label).rect.center();
+    let answer = [ComposerAction::AnswerQuestion { option: 1 }];
+    assert_eq!(click_answer(&ctx, &mut state, &props, target), answer);
+
+    props.question = Some(&second);
+    assert_eq!(click_answer(&ctx, &mut state, &props, target), []);
+    // Each frame has 1/60 s. After the double click time, a click answers.
+    for _ in 0..40 {
+        let _ = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    }
+    assert_eq!(click_answer(&ctx, &mut state, &props, target), answer);
+
+    // The same rule holds when a permission card follows.
+    props.question = None;
+    props.permission_prompt = Some(&command);
+    let _ = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    let (_, texts) = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    let allow = only(&texts, PERSISTENT_SCOPE).rect.center();
+    for _ in 0..40 {
+        let _ = frame(&ctx, 380.0, Vec::new(), &mut state, &props);
+    }
+    let allowed = [ComposerAction::AnswerPermission { option: 1 }];
+    assert_eq!(click_answer(&ctx, &mut state, &props, allow), allowed);
+    assert_eq!(click_answer(&ctx, &mut state, &props, allow), []);
+}
+
+/// A permission needs a pointer click. A key press on an option that has the
+/// keyboard focus must not approve it.
+#[test]
+fn a_key_on_a_focused_permission_option_does_not_answer() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = egui::Context::default();
+    let option = |events| {
+        let mut answered = false;
+        let _ = ctx
+            .run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(380.0, PANEL_HEIGHT))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        answered = show_prompt_button(ui, "Allow", Some("1"), true, true, 340.0);
+                    });
+                },
+            )
+            .discard_textures();
+        answered
+    };
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = option(Vec::new());
+    let _ = option(vec![key(Key::Tab)]);
+    let _ = option(Vec::new());
+    let focused = ctx.memory(egui::Memory::focused).expect("the option has the focus");
+    let target = ctx.read_response(focused).expect("painted option").rect.center();
+    for press in [Key::Space, Key::Enter] {
+        assert!(!option(vec![key(press)]), "{press:?} answered the permission");
+    }
+
+    let button = |pressed| Event::PointerButton {
+        pos: target,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = option(vec![Event::PointerMoved(target), button(true)]);
+    assert!(option(vec![button(false)]), "a pointer click answers");
 }

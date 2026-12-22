@@ -95,6 +95,24 @@ the start screen. The name tells where the terminal cursor is.
 - `tabs-*` is a form with two multi-select questions: the first question,
   its typed answer, its `Next` row, the second question and the last page
   with the answers.
+- `command-60-columns` is a permission prompt for a long shell command at 60
+  columns. The second answer has five rows.
+
+## Codex 0.179.0 questions
+
+The `codex-0-179-0-*.txt` files are screens of Codex 0.179.0 with the SGR
+colors of `tmux capture-pane -e`. The capture writes a color one time for
+many rows, so each row here repeats the color that is active at its start.
+The width is 60 columns when the name says so, and 100 columns otherwise. The
+synthetic requests asked for a color or a fruit. The excerpts omit the start
+screen.
+
+- `queue-after-message` is a waiting question directly below the message.
+- `queue-long-60-columns` is a waiting question with choices of several rows.
+- `form*` is the form after `Shift+Left`. In `form-other-*` the cursor is on
+  the `Other` row, which is empty or holds typed text of one or two rows.
+  `form-first-of-two` and `form-last-of-two` have a position row.
+  `form-answered` is the screen after the answer. See `CONV-128`.
 
 ## Claude Code 2.1.355 code blocks
 

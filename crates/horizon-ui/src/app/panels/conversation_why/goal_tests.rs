@@ -25,7 +25,7 @@ use super::super::super::HorizonApp;
 use super::super::super::bootstrap::configure_fonts;
 use super::super::super::sync::BoardViewMode;
 use super::super::super::test_support::{
-    drawn_texts, end_board_programs, fixture_config, isolate_startup_background_workers, raw_input,
+    drawn_texts, end_board_programs, enter_idle_rest, fixture_config, isolate_startup_background_workers, raw_input,
     run_app_frame_with_input, settle_startup_background_work, test_app_with_config_and_startup,
 };
 use super::super::brief_chrome::GOAL_LINE_HEIGHT;
@@ -615,6 +615,8 @@ fn idle_frames_with_goal_and_summary_do_zero_layouts_and_zero_repaints_closed_an
     let _ = step_frame(&ctx, &mut app, &mut clock, Vec::new());
 
     let assert_quiet_20 = |ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64, label: &str| {
+        // The frames before this point ran in real time, so the FPS meter still owes one refresh.
+        enter_idle_rest(app);
         let strip_builds = app.panel_render_caches.conversation_views[&panel_id]
             .why_strip()
             .strip_layout_rebuilds();

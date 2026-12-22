@@ -1,0 +1,325 @@
+//! The home check of a composer message from an away device (SYNC-172).
+//!
+//! A message and its Enter travel as separate raw inputs, and the away device decides from a screen that can
+//! be old. The home therefore reads the live terminal before each part. An ordinary message must not reach an
+//! open question, permission prompt or overlay, where its Enter chooses the option under the cursor. An own
+//! answer must not reach another option, another prompt or the message field. A new message must not reach a
+//! field that already holds text, because the agent would read both as one message.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use horizon_conversation::composer::{BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
+use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_controls};
+use horizon_conversation::{ComposerError, QuestionCardForm, QuestionFocus};
+use horizon_sync_protocol::{ClientInput, ClientInputPayload, PromptDecision};
+
+use super::{HeldPanelInputs, InputTime, PasteEndKind, classify_paste_chunk_end, update_paste_tail};
+use crate::PanelAgentState;
+use crate::sync::SyncPanelRegistration;
+
+/// How long an Enter from the same device still belongs to the message before it. A slow link can bring the
+/// Enter much later than the text. The next other input of the device ends the pair at once.
+const MESSAGE_ENTER_WINDOW: Duration = Duration::from_secs(30);
+/// How long the screen can still show the option row after the keys of an own answer arrived.
+const ROW_PAINT_TIME: Duration = Duration::from_secs(1);
+/// How long the field can still show the last message after its Enter arrived.
+const FIELD_CLEAR_TIME: Duration = Duration::from_secs(1);
+const MAX_OPEN_MESSAGES: usize = 256;
+
+type SenderKey = (String, String);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// The key that opens the own-answer row arrived. The text comes next.
+    OwnAnswerKey,
+    InPaste,
+    AwaitingEnter,
+}
+
+/// The question that an own answer belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OwnAnswer {
+    question: QuestionCardForm,
+    started_at: Instant,
+}
+
+#[derive(Clone, Debug)]
+struct OpenMessage {
+    stage: Stage,
+    answer: Option<OwnAnswer>,
+    expires_at: Instant,
+    /// The last bytes of an open paste. A chunk can end inside the end mark.
+    tail: Vec<u8>,
+}
+
+/// The messages that wait for their next part, by panel and device.
+#[derive(Default)]
+pub(super) struct OpenMessages {
+    open: HashMap<SenderKey, OpenMessage>,
+    /// When the Enter of the last message went to each panel.
+    entered: HashMap<String, Instant>,
+}
+
+/// One input as a part of a composer message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The first bytes of a paste, after the own-answer key when `key` is set.
+    PasteStart {
+        key: Option<u8>,
+    },
+    PasteRest,
+    /// Text without paste marks. A device can send a message of one line in this form.
+    PlainText,
+    Enter,
+    /// One digit alone: an option, or the key of the own-answer row.
+    Digit(u8),
+    /// A reply to a hook prompt: its text and an Enter.
+    Reply,
+}
+
+impl OpenMessages {
+    /// Take the message that `key` left open, and read `bytes` as its next part or as a new message.
+    fn read(&mut self, key: &SenderKey, bytes: &[u8], now: Instant) -> Option<(Part, Option<OpenMessage>)> {
+        let open = self.open.remove(key).filter(|open| now < open.expires_at);
+        let part = match open.as_ref().map(|open| open.stage) {
+            Some(Stage::InPaste) => Part::PasteRest,
+            Some(Stage::AwaitingEnter) if bytes == SUBMIT_ENTER_BYTES => Part::Enter,
+            _ => new_message(bytes, open.as_ref().is_some_and(|open| open.answer.is_some()))?,
+        };
+        Some((part, open))
+    }
+
+    fn keep(&mut self, key: SenderKey, message: OpenMessage, now: Instant) {
+        self.open.retain(|_, open| now < open.expires_at);
+        if self.open.len() < MAX_OPEN_MESSAGES {
+            self.open.insert(key, message);
+        }
+    }
+
+    fn note_enter(&mut self, panel_id: &str, now: Instant) {
+        self.entered.retain(|_, at| now < *at + FIELD_CLEAR_TIME);
+        if self.entered.len() < MAX_OPEN_MESSAGES {
+            self.entered.insert(panel_id.to_owned(), now);
+        }
+    }
+
+    fn field_can_be_old(&self, panel_id: &str, now: Instant) -> bool {
+        self.entered
+            .get(panel_id)
+            .is_some_and(|at| now < *at + FIELD_CLEAR_TIME)
+    }
+}
+
+fn new_message(bytes: &[u8], in_answer: bool) -> Option<Part> {
+    let (key, text) = match bytes {
+        [digit @ b'1'..=b'9'] if !in_answer => return Some(Part::Digit(*digit)),
+        [digit @ b'1'..=b'9', rest @ ..] if rest.starts_with(BRACKETED_PASTE_START) => (Some(*digit), rest),
+        _ => (None, bytes),
+    };
+    if text.starts_with(BRACKETED_PASTE_START) {
+        return Some(Part::PasteStart { key });
+    }
+    // One character alone can be a key of a prompt. An own answer can have one character.
+    let text = std::str::from_utf8(text).ok()?;
+    let is_text = !text.is_empty() && !text.chars().any(char::is_control);
+    (is_text && (in_answer || text.chars().nth(1).is_some())).then_some(Part::PlainText)
+}
+
+/// Return the reason when the home must not write `input` to `panel` now.
+pub(super) fn refusal(
+    input: &ClientInput,
+    panel: Option<&SyncPanelRegistration>,
+    terminal: Option<&crate::SyncTerminalHandle>,
+    held: &mut HeldPanelInputs,
+    now: Instant,
+) -> Option<String> {
+    let key = (input.target_panel_id.clone(), input.device_id.clone());
+    let time = InputTime {
+        arrived: now,
+        sent_at_ms: input.created_at_ms,
+    };
+    let (part, open, bytes) = match &input.payload {
+        Some(ClientInputPayload::RawBytes(_)) if input.direct_terminal_input => {
+            held.messages.open.remove(&key);
+            return None;
+        }
+        Some(ClientInputPayload::RawBytes(bytes)) => {
+            if let Some(detail) = held.check_refused_paste_continuation(&key.0, &key.1, bytes, time) {
+                held.messages.open.remove(&key);
+                return Some(detail);
+            }
+            let read = held.messages.read(&key, bytes, now);
+            let (part, open) = match read {
+                Some(read) => read,
+                None if held.is_composer_paste_input(&key.0, &key.1, bytes, now) => (Part::PasteRest, None),
+                None => return None,
+            };
+            (part, open, bytes.as_slice())
+        }
+        Some(ClientInputPayload::PromptAction(action)) if action.decision == PromptDecision::ReplyText as i32 => {
+            (Part::Reply, None, action.reply_text.as_bytes())
+        }
+        _ => return None,
+    };
+    let (state, field) = live_screen(panel?, terminal?)?;
+    let starts_message = match part {
+        Part::PasteStart { .. } | Part::Reply => true,
+        // A device can send one line in more than one input. Its own text is then in the field.
+        Part::PlainText => open.is_none(),
+        Part::PasteRest | Part::Enter | Part::Digit(_) => false,
+    };
+    let field = if starts_message && !held.messages.field_can_be_old(&key.0, now) {
+        field
+    } else {
+        AgentInputField::Unavailable
+    };
+    let (answer, tail) = open.map_or((None, Vec::new()), |open| (open.answer, open.tail));
+    match verdict(part, bytes, state, &field, answer, now) {
+        Ok(answer) => {
+            if matches!(part, Part::Enter | Part::Reply) {
+                held.messages.note_enter(&key.0, now);
+            }
+            if let Some((stage, tail)) = next_stage(part, bytes, tail, answer) {
+                let expires_at = now + MESSAGE_ENTER_WINDOW;
+                let message = OpenMessage {
+                    stage,
+                    answer,
+                    expires_at,
+                    tail,
+                };
+                held.messages.keep(key, message, now);
+            }
+            None
+        }
+        Err(error) => {
+            let detail = error.to_string();
+            match part {
+                Part::PlainText => held.refuse_enter_of_plain_text(key, detail.clone(), time),
+                Part::PasteStart { .. } | Part::PasteRest | Part::Enter => {
+                    held.record_refused_paste(&key.0, &key.1, bytes, detail.clone(), time);
+                }
+                Part::Digit(_) | Part::Reply => {}
+            }
+            Some(detail)
+        }
+    }
+}
+
+/// What the message waits for after `part` went to the terminal, with the last bytes of an open paste.
+fn next_stage(part: Part, bytes: &[u8], mut tail: Vec<u8>, answer: Option<OwnAnswer>) -> Option<(Stage, Vec<u8>)> {
+    match part {
+        Part::Digit(_) => answer.map(|_| (Stage::OwnAnswerKey, Vec::new())),
+        Part::PlainText => Some((Stage::AwaitingEnter, Vec::new())),
+        Part::PasteStart { .. } | Part::PasteRest => match classify_paste_chunk_end(&tail, bytes) {
+            PasteEndKind::EndsWithEnd => Some((Stage::AwaitingEnter, Vec::new())),
+            PasteEndKind::ContainsEndWithTrailing => None,
+            PasteEndKind::NotEnded => {
+                update_paste_tail(&mut tail, bytes);
+                Some((Stage::InPaste, tail))
+            }
+        },
+        Part::Enter | Part::Reply => None,
+    }
+}
+
+/// Whether `part` may go to an agent in `state`. Returns the own answer that it belongs to.
+fn verdict(
+    part: Part,
+    bytes: &[u8],
+    state: PanelAgentState,
+    field: &AgentInputField,
+    answer: Option<OwnAnswer>,
+    now: Instant,
+) -> Result<Option<OwnAnswer>, ComposerError> {
+    if let Part::Digit(digit) = part {
+        return Ok(match state {
+            PanelAgentState::QuestionOpen(question) if question.free_text_digit() == Some(digit) => Some(OwnAnswer {
+                question,
+                started_at: now,
+            }),
+            _ => None,
+        });
+    }
+    let kind = crate::RemoteTerminalInputKind::ComposerSubmit;
+    crate::validate_remote_raw_bytes_with_input_field(state, kind, field, false)?;
+    let question = match state {
+        PanelAgentState::QuestionOpen(question) if question != QuestionCardForm::Queued => question,
+        // The question of this own answer closed. The text would become a message to the agent.
+        _ if answer.is_some() || matches!(part, Part::PasteStart { key: Some(_) }) => {
+            return Err(ComposerError::SubmitStateChanged);
+        }
+        _ => return Ok(None),
+    };
+    let on_own_answer = question.focus() == QuestionFocus::OwnAnswer;
+    let new_answer = Some(OwnAnswer {
+        question,
+        started_at: now,
+    });
+    match part {
+        Part::PasteStart { key: Some(key) } if question.free_text_digit() == Some(key) => Ok(new_answer),
+        Part::PasteStart { key: None } | Part::PlainText if answer.is_some() => Ok(answer),
+        Part::PasteStart { key: None } | Part::PlainText if on_own_answer => Ok(new_answer),
+        // The rest of a paste chooses nothing. Without its end mark the agent would read later keys as text.
+        Part::PasteRest => Ok(answer),
+        Part::Enter => match answer {
+            Some(answer) if is_on_answer_row(answer, question, now) => Ok(None),
+            Some(_) => Err(ComposerError::SubmitStateChanged),
+            None => Err(ComposerError::QuestionRequiresChoice),
+        },
+        Part::Reply if on_own_answer || reply_names_the_option(bytes, question) => Ok(None),
+        _ => Err(ComposerError::QuestionRequiresChoice),
+    }
+}
+
+/// Whether the Enter of `answer` submits that answer. The program reads the keys in order, so directly after
+/// them the cursor is on the own-answer row, also when the screen does not show it yet.
+fn is_on_answer_row(answer: OwnAnswer, now_open: QuestionCardForm, now: Instant) -> bool {
+    match now_open.focus() {
+        QuestionFocus::OwnAnswer => true,
+        // The text field of Agy hides its question, so the reader has no parsed form for it.
+        _ if now_open == QuestionCardForm::Fallback => true,
+        _ => now.duration_since(answer.started_at) < ROW_PAINT_TIME && answer.question.is_same_question(now_open),
+    }
+}
+
+/// Whether the reply is the number of an option in a form that has only this question. In a form with more
+/// questions, the Enter after the number would answer the next one.
+fn reply_names_the_option(reply: &[u8], form: QuestionCardForm) -> bool {
+    let QuestionCardForm::SingleSelect {
+        option_count,
+        tab_count: 0 | 1,
+        ..
+    } = form
+    else {
+        return false;
+    };
+    matches!(reply.trim_ascii(), [digit] if (0..option_count).any(|option| form.option_digit(option) == Some(*digit)))
+}
+
+/// The state of the agent and the text of its input field, from one copy of the live screen.
+fn live_screen(
+    panel: &SyncPanelRegistration,
+    terminal: &crate::SyncTerminalHandle,
+) -> Option<(PanelAgentState, AgentInputField)> {
+    let kind = crate::sync::conversation::agent_kind_from_sync_panel(panel.summary.kind)?;
+    let mut tracker = crate::ConversationScrollTracker::default();
+    let snapshot = terminal.extract_conversation_snapshot(&mut tracker);
+    let is_alternate_screen = snapshot.is_alternate_screen();
+    let (document, field) = if is_alternate_screen {
+        (None, AgentInputField::Unavailable)
+    } else {
+        let extracted = snapshot.into_terminal_lines_with_hrows();
+        let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
+        let field = extract_agent_controls(kind, &extracted.lines, screen_start).input_field;
+        (
+            Some(horizon_conversation::document::build(kind, &extracted.lines, None)),
+            field,
+        )
+    };
+    let state = crate::derive_agent_state(document.as_ref(), terminal.process_life(), is_alternate_screen);
+    Some((state, field))
+}
+
+#[cfg(test)]
+mod tests;

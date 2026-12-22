@@ -2,9 +2,12 @@
 
 use super::LineFormatBodyOutput;
 use super::codex_question_form::CodexQuestionForm;
+use super::codex_queue_form::CodexQueueForm;
 use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
 use crate::reader::input::TerminalLine;
-use crate::reader::permission::{AgyForm, AgyFormContent, extract_trailing_permission, open_agy_form};
+use crate::reader::permission::{
+    AgyForm, AgyFormContent, extract_trailing_permission, open_agy_form, terminal_question,
+};
 use crate::reader::raw::{RawBlock, RawBlockContent, RawQuestionState, RawStatus};
 
 pub(crate) enum TailCard {
@@ -29,6 +32,20 @@ impl TailCard {
             return Self::Question {
                 start,
                 question: RawQuestionState::Parsed(form),
+            };
+        }
+        if kind == AgentKind::Codex
+            && let Some(CodexQueueForm { start, rows, form }) = CodexQueueForm::read(terminal, lines)
+        {
+            return match form {
+                Some(form) => Self::Question {
+                    start,
+                    question: RawQuestionState::Parsed(form),
+                },
+                None => Self::Permission {
+                    prompt: (start, terminal_question(&lines[rows])),
+                    is_proved: true,
+                },
             };
         }
         if kind == AgentKind::Agy

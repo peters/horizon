@@ -270,3 +270,36 @@ All tests must pass. Check these results.
    working, card, or offline-cache states.
 6. An older home that omits field `16` / `15` leaves `prompt_suggestion` as
    `None`, and an older away client ignores the additive fields.
+
+### CONVO-SYNC-10: Messages and own answers against the live home screen (`SYNC-172`)
+
+```bash
+cargo nextest run -p horizon-core -- message_guard
+```
+
+All tests must pass. Then do this check with a home, an away desktop with
+**Full access**, and a test folder that has no private data.
+
+1. On the home, start Claude Code. Ask it for one question with three options.
+2. On the away desktop, type `Fig` as your own answer on the card and send it.
+   Result: the agent receives `Fig` as the answer. It selects no option.
+3. Ask for one more question. While the agent works, write a message on the
+   away desktop. Send it at the moment that the question opens. Do this step
+   five times.
+   Result: each message goes to the agent as a message before the question, or
+   the away desktop shows why it did not go. No message selects an option.
+4. Ask for one more question. Answer it in the terminal of the home. Then send
+   an answer from the old card on the away desktop before the card closes.
+   Result: the agent receives one answer only. The late answer does not become
+   a message.
+5. On the home, open the Terminal view and type `left over`. Do not press
+   Enter. On the away desktop, write a message and send it.
+   Result: the agent receives nothing. The away desktop shows that the
+   terminal input field is not empty. The message is in the composer again.
+   Clear the field on the home and send again. The agent receives the message
+   one time, without `left over`.
+6. Make a permission prompt open on the home at the moment that you send a
+   message from the away desktop (`CONV-163`).
+   Result: the prompt stays open. The away desktop shows the reason of the
+   home, and the message is in the composer again.
+7. Do steps 1 to 6 with Codex and with Agy.

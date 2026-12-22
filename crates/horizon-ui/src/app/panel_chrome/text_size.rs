@@ -535,7 +535,7 @@ mod tests {
         let expected = [
             "14.5 pt",
             "16 pt",
-            "15 to 18 pt",
+            "15 to 22 pt",
             "20 pt",
             "22.5 pt",
             "27 pt",
@@ -555,7 +555,7 @@ mod tests {
             labels,
             vec!["80 %", "90 %", "Auto", "110 %", "125 %", "150 %", "175 %", "200 %"]
         );
-        assert_eq!(format_auto_range(), "15 to 18 pt");
+        assert_eq!(format_auto_range(), "15 to 22 pt");
         assert_eq!(format_points(18.0), "18 pt");
         assert_eq!(format_points(22.5), "22.5 pt");
     }

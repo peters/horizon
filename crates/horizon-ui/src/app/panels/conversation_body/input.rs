@@ -11,6 +11,7 @@ use horizon_core::{Panel, PanelId};
 use super::super::super::sync::file_download::{PendingSentFileAction, find_sent_file_embed};
 use super::images::{ConversationEmbedOpener, PanelConversationImageCache, local_panel_asset_roots};
 use crate::conversation_composer::ComposerWidgetState;
+use crate::conversation_composer::enter_order::OpenCard;
 use crate::conversation_view::{
     ConversationAction, EmbedOpenPolicy, NavKeyContext, classify_nav_key, embed_open_disabled_reason,
 };
@@ -130,19 +131,25 @@ pub(super) fn claim_field_keys(
     composer: &mut ComposerWidgetState,
     nav: NavKeyContext,
     takes_message: Option<bool>,
+    card: OpenCard<'_>,
 ) -> bool {
     // A view change can leave the other view's keyboard widget focused for
     // this frame. Honor a pending field request without making a new one
     // while an unrelated widget owns the keyboard.
-    let Some(takes_message) = takes_message.filter(|_| {
-        nav.panel_active
-            && !nav.model_picker_open
-            && !egui::Popup::is_any_open(ui.ctx())
-            && (!nav.other_widget_focused || composer.wants_focus())
-    }) else {
-        composer.keep_waiting_text();
+    let available = nav.panel_active
+        && !nav.model_picker_open
+        && !egui::Popup::is_any_open(ui.ctx())
+        && (!nav.other_widget_focused || composer.wants_focus());
+    let Some(takes_message) = takes_message.filter(|_| available) else {
+        if available && nav.composer_focused && card.is_open() {
+            order_card_keys(ui, composer, card);
+        } else {
+            composer.keep_waiting_text();
+        }
         return false;
     };
+    // The first text of an empty draft takes the shortcuts away from the keys after it.
+    let starts_draft = !composer.waiting_for_paste() && composer.draft.is_empty_or_whitespace();
     let ordered = nav.composer_focused && !composer.waiting_for_paste();
     // With an empty draft, Enter selects an option of an open prompt.
     let ordered = ordered && (takes_message || !composer.draft.text.trim().is_empty());
@@ -152,7 +159,9 @@ pub(super) fn claim_field_keys(
     }
     let (held, later) = ui.input_mut(|input| {
         composer.enter.resume(&mut input.events);
-        let later = ordered && composer.enter.split(&mut input.events, pass);
+        let mut later = ordered && composer.enter.split(&mut input.events, pass);
+        later |= starts_draft && composer.enter.split_after_text(&mut input.events, pass, OpenCard::NONE);
+        let dropped = !nav.composer_focused && composer.enter.drop_waiting_enter();
         let mut edit = std::mem::take(&mut composer.received_native_paste);
         let mut enter = false;
         let mut handoff = false;
@@ -193,12 +202,33 @@ pub(super) fn claim_field_keys(
                 )
             });
         }
-        (held, later)
+        (held || dropped, later)
     });
     if later {
         ui.ctx().request_repaint();
     }
     held
+}
+
+/// An open card shares the keys with the field for a typed answer. The text of
+/// a frame comes first: Enter and the option keys after it never choose an option.
+fn order_card_keys(ui: &Ui, composer: &mut ComposerWidgetState, card: OpenCard<'_>) {
+    let pass = ui.ctx().cumulative_pass_nr();
+    if composer.enter.is_late(pass) {
+        composer.keep_waiting_text();
+    }
+    let starts_draft = composer.draft.is_empty_or_whitespace();
+    let later = ui.input_mut(|input| {
+        composer.enter.resume(&mut input.events);
+        if starts_draft {
+            composer.enter.split_after_text(&mut input.events, pass, card)
+        } else {
+            composer.enter.split(&mut input.events, pass)
+        }
+    });
+    if later {
+        ui.ctx().request_repaint();
+    }
 }
 
 fn is_conversation_nav_terminal_event(event: &TerminalInputEvent, filter_escape: bool) -> bool {

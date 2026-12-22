@@ -110,17 +110,12 @@ fn render_question_tabs(
                     typeface::format(&tab_font, theme::FG_DIM(), Weight::Regular),
                 );
             }
-            let label = if tab.answered {
-                format!("[x] {}", tab.title)
-            } else {
-                format!("[ ] {}", tab.title)
-            };
             let (color, weight) = if question.active_tab == Some(idx) {
                 (theme::FG(), Weight::Semibold)
             } else {
                 (theme::FG_DIM(), Weight::Regular)
             };
-            job.append(&label, 0.0, typeface::format(&tab_font, color, weight));
+            job.append(&tab.label(), 0.0, typeface::format(&tab_font, color, weight));
         }
         if !question.review.is_empty() || question.active_tab == Some(question.tabs.len()) {
             job.append(

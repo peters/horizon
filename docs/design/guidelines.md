@@ -465,6 +465,10 @@ egui's normal or `.strong()` (a bolder rendering of the same family).
 | 10 - 10.5 | strong for captions | Upper-case section captions ("STORAGE"), key hints, palette section headers | `FG_DIM` |
 | 8.5 - 9 | normal or strong | Micro labels: fps unit | state color / `FG_DIM` |
 
+Permission cards, plan cards and question cards in the conversation use the
+sizes of this table at 15-point conversation text. Above 15 points they grow in
+the same proportion as that text.
+
 Terminal and code fonts:
 
 | Surface | Family and size |
@@ -996,10 +1000,12 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   700 px it uses one column in order Started with, Why, Plan, Earlier. Plan
   rows are plain display text, not links. Panels with an empty summary or with
   the flag off omit the strip and keep their exact layout.
-- Conversation turn outline: in wide Conversation views (at least 60.5 em wide,
-  1,089 pt at 100 % text size), a 14.5 em outline sits 3 em to the left of the
-  reading column. Center both as a group. The column grows from 40 to 54 em
-  with half the extra width. Header `Turns` uses the code
+- Conversation width: the transcript, the status line, the cards and the
+  composer fill the panel. The side padding is 1.5 em. Do not center a narrow
+  column in a wide panel.
+- Conversation turn outline: in wide Conversation views (at least 81 em wide,
+  1,458 pt at 100 % text size), an outline of at most 14.5 em sits at the left
+  padding, with a gap of at most 3 em before the reading column. Header `Turns` uses the code
   header label style (`0.72 * body_size` proportional Medium, `muted_text`),
   with its top aligned to `scroll_pad_top`. Each loaded `Person` turn renders
   at `0.83 * body_size`, line height `1.45`, row gap `0.9 * body_size`, capped

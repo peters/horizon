@@ -22,7 +22,7 @@ use super::composer::{
 };
 use super::images::{PanelComposerAttachmentImageCache, resolve_composer_attachment_thumbs};
 use super::input::primary_press_inside;
-use super::panel_process_life_and_alt_screen;
+use super::live_state::{inactive_mirror_state, panel_process_life_and_alt_screen};
 use crate::conversation_composer::{self, ComposerFrameLayout, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::{ViewColumns, ViewPlacement};
 use crate::terminal_widget::stop_guard_now;
@@ -108,7 +108,7 @@ pub(in crate::app::panels) fn show_fallback_composer(
 
 /// The home can report an exit or a wait before the terminal grid changes.
 fn fallback_agent_state(panel: &Panel, remote: Option<ConversationFallback>) -> PanelAgentState {
-    if let Some(state) = super::inactive_mirror_state(remote) {
+    if let Some(state) = inactive_mirror_state(remote) {
         return state;
     }
     let (process_life, alternate_screen) = match remote {
@@ -175,7 +175,10 @@ struct DockPlan {
 fn plan_dock(ui: &Ui, panel: &Panel, composer: &mut ComposerWidgetState, state: &ComposerDockState<'_>) -> DockPlan {
     let body_rect = ui.available_rect_before_wrap();
     let zoom = panel.conversation_text_size().factor();
-    let columns = ViewColumns::for_view(body_rect.width(), zoom).placed(ViewPlacement::of(ui.ctx(), body_rect));
+    // The terminal above has no turn outline, so the composer has the whole width.
+    let columns = ViewColumns::for_view(body_rect.width(), zoom)
+        .without_outline()
+        .placed(ViewPlacement::of(ui.ctx(), body_rect));
     let field_text = FieldText::for_body_size(columns.layout.body_size, ui.ctx().pixels_per_point());
     let (composer_inner_x_min, composer_inner_x_max) = composer_inner_horizontal_bounds(body_rect, &columns);
     let planned_layout = composer.plan_frame_layout(

@@ -466,8 +466,9 @@ pub fn plan_message_submit(
                 let Some(digit) = form.free_text_digit() else {
                     return Err(ComposerError::QuestionRequiresChoice);
                 };
-                // On the own-answer row Claude Code takes the digit as text.
-                let digit_is_text = kind == Some(AgentKind::Claude) && form.focus() == QuestionFocus::OwnAnswer;
+                // On the own-answer row Claude Code and Codex take the digit as text.
+                let digit_is_text = matches!(kind, Some(AgentKind::Claude | AgentKind::Codex))
+                    && form.focus() == QuestionFocus::OwnAnswer;
                 (!digit_is_text).then_some(digit)
             }
             QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => {

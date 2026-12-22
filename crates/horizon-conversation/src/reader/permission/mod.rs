@@ -7,6 +7,7 @@
 
 mod agy;
 mod body;
+mod codex_screens;
 mod rows;
 
 use crate::model::{
@@ -28,6 +29,7 @@ use body::{
 use rows::{has_question_frame, join_wrapped_labels, without_command_gutter};
 
 pub(crate) use agy::{AgyForm, AgyFormContent, open_agy_form};
+pub(crate) use body::terminal_question;
 
 const TAIL_SCAN_LIMIT: usize = 80;
 
@@ -93,7 +95,9 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
             }
         }
         AgentKind::Codex => {
-            if let Some((rel_start, overlay)) = parse_codex_agent_overlay(tail) {
+            if let Some((rel_start, overlay)) =
+                parse_codex_agent_overlay(tail).or_else(|| codex_screens::open_screen(tail))
+            {
                 return Some((tail_start + rel_start, overlay));
             }
             if let Some((rel_start, prompt)) = parse_codex_permission(tail, term_tail) {

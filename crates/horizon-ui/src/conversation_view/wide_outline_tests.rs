@@ -8,8 +8,7 @@ use horizon_conversation::{
 };
 
 use super::style::{
-    COLUMN_EM, MAX_COLUMN_EM, OUTLINE_EM, OUTLINE_GAP_EM, STAGE_MAX_EM, ViewColumns, column_bounds, text_layout,
-    wide_layout,
+    COLUMN_EM, OUTLINE_EM, OUTLINE_GAP_EM, OUTLINE_START_EM, ViewColumns, column_bounds, text_layout, wide_layout,
 };
 use super::{ConversationView, ConversationViewOptions, HistoryExtentInput, ScrollToBlock};
 use crate::test_egui::{DiscardTextures as _, with_theme};
@@ -92,97 +91,91 @@ fn raw_input(size: Vec2, time: f64, events: Vec<Event>) -> RawInput {
 }
 
 #[test]
-fn wide_layout_matches_section_1_table_and_steps() {
-    for w in [0.0_f32, 600.0, 936.0, 1088.0, f32::NAN, f32::INFINITY] {
+fn wide_layout_gives_all_width_beside_the_outline_to_the_column() {
+    for w in [0.0_f32, 520.0, 800.0, 1200.0, 1295.0, f32::NAN, f32::INFINITY] {
         let layout = text_layout(w, 1.0);
-        assert!(wide_layout(w, &layout).is_none(), "width {w} should not be wide");
+        assert!(
+            wide_layout(w, &layout).is_none(),
+            "width {w} has no space for the outline"
+        );
     }
 
+    // (view width, outline left, outline width, column left, column width)
     let expected = [
-        (1089.0_f32, 27.0_f32, 261.0_f32, 342.0_f32, 720.0_f32, 720.0_f32),
-        (1100.0, 29.75, 261.0, 344.75, 725.5, 728.25),
-        (1450.0, 117.25, 261.0, 432.25, 900.5, 990.75),
-        (1680.0, 196.5, 261.0, 511.5, 972.0, 1080.0),
-        (1816.0, 264.5, 261.0, 579.5, 972.0, 1080.0),
-        (2400.0, 556.5, 261.0, 871.5, 972.0, 1080.0),
+        (1680.0_f32, 27.0_f32, 261.0_f32, 342.0_f32, 1311.0_f32),
+        (1816.0, 27.0, 261.0, 342.0, 1447.0),
+        (2400.0, 28.5, 275.5, 361.0, 2010.5),
+        (3400.0, 31.5, 304.5, 399.0, 2969.5),
+        (5000.0, 33.0, 319.0, 418.0, 4549.0),
     ];
-    for (w, o_left, o_w, c_left, c_w, stage_w) in expected {
+    for (w, o_left, o_w, c_left, c_w) in expected {
         let layout = text_layout(w, 1.0);
         let wide = wide_layout(w, &layout).unwrap_or_else(|| panic!("width {w} must be wide"));
+        for (name, got, want) in [
+            ("outline_left", wide.outline_left, o_left),
+            ("outline_width", wide.outline_width, o_w),
+            ("column_left", wide.column_left, c_left),
+            ("column_width", wide.column_width, c_w),
+        ] {
+            assert!((got - want).abs() < 1e-2, "w={w}: {name}={got}, expected {want}");
+        }
         assert!(
-            (wide.outline_left - o_left).abs() < 1e-3,
-            "w={w}: outline_left={}",
-            wide.outline_left
-        );
-        assert!(
-            (wide.outline_width - o_w).abs() < 1e-3,
-            "w={w}: outline_width={}",
-            wide.outline_width
-        );
-        assert!(
-            (wide.column_left - c_left).abs() < 1e-3,
-            "w={w}: column_left={}",
-            wide.column_left
-        );
-        assert!(
-            (wide.column_width - c_w).abs() < 1e-3,
-            "w={w}: column_width={}",
-            wide.column_width
-        );
-        assert!(
-            (wide.stage_width - stage_w).abs() < 1e-3,
-            "w={w}: stage_width={}",
-            wide.stage_width
-        );
-        assert!(
-            (wide.column_left - (wide.outline_left + (OUTLINE_EM + OUTLINE_GAP_EM) * layout.body_size)).abs() < 1e-3
+            (wide.column_left - (wide.outline_left + (OUTLINE_EM + OUTLINE_GAP_EM) * layout.body_size)).abs() < 1e-2
         );
     }
 
-    // 80 %: body_size = 14.5 -> step = 60.5 * 14.5 = 877.25 (936 is wide).
-    assert!(wide_layout(877.0, &text_layout(877.0, 0.8)).is_none());
-    assert!(wide_layout(877.25, &text_layout(877.25, 0.8)).is_some());
-    assert!(wide_layout(936.0, &text_layout(936.0, 0.8)).is_some());
-
-    // 150 %: body_size = 27.0 -> step = 60.5 * 27.0 = 1633.5.
-    assert!(wide_layout(1633.0, &text_layout(1633.0, 1.5)).is_none());
-    assert!(wide_layout(1634.0, &text_layout(1634.0, 1.5)).is_some());
-
-    // 200 %: body_size = 36.0 -> step = 60.5 * 36.0 = 2178.0.
-    assert!(wide_layout(2177.0, &text_layout(2177.0, 2.0)).is_none());
-    assert!(wide_layout(2178.0, &text_layout(2178.0, 2.0)).is_some());
+    // The start follows the text size: 72 em at 80 %, 150 % and 200 %.
+    for (factor, start) in [(0.8_f32, 1044.0_f32), (1.5, 1944.0), (2.0, 2592.0)] {
+        assert!(wide_layout(start - 1.0, &text_layout(start - 1.0, factor)).is_none());
+        assert!(wide_layout(start, &text_layout(start, factor)).is_some());
+    }
 }
 
+/// The view has no empty area: the margins are the side padding, and the rest
+/// is the outline with its gap and the column.
 #[test]
-fn wide_layout_shares_extra_width_and_keeps_columns_in_bounds() {
+fn every_view_width_is_filled_and_no_width_moves_the_column_by_a_step() {
     for factor in [0.8, 1.0, 1.25, 1.5, 2.0] {
-        let mut prev: Option<super::style::WideLayout> = None;
-        for w in 680_u16..=3200 {
+        let mut prev: Option<(f32, f32, f32)> = None;
+        for w in 200_u16..=5120 {
             let width = f32::from(w);
             let layout = text_layout(width, factor);
-            let Some(wide) = wide_layout(width, &layout) else {
-                assert!(width < 60.5 * layout.body_size);
-                continue;
-            };
-            assert_eq!(wide.column_width, layout.column_width);
-            assert!(wide.column_width >= COLUMN_EM * layout.body_size);
-            assert!(wide.column_width <= MAX_COLUMN_EM * layout.body_size);
-            assert!(wide.stage_width >= wide.column_width);
-            assert!(wide.stage_width <= STAGE_MAX_EM * layout.body_size);
-            assert!(wide.column_left + wide.stage_width <= width - layout.side_pad);
-            assert_eq!(wide.outline_left, width - wide.column_left - wide.column_width);
-            if let Some(p) = prev {
-                assert!(wide.outline_left >= p.outline_left);
-                assert!(wide.column_left >= p.column_left);
-                assert!(wide.column_width >= p.column_width);
-                assert!(wide.stage_width >= p.stage_width);
+            let em = layout.body_size;
+            let (left, column) = column_bounds(width, &layout);
+            let right = width - left - column;
+            let label = format!("factor={factor} width={w}");
+            assert!(right >= layout.side_pad - 1e-2, "{label}: right margin {right}");
+            // Half of a space that is too small for the outline may stay at the right.
+            assert!(
+                right <= layout.side_pad + 3.0 * em + 1e-2,
+                "{label}: right margin {right}"
+            );
+            if let Some(wide) = wide_layout(width, &layout) {
+                assert!(wide.column_width >= COLUMN_EM * em, "{label}");
+                if wide.outline_width > 0.0 {
+                    assert!(
+                        (right - layout.side_pad).abs() < 1e-2,
+                        "{label}: the column ends at the padding"
+                    );
+                } else {
+                    assert!(left <= layout.side_pad + 9.0 * em, "{label}: left margin {left}");
+                }
+            } else {
+                assert!(width < OUTLINE_START_EM * em, "{label}");
+                assert!((left - layout.side_pad).abs() < 1e-2, "{label}: left margin {left}");
             }
-            prev = Some(wide);
+            if let Some((prev_em, prev_left, prev_column)) = prev
+                && (prev_em - em).abs() < f32::EPSILON
+            {
+                assert!((left - prev_left).abs() <= 2.1, "{label}: left {prev_left} -> {left}");
+                assert!(
+                    column >= prev_column - 1e-2,
+                    "{label}: column {prev_column} -> {column}"
+                );
+                assert!(column - prev_column <= 1.1, "{label}: column {prev_column} -> {column}");
+            }
+            prev = Some((em, left, column));
         }
-        assert_eq!(
-            prev.map(|w| w.column_width),
-            Some(MAX_COLUMN_EM * text_layout(3200.0, factor).body_size)
-        );
     }
 }
 
@@ -248,75 +241,63 @@ fn rule_c_column_loading_status_and_jump_pill_share_column_x_in_wide_mode() {
 }
 
 #[test]
-fn step_from_1088_to_1089_moves_x_only_with_zero_prose_relayout_and_stable_anchor() {
+fn outline_opens_with_zero_prose_relayout_and_a_stable_anchor() {
     let _guard = with_theme(ResolvedTheme::Dark);
     let ctx = Context::default();
     let mut view = ConversationView::new(77);
     let doc = make_doc(20, 1);
     let options = ConversationViewOptions::default();
-    let size_1088 = vec2(1088.0, 700.0);
-    let size_1089 = vec2(1089.0, 700.0);
+    let start = vec2(1296.0, 700.0);
 
-    let _ = run_view_frame(
-        &ctx,
-        &mut view,
-        &doc,
-        size_1088,
-        options,
-        raw_input(size_1088, 0.0, vec![]),
-    );
+    let _ = run_view_frame(&ctx, &mut view, &doc, start, options, raw_input(start, 0.0, vec![]));
     let mid_block = doc.blocks[20].id;
     assert_eq!(
         view.scroll_to_block(mid_block, super::BlockAlign::Top),
         ScrollToBlock::Scheduled
     );
-    let _ = run_view_frame(
-        &ctx,
-        &mut view,
-        &doc,
-        size_1088,
-        options,
-        raw_input(size_1088, 0.1, vec![]),
-    );
-    let out_before = run_view_frame(
-        &ctx,
-        &mut view,
-        &doc,
-        size_1088,
-        options,
-        raw_input(size_1088, 0.2, vec![]),
-    );
+    let _ = run_view_frame(&ctx, &mut view, &doc, start, options, raw_input(start, 0.1, vec![]));
+    let before = run_view_frame(&ctx, &mut view, &doc, start, options, raw_input(start, 0.2, vec![]));
     let scroll_before = view.scroll_offset_y();
-    let height_before = out_before.total_height;
-    let first_before = out_before.first_visible_block;
-    let col_before = view.last_layout().column_rect.expect("col at 1088");
+    let col_before = view.last_layout().column_rect.expect("column at 1296 pt");
     assert!(view.outline_state().last_outline_rect().is_none());
+    assert!((col_before.min.x - 27.0).abs() <= 1.0);
 
-    let out_after = run_view_frame(
-        &ctx,
-        &mut view,
-        &doc,
-        size_1089,
-        options,
-        raw_input(size_1089, 0.3, vec![]),
-    );
-    let col_after = view.last_layout().column_rect.expect("col at 1089");
-
-    assert!((col_before.min.x - 184.0).abs() <= 1.0);
-    assert!((col_after.min.x - 342.0).abs() <= 1.0);
-    assert!((col_after.width() - col_before.width()).abs() <= 0.5);
-    assert_eq!(
-        view.last_frame_shaped_galleys(),
-        0,
-        "no prose galley may be laid out again at the step"
-    );
-    assert!(
-        (out_after.total_height - height_before).abs() <= 0.5,
-        "no block height may change at the step"
-    );
-    assert_eq!(out_after.first_visible_block, first_before);
-    assert!((view.scroll_offset_y() - scroll_before).abs() <= 0.5);
-    assert!(view.outline_state().last_outline_rect().is_some());
+    let mut time = 0.3;
+    let mut left = col_before.min.x;
+    let mut outline_seen_at = None;
+    for width in (1300_u16..=1610).step_by(10) {
+        let size = vec2(f32::from(width), 700.0);
+        let after = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, time, vec![]));
+        time += 0.02;
+        let col = view.last_layout().column_rect.expect("column rect");
+        assert!((col.width() - col_before.width()).abs() <= 0.5, "width {width}");
+        assert!(
+            col.min.x >= left - 0.1 && col.min.x - left <= 21.0,
+            "width {width}: column {left} -> {}",
+            col.min.x
+        );
+        left = col.min.x;
+        assert_eq!(
+            view.last_frame_shaped_galleys(),
+            0,
+            "width {width}: no prose galley may be laid out again while the outline opens"
+        );
+        assert!(
+            (after.total_height - before.total_height).abs() <= 0.5,
+            "width {width}: no block height may change"
+        );
+        assert_eq!(after.first_visible_block, before.first_visible_block, "width {width}");
+        assert!((view.scroll_offset_y() - scroll_before).abs() <= 0.5, "width {width}");
+        if let Some(outline) = view.outline_state().last_outline_rect() {
+            outline_seen_at.get_or_insert(width);
+            assert!(
+                outline.max.x < col.min.x,
+                "width {width}: the outline must not touch the column"
+            );
+        }
+    }
+    assert_eq!(outline_seen_at, Some(1460), "the outline shows when its rows have room");
+    assert!((left - 341.0).abs() <= 1.5, "column left {left} at the open outline");
 }
 
 #[test]
@@ -349,7 +330,7 @@ fn outline_build_cost_is_zero_on_same_revision_and_incremental_on_new_turn() {
     let ctx = Context::default();
     let mut view = ConversationView::new(99);
     let mut doc = make_doc(8, 1);
-    let size = vec2(1450.0, 720.0);
+    let size = vec2(1680.0, 720.0);
     let options = ConversationViewOptions::default();
 
     let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.0, vec![]));
@@ -394,7 +375,7 @@ fn outline_wheel_isolation_from_transcript() {
     let ctx = Context::default();
     let mut view = ConversationView::new(123);
     let doc = make_doc(40, 1);
-    let size = vec2(1450.0, 500.0);
+    let size = vec2(1680.0, 500.0);
     let options = ConversationViewOptions::default();
 
     let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.0, vec![]));
@@ -469,7 +450,7 @@ fn outline_drag_does_not_start_transcript_selection() {
     let ctx = Context::default();
     let mut view = ConversationView::new(124);
     let doc = make_doc(15, 1);
-    let size = vec2(1450.0, 500.0);
+    let size = vec2(1680.0, 500.0);
     let options = ConversationViewOptions::default();
 
     let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.0, vec![]));
@@ -536,7 +517,7 @@ fn outline_click_and_keyboard_scroll_to_turn_and_current_row_follows_scroll() {
     let ctx = Context::default();
     let mut view = ConversationView::new(321);
     let doc = make_doc(15, 1);
-    let size = vec2(1450.0, 600.0);
+    let size = vec2(1680.0, 600.0);
     let options = ConversationViewOptions::default();
 
     let _ = run_view_frame(&ctx, &mut view, &doc, size, options, raw_input(size, 0.0, vec![]));
@@ -642,7 +623,7 @@ fn wheel_up_over_empty_outline_band_scrolls_transcript_and_leaves_tail() {
     let doc = agent_doc(40, 1);
     // Live output arrives on the same frame as the wheel.
     let grown_doc = agent_doc(43, 2);
-    let size = vec2(1450.0, 500.0);
+    let size = vec2(1680.0, 500.0);
     let options = ConversationViewOptions::default();
 
     for frame in 0..3_u8 {
@@ -655,7 +636,7 @@ fn wheel_up_over_empty_outline_band_scrolls_transcript_and_leaves_tail() {
     assert!(offset_before > 100.0, "the fixture must overflow the viewport");
 
     let layout = text_layout(size.x, 1.0);
-    let wide = wide_layout(size.x, &layout).expect("wide mode at 1450 pt");
+    let wide = wide_layout(size.x, &layout).expect("wide mode at 1680 pt");
     let over_outline_band = pos2(wide.outline_left + wide.outline_width * 0.5, size.y * 0.5);
     let _ = run_view_frame(
         &ctx,
@@ -703,7 +684,7 @@ fn current_outline_row_stays_in_view_after_text_size_change() {
     let ctx = Context::default();
     let mut view = ConversationView::new(323);
     let doc = make_doc(40, 1);
-    let size = vec2(1900.0, 600.0);
+    let size = vec2(2600.0, 600.0);
     let options = ConversationViewOptions::default();
     let larger = ConversationViewOptions { zoom: 1.5, ..options };
     let over_column = pos2(size.x * 0.5, size.y * 0.5);
@@ -761,10 +742,10 @@ fn steady_and_pointer_only_frames_do_not_walk_all_outline_rows() {
     let ctx = Context::default();
     let mut view = ConversationView::new(324);
     let mut doc = make_doc(200, 1);
-    let size = vec2(1450.0, 720.0);
+    let size = vec2(1680.0, 720.0);
     let options = ConversationViewOptions::default();
     let layout = text_layout(size.x, 1.0);
-    let wide = wide_layout(size.x, &layout).expect("wide mode at 1450 pt");
+    let wide = wide_layout(size.x, &layout).expect("wide mode at 1680 pt");
     let over_outline = pos2(wide.outline_left + 40.0, size.y * 0.5);
     let over_column = pos2(wide.column_left + 40.0, size.y * 0.5);
 
@@ -820,20 +801,105 @@ fn steady_and_pointer_only_frames_do_not_walk_all_outline_rows() {
 
 #[test]
 fn view_columns_are_reused_only_for_the_same_width_and_text_size() {
-    let given = ViewColumns::for_view(1450.0, 1.0);
-    assert_eq!(ViewColumns::resolve(Some(given), 1450.0, 1.0, None), given);
+    let given = ViewColumns::for_view(1680.0, 1.0);
+    assert_eq!(ViewColumns::resolve(Some(given), 1680.0, 1.0, None), given);
     assert_eq!(
         ViewColumns::resolve(Some(given), 1000.0, 1.0, None),
         ViewColumns::for_view(1000.0, 1.0),
         "geometry of another width must not be used"
     );
     assert_eq!(
-        ViewColumns::resolve(Some(given), 1450.0, 1.5, None),
-        ViewColumns::for_view(1450.0, 1.5),
+        ViewColumns::resolve(Some(given), 1680.0, 1.5, None),
+        ViewColumns::for_view(1680.0, 1.5),
         "geometry of another text size must not be used"
     );
-    assert_eq!(ViewColumns::resolve(None, 1450.0, 1.0, None), given);
-    let layout = text_layout(1450.0, 1.0);
-    assert_eq!(given.wide, wide_layout(1450.0, &layout));
-    assert_eq!(given.column_left, column_bounds(1450.0, &layout).0);
+    assert_eq!(ViewColumns::resolve(None, 1680.0, 1.0, None), given);
+    let layout = text_layout(1680.0, 1.0);
+    assert_eq!(given.wide, wide_layout(1680.0, &layout));
+    assert_eq!(given.column_left, column_bounds(1680.0, &layout).0);
+}
+
+/// The space of the outline opens only when there is a turn to list. An agent that started
+/// without a message of the person would show an empty area at the left.
+#[test]
+fn text_has_the_space_of_the_outline_until_the_person_writes() {
+    let mut view = ConversationView::new(77);
+    let mut doc = make_doc(0, 1);
+    doc.blocks
+        .push(agent_block(1, "The survey started on its own schedule."));
+
+    for (width, zoom) in [(320.0, 1.0), (1200.0, 1.0), (1680.0, 1.0), (5000.0, 1.0), (3400.0, 1.5)] {
+        let columns = view.columns_for_document(&doc, HistoryExtentInput::default(), width, zoom);
+        let side_pad = columns.layout.side_pad;
+        assert_eq!(columns.wide, None, "{width} pt");
+        assert!((columns.column_left - side_pad).abs() < 0.01, "{width} pt");
+        assert!(
+            (columns.layout.column_width - (width - 2.0 * side_pad)).abs() < 0.01,
+            "{width} pt: {columns:?}"
+        );
+        let other = ViewColumns::resolve(Some(columns), width + 40.0, zoom, None);
+        assert_eq!(other.wide, None, "another width keeps the choice for the outline");
+        assert_eq!(ViewColumns::resolve(Some(columns), width, zoom, None), columns);
+    }
+
+    doc.blocks.push(person_block(3, "Count the north end again."));
+    doc.revision = 2;
+    let with_turn = view.columns_for_document(&doc, HistoryExtentInput::default(), 1680.0, 1.0);
+    assert_eq!(with_turn, ViewColumns::for_view(1680.0, 1.0));
+
+    doc.blocks.truncate(1);
+    doc.revision = 3;
+    assert_eq!(
+        view.columns_for_document(&doc, HistoryExtentInput::default(), 1680.0, 1.0),
+        with_turn,
+        "a message that leaves the loaded part does not change the width"
+    );
+
+    // The agent prints its transcript again. The last page has no message of the person.
+    let next = |has_more_above| HistoryExtentInput {
+        history_generation: 1,
+        has_more_above,
+        ..HistoryExtentInput::default()
+    };
+    assert_eq!(
+        view.columns_for_document(&doc, next(true), 1680.0, 1.0),
+        with_turn,
+        "a part of the new history does not prove that the person did not write"
+    );
+    assert_eq!(
+        view.columns_for_document(&doc, next(false), 1680.0, 1.0).wide,
+        None,
+        "a complete new history without a message has no outline"
+    );
+}
+
+/// The first message opens the outline in the painted view and moves the text column one time.
+#[test]
+fn first_message_opens_the_outline_in_the_painted_view() {
+    let ctx = Context::default();
+    let mut view = ConversationView::new(78);
+    let mut doc = make_doc(0, 1);
+    doc.blocks
+        .push(agent_block(1, "The survey started on its own schedule."));
+    let size = vec2(1680.0, 900.0);
+    let paint = |view: &mut ConversationView, doc: &ConversationDocument, time: f64| {
+        let columns = view.columns_for_document(doc, HistoryExtentInput::default(), size.x, 1.0);
+        let options = ConversationViewOptions {
+            columns: Some(columns),
+            ..ConversationViewOptions::default()
+        };
+        let _ = run_view_frame(&ctx, view, doc, size, options, raw_input(size, time, vec![]));
+        columns.layout.column_width
+    };
+    let before = paint(&mut view, &doc, 0.0);
+    assert!(view.outline_state().last_outline_rect().is_none());
+
+    doc.blocks.push(person_block(3, "Count the north end again."));
+    doc.revision = 2;
+    let after = paint(&mut view, &doc, 0.1);
+    assert!(view.outline_state().last_outline_rect().is_some());
+    assert!(
+        before > after + 200.0,
+        "column {before} before the message, {after} after it"
+    );
 }

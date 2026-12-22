@@ -47,9 +47,7 @@ pub(super) const fn can_descend_container(depth: usize) -> bool {
 /// `column_width`.
 #[must_use]
 pub(super) fn person_bubble_horizontal_metrics(column_width: f32, metrics: &ConversationMetrics) -> (Margin, f32) {
-    let max_bubble_width = (column_width * metrics.person_max_width_ratio)
-        .max(80.0)
-        .min(column_width);
+    let max_bubble_width = metrics.person_bubble_width(column_width);
     let margin = metrics.person_bubble_margin(column_width);
     let inner_max_width = (max_bubble_width - margin.sum().x).max(MIN_CONTAINER_WRAP_WIDTH);
     (margin, inner_max_width)

@@ -611,7 +611,7 @@ fn escape_closes_text_size_menu_and_non_conversation_ignores_palette_commands() 
     let _ = click_at(&ctx, &mut app, auto_rect.center());
     let open = frame(&ctx, &mut app, Vec::new());
     assert!(
-        find_exact_text_rect(&open, "15 to 18 pt").is_some(),
+        find_exact_text_rect(&open, "15 to 22 pt").is_some(),
         "open menu must show Auto range"
     );
 
@@ -627,7 +627,7 @@ fn escape_closes_text_size_menu_and_non_conversation_ignores_palette_commands() 
         }],
     );
     assert!(
-        find_exact_text_rect(&after_escape, "15 to 18 pt").is_none(),
+        find_exact_text_rect(&after_escape, "15 to 22 pt").is_none(),
         "Escape must close the text size menu"
     );
 

@@ -371,6 +371,34 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
         "q9-border-under-footer.json",
         "Adds the option under the terminal cursor of a multi-select question",
     ),
+    (
+        "q12-review-color.json",
+        "Shows each answer one time, in its review row and not again in the first choice",
+    ),
+    (
+        "q14-review-colors.json",
+        "Shows each answer one time, in its review row and not again in the first choice",
+    ),
+    (
+        "q15-review-text.json",
+        "Shows each answer one time, in its review row and not again in the first choice",
+    ),
+    (
+        "q17-review-shapes.json",
+        "Shows each answer one time, in its review row and not again in the first choice",
+    ),
+    (
+        "q7-review.json",
+        "Shows each answer one time, in its review row and not again in the first choice",
+    ),
+    (
+        "claude-question-multi-review.json",
+        "Shows each answer one time, in its review row and not again in the first choice",
+    ),
+    (
+        "claude-question-mq-review.json",
+        "Shows each answer one time, in its review row and not again in the first choice",
+    ),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare

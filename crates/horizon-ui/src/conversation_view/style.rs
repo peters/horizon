@@ -5,25 +5,33 @@
 
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color as TerminalColor, NamedColor};
+use egui::emath::GuiRounding;
 use egui::{Color32, CornerRadius, FontId, Margin, Stroke};
 use horizon_conversation::TokenClass;
 
 use crate::theme::{self, ResolvedTheme};
 
-/// Baseline measure for automatic type sizes and the start of the wide layout.
+/// Baseline measure for the automatic text size of a view up to
+/// [`AUTO_BODY_GROWTH_START`].
 pub const COLUMN_EM: f32 = 40.0;
 
-/// Maximum line length for prose. Code and tables can use the wider stage.
-pub const MAX_COLUMN_EM: f32 = 54.0;
-
-/// Width of the turn outline in wide mode, in em of the body size.
+/// Width of the open turn outline, in em of the body size.
 pub const OUTLINE_EM: f32 = 14.5;
 
-/// Space between the turn outline and the reading column, in em of the body size.
+/// Space between the open turn outline and the reading column, in em of the body size.
 pub const OUTLINE_GAP_EM: f32 = 3.0;
 
-/// Maximum width of a wide code block or table in wide mode, in em of the body size.
-pub const STAGE_MAX_EM: f32 = 60.0;
+/// View width at which space for the turn outline starts to open, in em of the
+/// body size. The reading column of a narrower view fills the view.
+pub const OUTLINE_START_EM: f32 = 72.0;
+
+/// Space left of the reading column at which the outline has room for readable
+/// rows, in em of the body size. The outline is hidden in a smaller space.
+const OUTLINE_SHOW_EM: f32 = 9.0;
+
+/// Widest message of the person, in em of the body size. A longer message
+/// wraps, so that it stays a bubble at the right edge of a wide column.
+pub const PERSON_MAX_EM: f32 = 64.0;
 
 /// Mean width of a character of prose in the UI face, in em of the body size,
 /// with the loss at the end of a wrapped line; a 40 em column holds about 83 characters.
@@ -32,13 +40,21 @@ pub const PROSE_CHAR_EM: f32 = 0.48;
 /// Horizontal scroll padding on each side, in em of the body size.
 pub const SIDE_PAD_EM: f32 = 1.5;
 
-const WIDE_THRESHOLD_EM: f32 = COLUMN_EM + OUTLINE_EM + OUTLINE_GAP_EM + 2.0 * SIDE_PAD_EM;
-
 /// Minimum automatic body text size in points.
 pub const AUTO_BODY_MIN: f32 = 15.0;
 
-/// Maximum automatic body text size in points.
-pub const AUTO_BODY_MAX: f32 = 18.0;
+/// Automatic body text size in points of a view of usual width.
+const AUTO_BODY_REGULAR: f32 = 18.0;
+
+/// Maximum automatic body text size in points, for a very wide view.
+pub const AUTO_BODY_MAX: f32 = 22.0;
+
+/// View width at 100 % text at which the automatic size grows above
+/// [`AUTO_BODY_REGULAR`]. The outline is fully open below this width.
+const AUTO_BODY_GROWTH_START: f32 = 1800.0;
+
+/// Additional view width for one more point of text above the start of the growth.
+const AUTO_BODY_GROWTH_WIDTH: f32 = 550.0;
 
 /// Body size that the `N * metrics.zoom` literals were drawn for.
 pub const DESIGN_BODY: f32 = 14.0;
@@ -71,8 +87,6 @@ pub struct TextLayout {
     pub zoom: f32,
     /// Horizontal scroll padding on each side.
     pub side_pad: f32,
-    /// Reading column width in a wide view.
-    pub max_column_width: f32,
     /// Reading column width in this view.
     pub column_width: f32,
 }
@@ -85,66 +99,82 @@ pub fn auto_body_size(view_width: f32) -> f32 {
     }
     (view_width / (COLUMN_EM + 2.0 * SIDE_PAD_EM))
         .floor()
-        .clamp(AUTO_BODY_MIN, AUTO_BODY_MAX)
+        .clamp(AUTO_BODY_MIN, AUTO_BODY_REGULAR)
+}
+
+/// Points of text to add to [`auto_body_size`] in a very wide view. Larger text
+/// needs more width before it grows, so the text size and the space for the
+/// outline never change at the same width.
+fn wide_body_growth(view_width: f32, factor: f32) -> f32 {
+    if !view_width.is_finite() {
+        return 0.0;
+    }
+    ((view_width / factor.max(1.0) - AUTO_BODY_GROWTH_START) / AUTO_BODY_GROWTH_WIDTH)
+        .clamp(0.0, AUTO_BODY_MAX - AUTO_BODY_REGULAR)
 }
 
 /// Compute the body size and reading column geometry for `view_width` and `text_factor`.
 #[must_use]
 pub fn text_layout(view_width: f32, text_factor: f32) -> TextLayout {
     let factor = clamp_zoom(text_factor);
-    let body_size = (auto_body_size(view_width) * factor * 2.0).round() / 2.0;
-    let zoom = body_size / DESIGN_BODY;
+    let auto_size = auto_body_size(view_width) + wide_body_growth(view_width, factor);
+    let body_size = (auto_size * factor * 2.0).round() / 2.0;
     let side_pad = SIDE_PAD_EM * body_size;
     let finite_width = if view_width.is_finite() { view_width } else { 0.0 };
-    // Share the extra width between the column and the outer margins. At the
-    // outline threshold the wrap width stays fixed, so the text does not jump.
-    let extra = (finite_width - WIDE_THRESHOLD_EM * body_size).max(0.0);
-    let max_column_width = (COLUMN_EM * body_size + extra * 0.5).min(MAX_COLUMN_EM * body_size);
-    let column_width = (finite_width - 2.0 * side_pad).max(80.0).min(max_column_width);
+    let column_width = finite_width - 2.0 * side_pad - outline_opening(finite_width, body_size);
     TextLayout {
         body_size,
-        zoom,
+        zoom: body_size / DESIGN_BODY,
         side_pad,
-        max_column_width,
-        column_width,
+        column_width: column_width.max(80.0),
     }
 }
 
-/// Horizontal geometry of a wide conversation view (at least `60.5` em wide).
+/// Width taken from the reading column for the turn outline. It takes each
+/// point of additional view width until the outline is open, so the column
+/// keeps its width there and the text does not wrap again.
+fn outline_opening(view_width: f32, body_size: f32) -> f32 {
+    (view_width - OUTLINE_START_EM * body_size).clamp(0.0, (OUTLINE_EM + OUTLINE_GAP_EM) * body_size)
+}
+
+/// Horizontal geometry of a conversation view with space for the turn outline
+/// (at least [`OUTLINE_START_EM`] wide).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WideLayout {
     /// Distance from the left edge of the view to the outline's left edge.
     pub outline_left: f32,
-    /// Width of the outline (`OUTLINE_EM * body_size`).
+    /// Width of the outline, or `0.0` while its space is too small for rows.
     pub outline_width: f32,
     /// Distance from the left edge of the view to the reading column's left edge.
     pub column_left: f32,
     /// Width shared by the transcript, the composer and the status line.
     pub column_width: f32,
-    /// Widest block width; its left edge is `column_left`.
-    pub stage_width: f32,
 }
 
 /// Compute the wide-mode geometry for `view_width` and `layout`, or `None` below
-/// the `60.5` em step.
+/// [`OUTLINE_START_EM`].
 #[must_use]
 pub fn wide_layout(view_width: f32, layout: &TextLayout) -> Option<WideLayout> {
     let body_size = layout.body_size;
-    if !view_width.is_finite() || view_width < WIDE_THRESHOLD_EM * body_size {
+    if !view_width.is_finite() || view_width < OUTLINE_START_EM * body_size {
         return None;
     }
-    let outline_width = OUTLINE_EM * body_size;
-    let outline_space = outline_width + OUTLINE_GAP_EM * body_size;
-    let column_width = layout.column_width;
-    let outline_left = (view_width - outline_space - column_width) * 0.5;
-    let column_left = outline_left + outline_space;
-    let stage_width = (view_width - column_left - layout.side_pad).min(STAGE_MAX_EM * body_size);
+    let opening = outline_opening(view_width, body_size);
+    let show_at = OUTLINE_SHOW_EM * body_size;
+    // Half of a small opening stays at the right, so the margins are equal
+    // until the outline has room. The right half is zero when it shows.
+    let trailing = (opening * 0.5).min(show_at - opening).max(0.0);
+    let gutter = opening - trailing;
+    let outline_width = if gutter >= show_at {
+        gutter * OUTLINE_EM / (OUTLINE_EM + OUTLINE_GAP_EM)
+    } else {
+        0.0
+    };
     Some(WideLayout {
-        outline_left,
+        outline_left: layout.side_pad,
         outline_width,
-        column_left,
-        column_width,
-        stage_width,
+        column_left: layout.side_pad + gutter,
+        column_width: layout.column_width,
     })
 }
 
@@ -198,6 +228,11 @@ impl ViewPlacement {
     }
 }
 
+/// Height of the band above the first message that holds its static label, before zoom.
+const TOP_LABEL_BAND: f32 = 18.0;
+/// Free space between that band and the first message, before zoom.
+const TOP_LABEL_GAP: f32 = 10.0;
+
 /// Horizontal geometry of one conversation view. The transcript, its chrome and
 /// the composer read the reading column from this one value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -205,9 +240,10 @@ pub struct ViewColumns {
     view_width: f32,
     text_factor: f32,
     placement: Option<ViewPlacement>,
+    outline: bool,
     /// Body size and column width for the view width and text size.
     pub layout: TextLayout,
-    /// Outline and column positions at or above the wide step.
+    /// Outline and column positions when the view has space for the outline.
     pub wide: Option<WideLayout>,
     /// Distance from the left edge of the view to the reading column.
     pub column_left: f32,
@@ -224,10 +260,23 @@ impl ViewColumns {
             view_width,
             text_factor,
             placement: None,
+            outline: true,
             layout,
             wide: wide_layout(view_width, &layout),
             column_left,
         }
+    }
+
+    /// The geometry of a view that has no turn to list: the reading column also
+    /// gets the space of the outline.
+    #[must_use]
+    pub fn without_outline(mut self) -> Self {
+        self.outline = false;
+        if self.wide.take().is_some() {
+            self.layout.column_width += outline_opening(self.view_width, self.layout.body_size);
+            self.column_left = self.layout.side_pad;
+        }
+        self
     }
 
     /// Put the left edge of the outline and of the reading column of a wide view
@@ -252,11 +301,13 @@ impl ViewColumns {
 
     /// Return `given` when it was computed for this width, text size and
     /// placement, and a new value if not, so a caller cannot paint with the
-    /// geometry of another view. Without a `placement` (a caller that needs only
+    /// geometry of another view. The new value keeps the choice of `given` for
+    /// the outline. Without a `placement` (a caller that needs only
     /// vertical metrics) the placement of `given` is not compared.
     #[must_use]
     pub fn resolve(given: Option<Self>, view_width: f32, text_factor: f32, placement: Option<ViewPlacement>) -> Self {
         let text_factor = clamp_zoom(text_factor);
+        let outline = given.is_none_or(|columns| columns.outline);
         given
             .filter(|columns| {
                 columns.view_width.to_bits() == view_width.to_bits()
@@ -264,7 +315,10 @@ impl ViewColumns {
                     && placement.is_none_or(|wanted| columns.placement.is_some_and(|have| have.same_as(wanted)))
             })
             .unwrap_or_else(|| {
-                let columns = Self::for_view(view_width, text_factor);
+                let mut columns = Self::for_view(view_width, text_factor);
+                if !outline {
+                    columns = columns.without_outline();
+                }
                 placement.map_or(columns, |placement| columns.placed(placement))
             })
     }
@@ -277,7 +331,6 @@ pub struct ConversationMetrics {
     pub zoom: f32,
     pub picture_scale: f32,
     pub theme: ResolvedTheme,
-    pub max_column_width: f32,
     pub column_width: f32,
     pub column_left: f32,
     /// Screen x of the reading column of a wide view with a known placement.
@@ -285,7 +338,13 @@ pub struct ConversationMetrics {
     /// because egui can move the origin of the scroll content by part of a pixel.
     pub column_x: Option<f32>,
     pub wide: Option<WideLayout>,
+    /// Space above the first message: the gap of a block, the band of the static
+    /// label and `top_label_gap`.
     pub scroll_pad_top: f32,
+    /// Upper part of `scroll_pad_top`, free above the label like above each block.
+    pub top_label_above: f32,
+    /// Lower part of `scroll_pad_top`, free between the label and the first message.
+    pub top_label_gap: f32,
     pub scroll_pad_bottom: f32,
     pub block_gap: f32,
     pub node_gap: f32,
@@ -293,6 +352,8 @@ pub struct ConversationMetrics {
     pub body_line_height: f32,
     pub person_line_height: f32,
     pub person_max_width_ratio: f32,
+    /// Widest message of the person in a wide column.
+    pub person_max_width: f32,
     pub bubble_radius: u8,
     pub bubble_pad_x: i8,
     pub bubble_pad_y: i8,
@@ -316,7 +377,6 @@ pub struct ConversationMetrics {
     pub tool_row_min_height: f32,
     pub question_option_min_height: f32,
     pub status_height: f32,
-    pub status_pad_x: f32,
     pub overscan: f32,
     pub tail_threshold: f32,
     /// Whether the active context has the bundled italic UI face registered.
@@ -328,6 +388,11 @@ pub struct ConversationMetrics {
 }
 
 impl ConversationMetrics {
+    /// Height of the band in `scroll_pad_top` that holds the static label.
+    pub(super) fn top_label_band(&self) -> f32 {
+        self.scroll_pad_top - self.top_label_above - self.top_label_gap
+    }
+
     /// Space from `origin_x` (the left edge of the scroll content) to the
     /// reading column. For a wide view with a known placement the column
     /// starts on its whole physical pixel, also when egui moved the origin.
@@ -338,6 +403,7 @@ impl ConversationMetrics {
     }
 
     /// Construct view-scaled metrics for `view_width`, `text_factor`, and the active theme.
+    #[cfg(test)]
     #[must_use]
     pub fn for_view(view_width: f32, text_factor: f32, resolved_theme: ResolvedTheme) -> Self {
         Self::for_columns(&ViewColumns::for_view(view_width, text_factor), resolved_theme)
@@ -358,12 +424,14 @@ impl ConversationMetrics {
             zoom: z,
             picture_scale,
             theme: resolved_theme,
-            max_column_width: layout.max_column_width,
             column_width: layout.column_width,
             column_left,
             column_x: columns.wide_column_x(),
             wide,
-            scroll_pad_top: 18.0 * z,
+            // On the grid of egui, so the origin of the list adds no rounding of its own.
+            scroll_pad_top: em(1.1).round_ui() + (TOP_LABEL_BAND * z).round_ui() + (TOP_LABEL_GAP * z).round_ui(),
+            top_label_above: em(1.1).round_ui(),
+            top_label_gap: (TOP_LABEL_GAP * z).round_ui(),
             scroll_pad_bottom: 10.0 * z,
             block_gap: em(1.1),
             node_gap: em(0.75),
@@ -371,6 +439,7 @@ impl ConversationMetrics {
             body_line_height: em(1.6),
             person_line_height: em(1.5),
             person_max_width_ratio: 0.85,
+            person_max_width: em(PERSON_MAX_EM),
             bubble_radius: scale_u8(em(1.0), 1.0),
             bubble_pad_x: scale_i8(em(0.95), 1.0),
             bubble_pad_y: scale_i8(em(0.6), 1.0),
@@ -394,7 +463,6 @@ impl ConversationMetrics {
             tool_row_min_height: 32.0 * z,
             question_option_min_height: 32.0 * z,
             status_height: 28.0 * z,
-            status_pad_x: 20.0 * z,
             overscan: 120.0 * z,
             tail_threshold: 16.0 * z,
             italic_face: false,
@@ -470,6 +538,16 @@ impl ConversationMetrics {
     #[must_use]
     pub fn person_bubble_fill() -> Color32 {
         theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.10)
+    }
+
+    /// Widest person bubble inside `column_width`. In a wide column the bubble
+    /// stops at `person_max_width`.
+    #[must_use]
+    pub(super) fn person_bubble_width(&self, column_width: f32) -> f32 {
+        (column_width * self.person_max_width_ratio)
+            .min(self.person_max_width)
+            .max(80.0)
+            .min(column_width)
     }
 
     #[must_use]
@@ -614,7 +692,7 @@ pub fn scale_i8(base: f32, zoom: f32) -> i8 {
 #[cfg(test)]
 mod tests {
     use super::{
-        AUTO_BODY_MAX, AUTO_BODY_MIN, COLUMN_EM, ConversationMetrics, DESIGN_BODY, SIDE_PAD_EM, auto_body_size,
+        AUTO_BODY_MAX, AUTO_BODY_MIN, AUTO_BODY_REGULAR, ConversationMetrics, DESIGN_BODY, SIDE_PAD_EM, auto_body_size,
         muted_text, text_layout,
     };
     use crate::test_egui::with_theme;
@@ -639,33 +717,34 @@ mod tests {
         for w in 0..=2400_u16 {
             let size = auto_body_size(f32::from(w));
             assert!(size >= prev, "width {w}: body size decreased from {prev} to {size}");
-            assert!((AUTO_BODY_MIN..=AUTO_BODY_MAX).contains(&size));
+            assert!((AUTO_BODY_MIN..=AUTO_BODY_REGULAR).contains(&size));
             prev = size;
         }
     }
 
     #[test]
-    fn text_layout_matches_design_table_and_column_never_exceeds_view_less_padding() {
+    fn column_fills_the_view_less_side_padding_and_outline_at_every_design_width() {
         for (width, expected_body, expected_col) in [
-            (476.0_f32, 15.0_f32, 431.0_f32),
-            (700.0, 16.0, 640.0),
-            (740.0, 17.0, 680.0),
-            (936.0, 18.0, 720.0),
-            (1089.0, 18.0, 720.0),
-            (1100.0, 18.0, 725.5),
-            (1450.0, 18.0, 900.5),
-            (1593.0, 18.0, 972.0),
-            (2400.0, 18.0, 972.0),
+            (320.0_f32, 15.0_f32, 275.0_f32),
+            (520.0, 15.0, 475.0),
+            (700.0, 16.0, 652.0),
+            (740.0, 17.0, 689.0),
+            (800.0, 18.0, 746.0),
+            (936.0, 18.0, 882.0),
+            (1200.0, 18.0, 1146.0),
+            // The outline opens here: the column keeps its width.
+            (1296.0, 18.0, 1242.0),
+            (1450.0, 18.0, 1242.0),
+            (1611.0, 18.0, 1242.0),
+            (1680.0, 18.0, 1311.0),
+            (2400.0, 19.0, 2010.5),
+            (3400.0, 21.0, 2969.5),
+            (5000.0, 22.0, 4549.0),
         ] {
             let layout = text_layout(width, 1.0);
             assert_eq!(layout.body_size, expected_body, "width={width}");
             assert_eq!(layout.zoom, expected_body / DESIGN_BODY, "width={width}");
             assert_eq!(layout.side_pad, SIDE_PAD_EM * expected_body, "width={width}");
-            assert_eq!(
-                layout.max_column_width,
-                expected_col.max(COLUMN_EM * expected_body),
-                "width={width}"
-            );
             assert_eq!(layout.column_width, expected_col, "width={width}");
         }
 
@@ -679,25 +758,40 @@ mod tests {
             assert_eq!(layout.column_width, 80.0);
         }
 
-        for w in 150..=2400_u16 {
+        for w in 150..=5120_u16 {
             let width = f32::from(w);
             let layout = text_layout(width, 1.0);
             assert!(
-                layout.column_width <= width - 2.0 * layout.side_pad + 1e-4,
+                layout.column_width <= width - 2.0 * layout.side_pad + 1e-3,
                 "width={width}: column {} exceeded view less padding {}",
                 layout.column_width,
                 width - 2.0 * layout.side_pad
             );
-            assert!(layout.column_width <= layout.max_column_width + 1e-4);
         }
+    }
+
+    #[test]
+    fn text_grows_moderately_in_a_very_wide_view_and_never_shrinks_there() {
+        for factor in [0.8, 1.0, 1.25, 1.5, 2.0] {
+            let mut prev = 0.0;
+            for w in 150..=5120_u16 {
+                let size = text_layout(f32::from(w), factor).body_size;
+                assert!(size >= prev, "factor={factor} width={w}: {prev} -> {size}");
+                assert!(prev == 0.0 || size - prev <= factor + 0.5, "factor={factor} width={w}");
+                assert!(size <= AUTO_BODY_MAX * factor + 0.25);
+                prev = size;
+            }
+        }
+        // Larger text keeps the regular size longer: the width has to pay for it.
+        assert_eq!(text_layout(2400.0, 1.5).body_size, 27.0);
+        assert_eq!(text_layout(5000.0, 1.5).body_size, 31.0);
     }
 
     #[test]
     fn for_view_populates_em_scale_and_picture_scale() {
         let m = ConversationMetrics::for_view(936.0, 1.0, ResolvedTheme::Dark);
         assert_eq!(m.body_size, 18.0);
-        assert_eq!(m.column_width, 720.0);
-        assert_eq!(m.max_column_width, 720.0);
+        assert_eq!(m.column_width, 882.0);
         assert_eq!(text_layout(936.0, 1.0).side_pad, 27.0);
         assert_eq!(m.picture_scale, 1.0);
         assert!((m.zoom - 18.0 / 14.0).abs() < 1e-6);
