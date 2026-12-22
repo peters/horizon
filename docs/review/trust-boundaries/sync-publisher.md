@@ -775,7 +775,11 @@ home`) only when `features.conversation_view` is enabled.
   reads the live terminal before each part of a message and before its Enter.
   An ordinary message, or its Enter up to 30 seconds later, never reaches an
   open question, permission prompt or overlay. An own answer reaches only the
-  own-answer row of an open question. A refusal writes no byte. The state holds
+  own-answer row of an open question. An ordinary message never joins text that
+  is already in the input field of the agent. The field text comes from the
+  screen, so a program can forge it: the worst result is a refusal. The home
+  does not send the field text to the away device in the refusal. A refusal
+  writes no byte. The state holds
   at most 256 open messages. It gives no protection against a device with
   **Full access** that sends single keys or marks its input as Terminal-view
   input: such a device can operate the terminal.
@@ -786,7 +790,10 @@ home`) only when `features.conversation_view` is enabled.
   continuation chunks of refused or in-flight pastes, their paired follow-up
   Enter (`\r`) from the same `(panel_id, device_id)` within `PASTE_ENTER_GRACE`
   (`1 s`, because `ClientInputPayload::RawBytes` carries no wire pairing marker;
-  after grace expires a later Enter is treated as a normal bare Enter), and
+  after grace expires a later Enter is treated as a normal bare Enter). For a
+  refused paste, the grace also applies to the clock of the sender
+  (`created_at_ms`) for at most `30 s`. A wrong clock can only make the home
+  refuse an Enter. The home also refuses
   `PromptDecision::ReplyText` (refused by the total rule for `PermissionOpen`),
   returning `InputOutcome::Refused` with zero PTY bytes. Direct terminal input
   (option digits, bare Enter not paired with a paste, Escape, arrow keys, and

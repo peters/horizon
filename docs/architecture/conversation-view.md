@@ -3093,8 +3093,20 @@ for every recorded part of the paste and the matching Enter permits
 the program has read the message. An offline panel can show **Waiting
 for network**. After 15 seconds online with no result, report uncertainty
 and accept a late result. For a failed, missing or discarded outcome,
-warn for 15 seconds. A result never sends a key or changes the draft.
+warn for 15 seconds. A result never sends a key.
 The status is transient and scoped to the current terminal and role.
+
+When the home refuses all parts of the text, the agent has no part of
+the message (`CONV-163`). Put the text and the files back in the field
+and show the reason of the home as one line of at most 200 characters.
+If the person already started the next draft, keep that draft and offer
+the refused message in the list of unsent messages. Before this decision
+the panel showed only **Delivery unknown**, and a refusal that came after
+the Enter lost the message. This applies only to a full refusal. If a
+part of the text arrived, or a result is missing, the terminal can hold
+the text. The panel then keeps the cautious warning and gives no draft
+back, because a second send could double the message. Nothing is sent
+again by itself.
 
 On an away desktop, the field checks the connection and the online
 state of the home that owns the panel before it takes a draft. The
@@ -4339,6 +4351,13 @@ For `CONV-162`, run `cargo nextest run -p horizon-ui -- enter_order`. The tests
 put a fast text into one frame with an open question, a permission prompt and
 a suggestion. The draft holds the full text and nothing goes to the terminal.
 The boundary case is an option key alone: it answers in its own frame.
+
+For `CONV-163`, run `cargo nextest run -p horizon-ui -- refused_delivery`.
+The tests use a real home and a real away session. They open a permission
+at home before the message arrives. The normal case is a refusal before the
+Enter. The second case has a slow connection, so the refusal comes after the
+Enter, with and without a next draft. The boundary cases are a partly
+refused text and a missing result: the draft does not come back.
 
 For the question card of CONV-128, run
 `cargo nextest run -p horizon-conversation -p horizon-core -- codex_queue_form`.

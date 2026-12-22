@@ -292,4 +292,14 @@ All tests must pass. Then do this check with a home, an away desktop with
    an answer from the old card on the away desktop before the card closes.
    Result: the agent receives one answer only. The late answer does not become
    a message.
-5. Do steps 1 to 4 with Codex and with Agy.
+5. On the home, open the Terminal view and type `left over`. Do not press
+   Enter. On the away desktop, write a message and send it.
+   Result: the agent receives nothing. The away desktop shows that the
+   terminal input field is not empty. The message is in the composer again.
+   Clear the field on the home and send again. The agent receives the message
+   one time, without `left over`.
+6. Make a permission prompt open on the home at the moment that you send a
+   message from the away desktop (`CONV-163`).
+   Result: the prompt stays open. The away desktop shows the reason of the
+   home, and the message is in the composer again.
+7. Do steps 1 to 6 with Codex and with Agy.

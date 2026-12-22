@@ -29,8 +29,8 @@ real-agent rounds exposed on Claude Code and Codex.
 
 | Agent kind | Applicable tasks | Real-program check status |
 |---|---|---|
-| Claude Code | `CRA-01` to `CRA-10` | Checked with real Claude Code 2.1.340. `CRA-09` checked with 2.1.355. |
-| Codex | `CRA-01` to `CRA-07` (with `--no-alt-screen`; skip Claude-only cards and `--resume`), `CRA-09` | Checked with real Codex 0.174.0. `CRA-09` checked with 0.179.0. |
+| Claude Code | `CRA-01` to `CRA-10` | Checked with real Claude Code 2.1.340. `CRA-09` and `CRA-10` checked with 2.1.355. |
+| Codex | `CRA-01` to `CRA-07` (with `--no-alt-screen`; skip Claude-only cards and `--resume`), `CRA-09`, `CRA-10` | Checked with real Codex 0.174.0. `CRA-09` and `CRA-10` checked with 0.179.0. |
 | Agy | `CRA-01`, `CRA-02`, `CRA-05`, `CRA-06`, `CRA-07`, `CRA-09`, `CRA-10` | `CRA-09` checked with real Agy 1.6.2. The other tasks are not checked. |
 | Grok | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested; requested browser sign-in approval and enters alternate screen by default. |
 | Pi | `CRA-01`, `CRA-02`, `CRA-06`, `CRA-07` | Not tested past launch; the installed executable was absent on the test machine. |
@@ -424,7 +424,12 @@ of its queue into one request, one message per line. That is correct.
 
 ### 6.10 CRA-10: The answer is the option that the card shows
 
-Applies to: Claude Code, Agy.
+Applies to: Claude Code, Codex, Agy.
+
+Codex shows a waiting card first. Click **Answer** on that card to open the
+form. Codex has no multi-select form: it gives one option for each question,
+so in step 1 a click on the option sends the answer. Codex removes a waiting
+question after a countdown. Answer before the countdown ends.
 
 For each question, compare the answer in the session file of the agent with
 the options that had a tick or a highlight on the card. They must be equal. An
@@ -470,7 +475,7 @@ answer that the card did not show is a defect of the highest priority.
 ## 7. Pass criteria
 
 - Every applicable task (`CRA-01` to `CRA-10`) passes for Claude Code and
-  (`CRA-01` to `CRA-07` and `CRA-09`) for Codex, or any failure is recorded as a defect or
+  (`CRA-01` to `CRA-07`, `CRA-09` and `CRA-10`) for Codex, or any failure is recorded as a defect or
   accepted known limit in the report.
 - No candidate build produces worse output than `origin/main` on any recorded
   screen.
