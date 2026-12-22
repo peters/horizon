@@ -531,3 +531,21 @@ fn a_pointer_press_in_the_confirmation_frame_cancels_the_mark() {
         assert!(panel.composer.draft.text.is_empty());
     }
 }
+
+/// A card without a proved cursor refuses the forwarded key. The refused key
+/// leaves the list of actions while the card is drawn.
+#[test]
+fn a_refused_key_on_a_card_without_a_cursor_does_nothing() {
+    let mut question = tall_question();
+    for option in &mut question.options {
+        option.selected = false;
+    }
+    for multi_select in [false, true] {
+        question.multi_select = multi_select;
+        let mut panel = CardPanel::new(Card::Question(question.clone()), 440.0, 14.0);
+        panel.settle(900.0);
+        for code in [Key::Enter, Key::Space] {
+            assert_eq!(press(&mut panel, 900.0, vec![key(code)]), Vec::new(), "{code:?}");
+        }
+    }
+}
