@@ -579,8 +579,19 @@ impl ConversationView {
 
     /// Restore a loaded target after a local width change. Keep the top padding
     /// when the target is the first message and the whole message was visible.
+    /// Fraction zero includes a view that shows part of the gap above the block:
+    /// the view that still has this place does not move.
     pub(crate) fn scroll_to_reading_target(&mut self, target: ReadingTarget) -> ScrollToBlock {
         if target.fraction <= 0.0 {
+            let place = self
+                .place_hold
+                .metrics()
+                .and_then(|metrics| self.virtual_list.capture_anchor(metrics.scroll_pad_top));
+            if !self.virtual_list.is_following_tail()
+                && place.is_some_and(|place| place.block_id == target.block_id && place.within_fraction <= 0.0)
+            {
+                return ScrollToBlock::Scheduled;
+            }
             return self.scroll_to_block(target.block_id, BlockAlign::Top);
         }
         if self.virtual_list.find_slot(target.block_id).is_none() {
