@@ -1068,6 +1068,14 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   end are the proof. Do not use the text alone: `42.` can be a full reply,
   and a command can have a long colored string on two rows.
   `tests/text_rows.rs` examines these replies and the two opposite cases.
+- **The next number of a list can arrive one digit at a time (`CONV-157`).**
+  Agy draws `1` and, one step later, `10. Text`. The digit was a paragraph
+  below the list for one step, and the rows below it moved up when it became an
+  item. `document/prose/next_number.rs` remembers the last number of each open
+  level. Digits alone on the last row, in the column of these numbers, are an
+  item without text when they are the start of the next number. With a full
+  stop they must be the full number. Other digits stay text, because a reply can
+  end with a number.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When
@@ -4283,7 +4291,8 @@ frames of this move separately (`closing_moves`).
 `a_changed_block_keeps_the_error_of_its_last_estimate` check the height of a
 changed block: one more word below a script of 140 lines shows at once, and a
 cut script starts the hold. `conversation_jump_tests::long_reply` does the same
-with each agent.
+with each agent, and `conversation_jump_tests::list_number` checks the first
+digit of the next list number.
 For a check in the window, `scripts/conversation-smoke/replay_fixture.py --live`
 plays the same sequences. `tall-question` stops after a high card goes away, which
 is the largest free space at rest. `long-group` ends with one long tool group and a

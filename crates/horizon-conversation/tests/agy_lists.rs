@@ -246,3 +246,28 @@ fn code_directly_below_an_item_is_code() {
         ]
     );
 }
+
+/// Agy draws the first digit of `10.` one step before the rest.
+#[test]
+fn the_first_digit_of_the_next_number_is_an_item() {
+    let above: Vec<String> = (1..=9).map(|number| format!("  {number}. bed {number}")).collect();
+    let above = format!("  The beds:\n\n{}\n      • north", above.join("\n"));
+    let nodes = |last: &str| {
+        let doc = read(&format!("{above}\n  {last}\n"));
+        let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+            panic!("a reply: {:?}", doc.blocks[1]);
+        };
+        nodes.clone()
+    };
+    for last in ["1", "10", "10."] {
+        let nodes = nodes(last);
+        let Some(Node::List { items, .. }) = nodes.last() else {
+            panic!("{last:?} is not in the list: {nodes:?}");
+        };
+        assert_eq!(items.len(), 10, "{last:?}: {items:?}");
+    }
+    for last in ["2", "11", "100"] {
+        let nodes = nodes(last);
+        assert!(matches!(nodes.last(), Some(Node::Paragraph(_))), "{last:?}: {nodes:?}");
+    }
+}

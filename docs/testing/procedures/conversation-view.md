@@ -4020,6 +4020,10 @@ board for the run before and the run after.
      of 80 characters with slashes in inline code. Look at Conversation
      during the reply.
      Result: the sentence does not become a code block at any time.
+  4. Ask Agy or Claude Code for a numbered list of 12 items with two lines
+     below each item. Look at Conversation when item 10 arrives.
+     Result: the first digit of the number does not become a paragraph below
+     the list.
 - **CV-190** Check the text above a tall Agy form (`CONV-190`).
   1. Run `cargo nextest run --locked -p horizon-ui -- conversation_jump_tests::covered`.
      Result: all tests pass. Each `JUMPS|` line shows a count of 0.

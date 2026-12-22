@@ -2,6 +2,7 @@
 //! Markdown and bounded [`Node`]s.
 
 mod heading;
+mod next_number;
 mod prompt_links;
 mod reply_links;
 
@@ -15,6 +16,7 @@ use crate::model::{AgentKind, AssetRef, CodeToken, DocumentLimits, Inline, Inlin
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawParagraph, ReaderLimits};
 
+use self::next_number::ListNumbers;
 use self::reply_links::convert_runs;
 
 use super::table::format_table_paragraph;
@@ -497,19 +499,27 @@ fn prose_rows(para: &RawParagraph, mut start: usize) -> impl Iterator<Item = Cla
     let mut columns = [0; DocumentLimits::MAX_NESTING_DEPTH];
     let mut level = 0;
     let mut previous = None;
+    let mut numbers = ListNumbers::default();
     body.split('\n')
         .take(ReaderLimits::MAX_PARSED_LINES)
         .enumerate()
         .map_while(move |(index, line)| {
             let end = start + line.len();
             let mut row = classify_line(para, line, start, end);
+            if previous.is_some() && end == para.text.len() && matches!(row, ClassifiedLine::Plain { .. }) {
+                let text = line.trim_start_matches(' ');
+                let column = line.len() - text.len() + para.list_indent(start);
+                if let Some(item) = numbers.starts_next(text, column, &columns[..=level], end) {
+                    row = item;
+                }
+            }
             start = end + 1;
             if index >= DocumentLimits::MAX_NODES_PER_CONTAINER
                 && (previous.is_none() || !matches!(row, ClassifiedLine::ListItem { .. }))
             {
                 return None;
             }
-            if let ClassifiedLine::ListItem { indent, .. } = &mut row {
+            if let ClassifiedLine::ListItem { indent, kind, .. } = &mut row {
                 // A partial dedent returns to the nearest shallower column.
                 // Keep this stack across sibling lists at the item limit.
                 let column = *indent;
@@ -525,6 +535,7 @@ fn prose_rows(para: &RawParagraph, mut start: usize) -> impl Iterator<Item = Cla
                     }
                 }
                 *indent = level;
+                numbers.note(level, *kind);
                 previous = Some(column);
             } else {
                 previous = None;
