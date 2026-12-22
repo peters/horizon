@@ -145,7 +145,7 @@ impl VirtualListState {
             }
             first = first.or(Some(anchor));
             if top >= 0.0 {
-                near_top = near_top.or(Some(anchor).filter(|_| top <= viewport_height * READING_ROW_FRACTION));
+                near_top = near_top.or((top <= viewport_height * READING_ROW_FRACTION).then_some(anchor));
                 held = held.or(Some(anchor).filter(|anchor| Some(anchor.block_id) == self.reading_row.held));
             }
         }
