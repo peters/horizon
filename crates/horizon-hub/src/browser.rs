@@ -6,8 +6,11 @@ use horizon_sync_protocol::{
     CAPABILITY_BROWSER_VIDEO_V1, EnvelopePayload, MAX_BROWSER_HUB_FRAME_BYTES, aggregate_browser_watch_demand,
 };
 
-use crate::frame_relay::{FrameCache, FramePacer, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys};
+use crate::frame_relay::{
+    FrameCache, FramePacer, H264_IN_FLIGHT_WINDOW, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys,
+};
 use crate::server::HubState;
+use crate::session::SessionSlot;
 
 impl RelayFrame for BrowserFrame {
     fn node_id(&self) -> &str {
@@ -93,6 +96,19 @@ impl BrowserSlotState {
         self.pacer.ack(&key, ack.frame_rev);
     }
 
+    pub(crate) fn has_ready_frames(
+        &self,
+        cache: &BrowserFrameCache,
+        supports_browser_video: bool,
+        now: Instant,
+    ) -> bool {
+        let watched = self
+            .watches
+            .iter()
+            .map(|(k, t)| (k, t.preferred_format == BrowserFrameFormat::H264 as i32));
+        self.pacer.has_ready_frames(cache, watched, supports_browser_video, now)
+    }
+
     pub(crate) fn collect_ready_frames(
         &mut self,
         cache: &mut BrowserFrameCache,
@@ -114,6 +130,24 @@ impl BrowserSlotState {
     }
 }
 
+pub(crate) fn slot_has_ready_browser_frames(slot: &SessionSlot, cache: &BrowserFrameCache, now: Instant) -> bool {
+    slot.browser
+        .has_ready_frames(cache, slot.capabilities.contains(CAPABILITY_BROWSER_VIDEO_V1), now)
+}
+
+pub(crate) fn collect_slot_ready_browser_frames(
+    slot: &mut SessionSlot,
+    cache: &mut BrowserFrameCache,
+    now: Instant,
+) -> (Vec<BrowserFrame>, Vec<PanelKey>) {
+    slot.browser.collect_ready_frames(
+        cache,
+        slot.capabilities.contains(CAPABILITY_BROWSER_VIDEO_V1),
+        now,
+        H264_IN_FLIGHT_WINDOW,
+    )
+}
+
 pub(crate) fn apply_browser_watch(st: &mut HubState, conn_id: u64, watch: BrowserWatch, now: Instant) {
     let (affected, kf_requested, supports_video) = {
         let Some(slot) = st.sessions.get_mut(&conn_id) else {
@@ -127,26 +161,39 @@ pub(crate) fn apply_browser_watch(st: &mut HubState, conn_id: u64, watch: Browse
         )
     };
     recompute_browser_demands(st, affected);
-    if !supports_video {
-        return;
-    }
-    for key in kf_requested {
-        if let Some(group_id) = st.browser_frames.has_h264_group(&key) {
-            if let Some(slot) = st.sessions.get_mut(&conn_id) {
-                slot.browser.rewind_h264_cursor(&key, Some(group_id));
+    if supports_video {
+        for key in kf_requested {
+            if let Some(group_id) = st.browser_frames.has_h264_group(&key) {
+                if let Some(slot) = st.sessions.get_mut(&conn_id) {
+                    slot.browser.rewind_h264_cursor(&key, Some(group_id));
+                }
+            } else {
+                if let Some(slot) = st.sessions.get_mut(&conn_id) {
+                    slot.browser.rewind_h264_cursor(&key, None);
+                }
+                request_browser_key_frame(st, &key, now);
             }
-        } else {
-            if let Some(slot) = st.sessions.get_mut(&conn_id) {
-                slot.browser.rewind_h264_cursor(&key, None);
-            }
-            request_browser_key_frame(st, &key, now);
         }
+    }
+    if let Some(slot) = st.sessions.get(&conn_id)
+        && !slot.outbound_paused
+        && slot.browser.has_ready_frames(&st.browser_frames, supports_video, now)
+    {
+        slot.wake();
     }
 }
 
 pub(crate) fn apply_browser_frame_ack(st: &mut HubState, conn_id: u64, ack: &BrowserFrameAck) {
     if let Some(slot) = st.sessions.get_mut(&conn_id) {
         slot.browser.ack_frame(ack);
+    }
+}
+
+fn wake_browser_watchers(st: &HubState, key: &PanelKey) {
+    for slot in st.sessions.values() {
+        if !slot.outbound_paused && slot.browser.watch_target(key).is_some() {
+            slot.wake();
+        }
     }
 }
 
@@ -165,14 +212,15 @@ pub(crate) fn ingest_browser_frame(st: &mut HubState, owned: Option<&str>, frame
                 if is_key && let Some(kf) = st.browser_key_frames.get_mut(&key) {
                     kf.on_key_frame_stored();
                 }
+                wake_browser_watchers(st, &key);
             }
             H264InsertOutcome::Ignored => {}
             H264InsertOutcome::NeedsKeyFrame => {
                 request_browser_key_frame(st, &key, now);
             }
         }
-    } else {
-        let _ = st.browser_frames.insert(frame);
+    } else if st.browser_frames.insert(frame) {
+        wake_browser_watchers(st, &key);
     }
     true
 }
@@ -485,5 +533,48 @@ mod tests {
         );
         let (recovered, _) = slot.collect_ready_frames(&mut big_cache, true, t0 + Duration::from_secs(4), 16);
         assert_eq!(recovered.iter().map(|f| f.frame_rev).collect::<Vec<_>>(), vec![13, 14]);
+    }
+
+    #[test]
+    fn browser_has_ready_frames_tracks_jpeg_in_flight_h264_window_and_timeouts() {
+        let t0 = Instant::now();
+        let mut cache = BrowserFrameCache::new(65_536);
+        let mut slot = BrowserSlotState::default();
+        let _ = slot.replace_watches(vec![BrowserWatchTarget {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            max_width: 1_280,
+            max_height: 720,
+            max_fps: 20,
+            quality: 75,
+            preferred_format: BrowserFrameFormat::H264 as i32,
+            key_frame_epoch: 0,
+        }]);
+        assert!(!slot.has_ready_frames(&cache, true, t0));
+
+        assert_eq!(
+            cache.insert_h264(mk_h264("br-1", 1, 1, true, 64)),
+            H264InsertOutcome::Stored
+        );
+        for rev in 2..=10u64 {
+            assert_eq!(
+                cache.insert_h264(mk_h264("br-1", rev, 1, false, 64)),
+                H264InsertOutcome::Stored
+            );
+        }
+        assert!(slot.has_ready_frames(&cache, true, t0));
+        assert!(!slot.has_ready_frames(&cache, false, t0));
+
+        let (batch, _) = slot.collect_ready_frames(&mut cache, true, t0, H264_IN_FLIGHT_WINDOW);
+        assert_eq!(batch.len(), H264_IN_FLIGHT_WINDOW);
+        assert!(!slot.has_ready_frames(&cache, true, t0));
+        assert!(slot.has_ready_frames(&cache, true, t0 + BROWSER_FRAME_IN_FLIGHT_TIMEOUT));
+
+        slot.ack_frame(&BrowserFrameAck {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            frame_rev: 8,
+        });
+        assert!(slot.has_ready_frames(&cache, true, t0 + Duration::from_millis(5)));
     }
 }

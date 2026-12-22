@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
-    MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest,
-    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
+    CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES,
+    PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong,
+    ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
     encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
@@ -22,9 +22,9 @@ use tungstenite::{Message, WebSocket};
 
 use crate::auth::{AuthenticatedDevice, UpgradeCallback};
 use crate::browser::{
-    BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, flush_deferred_browser_key_frame_requests,
-    ingest_browser_frame, on_node_disconnect, recompute_browser_demands, request_browser_key_frame,
-    sync_node_browser_demands,
+    BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, collect_slot_ready_browser_frames,
+    flush_deferred_browser_key_frame_requests, ingest_browser_frame, on_node_disconnect, recompute_browser_demands,
+    request_browser_key_frame, slot_has_ready_browser_frames, sync_node_browser_demands,
 };
 use crate::conversation::{
     ConversationSlotState, flush_pending_node_control, flush_pending_resyncs_for_session, handle_conversation_delta,
@@ -501,6 +501,7 @@ fn has_outbound_pending(shared: &Arc<SharedHub>, conn_id: u64) -> bool {
                 || !slot.coalesced_screens.is_empty()
                 || slot.conversation.has_outbound()
                 || slot.repo_clone.has_outbound()
+                || slot_has_ready_browser_frames(slot, &st.browser_frames, Instant::now())
                 || slot_has_ready_frames(slot, &st.device_frames, Instant::now()))
     })
 }
@@ -628,10 +629,7 @@ fn collect_media_lane(st: &mut HubState, conn_id: u64, out: &mut Vec<SyncEnvelop
         sessions.get_mut(&conn_id).map_or_else(
             || (Vec::new(), Vec::new(), Vec::new(), Vec::new(), None),
             |slot| {
-                let supports_browser_video = slot.capabilities.contains(CAPABILITY_BROWSER_VIDEO_V1);
-                let (br_frames, timed_out_br) =
-                    slot.browser
-                        .collect_ready_frames(browser_frames, supports_browser_video, now, 2);
+                let (br_frames, timed_out_br) = collect_slot_ready_browser_frames(slot, browser_frames, now);
                 let (dev_frames, timed_out_dev) = collect_slot_ready_frames(slot, device_frames, now);
                 (
                     br_frames,

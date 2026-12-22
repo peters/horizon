@@ -656,14 +656,18 @@ keeps the existing JPEG and WebP path unchanged. In `horizon-hub`,
 `PanelKeyFrameState` (`crates/horizon-hub/src/frame_relay.rs`) with the device
 relay: one bounded RAM-only group per panel (120 frames, 8 MiB inside the
 32 MiB `MAX_BROWSER_HUB_FRAME_BYTES` cap), an 8-frame per-subscriber in-flight
-window with a 3-second ACK timeout reset, rate-limited 1-second key frame
+window with a 3-second ACK timeout reset, immediate watcher wakeup on stored
+frames and ready-frame watches, `has_outbound_pending` media-lane awareness so
+`BrowserFrameAck` and `BrowserWatch` do not wait on `POLL_READ_TIMEOUT`, full
+`8`-frame H.264 draining per pass, rate-limited 1-second key frame
 requests with deferred flushing, cursor rewind when a group is cached, and full
 cleanup on disconnect, takeover, and panel prune. On the home,
 `BrowserFrameExporter` (`crates/horizon-core/src/sync/browser/exporter.rs`)
 reuses the same `H264PanelStream` (with direct RGB8 input via `read_rgb8` and
 no full-frame RGBA copy), the same `EncodeBudgetController` (owned by
-`PublisherRuntime` and shared across device and H.264 browser panels under
-`sync.device_mirror.encode_budget_percent`), and the same
+`PublisherRuntime`, excluding one-time library load and encoder initialization
+spikes from steady-state cost, and shared across device and H.264 browser panels
+under `sync.device_mirror.encode_budget_percent`), and the same
 `DeviceVideoLibraryManager` (`SYNC-116`). Browser quality (`30` to `85`) maps
 to target bitrate through `browser_quality_to_bitrate_bps`, which uses its own
 piecewise linear curve rather than the device panel curve: `10_000` bit/s for
