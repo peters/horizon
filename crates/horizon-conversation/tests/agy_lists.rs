@@ -91,7 +91,7 @@ fn a_sentence_below_a_short_item_is_its_own_paragraph() {
 #[test]
 fn a_painted_heading_keeps_its_level() {
     let doc = read(
-        "  \u{1b}[1m Vårplan for bedene \u{1b}[0m\n\n  \u{1b}[1;4m1. Planlegging og oppsett\u{1b}[0m\n\n  Start med \
+        "  \u{1b}[1m Spring plan for the beds \u{1b}[0m\n\n  \u{1b}[1;4m1. Planlegging og oppsett\u{1b}[0m\n\n  Start med \
          \u{1b}[1mjorda\u{1b}[0m.\n\n  \u{1b}[1mVann og næring\u{1b}[0m\n\n  \u{1b}[1mViktig:\u{1b}[0m Sjekk ventilen.\n\n  \
          1. \u{1b}[1mRens\u{1b}[0m\n",
     );
