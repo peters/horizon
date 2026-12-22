@@ -11,11 +11,13 @@ use horizon_sync_protocol::{
 const MAX_TIER: u8 = 3;
 const EWMA_ALPHA: f64 = 0.25;
 const CONGESTION_QUEUE_DELAY_MS: f64 = 120.0;
-const HEALTHY_QUEUE_DELAY_MS: f64 = 30.0;
-const HEALTHY_RTT_RATIO: f64 = 1.25;
+const HEALTHY_QUEUE_BASE_MS: f64 = 30.0;
+const HEALTHY_QUEUE_RTT_RATIO: f64 = 0.10;
+const HEALTHY_QUEUE_RTT_CAP_MS: f64 = 30.0;
+const SATURATION_QUEUE_DEADBAND_MS: f64 = 30.0;
 const MIN_RTT_WINDOW: Duration = Duration::from_secs(30);
+const MIN_RTT_WINDOW_SAMPLES: u32 = 8;
 const CONGESTION_IN_FLIGHT: usize = 6;
-const HEALTHY_IN_FLIGHT: usize = 4;
 const STEP_DOWN_HOLD: Duration = Duration::from_millis(1_500);
 const STEP_DOWN_COOLDOWN: Duration = Duration::from_secs(2);
 const STEP_DOWN_MIN_SAMPLES: u32 = 3;
@@ -31,19 +33,32 @@ const TIER_SCALES: [(u32, u32, u32); 4] = [
     (45, 65, 60),    // Tier 3: heavy congestion
 ];
 
+fn healthy_queue_limit_ms(min_rtt_ms: f64) -> f64 {
+    HEALTHY_QUEUE_BASE_MS + (min_rtt_ms * HEALTHY_QUEUE_RTT_RATIO).min(HEALTHY_QUEUE_RTT_CAP_MS)
+}
+
+fn saturation_queue_threshold_ms(min_rtt_ms: f64) -> f64 {
+    healthy_queue_limit_ms(min_rtt_ms) + SATURATION_QUEUE_DEADBAND_MS
+}
+
 /// Per-(subscriber, panel) baseline-relative ACK queuing-delay and in-flight
 /// congestion controller with hysteresis.
 ///
 /// Tracks a windowed minimum RTT baseline per `(subscriber, panel)` so links
-/// with high propagation delay (for example trans-continental or cellular)
-/// stay at full quality when queuing delay is low, while bufferbloat,
-/// in-flight window saturation, or ACK timeouts step bitrate, dimensions, and
-/// frame rate down across four discrete tiers without oscillating.
+/// with high propagation delay (for example trans-continental or satellite
+/// links with full bandwidth-delay pipe depth) stay at full quality when
+/// queuing delay is low, while sustained bufferbloat, window saturation paired
+/// with rising queuing delay, or ACK timeouts step bitrate, dimensions, and
+/// frame rate down across four discrete tiers without oscillating. The baseline
+/// only rises after a completed healthy Tier-0 window, never while degraded or
+/// congested, so sustained bufferbloat cannot become the new baseline.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct AdaptiveQualityState {
     tier: u8,
     min_rtt_ms: Option<f64>,
-    min_rtt_updated_at: Option<Instant>,
+    window_min_ms: Option<f64>,
+    window_samples: u32,
+    window_started_at: Option<Instant>,
     ewma_rtt_ms: Option<f64>,
     congested_since: Option<Instant>,
     healthy_since: Option<Instant>,
@@ -61,17 +76,7 @@ impl AdaptiveQualityState {
     /// Record one frame acknowledgement and return `true` when the active quality tier changed.
     pub(crate) fn record_ack(&mut self, rtt: Duration, in_flight_before_ack: usize, now: Instant) -> bool {
         let sample_ms = rtt.as_secs_f64() * 1_000.0;
-        let baseline_expired = self
-            .min_rtt_updated_at
-            .is_none_or(|ts| now.saturating_duration_since(ts) >= MIN_RTT_WINDOW);
-        let min_rtt = match self.min_rtt_ms {
-            Some(prev) if !baseline_expired && sample_ms > prev => prev,
-            _ => {
-                self.min_rtt_updated_at = Some(now);
-                sample_ms
-            }
-        };
-        self.min_rtt_ms = Some(min_rtt);
+        let min_rtt = self.update_baseline(sample_ms, now);
 
         let ewma = match self.ewma_rtt_ms {
             Some(prev) => (EWMA_ALPHA * sample_ms) + ((1.0 - EWMA_ALPHA) * prev),
@@ -79,12 +84,16 @@ impl AdaptiveQualityState {
         };
         self.ewma_rtt_ms = Some(ewma);
 
-        let congested = ewma >= (min_rtt + CONGESTION_QUEUE_DELAY_MS) || in_flight_before_ack >= CONGESTION_IN_FLIGHT;
-        let healthy = !congested
-            && ewma <= (min_rtt * HEALTHY_RTT_RATIO + HEALTHY_QUEUE_DELAY_MS)
-            && in_flight_before_ack <= HEALTHY_IN_FLIGHT;
+        let queue_delay_ms = (ewma - min_rtt).max(0.0);
+        let healthy_limit_ms = healthy_queue_limit_ms(min_rtt);
+        let saturation_threshold_ms = saturation_queue_threshold_ms(min_rtt);
+
+        let congested = queue_delay_ms >= CONGESTION_QUEUE_DELAY_MS
+            || (in_flight_before_ack >= CONGESTION_IN_FLIGHT && queue_delay_ms >= saturation_threshold_ms);
+        let healthy = !congested && queue_delay_ms <= healthy_limit_ms;
 
         if congested {
+            self.clear_baseline_window();
             self.healthy_since = None;
             self.healthy_samples = 0;
             let since = *self.congested_since.get_or_insert(now);
@@ -106,6 +115,12 @@ impl AdaptiveQualityState {
 
         self.congested_since = None;
         self.congested_samples = 0;
+
+        if self.tier == 0 && sample_ms > min_rtt && (sample_ms - min_rtt) < saturation_threshold_ms {
+            let _ = self.window_started_at.get_or_insert(now);
+            self.window_min_ms = Some(self.window_min_ms.map_or(sample_ms, |prev| prev.min(sample_ms)));
+            self.window_samples = self.window_samples.saturating_add(1);
+        }
 
         if healthy && self.tier > 0 {
             let since = *self.healthy_since.get_or_insert(now);
@@ -138,6 +153,51 @@ impl AdaptiveQualityState {
             return true;
         }
         false
+    }
+
+    fn update_baseline(&mut self, sample_ms: f64, now: Instant) -> f64 {
+        let Some(mut min_rtt) = self.min_rtt_ms else {
+            self.min_rtt_ms = Some(sample_ms);
+            self.reset_baseline_window(now);
+            return sample_ms;
+        };
+
+        if sample_ms <= min_rtt {
+            self.min_rtt_ms = Some(sample_ms);
+            self.reset_baseline_window(now);
+            return sample_ms;
+        }
+
+        // Only allow the RTT baseline to rise across a completed healthy Tier-0 window,
+        // never while degraded or congested (so sustained bufferbloat cannot become the baseline).
+        if self.tier == 0 && self.congested_since.is_none() {
+            if let Some(started_at) = self.window_started_at {
+                if now.saturating_duration_since(started_at) >= MIN_RTT_WINDOW {
+                    if self.window_samples >= MIN_RTT_WINDOW_SAMPLES
+                        && let Some(window_min) = self.window_min_ms
+                    {
+                        min_rtt = window_min;
+                        self.min_rtt_ms = Some(min_rtt);
+                    }
+                    self.reset_baseline_window(now);
+                }
+            } else {
+                self.reset_baseline_window(now);
+            }
+        }
+        min_rtt
+    }
+
+    fn reset_baseline_window(&mut self, now: Instant) {
+        self.window_started_at = Some(now);
+        self.window_min_ms = None;
+        self.window_samples = 0;
+    }
+
+    fn clear_baseline_window(&mut self) {
+        self.window_started_at = None;
+        self.window_min_ms = None;
+        self.window_samples = 0;
     }
 
     /// Apply the active tier scaling to a subscriber's browser watch target.
@@ -196,6 +256,7 @@ impl AdaptiveQualityState {
     }
 
     fn reset_windows(&mut self, now: Instant) {
+        self.clear_baseline_window();
         self.congested_since = None;
         self.healthy_since = None;
         self.congested_samples = 0;
@@ -327,6 +388,103 @@ mod tests {
         for _ in 0..40 {
             t += Duration::from_millis(500);
             let _ = abr.record_ack(Duration::from_millis(120), 2, t);
+        }
+        assert_eq!(abr.tier(), 0);
+    }
+
+    #[test]
+    fn steady_high_base_rtt_with_full_window_stays_at_tier_zero() {
+        let mut abr = AdaptiveQualityState::default();
+        let t0 = Instant::now();
+        // A 300 ms intercontinental link at 20 fps naturally carries 6-8 frames
+        // in flight (BDP = fps * RTT) with zero queuing bloat and stays at Tier 0.
+        for i in 0..200u64 {
+            let depth = 6 + usize::try_from(i % 3).unwrap_or(0);
+            let changed = abr.record_ack(Duration::from_millis(300), depth, t0 + Duration::from_millis(i * 50));
+            assert!(!changed);
+        }
+        assert_eq!(abr.tier(), 0);
+        let target = sample_browser_target();
+        assert_eq!(abr.scale_browser_target(&target), target);
+
+        // Even a 600 ms satellite link saturating the 8-frame window stays at Tier 0.
+        let mut sat = AdaptiveQualityState::default();
+        for i in 0..120u64 {
+            let changed = sat.record_ack(Duration::from_millis(600), 8, t0 + Duration::from_millis(i * 100));
+            assert!(!changed);
+        }
+        assert_eq!(sat.tier(), 0);
+    }
+
+    #[test]
+    fn sustained_congestion_past_baseline_window_never_steps_up() {
+        let mut abr = AdaptiveQualityState::default();
+        let t0 = Instant::now();
+
+        // Establish a clean 25 ms baseline RTT.
+        assert!(!abr.record_ack(Duration::from_millis(25), 1, t0));
+        assert_eq!(abr.tier(), 0);
+
+        // Hold 300 ms bufferbloat at low in-flight depth (<= 4) for 65 s, well past the
+        // 30 s MIN_RTT_WINDOW. The controller must reach Tier 3 and never step back up
+        // while the link remains congested.
+        let mut t = t0;
+        let mut max_tier = 0u8;
+        for _ in 0..130 {
+            t += Duration::from_millis(500);
+            let _ = abr.record_ack(Duration::from_millis(300), 2, t);
+            assert!(
+                abr.tier() >= max_tier,
+                "tier stepped up from {max_tier} to {} during sustained 300 ms congestion at +{}s",
+                abr.tier(),
+                t.saturating_duration_since(t0).as_secs()
+            );
+            max_tier = max_tier.max(abr.tier());
+        }
+        assert_eq!(abr.tier(), MAX_TIER);
+
+        // Once queuing clears back to 25 ms, the controller recovers cleanly to Tier 0.
+        for _ in 0..80 {
+            t += Duration::from_millis(500);
+            let _ = abr.record_ack(Duration::from_millis(25), 1, t);
+        }
+        assert_eq!(abr.tier(), 0);
+    }
+
+    #[test]
+    fn window_saturation_with_moderate_queuing_delay_steps_down() {
+        let mut abr = AdaptiveQualityState::default();
+        let t0 = Instant::now();
+        assert!(!abr.record_ack(Duration::from_millis(25), 1, t0));
+
+        // 95 ms RTT on a 25 ms baseline (70 ms queuing delay) is below the 120 ms
+        // standalone threshold, but paired with a saturated in-flight window (>= 6)
+        // it still detects congestion and steps down to Tier 1.
+        let mut stepped_down = false;
+        for i in 1..=20u64 {
+            if abr.record_ack(Duration::from_millis(95), 7, t0 + Duration::from_millis(i * 250)) {
+                stepped_down = true;
+                break;
+            }
+        }
+        assert!(stepped_down);
+        assert_eq!(abr.tier(), 1);
+    }
+
+    #[test]
+    fn steady_high_base_rtt_with_full_window_recovers_after_ack_timeout() {
+        let mut abr = AdaptiveQualityState::default();
+        let t0 = Instant::now();
+        assert!(!abr.record_ack(Duration::from_millis(300), 7, t0));
+        assert!(abr.record_timeout(t0 + Duration::from_secs(1)));
+        assert_eq!(abr.tier(), 2);
+
+        // Clean 300 ms ACKs at natural BDP depth (6-8) recover Tier 2 -> Tier 1 -> Tier 0.
+        let mut t = t0 + Duration::from_secs(2);
+        for i in 0..40u64 {
+            t += Duration::from_millis(500);
+            let depth = 6 + usize::try_from(i % 3).unwrap_or(0);
+            let _ = abr.record_ack(Duration::from_millis(300), depth, t);
         }
         assert_eq!(abr.tier(), 0);
     }

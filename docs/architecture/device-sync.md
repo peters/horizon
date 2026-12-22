@@ -682,17 +682,23 @@ To keep streams smooth over congested mobile links without penalizing fast LAN,
 Wi-Fi, or high-base-RTT links, `horizon-hub` runs a per-(subscriber, panel)
 `AdaptiveQualityState` controller (`crates/horizon-hub/src/abr.rs`) driven by
 windowed-minimum baseline-relative `BrowserFrameAck` / `DeviceFrameAck` queuing
-delay and H.264 in-flight window saturation. Healthy links with steady RTT
-(including high base RTT links without queuing bloat) remain at Tier 0 (100%
-requested quality, dimensions, and FPS). Sustained congestion (`EWMA RTT >=
-min_rtt + 120 ms` or in-flight window `>= 6/8` for at least `1.5 s`, or an
-immediate `3 s` ACK timeout) steps down across 4 discrete tiers (`100%` -> `82%`
-quality -> `65%` quality / `80%` dims / `80%` FPS -> `45%` quality / `65%` dims
-/ `60%` FPS) and steps back up after `6 s` of clean delivery (`EWMA RTT <=
-min_rtt * 1.25 + 30 ms` and in-flight `<= 4/8`), preventing encoder restart
-oscillation while allowing moderate-RTT links to recover cleanly after a
-timeout. The hub applies each subscriber's tier before aggregating
-`BrowserWatchDemand` and `DeviceWatchDemand`, requiring no wire protocol change. Frame pacing uses the existing `frame_pacing` module
+delay and paired H.264 in-flight window saturation. Healthy links with steady
+RTT (including 300 ms+ intercontinental or satellite links whose natural
+bandwidth-delay product fills 6–8 in-flight H.264 frames without queuing bloat)
+remain at Tier 0 (100% requested quality, dimensions, and FPS). Sustained
+congestion (`queue_delay >= 120 ms`, or in-flight window `>= 6/8` paired with
+`queue_delay >= healthy_limit + 30 ms` for at least `1.5 s`, or an immediate
+`3 s` ACK timeout) steps down across 4 discrete tiers (`100%` -> `82%` quality ->
+`65%` quality / `80%` dims / `80%` FPS -> `45%` quality / `65%` dims / `60%`
+FPS) and steps back up after `6 s` of clean delivery (`queue_delay <= 30 ms +
+min(min_rtt * 0.10, 30 ms)`), maintaining at least a `30 ms` hysteresis
+deadband at every base RTT and allowing high-base-RTT links with deep windows
+to recover cleanly after a timeout. The RTT baseline drops immediately on any
+lower sample and only rises across a completed 30 s healthy Tier-0 window
+(`>= 8` samples), never while degraded or congested, so sustained bufferbloat
+past 30 s cannot become the new baseline. The hub applies each subscriber's tier
+before aggregating `BrowserWatchDemand` and `DeviceWatchDemand`, requiring no
+wire protocol change. Frame pacing uses the existing `frame_pacing` module
 with `MAX_BROWSER_FPS = 20`. The
 compile-time kill switch (`BROWSER_VIDEO_ADVERTISED`) is `true` by default, so
 both home and away sides negotiate `browser-video-v1` when
@@ -2158,15 +2164,24 @@ Run `cargo nextest run -p horizon-core -p horizon-hub -- browser_quality_to_bitr
   blending of 1-pixel stripes during 2:1 downscaling;
   `browser_quality_to_bitrate_maps_presets_clamps_and_stays_bounded` verifies
   the sharper curve stays monotonic and bounded by `quality_to_bitrate_bps`;
-  `healthy_acks_stay_at_tier_zero_and_preserve_target` and
-  `steady_high_base_rtt_link_stays_at_tier_zero` verify zero degradation on
-  both low-RTT LAN links and steady 200 ms base-RTT links.
+  `healthy_acks_stay_at_tier_zero_and_preserve_target`,
+  `steady_high_base_rtt_link_stays_at_tier_zero`, and
+  `steady_high_base_rtt_with_full_window_stays_at_tier_zero` verify zero
+  degradation on low-RTT LAN links, steady 200 ms links, and 300–600 ms
+  high-BDP links with 6–8 frames in flight.
 - Failure and boundary cases:
   `sustained_queuing_delay_steps_down_and_recovers_with_hysteresis` verifies a
   single RTT spike does not trigger a step-down, sustained queuing bloat above
   the baseline steps down cleanly, and brief recovery does not oscillate;
-  `steady_moderate_rtt_recovers_after_ack_timeout` verifies a steady 120 ms
-  link recovers all the way back to Tier 0 after an ACK timeout;
+  `sustained_congestion_past_baseline_window_never_steps_up` verifies sustained
+  300 ms bufferbloat held past the 30 s `MIN_RTT_WINDOW` stays at Tier 3
+  without raising the baseline and recovers once queuing clears;
+  `window_saturation_with_moderate_queuing_delay_steps_down` verifies paired
+  in-flight saturation and moderate queuing delay steps down;
+  `steady_moderate_rtt_recovers_after_ack_timeout` and
+  `steady_high_base_rtt_with_full_window_recovers_after_ack_timeout` verify
+  clean recovery to Tier 0 after an ACK timeout across steady moderate and
+  high-BDP links;
   `ack_timeout_steps_down_immediately_and_clamps_within_protocol_bounds`
   verifies immediate timeout backoff and even dimension clamping.
 

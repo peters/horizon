@@ -232,13 +232,16 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `3` s timeout. Each `(subscriber, panel)` entry in `FramePacer` also keeps an
   in-memory `AdaptiveQualityState` (`crates/horizon-hub/src/abr.rs`) driven only
   by hub-local monotonic windowed-minimum RTT baseline, queuing delay, and
-  in-flight window depth (never peer clocks or extra wire fields). Its four
+  paired in-flight window saturation (never peer clocks or extra wire fields).
+  The baseline only rises after a completed 30 s healthy Tier-0 window (never
+  while degraded or congested), and window saturation counts as congestion only
+  when queuing delay also rises above baseline. Its four
   discrete tiers only scale that subscriber's requested quality, even
   dimensions, and frame rate downward within existing protocol bounds (never
   above the subscriber's watch target) with hysteresis (`>= 1.5 s` sustained
-  queuing bloat or in-flight saturation, or `3 s` timeout to step down, `>= 6 s`
-  clean delivery relative to baseline to step up) before demand aggregation,
-  and are pruned on
+  queuing bloat or paired window saturation, or `3 s` timeout to step down,
+  `>= 6 s` clean delivery relative to baseline to step up) before demand
+  aggregation, and are pruned on
   unwatch, disconnect, or node disconnect; one congested watcher therefore
   reduces its own contribution without elevating demand or starving healthy
   watchers. The hub advertises `browser-video-v1` and `device-video-v1` in
