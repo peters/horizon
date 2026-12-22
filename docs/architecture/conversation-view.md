@@ -844,6 +844,16 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   first tab. If the person skips a question, the marks can be on the wrong
   tabs until the answers are complete. The rule lives in
   `reader/line_format/codex_question_form.rs`.
+- **A list and a table in a reply are not a question (`CONV-150`).** A
+  question of Claude Code can show a box, and a table starts with the same
+  characters. A numbered list looks like the options. Before, a finished reply
+  with both became an open question when no input field was below it, and the
+  text after the first list row was lost. A box is thus a question only with an
+  option that has the cursor `❯`, or with the footer that names the keys. A box
+  without its last border also counts, because the program can still paint it,
+  but not a table border with `┬`. The limit is a form in a closed box before
+  its cursor and its footer are on the screen: the next read shows it. The rule
+  lives in `reader/claude/question.rs`.
 - **Wrapped continuation rows (`reader/wrap.rs`, `CONV-74`).** Both Claude Code
   and Codex wrap long prose lines with hard newlines (`WRAPLINE = false`) and a
   2-space continuation indent rather than terminal soft wrap. Block kind is
@@ -3529,7 +3539,8 @@ answer.
    light fill on top of its accent color, because `Space` removes its tick.
    Without a cursor on an option, the card does not forward `Space`.
 
-Limits: a device without this rule still writes a `\r` of its own.
+Limits: a device without this rule still writes a `\r` of its own. The home
+checks the row for such a device after an own answer (`SYNC-172`).
 
 #### Composer key consumption and draft-change rules
 
@@ -4673,6 +4684,13 @@ The tests read recorded Codex 0.179.0 screens of 120 and 60 columns. The lock
 and the command center each give an agent overlay, and none of their rows is
 in the reply. The boundary cases are a command center without its heading and
 the same words above a live composer, which stays ready for a message.
+
+For a reply with a list and a table, run
+`cargo nextest run -p horizon-conversation --test claude_question_rows`.
+`a_reply_with_a_list_and_a_table_is_not_a_question` reads a recorded reply of
+Claude Code 2.1.355 to each row below the start of its table. No read gives a
+question, and the list stays in the reply. The other tests of the file are the
+boundary: the real forms stay questions.
 
 For the question card of CONV-128, run
 `cargo nextest run -p horizon-conversation -p horizon-core -- codex_queue_form`.

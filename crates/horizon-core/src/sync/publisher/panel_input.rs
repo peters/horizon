@@ -563,6 +563,11 @@ impl HeldPanelInputs {
                 }
                 Some(detail)
             }
+            // Without its own answer a multi-select question must not get the Enter on its Submit row.
+            RefusedPastePhase::AwaitingEnter if bytes == message_guard::SUBMIT_ROW_KEY => {
+                entry.last = time;
+                Some(entry.detail.clone())
+            }
             RefusedPastePhase::AwaitingEnter => {
                 let removed = self.refused_pastes.remove(&key)?;
                 (bytes == SUBMIT_ENTER_BYTES).then_some(removed.detail)

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::composer::{BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
 use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_controls};
-use horizon_conversation::{ComposerError, QuestionCardForm, QuestionFocus};
+use horizon_conversation::{AgentKind, ComposerError, QuestionCardForm, QuestionFocus};
 use horizon_sync_protocol::{ClientInput, ClientInputPayload, PromptDecision};
 
 use super::{HeldPanelInputs, InputTime, PasteEndKind, classify_paste_chunk_end, update_paste_tail};
@@ -26,6 +26,8 @@ const ROW_PAINT_TIME: Duration = Duration::from_secs(1);
 /// How long the field can still show the last message after its Enter arrived.
 const FIELD_CLEAR_TIME: Duration = Duration::from_secs(1);
 const MAX_OPEN_MESSAGES: usize = 256;
+/// The key that goes from the own-answer row of a multi-select question to its Submit row.
+pub(super) const SUBMIT_ROW_KEY: &[u8] = b"\t";
 
 type SenderKey = (String, String);
 
@@ -35,6 +37,11 @@ enum Stage {
     OwnAnswerKey,
     InPaste,
     AwaitingEnter,
+    /// One letter arrived while the cursor was on an option of a multi-select question. It can be a key of the
+    /// prompt, or an own answer of one letter that did not reach its row.
+    LetterOnOption,
+    /// The Submit-row key arrived after the own answer to a multi-select question. The Enter submits the answers.
+    AwaitingSubmit,
 }
 
 /// The question that an own answer belongs to.
@@ -71,6 +78,10 @@ enum Part {
     PasteRest,
     /// Text without paste marks. A device can send a message of one line in this form.
     PlainText,
+    /// One letter outside an open message: a key of a prompt, or an own answer of one letter.
+    Letter,
+    /// The key to the Submit row, after the own answer to a multi-select question.
+    SubmitRowKey,
     Enter,
     /// One digit alone: an option, or the key of the own-answer row.
     Digit(u8),
@@ -82,9 +93,17 @@ impl OpenMessages {
     /// Take the message that `key` left open, and read `bytes` as its next part or as a new message.
     fn read(&mut self, key: &SenderKey, bytes: &[u8], now: Instant) -> Option<(Part, Option<OpenMessage>)> {
         let open = self.open.remove(key).filter(|open| now < open.expires_at);
+        let in_multi_select = open
+            .as_ref()
+            .and_then(|open| open.answer)
+            .is_some_and(|answer| matches!(answer.question, QuestionCardForm::MultiSelect { .. }));
         let part = match open.as_ref().map(|open| open.stage) {
             Some(Stage::InPaste) => Part::PasteRest,
-            Some(Stage::AwaitingEnter) if bytes == SUBMIT_ENTER_BYTES => Part::Enter,
+            Some(Stage::AwaitingEnter | Stage::AwaitingSubmit) if bytes == SUBMIT_ENTER_BYTES => Part::Enter,
+            Some(Stage::AwaitingEnter | Stage::LetterOnOption) if in_multi_select && bytes == SUBMIT_ROW_KEY => {
+                Part::SubmitRowKey
+            }
+            Some(Stage::LetterOnOption | Stage::AwaitingSubmit) => new_message(bytes, false)?,
             _ => new_message(bytes, open.as_ref().is_some_and(|open| open.answer.is_some()))?,
         };
         Some((part, open))
@@ -122,8 +141,13 @@ fn new_message(bytes: &[u8], in_answer: bool) -> Option<Part> {
     }
     // One character alone can be a key of a prompt. An own answer can have one character.
     let text = std::str::from_utf8(text).ok()?;
-    let is_text = !text.is_empty() && !text.chars().any(char::is_control);
-    (is_text && (in_answer || text.chars().nth(1).is_some())).then_some(Part::PlainText)
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    if in_answer || text.chars().nth(1).is_some() {
+        return Some(Part::PlainText);
+    }
+    text.chars().all(char::is_alphabetic).then_some(Part::Letter)
 }
 
 /// Return the reason when the home must not write `input` to `panel` now.
@@ -162,20 +186,28 @@ pub(super) fn refusal(
         }
         _ => return None,
     };
-    let (state, field) = live_screen(panel?, terminal?)?;
+    let (kind, state, field) = live_screen(panel?, terminal?)?;
     let starts_message = match part {
         Part::PasteStart { .. } | Part::Reply => true,
         // A device can send one line in more than one input. Its own text is then in the field.
         Part::PlainText => open.is_none(),
-        Part::PasteRest | Part::Enter | Part::Digit(_) => false,
+        Part::PasteRest | Part::Letter | Part::SubmitRowKey | Part::Enter | Part::Digit(_) => false,
     };
     let field = if starts_message && !held.messages.field_can_be_old(&key.0, now) {
         field
     } else {
         AgentInputField::Unavailable
     };
+    let waits_for = open.as_ref().map(|open| open.stage);
     let (answer, tail) = open.map_or((None, Vec::new()), |open| (open.answer, open.tail));
-    match verdict(part, bytes, state, &field, answer, now) {
+    let checked = match (part, waits_for, answer) {
+        (Part::Letter, ..) => Ok(letter_in_multi_select(kind, state, now)),
+        (Part::SubmitRowKey, Some(Stage::LetterOnOption), _) => Err(ComposerError::QuestionRequiresChoice),
+        (Part::SubmitRowKey, _, Some(answer)) => submit_row_key(state, answer, now),
+        (Part::Enter, Some(Stage::AwaitingSubmit), Some(answer)) => submit_enter(state, answer, now),
+        _ => verdict(part, bytes, (kind, state), &field, answer, now),
+    };
+    match checked {
         Ok(answer) => {
             if matches!(part, Part::Enter | Part::Reply) {
                 held.messages.note_enter(&key.0, now);
@@ -195,11 +227,12 @@ pub(super) fn refusal(
         Err(error) => {
             let detail = error.to_string();
             match part {
-                Part::PlainText => held.refuse_enter_of_plain_text(key, detail.clone(), time),
+                // The Enter after a refused text or Submit-row key would submit or tick what the cursor is on.
+                Part::PlainText | Part::SubmitRowKey => held.refuse_enter_of_plain_text(key, detail.clone(), time),
                 Part::PasteStart { .. } | Part::PasteRest | Part::Enter => {
                     held.record_refused_paste(&key.0, &key.1, bytes, detail.clone(), time);
                 }
-                Part::Digit(_) | Part::Reply => {}
+                Part::Digit(_) | Part::Letter | Part::Reply => {}
             }
             Some(detail)
         }
@@ -211,6 +244,11 @@ fn next_stage(part: Part, bytes: &[u8], mut tail: Vec<u8>, answer: Option<OwnAns
     match part {
         Part::Digit(_) => answer.map(|_| (Stage::OwnAnswerKey, Vec::new())),
         Part::PlainText => Some((Stage::AwaitingEnter, Vec::new())),
+        Part::Letter => answer.map(|answer| match answer.question.focus() {
+            QuestionFocus::OwnAnswer => (Stage::AwaitingEnter, Vec::new()),
+            _ => (Stage::LetterOnOption, Vec::new()),
+        }),
+        Part::SubmitRowKey => Some((Stage::AwaitingSubmit, Vec::new())),
         Part::PasteStart { .. } | Part::PasteRest => match classify_paste_chunk_end(&tail, bytes) {
             PasteEndKind::EndsWithEnd => Some((Stage::AwaitingEnter, Vec::new())),
             PasteEndKind::ContainsEndWithTrailing => None,
@@ -223,11 +261,11 @@ fn next_stage(part: Part, bytes: &[u8], mut tail: Vec<u8>, answer: Option<OwnAns
     }
 }
 
-/// Whether `part` may go to an agent in `state`. Returns the own answer that it belongs to.
+/// Whether `part` may go to an agent of `kind` in `state`. Returns the own answer that it belongs to.
 fn verdict(
     part: Part,
     bytes: &[u8],
-    state: PanelAgentState,
+    (kind, state): (AgentKind, PanelAgentState),
     field: &AgentInputField,
     answer: Option<OwnAnswer>,
     now: Instant,
@@ -241,8 +279,8 @@ fn verdict(
             _ => None,
         });
     }
-    let kind = crate::RemoteTerminalInputKind::ComposerSubmit;
-    crate::validate_remote_raw_bytes_with_input_field(state, kind, field, false)?;
+    let submit = crate::RemoteTerminalInputKind::ComposerSubmit;
+    crate::validate_remote_raw_bytes_with_input_field(state, submit, field, false)?;
     let question = match state {
         PanelAgentState::QuestionOpen(question) if question != QuestionCardForm::Queued => question,
         // The question of this own answer closed. The text would become a message to the agent.
@@ -252,6 +290,8 @@ fn verdict(
         _ => return Ok(None),
     };
     let on_own_answer = question.focus() == QuestionFocus::OwnAnswer;
+    // The row of Agy is only a button. Its number opens the text field, and before that text is keys of the form.
+    let row_takes_text = on_own_answer && kind != AgentKind::Agy;
     let new_answer = Some(OwnAnswer {
         question,
         started_at: now,
@@ -259,7 +299,7 @@ fn verdict(
     match part {
         Part::PasteStart { key: Some(key) } if question.free_text_digit() == Some(key) => Ok(new_answer),
         Part::PasteStart { key: None } | Part::PlainText if answer.is_some() => Ok(answer),
-        Part::PasteStart { key: None } | Part::PlainText if on_own_answer => Ok(new_answer),
+        Part::PasteStart { key: None } | Part::PlainText if row_takes_text => Ok(new_answer),
         // The rest of a paste chooses nothing. Without its end mark the agent would read later keys as text.
         Part::PasteRest => Ok(answer),
         Part::Enter => match answer {
@@ -269,6 +309,50 @@ fn verdict(
         },
         Part::Reply if on_own_answer || reply_names_the_option(bytes, question) => Ok(None),
         _ => Err(ComposerError::QuestionRequiresChoice),
+    }
+}
+
+/// The multi-select question of Claude Code that one letter goes to. The letter itself passes, because a prompt can have letter keys.
+fn letter_in_multi_select(kind: AgentKind, state: PanelAgentState, now: Instant) -> Option<OwnAnswer> {
+    match state {
+        PanelAgentState::QuestionOpen(question @ QuestionCardForm::MultiSelect { .. }) if kind == AgentKind::Claude => {
+            Some(OwnAnswer {
+                question,
+                started_at: now,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether the key to the Submit row still goes to the multi-select question of `answer`.
+fn submit_row_key(state: PanelAgentState, answer: OwnAnswer, now: Instant) -> Result<Option<OwnAnswer>, ComposerError> {
+    match state {
+        PanelAgentState::QuestionOpen(question) if answer.question.is_same_multi_select(question) => {
+            Ok(Some(OwnAnswer {
+                question,
+                started_at: now,
+            }))
+        }
+        _ => Err(ComposerError::SubmitStateChanged),
+    }
+}
+
+/// Whether the Enter after the Submit-row key submits the multi-select question of `answer`. Directly after the key
+/// the screen can still show the cursor on the own-answer row.
+fn submit_enter(state: PanelAgentState, answer: OwnAnswer, now: Instant) -> Result<Option<OwnAnswer>, ComposerError> {
+    let PanelAgentState::QuestionOpen(question) = state else {
+        return Err(ComposerError::SubmitStateChanged);
+    };
+    let on_submit_row = match question.focus() {
+        QuestionFocus::Submit => true,
+        QuestionFocus::OwnAnswer => now.duration_since(answer.started_at) < ROW_PAINT_TIME,
+        QuestionFocus::Choice => false,
+    };
+    if on_submit_row && answer.question.is_same_multi_select(question) {
+        Ok(None)
+    } else {
+        Err(ComposerError::SubmitStateChanged)
     }
 }
 
@@ -297,11 +381,11 @@ fn reply_names_the_option(reply: &[u8], form: QuestionCardForm) -> bool {
     matches!(reply.trim_ascii(), [digit] if (0..option_count).any(|option| form.option_digit(option) == Some(*digit)))
 }
 
-/// The state of the agent and the text of its input field, from one copy of the live screen.
+/// The kind and the state of the agent and the text of its input field, from one copy of the live screen.
 fn live_screen(
     panel: &SyncPanelRegistration,
     terminal: &crate::SyncTerminalHandle,
-) -> Option<(PanelAgentState, AgentInputField)> {
+) -> Option<(AgentKind, PanelAgentState, AgentInputField)> {
     let kind = crate::sync::conversation::agent_kind_from_sync_panel(panel.summary.kind)?;
     let mut tracker = crate::ConversationScrollTracker::default();
     let snapshot = terminal.extract_conversation_snapshot(&mut tracker);
@@ -318,7 +402,7 @@ fn live_screen(
         )
     };
     let state = crate::derive_agent_state(document.as_ref(), terminal.process_life(), is_alternate_screen);
-    Some((state, field))
+    Some((kind, state, field))
 }
 
 #[cfg(test)]

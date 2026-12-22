@@ -1578,6 +1578,16 @@ a reply to a hook prompt.
   open. The Enter of an own answer is refused when that question closed or the
   cursor is on an option. The screen can show the row late, so for 1 second
   the same question is sufficient.
+- On the own-answer row of Claude Code and Codex the cursor is in the text.
+  The row of Agy is only a button, so its number must come before the text.
+  Without the number, a digit in the text would tick an option.
+- A device that does not know the cursor row submits a multi-select question of
+  Claude Code as arrows, text without paste marks, Tab and Enter. If the text
+  is refused, its Tab and its Enter are refused too. The ticks alone would be
+  only half of the answer. After an accepted text, Tab must find the same
+  question. The Enter then needs the cursor on the `Submit` row, or on the
+  own-answer row for 1 second after the Tab. One letter on an option row can be
+  a key, so it passes, but a Tab directly after it is refused with its Enter.
 - A reply to a hook prompt can also be the number of an option when the form
   has only one question.
 - The start of an ordinary message is refused when the input field of the
@@ -1598,7 +1608,8 @@ a reply to a hook prompt.
 
 Limits: after **Stop**, an agent can put the stopped message back in its
 field. Then the next message from an away device is refused until a person
-clears the field in the Terminal view. One character without a paste mark is
+clears the field in the Terminal view. One digit as an own answer from such a
+device is the same input as a tick, so the home cannot refuse its Tab. One character without a paste mark is
 a key, because the home cannot know its purpose. Escape, arrows, Tab, Enter without a message and
 Terminal-view input (`SYNC-167`) also stay direct input. The home cannot see a
 prompt that the agent did not paint yet. The waiting Codex notice is not an
@@ -1609,7 +1620,11 @@ recorded screens of the three agents. For example,
 `sync_ordinary_message_never_reaches_an_open_question` and
 `sync_enter_of_an_earlier_message_never_answers_a_new_prompt` show the
 refusals. `sync_own_answer_in_separate_inputs_keeps_its_enter` shows the
-normal case. `sync_message_never_joins_the_text_of_the_home_field` shows the
+normal case. `sync_multi_select_without_its_own_answer_is_never_submitted`
+sends the keys of a released device to an old cursor row: no Enter goes out.
+`sync_multi_select_with_its_own_answer_is_submitted` and
+`sync_multi_select_of_ticks_alone_is_submitted` show the complete answers.
+`sync_message_never_joins_the_text_of_the_home_field` shows the
 refusal for a used field and the send after a person cleared it. [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is
 the procedure.
 
