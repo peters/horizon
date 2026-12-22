@@ -165,7 +165,7 @@ fn every_view_width_is_filled_and_no_width_moves_the_column_by_a_step() {
                 assert!((left - layout.side_pad).abs() < 1e-2, "{label}: left margin {left}");
             }
             if let Some((prev_em, prev_left, prev_column)) = prev
-                && prev_em == em
+                && (prev_em - em).abs() < f32::EPSILON
             {
                 assert!((left - prev_left).abs() <= 2.1, "{label}: left {prev_left} -> {left}");
                 assert!(
