@@ -4,19 +4,20 @@
 //! be old. The home therefore reads the live terminal before each part. An ordinary message must not reach an
 //! open question, permission prompt or overlay, where its Enter chooses the option under the cursor. An own
 //! answer must not reach another option, another prompt or the message field. A new message must not reach a
-//! field that already holds text, because the agent would read both as one message.
+//! field that already holds text, because the agent would read both as one message. Shift+Tab must not reach an
+//! open permission prompt, because Claude Code reads it as a yes to the file and to all later edits.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::composer::{BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
 use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_controls};
-use horizon_conversation::{AgentKind, ComposerError, QuestionCardForm, QuestionFocus};
+use horizon_conversation::{AgentKind, ComposerError, ForwardedKey, QuestionCardForm, QuestionFocus};
 use horizon_sync_protocol::{ClientInput, ClientInputPayload, PromptDecision};
 
 use super::{HeldPanelInputs, InputTime, PasteEndKind, classify_paste_chunk_end, update_paste_tail};
-use crate::PanelAgentState;
 use crate::sync::SyncPanelRegistration;
+use crate::{ComposerKeyClass, ComposerKeyWrite, PanelAgentState, plan_composer_key_rule};
 
 /// How long an Enter from the same device still belongs to the message before it. A slow link can bring the
 /// Enter much later than the text. The next other input of the device ends the pair at once.
@@ -177,6 +178,10 @@ pub(super) fn refusal(
             let (part, open) = match read {
                 Some(read) => read,
                 None if held.is_composer_paste_input(&key.0, &key.1, bytes, now) => (Part::PasteRest, None),
+                None if bytes == ForwardedKey::ShiftTab.terminal_bytes() => {
+                    let (_, state, _) = live_screen(panel?, terminal?)?;
+                    return shift_tab_refusal(state).map(|error| error.to_string());
+                }
                 None => return None,
             };
             (part, open, bytes.as_slice())
@@ -309,6 +314,17 @@ fn verdict(
         },
         Part::Reply if on_own_answer || reply_names_the_option(bytes, question) => Ok(None),
         _ => Err(ComposerError::QuestionRequiresChoice),
+    }
+}
+
+/// Why Shift+Tab from the conversation must not reach an agent in `state`. In a file prompt of Claude Code the
+/// key writes the file and accepts all later edits. The key table of the composer is the only list of states.
+fn shift_tab_refusal(state: PanelAgentState) -> Option<ComposerError> {
+    match plan_composer_key_rule(ComposerKeyClass::ShiftTab, state).terminal_write {
+        ComposerKeyWrite::Write => None,
+        ComposerKeyWrite::Refuse | ComposerKeyWrite::NoWrite => {
+            Some(state.send_blocked_error().unwrap_or(ComposerError::SubmitStateChanged))
+        }
     }
 }
 

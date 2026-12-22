@@ -1602,6 +1602,14 @@ a reply to a hook prompt.
   Enter that the device made less than 1 second after the text belongs to it,
   for up to 30 seconds. Otherwise a late Enter would answer the prompt that
   caused the refusal.
+- Shift+Tab from the conversation goes to the agent only in a state where the
+  key table of the composer sends it (`composer_keys.rs`). The home reads the
+  live terminal for this. In a file prompt, Claude Code reads the key as a yes
+  to the file and to all later edits. An away device cannot show that prompt
+  in the conversation, so a person would approve a file that they did not see.
+  The home refuses the key also while an unknown prompt, a menu or a
+  full-screen program is open. Terminal-view input passes, because the person
+  sees the prompt there.
 - A refusal writes no byte and gives the reason. The text that arrived before
   a refused Enter stays in the terminal, and the reason tells the person to
   look there.
@@ -1610,17 +1618,21 @@ Limits: after **Stop**, an agent can put the stopped message back in its
 field. Then the next message from an away device is refused until a person
 clears the field in the Terminal view. One digit as an own answer from such a
 device is the same input as a tick, so the home cannot refuse its Tab. One character without a paste mark is
-a key, because the home cannot know its purpose. Escape, arrows, Tab, Enter without a message and
+a key, because the home cannot know its purpose. Escape, arrows, Tab (not Shift+Tab), Enter without a message and
 Terminal-view input (`SYNC-167`) also stay direct input. The home cannot see a
 prompt that the agent did not paint yet. The waiting Codex notice is not an
-open question, so messages continue to pass there.
+open question, so messages continue to pass there. A peer that does not mark
+its Terminal-view input gets the refusal of Shift+Tab there too. It can use
+the number of the option.
 
 Verification: the tests in `panel_input/message_guard/tests.rs` use the
 recorded screens of the three agents. For example,
 `sync_ordinary_message_never_reaches_an_open_question` and
 `sync_enter_of_an_earlier_message_never_answers_a_new_prompt` show the
 refusals. `sync_own_answer_in_separate_inputs_keeps_its_enter` shows the
-normal case. `sync_multi_select_without_its_own_answer_is_never_submitted`
+normal case. `sync_shift_tab_from_the_conversation_never_approves_an_edit` and
+`sync_shift_tab_without_a_prompt_changes_the_mode` show the rule for Shift+Tab.
+`sync_multi_select_without_its_own_answer_is_never_submitted`
 sends the keys of a released device to an old cursor row: no Enter goes out.
 `sync_multi_select_with_its_own_answer_is_submitted` and
 `sync_multi_select_of_ticks_alone_is_submitted` show the complete answers.

@@ -780,7 +780,10 @@ home`) only when `features.conversation_view` is enabled.
   shows that answer in its row. An ordinary message never joins text that
   is already in the input field of the agent. The field text comes from the
   screen, so a program can forge it: the worst result is a refusal. The home
-  does not send the field text to the away device in the refusal. A refusal
+  does not send the field text to the away device in the refusal. Shift+Tab
+  that is not marked as Terminal-view input never reaches an open permission
+  prompt, an unknown prompt, a menu or a full-screen program, because it can
+  approve a file and all later edits. A refusal
   writes no byte. The state holds
   at most 256 open messages. It gives no protection against a device with
   **Full access** that sends single keys or marks its input as Terminal-view
