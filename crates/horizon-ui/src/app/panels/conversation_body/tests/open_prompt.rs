@@ -45,8 +45,8 @@ impl Away {
         self.app.sync.test_input_record_count()
     }
 
-    /// Opens a panel whose focused field is empty, then opens an approval at home.
-    fn with_an_open_approval() -> Self {
+    /// Opens a panel whose focused field is empty.
+    fn with_a_focused_field() -> Self {
         let tmp = TempDir::new().expect("temp");
         let (home, sub, term) =
             start_home_with_live_agent(&tmp, REPLY.as_bytes(), SyncPanelKind::Claude, SyncDeviceRole::Full);
@@ -62,7 +62,6 @@ impl Away {
         app.sync
             .set_test_subscriber_with_fp(sub, app.template_config.sync.fingerprint());
         let id = wait_for_live_mirror(&ctx, &mut app);
-        let approval = spawn_home_terminal(APPROVAL.as_bytes());
         let mut away = Self {
             ctx,
             app,
@@ -80,16 +79,36 @@ impl Away {
         let composer = &away.app.panel_render_caches.conversation_composers[&id];
         assert!(composer.has_focus(&away.ctx), "the empty field has the keyboard");
         assert_eq!((away.draft(), away.inputs()), ("", 0));
+        away
+    }
 
-        publish_panel_lifecycle(&away.home, &approval, SyncPanelKind::Claude, SyncAttention::Unspecified);
-        away.home_terminals.push(approval);
-        wait_for_mirror_status(&away.app, |status| {
+    /// Opens an approval at home. The next frame is the first one that shows it.
+    fn open_an_approval(&mut self) {
+        let approval = spawn_home_terminal(APPROVAL.as_bytes());
+        publish_panel_lifecycle(&self.home, &approval, SyncPanelKind::Claude, SyncAttention::Unspecified);
+        self.home_terminals.push(approval);
+        wait_for_mirror_status(&self.app, |status| {
             matches!(status, RemoteConversationStatus::Fallback(_))
         });
-        let snapshot = away.app.sync.subscriber().expect("subscriber");
+        let snapshot = self.app.sync.subscriber().expect("subscriber");
         let snapshot = snapshot.remote_conversation("home-node", "remote-claude-1");
         assert!(snapshot.is_some_and(|snapshot| snapshot.approval_open));
+    }
+
+    fn with_an_open_approval() -> Self {
+        let mut away = Self::with_a_focused_field();
+        away.open_an_approval();
         away
+    }
+}
+
+fn key(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
     }
 }
 
@@ -110,13 +129,7 @@ fn a_message_typed_after_an_approval_opened_never_answers_it() {
 fn the_next_message_after_a_send_into_an_open_approval_stays_a_draft() {
     let mut away = Away::with_an_open_approval();
     let _ = away.frame(vec![Event::Text("first".into())]);
-    let _ = away.frame(vec![Event::Key {
-        key: Key::Enter,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    }]);
+    let _ = away.frame(vec![key(Key::Enter)]);
     for _ in 0..3 {
         let _ = away.frame(vec![]);
     }
@@ -161,4 +174,34 @@ fn a_click_into_the_terminal_lets_the_person_answer_the_approval() {
         "the terminal has the keyboard after the click"
     );
     assert_eq!(away.draft(), "");
+}
+
+#[test]
+fn text_of_one_slow_frame_keeps_its_order_when_an_approval_opens() {
+    let mut away = Away::with_a_focused_field();
+    let _ = away.frame(vec![
+        key(Key::T),
+        Event::Text("t".into()),
+        key(Key::I),
+        Event::Text("i".into()),
+        key(Key::D),
+        Event::Text("d".into()),
+    ]);
+    away.open_an_approval();
+    for letter in ["e", "s"] {
+        let _ = away.frame(vec![Event::Text(letter.into())]);
+    }
+    assert_eq!(away.draft(), "tides");
+    assert_eq!(away.inputs(), 0);
+}
+
+#[test]
+fn text_and_enter_of_one_frame_send_the_complete_message_from_the_docked_field() {
+    let mut away = Away::with_an_open_approval();
+    let _ = away.frame(vec![Event::Text("Check".into())]);
+    let _ = away.frame(vec![Event::Text(" the tide".into()), key(Key::Enter)]);
+    assert_eq!((away.draft(), away.inputs()), ("Check the tide", 0));
+    let _ = away.frame(vec![]);
+    assert!(away.inputs() > 0, "Enter sends the message on its own frame");
+    assert_ne!(away.draft(), " the tide");
 }
