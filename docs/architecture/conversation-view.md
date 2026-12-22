@@ -1147,7 +1147,12 @@ the full document in each frame and has no block model.
     factor times 1,800 points. The canvas zoom has no effect.
   - A message of the person uses at most 85 % of the column and at most 64 em.
     It stays a bubble at the right edge of the column.
-  - A table shares its spare width between its columns.
+  - A cell of a table stays on one line while the table fits the column. In a
+    wider table only the wide columns wrap, all at one width, which is not
+    less than 150 points at 14-point text. A table with too many columns for
+    that width scrolls sideways. Spare width goes to the columns in proportion
+    to their text, up to 54 em or 1.6 times the width of the text. The cells
+    of a row stay near each other in a very wide column.
 
   All horizontal positions come from one pure geometry source (`ViewColumns` in
   `conversation_view/style.rs`, which holds the results of `text_layout`,

@@ -961,6 +961,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   | 3,400 | 21 | 2,969.5 | yes |
   | 5,000 | 22 | 4,549 | yes |
 
+  Show a table with four columns, one of them with cells of about 75
+  characters. Result: at 800 and 1,200 points each column is in view and the
+  long cells wrap. At 2,400 points each cell is on one line.
+
   Drag the panel edge slowly from 1,250 to 1,700 points and back. Result: the
   outline opens at the left with no sudden move of the text. The lines keep
   their breaks from 1,296 to 1,611 points. Keep a paragraph in view during the

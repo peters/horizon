@@ -1,5 +1,6 @@
 mod code_scroll;
 mod status_line;
+mod tables;
 mod tool_details;
 
 use egui::epaint::{ClippedShape, Shape};
