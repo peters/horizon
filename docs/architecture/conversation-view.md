@@ -2829,7 +2829,10 @@ The conversation view has a text field below the conversation.
   method, or with an empty draft when the panel cannot take a message.
   There a plain Enter in the frame of an edit still sends nothing. If the
   field loses the keyboard first, the waiting text goes into the draft and
-  the waiting Enter is dropped. When the app puts a refused draft back, the
+  the waiting Enter is dropped. The field that stays docked under the
+  terminal has the same order. It also takes the keys that wait from the
+  last frame of Conversation view, so a change to the terminal does not
+  move or lose a letter. When the app puts a refused draft back, the
   caret goes to its end.
 
   An empty draft has shortcut keys: an option key of a card, Space or Tab for a
@@ -4831,6 +4834,9 @@ For `CONV-162`, run `cargo nextest run -p horizon-ui -- enter_order`. The tests
 put a fast text into one frame with an open question, a permission prompt and
 a suggestion. The draft holds the full text and nothing goes to the terminal.
 The boundary case is an option key alone: it answers in its own frame.
+For the docked field, run `cargo nextest run -p horizon-ui -- open_prompt`. An
+approval opens between the two frames of a fast text: the draft holds the text
+in its order, and nothing goes to the prompt.
 
 For `CONV-163`, run `cargo nextest run -p horizon-ui -- refused_delivery`.
 The tests use a real home and a real away session. They open a permission

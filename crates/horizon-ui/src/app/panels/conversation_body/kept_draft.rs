@@ -24,8 +24,9 @@ use super::composer::{
     composer_inner_horizontal_bounds, show_conversation_composer,
 };
 use super::images::{PanelComposerAttachmentImageCache, resolve_composer_attachment_thumbs};
-use super::input::primary_press_inside;
+use super::input::{order_field_keys, primary_press_inside};
 use super::live_state::{inactive_mirror_state, panel_process_life_and_alt_screen};
+use crate::conversation_composer::enter_order::OpenCard;
 use crate::conversation_composer::{self, ComposerFrameLayout, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::{ViewColumns, ViewPlacement};
 use crate::terminal_widget::stop_guard_now;
@@ -100,6 +101,12 @@ pub(in crate::app::panels) fn show_fallback_composer(
     let composer_active = input.is_focused && input.interactive;
     let held_focus = composer.has_focus(ui.ctx());
     let holds_focus = composer_active && held_focus;
+    if holds_focus {
+        // Keys can wait from the last frame of Conversation view.
+        order_field_keys(ui, composer, OpenCard::NONE);
+    } else {
+        composer.keep_waiting_text();
+    }
     let keeps_keys = terminal_can_show_a_prompt(input.remote_fallback) || frame_has_typed_text(ui);
     if !composer.stays_docked_in_fallback(holds_focus, keeps_keys) {
         composer.set_docked_in_fallback(false);
