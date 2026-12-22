@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{PanelFileChunk, PanelFileOutcome, PanelFileRequest, panel_file_terminal_chunk};
 
 use super::panel_file::{
-    OpenPanelFile, PanelFileClientMeta, PanelFilePolicy, log_and_refuse, open_validated_panel_file, path_scope_label,
+    OpenPanelFile, PanelFileClientMeta, PanelFilePolicy, log_and_refuse, open_validated_panel_file_with_video,
+    path_scope_label,
 };
 use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 
@@ -51,6 +52,16 @@ pub(crate) struct PendingPanelFileOpens {
     active_workers: Arc<AtomicUsize>,
 }
 
+pub(crate) struct PanelFileOpenJob {
+    pub(crate) policy: PanelFilePolicy,
+    pub(crate) req: PanelFileRequest,
+    pub(crate) allow_video: bool,
+    pub(crate) terminal: SyncTerminalHandle,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) client: PanelFileClientMeta,
+    pub(crate) wake: SyncWakeFn,
+}
+
 impl PendingPanelFileOpens {
     pub(crate) fn clear(&mut self) {
         self.in_flight.clear();
@@ -75,15 +86,16 @@ impl PendingPanelFileOpens {
     /// Submit one panel file verification + open job to a bounded worker thread.
     ///
     /// Returns `Some(chunk)` immediately when the worker pool is full or thread spawn fails.
-    pub(crate) fn submit(
-        &mut self,
-        policy: PanelFilePolicy,
-        req: PanelFileRequest,
-        terminal: SyncTerminalHandle,
-        cwd: Option<PathBuf>,
-        client: PanelFileClientMeta,
-        wake: SyncWakeFn,
-    ) -> Option<PanelFileChunk> {
+    pub(crate) fn submit(&mut self, job: PanelFileOpenJob) -> Option<PanelFileChunk> {
+        let PanelFileOpenJob {
+            policy,
+            req,
+            allow_video,
+            terminal,
+            cwd,
+            client,
+            wake,
+        } = job;
         let scoped = cwd.is_some();
         if self.in_flight.len() >= MAX_INFLIGHT_PANEL_FILE_OPENS
             || self.active_workers.load(Ordering::Acquire) >= MAX_INFLIGHT_PANEL_FILE_OPENS
@@ -104,19 +116,25 @@ impl PendingPanelFileOpens {
             .spawn(move || {
                 let _guard = ActiveWorkerGuard(guard_counter);
                 let panel_has_path = terminal.contains_output_text(&req.path);
-                let outcome =
-                    match open_validated_panel_file(&policy, &req, panel_has_path, cwd.as_deref(), &worker_client) {
-                        Ok((chunk, open)) => ReadyPanelFileOpen {
-                            request_id: req.request_id,
-                            chunk,
-                            open,
-                        },
-                        Err(reason) => ReadyPanelFileOpen {
-                            request_id: req.request_id,
-                            chunk: log_and_refuse(&req, scoped, &worker_client, reason),
-                            open: None,
-                        },
-                    };
+                let outcome = match open_validated_panel_file_with_video(
+                    &policy,
+                    &req,
+                    allow_video,
+                    panel_has_path,
+                    cwd.as_deref(),
+                    &worker_client,
+                ) {
+                    Ok((chunk, open)) => ReadyPanelFileOpen {
+                        request_id: req.request_id,
+                        chunk,
+                        open,
+                    },
+                    Err(reason) => ReadyPanelFileOpen {
+                        request_id: req.request_id,
+                        chunk: log_and_refuse(&req, scoped, &worker_client, reason),
+                        open: None,
+                    },
+                };
                 let _ = tx.send(outcome);
                 wake();
             });

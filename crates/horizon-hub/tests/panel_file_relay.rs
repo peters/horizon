@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_FETCH_V1, DeviceRole, EnvelopePayload, Hello, MAX_PANEL_FILE_CHUNK_BYTES,
-    PANEL_FILE_MEDIA_PNG, PROTOCOL_VERSION, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest,
-    Pong, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, DeviceRole, EnvelopePayload, Hello,
+    MAX_PANEL_FILE_CHUNK_BYTES, PANEL_FILE_MEDIA_MP4, PANEL_FILE_MEDIA_PNG, PROTOCOL_VERSION, PanelFileChunk,
+    PanelFileChunkAck, PanelFileOutcome, PanelFileRequest, Pong, SyncEnvelope, decode_and_sanitize_envelope,
+    encode_envelope,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -613,4 +614,98 @@ fn hub_allows_long_active_upload_past_old_total_timeout_and_times_out_idle_uploa
     };
     assert_eq!(timeout_reply.request_id, 2);
     assert_eq!(timeout_reply.outcome, PanelFileOutcome::TimedOut as i32);
+}
+
+fn send_single_ok_chunk(ws_node: &mut ClientWs, request_id: u64, media_type: &str, bytes: &[u8]) {
+    send_payload(
+        ws_node,
+        EnvelopePayload::PanelFileChunk(PanelFileChunk {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            request_id,
+            seq: 0,
+            data: bytes.to_vec(),
+            last: true,
+            total_size: bytes.len() as u64,
+            media_type: media_type.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+            file_name: String::new(),
+        }),
+    );
+}
+
+#[test]
+fn hub_relays_video_only_when_both_peers_declare_fetch_video_capability() {
+    let tmp = TempDir::new().expect("tmp");
+    let cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+    let hub = start_hub(&cfg).expect("hub");
+    let addr = hub.local_addr();
+
+    let node_tok = issue_tok(&hub, "dev-node", "Home", DeviceRole::Full, "home-a");
+    let new_away_tok = issue_tok(&hub, "dev-new", "New Away", DeviceRole::Full, "");
+    let old_away_tok = issue_tok(&hub, "dev-old", "Old Away", DeviceRole::Full, "");
+
+    let mut node_hello = mk_hello("dev-node", "home-a", DeviceRole::Full, true);
+    node_hello
+        .capabilities
+        .push(CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1.into());
+    let (mut ws_node, node_welcome_caps) = connect_client(addr, &node_tok, node_hello);
+    assert!(
+        node_welcome_caps
+            .iter()
+            .any(|c| c == CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1)
+    );
+
+    let mut new_away_hello = mk_hello("dev-new", "", DeviceRole::Full, true);
+    new_away_hello
+        .capabilities
+        .push(CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1.into());
+    let (mut ws_new, new_welcome_caps) = connect_client(addr, &new_away_tok, new_away_hello);
+    assert!(
+        new_welcome_caps
+            .iter()
+            .any(|c| c == CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1)
+    );
+
+    let old_away_hello = mk_hello("dev-old", "", DeviceRole::Full, true);
+    let (mut ws_old, old_welcome_caps) = connect_client(addr, &old_away_tok, old_away_hello);
+    assert!(
+        !old_welcome_caps
+            .iter()
+            .any(|c| c == CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1)
+    );
+
+    let mp4_bytes = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2";
+    let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+
+    // 1. Capable away peer receives the MP4 chunk intact.
+    send_file_req(&mut ws_new, "home-a", "p-1", 10, "/home/u/demo.mp4");
+    let relayed_new = next_relayed_request(&mut ws_node);
+    send_single_ok_chunk(&mut ws_node, relayed_new.request_id, PANEL_FILE_MEDIA_MP4, mp4_bytes);
+    let delivered = recv_chunk(&mut ws_new, Duration::from_secs(2));
+    assert_eq!(delivered.request_id, 10);
+    assert_eq!(delivered.outcome, PanelFileOutcome::Ok as i32);
+    assert_eq!(delivered.media_type, PANEL_FILE_MEDIA_MP4);
+    assert_eq!(delivered.data, mp4_bytes);
+
+    // 2. Older away peer without panel-file-fetch-video-v1 gets clean Refused (empty media_type)
+    //    instead of a video chunk, and both sessions stay alive for subsequent image fetches.
+    send_file_req(&mut ws_old, "home-a", "p-1", 20, "/home/u/demo.mp4");
+    let relayed_old = next_relayed_request(&mut ws_node);
+    send_single_ok_chunk(&mut ws_node, relayed_old.request_id, PANEL_FILE_MEDIA_MP4, mp4_bytes);
+    let refused = recv_chunk(&mut ws_old, Duration::from_secs(2));
+    assert_eq!(refused.request_id, 20);
+    assert_eq!(refused.outcome, PanelFileOutcome::Refused as i32);
+    assert!(refused.media_type.is_empty());
+    assert!(refused.data.is_empty());
+    assert!(refused.last);
+
+    send_file_req(&mut ws_old, "home-a", "p-1", 21, "/home/u/chart.png");
+    let relayed_png = next_relayed_request(&mut ws_node);
+    send_single_ok_chunk(&mut ws_node, relayed_png.request_id, PANEL_FILE_MEDIA_PNG, png_bytes);
+    let png_chunk = recv_chunk(&mut ws_old, Duration::from_secs(2));
+    assert_eq!(png_chunk.request_id, 21);
+    assert_eq!(png_chunk.outcome, PanelFileOutcome::Ok as i32);
+    assert_eq!(png_chunk.data, png_bytes);
 }

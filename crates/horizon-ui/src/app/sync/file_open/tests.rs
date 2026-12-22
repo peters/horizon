@@ -231,7 +231,7 @@ fn sync_file_open_names_the_rules_of_the_home_or_the_access_of_the_device() {
     for part in [
         "The home sends a file only when all of these are true:",
         "this panel showed the full path",
-        "the file is a picture, PDF, or MP4/MOV video, 20 MB or smaller",
+        "the file is a picture or a PDF, 20 MB or smaller",
         "the file is in a folder that the home may send from",
     ] {
         assert!(shows(&texts, part), "{part}: {texts:?}");
@@ -737,54 +737,4 @@ fn local_terminal_picture_click_refuses_symlink_outside_parent() {
         state(&app),
         Some(PreviewState::Failed(Failure::Other(msg))) if msg.contains("cannot open escape.png for preview")
     ));
-}
-
-#[test]
-fn sync_file_preview_handles_mp4_and_quicktime_video_cards() {
-    let (_tmp, mut app) = test_app();
-    let ctx = Context::default();
-    let store = PrivatePngStore::new("horizon-video-test-", 4);
-
-    for (path, media_type, bytes, expected_suffix, expected_kind, expected_title) in [
-        (
-            "/home/user/project/demo.mp4",
-            "video/mp4",
-            b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2".to_vec(),
-            ".mp4",
-            FileKind::Mp4,
-            "MP4 video",
-        ),
-        (
-            "/home/user/project/capture.mov",
-            "video/quicktime",
-            b"\x00\x00\x00\x14ftypqt  \x00\x00\x02\x00qt  ".to_vec(),
-            ".mov",
-            FileKind::Mov,
-            "QuickTime video",
-        ),
-    ] {
-        let prepared = prepare(&store, fetched(path, media_type, bytes), "clip", 1024).expect("prepare video");
-        assert_eq!(prepared.suffix, expected_suffix);
-        assert!(prepared.kind == expected_kind);
-        assert!(prepared.picture.is_none());
-        let now = Instant::now();
-        app.sync.file_opens.preview = Some(Preview {
-            origin: PreviewOrigin::HomeFile,
-            panel_id: PanelId(1),
-            name: Path::new(path)
-                .file_name()
-                .expect("name")
-                .to_string_lossy()
-                .into_owned(),
-            home_path: path.to_owned(),
-            state: PreviewState::Ready(Box::new(ReadyFile::new(prepared))),
-            copied: false,
-            viewport: ViewportId::ROOT,
-            opened: now,
-            drawn: now,
-        });
-        let texts = draw(&mut app, &ctx);
-        assert!(shows(&texts, expected_title), "{texts:?}");
-        assert!(shows(&texts, "Open in the video player"), "{texts:?}");
-    }
 }

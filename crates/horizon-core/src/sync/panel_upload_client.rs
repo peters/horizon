@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, MAX_PANEL_UPLOAD_BYTES, MAX_PANEL_UPLOAD_FILE_NAME_BYTES,
     PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileOutcome, PanelFileUploadReply,
-    detect_legacy_panel_upload_media_type, detect_panel_upload_media_type,
+    detect_allowed_panel_file_media_type, detect_panel_upload_media_type,
 };
 use thiserror::Error;
 
@@ -235,7 +235,7 @@ fn classify_header(header: &[u8], len: u64, allow_any: bool) -> Result<&'static 
     if len > MAX_PANEL_FILE_BYTES {
         return Err(PanelFileUploadError::HomeTooOld);
     }
-    detect_legacy_panel_upload_media_type(header).ok_or(PanelFileUploadError::HomeTooOld)
+    detect_allowed_panel_file_media_type(header).ok_or(PanelFileUploadError::HomeTooOld)
 }
 
 /// Open a regular file of at most the active panel upload limit.

@@ -7,7 +7,7 @@ use std::time::Instant;
 use horizon_sync_protocol::{
     CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
     CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES,
-    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileUploadReply, is_legacy_panel_upload_media_type,
+    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileUploadReply, is_allowed_panel_file_media_type,
     validate_panel_file_path, validate_sync_id,
 };
 
@@ -157,7 +157,7 @@ impl SyncSubscriber {
             return Err(PanelFileUploadError::Unsupported);
         }
         if !st.panel_files.upload_any_capable
-            && (file.len() > MAX_PANEL_FILE_BYTES || !is_legacy_panel_upload_media_type(file.media_type()))
+            && (file.len() > MAX_PANEL_FILE_BYTES || !is_allowed_panel_file_media_type(file.media_type()))
         {
             return Err(PanelFileUploadError::HomeTooOld);
         }

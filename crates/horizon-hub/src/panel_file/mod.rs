@@ -5,11 +5,11 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
-    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES,
-    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileChunkAck, PanelFileDiscardOutcome, PanelFileOutcome,
-    PanelFileRequest, PanelFileUploadReply, PanelUploadProgress, detect_allowed_panel_file_media_type,
-    is_allowed_panel_file_media_type, panel_file_terminal_chunk, upload_reply,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload,
+    MAX_PANEL_FILE_BYTES, PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileChunkAck, PanelFileDiscardOutcome,
+    PanelFileOutcome, PanelFileRequest, PanelFileUploadReply, PanelUploadProgress, detect_panel_file_fetch_media_type,
+    is_allowed_panel_file_video_media_type, is_panel_file_fetch_media_type, panel_file_terminal_chunk, upload_reply,
 };
 
 /// Minimum total transfer lifetime allowed for an active panel file upload (2 hours).
@@ -48,6 +48,7 @@ struct PendingUploadCancel {
 
 struct ActivePanelFileRelay {
     operation: FileOperation,
+    allow_video: bool,
     upload: PanelUploadProgress,
     relay_request_id: u64,
     client_conn_id: u64,
@@ -233,9 +234,15 @@ fn begin_transfer(
             .contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
     let node_has_any =
         operation == FileOperation::Upload && owner_session.capabilities.contains(CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1);
+    let allow_video = operation != FileOperation::Upload
+        && peer.capabilities.contains(CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1)
+        && owner_session
+            .capabilities
+            .contains(CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1);
     let relay_id = st.panel_files.alloc_relay_id();
     let relay = ActivePanelFileRelay {
         operation,
+        allow_video,
         upload: PanelUploadProgress::new(client_has_any && node_has_any),
         relay_request_id: relay_id,
         client_conn_id: cid,
@@ -451,6 +458,29 @@ pub(crate) fn handle_upload_reply(st: &mut HubState, cid: u64, mut reply: PanelF
     true
 }
 
+fn fail_panel_file_chunk_relay(
+    st: &mut HubState,
+    relay_id: u64,
+    client_cid: u64,
+    client_req_id: u64,
+    chunk: &PanelFileChunk,
+    outcome: PanelFileOutcome,
+) {
+    let removed = st.panel_files.remove_relay(relay_id);
+    if let Some(ref r) = removed {
+        log_panel_file_failure(
+            &r.client_device_id,
+            &r.client_info,
+            &chunk.node_id,
+            &chunk.panel_id,
+            client_req_id,
+            r.operation.label(),
+            outcome,
+        );
+    }
+    push_terminal_to_client(st, client_cid, &chunk.node_id, &chunk.panel_id, client_req_id, outcome);
+}
+
 pub(crate) fn handle_panel_file_chunk(
     st: &mut HubState,
     owned: Option<&str>,
@@ -483,28 +513,29 @@ pub(crate) fn handle_panel_file_chunk(
         let declared_media = relay
             .declared_media_type
             .get_or_insert_with(|| chunk.media_type.clone());
-        let media_ok = is_allowed_panel_file_media_type(&chunk.media_type)
-            && *declared_media == chunk.media_type
-            && (chunk.seq != 0 || detect_allowed_panel_file_media_type(&chunk.data) == Some(chunk.media_type.as_str()));
-        if !valid_seq || !size_ok || !media_ok {
-            let removed = st.panel_files.remove_relay(relay_id);
-            if let Some(ref r) = removed {
-                log_panel_file_failure(
-                    &r.client_device_id,
-                    &r.client_info,
-                    &chunk.node_id,
-                    &chunk.panel_id,
-                    client_req_id,
-                    r.operation.label(),
-                    PanelFileOutcome::Unavailable,
-                );
-            }
-            push_terminal_to_client(
+        if !relay.allow_video && is_allowed_panel_file_video_media_type(&chunk.media_type) {
+            fail_panel_file_chunk_relay(
                 st,
+                relay_id,
                 client_cid,
-                &chunk.node_id,
-                &chunk.panel_id,
                 client_req_id,
+                &chunk,
+                PanelFileOutcome::Refused,
+            );
+            return true;
+        }
+        let media_ok = is_panel_file_fetch_media_type(&chunk.media_type, relay.allow_video)
+            && *declared_media == chunk.media_type
+            && (chunk.seq != 0
+                || detect_panel_file_fetch_media_type(&chunk.data, relay.allow_video)
+                    == Some(chunk.media_type.as_str()));
+        if !valid_seq || !size_ok || !media_ok {
+            fail_panel_file_chunk_relay(
+                st,
+                relay_id,
+                client_cid,
+                client_req_id,
+                &chunk,
                 PanelFileOutcome::Unavailable,
             );
             return true;
@@ -862,6 +893,7 @@ mod tests {
         let mut state = PanelFileRelayState::default();
         let route = ActivePanelFileRelay {
             operation: FileOperation::Upload,
+            allow_video: false,
             upload: PanelUploadProgress::default(),
             relay_request_id: 7,
             client_conn_id: 1,

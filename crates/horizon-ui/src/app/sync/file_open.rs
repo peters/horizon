@@ -125,8 +125,6 @@ enum FileKind {
     WebP,
     Bmp,
     Pdf,
-    Mp4,
-    Mov,
 }
 
 impl FileKind {
@@ -138,8 +136,6 @@ impl FileKind {
             ".webp" => Self::WebP,
             ".bmp" => Self::Bmp,
             ".pdf" => Self::Pdf,
-            ".mp4" | ".m4v" => Self::Mp4,
-            ".mov" => Self::Mov,
             _ => return None,
         })
     }
@@ -156,21 +152,13 @@ impl FileKind {
             Self::WebP
         } else if ext.eq_ignore_ascii_case("bmp") {
             Self::Bmp
-        } else if ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("m4v") {
-            Self::Mp4
-        } else if ext.eq_ignore_ascii_case("mov") {
-            Self::Mov
         } else {
             Self::Png
         }
     }
 
     fn is_picture(self) -> bool {
-        matches!(self, Self::Png | Self::Jpeg | Self::Gif | Self::WebP | Self::Bmp)
-    }
-
-    fn is_video(self) -> bool {
-        matches!(self, Self::Mp4 | Self::Mov)
+        self != Self::Pdf
     }
 }
 

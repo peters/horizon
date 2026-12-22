@@ -149,7 +149,7 @@ impl PublisherRuntime {
         self.conversation_history_usable =
             conversation_history_usable_on_connection(enable_conversation_sync, &welcome.capabilities);
         self.encode_budget.reset();
-        self.panel_files.clear();
+        self.panel_files.on_welcome(&welcome.capabilities);
         self.folder_lists.clear();
         if store_changed {
             (self.catalog_rev, self.hub_epochs, self.recent_inputs) = (None, HashMap::new(), VecDeque::new());
