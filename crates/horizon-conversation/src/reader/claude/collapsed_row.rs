@@ -8,6 +8,7 @@
 
 use super::ClaudeMarker;
 use super::history::{all_visible_runs_match, is_muted_fg, run_at_byte};
+use super::tool_paint::is_bold_tool_row;
 use crate::reader::input::TerminalLine;
 use crate::reader::layout::collapsed_tool;
 
@@ -28,10 +29,17 @@ pub(super) fn promote_collapsed_tool_row(
     let ClaudeMarker::Agent(text) = &marker else {
         return marker;
     };
+    let has_glyph = plain.starts_with('●') || plain.starts_with('⏺');
     let Some((name, arg)) = collapsed_tool(text) else {
+        if has_glyph && is_bold_tool_row(terminal_line) {
+            return ClaudeMarker::Tool {
+                name: text.clone(),
+                arg: String::new(),
+                closed: true,
+            };
+        }
         return marker;
     };
-    let has_glyph = plain.starts_with('●') || plain.starts_with('⏺');
     if has_glyph && !has_program_row_style(plain, terminal_line) {
         return marker;
     }

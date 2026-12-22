@@ -248,7 +248,7 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
     ),
     (
         "claude-model-session-only.json",
-        "Removes standalone non-person orphan tool row, deduplicates multi-turn overlay redraw after session-only (s) model switch, and strips 'for this session only'",
+        "Removes standalone non-person orphan tool row, deduplicates multi-turn overlay redraw after session-only (s) model switch, strips 'for this session only', and reads `Updated plan` with a tool marker as a tool call",
     ),
     (
         "claude-rewind-overlay.json",

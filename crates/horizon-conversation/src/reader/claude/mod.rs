@@ -11,6 +11,8 @@ mod notice_span;
 mod palette;
 mod pending;
 mod question;
+mod tool_paint;
+mod waiting_row;
 
 pub(crate) use marker::detect_marker;
 use marker::detect_marker_at;
@@ -44,7 +46,7 @@ use blank_marker::{detect_blank_marker, find_blank_marker_index, promote_indente
 use collapsed_row::promote_collapsed_tool_row;
 use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
-    dedup_claude_redraw_turns, is_proved_compacted_saved_path_line, preprocess_claude_history,
+    CompactedPathNote, dedup_claude_redraw_turns, preprocess_claude_history,
 };
 use input_box::{MAX_INPUT_BOX_SCAN_LINES, is_input_box_line, is_styled_unshaded_claude_live_draft};
 pub(crate) use input_box::{drop_input_box_end, input_box_span};
@@ -104,6 +106,7 @@ pub(crate) fn read_with_stability_with_min_width(
     let window_base = input.base_line.saturating_add(slice_start as u64);
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
+    tool_paint::restore_blank_markers(&mut plain_slice, terminal_slice);
     let positions = ClaudeLinePositions::classify(&plain_slice, terminal_slice, plain_slice.len());
 
     let ClaudeTrailingCard {
@@ -136,6 +139,10 @@ pub(crate) fn read_with_stability_with_min_width(
     let claude_tail_busy = trailing_question.is_none()
         && trailing_permission.is_none()
         && has_claude_interrupt_footer(&plain_slice, terminal_slice, body_end);
+    let waiting = (trailing_question.is_none() && trailing_permission.is_none())
+        .then(|| waiting_row::find(&plain_slice, terminal_slice, body_end))
+        .flatten();
+    let body_end = waiting.as_ref().map_or(body_end, |row| row.body_end);
     let queued = if trailing_question.is_none() && trailing_permission.is_none() {
         pending::take(&mut plain_slice, terminal_slice, &positions, body_end, claude_tail_busy)
     } else {
@@ -169,6 +176,11 @@ pub(crate) fn read_with_stability_with_min_width(
     );
     if let Some(previews) = queued {
         body_out.doc.queued_previews = previews;
+    }
+    if let Some(row) = waiting
+        && body_out.doc.has_conversation_form
+    {
+        body_out.doc.status = Some(row.status);
     }
     apply_claude_tail_busy(&mut body_out.doc, claude_tail_busy);
     let perm_start = trailing_permission.as_ref().map(|(start, _)| *start);
@@ -316,7 +328,7 @@ struct ClaudeParserState {
     latest_status: Option<RawStatus>,
     latest_status_idx: Option<usize>,
     saw_marker: bool,
-    skip_compacted_saved_path: bool,
+    compacted_path: CompactedPathNote,
     pending_redraw_seam: bool,
     active_is_bare_local_echo: bool,
     notice_span: notice_span::ClaudeNoticeSpan,
@@ -341,7 +353,7 @@ impl ClaudeParserState {
             latest_status: None,
             latest_status_idx: None,
             saw_marker: false,
-            skip_compacted_saved_path: false,
+            compacted_path: CompactedPathNote::None,
             pending_redraw_seam: false,
             active_is_bare_local_echo: false,
             notice_span: notice_span::ClaudeNoticeSpan::default(),
@@ -526,7 +538,8 @@ impl ClaudeParserState {
                 self.active = Some(prose(true, &text));
             }
             ClaudeMarker::Agent(text)
-                if text.chars().count() <= 40
+                if !text.is_empty()
+                    && text.chars().count() <= 40
                     && idx + 1 < ctx.body_end
                     && is_result_hook(&ctx.plain_slice[idx + 1]) =>
             {
@@ -574,7 +587,8 @@ impl ClaudeParserState {
         let plain = &ctx.plain_slice[idx];
         let colors = ctx.colors;
         if !is_wrapped
-            && !self.active.as_ref().is_some_and(ActiveBlock::is_result)
+            && (!self.active.as_ref().is_some_and(ActiveBlock::is_result)
+                || tool_paint::is_muted_program_row(terminal_line))
             && let Some((name, arg)) = collapsed_tool(plain)
         {
             self.flush();
@@ -685,7 +699,7 @@ impl ClaudeParserState {
         }
         if !in_prose && !in_fence && ctx.prepass.is_compacted_divider(idx) {
             self.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
-            self.skip_compacted_saved_path = true;
+            self.compacted_path = CompactedPathNote::Expected;
             return;
         }
         let is_live_status_row = ctx.live_status_span.as_ref().is_some_and(|span| span.start == idx);
@@ -899,9 +913,7 @@ fn scan_claude_body_lines(
         {
             pending_background_notice_idx = Some(pending_background_notice_idx.map_or(idx, |cur| cur.min(idx)));
         }
-        let plain = &ctx.plain_slice[idx];
-        let skip_path = std::mem::take(&mut state.skip_compacted_saved_path);
-        if skip_path && is_proved_compacted_saved_path_line(plain, terminal_line) {
+        if state.compacted_path.skips(terminal_line) {
             idx += 1;
             continue;
         }

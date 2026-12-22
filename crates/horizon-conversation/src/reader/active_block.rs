@@ -470,7 +470,8 @@ impl ActiveBlock {
             Self::Prose {
                 is_person, paragraphs, ..
             } => {
-                if paragraphs.is_empty() {
+                // A lone marker without its first word is not a reply yet.
+                if paragraphs.is_empty() || (!is_person && paragraphs.iter().all(|part| part.text.trim().is_empty())) {
                     return None;
                 }
                 if is_person {

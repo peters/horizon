@@ -546,7 +546,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   When `∷ Conversation compacted` appears at column 0 with muted `∷` and muted
   italic body cells immediately after a redrawn banner while no prose block is
   active, the reader emits a quiet `Conversation compacted` divider, skips the
-  muted `Earlier messages are saved in ...` line below it, and hides proved
+  muted `Earlier messages are saved in ...` line below it and the muted rows
+  that a long path wraps to, and hides proved
   column-0 `/compact` + muted `⎿ Compacted` echoes outside code fences. Across
   full-screen Ink redraws (such as `/model`, expanded `More models`,
   `Switch model?`, Rewind, or question overlays), the reader strips proved
@@ -1894,6 +1895,28 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   Without the glyph, the rule of the completed collapsed row applies. The
   limit: a reply row that starts with a tool verb, ends with the key hint and
   has one of these styles is read as a tool call.
+- **The paint of the marker decides the kind of a Claude Code row
+  (`reader/claude/tool_paint.rs`, `CONV-149`).** The marker of a reply has the
+  color of reply text. The marker of a tool is muted while the tool waits or
+  runs, and it blinks. In the blank frame the program paints a muted space in
+  the first column. A continuation row of a reply starts with unpainted spaces.
+  The reader used the words of the row and the block above it. Thus one row
+  changed between a tool call, reply text and a preview row while the agent
+  worked, and the content below it moved. The reader now puts the marker back
+  into a blank frame when the paint and the form of a tool label prove it. A
+  row with a tool marker and only bold words, for example `● Updated plan`, is
+  a tool call without an argument. A muted collapsed row below a tool result is
+  its own tool call, because the rows of a result have a deeper indent. Before
+  the first word of a reply arrives, the program shows the marker alone. That
+  marker adds no block and does not go into the message above it. The limit:
+  text without cell styles gives no proof, so the rules for the words apply.
+- **The row before a dialog is status (`reader/claude/waiting_row.rs`,
+  `CONV-149`).** Before a dialog opens, a muted row such as
+  `Waiting for permission…` replaces the live status row for some frames. The
+  reader made it the last paragraph of the reply. It is now the live status.
+  The row must be directly above the top rule of the input field, with a blank
+  row above it, a muted style in all cells and an ellipsis at its end. The same
+  words in reply color stay reply text.
 - **Flush row, overlay sheet, and cached layout.**
   `app/panels/conversation_why.rs` (called from `show_conversation_body`)
   allocates the strip row above the scrolled list while leaving
@@ -3706,6 +3729,19 @@ checks that the row is the second call of the tool row group before it.
 working verb. Boundary case: `reply_text_with_the_same_words_stays_reply_text`
 keeps a row in the reply color, a row without cell styles, a row that does not
 start with a tool verb and a row with text after the key hint as reply text.
+
+For `CONV-149`, run
+`cargo nextest run -p horizon-conversation --test claude_marker_paint`. The
+rows are synthetic and have the cell styles of Claude Code 2.1.355.
+`a_marker_without_its_first_word_adds_no_text` compares the frame with a lone
+marker with the frame before it.
+`a_bold_label_with_a_tool_marker_is_a_tool_in_both_frames` and
+`a_tool_call_keeps_its_place_in_the_blank_frame` compare the two frames of a
+marker. `the_row_before_a_dialog_is_status_and_not_reply_text` checks the live
+status. `a_long_path_below_the_compaction_divider_is_not_a_reply` compares a
+note on one row with a note on two rows. Boundary cases: a bold reply, a
+continuation row of a reply, a result row with the words of a collapsed tool
+and a reply that ends with the waiting words keep their kind.
 `one_shot_incremental_and_paged_builds_agree` checks that the three builds give
 the same blocks for each prefix.
 
