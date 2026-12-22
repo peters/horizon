@@ -197,3 +197,30 @@ fn a_rule_below_a_table_is_not_text() {
         ["text:Vekster:", "table", "text:Neste del handler om vann."]
     );
 }
+
+/// A long path does not fit after its bullet, and Agy starts it on the next row.
+#[test]
+fn a_bullet_alone_on_its_row_starts_an_item() {
+    let doc = read(
+        "  Se på disse filene i mappen for drivhuset:\n\n  • Varm del\n      •\n      \
+         drivhus/varm-del/tomater/plan-for-mars.md\n      • Urter\n  •\n  drivhus/sval-del/salat/plan-for-april-og-mai.md\n  \
+         • Bed\n",
+    );
+    assert_eq!(
+        outline(&doc)[1..],
+        [
+            "text:Varm del",
+            "text:drivhus/varm-del/tomater/plan-for-mars.md",
+            "text:Urter",
+            "text:drivhus/sval-del/salat/plan-for-april-og-mai.md",
+            "text:Bed",
+        ]
+    );
+    let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+        panic!("a reply: {:?}", doc.blocks[1]);
+    };
+    let Some(Node::List { items, .. }) = nodes.last() else {
+        panic!("a list: {nodes:?}");
+    };
+    assert_eq!(items.len(), 3, "{items:?}");
+}

@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use super::{MIN_WRAP_COLS, RowFlow, WrapInfo, first_word_display_width, str_display_width};
+use super::{LONE_BULLET, MIN_WRAP_COLS, RowFlow, WrapInfo, first_word_display_width, str_display_width};
 use crate::reader::layout::CODE_MARK;
 
 /// Agy wraps the text of an item up to this number of columns before the edge
@@ -22,10 +22,11 @@ pub(crate) enum ItemMarker {
     Number(u64),
 }
 
-/// Read the marker at the start of a row without its indentation.
+/// Read the marker at the start of a row without its indentation. A bullet is
+/// alone on its row when the first word of the item did not fit after it.
 #[must_use]
 pub(crate) fn item_marker(body: &str) -> Option<ItemMarker> {
-    if body.starts_with("• ") {
+    if body.starts_with("• ") || body == LONE_BULLET {
         return Some(ItemMarker::Bullet);
     }
     if body.starts_with("[✓] ") || body.starts_with("[ ] ") {
@@ -99,6 +100,9 @@ impl WrapInfo {
         {
             return flow;
         }
+        if item == LONE_BULLET {
+            return RowFlow::Wrapped;
+        }
         let needed = str_display_width(text) + 1 + first_word_display_width(row);
         if needed + ITEM_MARGIN < wrap_cols {
             return RowFlow::Authored;
@@ -139,6 +143,7 @@ mod tests {
     #[test]
     fn a_marker_needs_a_bullet_or_a_number_and_a_space() {
         assert_eq!(item_marker("• jord"), Some(ItemMarker::Bullet));
+        assert_eq!(item_marker("•"), Some(ItemMarker::Bullet));
         assert_eq!(item_marker("[✓] jord"), Some(ItemMarker::Task));
         assert_eq!(item_marker("[ ] jord"), Some(ItemMarker::Task));
         assert_eq!(item_marker("12. vann"), Some(ItemMarker::Number(12)));

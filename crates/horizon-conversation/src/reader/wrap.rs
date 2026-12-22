@@ -195,9 +195,15 @@ fn quote_rail_prefix(trimmed: &str) -> Option<(QuoteRail, &str)> {
     None
 }
 
+/// The bullet of an item whose text starts on the next row.
+const LONE_BULLET: &str = "•";
+
 /// Display width of a leading bullet, painted checkbox or number,
 /// if `body` starts a list item.
 pub(super) fn list_marker_display_width(body: &str) -> Option<usize> {
+    if body == LONE_BULLET {
+        return Some(str_display_width("• "));
+    }
     for prefix in ["- ", "• ", "◦ ", "☑ ", "☐ "] {
         if body.starts_with(prefix) {
             return Some(str_display_width(prefix));
