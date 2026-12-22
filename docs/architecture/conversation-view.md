@@ -896,7 +896,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   reader emitted the status, tip, and queued rows as reply prose. Now
   `has_live_agy_composer` (`reader/agent_common/tail.rs`) exempts a paired
   Agy composer whose inner rows hold no numbered options (`1. ...`) and
-  whose footer holds `? for shortcuts` or `esc to cancel` with no
+  whose footer holds `? for shortcuts`, `esc to cancel` or
+  `Press up to edit queued messages` with no
   prompt-navigation hints (`enter to select`, `to navigate`,
   `enter to confirm`, `press enter to confirm`). Directly above a proved
   live Agy composer, `reader/line_format/agy_activity.rs` reads up to 24
@@ -911,6 +912,14 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   entry longer than 8 rows or a tail older than 24 rows stays in the reply,
   and a standalone `└ Tip:` without a live status row directly above it is
   not removed.
+- **Agy 1.6.2 queue footer (`CONV-147`).** With messages in its queue, Agy
+  1.6.2 shows `Press up to edit queued messages` in the footer and the key
+  hint `(alt+m to send immediately)` on the newest entry only. The reader did
+  not know this footer. It lost the working status, the queue and **Stop**,
+  and it read the footer text as the model name. Now the three footers are one
+  list (`AGY_COMPOSER_FOOTERS`) for the composer check and the model name. An
+  entry without the key hint is a queued message only directly above an entry
+  that has it. A `▸ Worked for 12s` row and a live status row end the queue.
 - **Muted words in a paragraph are not inline code (`CONV-142`).** In a
   prose row, the reader marks a run as inline code when its color is not the
   prose color of the row. Claude Code shows some program notices in gray

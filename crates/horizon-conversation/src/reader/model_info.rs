@@ -66,6 +66,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{AgentKind, is_deceptive_display_char};
+use crate::reader::agent_common::tail::after_agy_footer_hint;
 use crate::reader::claude::history::{
     ClaudeLinePosition, ClaudeLinePositions, ProvedLocalCommandResultKind, claude_banner_preamble_end_after,
     is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,
@@ -860,8 +861,7 @@ fn parse_agy_status_line(line: &str) -> Option<ModelInfo> {
     if !t.contains(" · ") {
         return None;
     }
-    let after_shortcuts = t.strip_prefix("? for shortcuts").map_or(t, trim_spaces);
-    let segments: Vec<&str> = after_shortcuts
+    let segments: Vec<&str> = after_agy_footer_hint(t)
         .split('·')
         .map(trim_spaces)
         .filter(|s| !s.is_empty())

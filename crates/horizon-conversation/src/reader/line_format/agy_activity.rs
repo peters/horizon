@@ -6,7 +6,7 @@ use crate::model::{AgentKind, DocumentLimits};
 use crate::reader::agent_common::{MAX_RAIL_INDENT, MAX_RESULT_HOOK_INDENT, has_live_agy_composer};
 use crate::reader::common::{ActiveBlock, is_border, pending_preview, strip_left, trim_spaces};
 use crate::reader::input::TerminalLine;
-use crate::reader::live_status::parse_line_format_live_status;
+use crate::reader::live_status::{is_completed_summary_text, parse_line_format_live_status};
 use crate::reader::raw::RawStatus;
 
 const AGY_QUEUE_MARKER: &str = "▸ ";
@@ -38,14 +38,16 @@ impl AgyLiveTail {
         let mut queued_previews = Vec::new();
         while cut > first
             && queued_previews.len() < DocumentLimits::MAX_QUEUED_PREVIEWS
-            && lines[cut - 1].ends_with(AGY_QUEUE_HINT)
+            // Agy 1.6.2 puts the key hint on the last entry only.
+            && (lines[cut - 1].ends_with(AGY_QUEUE_HINT) || !queued_previews.is_empty())
         {
             let Some((entry_start, preview)) = read_queued_entry(lines, first, cut) else {
                 break;
             };
             queued_previews.push(preview);
-            cut = trim_blank_end(lines, entry_start);
+            cut = entry_start;
         }
+        cut = trim_blank_end(lines, cut);
         queued_previews.reverse();
 
         let mut status = None;
@@ -100,6 +102,10 @@ fn trim_blank_end(lines: &[String], mut end: usize) -> usize {
 
 fn read_queued_entry(lines: &[String], first: usize, end: usize) -> Option<(usize, String)> {
     let last = end.checked_sub(1)?;
+    if lines[last].is_empty() {
+        return None;
+    }
+    let hinted = lines[last].ends_with(AGY_QUEUE_HINT);
     let entry_min = end.saturating_sub(MAX_QUEUED_ENTRY_ROWS).max(first);
     let mut start = None;
     for idx in (entry_min..=last).rev() {
@@ -107,14 +113,15 @@ fn read_queued_entry(lines: &[String], first: usize, end: usize) -> Option<(usiz
         if idx < last && (row.is_empty() || is_border(row) || row.ends_with(AGY_QUEUE_HINT)) {
             return None;
         }
-        if is_agy_queue_start(row) {
+        if is_agy_queue_start(row, hinted) {
             start = Some(idx);
             break;
         }
-        if idx < last
-            && ["● ", "○ ", "⏺ ", "└ ", "> "]
-                .iter()
-                .any(|prefix| strip_left(row, MAX_RESULT_HOOK_INDENT).starts_with(prefix))
+        if (idx < last || !hinted)
+            && (parse_line_format_live_status(AgentKind::Agy, row).is_some()
+                || ["● ", "○ ", "⏺ ", "└ ", "> "]
+                    .iter()
+                    .any(|prefix| strip_left(row, MAX_RESULT_HOOK_INDENT).starts_with(prefix)))
         {
             return None;
         }
@@ -129,7 +136,7 @@ fn read_queued_entry(lines: &[String], first: usize, end: usize) -> Option<(usiz
             part = strip_left(part, MAX_RAIL_INDENT).strip_prefix(AGY_QUEUE_MARKER)?;
         }
         let body_before_hint = if i + 1 == slice.len() {
-            part.strip_suffix(AGY_QUEUE_HINT)?
+            part.strip_suffix(AGY_QUEUE_HINT).unwrap_or(part)
         } else {
             part
         };
@@ -151,8 +158,11 @@ fn read_queued_entry(lines: &[String], first: usize, end: usize) -> Option<(usiz
     Some((start, pending_preview(&joined, false)))
 }
 
-fn is_agy_queue_start(row: &str) -> bool {
-    strip_left(row, MAX_RAIL_INDENT).starts_with(AGY_QUEUE_MARKER)
+/// A row without the key hint can be a finished turn (`▸ Worked for 12s`).
+fn is_agy_queue_start(row: &str, hinted: bool) -> bool {
+    strip_left(row, MAX_RAIL_INDENT)
+        .strip_prefix(AGY_QUEUE_MARKER)
+        .is_some_and(|text| hinted || !is_completed_summary_text(trim_spaces(text)))
 }
 
 fn agy_tip_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
