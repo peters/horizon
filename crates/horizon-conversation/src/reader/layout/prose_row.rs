@@ -77,7 +77,7 @@ impl ProseGroups {
     }
 }
 
-fn is_prose_paragraph(rows: &[String], lines: &[TerminalLine], context: Context) -> bool {
+pub(super) fn is_prose_paragraph(rows: &[String], lines: &[TerminalLine], context: Context) -> bool {
     let Context {
         is_below_code,
         touches_code,
@@ -181,7 +181,7 @@ fn has_color_on_links_only(lines: &[TerminalLine], prose_color: TerminalColor) -
 
 /// Many plain words with one accent color are a text, also when the text has
 /// quotes, brackets, semicolons or an inline name that fills a row. Strong text
-/// can have its own color.
+/// can have its own color. The end is a sentence end, or a path in brackets.
 fn is_long_text(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
     let starts_as_text = lines.first().is_some_and(|line| {
         first_visible_run(line)
@@ -194,6 +194,8 @@ fn is_long_text(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
     // so a sign in a command cannot use the words of the next row.
     let mut accent = None;
     let mut ends_plain = false;
+    let mut ends_path = false;
+    let mut opens_bracket = false;
     let mut total_words = 0;
     for sentence in lines.split_inclusive(|line| line.text.trim_end().ends_with(['.', '?', '!', ':'])) {
         let mut words = 0;
@@ -224,7 +226,10 @@ fn is_long_text(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
                     }
                     previous = if ch.is_whitespace() { ' ' } else { ch };
                 }
-                ends_plain = plain && text.trim_end().ends_with(['.', '?', '!', ':']);
+                ends_plain =
+                    plain && (text.trim_end().ends_with(['.', '?', '!', ':']) || (ends_path && text.trim_end() == ")"));
+                ends_path = !plain && (ends_path || opens_bracket && text.contains('/'));
+                opens_bracket = plain && (text.trim_end().ends_with(" (") || text.trim() == "(");
             }
         }
         if signs > 0 && words < LONG_TEXT_WORDS.max(signs * WORDS_PER_CODE_SIGN) {
@@ -268,16 +273,16 @@ fn starts_with_hashes(text: &str) -> bool {
     title.len() < text.len() && title.starts_with(' ')
 }
 
-fn is_plain_color(color: TerminalColor, prose_color: TerminalColor) -> bool {
+pub(super) fn is_plain_color(color: TerminalColor, prose_color: TerminalColor) -> bool {
     color == prose_color || color == TerminalColor::DefaultForeground
 }
 
 /// The first character that is not a space has the plain text color.
-fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
+pub(super) fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
     first_visible_run(line).is_some_and(|run| is_plain_color(run.fg, prose_color))
 }
 
-fn first_visible_run(line: &TerminalLine) -> Option<&StyleRun> {
+pub(super) fn first_visible_run(line: &TerminalLine) -> Option<&StyleRun> {
     line.runs.iter().find(|run| {
         line.text
             .get(run.start..run.end)
@@ -347,7 +352,7 @@ fn is_statement_sign(ch: char, previous: char) -> bool {
     matches!(ch, '=' | '{' | '}' | '[' | ']') || (ch == '(' && previous != ' ')
 }
 
-fn has_code_sign(row: &str) -> bool {
+pub(super) fn has_code_sign(row: &str) -> bool {
     let mut previous = ' ';
     for ch in row.chars() {
         if ch == ';' || is_statement_sign(ch, previous) {

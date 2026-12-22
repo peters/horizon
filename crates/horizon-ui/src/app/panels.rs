@@ -959,6 +959,8 @@ mod conversation_find_tests;
 #[cfg(test)]
 mod conversation_image_tests;
 #[cfg(test)]
+mod conversation_jump_tests;
+#[cfg(test)]
 mod conversation_paging_matrix_tests;
 #[cfg(test)]
 mod conversation_paging_tests;

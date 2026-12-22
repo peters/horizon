@@ -23,8 +23,8 @@ use crate::reader::common::{
     ActiveBlock, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, parse_tool_call,
     skip_leading_banner, strip_embedded_banners, strip_left, trim_right, trim_spaces,
 };
-use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
-use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
+use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
+use crate::reader::layout::{AnswerLine, CodeStyle, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
 use crate::reader::live_status::{
     has_codex_interrupt_footer, line_format_live_status_index, parse_line_format_live_status,
 };
@@ -33,7 +33,7 @@ use crate::reader::raw::RawDocument;
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
-use crate::reader::{OpenReply, ParseWindow};
+use crate::reader::{OpenReply, ParseWindow, window_start};
 
 mod codex_activity;
 mod codex_cut_prompt;
@@ -41,6 +41,7 @@ mod codex_question_form;
 mod codex_question_history;
 mod codex_queue;
 mod codex_queue_form;
+mod codex_replay;
 mod codex_rows;
 mod codex_status;
 mod codex_tool_header;
@@ -48,6 +49,7 @@ mod codex_tool_rows;
 mod hook_notice;
 
 use codex_queue::QuestionTail;
+pub(in crate::reader) use codex_replay::replay_start;
 use codex_tool_rows::codex_tool_header;
 pub(crate) use tail_card::TailCard;
 
@@ -83,7 +85,7 @@ pub(crate) fn read_with_stability_with_min_width(
     if input.lines.is_empty() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
-    let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
+    let slice_start = window_start(kind, input);
     let window_base = input.base_line.saturating_add(slice_start as u64);
     let window = ParseWindow::new(window_base, open_reply);
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
@@ -151,8 +153,15 @@ pub(crate) fn read_with_stability_with_min_width(
         terminal_slice,
         body_end,
         window_base,
-        allow_col0_prose,
-        min_window_width,
+        LayoutRules {
+            allow_col0_prose,
+            code_style: if kind == AgentKind::Codex {
+                CodeStyle::SetApart
+            } else {
+                CodeStyle::Colored
+            },
+            min_window_width,
+        },
         |lines, colors, on_answer| {
             let state = LineFormatState::new(kind, window_base, colors, on_answer);
             parse_line_format(terminal_slice, lines, body_end, window, state, queued.as_ref())

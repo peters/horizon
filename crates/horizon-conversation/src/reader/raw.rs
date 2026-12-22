@@ -409,6 +409,18 @@ impl RawParagraph {
         &self.code_tokens
     }
 
+    /// A program can draw a task as a box without a bullet. The box and its
+    /// space then have a color of their own. A box in plain text is text.
+    pub(crate) fn has_painted_task(&self, line_start: usize) -> bool {
+        matches!(self.painted_head(line_start), Some("☑" | "☐"))
+    }
+
+    /// The first part of a line, when this part alone has a color.
+    pub(crate) fn painted_head(&self, line_start: usize) -> Option<&str> {
+        let span = self.spans.iter().find(|span| span.range.start == line_start)?;
+        (span.style == InlineStyle::CODE).then(|| self.text[span.range.clone()].trim_end())
+    }
+
     /// Only override the paragraph boundary for an indented marker after
     /// another item. A heading or an outdented row ends the active parent.
     pub(super) fn list_boundary(&self, plain: &str) -> Option<bool> {

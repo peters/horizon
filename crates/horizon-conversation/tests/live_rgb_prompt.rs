@@ -142,6 +142,39 @@ fn special_live_markers_are_the_input_box() {
     }
 }
 
+/// Style of the real 0.179.0 input box for the max effort: the usual `›` with
+/// a color of its own.
+#[test]
+fn a_colored_live_marker_is_the_input_box() {
+    let max = format!("\x1b[1;38;2;250;185;90;48;2;{BG}m›\x1b[22;38;2;{FG}m ");
+    for (body, field) in [
+        ("\x1b[2mAsk Codex to do anything\x1b[22m", None),
+        ("Then rake the leaves", Some("Then rake the leaves")),
+    ] {
+        let input = screen(&max, body, false);
+        let doc = build(AgentKind::Codex, &input, None);
+        assert_eq!(doc.blocks.len(), 1, "{body:?} {:?}", doc.blocks);
+        assert!(matches!(doc.blocks[0].body, BlockBody::Person(_)));
+        assert!(doc.status.as_ref().is_some_and(|s| s.text.contains("Working")));
+        assert_eq!(extract_agent_input_field(AgentKind::Codex, &input).text(), field);
+    }
+}
+
+#[test]
+fn a_colored_marker_needs_the_band_and_a_plain_neutral_space() {
+    for marker in [
+        "\x1b[1;38;2;250;185;90m›\x1b[22;38;2;224;230;241m ",
+        "\x1b[1;38;2;250;185;90;48;2;43;47;55m› \x1b[22;38;2;224;230;241m",
+        "\x1b[38;2;250;185;90;48;2;43;47;55m›\x1b[38;2;224;230;241m ",
+    ] {
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Codex, &screen(marker, "Visible text", false)),
+            AgentInputField::Unavailable,
+            "{marker:?}"
+        );
+    }
+}
+
 #[test]
 fn special_markers_need_the_band_and_a_plain_space() {
     for marker in [

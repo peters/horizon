@@ -216,6 +216,18 @@ const MUTED_WORDS_NOT_CODE: &str = "Keeps muted gray words in a prose row as pla
 /// `main`, paired with the specific reviewed reason.
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
     (
+        "c21-claude-wrapped-table.json",
+        "Joins the prompt row that Claude Code wrapped above a table with wide records",
+    ),
+    (
+        "c28-claude-perm-edit-open.json",
+        "Shows the partly colored assignment as code",
+    ),
+    (
+        "claude-question-ask-open.json",
+        "Shows the partly colored call below the text as code",
+    ),
+    (
         "claude-after-compact.json",
         "Hides the repainted `/model` echo that repeats on the row above the echo with the `Set model to` result",
     ),

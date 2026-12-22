@@ -264,7 +264,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
     }
 
     pub fn append_person_continuation(&mut self, text: &str, terminal_line: &TerminalLine, index: usize) {
-        let flow = self.prose_flow(index);
+        let mut flow = self.prose_flow(index);
         let line_for_para = if self.on_answer.is_none() {
             Some(terminal_line)
         } else {
@@ -272,8 +272,8 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         };
         let table = self.colors.linked_tables.get(&index);
         if let Some(active) = self.active.as_mut() {
-            if line_for_para.is_some() {
-                self.upload_rows.record(active);
+            if line_for_para.is_some() && self.upload_rows.record(active) && flow == RowFlow::SplitWord {
+                flow = RowFlow::Wrapped;
             }
             active.append_prose(text, line_for_para, false, flow, None, table);
         }

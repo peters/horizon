@@ -336,6 +336,18 @@ pub struct QuestionTab {
     pub answered: bool,
 }
 
+impl QuestionTab {
+    /// The heading as a view shows it: a tab with an answer has a check mark.
+    #[must_use]
+    pub fn label(&self) -> String {
+        if self.answered {
+            format!("\u{2713} {}", self.title)
+        } else {
+            self.title.clone()
+        }
+    }
+}
+
 /// One confirmed question/answer pair inside a review [`Question`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionReviewAnswer {

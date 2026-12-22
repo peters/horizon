@@ -275,7 +275,7 @@ fn no_lane_keeps_baseline_strip_and_sheet_geometry() {
     assert!(!why.last_sheet_two_columns());
     assert_eq!(why.last_plan_sheet().section_rect, None);
     let quote_rect = why.last_quote_box_rect().expect("quote");
-    assert!((quote_rect.width() - 720.0).abs() <= 0.5);
+    assert!((quote_rect.width() - 793.0).abs() <= 0.5);
 }
 
 #[test]
@@ -501,8 +501,8 @@ fn sheet_switches_columns_at_700pt_content_width_and_orders_sections() {
     let doc = plain_doc();
     let summary = base_summary(Some(sample_lane()));
 
-    // Below 700 pt content width (476 -> 449 pt; 773 -> max_column_width 680 pt): one column, order Why -> Plan -> Earlier.
-    for width in [476.0_f32, 773.0] {
+    // Below 700 pt content width (476 -> 449 pt; 720 -> 693 pt): one column, order Why -> Plan -> Earlier.
+    for width in [476.0_f32, 720.0] {
         let mut h = Harness::new(vec2(width, 640.0));
         let _ = h.open_sheet(&doc, &summary);
         let why = h.view.why_strip();
@@ -514,8 +514,8 @@ fn sheet_switches_columns_at_700pt_content_width_and_orders_sections() {
         assert!(plan.max.y < earlier.min.y, "width {width}: Earlier must sit below Plan");
     }
 
-    // At and above 700 pt content width (774 and 820 -> 720 pt, 1600 -> 972 pt): two columns, 1 : 1.15, gap 30.
-    for width in [774.0_f32, 820.0, 1600.0] {
+    // At and above 700 pt content width (the sheet fills the panel): two columns, 1 : 1.15, gap 30.
+    for width in [774.0_f32, 820.0, 1600.0, 5000.0] {
         let mut h = Harness::new(vec2(width, 640.0));
         let _ = h.open_sheet(&doc, &summary);
         let why = h.view.why_strip();
@@ -612,7 +612,8 @@ fn sheet_title_elides_long_step_wraps_and_ten_steps_scroll_at_max_height() {
     // Wrapping a long step text increases row count and sheet content height.
     let mut long_step_lane = short_lane;
     long_step_lane.steps[0].text = "Investigate every harbour station daylight-saving transition across \
-        the autumn and spring fixture archives and confirm each decoded timestamp aligns with UTC"
+        the autumn and spring fixture archives and confirm each decoded timestamp aligns with UTC \
+        before the next harbour release"
         .to_owned();
     let long_summary = base_summary(Some(long_step_lane));
     let _ = h.step(&doc, &long_summary, false, Vec::new());

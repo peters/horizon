@@ -531,10 +531,9 @@ fn claude_highlighted_code_block_keeps_uncolored_closing_lines_and_interior_blan
 }
 
 #[test]
-fn code_run_stated_limits_never_split_block_and_preserve_uncolored_plain_prose() {
+fn code_run_ends_at_a_sentence_and_uncolored_plain_text_stays_prose() {
     let raw_lines: Vec<&str> = vec![
-        // Limit (1): uncolored indented prose line directly after a syntax-colored code block
-        // with no blank line between stays inside the code block (never splits a block).
+        // A plain sentence directly after a syntax-colored code block is text (CONV-151).
         "\x1b[0;38;5;246;48;5;237m❯ \x1b[0;38;5;231;48;5;237mShow code with tight uncolored line.\x1b[0m",
         "",
         "\x1b[0;38;5;231m●\x1b[0m \x1b[0;94mfn\x1b[0m \x1b[0;33mnoop\x1b[0m() {",
@@ -543,8 +542,8 @@ fn code_run_stated_limits_never_split_block_and_preserve_uncolored_plain_prose()
         "",
         "\x1b[0;38;5;246m✻\x1b[0m \x1b[0;38;5;246mWorked for 1s · done 2:29 PM\x1b[0m",
         "",
-        // Limit (3): an unhighlighted plain-text block with zero SGR and no explicit fences
-        // is structurally identical to indented prose and stays Paragraph.
+        // A plain block with a deeper row is code. Without a deeper row it has the
+        // same structure as indented prose and stays text, limit (3).
         "\x1b[0;38;5;246;48;5;237m❯ \x1b[0;38;5;231;48;5;237mShow unhighlighted plain lines.\x1b[0m",
         "",
         "\x1b[0;38;5;231m●\x1b[0m The following call has no keywords:",
@@ -552,6 +551,10 @@ fn code_run_stated_limits_never_split_block_and_preserve_uncolored_plain_prose()
         "  result = compute_total(",
         "      first_value,",
         "  )",
+        "",
+        "  This row is text again:",
+        "",
+        "  result = compute_total(first_value)",
     ];
 
     let input = TerminalLines::from_raw_lines(1, raw_lines);
@@ -559,19 +562,23 @@ fn code_run_stated_limits_never_split_block_and_preserve_uncolored_plain_prose()
     let turns = agent_nodes(&doc);
     assert_eq!(turns.len(), 2, "expected 2 agent turns, got {}", turns.len());
 
-    assert_eq!(turns[0].len(), 1);
-    match &turns[0][0] {
-        Node::Code { text, .. } => {
-            assert_eq!(text, "fn noop() {\n}\nThis uncolored line has no blank line before it.");
-        }
-        other => panic!("turn 0: expected single Code node, got {other:?}"),
-    }
+    let [Node::Code { text, .. }, Node::Paragraph(prose)] = turns[0] else {
+        panic!("turn 0: expected code and text, got {:?}", turns[0]);
+    };
+    assert_eq!(text, "fn noop() {\n}");
+    assert_eq!(prose[0].text, "This uncolored line has no blank line before it.");
 
-    assert!(
-        turns[1].iter().all(|node| !matches!(node, Node::Code { .. })),
-        "turn 1: zero-SGR unfenced lines must stay prose, got {:?}",
-        turns[1]
-    );
+    let [
+        Node::Paragraph(_),
+        Node::Code { text, .. },
+        Node::Paragraph(_),
+        Node::Paragraph(prose),
+    ] = turns[1]
+    else {
+        panic!("turn 1: expected one code block between text, got {:?}", turns[1]);
+    };
+    assert_eq!(text, "result = compute_total(\n    first_value,\n)");
+    assert_eq!(prose[0].text, "result = compute_total(first_value)");
 }
 
 #[test]

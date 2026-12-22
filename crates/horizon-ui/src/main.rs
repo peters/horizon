@@ -24,6 +24,7 @@ mod loading_spinner;
 mod mcp;
 mod mono_text;
 mod native_app;
+mod overflow_cue;
 mod panel_zoom;
 mod pasted_path_check;
 mod pdf_page;

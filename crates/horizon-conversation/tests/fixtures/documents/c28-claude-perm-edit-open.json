@@ -488,73 +488,54 @@
             }
           },
           {
-            "Paragraph": [
-              {
-                "text": "pools = {",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "\"sea anemone\"",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": ": ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "\"crevices\"",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": ", ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "\"hermit crab\"",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": ": ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "\"sand and seaweed\"",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": ", ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "\"sea star\"",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": ": ",
-                "style": 0,
-                "link": null
-              },
-              {
-                "text": "\"under rocks\"",
-                "style": 4,
-                "link": null
-              },
-              {
-                "text": "}",
-                "style": 0,
-                "link": null
-              }
-            ]
+            "Code": {
+              "language": null,
+              "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\", \"sea star\": \"under rocks\"}",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 9,
+                    "end": 22
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 24,
+                    "end": 34
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 49
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 51,
+                    "end": 69
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 71,
+                    "end": 81
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 83,
+                    "end": 96
+                  },
+                  "class": "String"
+                }
+              ]
+            }
           },
           {
             "Table": {

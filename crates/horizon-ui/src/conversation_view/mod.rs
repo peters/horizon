@@ -30,9 +30,11 @@ mod lane_row;
 mod nav_keys;
 mod offline_history;
 mod outline;
+mod place_hold;
 mod premeasure;
 mod question;
 mod scroll_anim;
+mod scroll_trace;
 mod scrollbar_estimate;
 mod selection;
 pub mod style;
@@ -141,6 +143,7 @@ pub(crate) use scrollbar_estimate::{
 };
 #[cfg(test)]
 pub(crate) use tests::metrics_for_test;
+pub(crate) use virtual_list::PlaceFit;
 #[allow(unused_imports)]
 pub use virtual_list::{BlockAlign, PREFETCH_OLDER_VIEWPORTS, ScrollToBlock};
 
@@ -175,6 +178,12 @@ pub struct ConversationViewOptions {
     /// Horizontal geometry that the caller computed for this view and also laid
     /// its own chrome out with. `None` lets the view compute it.
     pub columns: Option<style::ViewColumns>,
+    /// Height of the panel body, which only a person changes. `None` when the
+    /// view fills the panel.
+    pub panel_height: Option<f32>,
+    /// Distance from the top of the panel body to the top of the view. Rows of
+    /// the caller above the view change it, and the text keeps its pixel.
+    pub list_top: Option<f32>,
 }
 
 impl Default for ConversationViewOptions {
@@ -191,6 +200,8 @@ impl Default for ConversationViewOptions {
             history_start: HistoryStart::default(),
             lane_rows: true,
             columns: None,
+            panel_height: None,
+            list_top: None,
         }
     }
 }
@@ -333,6 +344,7 @@ pub struct ConversationView {
     cache: BlockLayoutCache,
     virtual_list: VirtualListState,
     paging_state: ConversationPagingState,
+    pub(crate) place_hold: place_hold::PlaceHold,
     painted_history: Option<offline_history::PaintedHistory>,
     why_strip: why_strip::WhyStripState,
     outline: outline::TurnOutlineState,
@@ -393,6 +405,7 @@ impl ConversationView {
             cache: BlockLayoutCache::with_limits(cache_capacity, max_bytes),
             virtual_list: VirtualListState::default(),
             paging_state: ConversationPagingState::default(),
+            place_hold: place_hold::PlaceHold::default(),
             painted_history: None,
             why_strip: why_strip::WhyStripState::default(),
             outline: outline::TurnOutlineState::default(),
@@ -571,8 +584,20 @@ impl ConversationView {
 
     /// Restore a loaded target after a local width change. Keep the top padding
     /// when the target is the first message and the whole message was visible.
+    /// Fraction zero includes a view that shows part of the gap above the block:
+    /// the view that still has this place does not move.
     pub(crate) fn scroll_to_reading_target(&mut self, target: ReadingTarget) -> ScrollToBlock {
+        let pad = self.place_hold.metrics().map(|metrics| metrics.scroll_pad_top);
+        if pad.is_some_and(|pad| self.virtual_list.holds_reading_row(pad)) {
+            return ScrollToBlock::Scheduled;
+        }
         if target.fraction <= 0.0 {
+            let place = pad.and_then(|pad| self.virtual_list.capture_anchor(pad));
+            if !self.virtual_list.is_following_tail()
+                && place.is_some_and(|place| place.block_id == target.block_id && place.within_fraction <= 0.0)
+            {
+                return ScrollToBlock::Scheduled;
+            }
             return self.scroll_to_block(target.block_id, BlockAlign::Top);
         }
         if self.virtual_list.find_slot(target.block_id).is_none() {
@@ -738,7 +763,7 @@ impl ConversationView {
 
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         self.set_find_open_tool_run(find_paint.as_ref().and_then(|fp| fp.find_open), metrics.scroll_pad_top);
-        self.virtual_list.stage_history_inputs(options.history);
+        self.stage_frame_inputs(ui, full_rect, doc, options, metrics);
         let jumping_to_latest = self.virtual_list.is_jumping_to_latest();
         let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, embed_painter, content_pad_y);
 
@@ -786,6 +811,12 @@ impl ConversationView {
                 metrics.scroll_pad_top,
             );
 
+        if !needs_same_frame_discard {
+            self.virtual_list
+                .note_painted_place(viewport_height, metrics.scroll_pad_top);
+        }
+        let pad_top = metrics.scroll_pad_top;
+        self.trace_scroll_frame(ui, doc, rects.scroll_rect, pad_top, needs_same_frame_discard);
         let outline_has_focus = self.show_outline_for_frame(ui, rects.scroll_rect, atlas_epoch, options, &metrics);
         let chrome = self.paint_frame_chrome(ui, &rects, atlas_epoch, doc, options, &metrics);
         // Paging describes the frame we painted. Arm the new reading position only
@@ -902,6 +933,28 @@ impl ConversationView {
                 self.toggle_tool_run_choice(*block_id, doc);
             }
         }
+    }
+
+    /// An open tool group stays open when the agent prints it again.
+    fn keep_toggled_tool_runs(&mut self, doc: &ConversationDocument) {
+        if !self.toggled_tool_runs.is_empty() && self.virtual_list.is_history_generation_new() {
+            self.toggled_tool_runs = self.virtual_list.successors_of(&self.toggled_tool_runs, doc);
+        }
+    }
+
+    /// Whether `doc` can show the text at the reading position at its place on
+    /// the screen.
+    pub(crate) fn place_fit(&self, doc: &ConversationDocument) -> PlaceFit {
+        self.place_hold
+            .metrics()
+            .map_or(PlaceFit::Kept, |metrics| self.virtual_list.place_fit(doc, &metrics))
+    }
+
+    /// Whether `doc` is too short to keep the text of a view at the end.
+    pub(crate) fn loses_tail_text(&self, doc: &ConversationDocument) -> bool {
+        self.place_hold
+            .metrics()
+            .is_some_and(|metrics| self.virtual_list.loses_tail_text(doc, &metrics))
     }
 
     fn toggle_tool_run_choice(&mut self, block_id: BlockId, doc: &ConversationDocument) {

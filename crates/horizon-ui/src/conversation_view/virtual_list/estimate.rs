@@ -217,20 +217,16 @@ synlige blokken blir stående når tekststørrelsen endres, og prøvde det i tre
         for (view_width, expected_body) in [(660.0_f32, 15.0_f32), (700.0, 16.0), (740.0, 17.0), (936.0, 18.0)] {
             let metrics = ConversationMetrics::for_view(view_width, 1.0, ResolvedTheme::Dark);
             assert_eq!(metrics.body_size, expected_body, "view_width={view_width}");
-            assert_eq!(
-                metrics.column_width,
-                40.0 * expected_body,
-                "view_width={view_width} should have a full 40 em column"
-            );
+            let column = 40.0 * expected_body;
 
-            let agent_height = estimate_block_height(&agent, metrics.column_width, &metrics, &|_| None);
+            let agent_height = estimate_block_height(&agent, column, &metrics, &|_| None);
             let agent_lines = agent_height / metrics.body_line_height;
             assert!(
                 (agent_lines - 3.0).abs() < 1e-4,
                 "view_width={view_width} (body={expected_body}): expected 3 lines, got {agent_lines}"
             );
 
-            let person_height = estimate_block_height(&person, metrics.column_width, &metrics, &|_| None);
+            let person_height = estimate_block_height(&person, column, &metrics, &|_| None);
             let pad_y = f32::from(metrics.bubble_pad_y) * 2.0;
             let person_lines = (person_height - pad_y) / metrics.body_line_height;
             assert!(

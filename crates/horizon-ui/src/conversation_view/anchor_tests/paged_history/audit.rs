@@ -661,7 +661,7 @@ fn page_up_while_straddling_deep_reserve_never_jumps_downward() {
         ResolvedTheme::Dark,
     );
     let short_origin = short_view.top_reserve_height() + short_metrics.scroll_pad_top;
-    short_view.set_scroll_offset_y(short_origin + 80.0);
+    short_view.set_scroll_offset_y(short_origin + 63.5);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
     let short_rect = short_view.last_layout().full_rect;

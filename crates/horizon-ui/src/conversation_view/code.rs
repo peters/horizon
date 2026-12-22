@@ -2,9 +2,10 @@
 
 use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align, Color32, Frame, Layout, Margin, Rect, ScrollArea, Sense, Stroke, Ui, Vec2, pos2};
+use egui::{Align, Frame, Layout, Margin, ScrollArea, Sense, Stroke, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, CodeToken, TokenClass};
 
+use crate::overflow_cue::paint_horizontal_overflow_cue;
 use crate::theme;
 use crate::typeface::{self, Weight};
 
@@ -107,14 +108,7 @@ pub fn render_code_block(
                             find,
                         );
                     });
-                paint_horizontal_overflow_cue(
-                    ui,
-                    scroll_out.inner_rect,
-                    scroll_out.state.clamped_offset().x,
-                    scroll_out.content_size.x,
-                    theme::BG_ELEVATED(),
-                    metrics.zoom,
-                );
+                paint_horizontal_overflow_cue(ui, &scroll_out, theme::BG_ELEVATED(), metrics.zoom);
             });
     });
 }
@@ -205,28 +199,6 @@ fn configure_visible_code_scrollbar(ui: &mut Ui, zoom: f32) {
     scroll.bar_outer_margin = 0.0;
     scroll.handle_min_length = (24.0 * zoom).max(16.0);
     ui.style_mut().spacing.scroll = scroll;
-}
-
-fn paint_horizontal_overflow_cue(ui: &Ui, inner_rect: Rect, scroll_x: f32, content_w: f32, bg: Color32, zoom: f32) {
-    if content_w <= inner_rect.width() + 1.0 || scroll_x + inner_rect.width() >= content_w - 1.0 {
-        return;
-    }
-    let fade_w = (22.0 * zoom).min(inner_rect.width() * 0.25);
-    if fade_w <= 2.0 {
-        return;
-    }
-    let steps = 4u8;
-    let step_w = fade_w / f32::from(steps);
-    let painter = ui.painter();
-    for step in 0..steps {
-        let frac = (f32::from(step) + 1.0) / f32::from(steps);
-        let alpha = (frac * frac * 215.0).round();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let fill = theme::alpha(bg, alpha.clamp(0.0, 255.0) as u8);
-        let x0 = inner_rect.max.x - fade_w + f32::from(step) * step_w;
-        let strip = Rect::from_min_max(pos2(x0, inner_rect.min.y), pos2(x0 + step_w + 0.5, inner_rect.max.y));
-        painter.rect_filled(strip, 0.0, fill);
-    }
 }
 
 fn copy_button(

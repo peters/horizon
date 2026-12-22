@@ -387,6 +387,10 @@ impl HeadlessHomeRunner {
             .sync
             .shutdown_bounded(&mut self.app.board, self.options.sync_shutdown_timeout);
         self.app.flush_settings_io_bounded(SETTINGS_SHUTDOWN_WAIT);
+        // A panel start that a worker finished attaches here, so the loop below also ends
+        // its program. A start that attached later would only get the hangup of its terminal.
+        self.app.retire_browser_requests();
+        self.app.flush_browser_host_io();
         let _ = self.app.drain_panel_output();
         for panel in &mut self.app.board.panels {
             if !panel.kind.is_agent() && panel.terminal().is_some() {
@@ -1105,6 +1109,65 @@ mod tests {
         assert_eq!(persisted.workspaces.len(), 1);
         assert_eq!(persisted.workspaces[0].local_id, "ws-loop");
         assert_eq!(persisted.workspaces[0].panels[0].local_id, "cmd-loop");
+    }
+
+    #[test]
+    fn shutdown_ends_the_program_of_a_panel_that_still_starts() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (_home, store, config_path) = private_home(&temp);
+        let program_runs = temp.path().join("program-runs");
+        let script = format!(
+            "trap '' HUP; printf 'ok' > '{}'; while :; do sleep 0.1; done",
+            program_runs.display()
+        );
+        let initial = RuntimeState {
+            workspaces: vec![WorkspaceState {
+                local_id: "ws-starting".to_owned(),
+                name: "Starting Workspace".to_owned(),
+                panels: vec![PanelState {
+                    local_id: "cmd-starting".to_owned(),
+                    name: "Starting Cmd".to_owned(),
+                    kind: PanelKind::Command,
+                    command: Some("/bin/sh".to_owned()),
+                    args: vec!["-c".to_owned(), script],
+                    ..PanelState::default()
+                }],
+                ..WorkspaceState::default()
+            }],
+            ..RuntimeState::default()
+        };
+        store.create_session_from_runtime(initial).expect("create session");
+        let mut runner = HeadlessHomeRunner::bootstrap(
+            &Config::default(),
+            config_path,
+            store,
+            HeadlessHomeOptions {
+                manifest_root: Some(temp.path().join("manifest")),
+                ..HeadlessHomeOptions::default()
+            },
+        )
+        .expect("bootstrap headless home");
+        runner.app_mut().session_pickup = SessionPickup::reading(temp.path().join("agent-stores"));
+
+        wait_until(Duration::from_secs(10), "the panel was not restored", || {
+            let _ = runner.step_tick();
+            !runner.app().board.panels.is_empty()
+        });
+        // The program runs, but no later tick attached its terminal to the panel.
+        wait_until(Duration::from_secs(10), "the program did not start", || {
+            program_runs.is_file()
+        });
+        assert!(runner.app().board.panels[0].is_starting());
+
+        let stop_started = Instant::now();
+        runner.shutdown();
+        let took = stop_started.elapsed();
+
+        assert!(!runner.app().board.panels[0].is_starting());
+        assert!(
+            took < Duration::from_secs(2),
+            "the program got only the hangup that it ignores, and the stop took {took:?}"
+        );
     }
 
     fn bootstrap_held_headless_home(

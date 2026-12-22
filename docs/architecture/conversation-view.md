@@ -188,6 +188,15 @@ the next word with the same column rules as the previous line.
    looks at zero extra cells. Without evidence of a cut, it keeps ordinary
    text at the beginning even when a restart changed the line numbers.
 
+   Codex cuts its own replay too (`CONV-153`). It writes only the last part
+   of a long session when it opens the session and when the terminal width
+   changes. One dim notice at the first column is above that part. The first
+   row below the notice can be in the middle of a prompt, a reply or tool
+   output, and the notice touches it. Without a rule, the notice and the rest
+   of the prompt become one block of code from the agent. Start the reader
+   input below the notice, and use the same rules as for each other cut. Do
+   not add rules for the notice itself.
+
    A live terminal can reattach in the middle of a control sequence.
    When its replay reaches the 2 MiB limit, the client checks at most
    the first 256 bytes once. If a synchronized update lost just the
@@ -273,6 +282,50 @@ the next word with the same column rules as the previous line.
    matching heading and record boundaries identify the table. The
    ordinary input box still hides the draft.
 
+   Codex changes the form of a table that is too wide (`CONV-154`). It
+   draws a record for each table row: a label and its value beside it, or
+   the value below the label. Without a rule for this form, the labels and
+   values became one paragraph or a block of code. The reader makes the
+   same table as in a wide terminal, so a change of width does not change
+   the kind of the block. The proof is the style of the labels, the column
+   of the values and the same labels in each record. Two bold rows are not
+   sufficient, because a reply can have two titles with a blank row between
+   them. `tests/codex_table_records.rs` examines both forms, a heading above
+   the table and two bold rows that must stay text. It also compares the
+   full, streamed and paged documents.
+
+   Codex can end a row inside a word, after a slash or a hyphen
+   (`CONV-155`). A space at each join made copied paths incorrect. The
+   reader joins these rows without a space, in text and in table cells.
+   Only the characters at the join and the styles of the two parts are
+   proof, because the terminal does not keep the space at the end of a row.
+   Thus a folder name in the code color before plain text keeps its space,
+   but a space between two plain parts can be lost. The incorrect path was
+   much more frequent in recorded replies than this loss. Claude Code ends
+   a row at a space, so the rule does not apply there.
+   `tests/codex_split_words.rs` reads one reply in two widths and compares
+   the text with the source. It also examines the joins that keep a space.
+
+   A record of a table can use more than one row (`CONV-156`). A Codex cell
+   in the first column can continue too, and each of its rows became a
+   record. A table of 12 records had 84. A streamed table with its first
+   record had the same fault for a short time, so the table changed its form
+   when the next record came. The rules of the program are the proof. Codex
+   and Claude Code draw a rule between all records, so the rows between two
+   rules are one record. A box with one inner rule has no such proof, because
+   a person or a tool can draw rows without rules. There the reader needs the
+   form of Claude Code: cells in the vertical center and words that do not
+   fit on the row above. `tests/table_records.rs` examines each step of a
+   table while it streams, and a drawn box whose rows must stay separate.
+
+   The widest row of the input gives the width of the terminal, and this
+   width shows which rows the program wrapped. The reader measured the
+   records after it joined them. One record could have 500 columns, so no
+   row counted as wrapped when the prompt had no color band. Prompts then had
+   incorrect line breaks and paths had incorrect spaces. A table row now
+   counts with the width that the program drew. The fixture
+   `c21-claude-wrapped-table` has such a prompt above its table.
+
    A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
    applies the link after the Markdown step so the parser cannot change the
    target. The full label must equal the target byte for byte, and the
@@ -313,7 +366,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   attached slash, `@` file, queued-input, bottom-band overlay, and footer rows)
   bounds the trim. Some themes put a neutral RGB foreground on both live and
   submitted prompts. On a neutral full-width RGB band, a bold chevron followed
-  by a plain space of the same neutral foreground marks the live field. A link
+  by a plain space of a neutral foreground marks the live field. The color of
+  the marker is not evidence, because Codex draws it in a color of its own at
+  the max effort. A link
   on that row rules out this match. The bold and dim prefix on a submitted
   turn stays distinct. This keeps the busy timer and queued previews attached
   to the field, so Enter cannot interrupt an active turn through a mistaken
@@ -600,7 +655,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   reader keeps the tab bar out of the person bubble and reads the tab titles (a
   title that ends with ` ✔` is answered), the active tab (identified by SGR
   inverse styling on the unique active label), and the question and options of
-  the open tab into a typed question card. The card highlights the active tab,
+  the open tab into a typed question card. An answered tab has a check mark
+  before its title, and an open tab shows only its title, in the composer and
+  in the transcript (`QuestionTab::label`). The card highlights the active tab,
   lets you click an inactive tab to send the recorded `Left` or `Right` arrow
   keys when the active tab is proved, and shows `←/→ to switch` in the hint
   line. A digit answers the open tab, and Claude Code then shows the next tab.
@@ -910,8 +967,8 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   joining rule, so the heading can still appear as literal text in
   the previous item. A continuation at the item text column can keep
   the parent. A program can draw a task as `☑` or `☐` without a bullet.
-  Treat that box as a task only on an indented row after a list item.
-  A box alone stays text.
+  Treat that box as a task on an indented row after a list item, or when
+  the box has a color of its own (`CONV-157`). Another box stays text.
   One space keeps the current level.
   A move to the left returns to the nearest earlier column at or to the
   left of the marker. A marker to the left of the first column sets a
@@ -953,6 +1010,38 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   colors across all of its text, without a link or a background band.
   A minus sign must touch a letter or digit. A decimal point must have
   a digit on each side. A list marker followed by a space is separate.
+- Claude Code colors only the keywords, names, strings and comments of its
+  code (`CONV-151`). A rule that examines one row at a time loses the rows
+  without a color, and it loses the indentation when the first row is one of
+  them. Thus the reader examines the rows that touch each other as one group.
+  One proven row makes the group a code block. A plain sentence or a list
+  item ends the group, also without a blank row, because Claude Code draws no
+  blank row between code and text in a list. Do not apply the rule to an
+  agent that colors all of its code: there, an uncolored row is text.
+  `tests/code_groups.rs` examines 40 blocks from the real program, text that
+  touches code, and colored sentences that must stay text.
+- A row with only inline code looks like a row of code, and a row of YAML or
+  of a diff looks like a list item. The color of one row cannot separate
+  them. Thus the reader uses the form of each program (`CONV-152`). Codex
+  puts a blank row around each code block and colors all of its characters.
+  Claude Code gives inline code one accent color, and code the basic palette.
+  A list marker has the color of its space, but the `-` of code has its own
+  color. Codex paints strong text bold and in a color. Highlighted code has
+  no such run beside uncolored text, so that row is text. A paragraph can end
+  with a file link, which Codex draws as a title and a path in brackets. A
+  bracket after a path thus ends a long text, as a full stop does.
+  Do not use these rules for an agent that draws code in a different
+  form. `tests/text_rows.rs` examines replies of both programs, and it
+  examines the document after each streamed row.
+- A block that changes its kind while a reply streams moves the text below
+  it. Real recordings showed three causes (`CONV-157`). Codex paints a task
+  box without a bullet, and the rows below a rule became one code block, also
+  in the complete reply. A list marker without text was a paragraph for one
+  step. A sentence with an inline name on two rows was code until its last
+  word arrived. The color of the marker and the place of the name at the row
+  end are the proof. Do not use the text alone: `42.` can be a full reply,
+  and a command can have a long colored string on two rows.
+  `tests/text_rows.rs` examines these replies and the two opposite cases.
 - A syntax-colored code run can start at an indented line that has one code
   color and fewer than three uncolored words, for example `import math` with
   only `import` in color. Such a line is not code evidence by itself. When
@@ -1258,8 +1347,12 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   loaded, `ConversationSource` drops the loaded older pages and returns
   `history_view()` to the post-resize tail. In the desktop UI
   (`app/panels/conversation_paging.rs`), bounded `request_page_containing` calls
-  restore the saved reading anchor when `coordinates_preserved` is true, and the
-  view returns to the newest messages when `coordinates_preserved` is false.
+  restore the saved reading anchor when `coordinates_preserved` is true. When
+  `coordinates_preserved` is false, the view finds the text again by its content.
+  See **Hold during a new transcript** under
+  [Scroll anchor](#scroll-anchor-virtual_list-and-premeasure). The view returns
+  to the newest messages only after a column width change that leaves no message
+  near the reading position.
 
 ### 4. The desktop draws blocks with its own egui renderer
 
@@ -1283,37 +1376,82 @@ the full document in each frame and has no block model.
   chunk counts and geometry. An eviction or a change of width can
   require shaping the whole reply.
 - A panel that is not in view does no reader pass for the desktop.
-- The body text size comes from the view width in four whole-point automatic
-  steps (15 points below 688 points, then 16, 17 and 18 points from 688, 731
-  and 774 points) multiplied by the per-panel text size factor (80 % to 200 %,
-  rounded to half points), independent of canvas zoom. The text column starts
-  at up to 40 em of the body text size (720 points at the automatic size).
-  Two layout modes come from one pure geometry source (`ViewColumns` in
+- The conversation and the composer fill the panel. A fixed limit for the line
+  length left large empty areas in a wide panel, so there is no such limit.
+  The text column is the view width less 1.5 em of padding on each side, and
+  less the turn outline when the view has space for it. Three rules keep a
+  wide panel readable:
+  - The body text size comes from the view width: 15 points below 688 points,
+    then 16, 17 and 18 points from 688, 731 and 774 points. Above 1,800 points
+    it grows by one point for each 550 points of width, to at most 22 points.
+    The per-panel text size factor (80 % to 200 %, rounded to half points)
+    multiplies this size. For a factor above 100 % the growth starts at the
+    factor times 1,800 points. The canvas zoom has no effect.
+  - A message of the person uses at most 85 % of the column and at most 64 em.
+    It stays a bubble at the right edge of the column.
+  - A cell of a table stays on one line while the table fits the column. In a
+    wider table only the wide columns wrap, all at one width, which is not
+    less than 150 points at 14-point text. A table with too many columns for
+    that width scrolls sideways. Spare width goes to the columns in proportion
+    to their text, up to 54 em or 1.6 times the width of the text. The cells
+    of a row stay near each other in a very wide column.
+
+  All horizontal positions come from one pure geometry source (`ViewColumns` in
   `conversation_view/style.rs`, which holds the results of `text_layout`,
   `column_bounds` and `wide_layout`). The panel body calculates that value one
   time for each frame, gives it to the composer and sends it to the view in
   `ConversationViewOptions::columns`. The view uses it only when the width
-  and text size agree. Below 60.5 em (1,089 points at 100 % text size), the
-  text column sits in the center of the panel. At 60.5 em a 14.5 em turn
-  outline (`conversation_view/outline.rs`) sits 3 em to its left. Half of the
-  extra width goes to the text column until it reaches 54 em (972 points at
-  the automatic size). Split the remaining space equally between the outer
-  margins. Code and tables can extend to the right margin up to 60 em.
+  and text size agree. At 72 em (1,296 points at 100 % text size) space for
+  the turn outline (`conversation_view/outline.rs`) starts to open at the left
+  of the column. The space takes each additional point until it is 17.5 em
+  wide (1,611 points): 14.5 em for the outline and a gap of 3 em. The column
+  keeps its width in this range, so the text does not wrap again. Rows show
+  when the space is at least 9 em (1,458 points). Until 4.5 em the space is
+  equal on the two sides. Then the right part closes while the left part
+  opens, so no width moves the column by a step. Above 1,611 points the column
+  gets each additional point.
+  The outline lists the messages of the person. An agent that started without
+  one has no rows, and an open space at the left would be an empty area. Thus
+  the panel body asks the view for the geometry of the document
+  (`ConversationView::columns_for_document`). Until the loaded history has a
+  message of the person, `ViewColumns::without_outline` gives the space to the
+  column. The first message opens the space, and the text wraps again one
+  time. The space then stays open while the same history grows, also when that
+  message leaves the loaded part. An agent that prints its transcript again
+  starts a new history, and the last page of a long turn has no message of the
+  person. The space stays open until the complete new history shows agent text
+  without such a message. Thus a redraw does not make the text wide and then
+  narrow again
+  (`app::panels::conversation_jump_tests::width`). The draft field that stays below the
+  terminal (`CV-107`) has no outline beside it and uses the full width too
+  (`text_has_the_space_of_the_outline_until_the_person_writes`,
+  `first_message_opens_the_outline_in_the_painted_view`).
   Premeasure, viewport paint, the loading row, the
   composer, the status line, and the **Jump to live** pill all read their
   column x from that one source, while the why strip, the find bar, and the
-  vertical scroll bar keep the view width. At the 60.5 em threshold only the
-  x positions change. Reuse text layout when the wrap width stays the same.
+  vertical scroll bar keep the view width. While the outline
+  opens, only the x positions change. Reuse text layout when the wrap width
+  stays the same.
   The outline keeps the top and bottom of each row (`row_spans`) for one
   galley key. A binary search finds the current row and the first visible
   row. A steady frame skips rows outside the view.
+  At the end of the conversation, the current row is the newest turn and the
+  list shows it. The reading line is at the top of the view, so it gives an
+  older turn when the last turns are short, and the list then hid the turn that
+  the person had just written. The person can still scroll the list. When the
+  list gets lower, for example because the composer grows, the list shows the
+  current row again if it was in view. Limit: a click on a turn so near the end
+  that the view stops at the end marks the newest turn. Verify with
+  `at_the_end_the_outline_shows_and_marks_the_newest_turn` and
+  `at_the_end_the_person_can_scroll_the_outline`.
   `ViewColumns::placed` puts the left edge of the outline and of the column
   of a wide view on whole physical pixels. An outline click and the jump
   from the why sheet use `BlockAlign::TopInset`: the top of the message
   stops one `scroll_pad_top` below the top of the transcript, or the gap to
   the earlier block when that gap is smaller. The code text is
   0.78 em of the body text size, so a code line of 80 characters fits in a
-  column of 40 em.
+  column of 40 em. The why sheet uses the full view width too, less its own
+  padding, because its text edges must agree with the strip above it.
 - Keep the status line above the message field (CONV-18). Leave the
   space for the draft and controls unchanged (CONV-99). In a short
   panel, a line at the selected size can be taller than its space.
@@ -1343,7 +1481,11 @@ the full document in each frame and has no block model.
 - A code block without a fence language omits the left language label and keeps
   only the **Copy** control in its header. Every horizontally scrollable code
   block or permission command box shows a visible horizontal scrollbar and a
-  right-edge fade cue whenever a line exceeds the box width.
+  right-edge fade cue whenever a line exceeds the box width. The two boxes
+  share one function for the cue (`overflow_cue.rs`). The cue ends at the last
+  line of the content: egui reports the space down to the largest box height,
+  and a cue of that height covers the choices below a short command
+  (`fade_of_a_long_command_stays_inside_the_command_box`).
   For code, compare the width of the longest unwrapped line with the
   available width inside the padding, rounded up as in the scroll area.
   Reserve the full height of the bar in the first frame if the line
@@ -1364,8 +1506,74 @@ conversation renderer:
 
 - **Invariant.** While the view does not follow the tail, the anchor block
   stays at the same screen pixel in the same frame across any document or
-  layout change. While the view follows the tail, the bottom stays at the
-  bottom in the same frame.
+  layout change. While the view follows the tail, new text moves the older text
+  up. Text never moves down by itself, except as given in **Stated limits**.
+- **The anchor is the text, not the line (`CONV-170`).** A `BlockId` is a line of
+  the terminal log. An agent that clears the scrollback and prints its transcript
+  again gives each message a new line. A pin on the line number then moves the
+  person to other text. When the ID of the anchor does not continue in the next
+  document, `surviving_anchor.rs` finds the message by its content hash. Equal
+  neighbors identify a message that occurs more than one time. If the anchor
+  message changed, the nearest message that survives holds its own pixel:
+  first a visible one, then one outside the viewport. The content index is
+  built only when an ID does not continue, so a usual frame does not pay for it.
+- **Hold during a new transcript.** A clear of the scrollback removes the text
+  before the agent prints it again, and the new transcript arrives in parts.
+  `place_hold.rs` keeps the last painted document on the screen until the new
+  document, with its older pages, holds the reading position. If the new
+  transcript is only shorter, the hold ends after 0.5 seconds without a change.
+  If a compaction removed the text, the hold continues until the person goes to
+  the newest messages. The person then reads complete text, and
+  **Jump to live** stays available.
+- **Free space below the end.** The end of a conversation gets shorter when a
+  status line, a question or a live tool row goes away, and the message area
+  gets taller when the composer shrinks. A view that follows the end exactly
+  then moves the text down. `tail_slack.rs` keeps the first visible message in
+  its place and leaves the space below the last message free. New text fills
+  that space before the view scrolls again. At rest, the free space is at most
+  20 % of the message area, because a person sees a larger space as an empty
+  panel. One eased move of 190 ms removes the surplus. It goes in one direction,
+  and new text during the move takes the space that is left. The move starts
+  0.2 seconds after the text got shorter. It waits while a pointer button is
+  down, while text is selected, and until the pointer over the text is still for
+  one second. With animation off, the surplus goes away in one frame. A new
+  panel height, a new width
+  or a jump to the end removes the space, because the person asked for a new
+  layout. The interface rounds each position to 1/32 point. Growth of the space
+  of at most 0.1 points in a frame is rounding, not shorter text, and the view
+  ignores it. Without this limit the space grew a little in each idle frame.
+- **A row above the list covers text and does not move it.** The **Why** strip
+  comes with the first message of the person, and the find bar comes when the
+  person opens it. Each of them moves the top edge of the list. The panel gives
+  that edge to the list (`ConversationViewOptions::list_top`), and
+  `reading_row.rs` adds the difference to the scroll offset in the same frame.
+  At the end of the conversation the last row keeps its place instead. The list
+  remembers the place that the first such change left. When the edge returns at
+  the same width and text size, the view goes back to exactly that place, also
+  if the panel had a different size in between. A scroll or a jump of the person
+  removes the remembered place. Limit: a view at the start of the conversation
+  has no text above it, so the text moves up with the edge when a row of this
+  type goes away and no place is remembered.
+- **The reading row at a change of width or text size.** A message that the top
+  edge cuts gets a different number of lines, and the part of it that stays in
+  view gets a different height. An anchor in that message moves all rows below
+  it. Thus the anchor is the first message that starts in the upper sixth of the
+  view. If no message starts there, the anchor is the cut message, by the
+  fraction of its height. The view holds this row until the person scrolls or
+  jumps, so a slow drag of the panel edge has one anchor, and a drag back
+  returns the same row. A larger part than one sixth is not used, because a
+  person who reads a long message then loses the line. The position that a panel
+  saves before a change of width does not replace a held row, because it is from
+  an earlier frame.
+- **Hold at the end during a redraw.** An agent can erase its live rows in one
+  write and print them in the next one. If the document between the two writes
+  is too short to hold the text, the view keeps the last painted document for at
+  most 0.2 seconds.
+- **Frame trace.** `RUST_LOG=horizon::conversation_scroll=trace` writes one event
+  for each frame (`scroll_trace.rs`): the offset, the heights, the follow state
+  and the screen position of each visible message. An event identifies a message
+  by its content hash and contains no text. The trace makes no text without this
+  target.
 - **Return to the last reply.** The **Jump to live** strip takes space
   below the text. Reserve at most 35 % of the message area, up to 36 points
   at normal text size. The button needs at least 16 points with a point of
@@ -1409,8 +1617,10 @@ conversation renderer:
   on that first block, keep the next block at its pixel if both are
   visible and the first surviving block has the next block's ID and
   content hash. Require older history above the previous window and an
-  earlier start in the new document. Keep the usual fallback if the
-  next block changed. Leave explicit jumps, reflow and tail following
+  earlier start in the new document. If the next block changed too, use the
+  content match of `surviving_anchor.rs`: the view keeps the nearest message
+  that survives at its pixel and does not go to the top. Leave explicit jumps,
+  reflow and tail following
   alone. Verify both outcomes in `anchor_tests::paged_history::joined_group`
   and [CV-96](../testing/procedures/conversation-view.md).
 - **Same-frame convergence.** Before the `ScrollArea` paints,
@@ -1441,8 +1651,11 @@ conversation renderer:
   pin without renumbering `BlockId`. `ConversationViewOutput::first_visible_block`
   reports the first visible `BlockId` for each frame.
 - **Stated limits.** If the anchored block itself is evicted from the loaded
-  document, `restore_anchor` resets the view to the top (`0.0`, or the top of
-  loaded content right below any unloaded top reserve). On a live
+  document and no message near it survives, `restore_anchor` resets the view to
+  the top (`0.0`, or the top of loaded content right below any unloaded top
+  reserve). At the end of a conversation, the text moves down one time, with an
+  eased move, when the free space at rest is more than 20 % of the message area,
+  and without one when a redraw takes more than 0.2 seconds. On a live
   width drag, `LayoutInputs` restores the anchor by `within_fraction` within
   the same block rather than clamping pixel offsets.
 
@@ -1676,7 +1889,19 @@ the single S3 scroll-anchor path (`CONV-69`):
   recalibrates on layout changes, uses smoothed density calibration
   (`CALIBRATION_SMOOTHING_ALPHA = 0.08`), and caps unloaded height at
   `MAX_UNLOADED_SPACER_HEIGHT = 4_000_000.0` so 24,000 rows at 4x zoom do not
-  clip. In the visible part of this space, `viewport.rs` paints one static row,
+  clip. A local panel whose loaded text is shorter than the view loads older
+  pages by itself until the text fills the view, all rows are loaded, or the
+  page limit applies (`conversation_paging.rs`, `has_room_above`). A view without
+  a scroll range is always at the end, and the end was the condition that
+  stopped the load, so a high panel showed a short reply below an empty area
+  until the person scrolled. The visible text does not move: the pages come in
+  above it. The pages stay while the tail alone is shorter than the view. Limits:
+  an away panel waits for a scroll, because a request uses the network of the
+  person (`CONV-138`). A reply that is longer than the parse window blocks older
+  pages while it continues (`CONV-59`), but that reply fills the view. Verify
+  with `conversation_jump_tests::short`; the boundary case there is a history
+  that is shorter than the view. In the visible part of the top space,
+  `viewport.rs` paints one static row,
   even when no message is in view. The reserve sets the position. It cannot
   tell whether the panel has requested a page. When paging is available,
   `top_status` selects `"Scroll up for earlier messages"` if there is another
@@ -1691,7 +1916,12 @@ the single S3 scroll-anchor path (`CONV-69`):
   layout height and zero idle repaints. The end of the label can tell
   the reader whether the source lost messages. Keep the full wording
   on a narrow panel. Wrap the text and reduce its size only as needed
-  to fit the original padding. Base the fit on the full band so the
+  to fit its band. At a body size of 14 points, the band is 18 points
+  high. The space above the band (`top_label_above`) is the gap of a block, so
+  the label does not touch the **Why** row. The 10 points below the band
+  (`top_label_gap`) stay free, so the label does not touch the first message. The padding is the same with and
+  without a label, so a label that appears does not move the text
+  (`fitted_history_tests`). Base the fit on the full band so the
   text does not change size as it scrolls out of view. One pure function,
   `top_status::top_status`, selects the row from `has_more_above`,
   `loading_older` and the proof state `HistoryStart`:
@@ -2376,6 +2606,10 @@ The conversation view has a text field below the conversation.
   without an effort level), the desktop composer uses the transcript-backed
   `AgentModelInUse` value (`horizon_core::agent_work`) as a fallback; a proved
   screen value always takes precedence over an older transcript entry.
+  In a narrow terminal, the agy 1.6.2 status row shows the count of waiting
+  agents (`⚑ 1 needs you · alt+[ agents`) and no model name. The count is
+  never the model. The chip then stays neutral, unless there is other
+  evidence. See `agy_count_of_waiting_agents_is_never_the_model`.
   Keep a final `persistent` in a live status label with a context
   indicator, even when the speed indicator disappears. A model name can
   end in that word. The longest catalog name therefore matches first.
@@ -2558,7 +2792,8 @@ The conversation view has a text field below the conversation.
   ellipsis. The label of a permission option wraps inside the option, the
   option becomes higher, and the full area of the option answers a click. A
   permission option that does not fit in the remaining space of a row moves to
-  the next row. An option of a question card has three columns: the selection
+  the next row. Each row has the height of its own options, so a short option
+  below a wrapped option has no empty space above it or below it. An option of a question card has three columns: the selection
   mark, the text, and the key badge. The label and the description wrap in the
   text column, which ends 8 points before the key badge. The selection mark
   and the key badge stay level with the first line of the label. Consequence:
@@ -2594,8 +2829,27 @@ The conversation view has a text field below the conversation.
   button stays visible. Its tooltip and the rules for model selection
   stay the same.
 
-  An open card has four parts. The title is one line: a title that is too
-  long ends with an ellipsis. The body and the choices are the two parts that
+  The text of an open card grows with the text of the conversation. A card
+  with 12-point choices below 20-point prose looks like a part of another
+  window. `card_text.rs` holds the rule: at 15-point conversation text or less
+  a card has its base sizes, and above that all its text, buttons, key badges
+  and marks grow in the same proportion. A panel body below 720 points limits
+  the factor to the body height divided by 360. A narrow composer limits it to
+  the width inside the composer divided by 300. No limit makes the factor less
+  than 1. Thus large text does not push the choices and the message field out
+  of a short or narrow panel. Padding, gaps, the
+  model button and the action row of the composer keep their size
+  (`card_text_and_its_boxes_grow_with_the_conversation_text`,
+  `card_scale_follows_the_body_text_and_gives_way_in_a_short_or_narrow_panel`,
+  `narrow_panel_with_large_text_keeps_the_choices_and_the_message_field`).
+
+  An open card has four parts. The title is the text that the person answers,
+  thus a long title wraps. It has one line for each 150 points of the panel
+  body height, at least one and at most four. A title that needs more lines
+  ends with an ellipsis, and the pointer shows the full title. A title that
+  shares its row with the tabs has one line
+  (`long_question_title_wraps_and_is_cut_only_in_a_short_panel`).
+  The body and the choices are the two parts that
   scroll. The buttons below the choices and the note of the card keep their
   height. The rules for the two parts that scroll are:
 
@@ -3009,6 +3263,10 @@ at different places are not a double click, so a fast change of two ticks
 stays possible. The rule is only for choices. A click on **Answer** of a
 waiting question or on **Open terminal view** selects no answer.
 
+A permission needs a click of the primary pointer button. `Enter` or `Space` on
+a permission option that has the keyboard focus does not answer, because the
+person can press that key for another control.
+
 A question card always has text. If the reader proves a question but cannot
 read its rows, the card says `Open Terminal view to answer.` and has the
 button **Open terminal view**.
@@ -3261,8 +3519,9 @@ answer.
    one `Enter` in this field submits the ticks and the text.
 7. `Question.cursor` is the option under the terminal cursor of a
    multi-select question. The card gives this row a light fill and keeps it in
-   view, because `Space` ticks this row in the terminal. Without a cursor on
-   an option, the card does not forward `Space`.
+   view, because `Space` ticks this row in the terminal. A ticked row gets the
+   light fill on top of its accent color, because `Space` removes its tick.
+   Without a cursor on an option, the card does not forward `Space`.
 
 Limits: a device without this rule still writes a `\r` of its own.
 
@@ -3366,8 +3625,7 @@ sizes a picture from its original pixel dimensions (`original_width` x
 `original_height`), using one shared rule:
 
 - **Inline conversation embed box:** preserve the exact aspect ratio inside the
-  reading column (at most 54 em of the body text size, 972 logical
-  points at the automatic size), never upscale beyond `1` logical point per file
+  reading column, never upscale beyond `1` logical point per file
   pixel (at most `2` screen pixels per file pixel on a 2x display), and bound
   the box height to `[64, 420]` logical points (scaled by the text size of the
   panel). One helper (`embed::image_embed_total_height`
@@ -3377,6 +3635,16 @@ sizes a picture from its original pixel dimensions (`original_width` x
   `EmbedPainter::known_image_size`), `measure_image_embed_height`, placeholder
   paint, and decoded picture paint so layout shift is 0 px whenever dimensions
   are known. Unknown-size pictures use a fixed `188.0` pt standard box at 1x.
+- **Width of the picture card on the desktop:** the card is as wide as its
+  picture, at least 480 points (scaled by the text size of the panel) and at
+  most the reading column. Thus the card fills the column of a panel 520 points
+  wide or less. A picture is not made larger than its file, so a
+  card with the width of a very wide column would be an almost empty box. The
+  least width keeps the caption and **Open** on one line. The width comes from
+  the box of the row, thus it is the same while the picture loads, after it
+  failed and after it arrived. The standard box has the least width. The
+  height does not change
+  (`picture_card_is_as_wide_as_its_picture_in_each_state`).
 - **One reserved box for each picture row (from the 2026-12 smoke round):**
   a picture row has the same box while it loads, after it failed, while it is
   retried and after the picture arrived. One function
@@ -3839,6 +4107,31 @@ zoom, a short mirror with **View & approve** still shows the question
 and one **Reply** field. A click on its draft focuses that field. Resizing
 with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
+
+For `CONV-170`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
+and [CV-150](../testing/procedures/conversation-view.md#66-performance). The
+tests connect a synthetic agent to a real terminal and a real panel body. They
+compare the screen position of each message in consecutive frames, at panel
+widths of 380, 800, 1600 and 3000 points and text sizes of 100 % and 150 %. A
+movement of more than one physical pixel without input is a failure. A change of
+the follow state without input and an animation that reverses are also failures.
+At the end of the conversation, only a movement down is a failure. The module
+`width` also counts the changes of the column width: one when the first message
+of the person opens the outline, and none when an agent prints a long turn
+again. It drags the panel edge in small steps across the limits of the outline
+and of the text size. The **Why** strip opens with that first message, and the text
+must keep its place. `cargo nextest run -p horizon-ui -- anchor_tests::reading_row`
+checks the row above the list, the return to the remembered place, and that a
+person who scrolled in between does not go back. Boundary cases: `cargo nextest run -p horizon-ui -- anchor_tests::changed_ids` checks
+repeated messages, a changed anchor and removed text, and
+`cargo nextest run -p horizon-ui -- anchor_tests::end_space` checks the limits
+of the free space: the surplus goes away in one move and in one direction, and
+the move waits for the pointer and for a selection. The jump tests count the
+frames of this move separately (`closing_moves`).
+For a check in the window, `scripts/conversation-smoke/replay_fixture.py --live`
+plays the same sequences. `tall-question` stops after a high card goes away, which
+is the largest free space at rest. `long-group` ends with one long tool group and a
+short reply, which is the boundary case for a high panel.
 
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and
@@ -4406,7 +4699,11 @@ Compare incremental reads with a full read after each change.
    footer. `special_live_markers_are_the_input_box` checks the draft, the
    status and the reply for both markers.
    `special_markers_need_the_band_and_a_plain_space` keeps a quoted marker
-   in the reply.
+   in the reply. At the max effort, the `›` is bold in a color of its own,
+   and the space after it has the neutral text color. The space is thus the
+   evidence. `a_colored_live_marker_is_the_input_box` checks the draft and
+   the status, and `a_colored_marker_needs_the_band_and_a_plain_neutral_space`
+   checks the limits.
    A different label, a URL
    without OSC 8 and a target that
    fails the HTTPS check stay plain text
@@ -4522,6 +4819,10 @@ The **WHY** strip and sheet in a short panel (`CONV-66`, `CONV-103`)
   on its first frame and on later frames. The field keeps focus and the
   draft stays in place. See
   `short_working_panel_keeps_the_closed_summary_legible_through_a_refusal`.
+- Open a permission card at 150 % text size in a panel 520 points wide. Make
+  the panel higher from 220 points in small steps. The row shows the whole
+  quote or it stays empty. It never shows a cut line. See
+  `the_summary_above_an_open_card_is_whole_or_not_shown`.
 - At a height of 640 points, the sheet opens below the strip. A long list
   scrolls inside the sheet. The strip and the transcript stay in place.
   See `why_sheet_scrolls_inside_the_body_and_returns_focus_on_close`.
@@ -4562,6 +4863,10 @@ Option text of the cards (`CONV-98`):
 - Boundary case: a click on the second line of a wrapped permission option
   sends that option. Check:
   `conversation_composer::tests::option_wrap::wrapped_permission_option_answers_on_click_in_second_line`.
+- Boundary case: at 320, 380 and 520 points, a short option is 6 points below
+  a wrapped option, and the card ends below the last option without an empty
+  row. Check:
+  `conversation_composer::tests::option_wrap::a_short_option_follows_a_wrapped_option_without_an_empty_gap`.
 - Boundary case: a card with wrapped options that needs most of the body
   gets its full height, and stays inside the body. Check:
   `app::panels::conversation_body::composer::tests::composer_area_uses_message_list_space_before_it_is_cut`.
@@ -4860,7 +5165,8 @@ Use the wheel during a restore and check that the new position stays.
 In `history_start_fits_the_top_padding_without_moving_the_reply`,
 compare the first reply with and without a history label. All three
 labels must fit above the same reply at 320 points and 200 % text
-size. Check the full text again after widening the panel. Use
+size. Above each label, there must be the same space as above a block, and
+the test fails if the label is nearer to the top of the list. Check the full text again after widening the panel. Use
 `CV-96` to check a local panel and an away panel.
 
 For `CONV-140`, run [CV-145](../testing/procedures/conversation-view.md#67-away-devices)
@@ -4941,6 +5247,9 @@ without readable rows. The review documents in
 `crates/horizon-conversation/tests/fixtures/documents/` have the answers only
 in the review rows. `a_space_in_the_code_colour_stays_outside_the_code_of_a_plan`
 checks a space that Claude Code paints in the code colour.
+`a_key_on_a_focused_permission_option_does_not_answer` gives one option the
+keyboard focus, presses `Space` and `Enter`, and checks that only the pointer
+click answers.
 
 ## Rollout
 

@@ -13,7 +13,7 @@ fn sync_conversation_divider_renders_on_a_mirrored_panel() {
             .as_bytes()
             .to_vec(),
     );
-    fx.app.board.panel_mut(fx.mirror_id).expect("panel").layout.size = [1180.0, 620.0];
+    fx.app.board.panel_mut(fx.mirror_id).expect("panel").layout.size = [1700.0, 620.0];
     let before = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
     let texts = text_shapes(&before);
     let answer = texts

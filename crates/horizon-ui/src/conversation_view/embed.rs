@@ -198,7 +198,8 @@ pub struct ImageEmbedPaintOutput {
 
 #[derive(Clone, Copy, Debug)]
 struct ImageEmbedLayout {
-    inner_width: f32,
+    /// Width inside the border of the card.
+    card_width: f32,
     body_height: f32,
     caption_height: f32,
     fitted_size: Vec2,
@@ -218,6 +219,19 @@ fn image_embed_vertical_heights(raw_body_h: f32, zoom: f32) -> (f32, f32, f32) {
     (body_height, caption_height, total_height)
 }
 
+/// Smallest width of a picture card at 1x zoom, with space for the caption and the failure text.
+const PICTURE_CARD_MIN_WIDTH: f32 = 480.0;
+
+/// Width inside the border of a picture card. The card is as wide as its picture, so a small
+/// picture has no empty area beside it in a wide panel. A row with the standard box has the
+/// smallest width. The width comes from the reserved box and never changes the height.
+fn picture_card_width(boxed_width: Option<f32>, inner_width: f32, zoom: f32) -> f32 {
+    let smallest = PICTURE_CARD_MIN_WIDTH * zoom;
+    boxed_width
+        .map_or(smallest, |width| width.ceil().max(smallest))
+        .min(inner_width)
+}
+
 /// Layout of a picture row. `box_size` reserves the body (`None` gives the standard box).
 /// `picture_size` is the size of the picture that is drawn in the body: a picture in the
 /// standard box keeps its aspect ratio and is not made larger.
@@ -232,17 +246,19 @@ fn image_embed_layout(
     let (w, h) = box_size.map_or((0, 0), |[w, h]| (w, h));
     let (raw_body_h, natural_fit) = metrics.embed_image_box_size(w, h, inner_width);
     let (body_height, caption_height, _) = image_embed_vertical_heights(raw_body_h, metrics.zoom);
+    let boxed_width = (w > 0 && h > 0).then_some(natural_fit.x);
+    let card_width = picture_card_width(boxed_width, inner_width, metrics.zoom);
     let fitted_size = match (box_size, picture_size) {
         (None, Some([pw, ph])) if pw > 0 && ph > 0 => {
             #[allow(clippy::cast_precision_loss)]
             let (pw, ph) = (pw as f32, ph as f32);
-            let scale = (inner_width / pw).min(body_height / ph).min(1.0);
+            let scale = (card_width / pw).min(body_height / ph).min(1.0);
             Vec2::new((pw * scale).max(1.0), (ph * scale).max(1.0))
         }
         _ => natural_fit,
     };
     ImageEmbedLayout {
-        inner_width,
+        card_width,
         body_height,
         caption_height,
         fitted_size,
@@ -496,12 +512,12 @@ pub fn paint_image_embed_with_on_visible_and_policy(
         .inner_margin(Margin::ZERO);
 
     let row = frame.show(ui, |ui| {
-        ui.set_width(layout.inner_width);
+        ui.set_width(layout.card_width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
 
         let can_open_body = texture.is_some() && embed_open_disabled_reason(open_policy).is_none();
         let sense = if can_open_body { Sense::click() } else { Sense::hover() };
-        let (body_rect, body_resp) = ui.allocate_exact_size(Vec2::new(layout.inner_width, layout.body_height), sense);
+        let (body_rect, body_resp) = ui.allocate_exact_size(Vec2::new(layout.card_width, layout.body_height), sense);
         body_visible = ui.is_rect_visible(body_rect);
 
         if let Some(texture_id) = texture {
@@ -524,7 +540,7 @@ pub fn paint_image_embed_with_on_visible_and_policy(
                     body_rect,
                     embed_failure_label(failure).to_owned(),
                     12.5 * metrics.zoom,
-                    layout.inner_width,
+                    layout.card_width,
                     metrics,
                 );
             }
@@ -537,7 +553,7 @@ pub fn paint_image_embed_with_on_visible_and_policy(
                 body_rect,
                 embed,
                 dims,
-                layout.inner_width,
+                layout.card_width,
                 card_r,
                 placeholder_visual,
                 metrics,
@@ -550,7 +566,7 @@ pub fn paint_image_embed_with_on_visible_and_policy(
             embed,
             dims,
             byte_len,
-            layout.inner_width,
+            layout.card_width,
             layout.caption_height,
             metrics,
             caption_open,

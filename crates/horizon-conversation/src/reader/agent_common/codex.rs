@@ -435,8 +435,9 @@ pub(crate) fn special_field_marker(plain: &str) -> Option<char> {
     (rest.is_empty() || rest.starts_with([' ', '\u{00A0}'])).then_some(marker)
 }
 
-/// The truecolor field can use the same foreground as a submitted turn.
-/// Only the live marker drops bold before the space inside the shaded band.
+/// The truecolor field can use the same foreground as a submitted turn, or a
+/// color of its own for the marker, as for the max effort. Only the live
+/// marker drops bold and its color before the space inside the shaded band.
 fn is_rgb_field_marker(line: &TerminalLine, band_bg: TerminalColor) -> bool {
     let special = special_field_marker(&line.text);
     if !matches!(band_bg, TerminalColor::Rgb(..))
@@ -449,7 +450,8 @@ fn is_rgb_field_marker(line: &TerminalLine, band_bg: TerminalColor) -> bool {
         return false;
     };
     let has_marker_color = special.is_some()
-        || (matches!(marker.fg, TerminalColor::Rgb(..)) && !is_chromatic_color(marker.fg) && space.fg == marker.fg);
+        || (matches!((marker.fg, space.fg), (TerminalColor::Rgb(..), TerminalColor::Rgb(..)))
+            && !is_chromatic_color(space.fg));
     marker.attributes == CellAttributes::BOLD
         && space.attributes.is_empty()
         && has_marker_color

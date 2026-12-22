@@ -214,7 +214,7 @@ pub(super) struct SyncedAway {
 
 impl SyncedAway {
     /// Let the program of the home panel paint `screen`, and wait until the home terminal shows `text`.
-    /// The away device does not know the screen before the home runs a frame.
+    /// The home can tell the away device about the screen before this returns.
     pub(super) fn show_at_home(&self, screen: &[u8], text: &str) {
         let written = self.home_tmp.path().join("written-screen");
         std::fs::write(&written, screen).expect("write screen");

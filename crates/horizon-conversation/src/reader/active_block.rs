@@ -301,14 +301,16 @@ impl ActiveBlock {
             if is_wrapped && last.opening_row_end.is_some_and(|end| end.get() == last.text.len()) {
                 last.opening_row_end = None;
             }
-            let use_newline =
-                should_join_with_newline(last, text, *last_len, quoted, flow, fence.force_newline || *last_table);
             let continuation = table.cloned().unwrap_or_else(|| {
                 RawParagraph::new_with_kind(text, terminal_line, false, is_table, last.prose_color())
             });
+            let force_newline = fence.force_newline || *last_table || (!is_wrapped && continuation.has_painted_task(0));
+            let use_newline = should_join_with_newline(last, text, *last_len, quoted, flow, force_newline);
             let separator = if use_newline {
                 "\n"
-            } else if is_wrapped && !*is_person && !last_code && last.completes_address(&continuation) {
+            } else if !last_code
+                && (flow == RowFlow::SplitWord || (is_wrapped && !*is_person && last.completes_address(&continuation)))
+            {
                 ""
             } else {
                 " "
@@ -615,7 +617,7 @@ fn should_join_with_newline(
     !prev_is_dash
         && (force_newline
             || match flow {
-                RowFlow::Wrapped => false,
+                RowFlow::Wrapped | RowFlow::SplitWord => false,
                 RowFlow::Authored => true,
                 RowFlow::Unproved => is_standalone(text) || hard_break || (ends_sent && last_len < 72),
             })

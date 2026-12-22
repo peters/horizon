@@ -20,6 +20,7 @@ impl VirtualListState {
         self.pending_explicit_jump = false;
         self.pending_scroll_offset = None;
         self.user_scrolled_up_this_frame = false;
+        self.release_reading_row();
         self.active_pin = Some(ScrollPin::Block { block_id, align });
         ScrollToBlock::Scheduled
     }
@@ -27,6 +28,7 @@ impl VirtualListState {
     /// Pin the scroll position so that `offset_in_block` (points below the top
     /// of `block_id`) lands at the vertical center of the viewport.
     pub fn scroll_to_block_offset(&mut self, block_id: BlockId, offset_in_block: f32) -> ScrollToBlock {
+        self.release_reading_row();
         let within_px = offset_in_block - 0.5 * self.last_viewport_height.unwrap_or(0.0);
         self.pin_block_offset(block_id, within_px, AnchorRestoreMode::ExactPx)
     }
@@ -134,6 +136,7 @@ impl VirtualListState {
         if self.scroll_anim.is_running() && self.scroll_anim.target() == Some(ScrollAnimTarget::Bottom) {
             return;
         }
+        self.release_reading_row();
         self.scroll_anim.request(ScrollAnimTarget::Bottom);
         self.pending_scroll_to_bottom = false;
         self.pending_explicit_jump = true;
@@ -152,6 +155,7 @@ impl VirtualListState {
             return ScrollToBlock::Scheduled;
         }
         self.follow_tail = false;
+        self.release_reading_row();
         self.scroll_anim.request(ScrollAnimTarget::LoadedTop);
         self.pending_scroll_to_bottom = false;
         self.pending_explicit_jump = true;
@@ -174,6 +178,7 @@ impl VirtualListState {
             return ScrollToBlock::Scheduled;
         }
         self.follow_tail = false;
+        self.release_reading_row();
         self.scroll_anim.request(target);
         self.pending_scroll_to_bottom = false;
         self.pending_explicit_jump = true;
