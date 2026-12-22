@@ -861,3 +861,65 @@ fn browser_h264_key_frame_epoch_keeps_rising_after_the_last_watcher_leaves() {
         "the next request must carry a larger epoch than each earlier one"
     );
 }
+
+#[test]
+fn h264_browser_frames_and_acks_wake_watchers_promptly_across_multiple_windows() {
+    let (_tmp, hub) = start_browser_test_hub();
+    let tok_a = issue_tok(&hub, "dev-a", "Node A", DeviceRole::Full, "node-a");
+    let tok_v1 = issue_tok(&hub, "dev-v1", "Viewer 1", DeviceRole::Full, "");
+
+    let (mut ws_a, _) = connect_client(
+        hub.local_addr(),
+        &tok_a,
+        mk_video_hello("dev-a", "node-a", DeviceRole::Full),
+    );
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::NodePublish(browser_publish("node-a", "br-1", "https://example.com")),
+    );
+    let (mut ws_v1, _) = connect_client(
+        hub.local_addr(),
+        &tok_v1,
+        mk_video_hello("dev-v1", "", DeviceRole::Full),
+    );
+    send_h264_watch(&mut ws_v1, "node-a", "br-1", 0);
+    assert_eq!(recv_demand(&mut ws_a, 1).format, BrowserFrameFormat::H264 as i32);
+
+    std::thread::sleep(Duration::from_millis(30));
+
+    let started = Instant::now();
+    for rev in 1..=20u64 {
+        send_payload(
+            &mut ws_a,
+            EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", rev, 1, rev == 1, 256)),
+        );
+        let got = recv_frame(&mut ws_v1);
+        assert_eq!(got.frame_rev, rev);
+        send_ack(&mut ws_v1, "node-a", "br-1", rev);
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "20 sequential browser H.264 frames + ACKs took {elapsed:?}; watcher wakeup or ACK drain stalled"
+    );
+
+    for rev in 21..=32u64 {
+        send_payload(
+            &mut ws_a,
+            EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", rev, 1, false, 256)),
+        );
+    }
+    let burst_start = Instant::now();
+    for expected in 21..=28u64 {
+        assert_eq!(recv_frame(&mut ws_v1).frame_rev, expected);
+    }
+    send_ack(&mut ws_v1, "node-a", "br-1", 28);
+    for expected in 29..=32u64 {
+        assert_eq!(recv_frame(&mut ws_v1).frame_rev, expected);
+    }
+    let burst_elapsed = burst_start.elapsed();
+    assert!(
+        burst_elapsed < Duration::from_millis(120),
+        "12-frame browser burst + window reopen took {burst_elapsed:?}"
+    );
+}

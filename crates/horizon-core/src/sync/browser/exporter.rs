@@ -462,11 +462,12 @@ impl BrowserFrameExporter {
                 force_key_frame,
                 max_frame_bytes: MAX_BROWSER_FRAME_BYTES,
             };
-            let encode_started = Instant::now();
             let res = H264PanelStream::encode_bounded(&mut state.h264, factory, &mut self.next_stream_id, &request);
-            budget.record_encode_cost(panel_id, encode_started.elapsed());
             return match res {
                 Ok(Some(out)) => {
+                    if !out.encoder_initialized {
+                        budget.record_encode_cost(panel_id, out.encode_duration);
+                    }
                     state.h264_failures = 0;
                     if out.key_frame {
                         state.force_key_frame = false;
@@ -1461,5 +1462,51 @@ mod tests {
             exporter.picture_statuses(|_| "Docs"),
             vec![HomeBrowserPicture::h264("br-1", "Docs", 1)]
         );
+    }
+
+    #[test]
+    fn browser_exporter_h264_ignores_one_time_init_spike_in_budget() {
+        struct SlowInitFactory;
+
+        impl DeviceH264EncoderFactory for SlowInitFactory {
+            fn create(&self, params: H264EncodeParams) -> Result<Box<dyn DeviceH264Encoder>, DeviceVideoError> {
+                std::thread::sleep(Duration::from_millis(45));
+                Ok(Box::new(FakeH264Encoder {
+                    width: params.width,
+                    height: params.height,
+                    oversized_until_width: 0,
+                }))
+            }
+        }
+
+        let slot = Arc::new(FrameSlot::new());
+        let reg = test_panel(Arc::clone(&slot));
+        let ready_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
+        let mut exporter = BrowserFrameExporter::with_test_config(
+            DeviceMirrorConfig::default(),
+            true,
+            ready_lib,
+            Some(Arc::new(SlowInitFactory)),
+        );
+        let mut budget = EncodeBudgetController::new(25);
+        exporter.apply_demand(h264_demand("br-1", 160, 120, 20, 0), &mut budget);
+
+        let t0 = Instant::now();
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [10, 20, 30]));
+        assert_eq!(exporter.export_due_frames("node-a", &[&reg], t0, &mut budget).len(), 1);
+        assert_eq!(
+            budget.effective_fps(20),
+            20,
+            "one-time library load/encoder init spike must not throttle steady-state browser FPS"
+        );
+
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [40, 50, 60]));
+        assert_eq!(
+            exporter
+                .export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(60), &mut budget)
+                .len(),
+            1
+        );
+        assert_eq!(budget.effective_fps(20), 20);
     }
 }
