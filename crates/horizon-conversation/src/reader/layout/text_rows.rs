@@ -33,7 +33,7 @@ pub(super) struct TextRows {
 
 pub(super) fn find(out: &[String], lines: &[TerminalLine], context: &CodeContext<'_>) -> TextRows {
     match context.code_style {
-        CodeStyle::Colored => TextRows::default(),
+        CodeStyle::Colored | CodeStyle::Columns => TextRows::default(),
         CodeStyle::PartlyColored => TextRows {
             rows: context
                 .answers

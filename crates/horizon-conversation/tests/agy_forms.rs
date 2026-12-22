@@ -87,6 +87,31 @@ fn a_wrapped_command_and_its_wrapped_answers_are_one_line_each() {
 }
 
 #[test]
+fn a_command_option_is_not_broken_in_the_answers() {
+    let rows = [
+        (
+            "that start with 'seq 1 3 > p1-probe.txt && cat p1-",
+            "that start with 'python3 -m unittest -",
+        ),
+        (
+            "probe.txt && echo 'alpha beta gamma delta epsil...'",
+            "v tests/test_vann.py'",
+        ),
+    ];
+    let screen = rows
+        .iter()
+        .fold(screen!("command-60-columns").to_string(), |screen, (row, next)| {
+            assert!(screen.contains(row), "{row}");
+            screen.replacen(row, next, 1)
+        });
+    assert_eq!(
+        prompt(&screen).options[1].label,
+        "Yes, and always allow in this conversation for commands that start with 'python3 -m unittest -v \
+         tests/test_vann.py'"
+    );
+}
+
+#[test]
 fn an_edit_prompt_has_its_file_and_its_diff() {
     let short = prompt(screen!("edit"));
     assert_eq!(short.kind, PermissionPromptKind::Edit);
@@ -100,6 +125,36 @@ fn an_edit_prompt_has_its_file_and_its_diff() {
     assert_eq!(long.target.as_deref(), Some("/home/demo/work/p3-long.md"));
     assert!(code(&long).starts_with(" 1 +1. Line one\n"), "{}", code(&long));
     assert!(code(&long).ends_with("… 27 more lines (f for full diff)"));
+}
+
+/// Agy leaves five columns between a row number and its text and puts the sign in the
+/// third. A row without a sign must lose the same columns as a row with one.
+#[test]
+fn the_rows_of_a_diff_keep_one_left_edge() {
+    let edited = screen!("edit").replace(
+        "  \u{1b}[90m1 \u{1b}[39m\u{1b}[48;5;131m \u{1b}[31m-  \u{1b}[39m# Demo\n",
+        "  1     def total(rows):\n  2  -      return sum(rows)\n     ···\n  8     - a list item\n  9\n",
+    );
+    assert_ne!(edited, screen!("edit"));
+    assert_eq!(
+        code(&prompt(&edited)),
+        "1  def total(rows):\n2 -    return sum(rows)\n   ···\n8  - a list item\n9\n1 +# Demo\n2 +synthetic change"
+    );
+}
+
+/// Agy continues a long row of a diff below its text, without a number or a sign.
+#[test]
+fn a_wrapped_row_of_a_diff_is_one_row() {
+    let last = "  \u{1b}[90m2 \u{1b}[39m\u{1b}[48;5;65m \u{1b}[32m+  \u{1b}[39msynthetic change\n";
+    let edited = screen!("edit").replace(
+        last,
+        "  2  +  The limits of each zone are in the file with the settings\n        2026 and later.\n     ···\n  9     Last row\n",
+    );
+    assert_ne!(edited, screen!("edit"));
+    assert_eq!(
+        code(&prompt(&edited)),
+        "1 -# Demo\n1 +# Demo\n2 +The limits of each zone are in the file with the settings 2026 and later.\n   ···\n9  Last row"
+    );
 }
 
 #[test]

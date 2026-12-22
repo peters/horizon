@@ -13,6 +13,7 @@ mod local_actions;
 mod local_command_wrap;
 pub(super) mod local_commands;
 pub(super) mod notices;
+mod open_notice;
 pub(super) mod position;
 pub(super) mod welcome;
 

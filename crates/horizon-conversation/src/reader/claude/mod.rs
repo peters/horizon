@@ -1,5 +1,6 @@
 //! Claude Code terminal conversation reader.
 
+mod activity_row;
 mod blank_marker;
 mod collapsed_row;
 mod continued;
@@ -108,6 +109,7 @@ pub(crate) fn read_with_stability_with_min_width(
     let window_base = input.base_line.saturating_add(slice_start as u64);
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
+    activity_row::restore_expand_hints(&mut plain_slice, terminal_slice);
     tool_paint::restore_blank_markers(&mut plain_slice, terminal_slice);
     let positions = ClaudeLinePositions::classify(&plain_slice, terminal_slice, plain_slice.len());
 
@@ -603,7 +605,7 @@ impl ClaudeParserState {
         let colors = ctx.colors;
         if !is_wrapped
             && (!self.active.as_ref().is_some_and(ActiveBlock::is_result)
-                || tool_paint::is_muted_program_row(terminal_line))
+                || activity_row::has_activity_paint(terminal_line))
             && let Some((name, arg)) = collapsed_tool(plain)
         {
             self.flush();

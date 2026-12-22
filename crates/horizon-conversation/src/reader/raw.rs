@@ -121,6 +121,10 @@ pub struct RawParagraph {
     pub text: String,
     /// End of a marked opening row. A wrapped continuation cancels this boundary.
     pub(crate) opening_row_end: Option<NonZeroUsize>,
+    /// Level of a heading that the program painted without a marker.
+    pub(crate) painted_heading: Option<u8>,
+    /// The program paints `[✓]` and `[ ]` in the place of a bullet.
+    pub(crate) painted_tasks: bool,
     prose_color: Option<TerminalColor>,
     spans: Vec<ParagraphSpan>,
     code_tokens: Vec<CodeToken>,
@@ -148,6 +152,8 @@ impl RawParagraph {
             list_content_column: list_marker_display_width(&text),
             text,
             opening_row_end: None,
+            painted_heading: None,
+            painted_tasks: false,
             prose_color,
             spans: Vec::new(),
             code_tokens: Vec::new(),
@@ -437,13 +443,16 @@ impl RawParagraph {
 
     /// Keep terminal columns separate from the trimmed text used for styled
     /// spans and wrapping. Only a complete, separate list row has a column.
-    pub(crate) fn record_list_indent(&mut self, plain: &str) {
+    /// With `wraps_below_marker` a wrapped row stands left of the item text and
+    /// does not end the item.
+    pub(crate) fn record_list_indent(&mut self, plain: &str, wraps_below_marker: bool) {
         let body = plain.trim_start_matches(' ');
         let indent = (plain.len() - body.len()).saturating_sub(2);
         let Some(width) = list_marker_display_width(body) else {
             if self
                 .list_content_column
                 .is_some_and(|column| indent < column || is_heading(body))
+                && !(wraps_below_marker && self.is_joined(body.trim_end()))
             {
                 self.list_content_column = None;
             }
@@ -478,6 +487,13 @@ impl RawParagraph {
         if indent > 0 {
             self.list_indents.push((offset, column));
         }
+    }
+
+    /// Whether the last row of the text is a wrapped part of the row above it.
+    fn is_joined(&self, row: &str) -> bool {
+        self.text
+            .strip_suffix(row)
+            .is_some_and(|above| !above.is_empty() && !above.ends_with('\n'))
     }
 
     pub(crate) fn list_indent(&self, line_start: usize) -> usize {

@@ -593,7 +593,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Ink redraw cuts in at ANSI-styled start-screen notices immediately before a
   column-0 `❯ ` prompt, those proved notices are stripped under the same cell
   styling rules while plain unstyled content before the first prompt on a
-  resumed session survives. A proved 3-row styled redrawn banner (`Claude Code
+  resumed session survives. One notice does not need a style (`CONV-158`): the
+  first text of the page that ends with `· /<command> to open`. The service
+  supplies this notice, and it wraps on a narrow panel, so a page can start
+  at its second row. Its last words are the proof, and
+  `tests/claude_start_notice.rs` examines it and replies that look almost the
+  same. A proved 3-row styled redrawn banner (`Claude Code
   v<digit>` at column 0 or 1 with colored block-drawing cells on all three rows
   and no closing fence within 24 lines before the next non-`/clear`
   conversation marker) also breaks out of an unclosed code fence from an
@@ -875,9 +880,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   when the width test suggests a wrap. An inline example with further words
   stays subject to the wrap test. A language tag can contain ASCII letters,
   digits, or the characters `_ - + # .`.
-  A person can paste text with a fence that has no end, for example
-  ```` ```</result> ````. Rows in a fence are not wrapped rows. Thus the open
-  fence made each row of all later replies a new row, and their wrapped rows
+  A person can paste text with a fence that has no end, for example the
+  row ```` ```</result> ````. Rows in a fence are not wrapped rows. Thus the
+  open fence made each row of all later replies a new row, and their wrapped rows
   became lists or code. Now the fence ends with the background band of the
   prompt, and a prompt with a band ends a fence that a reply left open. A
   prompt without a band keeps the earlier behavior.
@@ -927,7 +932,13 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Each continuation starts with two spaces. A blank ends the title. For `?`,
   a choice bullet follows. For `↪ Re:`, an indented answer follows in
   the same background band, at least 20 columns across on the answer
-  row. Look ahead at most 40 rows including the title. A cut or different
+  row. Look ahead at most 40 rows including the title.
+  A submitted title with its answer also ends a tool above it. The program
+  indents all tool output, so output cannot start in the first column with
+  this band. A `?` title below tool output stays in the output, because it
+  has no band. The program paints the words of the answer. Ignore this text
+  color on the rows of the band, because it gives no proof of code. The band
+  ends at the first row without it. A cut or different
   shape, a prompt from the person, tool output and a code fence keep their
   usual reading. A literal example with exactly this shape can look the
   same. Recognition changes presentation only.
@@ -1141,6 +1152,59 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   list (`AGY_COMPOSER_FOOTERS`) for the composer check and the model name. An
   entry without the key hint is a queued message only directly above an entry
   that has it. A `▸ Worked for 12s` row and a live status row end the queue.
+- **The columns of an Agy reply (`CONV-171` to `CONV-175`, `CONV-178`,
+  `CONV-179`).** The reader used the colors and the wrap rules of the other
+  programs for Agy. Code without colors became paragraphs, nested items lost
+  their level, and the rows of a table cell became records. Agy 1.6 sets each
+  part of a reply in a fixed column, so the column is the proof:
+
+  | Column | Part |
+  |---|---|
+  | 2 | Prose, a heading, a rule, a table or the first list level |
+  | 6, 10 and so on | A deeper list level. Its wrapped rows stay in the column of its marker |
+  | 4 or more, below a blank row and not in a list item | Code or a diff |
+
+  In a list, the column of the marker can hold a wrapped row, the next item or
+  text of the parent item. The reader compares the first word with the free
+  space on the row above. Only a word that did not fit continues the item. Agy
+  wraps an item up to two columns before the edge that prose reaches, so this
+  test permits two columns.
+
+  A table has one rule below its heading. A row continues the record above it
+  only when this comparison succeeds for each filled cell. A row that fills
+  all columns must also start in the middle of a sentence. If the proof is
+  missing, the row stays a record: two records in one are a worse error than
+  a record on two rows. The table is not a proof of the wrap width of the text
+  near it, because it can be wider than that text.
+
+  Agy paints a heading and a task without their Markdown signs. Bold with a
+  space at each end is level one, bold with an underline is level two, and
+  only bold is a deeper level. The full row must have the style.
+
+  Limits: a bold row of its own is a heading for the reader also when the
+  source has only bold text. Code has no language. Two code blocks with one
+  blank row between them are one block. Nested tasks and the paragraph of an
+  item below its nested items lose their level.
+- **Working rows of Agy are not text (`CONV-172`, `CONV-176`,
+  `CONV-177`).** Agy 1.6 paints its thought, its task list, its tips, its
+  counts and its command list in the area of the reply. `line_format/agy_screen.rs`
+  clears a row only when its form and its neighbor prove it. For example, the
+  last row of a thought must stand directly below `▸ Thought for` and have its
+  muted color, and a stop notice below a tool stays the result of that tool.
+  The live row stays the status, and a message on its way stays in the queue.
+- **A long command in an Agy answer (`CONV-180`).** The label of the answer
+  that permits a command again contains the command and can use more than one
+  row. The reader joined `ls` and `-v` without a space. In a command, a row
+  that starts with `-` now keeps its space. The person must see the exact
+  command that the answer permits.
+- **The diff in an Agy edit form (`CONV-181`).** Agy keeps three columns for
+  the sign of a row. The reader removed the margin only from a row with a
+  sign, so the other rows moved to the right and their indentation was wrong.
+  It now removes the same columns from each numbered row. Agy continues a long
+  source line below the text, without a number. The reader joins these rows,
+  because a row without a sign looks like an unchanged line. The code box
+  scrolls to the end of a long row. The `···` row between two parts of the
+  file stays a row.
 - **Muted words in a paragraph are not inline code (`CONV-142`).** In a
   prose row, the reader marks a run as inline code when its color is not the
   prose color of the row. Claude Code shows some program notices in gray
@@ -2230,6 +2294,17 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   the first word of a reply arrives, the program shows the marker alone. That
   marker adds no block and does not go into the message above it. The limit:
   text without cell styles gives no proof, so the rules for the words apply.
+- **An activity row does not need its key hint
+  (`reader/claude/activity_row.rs`, `CONV-159`).** Claude Code writes
+  `(ctrl+o to expand)` at the end of an activity row in some sessions and omits
+  it in others. The reader used that text to find the row. Without it, the row
+  became a part of the prompt or the reply above it. The paint now finds the
+  row: muted text, bold numbers and an empty row above it. The reader then adds
+  the key hint to its own copy of the text, so all later rules see one form.
+  The same pass joins an activity row that wraps on a narrow panel. The limit:
+  no recording with styles shows a row without the key hint. The reader expects
+  the same paint in both forms. Text without cell styles gives no proof, so
+  such a row stays text.
 - **The row before a dialog is status (`reader/claude/waiting_row.rs`,
   `CONV-149`).** Before a dialog opens, a muted row such as
   `Waiting for permission…` replaces the live status row for some frames. The
@@ -4166,6 +4241,17 @@ plays the same sequences. `tall-question` stops after a high card goes away, whi
 is the largest free space at rest. `long-group` ends with one long tool group and a
 short reply, which is the boundary case for a high panel.
 
+The synthetic agents write the sequences that a developer knows. A recording of
+a real program finds the other ones. `conversation_jump_tests/replay.rs` shows
+recorded terminal bytes to the same panel body with their own timing. It keeps
+the terminal size of the recording and shows a synchronized update as one change,
+as the terminal does. The test is ignored in the ordinary run, because a recording can hold a
+private conversation: the recordings stay out of the repository and the report
+has no text of them. Write each new kind of movement as a synthetic
+scenario. `cargo nextest run -p horizon-ui -- conversation_jump_tests::replay`
+checks how the replay divides the bytes. The boundary cases are a sequence that
+is cut between two reads and an update without an end.
+
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and
 `cargo nextest run -p horizon-core -- sync_own_uploads`. A Claude Code
@@ -4218,6 +4304,15 @@ between the paste and its `Enter`. Rows of a command that look like answers
 stay in the command. A list with a gap, with two cursors or with an unknown
 last answer has no buttons.
 
+For `CONV-171` to `CONV-181`, run
+`cargo nextest run -p horizon-conversation --test agy_reply --test agy_lists --test agy_working_rows --test agy_forms`.
+The tests use short invented Agy 1.6.2 screens. Code, a nested item, a table
+cell and a heading keep their form, and the working rows are not in the
+reply. The boundary cases must also pass: text below a thought stays, short
+records stay apart, a sentence below a short item is a paragraph, and a reply
+that starts with the name of a tool is text. The `···` row of a diff stays a
+row of its own. For the real program, do `CRA-11`.
+
 For the rows of an approval prompt in `CONV-30`, run
 `cargo nextest run -p horizon-conversation --test prompt_rows`. A Claude Code
 command with a gutter gives a typed prompt with the exact command, also when a
@@ -4264,6 +4359,11 @@ checks that the row is the second call of the tool row group before it.
 working verb. Boundary case: `reply_text_with_the_same_words_stays_reply_text`
 keeps a row in the reply color, a row without cell styles, a row that does not
 start with a tool verb and a row with text after the key hint as reply text.
+
+For `CONV-159`, run
+`cargo nextest run --locked -p horizon-conversation --test claude_activity_row`.
+A row without the key hint gives the same document as the row with it. The same
+words with the paint of a reply or a thinking preview stay text.
 
 For `CONV-149`, run
 `cargo nextest run -p horizon-conversation --test claude_marker_paint`. The

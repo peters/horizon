@@ -1,0 +1,160 @@
+//! The reply of Agy 1.6.2: code stands from column four, a wrap can break a
+//! word, a table has one rule, and status rows are not text.
+
+mod outline;
+
+use horizon_conversation::document::build;
+use horizon_conversation::reader::TerminalLines;
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, Inline, Node};
+use outline::outline;
+
+const MUTED: &str = "\u{1b}[38;5;7m";
+const RESET: &str = "\u{1b}[0m";
+
+fn read(screen: &str) -> ConversationDocument {
+    let doc = build(AgentKind::Agy, &TerminalLines::from_raw_lines(0, screen.lines()), None);
+    assert_eq!(doc.validate(), Ok(()));
+    doc
+}
+
+fn reply(rows: &str) -> Vec<String> {
+    outline(&read(&format!("> Hvordan går det med drivhuset?\n\n{rows}")))
+}
+
+fn persons(doc: &ConversationDocument) -> usize {
+    let is_person = |body: &BlockBody| matches!(body, BlockBody::Person(_));
+    doc.blocks.iter().filter(|block| is_person(&block.body)).count()
+}
+
+/// The cells of the tables, one entry for each row.
+fn table_rows(rows: &str) -> Vec<String> {
+    let doc = read(&format!("> Vis en tabell.\n\n{rows}"));
+    let joined = |cell: &Vec<Inline>| cell.iter().map(|span| span.text.as_str()).collect::<String>();
+    let mut found = Vec::new();
+    for block in &doc.blocks {
+        let BlockBody::Agent(nodes) = &block.body else { continue };
+        for node in nodes {
+            if let Node::Table { head, rows } = node {
+                for row in std::iter::once(head).chain(rows) {
+                    found.push(row.iter().map(joined).collect::<Vec<_>>().join(" | "));
+                }
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn rows_from_the_code_column_are_one_code_block() {
+    assert_eq!(
+        reply(
+            "  Slik regner du ut vannet:\n\n    WATER = 3\n\n    def litres(count: int) -> int:\n        return count \
+             * WATER\n\n  Kall den med et heltall.\n",
+        ),
+        [
+            "text:Slik regner du ut vannet:",
+            "code:WATER = 3\n\ndef litres(count: int) -> int:\n    return count * WATER",
+            "text:Kall den med et heltall.",
+        ]
+    );
+}
+
+#[test]
+fn a_nested_item_and_its_text_are_not_code() {
+    assert_eq!(
+        reply("  • Bed\n      • Tomater ved veggen\n          • Chili\n\n  Resten er tomt.\n"),
+        [
+            "text:Bed",
+            "text:Tomater ved veggen",
+            "text:Chili",
+            "text:Resten er tomt."
+        ]
+    );
+}
+
+#[test]
+fn a_word_that_a_wrap_broke_is_one_word() {
+    assert_eq!(
+        reply(
+            "  Appen leser luftfuktighet i hvert bed med et eget sanntids-\n  basert bibliotek, og alt ligger nå i filen \
+             drivhus/sensor.\n  py på maskinen.\n",
+        ),
+        [
+            "text:Appen leser luftfuktighet i hvert bed med et eget sanntids-basert bibliotek, og alt ligger nå i filen \
+          drivhus/sensor.py på maskinen."
+        ]
+    );
+}
+
+#[test]
+fn the_last_row_of_a_thought_is_not_a_reply() {
+    let screen = format!(
+        "{MUTED}▸ Thought for 6s, 406 tokens{RESET}\n{MUTED}  Planning the greenhouse answer with care...{RESET}\n\n  \
+         Alt er i orden.\n"
+    );
+    assert_eq!(reply(&screen), ["text:Alt er i orden."]);
+}
+
+#[test]
+fn a_reply_below_a_thought_stays() {
+    let screen = format!("{MUTED}▸ Thought for 6s, 406 tokens{RESET}\n\n  Alt er i orden.\n");
+    assert_eq!(reply(&screen), ["text:Alt er i orden."]);
+}
+
+#[test]
+fn counts_and_compaction_rows_are_not_text() {
+    let doc = read(
+        "> Rydd i huset.\n\n● Ran (ls drivhus)\n… 3 more actions (2 reads, 1 command) …\n● Ran (ls web)\n\n  \
+         Ferdig.\n                              1 artifact · /artifact to review\n\n──────────── Conversation \
+         compacted ────────────\n        20 steps summarized · context 21.0k → 4.1k\n",
+    );
+    assert_eq!(outline(&doc), ["text:Ferdig."]);
+}
+
+#[test]
+fn a_closed_screen_is_not_a_prompt() {
+    let doc = read("> Hei\n\n  Hei du.\n\n> /model\n  ⎿  Exited /model command\n\n> Takk\n\n  Bare hyggelig.\n");
+    assert_eq!(persons(&doc), 2);
+    assert_eq!(outline(&doc), ["text:Hei du.", "text:Bare hyggelig."]);
+}
+
+#[test]
+fn a_stop_notice_below_a_thought_is_not_text() {
+    let screen = format!(
+        "{MUTED}▸ Thought for 3s, 90 tokens{RESET}\n\n  ⎿  Interrupted · What should Antigravity CLI do instead?\n"
+    );
+    assert_eq!(reply(&screen), [""; 0]);
+}
+
+#[test]
+fn a_prompt_goes_on_after_a_sentence_end() {
+    let doc = read("> Mal huset rødt.\n  Bruk to strøk.\n\n  Det er gjort.\n");
+    let BlockBody::Person(nodes) = &doc.blocks[0].body else {
+        panic!("a prompt: {:?}", doc.blocks[0]);
+    };
+    assert!(format!("{nodes:?}").contains("Bruk to strøk."), "{nodes:?}");
+    assert_eq!(outline(&doc), ["text:Det er gjort."]);
+}
+
+#[test]
+fn a_wrapped_cell_continues_its_record() {
+    assert_eq!(
+        table_rows(
+            "   Vekst        │ Råd\n  ──────────────┼──────────────────────\n   Tomat        │ Vann jevnt og fjern\n        \
+             \u{20}       │ sideskudd\n   Vårløk       │ Så tett\n",
+        ),
+        [
+            "Vekst | Råd",
+            "Tomat | Vann jevnt og fjern sideskudd",
+            "Vårløk | Så tett"
+        ]
+    );
+}
+
+#[test]
+fn short_records_stay_apart() {
+    assert_eq!(
+        table_rows("   Vekst  │ Mai\n  ────────┼───────\n   Tomat  │ Ja\n   Agurk  │ Nei\n"),
+        ["Vekst | Mai", "Tomat | Ja", "Agurk | Nei"]
+    );
+}

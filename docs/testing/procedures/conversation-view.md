@@ -1481,7 +1481,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      with its second mark.
   3. Check that the live queue still shows a single waiting card.
      An open form keeps its existing controls. A fenced example stays
-     code. Run `cargo nextest run --locked -p horizon-conversation --test
+     code. Use one sample where the answer comes directly after a tool.
+     The answer is ordinary text below the tool, not in its output and
+     not in a code box. Run `cargo nextest run --locked -p horizon-conversation --test
      codex_question_history` for the cut, mixed style and update cases.
 - **CV-130** Check the line breaks of an indented example.
   Run `cargo test -p horizon-conversation --test indented_reply`.
@@ -3072,30 +3074,39 @@ board for the run before and the run after.
       `--live tall-question --start-after 14` and do not scroll.
       Result: the high permission card opens and goes away. At most 20 % of the
       message area stays free below the last message.
-  11. Set the panel height to a larger value.
+  11. If you have recordings of terminal output, put them in one private folder.
+      Each recording has three files. `NAME.bin` has the bytes. `NAME.idx` has
+      one row for each read: the time in milliseconds, the offset and the
+      length. `NAME.json` has `cols`, `rows` and `agent` (`claude`, `codex` or
+      `agy`). Set `HORIZON_JUMP_STREAMS` to this folder and run
+      `cargo nextest run -p horizon-ui --run-ignored only --no-capture -- recorded_sessions_do_not_move_the_text`.
+      Set `HORIZON_JUMP_ONLY` to replay one recording.
+      Result: each `REPLAY|` line shows a count of 0 after the width. If you
+      have no recordings, write "not run".
+  12. Set the panel height to a larger value.
       Result: the message area fills with text. No free space stays below the
       last message.
-  12. Make the panel 2,700 points wide. If the minimap covers the lower right
+  13. Make the panel 2,700 points wide. If the minimap covers the lower right
       corner of the panel, push Ctrl+Shift+M. Scroll up 14 wheel steps. Note
       the first row that is completely in view.
-  13. Drag the lower right corner slowly to 1,250 points, and then back to 2,700
+  14. Drag the lower right corner slowly to 1,250 points, and then back to 2,700
       points.
       Result: the noted message stays at the top of the view. The text size
       changes in small steps. The outline closes and opens again without a step
       of the text column. At the end the noted row is at its first position.
-  14. Open an agent that prints text before the person writes, in a panel of
+  15. Open an agent that prints text before the person writes, in a panel of
       1,600 points or more. Scroll up. Send the first message from a different
       device or with the terminal of the panel.
       Result: the outline opens one time. The row at the top of the view stays
       in place.
-  15. Scroll up in a conversation with more than one screen of text. Note the
+  16. Scroll up in a conversation with more than one screen of text. Note the
       position of a row in the middle of the view. Press Ctrl+F, and then Esc.
       Result: the find bar covers the upper text. The noted row does not move
       when the bar opens or closes.
-  16. Scroll to the first message of the conversation.
+  17. Scroll to the first message of the conversation.
       Result: free space separates **No earlier messages** from the first
       message.
-  17. Make a panel 1,600 points high with the arguments
+  18. Make a panel 1,600 points high with the arguments
       `--live long-group --turns 80 --start-after 14`. The agent prints 80
       turns, then 900 tool calls in one group, and then a reply of five lines.
       Do not scroll.
@@ -4002,6 +4013,25 @@ board for the run before and the run after.
      of 80 characters with slashes in inline code. Look at Conversation
      during the reply.
      Result: the sentence does not become a code block at any time.
+
+- **CV-158** Check a Claude start notice without its logo (`CONV-158`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_start_notice`.
+     Result: all tests pass.
+  2. If Claude Code shows a notice such as `… · /<command> to open` below its
+     logo, make the panel 60 columns wide. Send prompts until the logo is
+     above the first row of the terminal. Look at Conversation.
+     Result: no part of the notice is a reply or a code block.
+- **CV-159** Check activity rows without their key hint (`CONV-159`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_activity_row`.
+     Result: all tests pass.
+  2. In an isolated test panel of 120 columns, ask Claude Code to read one
+     file and to run one shell command. Look at the terminal and at
+     Conversation during the work and after it.
+     Result: each row such as `Read 1 file` is a tool row, also when the
+     terminal does not show `(ctrl+o to expand)`. It is not a part of the
+     prompt or the reply.
+  3. Make the panel 50 columns wide.
+     Result: the tool rows do not change.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
