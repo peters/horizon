@@ -25,6 +25,7 @@ use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine
 use crate::reader::layout::collapsed_tool;
 
 use super::local_commands::is_proved_claude_person_prompt_line;
+use super::open_notice::open_notice_end;
 use super::position::{ClaudeLinePosition, ClaudeLinePositions};
 use super::{
     all_visible_runs_match, is_claude_accent_fg, is_muted_fg, leading_spaces, run_at_byte,
@@ -228,6 +229,12 @@ pub(super) fn try_strip_standalone_start_notices(
     }
     let is_leading_start =
         pos == ClaudeLinePosition::LeadingPreamble && (0..idx).all(|j| trim_spaces(&plain_slice[j]).is_empty());
+    if is_leading_start && let Some(end) = open_notice_end(&terminal_slice[..body_end], idx) {
+        for line in &mut plain_slice[idx..end] {
+            line.clear();
+        }
+        return StandaloneNoticeOutcome::Stripped(end);
+    }
     if !is_ansi_proved_start_notice_entry(plain_slice, terminal_slice, idx, body_end, is_leading_start) {
         return StandaloneNoticeOutcome::None;
     }

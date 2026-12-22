@@ -4005,6 +4005,14 @@ board for the run before and the run after.
      during the reply.
      Result: the sentence does not become a code block at any time.
 
+- **CV-158** Check a Claude start notice without its logo (`CONV-158`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_start_notice`.
+     Result: all tests pass.
+  2. If Claude Code shows a notice such as `… · /<command> to open` below its
+     logo, make the panel 60 columns wide. Send prompts until the logo is
+     above the first row of the terminal. Look at Conversation.
+     Result: no part of the notice is a reply or a code block.
+
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
      away mirror, `SYNC-171`) in Conversation view where the agent waits for
