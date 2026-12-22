@@ -3701,7 +3701,11 @@ answer.
    thus off until an option has a tick, and `Enter` writes nothing. An own
    answer from the field still goes out. Claude Code shows its review page
    first, which says that the question has no answer. **Submit** stays on
-   there.
+   there. The card shows this page with its two choices, also when only some
+   of the questions have an answer. The reader accepts the page only when
+   each question of its header has its answer row, because the header of an
+   open question looks the same. Test:
+   `the_last_page_has_its_choices_when_a_question_has_no_answer`.
 10. **Skip** goes to the next page of a form with several questions. agy gets
     `Right`. Claude Code gets `\t`, and its last question goes to the review
     page. On the last question of agy, and on an only question, **Skip** is

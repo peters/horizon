@@ -3,7 +3,7 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, PermissionPrompt, Question, QuestionFocus};
+use horizon_conversation::{AgentKind, BlockBody, PermissionPrompt, Question, QuestionCardForm, QuestionFocus};
 
 macro_rules! screen {
     ($name:literal) => {
@@ -106,6 +106,43 @@ fn the_last_page_shows_the_answers() {
     assert!(!question.multi_select);
 }
 
+/// **Submit** without a tick and **Skip** go to this page. Without its two choices, the card has no way to answer.
+#[test]
+fn the_last_page_has_its_choices_when_a_question_has_no_answer() {
+    for (screen, answers) in [
+        (screen!("review-empty"), &[("Fruits", "Not answered")][..]),
+        (
+            screen!("tabs-review-empty"),
+            &[("Fruits", "Not answered"), ("Colors", "Not answered")],
+        ),
+        (
+            screen!("tabs-review-partial"),
+            &[("Fruits", "Not answered"), ("Colors", "Red")],
+        ),
+    ] {
+        let page = question(screen);
+        let review: Vec<_> = page
+            .review
+            .iter()
+            .map(|row| (row.question.as_str(), row.answer.as_str()))
+            .collect();
+        assert_eq!(review, answers);
+        assert_eq!(labels(&page), [("Submit answers", true), ("Cancel", false)]);
+        assert!(matches!(
+            QuestionCardForm::from_question(&page),
+            QuestionCardForm::Review {
+                option_count: 2,
+                has_cursor: true,
+                ..
+            }
+        ));
+
+        // The header of an open question looks the same. Only the answer rows make it the last page.
+        let without_answers: Vec<&str> = screen.lines().filter(|row| !row.contains(":  ")).collect();
+        assert!(question(&without_answers.join("\n")).review.is_empty());
+    }
+}
+
 /// A finished reply without an input field below it, for example while the program starts again. The list and the table
 /// have the same characters as a form in a box.
 #[test]
@@ -144,6 +181,9 @@ fn an_older_form_in_the_history_is_not_the_open_question() {
         screen!("tabs-second"),
         screen!("tabs-next-row"),
         screen!("tabs-review"),
+        screen!("review-empty"),
+        screen!("tabs-review-empty"),
+        screen!("tabs-review-partial"),
     ];
     for old in forms {
         for open in forms {
