@@ -4256,7 +4256,11 @@ For `CONV-170`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
 and [CV-150](../testing/procedures/conversation-view.md#66-performance). The
 tests connect a synthetic agent to a real terminal and a real panel body. They
 compare the screen position of each message in consecutive frames, at panel
-widths of 380, 800, 1600 and 3000 points and text sizes of 100 % and 150 %. A
+widths of 380, 800, 1600 and 3000 points and text sizes of 100 % and 150 %. Each
+test uses the four widths, each with one text size. `matrix` and
+`crossed_matrix` give the opposite text sizes. When a scenario has a test for a
+reader higher up and a test for the end, the two tests use different functions,
+so together they cover the eight setups. A
 movement of more than one physical pixel without input is a failure. A change of
 the follow state without input and an animation that reverses are also failures.
 At the end of the conversation, only a movement down is a failure. The module
@@ -4276,6 +4280,19 @@ For a check in the window, `scripts/conversation-smoke/replay_fixture.py --live`
 plays the same sequences. `tall-question` stops after a high card goes away, which
 is the largest free space at rest. `long-group` ends with one long tool group and a
 short reply, which is the boundary case for a high panel.
+
+The jump tests have no fixed waiting time, because the macOS runner of CI has
+three cores and also runs tests with time limits. The test rig gives its own clock to
+`Panel::update_conversation_at`. The pause between two reads of the terminal is
+then a number of frames, and the view shows the old text for some frames after
+each change, as on a screen. After each frame, the rig waits until the reader
+thread and the picture thread are idle. Do not add a sleep to the rig. Limit:
+the tests do not measure the pause in real time. To measure a change of the
+rig, bind the test program to three cores and use `--test-threads=3`. The
+complete `horizon-ui` test program must use at most 20 seconds more with the
+jump tests than without them. The boundary case is a rig that stops too early:
+with three frames without a change as the condition for rest in place of four,
+`an_open_tool_group_stays_open_and_in_place_when_the_agent_prints_again` fails.
 
 The synthetic agents write the sequences that a developer knows. A recording of
 a real program finds the other ones. `conversation_jump_tests/replay.rs` shows

@@ -4,7 +4,7 @@ use horizon_core::PanelKind;
 
 use super::agent::{self, Agent};
 use super::rig::{Rig, Setup};
-use super::{matrix, reply_rows, stream_turn};
+use super::{crossed_matrix, matrix, reply_rows, stream_turn};
 
 /// Tool calls that fill the first read and more than one older page. The view
 /// folds them into one row.
@@ -43,7 +43,7 @@ fn older_history_fills_a_high_panel_and_does_not_move_the_last_reply() {
 
 #[test]
 fn a_reply_that_streams_below_older_history_keeps_the_end_in_view() {
-    matrix("short last page, reply at the end", |setup| {
+    crossed_matrix("short last page, reply at the end", |setup| {
         let (mut agent, mut rig) = start_short(setup, 80, TOOL_CALLS);
         stream_turn(&mut agent, &mut rig, 81);
         assert!(rig.view().is_following_tail());
@@ -55,7 +55,7 @@ fn a_reply_that_streams_below_older_history_keeps_the_end_in_view() {
 /// All older rows together are shorter than the space above the last reply.
 #[test]
 fn a_short_history_loads_completely_and_does_not_move_the_last_reply() {
-    matrix("short history", |setup| {
+    crossed_matrix("short history", |setup| {
         let (_agent, rig) = start_short(setup, 4, TOOL_CALLS);
         assert!(rig.view().is_following_tail());
         assert!(

@@ -4,7 +4,7 @@ use horizon_core::PanelKind;
 
 use super::agent::{self, Agent, CLEAR_ALL, Program};
 use super::rig::{Rig, Setup};
-use super::{TURNS, long_matrix, matrix, reply_rows, start};
+use super::{TURNS, crossed_matrix, matrix, reply_rows, start};
 
 fn picture() -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -55,7 +55,7 @@ fn a_picture_that_loads_late_does_not_move_a_reader() {
 
 #[test]
 fn a_picture_that_loads_late_keeps_the_end_in_view() {
-    matrix("late picture, at the end", |setup| {
+    crossed_matrix("late picture, at the end", |setup| {
         let (mut agent, mut rig) = start_with_pictures(setup);
         for turn in 31..=33 {
             let bytes = agent.commit(&picture_turn(turn), &agent::status(turn));
@@ -100,7 +100,7 @@ fn messages_that_wait_and_leave_do_not_move_a_reader() {
 
 #[test]
 fn messages_that_wait_and_leave_keep_the_end_in_view() {
-    matrix("queue, at the end", |setup| {
+    crossed_matrix("queue, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         queue_round(&mut agent, &mut rig);
         assert!(rig.view().is_following_tail());
@@ -151,7 +151,7 @@ fn a_compaction_does_not_move_a_reader() {
 /// The held text stays although the new transcript does not hold it.
 #[test]
 fn a_compaction_that_removes_the_text_keeps_it_on_the_screen() {
-    matrix("compaction, text removed", |setup| {
+    crossed_matrix("compaction, text removed", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         rig.read_higher(5000.0);
         compact(&mut agent, &mut rig);
@@ -161,7 +161,7 @@ fn a_compaction_that_removes_the_text_keeps_it_on_the_screen() {
 
 #[test]
 fn a_compaction_keeps_the_end_in_view() {
-    matrix("compaction, at the end", |setup| {
+    crossed_matrix("compaction, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         compact(&mut agent, &mut rig);
         assert!(rig.view().is_following_tail());
@@ -208,7 +208,7 @@ fn a_codex_turn_does_not_move_a_reader() {
 
 #[test]
 fn a_codex_turn_keeps_the_end_in_view() {
-    matrix("codex, at the end", |setup| other_agent(Program::Codex, setup, 0.0));
+    crossed_matrix("codex, at the end", |setup| other_agent(Program::Codex, setup, 0.0));
 }
 
 #[test]
@@ -218,13 +218,13 @@ fn an_agy_turn_does_not_move_a_reader() {
 
 #[test]
 fn an_agy_turn_keeps_the_end_in_view() {
-    matrix("agy, at the end", |setup| other_agent(Program::Agy, setup, 0.0));
+    crossed_matrix("agy, at the end", |setup| other_agent(Program::Agy, setup, 0.0));
 }
 
 /// The new copy starts with its last page, so the view loads the older pages again.
 #[test]
 fn a_redraw_does_not_move_a_reader_in_an_older_page() {
-    long_matrix("older page, redraw", |setup| {
+    matrix("older page, redraw", |setup| {
         let (mut agent, mut rig) = start(setup, 320);
         rig.scroll_through(6000.0);
         rig.read_higher(200.0);

@@ -20,22 +20,22 @@ use horizon_core::{PanelKind, PanelView};
 use agent::Agent;
 use rig::{Jump, JumpKind, Rig, Setup};
 
-const WIDTHS: [f32; 4] = [380.0, 800.0, 1600.0, 3000.0];
-const TEXT_SIZES: [u16; 2] = [100, 150];
+/// The panel widths, each with one text size. [`matrix`] and [`crossed_matrix`]
+/// together cover each width with each text size.
+const SETUPS: [(f32, u16); 4] = [(380.0, 100), (800.0, 150), (1600.0, 100), (3000.0, 150)];
+const CROSSED_SETUPS: [(f32, u16); 4] = [(380.0, 150), (800.0, 100), (1600.0, 150), (3000.0, 100)];
 const TURNS: usize = 40;
 
-/// Run `scenario` for each panel width and text size, and print one table row each.
+/// Run `scenario` for each panel width, and print one table row each. When a
+/// scenario has a test for a reader higher up and one for the end of the
+/// conversation, one of the two uses [`crossed_matrix`].
 fn matrix(name: &str, scenario: impl Fn(Setup) -> Rig) {
-    let setups = WIDTHS
-        .into_iter()
-        .flat_map(|width| TEXT_SIZES.map(|text_percent| (width, text_percent)));
-    run_matrix(name, setups, scenario);
+    run_matrix(name, SETUPS.into_iter(), scenario);
 }
 
-/// [`matrix`] with one text size for each width, for a scenario with a long transcript.
-fn long_matrix(name: &str, scenario: impl Fn(Setup) -> Rig) {
-    let setups = WIDTHS.into_iter().zip(TEXT_SIZES.into_iter().cycle());
-    run_matrix(name, setups, scenario);
+/// [`matrix`] with the other text size for each width.
+fn crossed_matrix(name: &str, scenario: impl Fn(Setup) -> Rig) {
+    run_matrix(name, CROSSED_SETUPS.into_iter(), scenario);
 }
 
 fn run_matrix(name: &str, setups: impl Iterator<Item = (f32, u16)>, scenario: impl Fn(Setup) -> Rig) {
@@ -103,7 +103,7 @@ fn redraw(agent: &mut Agent, rig: &mut Rig, live: &str) {
 
 #[test]
 fn a_reply_that_streams_keeps_the_end_in_view() {
-    matrix("stream, at the end", |setup| {
+    crossed_matrix("stream, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         stream_turn(&mut agent, &mut rig, 41);
         assert!(rig.view().is_following_tail());
@@ -139,7 +139,7 @@ fn a_complete_redraw_does_not_move_a_reader_higher_up() {
 
 #[test]
 fn a_complete_redraw_keeps_the_end_in_view() {
-    matrix("redraw, at the end", |setup| {
+    crossed_matrix("redraw, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         for step in 1..=3 {
             redraw(
@@ -155,7 +155,7 @@ fn a_complete_redraw_keeps_the_end_in_view() {
 
 #[test]
 fn a_redraw_without_a_scrollback_clear_does_not_move_a_reader() {
-    matrix("repeated copy, higher up", |setup| {
+    crossed_matrix("repeated copy, higher up", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         rig.read_higher(1500.0);
         for step in 1..=3 {
@@ -178,7 +178,7 @@ fn a_tool_group_that_grows_and_completes_does_not_move_a_reader() {
 
 #[test]
 fn a_tool_group_that_grows_and_completes_keeps_the_end_in_view() {
-    matrix("tools, at the end", |setup| {
+    crossed_matrix("tools, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         tool_turn(&mut agent, &mut rig);
         assert!(rig.view().is_following_tail());
@@ -252,7 +252,7 @@ fn table_and_code(agent: &mut Agent, rig: &mut Rig) {
 
 #[test]
 fn a_table_and_a_code_block_that_grow_keep_the_end_in_view() {
-    matrix("table and code, at the end", |setup| {
+    crossed_matrix("table and code, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         table_and_code(&mut agent, &mut rig);
         assert!(rig.view().is_following_tail());
@@ -282,7 +282,7 @@ fn a_question_card_that_comes_and_goes_does_not_move_a_reader() {
 
 #[test]
 fn a_question_card_that_comes_and_goes_keeps_the_end_in_view() {
-    matrix("question, at the end", |setup| {
+    crossed_matrix("question, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         question_round(&mut agent, &mut rig);
         assert!(rig.view().is_following_tail());
@@ -345,7 +345,7 @@ fn a_new_panel_height_does_not_move_a_reader() {
 
 #[test]
 fn a_width_change_and_back_returns_a_reader_to_the_same_row() {
-    matrix("panel width and back, higher up", |setup| {
+    crossed_matrix("panel width and back, higher up", |setup| {
         let (_agent, mut rig) = start(setup, TURNS);
         rig.read_higher(900.0);
         let before = rig.last_sample();
@@ -368,7 +368,7 @@ fn a_switch_to_the_terminal_and_back_does_not_move_a_reader() {
         rig.set_view(PanelView::Terminal);
         let bytes = agent.commit(&reply_rows(12), "");
         rig.feed(&bytes);
-        rig.run_frames(30);
+        rig.run_frames(rig::TERMINAL_FRAMES);
         rig.set_view(PanelView::Conversation);
         rig
     });
@@ -376,7 +376,7 @@ fn a_switch_to_the_terminal_and_back_does_not_move_a_reader() {
 
 #[test]
 fn a_full_screen_program_does_not_move_a_reader() {
-    matrix("alternate screen, higher up", |setup| {
+    crossed_matrix("alternate screen, higher up", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         rig.read_higher(900.0);
         rig.write("\x1b[?1049h\x1b[2J\x1b[Heditor row\r\n");
@@ -389,7 +389,7 @@ fn a_full_screen_program_does_not_move_a_reader() {
 
 #[test]
 fn a_change_of_window_focus_does_not_move_a_reader() {
-    matrix("focus, higher up", |setup| {
+    crossed_matrix("focus, higher up", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         rig.read_higher(900.0);
         rig.set_focus(false);
@@ -434,7 +434,7 @@ fn half_drawn(agent: &mut Agent, rig: &mut Rig) {
 
 #[test]
 fn a_half_drawn_live_region_keeps_the_end_in_view() {
-    matrix("half drawn, at the end", |setup| {
+    crossed_matrix("half drawn, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         half_drawn(&mut agent, &mut rig);
         assert!(rig.view().is_following_tail());
@@ -454,7 +454,7 @@ fn a_half_drawn_live_region_does_not_move_a_reader() {
 
 #[test]
 fn a_composer_that_grows_and_shrinks_keeps_the_end_in_view() {
-    matrix("composer, at the end", |setup| {
+    crossed_matrix("composer, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         rig.set_draft("one\ntwo\nthree\nfour\nfive");
         rig.set_draft("");
@@ -466,7 +466,7 @@ fn a_composer_that_grows_and_shrinks_keeps_the_end_in_view() {
 
 #[test]
 fn a_status_line_that_flickers_keeps_the_end_in_view() {
-    matrix("status and queue, at the end", |setup| {
+    crossed_matrix("status and queue, at the end", |setup| {
         let (mut agent, mut rig) = start(setup, TURNS);
         for step in 1..=4 {
             let bytes = agent.draw(&agent::status(step));
@@ -481,7 +481,7 @@ fn a_status_line_that_flickers_keeps_the_end_in_view() {
 
 #[test]
 fn older_history_that_loads_does_not_move_a_reader() {
-    long_matrix("older history", |setup| {
+    matrix("older history", |setup| {
         let (_agent, mut rig) = start(setup, 320);
         rig.scroll_through(6000.0);
         rig

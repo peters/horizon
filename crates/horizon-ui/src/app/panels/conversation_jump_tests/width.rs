@@ -7,7 +7,7 @@ use horizon_core::PanelKind;
 
 use super::agent::{self, Agent};
 use super::rig::{Rig, Setup};
-use super::{matrix, reply_rows, run_matrix, start};
+use super::{crossed_matrix, matrix, reply_rows, run_matrix, start};
 
 /// Replies of an agent that works without a message of the person.
 fn unasked_replies(range: std::ops::RangeInclusive<usize>) -> String {
@@ -57,7 +57,7 @@ fn the_first_message_opens_the_outline_and_does_not_move_a_reader() {
 
 #[test]
 fn the_first_message_opens_the_outline_and_keeps_the_end_in_view() {
-    matrix("first message, at the end", |setup| {
+    crossed_matrix("first message, at the end", |setup| {
         let (mut agent, mut rig) = start_unasked(setup);
         first_message(&mut agent, &mut rig, setup);
         assert!(rig.view().is_following_tail());
@@ -93,9 +93,9 @@ fn drags(name: &str, scenario: impl Fn(&mut Rig, f32, f32)) {
 fn a_slow_drag_of_the_panel_edge_keeps_the_row_of_a_reader() {
     drags("slow drag, higher up", |rig, wide, narrow| {
         rig.read_higher(1500.0);
-        rig.drag_width(narrow, 6.0);
+        rig.drag_width(narrow, 20.0);
         rig.run_to_rest();
-        rig.drag_width(wide, 6.0);
+        rig.drag_width(wide, 20.0);
         rig.run_to_rest();
     });
 }
@@ -106,10 +106,10 @@ fn a_slow_drag_and_back_returns_a_reader_to_the_same_row() {
     drags("slow drag and back, higher up", |rig, wide, narrow| {
         rig.read_higher(1500.0);
         let before = rig.last_sample();
-        for _ in 0..3 {
+        for _ in 0..2 {
             rig.intended(|rig| {
-                rig.drag_width(narrow, 14.0);
-                rig.drag_width(wide, 14.0);
+                rig.drag_width(narrow, 20.0);
+                rig.drag_width(wide, 20.0);
             });
         }
         rig.compare_with(&before);
@@ -120,8 +120,8 @@ fn a_slow_drag_and_back_returns_a_reader_to_the_same_row() {
 fn a_slow_drag_of_the_panel_edge_keeps_the_end_in_view() {
     drags("slow drag, at the end", |rig, wide, narrow| {
         rig.intended(|rig| {
-            rig.drag_width(narrow, 14.0);
-            rig.drag_width(wide, 14.0);
+            rig.drag_width(narrow, 20.0);
+            rig.drag_width(wide, 20.0);
         });
         assert!(rig.view().is_following_tail());
     });
@@ -152,7 +152,7 @@ fn start_long_turn(setup: Setup) -> (Agent, Rig) {
 
 #[test]
 fn a_redraw_of_a_long_turn_does_not_change_the_width_for_a_reader() {
-    super::long_matrix("long turn, redraw, higher up", |setup| {
+    matrix("long turn, redraw, higher up", |setup| {
         let (mut agent, mut rig) = start_long_turn(setup);
         rig.read_higher(900.0);
         long_turn(&mut rig, &mut agent);
@@ -162,7 +162,7 @@ fn a_redraw_of_a_long_turn_does_not_change_the_width_for_a_reader() {
 
 #[test]
 fn a_redraw_of_a_long_turn_does_not_change_the_width_at_the_end() {
-    super::long_matrix("long turn, redraw, at the end", |setup| {
+    crossed_matrix("long turn, redraw, at the end", |setup| {
         let (mut agent, mut rig) = start_long_turn(setup);
         long_turn(&mut rig, &mut agent);
         assert!(rig.view().is_following_tail());

@@ -28,7 +28,16 @@ const WORKSPACE: &str = "tide-pool";
 const PANEL_HEIGHT: f32 = 760.0;
 const HIGH_PANEL_HEIGHT: f32 = 1_800.0;
 const FRAME_TIME: f64 = 1.0 / 60.0;
+/// The read clock is ahead of the clock of the computer, so only the rig ends
+/// the pause between two reads.
+const READ_CLOCK_LEAD: Duration = Duration::from_secs(3_600);
 const SETTLE_LIMIT: Duration = Duration::from_secs(20);
+/// Frames of the terminal, which does not change the conversation.
+pub(super) const TERMINAL_FRAMES: usize = 8;
+/// Time from the last turn of the wheel until the person reads.
+const WHEEL_SECONDS: f64 = 40.0 * FRAME_TIME;
+/// Frames without a change after which the view is at rest.
+const QUIET_FRAMES: usize = 4;
 
 /// One panel size and text size of the matrix.
 #[derive(Clone, Copy, Debug)]
@@ -81,6 +90,8 @@ pub(super) struct Rig {
     pub(super) app: HorizonApp,
     clock: f64,
     frame_time: f64,
+    /// Time of the last read of the terminal text, see [`Rig::read_terminal`].
+    read_clock: Instant,
     screen: [f32; 2],
     focused: bool,
     frame_index: usize,
@@ -166,6 +177,7 @@ impl Rig {
             app,
             clock: 1.0,
             frame_time: FRAME_TIME,
+            read_clock: Instant::now() + READ_CLOCK_LEAD,
             screen: [shape.width + 260.0, height.mul_add(2.0, 40.0)],
             focused: true,
             frame_index: 0,
@@ -208,7 +220,34 @@ impl Rig {
         input.focused = self.focused;
         input.events = events;
         self.frame_index += 1;
+        self.read_terminal();
         run_app_frame_with_input(&self.ctx, &mut self.app, input)
+    }
+
+    /// Read the changed terminal text when the pause after the last read is
+    /// over. The pause is a number of frames, as on a screen, and not a time of
+    /// the test computer. The first frame after a write always shows the old text.
+    fn read_terminal(&mut self) {
+        let passed = if self.frame_time > 0.0 {
+            self.frame_time
+        } else {
+            FRAME_TIME
+        };
+        self.read_clock += Duration::from_secs_f64(passed);
+        let Some(panel) = self.app.board.panel_mut(PANEL) else {
+            return;
+        };
+        let waits = panel.conversation().next_rebuild_delay(self.read_clock).is_some();
+        if waits && panel.effective_view(true) == PanelView::Conversation {
+            panel.update_conversation_at(&self.app.conversation_worker, true, true, self.read_clock);
+        }
+    }
+
+    /// Let the reader thread and the picture thread finish what the last frame
+    /// asked for. The next frame then shows it.
+    fn wait_for_workers(&self) {
+        let _ = self.app.conversation_worker.wait_until_idle(SETTLE_LIMIT);
+        let _ = self.app.conversation_image_worker.wait_until_idle(SETTLE_LIMIT);
     }
 
     pub(super) fn feed(&mut self, bytes: &str) {
@@ -263,7 +302,7 @@ impl Rig {
         while !self.panel().conversation_is_settled() {
             self.step(Vec::new());
             assert!(Instant::now() < deadline, "the conversation did not come to rest");
-            std::thread::sleep(Duration::from_millis(3));
+            self.wait_for_workers();
         }
         self.frame_time = FRAME_TIME;
         self.run_frames(4);
@@ -273,7 +312,7 @@ impl Rig {
     pub(super) fn run_to_rest(&mut self) {
         let deadline = Instant::now() + SETTLE_LIMIT;
         let mut quiet = 0;
-        while quiet < 4 {
+        while quiet < QUIET_FRAMES {
             self.step(Vec::new());
             let panel = self.panel();
             let conversation = panel.conversation();
@@ -295,7 +334,7 @@ impl Rig {
                 });
             quiet = if busy || moving { 0 } else { quiet + 1 };
             assert!(Instant::now() < deadline, "the conversation did not come to rest");
-            std::thread::sleep(Duration::from_millis(3));
+            self.wait_for_workers();
         }
     }
 
@@ -303,7 +342,7 @@ impl Rig {
     pub(super) fn run_frames(&mut self, count: usize) {
         for _ in 0..count {
             self.step(Vec::new());
-            std::thread::sleep(Duration::from_millis(3));
+            self.wait_for_workers();
         }
     }
 
@@ -323,11 +362,11 @@ impl Rig {
         loop {
             let _ = self.frame(Vec::new());
             let ready = self.panel().conversation().current().is_some() && self.panel().conversation_is_settled();
-            if ready && self.app.conversation_worker.wait_until_idle(Duration::from_millis(50)) {
+            self.wait_for_workers();
+            if ready {
                 break;
             }
             assert!(Instant::now() < deadline, "the conversation did not settle");
-            std::thread::sleep(Duration::from_millis(5));
         }
         let mut clock = self.clock;
         let screen = self.screen;
@@ -374,7 +413,16 @@ impl Rig {
             self.step(vec![Event::PointerMoved(over_list), wheel(delta)]);
         }
         self.step(vec![Event::PointerGone]);
-        self.run_frames(40);
+        let end = self.clock + WHEEL_SECONDS;
+        let mut offset = None;
+        while offset != self.last.as_ref().map(|sample| sample.offset) {
+            offset = self.last.as_ref().map(|sample| sample.offset);
+            self.run_frames(1);
+        }
+        // The text rests, so one frame shows the time until the person reads.
+        self.frame_time = (end - self.clock).max(FRAME_TIME);
+        self.run_frames(1);
+        self.frame_time = FRAME_TIME;
         self.jumps.truncate(known);
     }
 
@@ -393,12 +441,6 @@ impl Rig {
     pub(super) fn visit(&mut self, offset: f32) {
         self.view_mut().set_scroll_offset_y(offset);
         self.last = None;
-        self.run_to_rest();
-        while !self
-            .app
-            .conversation_image_worker
-            .wait_until_idle(Duration::from_secs(5))
-        {}
         self.run_to_rest();
     }
 
@@ -439,7 +481,7 @@ impl Rig {
             self.run_to_rest();
         } else {
             // Nothing builds the conversation while the terminal shows.
-            self.run_frames(30);
+            self.run_frames(TERMINAL_FRAMES);
         }
     }
 
