@@ -3057,6 +3057,10 @@ board for the run before and the run after.
       20 % of the message area stays free. Do this step again with a word
       selected in the last reply.
       Result: the text does not move until you remove the selection.
+      Then open a new panel with the arguments
+      `--live tall-question --start-after 14` and do not scroll.
+      Result: the high permission card opens and goes away. At most 20 % of the
+      message area stays free below the last message.
   11. Set the panel height to a larger value.
       Result: the message area fills with text. No free space stays below the
       last message.
@@ -3080,9 +3084,10 @@ board for the run before and the run after.
   16. Scroll to the first message of the conversation.
       Result: free space separates **No earlier messages** from the first
       message.
-  17. Make a panel 1,600 points high. Start an agent that prints 80 turns, then
-      900 tool calls in one group, and then a reply of five lines. Do not
-      scroll.
+  17. Make a panel 1,600 points high with the arguments
+      `--live long-group --turns 80 --start-after 14`. The agent prints 80
+      turns, then 900 tool calls in one group, and then a reply of five lines.
+      Do not scroll.
       Result: older messages fill the area above the tool group by themselves.
       The reply does not move while they come in. No request repeats after the
       panel is full.

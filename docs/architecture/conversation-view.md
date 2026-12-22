@@ -4028,6 +4028,10 @@ repeated messages, a changed anchor and removed text, and
 of the free space: the surplus goes away in one move and in one direction, and
 the move waits for the pointer and for a selection. The jump tests count the
 frames of this move separately (`closing_moves`).
+For a check in the window, `scripts/conversation-smoke/replay_fixture.py --live`
+plays the same sequences. `tall-question` stops after a high card goes away, which
+is the largest free space at rest. `long-group` ends with one long tool group and a
+short reply, which is the boundary case for a high panel.
 
 For `CONV-32`, run
 `cargo nextest run -p horizon-conversation --test wrapped_uploads` and

@@ -77,6 +77,11 @@ QUESTION = (
     "Do you want to proceed?\r\n❯ 1. Yes\r\n  2. Yes, and don't ask again\r\n  3. No\r\n\r\nEsc to cancel"
 )
 
+TALL_QUESTION = QUESTION.replace(
+    "  move-buoy --pier 41\r\n",
+    "".join(f"  move-buoy --pier {pier} &&\r\n" for pier in range(41, 59)) + "  move-buoy --pier 59\r\n",
+)
+
 
 class LiveAgent:
     """The terminal output of one program run."""
@@ -176,15 +181,29 @@ class LiveAgent:
             self.step(2.0)
         self.redraw("")
 
-    def question(self):
-        self.ask("Turn 0044: move the buoy.")
+    def show_question(self, question):
         self.draw(status(2))
         self.step()
         erase = self.erase()
-        self.write(erase + QUESTION)
-        self.live_rows = QUESTION.count("\r\n") + 1
+        self.write(erase + question)
+        self.live_rows = question.count("\r\n") + 1
         self.step(3.0)
+
+    def question(self):
+        self.ask("Turn 0044: move the buoy.")
+        self.show_question(QUESTION)
         self.commit(reply(5), "")
+
+    def tall_question(self):
+        """A high question card goes away and the agent prints nothing more."""
+        self.ask("Turn 0046: move all buoys.")
+        self.show_question(TALL_QUESTION)
+        self.draw("")
+
+    def long_group(self):
+        """The newest rows are one long tool group and a short reply."""
+        self.finished += [lambda _width: tools(47, 900), lambda _width: reply(5)]
+        self.redraw("")
 
     def queue(self):
         self.ask("Turn 0045: measure the inner pier.")
@@ -218,6 +237,8 @@ SCENARIOS = {
     "queue": LiveAgent.queue,
     "status": LiveAgent.status_line,
     "compact": LiveAgent.compact,
+    "tall-question": LiveAgent.tall_question,
+    "long-group": LiveAgent.long_group,
 }
 
 
