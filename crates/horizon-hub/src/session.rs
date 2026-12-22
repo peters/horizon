@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole,
-    EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk,
-    PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome,
-    decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
+    MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest,
+    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
+    encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -36,9 +36,9 @@ use crate::conversation::{
     sync_node_conversation_subscriptions,
 };
 use crate::device::{
-    DeviceSlotState, apply_device_frame_ack, apply_device_watch, flush_deferred_key_frame_requests,
-    ingest_device_frame, on_node_device_disconnect, recompute_device_demands, request_device_key_frame,
-    sync_node_device_demands,
+    DeviceSlotState, apply_device_frame_ack, apply_device_watch, collect_slot_ready_frames,
+    flush_deferred_key_frame_requests, ingest_device_frame, on_node_device_disconnect, recompute_device_demands,
+    request_device_key_frame, slot_has_ready_frames, sync_node_device_demands,
 };
 use crate::folder_list::{
     handle_folder_list_reply, handle_folder_list_request, on_client_disconnect as on_folder_list_client_disconnect,
@@ -500,7 +500,8 @@ fn has_outbound_pending(shared: &Arc<SharedHub>, conn_id: u64) -> bool {
                 || slot.pending_file_chunk.is_some()
                 || !slot.coalesced_screens.is_empty()
                 || slot.conversation.has_outbound()
-                || slot.repo_clone.has_outbound())
+                || slot.repo_clone.has_outbound()
+                || slot_has_ready_frames(slot, &st.device_frames, Instant::now()))
     })
 }
 
@@ -631,10 +632,7 @@ fn collect_media_lane(st: &mut HubState, conn_id: u64, out: &mut Vec<SyncEnvelop
                 let (br_frames, timed_out_br) =
                     slot.browser
                         .collect_ready_frames(browser_frames, supports_browser_video, now, 2);
-                let supports_device_video = slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1);
-                let (dev_frames, timed_out_dev) =
-                    slot.device
-                        .collect_ready_frames(device_frames, supports_device_video, now, 2);
+                let (dev_frames, timed_out_dev) = collect_slot_ready_frames(slot, device_frames, now);
                 (
                     br_frames,
                     timed_out_br,

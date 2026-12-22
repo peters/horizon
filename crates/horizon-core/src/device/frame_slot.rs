@@ -1,5 +1,5 @@
 use std::fmt;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Callback invoked when a [`DeviceFrameSlot`] receives or clears a frame.
@@ -206,10 +206,17 @@ impl DeviceFrameSlot {
     }
 }
 
+enum LiveFrameReader {
+    Owned(DeviceFrameReader),
+    Shared(Arc<dyn Fn() -> Option<Arc<DeviceFrame>> + Send + Sync>),
+}
+
 struct LiveDeviceSource {
-    reader: DeviceFrameReader,
+    reader: LiveFrameReader,
     live_check: DeviceLiveFn,
 }
+
+type DeviceSyncRateListener = Arc<dyn Fn(u32) + Send + Sync>;
 
 /// Off-UI-thread bridge connecting a [`crate::DevicePanelState`] to either a live
 /// local VNC session or a mirrored [`DeviceFrameSlot`].
@@ -218,6 +225,9 @@ pub struct DeviceSessionBridge {
     live: Mutex<Option<LiveDeviceSource>>,
     input_dispatcher: Mutex<Option<DeviceInputDispatcher>>,
     sync_demanded_fps: AtomicU32,
+    has_sync_wake: AtomicBool,
+    sync_wake: Mutex<Option<DeviceEventWaker>>,
+    sync_rate_listener: Mutex<Option<DeviceSyncRateListener>>,
 }
 
 impl Default for DeviceSessionBridge {
@@ -234,12 +244,19 @@ impl fmt::Debug for DeviceSessionBridge {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .is_some();
+        let has_sync_rate_listener = self
+            .sync_rate_listener
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
         f.debug_struct("DeviceSessionBridge")
             .field("frame_slot", &self.frame_slot)
             .field("has_live_source", &has_live_source)
             .field("has_input_dispatcher", &has_input_dispatcher)
+            .field("has_sync_wake", &self.has_sync_wake.load(Ordering::Acquire))
+            .field("has_sync_rate_listener", &has_sync_rate_listener)
             .field("sync_demanded_fps", &self.sync_demanded_fps())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -251,23 +268,75 @@ impl DeviceSessionBridge {
             live: Mutex::new(None),
             input_dispatcher: Mutex::new(None),
             sync_demanded_fps: AtomicU32::new(0),
+            has_sync_wake: AtomicBool::new(false),
+            sync_wake: Mutex::new(None),
+            sync_rate_listener: Mutex::new(None),
         }
     }
 
     /// Attach a lazy live frame reader and liveness check for an active VNC session.
     pub fn attach_live_source(&self, reader: DeviceFrameReader, live_check: DeviceLiveFn) {
-        *self.live.lock().unwrap_or_else(PoisonError::into_inner) = Some(LiveDeviceSource { reader, live_check });
+        *self.live.lock().unwrap_or_else(PoisonError::into_inner) = Some(LiveDeviceSource {
+            reader: LiveFrameReader::Owned(reader),
+            live_check,
+        });
     }
 
-    /// Detach any attached live session source and input dispatcher.
+    /// Attach a zero-copy shared live frame reader and liveness check for an active VNC session.
+    pub fn attach_live_arc_source(
+        &self,
+        reader: impl Fn() -> Option<Arc<DeviceFrame>> + Send + Sync + 'static,
+        live_check: DeviceLiveFn,
+    ) {
+        *self.live.lock().unwrap_or_else(PoisonError::into_inner) = Some(LiveDeviceSource {
+            reader: LiveFrameReader::Shared(Arc::new(reader)),
+            live_check,
+        });
+    }
+
+    /// Detach any attached live session source, input dispatcher, and rate listener.
     pub fn detach_live_source(&self) {
         *self.live.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.input_dispatcher.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *self.sync_rate_listener.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Register or clear an off-UI-thread VNC input dispatcher for an active local session.
     pub fn set_input_dispatcher(&self, dispatcher: Option<DeviceInputDispatcher>) {
         *self.input_dispatcher.lock().unwrap_or_else(PoisonError::into_inner) = dispatcher;
+    }
+
+    /// Register or clear a callback invoked immediately whenever a watched live VNC source
+    /// produces a new frame.
+    pub fn set_sync_wake(&self, wake: Option<DeviceEventWaker>) {
+        let present = wake.is_some();
+        *self.sync_wake.lock().unwrap_or_else(PoisonError::into_inner) = wake;
+        self.has_sync_wake.store(present, Ordering::Release);
+    }
+
+    /// Notify any active sync watcher wake callback that a live VNC frame arrived.
+    ///
+    /// Costs one atomic load when no sync watcher is active.
+    pub fn notify_live_frame(&self) {
+        if !self.has_sync_wake.load(Ordering::Acquire) {
+            return;
+        }
+        let wake = self.sync_wake.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(callback) = wake {
+            callback();
+        }
+    }
+
+    /// Register or clear a callback invoked off-thread when [`Self::set_sync_demanded_fps`] changes.
+    pub fn set_sync_rate_listener(&self, listener: Option<Arc<dyn Fn(u32) + Send + Sync>>) {
+        let initial = listener.clone();
+        *self.sync_rate_listener.lock().unwrap_or_else(PoisonError::into_inner) = listener;
+        let current = self.sync_demanded_fps();
+        if current > 0
+            && let Some(cb) = initial
+        {
+            cb(current);
+        }
     }
 
     /// Forward an input command to the attached local session dispatcher, if any.
@@ -281,19 +350,33 @@ impl DeviceSessionBridge {
         dispatcher.is_some_and(|send| send(command))
     }
 
-    /// Read the latest frame from the attached live source, or fall back to [`DeviceFrameSlot`].
+    /// Read the latest frame as a shared `Arc`, avoiding full-framebuffer clones on unchanged polls.
     #[must_use]
-    pub fn latest_frame(&self) -> Option<DeviceFrame> {
+    pub fn latest_frame_arc(&self) -> Option<Arc<DeviceFrame>> {
+        enum ReaderKind {
+            Owned(DeviceFrameReader),
+            Shared(Arc<dyn Fn() -> Option<Arc<DeviceFrame>> + Send + Sync>),
+        }
         let reader = self
             .live
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(|source| Arc::clone(&source.reader));
-        if let Some(reader) = reader {
-            return reader();
+            .map(|source| match &source.reader {
+                LiveFrameReader::Owned(r) => ReaderKind::Owned(Arc::clone(r)),
+                LiveFrameReader::Shared(r) => ReaderKind::Shared(Arc::clone(r)),
+            });
+        match reader {
+            Some(ReaderKind::Shared(r)) => r(),
+            Some(ReaderKind::Owned(r)) => r().map(Arc::new),
+            None => self.frame_slot.latest(),
         }
-        self.frame_slot.latest().map(Arc::unwrap_or_clone)
+    }
+
+    /// Read the latest frame from the attached live source, or fall back to [`DeviceFrameSlot`].
+    #[must_use]
+    pub fn latest_frame(&self) -> Option<DeviceFrame> {
+        self.latest_frame_arc().map(Arc::unwrap_or_clone)
     }
 
     /// Return whether the attached live source is live, or whether [`DeviceFrameSlot`] holds a frame.
@@ -320,7 +403,17 @@ impl DeviceSessionBridge {
     /// Record the frame rate (in frames per second) demanded by active sync watchers,
     /// or `0` when no watcher is active.
     pub fn set_sync_demanded_fps(&self, fps: u32) {
-        self.sync_demanded_fps.store(fps, Ordering::Release);
+        let prev = self.sync_demanded_fps.swap(fps, Ordering::AcqRel);
+        if prev != fps {
+            let listener = self
+                .sync_rate_listener
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(cb) = listener {
+                cb(fps);
+            }
+        }
     }
 
     /// Return the frame rate (in frames per second) demanded by active sync watchers,
@@ -500,5 +593,44 @@ mod tests {
         assert_eq!(bridge.sync_demanded_fps(), 30);
         bridge.set_sync_demanded_fps(0);
         assert_eq!(bridge.sync_demanded_fps(), 0);
+    }
+
+    #[test]
+    fn session_bridge_shared_arc_reader_waker_and_rate_listener() {
+        let bridge = DeviceSessionBridge::new();
+        let shared = Arc::new(DeviceFrame::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255], 7).expect("frame"));
+        let source = Arc::clone(&shared);
+        bridge.attach_live_arc_source(move || Some(Arc::clone(&source)), Arc::new(|| true));
+
+        let a = bridge.latest_frame_arc().expect("first arc");
+        let b = bridge.latest_frame_arc().expect("second arc");
+        assert!(Arc::ptr_eq(&a, &shared));
+        assert!(Arc::ptr_eq(&a, &b));
+
+        let wakes = Arc::new(AtomicUsize::new(0));
+        bridge.notify_live_frame();
+        assert_eq!(wakes.load(Ordering::Acquire), 0);
+        let wakes_cb = Arc::clone(&wakes);
+        bridge.set_sync_wake(Some(Arc::new(move || {
+            wakes_cb.fetch_add(1, Ordering::AcqRel);
+        })));
+        bridge.notify_live_frame();
+        assert_eq!(wakes.load(Ordering::Acquire), 1);
+        bridge.set_sync_wake(None);
+        bridge.notify_live_frame();
+        assert_eq!(wakes.load(Ordering::Acquire), 1);
+
+        let seen_rates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_cb = Arc::clone(&seen_rates);
+        bridge.set_sync_demanded_fps(24);
+        bridge.set_sync_rate_listener(Some(Arc::new(move |fps| {
+            seen_cb.lock().expect("lock").push(fps);
+        })));
+        bridge.set_sync_demanded_fps(24);
+        bridge.set_sync_demanded_fps(30);
+        bridge.set_sync_demanded_fps(0);
+        bridge.detach_live_source();
+        bridge.set_sync_demanded_fps(15);
+        assert_eq!(*seen_rates.lock().expect("lock"), vec![24, 30, 0]);
     }
 }

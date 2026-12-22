@@ -23,7 +23,7 @@ use super::device_video::encoder::{H264FrameRequest, H264PanelStream, H264PixelL
 use super::device_video::{DeviceH264EncoderFactory, DeviceVideoLibraryManager, quality_to_bitrate_bps};
 use super::{SyncPanelRegistration, frame_jpeg};
 use crate::config::DeviceMirrorConfig;
-use crate::device::{SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
+use crate::device::{DeviceEventWaker, SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
 use crate::{DeviceFrame as LocalDeviceFrame, DeviceInputCommand, DeviceSessionBridge, current_unix_millis};
 
 /// Publisher-side handle exposing a local device panel's [`DeviceSessionBridge`] and `view_only`
@@ -76,6 +76,10 @@ impl SyncDeviceHandle {
         self.bridge.latest_frame()
     }
     #[must_use]
+    pub fn latest_frame_arc(&self) -> Option<Arc<LocalDeviceFrame>> {
+        self.bridge.latest_frame_arc()
+    }
+    #[must_use]
     pub fn dispatch_input(&self, command: DeviceInputCommand) -> bool {
         self.bridge.dispatch_input(command)
     }
@@ -102,6 +106,7 @@ pub enum DeviceFrameDecodeError {
 struct DeviceExportState {
     demand: Option<DeviceWatchDemand>,
     bridge: Option<Weak<DeviceSessionBridge>>,
+    wake_attached: bool,
     last_frame_seq: u64,
     last_dims: (u32, u32),
     last_content_hash: u64,
@@ -126,12 +131,23 @@ struct PanelEncodeJob<'a> {
     force_key_frame: bool,
 }
 
+struct EncodedDevicePayload {
+    width: u32,
+    height: u32,
+    format: i32,
+    data: Vec<u8>,
+    key_frame: bool,
+    stream_id: u64,
+    budget_cost: Option<Duration>,
+}
+
 /// Off-UI-thread demand-driven device frame exporter owned by `SyncPublisher`.
 /// Performs zero frame reads, zero resizes, and zero encodes while `active_watchers == 0`.
 pub(crate) struct DeviceFrameExporter {
     config: DeviceMirrorConfig,
     library: Arc<DeviceVideoLibraryManager>,
     factory_override: Option<Arc<dyn DeviceH264EncoderFactory>>,
+    sync_wake: Option<DeviceEventWaker>,
     next_stream_id: u64,
     panels: HashMap<String, DeviceExportState>,
 }
@@ -148,14 +164,16 @@ impl Default for DeviceFrameExporter {
 impl Drop for DeviceFrameExporter {
     fn drop(&mut self) {
         for st in self.panels.values_mut() {
-            clear_bridge_demand(&mut st.bridge);
+            clear_bridge_demand(&mut st.bridge, &mut st.wake_attached);
         }
     }
 }
 
-fn clear_bridge_demand(bridge: &mut Option<Weak<DeviceSessionBridge>>) {
+fn clear_bridge_demand(bridge: &mut Option<Weak<DeviceSessionBridge>>, wake_attached: &mut bool) {
+    *wake_attached = false;
     if let Some(bridge) = bridge.take().and_then(|weak| weak.upgrade()) {
         bridge.set_sync_demanded_fps(0);
+        bridge.set_sync_wake(None);
     }
 }
 
@@ -165,9 +183,14 @@ impl DeviceFrameExporter {
             config,
             library,
             factory_override: None,
+            sync_wake: None,
             next_stream_id: 0,
             panels: HashMap::new(),
         }
+    }
+
+    pub(crate) fn set_sync_wake(&mut self, wake: Option<DeviceEventWaker>) {
+        self.sync_wake = wake;
     }
 
     #[cfg(test)]
@@ -188,6 +211,7 @@ impl DeviceFrameExporter {
             config,
             library,
             factory_override: factory,
+            sync_wake: None,
             next_stream_id: 0,
             panels: HashMap::new(),
         }
@@ -196,7 +220,7 @@ impl DeviceFrameExporter {
     pub(crate) fn reset(&mut self, budget: &mut EncodeBudgetController) {
         for (id, st) in &mut self.panels {
             budget.remove_panel(id);
-            clear_bridge_demand(&mut st.bridge);
+            clear_bridge_demand(&mut st.bridge, &mut st.wake_attached);
             (
                 st.demand,
                 st.last_sent_at,
@@ -221,7 +245,7 @@ impl DeviceFrameExporter {
         let entry = self.panels.entry(panel_id.clone()).or_default();
         if demand.active_watchers == 0 {
             (entry.demand, entry.last_sent_at, entry.h264, entry.force_key_frame) = (None, None, None, false);
-            clear_bridge_demand(&mut entry.bridge);
+            clear_bridge_demand(&mut entry.bridge, &mut entry.wake_attached);
             budget.remove_panel(&panel_id);
             self.publish_demanded_fps(budget);
             return;
@@ -258,7 +282,7 @@ impl DeviceFrameExporter {
     pub(crate) fn prune_missing(&mut self, live: &HashSet<&str>, budget: &mut EncodeBudgetController) {
         for (id, st) in &mut self.panels {
             if !live.contains(id.as_str()) {
-                clear_bridge_demand(&mut st.bridge);
+                clear_bridge_demand(&mut st.bridge, &mut st.wake_attached);
                 budget.remove_panel(id);
             }
         }
@@ -351,7 +375,21 @@ impl DeviceFrameExporter {
         let (demand, force_key_frame, h264_failures) = {
             let st = self.panels.get_mut(panel_id)?;
             let demand = st.demand.as_ref().filter(|d| d.active_watchers > 0)?.clone();
-            st.bridge = Some(Arc::downgrade(device.bridge()));
+            let same_bridge = st
+                .bridge
+                .as_ref()
+                .and_then(Weak::upgrade)
+                .is_some_and(|prev| Arc::ptr_eq(&prev, device.bridge()));
+            if !same_bridge {
+                clear_bridge_demand(&mut st.bridge, &mut st.wake_attached);
+                st.bridge = Some(Arc::downgrade(device.bridge()));
+            }
+            if !st.wake_attached
+                && let Some(wake) = &self.sync_wake
+            {
+                device.bridge().set_sync_wake(Some(Arc::clone(wake)));
+                st.wake_attached = true;
+            }
             (demand, st.force_key_frame, st.h264_failures)
         };
         let use_h264 = self
@@ -365,25 +403,21 @@ impl DeviceFrameExporter {
         let min_interval = Duration::from_millis(1_000 / u64::from(effective_fps.max(1)));
         let st = self.panels.get_mut(panel_id)?;
         if !force_key_frame
-            && st
-                .last_sent_at
-                .is_some_and(|prev| now.saturating_duration_since(prev) < min_interval)
+            && let Some(prev) = st.last_sent_at
+            && now.saturating_duration_since(prev) < min_interval
         {
+            st.next_check_at = prev.checked_add(min_interval);
             return None;
         }
         // The next look at this panel is one interval from this one, also when the screen
         // did not change: a static screen must not make the publisher loop spin.
         st.next_check_at = now.checked_add(min_interval);
-        let frame_data = device.latest_frame()?;
+        let frame_data = device.latest_frame_arc()?;
         let (fb_w, fb_h) = (frame_data.width, frame_data.height);
         if !dims_within_protocol_cap(fb_w, fb_h) {
             return None;
         }
         device.set_cached_dims(fb_w, fb_h);
-        let expected_rgba = usize::try_from(u64::from(fb_w) * u64::from(fb_h))
-            .ok()?
-            .checked_mul(4)?;
-        let rgba = frame_data.rgba.get(..expected_rgba)?;
         if !force_key_frame
             && frame_data.seq != 0
             && st.last_frame_seq == frame_data.seq
@@ -391,6 +425,10 @@ impl DeviceFrameExporter {
         {
             return None;
         }
+        let expected_rgba = usize::try_from(u64::from(fb_w) * u64::from(fb_h))
+            .ok()?
+            .checked_mul(4)?;
+        let rgba = frame_data.rgba.get(..expected_rgba)?;
         let hash = rgba_content_hash(fb_w, fb_h, rgba);
         (st.last_frame_seq, st.last_dims) = (frame_data.seq, (fb_w, fb_h));
         if !force_key_frame && st.last_content_hash == hash && hash != 0 {
@@ -401,7 +439,6 @@ impl DeviceFrameExporter {
             .max_height
             .min(self.config.max_height)
             .clamp(MIN_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_FRAMEBUFFER_HEIGHT);
-        let encode_started = Instant::now();
         let job = PanelEncodeJob {
             fb_dims: (fb_w, fb_h),
             rgba,
@@ -411,10 +448,12 @@ impl DeviceFrameExporter {
             force_key_frame,
         };
         let encoded = self.encode_panel_payload(panel_id, &job, use_h264.then_some(h264_factory).flatten().as_deref());
-        budget.record_encode_cost(panel_id, encode_started.elapsed());
+        if let Some(cost) = encoded.as_ref().and_then(|payload| payload.budget_cost) {
+            budget.record_encode_cost(panel_id, cost);
+        }
         self.publish_demanded_fps(budget);
 
-        let (enc_w, enc_h, format, data, key_frame, stream_id) = encoded?;
+        let payload = encoded?;
         let st = self.panels.get_mut(panel_id)?;
         let slot_time = next_frame_slot(st.last_sent_at, min_interval, now);
         (st.last_content_hash, st.last_sent_at, st.next_rev) = (hash, Some(slot_time), st.next_rev.saturating_add(1));
@@ -425,13 +464,13 @@ impl DeviceFrameExporter {
             frame_rev: st.next_rev,
             framebuffer_width: fb_w,
             framebuffer_height: fb_h,
-            encoded_width: enc_w,
-            encoded_height: enc_h,
-            format,
-            data,
+            encoded_width: payload.width,
+            encoded_height: payload.height,
+            format: payload.format,
+            data: payload.data,
             captured_at_ms: u64::try_from(current_unix_millis()).unwrap_or(0),
-            key_frame,
-            stream_id,
+            key_frame: payload.key_frame,
+            stream_id: payload.stream_id,
         })
     }
 
@@ -440,7 +479,7 @@ impl DeviceFrameExporter {
         panel_id: &str,
         job: &PanelEncodeJob<'_>,
         h264_factory: Option<&dyn DeviceH264EncoderFactory>,
-    ) -> Option<(u32, u32, i32, Vec<u8>, bool, u64)> {
+    ) -> Option<EncodedDevicePayload> {
         let (fb_dims, rgba, demand, max_h) = (job.fb_dims, job.rgba, job.demand, job.max_h);
         let st = self.panels.get_mut(panel_id)?;
         if let Some(factory) = h264_factory {
@@ -460,14 +499,18 @@ impl DeviceFrameExporter {
                     if out.key_frame {
                         st.force_key_frame = false;
                     }
-                    Some((
-                        out.encoded_width,
-                        out.encoded_height,
-                        DeviceFrameFormat::H264 as i32,
-                        out.data,
-                        out.key_frame,
-                        out.stream_id,
-                    ))
+                    // Exclude the one-time encoder init/reinit spike from the moving-average budget
+                    // so stream startup or resize does not throttle steady-state FPS down.
+                    let budget_cost = (!out.encoder_initialized).then_some(out.encode_duration);
+                    Some(EncodedDevicePayload {
+                        width: out.encoded_width,
+                        height: out.encoded_height,
+                        format: DeviceFrameFormat::H264 as i32,
+                        data: out.data,
+                        key_frame: out.key_frame,
+                        stream_id: out.stream_id,
+                        budget_cost,
+                    })
                 }
                 Ok(None) => None,
                 Err(err) => {
@@ -484,10 +527,19 @@ impl DeviceFrameExporter {
         }
         st.h264 = None;
         st.force_key_frame = false;
+        let encode_started = Instant::now();
         let (sw, sh, rgb) = scale_rgba_to_rgb_bounds(fb_dims.0, fb_dims.1, rgba, demand.max_width, max_h);
         let quality = u8::try_from(demand.quality.clamp(MIN_DEVICE_QUALITY, MAX_DEVICE_QUALITY)).unwrap_or(70);
-        encode_bounded_device_jpeg(sw, sh, &rgb, quality)
-            .map(|(w, h, jpeg)| (w, h, DeviceFrameFormat::Jpeg as i32, jpeg, false, 0))
+        let (w, h, jpeg) = encode_bounded_device_jpeg(sw, sh, &rgb, quality)?;
+        Some(EncodedDevicePayload {
+            width: w,
+            height: h,
+            format: DeviceFrameFormat::Jpeg as i32,
+            data: jpeg,
+            key_frame: false,
+            stream_id: 0,
+            budget_cost: Some(encode_started.elapsed()),
+        })
     }
 }
 
@@ -1368,5 +1420,67 @@ mod tests {
                 .into_rgb8();
             assert_eq!(decoded.dimensions(), (w, h));
         }
+    }
+
+    #[test]
+    fn exporter_h264_ignores_one_time_init_spike_in_budget_and_wires_sync_wake() {
+        struct SlowInitFactory;
+        impl DeviceH264EncoderFactory for SlowInitFactory {
+            fn create(
+                &self,
+                params: device_video::H264EncodeParams,
+            ) -> Result<Box<dyn device_video::DeviceH264Encoder>, device_video::DeviceVideoError> {
+                std::thread::sleep(Duration::from_millis(60));
+                Ok(Box::new(FakeH264Encoder {
+                    width: params.width,
+                    oversized_until_width: 0,
+                }))
+            }
+        }
+
+        let bridge = Arc::new(DeviceSessionBridge::new());
+        push_synthetic_frame(&bridge, 320, 180, 1);
+        let reg = SyncPanelRegistration::new_device(
+            "dev-1",
+            "ws-1",
+            "Dev",
+            DevicePanelMeta::default(),
+            SyncDeviceHandle::new(Arc::clone(&bridge), false),
+        );
+        let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wakes_cb = Arc::clone(&wakes);
+        let mut exporter =
+            DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), Some(Arc::new(SlowInitFactory)));
+        exporter.set_sync_wake(Some(Arc::new(move || {
+            wakes_cb.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        })));
+        let mut budget = EncodeBudgetController::default();
+
+        // Unwatched: live frame does not wake the publisher.
+        bridge.notify_live_frame();
+        assert_eq!(wakes.load(std::sync::atomic::Ordering::Acquire), 0);
+
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
+        let t0 = Instant::now();
+        let f1 = exporter.export_due_frames("node-a", &[&reg], t0, &mut budget);
+        assert_eq!(f1.len(), 1);
+        // Slow 60 ms one-time init must not poison the 50% budget down from 30 fps.
+        assert_eq!(budget.effective_fps(30), 30);
+        assert_eq!(bridge.sync_demanded_fps(), 30);
+
+        // Watched: live frame wakes the publisher immediately.
+        bridge.notify_live_frame();
+        assert_eq!(wakes.load(std::sync::atomic::Ordering::Acquire), 1);
+
+        // When watcher leaves, wake is detached so idle frames cause zero wakes.
+        exporter.apply_demand(
+            DeviceWatchDemand {
+                active_watchers: 0,
+                ..h264_demand("dev-1", 320, 180, 30, 0)
+            },
+            &mut budget,
+        );
+        bridge.notify_live_frame();
+        assert_eq!(wakes.load(std::sync::atomic::Ordering::Acquire), 1);
     }
 }

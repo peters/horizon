@@ -1,12 +1,15 @@
+#[cfg(test)]
 use std::borrow::Cow;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     MAX_BROWSER_QUALITY, MAX_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_FRAMEBUFFER_WIDTH, MAX_DEVICE_QUALITY,
     MIN_BROWSER_QUALITY, MIN_DEVICE_FRAMEBUFFER_HEIGHT, MIN_DEVICE_FRAMEBUFFER_WIDTH, MIN_DEVICE_QUALITY,
 };
 use openh264::encoder::{
-    BitRate, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, Profile, SpsPpsStrategy, UsageType,
+    BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, Profile, SpsPpsStrategy,
+    UsageType,
 };
 use openh264::formats::{RgbSliceU8, RgbaSliceU8, YUVBuffer};
 
@@ -156,41 +159,73 @@ pub fn even_bounded_dimensions(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -
     Some((even_w, even_h))
 }
 
-/// Downscale packed pixel buffers (`BPP` bytes per pixel) to `(dst_w, dst_h)` using
-/// nearest-neighbor sampling when dimensions differ, or borrow without copying when unchanged.
-#[must_use]
-fn scale_pixels_for_h264<const BPP: usize>(src_dims: (u32, u32), pixels: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
-    if src_dims == dst_dims {
-        return Cow::Borrowed(pixels);
-    }
+/// Downscale packed pixel buffers (`BPP` bytes per pixel) into a reusable destination buffer
+/// using a precomputed horizontal lookup map to avoid per-pixel divisions and per-frame allocations.
+fn scale_pixels_into<const BPP: usize>(
+    src_dims: (u32, u32),
+    pixels: &[u8],
+    dst_dims: (u32, u32),
+    x_map_dims: &mut (u32, u32),
+    x_map: &mut Vec<usize>,
+    out: &mut Vec<u8>,
+) {
     let (sw, sh, dw, dh) = (
         src_dims.0 as usize,
         src_dims.1 as usize,
         dst_dims.0 as usize,
         dst_dims.1 as usize,
     );
-    let mut out = vec![0u8; dw.saturating_mul(dh).saturating_mul(BPP)];
-    for y in 0..dh {
-        let sy = (y * sh / dh).min(sh.saturating_sub(1));
+    let out_len = dw.saturating_mul(dh).saturating_mul(BPP);
+    if out.len() != out_len {
+        out.resize(out_len, 0);
+    }
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
+        return;
+    }
+    let src_row_bytes = sw.saturating_mul(BPP);
+    let Some(expected_src) = src_row_bytes.checked_mul(sh) else {
+        return;
+    };
+    if pixels.len() < expected_src {
+        return;
+    }
+    if *x_map_dims != (src_dims.0, dst_dims.0) || x_map.len() != dw {
+        x_map.clear();
+        x_map.reserve(dw);
+        let max_sx = sw.saturating_sub(1);
         for x in 0..dw {
-            let sx = (x * sw / dw).min(sw.saturating_sub(1));
-            let s_idx = (sy * sw + sx) * BPP;
-            let d_idx = (y * dw + x) * BPP;
-            if let (Some(src_px), Some(dst_px)) = (pixels.get(s_idx..s_idx + BPP), out.get_mut(d_idx..d_idx + BPP)) {
-                dst_px.copy_from_slice(src_px);
-            }
+            x_map.push((x * sw / dw).min(max_sx) * BPP);
+        }
+        *x_map_dims = (src_dims.0, dst_dims.0);
+    }
+    let dst_row_bytes = dw * BPP;
+    let max_sy = sh.saturating_sub(1);
+    for (y, dst_row) in out.chunks_exact_mut(dst_row_bytes).enumerate() {
+        let sy = (y * sh / dh).min(max_sy);
+        let src_row = &pixels[sy * src_row_bytes..][..src_row_bytes];
+        for (dst_px, &src_off) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(x_map.iter()) {
+            dst_px.copy_from_slice(&src_row[src_off..src_off + BPP]);
         }
     }
+}
+
+/// Downscale packed pixel buffers (`BPP` bytes per pixel) to `(dst_w, dst_h)` using
+/// nearest-neighbor sampling when dimensions differ, or borrow without copying when unchanged.
+#[cfg(test)]
+#[must_use]
+fn scale_pixels_for_h264<const BPP: usize>(src_dims: (u32, u32), pixels: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
+    if src_dims == dst_dims {
+        return Cow::Borrowed(pixels);
+    }
+    let mut x_map_dims = (0, 0);
+    let mut x_map = Vec::new();
+    let mut out = Vec::new();
+    scale_pixels_into::<BPP>(src_dims, pixels, dst_dims, &mut x_map_dims, &mut x_map, &mut out);
     Cow::Owned(out)
 }
 
-/// Downscale RGBA pixels to `(dst_w, dst_h)` using nearest-neighbor sampling when dimensions differ.
-#[must_use]
-pub fn scale_rgba_for_h264(src_dims: (u32, u32), rgba: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
-    scale_pixels_for_h264::<4>(src_dims, rgba, dst_dims)
-}
-
 /// Downscale RGB pixels to `(dst_w, dst_h)` using nearest-neighbor sampling when dimensions differ.
+#[cfg(test)]
 #[must_use]
 pub fn scale_rgb_for_h264(src_dims: (u32, u32), rgb: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
     scale_pixels_for_h264::<3>(src_dims, rgb, dst_dims)
@@ -246,6 +281,7 @@ impl OpenH264DeviceEncoder {
         let max_fps_hz = params.max_fps.max(1) as f32;
         let config = EncoderConfig::new()
             .usage_type(UsageType::ScreenContentRealTime)
+            .complexity(Complexity::Low)
             .num_threads(1)
             .profile(Profile::Baseline)
             .rate_control_mode(openh264::encoder::RateControlMode::Bitrate)
@@ -346,6 +382,10 @@ pub(crate) struct H264StreamOutput {
     pub(crate) data: Vec<u8>,
     pub(crate) key_frame: bool,
     pub(crate) stream_id: u64,
+    /// Per-frame scale + YUV + encode wall time, excluding one-time library verification/load.
+    pub(crate) encode_duration: Duration,
+    /// True on the first frame emitted by a newly created or restarted encoder instance.
+    pub(crate) encoder_initialized: bool,
 }
 
 /// Packed pixel layout of an input buffer passed to [`H264PanelStream::encode_bounded`].
@@ -380,6 +420,9 @@ pub(crate) struct H264PanelStream {
     params: H264EncodeParams,
     stream_id: u64,
     frames_since_key_frame: u32,
+    scale_buf: Vec<u8>,
+    scale_x_map: Vec<usize>,
+    scale_x_dims: (u32, u32),
 }
 
 impl H264PanelStream {
@@ -419,7 +462,9 @@ impl H264PanelStream {
             || active.frames_since_key_frame == 0
             || active.frames_since_key_frame >= H264_KEY_FRAME_INTERVAL;
         let (cur_w, cur_h) = (active.params.width, active.params.height);
+        let encode_started = Instant::now();
         let frame = active.encode_scaled(request, (cur_w, cur_h), must_key)?;
+        let encode_duration = encode_started.elapsed();
         if has_annex_b_start_code(&frame.data) && frame.data.len() <= request.max_frame_bytes {
             active.record_emitted(frame.key_frame);
             return Ok(Some(H264StreamOutput {
@@ -428,6 +473,8 @@ impl H264PanelStream {
                 data: frame.data,
                 key_frame: frame.key_frame,
                 stream_id: active.stream_id,
+                encode_duration,
+                encoder_initialized: needs_restart,
             }));
         }
 
@@ -452,7 +499,9 @@ impl H264PanelStream {
         ];
         for plan in retry_plans {
             let mut candidate = Self::start_new(factory, next_stream_id, desired, plan)?;
+            let retry_started = Instant::now();
             let retry_frame = candidate.encode_scaled(request, (plan.width, plan.height), true)?;
+            let retry_duration = retry_started.elapsed();
             if has_annex_b_start_code(&retry_frame.data) && retry_frame.data.len() <= request.max_frame_bytes {
                 candidate.record_emitted(retry_frame.key_frame);
                 let stream_id = candidate.stream_id;
@@ -463,6 +512,8 @@ impl H264PanelStream {
                     data: retry_frame.data,
                     key_frame: retry_frame.key_frame,
                     stream_id,
+                    encode_duration: retry_duration,
+                    encoder_initialized: true,
                 }));
             }
         }
@@ -479,12 +530,38 @@ impl H264PanelStream {
     ) -> Result<EncodedH264Frame, DeviceVideoError> {
         match request.layout {
             H264PixelLayout::Rgba => {
-                let scaled = scale_rgba_for_h264(request.fb_dims, request.pixels, dst_dims);
-                self.encoder.encode_rgba(&scaled, dst_dims.0, dst_dims.1, must_key)
+                if request.fb_dims == dst_dims {
+                    return self
+                        .encoder
+                        .encode_rgba(request.pixels, dst_dims.0, dst_dims.1, must_key);
+                }
+                scale_pixels_into::<4>(
+                    request.fb_dims,
+                    request.pixels,
+                    dst_dims,
+                    &mut self.scale_x_dims,
+                    &mut self.scale_x_map,
+                    &mut self.scale_buf,
+                );
+                self.encoder
+                    .encode_rgba(&self.scale_buf, dst_dims.0, dst_dims.1, must_key)
             }
             H264PixelLayout::Rgb => {
-                let scaled = scale_rgb_for_h264(request.fb_dims, request.pixels, dst_dims);
-                self.encoder.encode_rgb(&scaled, dst_dims.0, dst_dims.1, must_key)
+                if request.fb_dims == dst_dims {
+                    return self
+                        .encoder
+                        .encode_rgb(request.pixels, dst_dims.0, dst_dims.1, must_key);
+                }
+                scale_pixels_into::<3>(
+                    request.fb_dims,
+                    request.pixels,
+                    dst_dims,
+                    &mut self.scale_x_dims,
+                    &mut self.scale_x_map,
+                    &mut self.scale_buf,
+                );
+                self.encoder
+                    .encode_rgb(&self.scale_buf, dst_dims.0, dst_dims.1, must_key)
             }
         }
     }
@@ -503,6 +580,9 @@ impl H264PanelStream {
             params,
             stream_id: *next_stream_id,
             frames_since_key_frame: 0,
+            scale_buf: Vec::new(),
+            scale_x_map: Vec::new(),
+            scale_x_dims: (0, 0),
         })
     }
 

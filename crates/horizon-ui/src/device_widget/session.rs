@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use appctl_vnc::{Config, Frame, InputEvent, Route, ViewOptions, Wake};
 use egui::{ColorImage, Context, ViewportId};
 use horizon_core::{
-    DeviceFrame, DeviceFrameReader, DeviceInputCommand, DeviceInputDispatcher, DeviceLiveFn, DevicePanelState,
+    DeviceFrame, DeviceInputCommand, DeviceInputDispatcher, DeviceLiveFn, DevicePanelState,
     browser::manifest::device::{DeviceServerDetails, NativeSessionMetadata},
 };
 
@@ -46,8 +46,10 @@ pub(super) struct Session {
     /// The viewport whose pass uploads for this viewer, so a closed detached
     /// window cannot keep its wakes.
     viewport: Arc<Mutex<ViewportId>>,
+    /// The panel's own view options (without sync watcher rate override).
+    own_options: Arc<Mutex<ViewOptions>>,
     #[cfg(test)]
-    applied_options: Mutex<ViewOptions>,
+    applied_options: Arc<Mutex<ViewOptions>>,
     #[cfg(test)]
     test_status_override: Mutex<Option<Status>>,
 }
@@ -91,6 +93,7 @@ impl Session {
     ) -> Result<Self, ViewError> {
         let viewport = Arc::new(Mutex::new(viewport));
         let target = Arc::clone(&viewport);
+        let sync_bridge = Arc::downgrade(device.bridge());
         let config = Config {
             route: route(device),
             options,
@@ -99,12 +102,16 @@ impl Session {
         let inner = appctl_vnc::Session::start(config, move |wake| {
             let viewport = *target.lock().unwrap_or_else(PoisonError::into_inner);
             wake_ui(&ctx, wake, viewport);
+            if let Some(bridge) = sync_bridge.upgrade() {
+                bridge.notify_live_frame();
+            }
         })?;
         Ok(Self {
             inner: Arc::new(inner),
             viewport,
+            own_options: Arc::new(Mutex::new(options)),
             #[cfg(test)]
-            applied_options: Mutex::new(options),
+            applied_options: Arc::new(Mutex::new(options)),
             #[cfg(test)]
             test_status_override: Mutex::new(None),
         })
@@ -125,6 +132,36 @@ impl Session {
         {
             *self.applied_options.lock().unwrap_or_else(PoisonError::into_inner) = options;
         }
+    }
+
+    pub(super) fn set_own_options(&self, own: ViewOptions, demanded_fps: u32) {
+        *self.own_options.lock().unwrap_or_else(PoisonError::into_inner) = own;
+        self.set_options(ViewOptions {
+            max_fps: effective_source_fps(own.max_fps, demanded_fps),
+            ..own
+        });
+    }
+
+    pub(super) fn rate_listener(&self) -> Arc<dyn Fn(u32) + Send + Sync> {
+        let weak = Arc::downgrade(&self.inner);
+        let own_options = Arc::clone(&self.own_options);
+        #[cfg(test)]
+        let applied = Arc::clone(&self.applied_options);
+        Arc::new(move |demanded_fps| {
+            let Some(session) = weak.upgrade() else {
+                return;
+            };
+            let own = *own_options.lock().unwrap_or_else(PoisonError::into_inner);
+            let next = ViewOptions {
+                max_fps: effective_source_fps(own.max_fps, demanded_fps),
+                ..own
+            };
+            session.set_options(next);
+            #[cfg(test)]
+            {
+                *applied.lock().unwrap_or_else(PoisonError::into_inner) = next;
+            }
+        })
     }
 
     #[cfg(test)]
@@ -151,32 +188,40 @@ impl Session {
         self.inner.frame_source()
     }
 
-    /// Build off-UI-thread frame-reader and liveness callbacks for [`horizon_core::DeviceSessionBridge`].
+    /// Build off-UI-thread shared frame-reader and liveness callbacks for [`horizon_core::DeviceSessionBridge`].
     ///
-    /// Pixel conversion runs only when the reader closure is called; normal local viewing
-    /// pays zero copy overhead.
-    pub(super) fn bridge_hooks(&self) -> (DeviceFrameReader, DeviceLiveFn) {
+    /// Pixel conversion runs only once per new VNC frame; unchanged polls reuse the cached `Arc`
+    /// with zero allocations and zero copies, and normal local viewing pays zero copy overhead.
+    pub(super) fn bridge_hooks(
+        &self,
+    ) -> (
+        impl Fn() -> Option<Arc<DeviceFrame>> + Send + Sync + 'static,
+        DeviceLiveFn,
+    ) {
         let tracker = Mutex::new(LiveFrameTracker {
             source: self.inner.frame_source(),
             last_frame: Weak::new(),
+            last_device_frame: None,
             seq: 0,
         });
-        let reader: DeviceFrameReader = Arc::new(move || {
-            let (frame, seq) = {
-                let mut state = tracker.lock().unwrap_or_else(PoisonError::into_inner);
-                let frame = (state.source)()?;
-                let unchanged = state
-                    .last_frame
-                    .upgrade()
-                    .is_some_and(|prev| Arc::ptr_eq(&prev, &frame));
-                if !unchanged {
-                    state.seq = state.seq.saturating_add(1);
-                    state.last_frame = Arc::downgrade(&frame);
-                }
-                (frame, state.seq)
-            };
-            frame_to_device_frame(&frame, seq)
-        });
+        let reader = move || {
+            let mut state = tracker.lock().unwrap_or_else(PoisonError::into_inner);
+            let frame = (state.source)()?;
+            let unchanged = state
+                .last_frame
+                .upgrade()
+                .is_some_and(|prev| Arc::ptr_eq(&prev, &frame));
+            if unchanged && let Some(cached) = &state.last_device_frame {
+                return Some(Arc::clone(cached));
+            }
+            if !unchanged {
+                state.seq = state.seq.saturating_add(1);
+                state.last_frame = Arc::downgrade(&frame);
+            }
+            let converted = frame_to_device_frame(&frame, state.seq).map(Arc::new);
+            state.last_device_frame.clone_from(&converted);
+            converted
+        };
         let live_source = Mutex::new(self.inner.frame_source());
         let live_check: DeviceLiveFn = Arc::new(move || {
             let source = live_source.lock().unwrap_or_else(PoisonError::into_inner);
@@ -279,7 +324,8 @@ impl Session {
         let session = Self {
             inner: Arc::new(inner),
             viewport: Arc::new(Mutex::new(ViewportId::ROOT)),
-            applied_options: Mutex::new(produced_with),
+            own_options: Arc::new(Mutex::new(produced_with)),
+            applied_options: Arc::new(Mutex::new(produced_with)),
             test_status_override: Mutex::new(None),
         };
         (session, input)
@@ -299,6 +345,7 @@ impl Session {
 struct LiveFrameTracker<F> {
     source: F,
     last_frame: Weak<Frame>,
+    last_device_frame: Option<Arc<DeviceFrame>>,
     seq: u64,
 }
 

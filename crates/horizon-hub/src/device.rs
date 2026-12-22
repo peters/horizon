@@ -8,8 +8,11 @@ use horizon_sync_protocol::{
 };
 
 pub(crate) use crate::frame_relay::PanelKeyFrameState;
-use crate::frame_relay::{FrameCache, FramePacer, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys};
+use crate::frame_relay::{
+    FrameCache, FramePacer, H264_IN_FLIGHT_WINDOW, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys,
+};
 use crate::server::HubState;
+use crate::session::SessionSlot;
 
 impl RelayFrame for DeviceFrame {
     fn node_id(&self) -> &str {
@@ -95,6 +98,14 @@ impl DeviceSlotState {
         self.pacer.ack(&key, ack.frame_rev);
     }
 
+    pub(crate) fn has_ready_frames(&self, cache: &DeviceFrameCache, supports_device_video: bool, now: Instant) -> bool {
+        let watched = self
+            .watches
+            .iter()
+            .map(|(k, t)| (k, t.preferred_format == DeviceFrameFormat::H264 as i32));
+        self.pacer.has_ready_frames(cache, watched, supports_device_video, now)
+    }
+
     pub(crate) fn collect_ready_frames(
         &mut self,
         cache: &mut DeviceFrameCache,
@@ -116,6 +127,24 @@ impl DeviceSlotState {
     }
 }
 
+pub(crate) fn slot_has_ready_frames(slot: &SessionSlot, cache: &DeviceFrameCache, now: Instant) -> bool {
+    slot.device
+        .has_ready_frames(cache, slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1), now)
+}
+
+pub(crate) fn collect_slot_ready_frames(
+    slot: &mut SessionSlot,
+    cache: &mut DeviceFrameCache,
+    now: Instant,
+) -> (Vec<DeviceFrame>, Vec<PanelKey>) {
+    slot.device.collect_ready_frames(
+        cache,
+        slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1),
+        now,
+        H264_IN_FLIGHT_WINDOW,
+    )
+}
+
 pub(crate) fn apply_device_watch(st: &mut HubState, conn_id: u64, watch: DeviceWatch, now: Instant) {
     let (affected, kf_requested, supports_video) = {
         let Some(slot) = st.sessions.get_mut(&conn_id) else {
@@ -129,26 +158,39 @@ pub(crate) fn apply_device_watch(st: &mut HubState, conn_id: u64, watch: DeviceW
         )
     };
     recompute_device_demands(st, affected);
-    if !supports_video {
-        return;
-    }
-    for key in kf_requested {
-        if let Some(group_id) = st.device_frames.has_h264_group(&key) {
-            if let Some(slot) = st.sessions.get_mut(&conn_id) {
-                slot.device.rewind_h264_cursor(&key, Some(group_id));
+    if supports_video {
+        for key in kf_requested {
+            if let Some(group_id) = st.device_frames.has_h264_group(&key) {
+                if let Some(slot) = st.sessions.get_mut(&conn_id) {
+                    slot.device.rewind_h264_cursor(&key, Some(group_id));
+                }
+            } else {
+                if let Some(slot) = st.sessions.get_mut(&conn_id) {
+                    slot.device.rewind_h264_cursor(&key, None);
+                }
+                request_device_key_frame(st, &key, now);
             }
-        } else {
-            if let Some(slot) = st.sessions.get_mut(&conn_id) {
-                slot.device.rewind_h264_cursor(&key, None);
-            }
-            request_device_key_frame(st, &key, now);
         }
+    }
+    if let Some(slot) = st.sessions.get(&conn_id)
+        && !slot.outbound_paused
+        && slot.device.has_ready_frames(&st.device_frames, supports_video, now)
+    {
+        slot.wake();
     }
 }
 
 pub(crate) fn apply_device_frame_ack(st: &mut HubState, conn_id: u64, ack: &DeviceFrameAck) {
     if let Some(slot) = st.sessions.get_mut(&conn_id) {
         slot.device.ack_frame(ack);
+    }
+}
+
+fn wake_device_watchers(st: &HubState, key: &PanelKey) {
+    for slot in st.sessions.values() {
+        if !slot.outbound_paused && slot.device.watch_target(key).is_some() {
+            slot.wake();
+        }
     }
 }
 
@@ -167,14 +209,15 @@ pub(crate) fn ingest_device_frame(st: &mut HubState, owned: Option<&str>, frame:
                 if is_key && let Some(kf) = st.device_key_frames.get_mut(&key) {
                     kf.on_key_frame_stored();
                 }
+                wake_device_watchers(st, &key);
             }
             H264InsertOutcome::Ignored => {}
             H264InsertOutcome::NeedsKeyFrame => {
                 request_device_key_frame(st, &key, now);
             }
         }
-    } else {
-        let _ = st.device_frames.insert(frame);
+    } else if st.device_frames.insert(frame) {
+        wake_device_watchers(st, &key);
     }
     true
 }
@@ -537,5 +580,57 @@ mod tests {
         );
         let (recovered, _) = slot.collect_ready_frames(&mut big_cache, true, t0 + Duration::from_secs(4), 16);
         assert_eq!(recovered.iter().map(|f| f.frame_rev).collect::<Vec<_>>(), vec![13, 14]);
+    }
+
+    #[test]
+    fn has_ready_frames_tracks_jpeg_in_flight_h264_window_and_timeouts() {
+        let mut cache = DeviceFrameCache::new(65_536);
+        let mut slot = DeviceSlotState::default();
+        let t0 = Instant::now();
+        assert!(!slot.has_ready_frames(&cache, true, t0));
+
+        let _ = slot.replace_watches(vec![DeviceWatchTarget {
+            node_id: "node-a".into(),
+            panel_id: "dev-1".into(),
+            max_width: 1_280,
+            max_height: 720,
+            max_fps: 30,
+            quality: 75,
+            preferred_format: DeviceFrameFormat::H264 as i32,
+            key_frame_epoch: 0,
+        }]);
+        assert!(!slot.has_ready_frames(&cache, true, t0));
+
+        assert_eq!(
+            cache.insert_h264(mk_h264("dev-1", 1, 1, true, 64)),
+            H264InsertOutcome::Stored
+        );
+        for rev in 2..=10u64 {
+            assert_eq!(
+                cache.insert_h264(mk_h264("dev-1", rev, 1, false, 64)),
+                H264InsertOutcome::Stored
+            );
+        }
+        assert!(!slot.has_ready_frames(&cache, false, t0));
+        assert!(slot.has_ready_frames(&cache, true, t0));
+
+        // Draining the full 8-frame window makes has_ready_frames false until an ACK or timeout.
+        let (batch, _) = slot.collect_ready_frames(&mut cache, true, t0, 8);
+        assert_eq!(batch.len(), 8);
+        assert!(!slot.has_ready_frames(&cache, true, t0 + Duration::from_millis(50)));
+
+        // Timeout reports ready so collect_ready_frames can reset cursor and request a key frame.
+        assert!(slot.has_ready_frames(&cache, true, t0 + DEVICE_FRAME_IN_FLIGHT_TIMEOUT));
+
+        // An ACK re-opens the window immediately.
+        slot.ack_frame(&DeviceFrameAck {
+            node_id: "node-a".into(),
+            panel_id: "dev-1".into(),
+            frame_rev: 1,
+        });
+        assert!(slot.has_ready_frames(&cache, true, t0 + Duration::from_millis(50)));
+        let (next, _) = slot.collect_ready_frames(&mut cache, true, t0 + Duration::from_millis(50), 8);
+        assert_eq!(next.len(), 1);
+        assert!(!slot.has_ready_frames(&cache, true, t0 + Duration::from_millis(50)));
     }
 }
