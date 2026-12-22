@@ -1,6 +1,7 @@
 //! Table and single-column frame normalization shared across agent formats.
 
 mod aligned;
+mod boxed;
 mod records;
 
 use std::borrow::Cow;
@@ -8,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::TABLE_RULE;
 use crate::reader::common::trim_spaces;
-use crate::reader::input::{ReaderLimits, StyleRun, TerminalLine, find_line_runs};
+use crate::reader::input::{ReaderLimits, StyleRun, TerminalLine, display_width, find_line_runs};
 use crate::reader::raw::RawParagraph;
 use crate::reader::split_words::append_cell_row;
 
@@ -290,7 +291,11 @@ fn collect_pending_tables(
             rule_group_starts(&lines[rule])
         };
 
-        let wrapped = aligned::extent(&lines[..end], rule, &starts).filter(|&(lo, _)| !in_table.contains(&lo));
+        let ruled = has_records.then(|| aligned::ruled_extent(&lines[..end], rule, &starts));
+        let wrapped = ruled
+            .flatten()
+            .or_else(|| aligned::extent(&lines[..end], rule, &starts))
+            .filter(|&(lo, _)| !in_table.contains(&lo));
         let (mut lo, mut hi) = wrapped.unwrap_or((rule, rule));
         while wrapped.is_none()
             && lo > 0
@@ -316,7 +321,7 @@ fn collect_pending_tables(
         let mut rows: Vec<Option<Vec<RawParagraph>>> = (lo..=hi)
             .map(|i| table_cells(&lines[i], &terminal_lines[i], if boxed { None } else { Some(&starts) }))
             .collect();
-        if boxed || wrapped.is_some() {
+        if wrapped.is_some() || (boxed && (has_inner_rules(&rows) || boxed::is_one_record(&lines[lo..=hi]))) {
             merge_wrapped_rows(&mut rows, has_records);
         }
         pending_tables.push(PendingTable {
@@ -446,14 +451,14 @@ fn frame_close(lines: &[String], top: usize, end: usize) -> Option<usize> {
     None
 }
 
+/// Two or more rules inside the table are rules between records.
+fn has_inner_rules(rows: &[Option<Vec<RawParagraph>>]) -> bool {
+    let inner = rows.get(1..rows.len().saturating_sub(1)).unwrap_or_default();
+    inner.iter().filter(|row| row.is_none()).count() >= 2
+}
+
+/// Join the rows between two rules.
 fn merge_wrapped_rows(rows: &mut [Option<Vec<RawParagraph>>], splits_words: bool) {
-    if rows.len() < 3 {
-        return;
-    }
-    let inner_rules = rows[1..rows.len() - 1].iter().filter(|r| r.is_none()).count();
-    if inner_rules < 2 {
-        return;
-    }
     let mut start = 0;
     while start < rows.len() {
         let stop = rows[start..]
@@ -505,14 +510,17 @@ fn table_cells(line: &str, terminal_line: &TerminalLine, starts: Option<&[usize]
     }
     let mut cell_slices: Vec<(usize, &str)> = Vec::new();
     if let Some(starts) = starts {
-        let mut char_offsets: Vec<usize> = line.char_indices().map(|(b, _)| b).collect();
-        char_offsets.push(line.len());
-        let last_idx = char_offsets.len() - 1;
-        for (k, &start_char) in starts.iter().take(ReaderLimits::MAX_TABLE_COLUMNS).enumerate() {
-            let next_char = starts.get(k + 1).copied().unwrap_or(last_idx).min(last_idx);
-            let s_byte = char_offsets[start_char.min(next_char)];
-            let e_byte = char_offsets[next_char];
-            cell_slices.push((s_byte, &line[s_byte..e_byte]));
+        // A wide character has two columns.
+        let mut offsets: Vec<usize> = line
+            .char_indices()
+            .flat_map(|(at, ch)| std::iter::repeat_n(at, display_width(ch)))
+            .collect();
+        offsets.push(line.len());
+        let last = offsets.len() - 1;
+        for (k, &start) in starts.iter().take(ReaderLimits::MAX_TABLE_COLUMNS).enumerate() {
+            let next = starts.get(k + 1).copied().unwrap_or(last).min(last);
+            let (from, to) = (offsets[start.min(next)], offsets[next]);
+            cell_slices.push((from, &line[from..to]));
         }
     } else {
         // Keep at most MAX_TABLE_COLUMNS + 2 raw segments (leading/trailing border margin + columns).

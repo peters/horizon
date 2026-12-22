@@ -3026,7 +3026,7 @@ board for the run before and the run after.
      Ten identical exchanges without a redraw signal all remain visible.
      Check that each streamed prefix of the overlapping case agrees with
      a fresh read.
-- **CV-150** Measure each movement of the text (`CONV-156`).
+- **CV-150** Measure each movement of the text (`CONV-170`).
   1. Run
      `cargo nextest run -p horizon-ui --success-output immediate -- conversation_jump_tests`.
      Result: all tests pass. Each `JUMPS|` line shows a count of 0.
@@ -3977,6 +3977,19 @@ board for the run before and the run after.
      Result: each copied path is equal to the path in step 2 and has no space.
   4. Change the width of the panel to 120 columns.
      Result: the text in Conversation does not change.
+- **CV-156** Check table records that use more than one row (`CONV-156`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test table_records`.
+     Result: all tests pass.
+  2. In an isolated test panel of 90 columns, ask Codex for a table of three
+     garden beds with three columns. Ask for a sentence of 15 words in the
+     first column and in the last column. Look at Conversation during the
+     reply.
+     Result: the table grows by one row for each bed. No row has only a part
+     of a sentence.
+  3. Do step 2 again in a Claude Code panel. Ask for different lengths of
+     the sentences.
+     Result: Claude Code shows text with vertical lines until the table is
+     complete. Then the table has one row for each bed.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`

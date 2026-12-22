@@ -306,6 +306,26 @@ the next word with the same column rules as the previous line.
    `tests/codex_split_words.rs` reads one reply in two widths and compares
    the text with the source. It also examines the joins that keep a space.
 
+   A record of a table can use more than one row (`CONV-156`). A Codex cell
+   in the first column can continue too, and each of its rows became a
+   record. A table of 12 records had 84. A streamed table with its first
+   record had the same fault for a short time, so the table changed its form
+   when the next record came. The rules of the program are the proof. Codex
+   and Claude Code draw a rule between all records, so the rows between two
+   rules are one record. A box with one inner rule has no such proof, because
+   a person or a tool can draw rows without rules. There the reader needs the
+   form of Claude Code: cells in the vertical center and words that do not
+   fit on the row above. `tests/table_records.rs` examines each step of a
+   table while it streams, and a drawn box whose rows must stay separate.
+
+   The widest row of the input gives the width of the terminal, and this
+   width shows which rows the program wrapped. The reader measured the
+   records after it joined them. One record could have 500 columns, so no
+   row counted as wrapped when the prompt had no color band. Prompts then had
+   incorrect line breaks and paths had incorrect spaces. A table row now
+   counts with the width that the program drew. The fixture
+   `c21-claude-wrapped-table` has such a prompt above its table.
+
    A submitted prompt can contain an OSC 8 link (`CONV-133`). The reader
    applies the link after the Markdown step so the parser cannot change the
    target. The full label must equal the target byte for byte, and the
@@ -1469,7 +1489,7 @@ conversation renderer:
   stays at the same screen pixel in the same frame across any document or
   layout change. While the view follows the tail, new text moves the older text
   up. Text never moves down by itself, except as given in **Stated limits**.
-- **The anchor is the text, not the line (`CONV-156`).** A `BlockId` is a line of
+- **The anchor is the text, not the line (`CONV-170`).** A `BlockId` is a line of
   the terminal log. An agent that clears the scrollback and prints its transcript
   again gives each message a new line. A pin on the line number then moves the
   person to other text. When the ID of the anchor does not continue in the next
@@ -4069,7 +4089,7 @@ and one **Reply** field. A click on its draft focuses that field. Resizing
 with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
 
-For `CONV-156`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
+For `CONV-170`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
 and [CV-150](../testing/procedures/conversation-view.md#66-performance). The
 tests connect a synthetic agent to a real terminal and a real panel body. They
 compare the screen position of each message in consecutive frames, at panel

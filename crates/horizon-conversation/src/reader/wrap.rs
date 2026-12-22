@@ -423,7 +423,14 @@ pub(crate) fn compute_wrap_info_with_min_width(
     let mut earliest_max_line_width_idx = None;
     let mut max_line_width_idx = None;
     for (i, line) in plain_slice.iter().enumerate().take(end) {
-        let w = if is_border(line) { 0 } else { str_display_width(line) };
+        let w = if is_border(line) {
+            0
+        } else if in_table.is_some_and(|tables| tables.contains(&i)) {
+            // A joined record is much wider than the terminal.
+            str_display_width(line).min(str_display_width(terminal_slice[i].text.trim_end()))
+        } else {
+            str_display_width(line)
+        };
         if w > max_line_width {
             max_line_width = w;
             earliest_max_line_width_idx = Some(i);
