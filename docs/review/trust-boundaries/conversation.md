@@ -985,9 +985,10 @@ by the agent. The same panel and file checks apply to every request.
      if the agent changes directory),
   2. `agent_output_dirs` (`default_agent_output_dirs` for local non-transient
      agent panels only: `~/.gemini/antigravity-cli/{brain,scratch,media_cas}`
-     and `~/.gemini/tmp` for Agy; `~/.claude/{image-cache,paste-cache,downloads}`
-     for Claude Code; `~/.codex/{generated_images,attachments,cache,.tmp}` for
-     Codex; always empty for transient, synced-mirror, and non-agent panels;
+     and `~/.gemini/tmp` for Agy; `${CLAUDE_CONFIG_DIR:-~/.claude}/{image-cache,paste-cache,downloads}`
+     for Claude Code; `${CODEX_HOME:-~/.codex}/{generated_images,attachments,cache,.tmp}`
+     for Codex; relative env overrides are ignored, and always empty for
+     transient, synced-mirror, and non-agent panels;
      root agent configuration folders holding sign-in files stay excluded, and
      every file still undergoes confined `openat`/`O_NOFOLLOW` traversal,
      private upload tree isolation, size caps, and raster image decoding for

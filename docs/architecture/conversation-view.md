@@ -3009,8 +3009,9 @@ text.
 3. A surface gets the content only when the block is in view, through the
    panel file path. `PanelConversationAssetSource::from_panel*` populates
    `agent_output_dirs` with each local agent kind's known non-credential
-   artifact, image-cache, and scratch subdirectories below the user's home
-   folder (`default_agent_output_dirs`), keeping root agent configuration
+   artifact, image-cache, and scratch subdirectories (`default_agent_output_dirs`,
+   honoring `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when set to absolute paths,
+   otherwise below the user's home folder), keeping root agent configuration
    folders and transient/mirror panels excluded, so both the desktop
    conversation view and the home picture server (`conversation-pictures-v1`)
    resolve inline agent screenshots under identical confined rules. A visible

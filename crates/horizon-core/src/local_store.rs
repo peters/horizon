@@ -56,6 +56,11 @@ pub fn downloads_from(home: &Path, user_dirs: Option<&str>) -> PathBuf {
 }
 
 #[must_use]
+pub fn claude_config_dir() -> Option<PathBuf> {
+    claude_config_dir_from_env(env_path("CLAUDE_CONFIG_DIR"), user_home_dir())
+}
+
+#[must_use]
 pub fn codex_home_dir() -> Option<PathBuf> {
     codex_home_dir_from_env(env_path("CODEX_HOME"), user_home_dir())
 }
@@ -72,6 +77,10 @@ pub fn agy_home_dir() -> Option<PathBuf> {
 
 fn user_home_dir_from_env(home: Option<PathBuf>, user_profile: Option<PathBuf>) -> Option<PathBuf> {
     home.or(user_profile)
+}
+
+fn claude_config_dir_from_env(claude_config: Option<PathBuf>, user_home: Option<PathBuf>) -> Option<PathBuf> {
+    claude_config.or_else(|| user_home.map(|home| home.join(".claude")))
 }
 
 fn codex_home_dir_from_env(codex_home: Option<PathBuf>, user_home: Option<PathBuf>) -> Option<PathBuf> {
@@ -118,8 +127,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        codex_db_path_in, codex_home_dir_from_env, downloads_from, grok_home_dir_from_env, open_read_only_sqlite,
-        user_home_dir_from_env,
+        claude_config_dir_from_env, codex_db_path_in, codex_home_dir_from_env, downloads_from, grok_home_dir_from_env,
+        open_read_only_sqlite, user_home_dir_from_env,
     };
 
     #[test]
@@ -174,6 +183,21 @@ mod tests {
         let profile = std::path::PathBuf::from(r"C:\Users\tester");
 
         assert_eq!(user_home_dir_from_env(None, Some(profile.clone())), Some(profile));
+    }
+
+    #[test]
+    fn claude_config_honors_the_explicit_override() {
+        let claude_config = std::path::PathBuf::from("/stores/claude");
+        let user_home = std::path::PathBuf::from("/Users/tester");
+
+        assert_eq!(
+            claude_config_dir_from_env(Some(claude_config.clone()), Some(user_home.clone())),
+            Some(claude_config)
+        );
+        assert_eq!(
+            claude_config_dir_from_env(None, Some(user_home)),
+            Some(std::path::PathBuf::from("/Users/tester/.claude"))
+        );
     }
 
     #[test]

@@ -111,42 +111,81 @@ pub struct PanelConversationAssetSource {
     pub panel_upload: Option<PanelUploadScope>,
 }
 
-/// Known non-credential artifact, image-cache, and scratch subdirectories below
-/// `home_dir` where supported coding agents write or inspect images.
+/// Known non-credential artifact, image-cache, and scratch subdirectories for
+/// supported coding agents derived from explicit root directories.
 ///
-/// Root agent configuration folders (such as `~/.claude`, `~/.codex`, or
-/// `~/.gemini`) are intentionally excluded so sign-in files never enter
-/// `agent_output_dirs`. Every returned directory still passes through the
-/// confined `openat`/`O_NOFOLLOW` resolver and private upload tree guard.
+/// Honors `claude_config_dir` (`CLAUDE_CONFIG_DIR`, else `$HOME/.claude`) and
+/// `codex_home_dir` (`CODEX_HOME`, else `$HOME/.codex`). Relative paths are
+/// ignored so resolution never falls back to Horizon's own process directory.
+/// Root agent configuration folders themselves are intentionally excluded so
+/// sign-in files never enter `agent_output_dirs`. Every returned directory
+/// still passes through the confined `openat`/`O_NOFOLLOW` resolver and
+/// private upload tree guard.
 #[must_use]
-pub fn default_agent_output_dirs(kind: crate::PanelKind, home_dir: Option<&Path>) -> Vec<PathBuf> {
-    let Some(home) = home_dir else {
-        return Vec::new();
-    };
-    let subdirs: &[&[&str]] = match kind {
-        crate::PanelKind::Agy => &[
-            &[".gemini", "antigravity-cli", "brain"],
-            &[".gemini", "antigravity-cli", "scratch"],
-            &[".gemini", "antigravity-cli", "media_cas"],
-            &[".gemini", "tmp"],
-        ],
-        crate::PanelKind::Claude => &[
-            &[".claude", "image-cache"],
-            &[".claude", "paste-cache"],
-            &[".claude", "downloads"],
-        ],
-        crate::PanelKind::Codex => &[
-            &[".codex", "generated_images"],
-            &[".codex", "attachments"],
-            &[".codex", "cache"],
-            &[".codex", ".tmp"],
-        ],
-        _ => &[],
-    };
-    subdirs
-        .iter()
-        .map(|parts| parts.iter().fold(home.to_path_buf(), |acc, part| acc.join(part)))
-        .collect()
+pub fn agent_output_dirs_from_roots(
+    kind: crate::PanelKind,
+    home_dir: Option<&Path>,
+    claude_config_dir: Option<&Path>,
+    codex_home_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let abs_home = home_dir.filter(|path| path.is_absolute());
+    match kind {
+        crate::PanelKind::Agy => {
+            let Some(home) = abs_home else {
+                return Vec::new();
+            };
+            vec![
+                home.join(".gemini").join("antigravity-cli").join("brain"),
+                home.join(".gemini").join("antigravity-cli").join("scratch"),
+                home.join(".gemini").join("antigravity-cli").join("media_cas"),
+                home.join(".gemini").join("tmp"),
+            ]
+        }
+        crate::PanelKind::Claude => {
+            let root = match claude_config_dir {
+                Some(dir) if dir.is_absolute() => Some(dir.to_path_buf()),
+                Some(_) => None,
+                None => abs_home.map(|home| home.join(".claude")),
+            };
+            let Some(root) = root else {
+                return Vec::new();
+            };
+            vec![
+                root.join("image-cache"),
+                root.join("paste-cache"),
+                root.join("downloads"),
+            ]
+        }
+        crate::PanelKind::Codex => {
+            let root = match codex_home_dir {
+                Some(dir) if dir.is_absolute() => Some(dir.to_path_buf()),
+                Some(_) => None,
+                None => abs_home.map(|home| home.join(".codex")),
+            };
+            let Some(root) = root else {
+                return Vec::new();
+            };
+            vec![
+                root.join("generated_images"),
+                root.join("attachments"),
+                root.join("cache"),
+                root.join(".tmp"),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Known non-credential output subdirectories for `kind` resolved from the
+/// current process environment (`HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
+#[must_use]
+pub fn default_agent_output_dirs(kind: crate::PanelKind) -> Vec<PathBuf> {
+    agent_output_dirs_from_roots(
+        kind,
+        crate::user_home_dir().as_deref(),
+        crate::claude_config_dir().as_deref(),
+        crate::codex_home_dir().as_deref(),
+    )
 }
 
 impl PanelConversationAssetSource {
@@ -224,7 +263,7 @@ impl PanelConversationAssetSource {
             return Self::disallowed();
         }
         Self::local(panel.launch_cwd.clone(), panel.attached_files().to_vec())
-            .with_agent_output_dirs(default_agent_output_dirs(panel.kind, crate::user_home_dir().as_deref()))
+            .with_agent_output_dirs(default_agent_output_dirs(panel.kind))
             .with_panel_upload(panel_upload)
     }
 
