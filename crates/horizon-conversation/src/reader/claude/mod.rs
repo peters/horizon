@@ -56,7 +56,7 @@ use history::{
 use input_box::{MAX_INPUT_BOX_SCAN_LINES, is_input_box_line, is_styled_unshaded_claude_live_draft};
 pub(crate) use input_box::{drop_input_box_end, input_box_span};
 pub(crate) use palette::with_dim_field_hint;
-pub(crate) use pending::{is_queue_edit_hint, mode_label};
+pub(crate) use pending::{is_queue_edit_hint, is_queue_edit_hint_text, mode_label};
 use question::extract_trailing_question;
 
 const MAX_RESULT_HOOK_INDENT: usize = 2;

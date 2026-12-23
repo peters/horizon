@@ -1235,6 +1235,27 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   screen. The memory holds at most one screen. The terminal itself does not
   change. Limit: a panel that opens while a form is open has no memory of the
   rows below it.
+- **The queue hint of Claude Code 2.1.357 (`CONV-191`).** While messages wait,
+  Claude Code shows `Press up to edit queued messages` in its empty field.
+  Older versions paint the first letter with the cursor. Version 2.1.357 paints
+  all letters dim, without a cursor cell, and cuts the text with `…` in a
+  narrow terminal. The reader did not know these two forms, so the waiting
+  messages were not in the queue of Conversation, and the cut hint could be a
+  suggestion. Now `is_queue_edit_hint` (`reader/claude/pending.rs`) accepts both
+  forms. The proof is the style: each letter after an optional cursor cell must
+  be dim or have the muted color of the theme. The marker must have no bright
+  color, and the cut text must be longer than `Press up to edit `. The same words
+  that a person types have the normal style and stay a draft. Limit: a terminal
+  that is too narrow for one letter after `edit ` gives no proof.
+  While the screen is not full, version 2.1.357 also keeps the status at the
+  field. Then blank rows come between the queue and the status, and for some
+  seconds the effort shortcut (`◐ medium · /effort`) uses the blank row above
+  the field. The reader expected one blank row in each place, so the queue
+  became one tool call and sent prompts. Now `pending::take` accepts blank rows
+  above the status, and the shortcut only in the muted color at the right end
+  of the row. Other text in these places still refuses the queue. Limits: the
+  reader looks at the last 68 rows, and a terminal with 256 colors, such as a
+  panel inside `tmux`, has other colors and gives no queue.
 - **A long command in an Agy answer (`CONV-180`).** The label of the answer
   that permits a command again contains the command and can use more than one
   row. The reader joined `ls` and `-v` without a space. In a command, a row
@@ -4528,6 +4549,16 @@ permission prompt, a menu or an open text field, also when the form opens
 between the paste and its `Enter`. Rows of a command that look like answers
 stay in the command. A list with a gap, with two cursors or with an unknown
 last answer has no buttons.
+
+For `CONV-191`, run `cargo nextest run -p horizon-conversation -- queue`. The
+hint without a cursor cell and the cut hint keep the waiting messages in the
+queue, in the dark, light and ANSI themes, and the field is empty. Boundary
+cases: the same words in the normal style, a cut text with other words, and a
+cut text without a letter after `edit ` stay a draft.
+`blank_rows_above_the_status_keep_the_queue` proves the queue with 1 to 40 blank
+rows and with the effort shortcut. Its boundary cases are a different shortcut,
+a bright shortcut, a shortcut at the left, and text above the status: these give
+no queue.
 
 For `CONV-190`, run `cargo nextest run -p horizon-conversation -- agy_covered`
 and `cargo nextest run -p horizon-ui -- conversation_jump_tests::covered`. A

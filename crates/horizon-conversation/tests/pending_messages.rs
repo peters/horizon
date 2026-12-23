@@ -853,9 +853,16 @@ fn the_queue_edit_hint_is_empty_but_the_same_words_typed_in_terminal_are_a_draft
     let observe = |text: &str| extract_agent_input_field(AgentKind::Claude, &input(text));
     let words = "Press up to edit queued messages";
     for screen in palettes(queued) {
-        for edit in [EDIT.to_owned(), redraw_edit()] {
+        for edit in [
+            EDIT.to_owned(),
+            redraw_edit(),
+            // Claude Code 2.1.357 paints no cursor cell and cuts the hint in a narrow terminal.
+            format!("\x1b[0;2m{words}\x1b[0m"),
+            "\x1b[0;2mPress up to edit queued…\x1b[0m".to_owned(),
+            EDIT.replace("queued messages", "que…"),
+        ] {
             let text = screen.replace(EDIT, &edit);
-            assert_eq!(read(&text).queued_previews, ITEMS[..2]);
+            assert_eq!(read(&text).queued_previews, ITEMS[..2], "{edit:?}");
             assert_eq!(observe(&text), AgentInputField::Empty);
         }
         for draft in [
@@ -869,10 +876,45 @@ fn the_queue_edit_hint_is_empty_but_the_same_words_typed_in_terminal_are_a_draft
             EDIT.replace("queued", "\x1b]8;;https://example.org\x07queued\x1b]8;;\x07"),
             EDIT.replace("to edit", "to view"),
             format!("{EDIT} extra"),
+            "Press up to edit queued…".to_owned(),
+            EDIT.replace("queued messages", "…"),
+            EDIT.replace("queued messages", "other…"),
             format!("{EDIT}\n  extra"),
         ] {
             let text = screen.replace(EDIT, &draft);
             assert!(observe(&text).is_non_empty(), "{draft:?}");
         }
+    }
+}
+
+// Claude Code 2.1.357 keeps the status at the field while the screen is not
+// full, so blank rows come between the queue and the status.
+#[test]
+fn blank_rows_above_the_status_keep_the_queue() {
+    let status = format!("\n\n{SPINNER}");
+    let rule = format!("{BORDER}{}\x1b[0m", "─".repeat(80));
+    let notice = format!("{}{MUTED}◐ medium · /effort\x1b[0m", " ".repeat(62));
+    for dark in palettes(frame(80, &band(80, PROMPT, true), &ITEMS)) {
+        for gap in [1, 2, 11, 40] {
+            let pushed = dark.replace(&status, &format!("{}{SPINNER}", "\n".repeat(gap + 1)));
+            assert_eq!(read(&pushed).queued_previews, ITEMS, "{pushed}");
+        }
+    }
+    let queued = frame(80, &band(80, PROMPT, true), &ITEMS).replace(&status, &format!("\n\n\n\n{SPINNER}"));
+    let with_notice = queued.replacen(&format!("\n\n{rule}"), &format!("\n{notice}\n{rule}"), 1);
+    assert_ne!(with_notice, queued);
+    let doc = read(&with_notice);
+    assert_eq!(doc.queued_previews, ITEMS, "{with_notice}");
+    assert!(!format!("{:?}", doc.blocks).contains("/effort"), "{with_notice}");
+    for unclear in [
+        // Text of the agent or of another program is not the shortcut.
+        with_notice.replace("◐ medium · /effort", "◐ medium · /effect"),
+        with_notice.replace(&notice, &notice.replace(MUTED, WHITE)),
+        with_notice.replace(&notice, notice.trim_start()),
+        // Text between the queue and the status breaks the group.
+        queued.replace(&format!("\n\n{SPINNER}"), &format!("\nOther text\n{SPINNER}")),
+    ] {
+        assert_ne!(unclear, with_notice);
+        assert_eq!(read(&unclear).queued_previews, NO_PREVIEWS, "{unclear}");
     }
 }
