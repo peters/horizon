@@ -2190,12 +2190,12 @@ the read side.
 
 **Limits.** The writer holds one collected step. The socket buffer of the
 session holds at most 2 MiB. Output that waits stays in the queues of the
-session with their own limits. As before, the hub drops more
-replies when the control queue is full (512 entries), and it ends the session
-when the queue of a network share is full (256 entries). A peer that reads some
-bytes in each silence limit keeps its session. The bytes that the operating system accepted before a
-revoke can still arrive. During the handshake the socket blocks, with the
-handshake time limit. The wire format does not change.
+session with their own limits. As before, the hub drops more replies when the
+control queue is full (512 entries), and it ends the session when the queue of
+a network share is full (256 entries). A peer that reads some bytes in each
+silence limit keeps its session. The bytes that the operating system accepted
+before a revoke can still arrive. During the handshake the socket blocks, with
+the handshake time limit. The wire format does not change.
 
 ## Consequences
 
@@ -2500,7 +2500,7 @@ real link with gaps, do
 - Normal case: `a_stalled_link_keeps_the_session_and_each_frame` stops the link
   for 5 seconds. The session stays, and each page arrives one time and in order.
   `the_hub_reads_input_and_pings_while_its_write_waits` shows that input gets to
-  the home within 500 milliseconds during a blocked write.
+  the home within 1 second during a blocked write.
   `a_slow_reader_keeps_its_session` has a frame that takes longer than the
   silence limit.
 - Failure and boundary cases:

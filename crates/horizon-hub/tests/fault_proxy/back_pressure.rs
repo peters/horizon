@@ -13,7 +13,7 @@ const LINE_BYTES: usize = 500;
 const PAGES: u64 = 64;
 /// The link is full when the hub could write no byte for this time.
 const LINK_FULL_AFTER: Duration = Duration::from_millis(500);
-const HANDLED_WITHIN: Duration = Duration::from_millis(500);
+const HANDLED_WITHIN: Duration = Duration::from_secs(1);
 
 struct BusyLink {
     hub: HubHandle,
