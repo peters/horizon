@@ -37,7 +37,7 @@ struct Queue<'a> {
     width: usize,
     floor: usize,
     end: usize,
-    has_spinner: bool,
+    spinner: Option<usize>,
 }
 
 pub(super) fn take(
@@ -53,20 +53,31 @@ pub(super) fn take(
             "  ⎿  Queued · ctrl+enter to send now" | "  ⎿  Queued · ctrl+x ctrl+s to send now"
         )
     };
-    let last = end.checked_sub(1)?;
     let floor = end.saturating_sub(super::REPARSED_TAIL_LINES);
-    // The live status can have its own rows below it, such as a tip.
-    let hook = if control(last) {
-        last
-    } else {
-        let below = (floor..=last).rev().take_while(|&i| !lines[i].is_empty()).last()?;
-        below.checked_sub(2).filter(|&i| i >= floor && control(i))?
-    };
-    let band = full_row_band_bg(&rows[hook.checked_sub(1)?])?;
     let (upper, lower) = input_box_span(lines, rows)?;
-    if upper != end + 1 || lower != upper + 2 {
+    if lower != upper + 2 {
         return None;
     }
+    let end = if upper == end {
+        // The effort shortcut can use the blank row above the field.
+        let notice = end.checked_sub(1).filter(|&i| effort_notice(&rows[i], &lines[upper]))?;
+        lines[floor..notice].iter().rposition(|line| !line.is_empty())? + floor + 1
+    } else if upper == end + 1 && lines[end].is_empty() {
+        end
+    } else {
+        return None;
+    };
+    let last = end.checked_sub(1)?;
+    // The live status can have its own rows below it, such as a tip. In a
+    // screen that is not full, blank rows push the status down to the field.
+    let (hook, spinner) = if control(last) {
+        (last, None)
+    } else {
+        let status = (floor..=last).rev().take_while(|&i| !lines[i].is_empty()).last()?;
+        let above = lines[floor..status].iter().rposition(|line| !line.is_empty())? + floor;
+        (Some(above).filter(|&i| control(i))?, Some(status))
+    };
+    let band = full_row_band_bg(&rows[hook.checked_sub(1)?])?;
     // Only the reparsed tail can supply previews. A cut through the group
     // must not publish just its last entries or turn the hook into a receipt.
     let (first, previews) = PALETTES.iter().filter(|p| p.band == band).find_map(|colors| {
@@ -74,7 +85,7 @@ pub(super) fn take(
             rows,
             positions,
             colors,
-            has_spinner: hook != last,
+            spinner,
             width: str_display_width(&lines[upper]),
             floor,
             end,
@@ -90,32 +101,58 @@ pub(super) fn take(
     Some(previews)
 }
 
-// The cursor inverts the first letter, so a first-cell dim check misses
-// this placeholder. The first redraw can leave plain spaces between words.
-// The inverse letter and the dim or muted text prove the hint. The neutral color
-// of the marker changes with the version, and a hint that is read as a draft
-// would stop the next message.
+const QUEUE_EDIT_HINT: &str = "Press up to edit queued messages";
+const QUEUE_EDIT_HINT_START: &str = "Press up to edit ";
+
+/// The full hint, or the hint that a narrow terminal cuts with an ellipsis.
+pub(crate) fn is_queue_edit_hint_text(text: &str) -> bool {
+    text == QUEUE_EDIT_HINT
+        || text
+            .strip_suffix('…')
+            .is_some_and(|cut| cut.len() > QUEUE_EDIT_HINT_START.len() && QUEUE_EDIT_HINT.starts_with(cut))
+}
+
+// Older versions invert the first letter for the cursor, version 2.1.357 paints
+// all letters alike. The first redraw can leave plain spaces between words.
+// The dim or muted text proves the hint. The neutral color of the marker
+// changes with the version, and a hint that is read as a draft would stop the
+// next message.
 pub(crate) fn is_queue_edit_hint(field: &TerminalLine) -> bool {
-    let [prompt, cursor, rest @ ..] = field.runs.as_slice() else {
+    let Some(marker) = field.runs.first() else {
         return false;
     };
-    field.text == "❯\u{a0}Press up to edit queued messages"
+    let hint = |run: &StyleRun| {
+        run.fg == DefaultForeground
+            && (run.attributes == CellAttributes::DIM
+                || (run.attributes.is_empty() && field.text.get(run.start..run.end) == Some(" ")))
+            || is_field_hint(run)
+    };
+    // A light theme can paint the marker and the hint as one run.
+    let body = if marker.end > FIELD.len() {
+        field.runs.as_slice()
+    } else {
+        &field.runs[1..]
+    };
+    let letters = match body {
+        [cursor, rest @ ..]
+            if cursor.fg == DefaultForeground
+                && cursor.attributes == CellAttributes::INVERSE
+                && cursor.end == FIELD.len() + 1 =>
+        {
+            rest
+        }
+        _ => body,
+    };
+    field.text.strip_prefix(FIELD).is_some_and(is_queue_edit_hint_text)
         && !field.has_links()
         && field.wrapped_message().is_none()
         && field.runs.iter().all(|run| run.bg == DefaultBackground)
-        && prompt.end == FIELD.len()
-        && !is_chromatic_color(prompt.fg)
-        && (prompt.attributes.is_empty() || prompt.attributes == CellAttributes::DIM)
-        && cursor.fg == DefaultForeground
-        && cursor.attributes == CellAttributes::INVERSE
-        && cursor.end == FIELD.len() + 1
-        && rest.last().is_some_and(|r| r.end == field.text.len())
-        && rest.iter().all(|r| {
-            r.fg == DefaultForeground
-                && (r.attributes == CellAttributes::DIM
-                    || (r.attributes.is_empty() && field.text.get(r.start..r.end) == Some(" ")))
-                || is_field_hint(r)
-        })
+        && marker.start == 0
+        && marker.end >= FIELD.len()
+        && !is_chromatic_color(marker.fg)
+        && (marker.attributes.is_empty() || marker.attributes == CellAttributes::DIM)
+        && letters.last().is_some_and(|run| run.end == field.text.len())
+        && letters.iter().all(hint)
 }
 
 impl Queue<'_> {
@@ -206,7 +243,7 @@ impl Queue<'_> {
                     return None;
                 }
                 if !proved && lines[at].starts_with(['●', '⏺']) {
-                    if !self.agent_marker(at) || !(self.has_spinner || lines[at].contains(' ')) {
+                    if !self.agent_marker(at) || !(self.spinner.is_some() || lines[at].contains(' ')) {
                         return None;
                     }
                     proved = true;
@@ -224,11 +261,9 @@ impl Queue<'_> {
                 return Some(at);
             }
         }
-        if !self.has_spinner {
-            // During a streamed reply the spinner can disappear. The full
-            // field and footer then need a reply with visible text.
-            return None;
-        }
+        // During a streamed reply the spinner can disappear. The full field
+        // and footer then need a reply with visible text.
+        self.spinner?;
         // Several echoes can arrive together before the next reply.
         loop {
             let row = &self.rows[at];
@@ -263,17 +298,16 @@ impl Queue<'_> {
     }
 
     fn live_controls(&self, lines: &[String], hook: usize, upper: usize, interrupt: bool) -> bool {
-        let spinner = hook + 2;
         let colors = self.colors;
         let [label] = self.rows[hook].runs.as_slice() else {
             return false;
         };
         if !lines[hook + 1].is_empty()
-            || !lines[upper - 1].is_empty()
             || label.fg != colors.muted
             || label.attributes != colors.hint
-            || self.has_spinner
-                && (parse_claude_live_status(&lines[spinner]).is_none() || !self.spinner_matches(spinner))
+            || self
+                .spinner
+                .is_some_and(|at| parse_claude_live_status(&lines[at]).is_none() || !self.spinner_matches(at))
             || lines[upper] != lines[upper + 2]
             || !lines[upper].chars().all(|ch| ch == '─')
             || ![upper, upper + 2]
@@ -291,15 +325,18 @@ impl Queue<'_> {
 
     fn field_matches(&self, lines: &[String], at: usize, interrupt: bool) -> bool {
         let field = &self.rows[at];
-        let [prompt, body, rest @ ..] = field.runs.as_slice() else {
+        let Some((prompt, tail)) = field.runs.split_first() else {
             return false;
         };
         if prompt.fg != self.colors.muted || prompt.attributes != self.colors.hint {
             return false;
         }
-        if body.attributes == CellAttributes::INVERSE {
-            return is_queue_edit_hint(field) && self.footer_matches(lines, at + 2, interrupt, false);
+        if is_queue_edit_hint(field) {
+            return self.footer_matches(lines, at + 2, interrupt, false);
         }
+        let [body, rest @ ..] = tail else {
+            return false;
+        };
         let [cursor] = rest else {
             return false;
         };
@@ -329,7 +366,7 @@ impl Queue<'_> {
             let arrows = footer.starts_with("  ⏵⏵ ");
             let hints = without_effort(footer, str_display_width(footer) + 2 == self.width);
             if arrows && interrupt && hints.ends_with(INTERRUPT)
-                || self.has_spinner && ((!draft && interrupt) || (draft && arrows && hints.ends_with(CYCLE)))
+                || self.spinner.is_some() && ((!draft && interrupt) || (draft && arrows && hints.ends_with(CYCLE)))
             {
                 return true;
             }
@@ -364,7 +401,7 @@ impl Queue<'_> {
                 && self.colors.hint_colors(&self.rows[at + 1], 0);
         }
         if !interrupt {
-            return self.has_spinner
+            return self.spinner.is_some()
                 && !draft
                 && label == AUTO
                 && shortcut.is_some()
@@ -440,6 +477,9 @@ impl Palette {
         };
         // At rest the marker and the draft are one run.
         let rest = prompt.fg == DefaultForeground && prompt.attributes.is_empty();
+        if is_queue_edit_hint(field) {
+            return rest || prompt.fg == self.muted && prompt.attributes == self.hint;
+        }
         if !field.text.starts_with(FIELD)
             || prompt.start != 0
             || prompt.end < FIELD.len()
@@ -451,7 +491,7 @@ impl Palette {
         let cursor = match tail {
             [cursor] => cursor,
             [body, cursor] if body.attributes.is_empty() && body.fg == DefaultForeground => cursor,
-            _ => return is_queue_edit_hint(field),
+            _ => return false,
         };
         cursor.attributes == CellAttributes::INVERSE
             && cursor.fg == DefaultForeground
@@ -545,6 +585,25 @@ fn without_effort(hints: &str, at_edge: bool) -> &str {
         .find_map(|effort| hints.strip_suffix(effort))
         .filter(|rest| at_edge && rest.ends_with(' '))
         .map_or(hints, |rest| rest.trim_end_matches(' '))
+}
+
+/// `◐ medium · /effort` in the muted color, against the right end of the rule.
+fn effort_notice(row: &TerminalLine, rule: &str) -> bool {
+    let text = row.text.trim_end_matches(' ');
+    let name = text.trim_start_matches(' ');
+    let start = text.len() - name.len();
+    EFFORT_CONTROLS.contains(&name)
+        && start > 0
+        && str_display_width(text).abs_diff(str_display_width(rule)) <= 2
+        && !row.has_links()
+        && row.runs.iter().all(|run| run.bg == DefaultBackground)
+        && run_at_byte(row, start).is_some_and(|run| {
+            run.start == start
+                && run.end >= text.len()
+                && PALETTES
+                    .iter()
+                    .any(|colors| run.fg == colors.muted && run.attributes == colors.hint)
+        })
 }
 
 fn paint(row: &TerminalLine, start: usize, end: usize, fg: TerminalColor) -> bool {

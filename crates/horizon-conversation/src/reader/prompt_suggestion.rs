@@ -8,6 +8,7 @@
 //! acceptance; it is never written directly to the PTY.
 
 use crate::model::{AgentKind, is_deceptive_display_char};
+use crate::reader::claude;
 use crate::reader::common::{strip_left, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, clamp_utf8, display_width, is_zero_width};
 
@@ -329,7 +330,7 @@ fn is_static_placeholder(kind: AgentKind, text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     match kind {
         AgentKind::Claude => {
-            lower == "press up to edit queued messages"
+            claude::is_queue_edit_hint_text(text)
                 || lower.starts_with("try \"")
                 || lower == "ask claude..."
                 || lower == "message claude..."

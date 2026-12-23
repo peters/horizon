@@ -4041,6 +4041,20 @@ board for the run before and the run after.
      below each item. Look at Conversation when item 10 arrives.
      Result: the first digit of the number does not become a paragraph below
      the list.
+- **CV-191** Check the queue of Claude Code 2.1.357 (`CONV-191`).
+  1. Run `cargo nextest run --locked -p horizon-conversation -- queue`.
+     Result: all tests pass.
+  2. In an isolated test panel of 100 columns, ask Claude Code to run
+     `sleep 60`. While it works, send two messages from Conversation.
+     Result: the two messages show as queued. The text field is empty.
+     Do this in a new conversation, so that the terminal has blank rows above
+     the status. The conversation does not show `1 tool call` for the queue.
+  3. Make the panel 30 columns wide.
+     Result: the terminal shows the hint with `…`. The two messages stay queued,
+     and the hint is not a suggestion.
+  4. Send a third message.
+     Result: the message is sent and shows as queued.
+
 - **CV-190** Check the text above a tall Agy form (`CONV-190`).
   1. Run `cargo nextest run --locked -p horizon-ui -- conversation_jump_tests::covered`.
      Result: all tests pass. Each `JUMPS|` line shows a count of 0.
