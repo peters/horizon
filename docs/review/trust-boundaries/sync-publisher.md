@@ -250,7 +250,10 @@ input.
   (`crates/horizon-core/src/sync/panel_file_worker.rs`, at most `4` concurrent
   opens with a `15 s` timeout, waking the publisher session on completion) and
   serves a `PanelFileRequest` only when all six checks pass:
-  1. The exact requested path text occurs as a whole path token in the
+  1. An embed in an agent block of the current conversation document of that
+     panel names the requested path (see
+     [A path that only the document has](#a-path-that-only-the-document-has)),
+     or the exact requested path text occurs as a whole path token in the
      retained scrollback or screen of that panel
      (`SyncTerminalHandle::contains_output_text` in
      `ansi_export/output_search.rs`, which scans newest-first in `256`-row
@@ -426,7 +429,29 @@ to a browser or to its profile.
 
 ## Panel file transfer
 
-File bytes, type declarations, file names, extensions, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The home selects the panel's folder, checks the panel quota (`4 GiB`, `1024` entries), pending upload cap (`4 GiB`), and free filesystem space (at least `1 GiB` free after the file via `rustix::fs::fstatvfs`), streams each chunk directly into a temporary `.part` file without holding the file in memory, and generates a UUID file name (appending the lowercased extension of the original file name only when it is 1 to 10 ASCII letters or digits, else no extension; never placing the original file name stem or path components in the path). The upload folder (`0700`) and saved file (`0600`) are owner-only and never executable, and Horizon never opens or runs an uploaded file itself. This guarantees owner-only storage, generated names, non-executable mode, no execution by Horizon, and quota and free-space bounds; it does not guarantee safety of the content if the user or the agent in the panel opens or runs the saved file. A preview and a fetch share one root check (`resolve_panel_file_location` in `crates/horizon-core/src/sync/panel_file.rs`). A preview must name a file in the retained panel output that resolves (after symbolic links) to that panel's working folder, a complete upload of that panel, the home folder minus the refuse list of the fetch, or the user temporary folder. Relative paths resolve against that panel's working folder only, and `..` is refused on both paths. Another panel's uploads stay refused even when panels share a folder. The home opens the resolved path through `open_regular_file_confined` (`openat` with `O_NOFOLLOW` on every component) and checks that it is a user-owned regular file of an allowed type up to `20 MiB`. A refusal carries no path or file data on the wire; the reason stays in the home log only. This rule guarantees that a peer cannot read files outside those roots, in the refuse list, or in another panel's upload folder. It does not stop a paired **Full access** away device from reading any supported image or PDF file (up to `20 MiB`) below the home folder (minus the refuse list), the panel working folder, or the user temporary folder when the panel output names its path. Local programs that run as the home user can read or change these files.
+File bytes, type declarations, file names, extensions, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The home selects the panel's folder, checks the panel quota (`4 GiB`, `1024` entries), pending upload cap (`4 GiB`), and free filesystem space (at least `1 GiB` free after the file via `rustix::fs::fstatvfs`), streams each chunk directly into a temporary `.part` file without holding the file in memory, and generates a UUID file name (appending the lowercased extension of the original file name only when it is 1 to 10 ASCII letters or digits, else no extension; never placing the original file name stem or path components in the path). The upload folder (`0700`) and saved file (`0600`) are owner-only and never executable, and Horizon never opens or runs an uploaded file itself. This guarantees owner-only storage, generated names, non-executable mode, no execution by Horizon, and quota and free-space bounds; it does not guarantee safety of the content if the user or the agent in the panel opens or runs the saved file. A preview and a fetch share one root check (`resolve_panel_file_location` in `crates/horizon-core/src/sync/panel_file.rs`). A preview must name a file in the retained panel output, or in an agent block of the current conversation document, that resolves (after symbolic links) to that panel's working folder, a complete upload of that panel, the home folder minus the refuse list of the fetch, or the user temporary folder. Relative paths resolve against that panel's working folder only, and `..` is refused on both paths. Another panel's uploads stay refused even when panels share a folder. The home opens the resolved path through `open_regular_file_confined` (`openat` with `O_NOFOLLOW` on every component) and checks that it is a user-owned regular file of an allowed type up to `20 MiB`. A refusal carries no path or file data on the wire; the reason stays in the home log only. This rule guarantees that a peer cannot read files outside those roots, in the refuse list, or in another panel's upload folder. It does not stop a paired **Full access** away device from reading any supported image or PDF file (up to `20 MiB`) below the home folder (minus the refuse list), the panel working folder, or the user temporary folder when the panel output or its conversation document names its path. Local programs that run as the home user can read or change these files.
+
+### A path that only the document has
+
+An agent can change the folder in a command and then name a file with a relative
+path, for example `cd ~/repo-b-wt/task; scripts/make.sh .work/out.png`. The
+terminal output has only `.work/out.png`. The conversation document has the
+joined path, and the away device sends that path to open the original. The home
+accepts it when an embed in the document names it (`PanelDocumentPaths` in
+`crates/horizon-core/src/sync/panel_file/document.rs`):
+
+- The home uses only the current document that it built itself for that panel.
+  A document exists only while an away device reads the conversation.
+- Only the blocks of the agent count. A path that only a block of the person has
+  gives no access through this check.
+- The comparison is lexical, after `~/` and a relative path are joined to the
+  home folder and the working folder. It reads no file.
+- A panel without a working folder on the home does not have this check.
+- The off setting, the place rule, and the owner, type and size checks apply
+  without change.
+
+A command that the agent shows can join a folder and a name that the agent did
+not use together. The joined path gives no access outside the served places.
 
 ### The upload folder
 
@@ -676,7 +701,9 @@ output and can hold secrets.
   When `allow_panel_file_fetch` is on, any program that prints an image or PDF
   path to a panel makes that file (up to `20 MiB`, outside the refuse list of
   the home folder) fetchable and previewable by a paired `DeviceRole::Full`
-  away device. This includes a picture or a PDF file in a sibling folder below
+  away device. A joined path in the conversation document has the same effect, and
+  the conversation then also shows the picture to each paired device that reads
+  the panel. This includes a picture or a PDF file in a sibling folder below
   the home folder, in the user temporary folder, or in a dot folder that the
   refuse list does not name.
 - **In-place writes to the same open file can alter unread bytes.** Opening the
@@ -845,9 +872,23 @@ picture into the published conversation document.
   single shared `PanelConversationAssetSource::roots_for_document` function
   used by desktop `panel_conversation_asset_roots_for_node` (`launch_cwd` with
   no `.` fallback when absent, `attached_files`, `panel_upload` for that panel
-  only, and `doc.agent_sent_files`, with `MAX_CONVERSATION_ASSET_BYTES =
-  20 MiB`), and opens the file through `open_resolved_asset`. An away device
+  only, `doc.agent_sent_files`, and `places`, with
+  `MAX_CONVERSATION_ASSET_BYTES = 20 MiB`), and opens the file through
+  `open_resolved_asset`. An away device
   can never read a file that the desktop conversation view would not show.
+- **Pictures in the places of the file preview, only with the file setting.**
+  An agent can work in the worktree of another repository. The home serves a
+  picture there from the places that `resolve_panel_file_location` serves for a
+  file preview of the same panel, when `SyncConfig.allow_panel_file_fetch` is
+  `true` and the panel has a working folder on the home
+  (`HomeFileAccess::asset_source`). With the setting off, or for an SSH, remote
+  workspace, machine or mirror panel, the answer stays `NotAllowed`. A name
+  without a file in a served place gives `NotFound`. A refused place gives
+  `NotAllowed` with a file and without one. The limits of this source are in
+  [the conversation boundary](conversation.md). The role rule of pictures does
+  not change: a paired device with **View and approve** sees a picture from
+  these places as a re-encoded copy. It cannot select a path, because the
+  request has no path. Only a **Full access** device can fetch the original.
 - **Own panel upload folder only, decided by identity of opened directories.**
   For `panel_upload`, `crates/horizon-core/src/conversation_assets/upload.rs`
   and `dir_identity.rs` share the upload root, `node_folder`, `panel_folder`,
@@ -1070,10 +1111,10 @@ stop-and-wait chunking. `horizon-hub` relays these messages between capable
   `subscriber_id`. It verifies that the target embed's exact `AssetRef` text is
   present in `doc.agent_sent_files` of that revision (returning
   `NotASentFile` otherwise, regardless of `EmbedKind`: a picture sent as a file
-  is served). A block before the live tail must pass the older page checks
+  is served). The `places` source of pictures does not apply to this route. A block before the live tail must pass the older page checks
   below, including membership in the loaded document.
 - **Shared resolver, refuse list, and handle-based `fstat` checks.** The home
-  builds `ConversationAssetRoots` through `effective_asset_source` and
+  builds `ConversationAssetRoots` through `HomeFileAccess::asset_source` and
   `roots_for_document` and opens the file through `open_resolved_asset` on a
   bounded worker thread (`horizon-convo-file`, at most
   `MAX_INFLIGHT_CONVERSATION_FILE_OPENS = 4` concurrent opens, `15 s` open

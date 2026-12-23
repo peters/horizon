@@ -573,6 +573,7 @@ fn sync_conversation_history_line_restart_starts_a_new_stream_epoch() {
 }
 
 mod away_growth;
+mod other_worktree;
 mod own_uploads;
 mod reconnect;
 mod sent_files;

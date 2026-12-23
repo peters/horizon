@@ -22,7 +22,7 @@ const OTHER_PANEL: &str = "0d9b3f4e-5a51-4c55-9d2c-2b1f8f6f0a11";
 const READER: u64 = 77;
 const NAME: &str = "dadbf845-9847-4fa3-89ed-56978bb0a13f.png";
 
-fn picture(
+pub(super) fn picture(
     publisher: &mut ConversationPublisher,
     reg: &SyncPanelRegistration,
     req: &ConversationPictureRequest,

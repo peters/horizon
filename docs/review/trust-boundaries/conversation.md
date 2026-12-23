@@ -871,12 +871,34 @@ by the agent. The same panel and file checks apply to every request.
      can also serve an `agent_sent_files` entry to a subscribed `DeviceRole::Full`
      away device through `horizon-hub`; the
      local conversation view itself never sends the file anywhere.
+  4. `places` (`PanelPlaceScope`, in
+     `crates/horizon-core/src/conversation_assets/places.rs`): a picture in a
+     place that the panel file preview of this panel serves. This source is the
+     last one. It uses the place rule of the preview (`panel_file_place` in
+     `crates/horizon-core/src/sync/panel_file.rs`), not a copy: the working
+     folder of the panel, the user temporary folder, and the home folder minus
+     the refuse list. Thus a picture that the agent makes in the worktree of
+     another repository loads. The source adds these limits:
+     - The path in the document and the real path must have the extension of a
+       picture. The decoder then accepts only raster image data.
+     - A path with a `..` component does not use this source.
+     - A symlink can lead out of the working folder only when its real target
+       is in a served place. After the place rule, the confined walk opens the
+       real path. The resolver refuses the file if the walk came to another
+       path, or if another user owns the file.
+     - The private upload folders of other panels stay closed. The place rule
+       and the directory identity guard of the walk both refuse them.
+     - The panel must run on this computer. An SSH, remote workspace, machine,
+       transient or synced-mirror panel does not have this source.
   Every allowed source resolves the path component by component starting from
   the canonical allowed directory using relative `openat`/`statat`/`readlinkat`
   calls with `O_NOFOLLOW` on Unix (and equivalent component-by-component
   `symlink_metadata` + `read_link` steps on other platforms). The resolver
   decides inside-source membership from data inside the source only and never
-  touches any path outside the source:
+  touches any path outside the source. The `places` source is the one exception:
+  it reads the metadata of the named path and of its links to find the real path
+  before it decides. Its answer for a refused place is the same `Refused` with a
+  file and without one.
   - Any path that does not start inside an allowed source, any `..` step that
     leaves the source, any symlink with an absolute target or a relative target
     that leaves the source, and any symlink chain above `MAX_SYMLINK_HOPS` (16)
@@ -968,6 +990,12 @@ by the agent. The same panel and file checks apply to every request.
   file inode in a different directory outside the upload trees). A local
   process running as the home user already has full read and write access to
   every upload folder and can copy, hard-link, modify, or replace files anyway.
+- `places` trusts the paths in the conversation document of the panel. An agent,
+  or a program whose output the agent shows, can name a picture that the user
+  owns anywhere below the home folder, apart from the refuse list. The panel
+  then shows that picture. A symlink that a same-user process makes can lead to
+  such a picture too. The refuse list cannot name each program that keeps
+  private pictures in the home folder.
 - Because `agent_sent_files` trusts explicit sent-file markers printed in an
   AGENT block of that panel, terminal output in an AGENT block can name any
   readable file of the user that runs the panel. Locally, the panel shows a
@@ -1002,10 +1030,15 @@ by the agent. The same panel and file checks apply to every request.
      records nothing here, because its paths are paths that the home saved
      and name no file of this device),
   4. `panel_upload` (`PanelUploadScope` for `(local_node_id, panel.local_id)`
-     only, always `None` for transient and synced-mirror panels), and
+     only, always `None` for transient and synced-mirror panels),
   5. `doc.agent_sent_files` (explicit sent-file markers recorded by
      `horizon_conversation::document::build` from non-code, non-quote AGENT
-     blocks only).
+     blocks only), and
+  6. `places` (`PanelPlaceScope`, pictures only, for a panel that runs on this
+     computer). The home publisher does not keep the `places` of the
+     registration. It sets them itself while
+     `SyncConfig.allow_panel_file_fetch` is `true` and the registration has a
+     `file_working_dir`.
   Each agent panel in Conversation view constructs its `ConversationImageCache`
   lazily only when its document contains an embed, backed by one shared lazy
   application-wide `ConversationImageWorker`. Closing a panel, switching to

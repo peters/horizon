@@ -291,12 +291,30 @@ fn assert_capability_fallback_without_pictures(dir: &std::path::Path) {
 }
 
 fn spawn_terminal_accepting_quoted_person_path(cwd: &std::path::Path) -> Terminal {
-    let script = concat!(
-        "stty -echo; printf 'READY\\r\\n'; ",
-        "IFS= read -r p; ",
-        "printf '\\033[2J\\033[H❯ '\\''%s'\\'' inspect this upload\\r\\n\\r\\n● Checking it now.\\r\\n' \"$p\"; ",
-        "sleep 30"
-    );
+    spawn_script(
+        cwd,
+        concat!(
+            "stty -echo; printf 'READY\\r\\n'; ",
+            "IFS= read -r p; ",
+            "printf '\\033[2J\\033[H❯ '\\''%s'\\'' inspect this upload\\r\\n\\r\\n● Checking it now.\\r\\n' \"$p\"; ",
+            "sleep 30"
+        ),
+    )
+}
+
+/// An agent that makes a picture in the worktree of another repository, after a `cd` in its command.
+fn spawn_terminal_with_picture_in_other_worktree(cwd: &std::path::Path) -> Terminal {
+    spawn_script(
+        cwd,
+        concat!(
+            "printf '❯ make the chart READY\\r\\n\\r\\n",
+            "● Bash(cd ~/repo-b-wt/task; scripts/make.sh .work/out.png)\\r\\n  ⎿  ok\\r\\n\\r\\n● Done.\\r\\n'; ",
+            "sleep 30"
+        ),
+    )
+}
+
+fn spawn_script(cwd: &std::path::Path, script: &str) -> Terminal {
     Terminal::spawn(TerminalSpawnOptions {
         program: "/bin/sh".into(),
         args: vec!["-c".into(), script.into()],
@@ -315,7 +333,7 @@ fn spawn_terminal_accepting_quoted_person_path(cwd: &std::path::Path) -> Termina
 }
 
 struct AwayUploadPictureFixture {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     _hub: horizon_hub::HubHandle,
     local_png: std::path::PathBuf,
     term1: Terminal,
@@ -324,7 +342,7 @@ struct AwayUploadPictureFixture {
     subscriber: SyncSubscriber,
 }
 
-fn start_away_upload_picture_fixture() -> AwayUploadPictureFixture {
+fn start_away_upload_picture_fixture(spawn: fn(&std::path::Path) -> Terminal) -> AwayUploadPictureFixture {
     let dir = tempdir().expect("dir");
     let home_dir = dir.path().join("home");
     let temp_dir = dir.path().join("tmp");
@@ -354,8 +372,8 @@ fn start_away_upload_picture_fixture() -> AwayUploadPictureFixture {
             .to_string()
     });
 
-    let mut term1 = spawn_terminal_accepting_quoted_person_path(&work_dir);
-    let mut term2 = spawn_terminal_accepting_quoted_person_path(&work_dir);
+    let mut term1 = spawn(&work_dir);
+    let mut term2 = spawn(&work_dir);
     let (handle1, handle2) = (term1.sync_handle(), term2.sync_handle());
     wait_until(Duration::from_secs(5), || {
         let _ = term1.process_events();
@@ -425,7 +443,7 @@ fn start_away_upload_picture_fixture() -> AwayUploadPictureFixture {
     });
 
     AwayUploadPictureFixture {
-        _dir: dir,
+        dir,
         _hub: hub,
         local_png,
         term1,
@@ -496,7 +514,7 @@ fn fetch_conversation_picture(
 
 #[test]
 fn sync_conversation_pictures_away_uploaded_quoted_person_message_serves_own_and_refuses_other_panel() {
-    let mut fx = start_away_upload_picture_fixture();
+    let mut fx = start_away_upload_picture_fixture(spawn_terminal_accepting_quoted_person_path);
 
     // Upload a synthetic PNG from the away device to panel-1's private upload folder.
     let upload_file = PanelUploadFile::open(&fx.local_png, true).expect("open synthetic png");
@@ -560,6 +578,61 @@ fn sync_conversation_pictures_away_uploaded_quoted_person_message_serves_own_and
     assert_eq!(
         fetch_conversation_picture(&client, "panel-2", coords2, 2),
         ConversationPictureResult::Failed(ConversationPictureOutcome::NotAllowed)
+    );
+
+    assert!(fx.subscriber.shutdown(Duration::from_secs(2)));
+    assert!(fx.publisher.shutdown(Duration::from_secs(2)));
+}
+
+#[test]
+fn sync_conversation_picture_in_another_worktree_loads_and_opens_as_the_original() {
+    let mut fx = start_away_upload_picture_fixture(spawn_terminal_with_picture_in_other_worktree);
+    let work = fx.dir.path().join("home/repo-b-wt/task/.work");
+    std::fs::create_dir_all(&work).expect("worktree");
+    write_png(&work.join("out.png"), 320, 200, [48, 168, 120, 255]);
+    write_png(&work.join("other.png"), 320, 200, [48, 168, 120, 255]);
+    fx.subscriber.set_conversation_subscriptions(vec![SyncPanelRef {
+        node_id: "node-1".into(),
+        panel_id: "panel-1".into(),
+    }]);
+
+    let path = "~/repo-b-wt/task/.work/out.png";
+    assert!(
+        !fx.term1.sync_handle().contains_output_text(path),
+        "only the document has the joined path"
+    );
+    let asset = horizon_conversation::AssetRef::new(path);
+    let coords = wait_until(Duration::from_secs(10), || {
+        let _ = fx.term1.process_events();
+        let snap = fx.subscriber.remote_conversation("node-1", "panel-1")?;
+        let RemoteConversationStatus::Document(doc) = snap.status else {
+            return None;
+        };
+        doc.blocks.iter().find_map(|block| {
+            let index = find_embed_index_in_block(block, &asset)?;
+            Some((snap.stream_epoch, doc.revision, block.id.line(), index))
+        })
+    });
+    let client = fx.subscriber.conversation_picture_client();
+    match fetch_conversation_picture(&client, "panel-1", coords, 1) {
+        ConversationPictureResult::Ready { original_size, .. } => assert_eq!(original_size, [320, 200]),
+        other @ (ConversationPictureResult::Failed(_) | ConversationPictureResult::Aborted(_)) => {
+            panic!("expected Ready, got {other:?}")
+        }
+    }
+
+    let fetch = |path: &str| {
+        let handle = fx
+            .subscriber
+            .request_panel_file("node-1", "panel-1", path)
+            .expect("request original");
+        wait_until(Duration::from_secs(10), || handle.try_recv())
+    };
+    let original = fetch(path).expect("the original opens");
+    assert_eq!(original.bytes, std::fs::read(work.join("out.png")).expect("picture"));
+    assert_eq!(
+        fetch("~/repo-b-wt/task/.work/other.png").expect_err("the panel never named this file"),
+        horizon_core::sync::PanelFileFetchError::Refused
     );
 
     assert!(fx.subscriber.shutdown(Duration::from_secs(2)));

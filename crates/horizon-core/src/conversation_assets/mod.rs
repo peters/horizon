@@ -8,7 +8,8 @@
 //!   (`panel_cwd`, `attached_files`, `agent_output_dirs`, `panel_upload` for
 //!   this panel's own private Device Sync upload folder, or `agent_sent_files`
 //!   from explicit sent-file markers in an AGENT block of this panel's
-//!   conversation) without following symlinks out of the allowed source or
+//!   conversation, or `places` for a picture in a place that the panel file
+//!   preview of this panel serves) without following symlinks out of the allowed source or
 //!   touching any path outside it.
 //! - Opens the final regular file through the same confined walk and verifies
 //!   handle metadata before reading, refusing directories, FIFOs, sockets, and
@@ -17,6 +18,7 @@
 //!   during header probe and decode.
 
 mod dir_identity;
+mod places;
 mod resolve;
 mod upload;
 mod worker;
@@ -31,7 +33,9 @@ use horizon_conversation::AssetRef;
 use thiserror::Error;
 
 use crate::picture::{MAX_PICTURE_FILE_BYTES, PreviewPicture};
+use crate::sync::PanelFilePolicy;
 
+pub use places::PanelPlaceScope;
 pub use resolve::{MAX_SYMLINK_HOPS, open_resolved_asset, resolve_asset, resolve_asset_for_open};
 pub use upload::PanelUploadScope;
 pub use worker::{ConversationImageClient, ConversationImageWorker, ImageWorkerSubmitRefusal};
@@ -60,6 +64,8 @@ pub struct ConversationAssetRoots {
     ///
     /// Never populated from person blocks, tool output, or quoted blocks.
     pub agent_sent_files: Vec<AssetRef>,
+    /// Places that the panel file preview of this panel serves, for pictures only.
+    pub places: Option<PanelPlaceScope>,
     /// Maximum file size in bytes permitted before reading.
     pub max_bytes: u64,
 }
@@ -72,6 +78,7 @@ impl Default for ConversationAssetRoots {
             agent_output_dirs: Vec::new(),
             panel_upload: None,
             agent_sent_files: Vec::new(),
+            places: None,
             max_bytes: MAX_CONVERSATION_ASSET_BYTES,
         }
     }
@@ -109,6 +116,8 @@ pub struct PanelConversationAssetSource {
     pub agent_output_dirs: Vec<PathBuf>,
     /// Panel-scoped Device Sync upload policy for this panel's own private upload folder.
     pub panel_upload: Option<PanelUploadScope>,
+    /// Places that the panel file preview of this panel serves, for pictures only.
+    pub places: Option<PanelPlaceScope>,
 }
 
 /// Known non-credential artifact, image-cache, and scratch subdirectories for
@@ -198,6 +207,7 @@ impl PanelConversationAssetSource {
             attached_files: Vec::new(),
             agent_output_dirs: Vec::new(),
             panel_upload: None,
+            places: None,
         }
     }
 
@@ -210,6 +220,7 @@ impl PanelConversationAssetSource {
             attached_files,
             agent_output_dirs: Vec::new(),
             panel_upload: None,
+            places: None,
         }
     }
 
@@ -237,6 +248,18 @@ impl PanelConversationAssetSource {
         self
     }
 
+    /// Attach a [`PanelPlaceScope`] to a local panel source.
+    ///
+    /// Has no effect on a [`Self::disallowed`] source, so a transient or synced-mirror panel
+    /// never opens a local file for a path of another computer.
+    #[must_use]
+    pub fn with_places(mut self, places: Option<PanelPlaceScope>) -> Self {
+        if self.allow_local_resolution {
+            self.places = places;
+        }
+        self
+    }
+
     /// Capture the panel-owned asset inputs for one [`crate::Panel`].
     #[must_use]
     pub fn from_panel(panel: &crate::Panel) -> Self {
@@ -244,13 +267,19 @@ impl PanelConversationAssetSource {
     }
 
     /// Capture the panel-owned asset inputs for one [`crate::Panel`] along with
-    /// its private Device Sync upload folder derived from `(node_id, panel.local_id)`.
+    /// its private Device Sync upload folder derived from `(node_id, panel.local_id)`, and the
+    /// places of its file preview when the panel runs on this computer.
     #[must_use]
     pub fn from_panel_for_node(panel: &crate::Panel, node_id: &str) -> Self {
         if panel.transient || panel.terminal().is_some_and(crate::Terminal::is_synced_mirror) {
             return Self::disallowed();
         }
-        Self::from_panel_with_upload(panel, PanelUploadScope::from_env(node_id, &panel.local_id))
+        let policy = PanelFilePolicy::from_env();
+        let upload = PanelUploadScope::from_policy(&policy, node_id, &panel.local_id);
+        let runs_here =
+            panel.kind != crate::PanelKind::Ssh && panel.remote_workspace().is_none() && panel.machine().is_none();
+        Self::from_panel_with_upload(panel, upload)
+            .with_places(runs_here.then(|| PanelPlaceScope::new(policy, node_id, &panel.local_id)))
     }
 
     /// Capture the panel-owned asset inputs for one [`crate::Panel`] with an
@@ -283,6 +312,7 @@ impl PanelConversationAssetSource {
             agent_output_dirs: self.agent_output_dirs.clone(),
             panel_upload: self.panel_upload.clone(),
             agent_sent_files: doc.agent_sent_files.clone(),
+            places: self.places.clone(),
             max_bytes: MAX_CONVERSATION_ASSET_BYTES,
         }
     }

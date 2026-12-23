@@ -23,7 +23,7 @@ mod mirror_quality;
 mod output_coalesce;
 pub(crate) mod pairing_link;
 mod pairing_qr;
-mod panel_file;
+pub(crate) mod panel_file;
 mod panel_file_client;
 mod panel_file_refuse;
 mod panel_file_worker;
