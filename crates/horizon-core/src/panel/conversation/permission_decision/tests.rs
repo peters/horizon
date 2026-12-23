@@ -14,7 +14,16 @@ macro_rules! screen {
 }
 
 fn key(kind: AgentKind, screen: &str, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {
-    let (terminal, _mirror) = Terminal::spawn_synced_mirror(200, 200, 200);
+    key_in_panel(200, kind, screen, decision)
+}
+
+fn key_in_panel(
+    rows: u16,
+    kind: AgentKind,
+    screen: &str,
+    decision: PermissionDecision,
+) -> Result<Vec<u8>, &'static str> {
+    let (terminal, _mirror) = Terminal::spawn_synced_mirror(rows, 200, 200);
     let screen = screen.replace("\\x1b", "\x1b").trim_end().replace('\n', "\r\n");
     terminal.feed_static_bytes(screen.as_bytes());
     // A mirror has no program, so its life is "ended". The agent of these screens runs.
@@ -142,6 +151,19 @@ fn permission_allow_takes_the_option_for_one_request() {
             key(kind, screen, PermissionDecision::Deny),
             Ok(b"\x1b".to_vec()),
             "{name}"
+        );
+    }
+}
+
+#[test]
+fn permission_allow_reads_the_rows_of_a_plan_above_the_panel() {
+    let plan = screen!("claude-2-1-357-plan-long");
+    assert!(plan.lines().count() > 90);
+    for rows in [12, 30] {
+        assert_eq!(
+            key_in_panel(rows, AgentKind::Claude, plan, PermissionDecision::Allow),
+            Ok(b"2".to_vec()),
+            "{rows} rows"
         );
     }
 }

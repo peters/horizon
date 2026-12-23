@@ -1360,7 +1360,15 @@ until validated.
   `DIM`/`Ansi(8 | 240..=250)` style below the command) is separated into
   `PermissionPrompt::description` and rendered outside the code block in
   proportional prose style labelled as `Agent description:` so a command-like
-  description can never read as part of the command. Before painting any
+  description can never read as part of the command. `permission/frame.rs` finds
+  the start of a long Claude Code form. From the end of the terminal it follows
+  only indented rows, empty rows and rules in the first column, at most
+  `FORM_SCAN_LIMIT` (2000) rows, up to the solid opening rule. It also needs
+  both dashed rules. Without this proof, the prompt has only the last
+  `TAIL_SCAN_LIMIT` (80) rows. The proof depends on Claude Code, which indents
+  each row of the payload. An agent process that draws the full screen itself
+  can draw any form. A prompt whose options have no numbers gets no options, so
+  no button can send a key for it. Before painting any
   permission prompt text, `escape_untrusted_display_text` renders C0, DEL, C1,
   bidi override/isolate, and invisible format characters as visible escapes
   (`\xNN` or `\u{NNNN}`) so hidden characters cannot disguise a command, field,

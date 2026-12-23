@@ -240,6 +240,22 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: After **Allow**, Claude Code starts the work and asks before each edit. Auto mode is off. After **Deny**, Claude Code stays in plan mode and changes no file.
 
+   Do the step again with a plan that is longer than the panel. Ask for 40 numbered steps, and make each step longer than one terminal row.
+
+   Result: The results are the same. The option **Yes, and use auto mode** is not selected.
+
+7. Do this step when Claude Code cannot do its safety check in auto mode. Start Claude Code with `--permission-mode auto` on `studio-box` and ask for a command that makes the empty file `auto-check.txt`. If the notice `Auto mode can't check actions in this session` shows, open Conversation view on `studio-box`.
+
+   Result: The card has no answer buttons. It has **Open terminal view**.
+
+   Push `Enter` in Terminal view. The prompt with the options **No** and **Yes** without numbers opens. Look at the card in Conversation view.
+
+   Result: The card shows the tool and the command. It has no answer buttons. The file does not exist.
+
+   Push `Escape` in Terminal view.
+
+   Result: The prompt closes and the file does not exist.
+
 ### 6.13 `SYNC-UI-13` — Non-ASCII UTF-8 input across mirrors (`SYNC-24`)
 
 1. On `desk-viewer` paired with `full` role, focus a mirror terminal and type `æøå ÆØÅ → 日本語 한글`.

@@ -3238,6 +3238,42 @@ The conversation view has a text field below the conversation.
   painter (`mono_text`) that keeps thin `-` and `_` glyphs visible below zoom
   1.0.
 
+#### A Claude Code permission form of any length (CONV-180)
+
+The reader looked for a permission prompt in the last 80 rows only. The form
+of a long plan starts above these rows. The heading of the plan was then not
+there, so the reader took the plan for a command, and **Allow** sent no key. A
+long command lost its card. A long new file lost its name.
+
+- A Claude Code form starts below a solid rule in the first column. It holds
+  its plan, command or diff between two dashed rules in the first column. When
+  the reader finds the solid rule and both dashed rules, the full form is the
+  prompt. Claude Code indents each text row of the form, so the text cannot
+  draw such a rule. The numbered list, the rules, the table or the menu of a
+  plan are thus only text of the plan.
+- The search stops at the first row that starts in the first column and is not
+  a rule. It also stops after 2000 rows, which is the limit of the reader for
+  one read. Without the full frame, the rule with 80 rows applies as before. A
+  plan that is longer than the limit is not a plan approval, and **Allow**
+  stays in the terminal.
+- `permission_tail_lookback_start` includes the form from its solid rule, also
+  before both dashed rules are there. An incremental read thus gives the same
+  document as a full read.
+- When auto mode cannot check an action, Claude Code 2.1.357 shows the options
+  **No** and **Yes** without numbers, with **No** first. The reader accepts
+  this form only with a question, two or more adjacent rows that start with
+  yes or no, exactly one marked row, and the key row with `esc to cancel`. The
+  card has the tool and its detail, but no options, because no single key
+  selects an answer. The person answers in the terminal.
+- One time in a session, Claude Code can first show the notice **Auto mode
+  can't check actions in this session**. It asks for a key and not for a
+  permission for a tool. It stays an unknown prompt with **Open terminal
+  view**.
+
+Limits: Horizon does not register the `Notification` hook of Claude Code. The
+form without numbers and the notice give no `PermissionRequest` hook, so they
+do not set **Needs you**.
+
 #### Codex questions that can wait (CONV-127)
 
 In default mode Codex can ask several questions and keep its main input box
@@ -4963,6 +4999,21 @@ The tests read recorded Codex 0.179.0 screens of 120 and 60 columns. The lock
 and the command center each give an agent overlay, and none of their rows is
 in the reply. The boundary cases are a command center without its heading and
 the same words above a live composer, which stays ready for a message.
+
+For `CONV-180`, run
+`cargo nextest run -p horizon-conversation --test claude_long_forms`. The tests
+read recorded screens of Claude Code 2.1.357.
+`a_plan_of_any_practical_length_is_a_plan` reads plans of 3 to 1900 steps.
+`a_plan_can_hold_its_own_list_rules_and_menu` is the case with text that looks
+like a form. `incremental_and_paged_reads_match_a_full_read` compares the reads
+after each row. The boundary cases are
+`a_plan_beyond_the_search_limit_is_not_a_plan_approval`,
+`a_long_command_with_the_text_of_a_plan_stays_a_command`,
+`a_command_cannot_forge_the_frame_or_the_options_of_a_plan` and
+`rows_that_only_look_like_options_without_numbers_are_not_a_permission`. The
+keys are in `permission_allow_takes_the_option_for_one_request`, and the check
+with the real program is step 6 of
+[`SYNC-UI-12`](../testing/procedures/sync-ui-v2.md).
 
 For a reply with a list and a table, run
 `cargo nextest run -p horizon-conversation --test claude_question_rows`.

@@ -1578,18 +1578,26 @@ local panel and the away devices use the same function.
 - If the prompt does not have exactly one such option, the home sends no key
   for **Allow**. The person chooses in the terminal. An example is the form of
   agy in which the first row is a text field.
+- The options of a Claude Code prompt can have no numbers (`CONV-180`). The
+  home then sends no key for **Allow**, and **Deny** is Escape as usual. Only
+  arrow keys and Enter answer such a prompt with **Yes**. Between the move and
+  Enter, the agent can draw the prompt again and mark a different row. One key
+  cannot do this, so `SYNC-28` keeps one key without Enter.
 - Claude Code, Codex and agy have the buttons. The other agents do not have
   them, because their forms are not measured. The person answers in the
   terminal. The hooks of agy do not report a permission today, so its buttons
   do not show. Its rule applies when such a hook exists. A decision from an older away device gets `PromptStale`.
 
 Limits: the agent can close the prompt between the read and the key. The keys
-were measured with Claude Code 2.1.355 and Codex 0.179.0. For agy 1.6.2 they
+were measured with Claude Code 2.1.355 and 2.1.357 and Codex 0.179.0. For agy 1.6.2 they
 come from the keys that its form shows. A screen permission without a hook
 keeps its own check (`CONV-130`).
 
 Verification: `permission_allow_takes_the_option_for_one_request` and
 `permission_allow_never_takes_an_option_with_a_wider_grant` check the choice.
+The first test also reads recorded screens with a plan, a command and a file
+that are longer than the panel. The boundary is the prompt without numbers:
+**Allow** sends no key and **Deny** sends Escape.
 `sync_decision_answers_the_open_permission_prompt`,
 `sync_decision_without_an_open_permission_prompt_sends_no_key`,
 `sync_allow_without_a_plain_yes_leaves_the_choice_to_the_terminal` and
