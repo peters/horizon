@@ -32,6 +32,7 @@ mod pairing_code;
 mod panel_file;
 mod panel_upload;
 mod prompt_detail;
+mod pull_requests;
 mod push_target;
 mod repo_clone;
 mod sanitize;
@@ -71,6 +72,7 @@ pub use self::pb::{
     home_settings_request::Action as HomeSettingsAction, sync_envelope::Payload as EnvelopePayload, *,
 };
 pub use self::prompt_detail::*;
+pub use self::pull_requests::*;
 pub use self::push_target::*;
 pub use self::repo_clone::*;
 pub use self::sanitize::*;
@@ -120,6 +122,8 @@ pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1: &str = "panel-file-fetch-video-v1";
 /// A home node searches GitHub repositories via its own `gh` and clones them on request of a Full access away device.
 pub const CAPABILITY_REPO_CLONE_V1: &str = "repo-clone-v1";
+/// A home node lists the pull requests of the person signed in to its own `gh` for a Full access away device.
+pub const CAPABILITY_PULL_REQUESTS_V1: &str = "pull-requests-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;

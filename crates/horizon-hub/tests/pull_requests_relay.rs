@@ -1,0 +1,286 @@
+use std::io::ErrorKind;
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+use horizon_hub::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, unix_now_ms};
+use horizon_sync_protocol::{
+    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, DeviceRole, EnvelopePayload, Hello, PROTOCOL_VERSION, Ping,
+    Pong, PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus, PullRequestReview,
+    PullRequestRow, PullRequestState, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
+    pull_request_list_error_reply,
+};
+use tempfile::TempDir;
+use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
+
+type ClientWs = WebSocket<MaybeTlsStream<TcpStream>>;
+const WAIT: Duration = Duration::from_secs(3);
+const NODE: &str = "node-1";
+
+struct Fixture {
+    hub: HubHandle,
+    addr: SocketAddr,
+    tmp: TempDir,
+}
+
+impl Fixture {
+    fn start(change: impl FnOnce(&mut HubConfig)) -> Self {
+        let tmp = TempDir::new().expect("tmp");
+        let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+        change(&mut cfg);
+        let hub = start_hub(&cfg).expect("hub");
+        let addr = hub.local_addr();
+        Self { hub, addr, tmp }
+    }
+
+    fn join(&self, dev: &str, node: &str, role: DeviceRole, capability: &str) -> ClientWs {
+        let token = self.hub.with_store(|s| {
+            s.issue_device(dev, dev, role, node, unix_now_ms())
+                .expect("issue")
+                .bearer_token
+                .to_string()
+        });
+        let req = build_bearer_ws_request(&format!("ws://{}/sync", self.addr), &token).expect("req");
+        let (mut ws, _) = tungstenite::connect(req).expect("connect");
+        if let MaybeTlsStream::Plain(s) = ws.get_ref() {
+            s.set_read_timeout(Some(Duration::from_millis(20)))
+                .expect("read timeout");
+        }
+        let hello = Hello {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: dev.into(),
+            node_id: node.into(),
+            display_name: dev.into(),
+            role: role as i32,
+            capabilities: vec!["line_log_v2".into(), capability.into()],
+            ..Default::default()
+        };
+        send(&mut ws, EnvelopePayload::Hello(hello));
+        let welcome = recv(&mut ws, |p| match p {
+            EnvelopePayload::Welcome(w) => Some(w),
+            _ => None,
+        });
+        assert!(welcome.capabilities.iter().any(|c| c == CAPABILITY_PULL_REQUESTS_V1));
+        ws
+    }
+
+    fn home(&self) -> ClientWs {
+        self.join("dev-node", NODE, DeviceRole::Full, CAPABILITY_PULL_REQUESTS_V1)
+    }
+
+    fn away(&self, dev: &str) -> ClientWs {
+        self.join(dev, "", DeviceRole::Full, CAPABILITY_PULL_REQUESTS_V1)
+    }
+}
+
+fn send(ws: &mut ClientWs, payload: EnvelopePayload) {
+    let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
+    ws.send(Message::Binary(bytes.into())).expect("send");
+}
+
+fn recv<T>(ws: &mut ClientWs, mut pick: impl FnMut(EnvelopePayload) -> Option<T>) -> T {
+    let end = Instant::now() + WAIT;
+    while Instant::now() < end {
+        match ws.read() {
+            Ok(Message::Binary(bytes)) => {
+                let payload = decode_and_sanitize_envelope(&bytes).expect("decode").payload;
+                match payload.expect("payload") {
+                    EnvelopePayload::Ping(Ping { seq, sent_at_ms }) => {
+                        send(ws, EnvelopePayload::Pong(Pong { seq, sent_at_ms }));
+                    }
+                    other => {
+                        if let Some(found) = pick(other) {
+                            return found;
+                        }
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(e) => panic!("socket closed: {e}"),
+        }
+    }
+    panic!("no matching payload in {WAIT:?}");
+}
+
+fn ask(ws: &mut ClientWs, node_id: &str, request_id: u64) {
+    let request = PullRequestListRequest {
+        node_id: node_id.into(),
+        request_id,
+    };
+    send(ws, EnvelopePayload::PullRequestListRequest(request));
+}
+
+fn recv_ask(ws: &mut ClientWs) -> PullRequestListRequest {
+    recv(ws, |p| match p {
+        EnvelopePayload::PullRequestListRequest(req) => Some(req),
+        _ => None,
+    })
+}
+
+fn recv_reply(ws: &mut ClientWs) -> PullRequestListReply {
+    recv(ws, |p| match p {
+        EnvelopePayload::PullRequestListReply(reply) => Some(reply),
+        _ => None,
+    })
+}
+
+fn assert_refused(ws: &mut ClientWs, node_id: &str, request_id: u64, status: PullRequestListStatus) {
+    let expected = pull_request_list_error_reply(node_id, request_id, status);
+    assert_eq!(recv_reply(ws), expected);
+}
+
+fn assert_no_request(ws: &mut ClientWs) {
+    send(ws, EnvelopePayload::Ping(Ping { seq: 99, sent_at_ms: 0 }));
+    recv(ws, |p| match p {
+        EnvelopePayload::Pong(pong) if pong.seq == 99 => Some(()),
+        EnvelopePayload::PullRequestListRequest(req) => panic!("home received {req:?}"),
+        _ => None,
+    });
+}
+
+fn assert_policy_violation(ws: &mut ClientWs) {
+    let code = recv(ws, |p| match p {
+        EnvelopePayload::Error(e) => Some(e.code),
+        _ => None,
+    });
+    assert_eq!(code, "policy_violation");
+}
+
+fn answer(request_id: u64) -> PullRequestListReply {
+    PullRequestListReply {
+        node_id: NODE.into(),
+        request_id,
+        status: PullRequestListStatus::Ok as i32,
+        rows: vec![PullRequestRow {
+            repository: "acme/parking-web".into(),
+            number: 7,
+            title: "Fix the gate".into(),
+            head_branch: "fix/gate".into(),
+            state: PullRequestState::Open as i32,
+            checks: PullRequestChecks::Pending as i32,
+            review: PullRequestReview::Required as i32,
+            updated_ms: 300,
+            finished_ms: 0,
+        }],
+        truncated: true,
+    }
+}
+
+#[test]
+fn sync_pull_requests_hub_relays_per_device_without_store_writes() {
+    let fx = Fixture::start(|_| {});
+    let mut home = fx.home();
+    let mut away_a = fx.away("away-a");
+    let mut away_b = fx.away("away-b");
+    std::thread::sleep(Duration::from_millis(80));
+    let store = rusqlite::Connection::open(fx.tmp.path().join("hub.sqlite")).expect("open sqlite");
+    let version = || -> i64 {
+        store
+            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .expect("data_version")
+    };
+    let before = version();
+
+    // Both devices use the same request ID. The hub keeps them apart.
+    ask(&mut away_a, NODE, 5);
+    let relayed_a = recv_ask(&mut home);
+    ask(&mut away_b, NODE, 5);
+    let relayed_b = recv_ask(&mut home);
+    assert_ne!(relayed_a.request_id, relayed_b.request_id);
+    let loading = pull_request_list_error_reply(NODE, relayed_b.request_id, PullRequestListStatus::Loading);
+    send(&mut home, EnvelopePayload::PullRequestListReply(loading));
+    let full = answer(relayed_a.request_id);
+    send(&mut home, EnvelopePayload::PullRequestListReply(full));
+    assert_refused(&mut away_b, NODE, 5, PullRequestListStatus::Loading);
+    assert_eq!(recv_reply(&mut away_a), answer(5));
+
+    // A second answer to the same request has no route.
+    let late = answer(relayed_a.request_id);
+    send(&mut home, EnvelopePayload::PullRequestListReply(late));
+    ask(&mut away_a, NODE, 6);
+    let relayed = recv_ask(&mut home);
+    send(
+        &mut home,
+        EnvelopePayload::PullRequestListReply(answer(relayed.request_id)),
+    );
+    assert_eq!(recv_reply(&mut away_a).request_id, 6);
+    assert_eq!(version(), before, "the relay wrote to the store");
+}
+
+#[test]
+fn sync_pull_requests_hub_refuses_role_capability_and_absent_home() {
+    let fx = Fixture::start(|_| {});
+    let mut home = fx.home();
+    let mut old_home = fx.join("dev-old", "node-old", DeviceRole::Full, CAPABILITY_REPO_CLONE_V1);
+    let mut viewer = fx.join("viewer", "", DeviceRole::ViewAndApprove, CAPABILITY_PULL_REQUESTS_V1);
+    let mut old_away = fx.join("old-away", "", DeviceRole::Full, CAPABILITY_REPO_CLONE_V1);
+    let mut away = fx.away("away");
+
+    ask(&mut viewer, NODE, 1);
+    assert_refused(&mut viewer, NODE, 1, PullRequestListStatus::RoleDenied);
+    ask(&mut old_away, NODE, 2);
+    assert_refused(&mut old_away, NODE, 2, PullRequestListStatus::Unavailable);
+    ask(&mut away, "node-old", 3);
+    assert_refused(&mut away, "node-old", 3, PullRequestListStatus::Unavailable);
+    ask(&mut away, "node-absent", 4);
+    assert_refused(&mut away, "node-absent", 4, PullRequestListStatus::Unavailable);
+    assert_no_request(&mut home);
+    assert_no_request(&mut old_home);
+
+    // A home disconnect ends the open request.
+    ask(&mut away, NODE, 6);
+    let _ = recv_ask(&mut home);
+    drop(home);
+    assert_refused(&mut away, NODE, 6, PullRequestListStatus::Unavailable);
+}
+
+#[test]
+fn sync_pull_requests_hub_rejects_wrong_direction() {
+    let fx = Fixture::start(|_| {});
+    let mut home = fx.home();
+    let mut away = fx.away("away");
+    send(&mut away, EnvelopePayload::PullRequestListReply(answer(1)));
+    assert_policy_violation(&mut away);
+
+    let mut foreign = answer(1);
+    foreign.node_id = "node-2".into();
+    send(&mut home, EnvelopePayload::PullRequestListReply(foreign));
+    assert_policy_violation(&mut home);
+
+    let mut home = fx.join("dev-3", "node-3", DeviceRole::Full, CAPABILITY_PULL_REQUESTS_V1);
+    ask(&mut home, "node-3", 1);
+    assert_policy_violation(&mut home);
+}
+
+#[test]
+fn sync_pull_requests_hub_replaces_times_out_and_limits_rate() {
+    let fx = Fixture::start(|cfg| {
+        cfg.flush_interval = Duration::from_millis(25);
+        cfg.repo_search_timeout = Duration::from_millis(400);
+        cfg.repo_clone_rate_window = Duration::from_secs(60);
+        cfg.repo_clone_max_requests_per_window = 3;
+    });
+    let mut home = fx.home();
+    let mut away = fx.away("away");
+
+    // The newer request replaces the older one. The late answer to the older one is dropped.
+    ask(&mut away, NODE, 1);
+    let first = recv_ask(&mut home);
+    ask(&mut away, NODE, 2);
+    let second = recv_ask(&mut home);
+    for request in [first, second] {
+        send(
+            &mut home,
+            EnvelopePayload::PullRequestListReply(answer(request.request_id)),
+        );
+    }
+    assert_eq!(recv_reply(&mut away).request_id, 2);
+
+    ask(&mut away, NODE, 3);
+    let _ = recv_ask(&mut home);
+    assert_refused(&mut away, NODE, 3, PullRequestListStatus::Unavailable);
+
+    ask(&mut away, NODE, 4);
+    assert_refused(&mut away, NODE, 4, PullRequestListStatus::Unavailable);
+    assert_no_request(&mut home);
+}

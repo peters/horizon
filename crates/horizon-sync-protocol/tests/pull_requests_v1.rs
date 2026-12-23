@@ -1,0 +1,195 @@
+use horizon_sync_protocol::{
+    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, EnvelopePayload, MAX_FINISHED_PULL_REQUESTS,
+    MAX_FRAME_BYTES, MAX_OPEN_PULL_REQUESTS, MAX_PULL_REQUEST_BRANCH_CHARS, MAX_PULL_REQUEST_ROWS,
+    MAX_PULL_REQUEST_TITLE_CHARS, MAX_REPO_NAME_LEN, MAX_REPO_OWNER_LEN, PullRequestChecks, PullRequestListReply,
+    PullRequestListRequest, PullRequestListStatus, PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope,
+    WireCodecError, decode_and_sanitize_envelope, encode_envelope, has_pull_requests_capability,
+    pull_request_list_error_reply,
+};
+
+fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
+    let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) })?;
+    let env = decode_and_sanitize_envelope(&bytes)?;
+    Ok(env.payload.expect("payload"))
+}
+
+fn roundtrip_reply(reply: PullRequestListReply) -> Result<PullRequestListReply, WireCodecError> {
+    match roundtrip(EnvelopePayload::PullRequestListReply(reply))? {
+        EnvelopePayload::PullRequestListReply(reply) => Ok(reply),
+        other => panic!("unexpected payload: {other:?}"),
+    }
+}
+
+fn row(state: PullRequestState) -> PullRequestRow {
+    let finished = matches!(state, PullRequestState::Merged | PullRequestState::Closed);
+    PullRequestRow {
+        repository: "acme/parking-web".into(),
+        number: 7,
+        title: "Fix the gate".into(),
+        head_branch: "fix/gate".into(),
+        state: state as i32,
+        checks: PullRequestChecks::Passing as i32,
+        review: PullRequestReview::Approved as i32,
+        updated_ms: 300,
+        finished_ms: if finished { 200 } else { 0 },
+    }
+}
+
+fn reply(rows: Vec<PullRequestRow>) -> PullRequestListReply {
+    PullRequestListReply {
+        node_id: "home-1".into(),
+        request_id: 1,
+        status: PullRequestListStatus::Ok as i32,
+        rows,
+        truncated: false,
+    }
+}
+
+fn assert_golden(payload: EnvelopePayload, expected: &[u8]) {
+    let env = SyncEnvelope { payload: Some(payload) };
+    assert_eq!(encode_envelope(&env).expect("encode"), expected);
+    assert_eq!(decode_and_sanitize_envelope(expected).expect("decode"), env);
+}
+
+#[test]
+fn sync_pull_requests_v1_wire_bytes_are_fixed() {
+    let request = PullRequestListRequest {
+        node_id: "n".into(),
+        request_id: 9,
+    };
+    // Field 119, length 5: node_id "n", request_id 9.
+    assert_golden(
+        EnvelopePayload::PullRequestListRequest(request),
+        b"\xba\x07\x05\x0a\x01n\x10\x09",
+    );
+    let reply = PullRequestListReply {
+        node_id: "n".into(),
+        request_id: 9,
+        status: PullRequestListStatus::Ok as i32,
+        rows: vec![PullRequestRow {
+            repository: "a/b".into(),
+            number: 1,
+            title: "t".into(),
+            head_branch: "h".into(),
+            state: PullRequestState::Merged as i32,
+            checks: PullRequestChecks::Failing as i32,
+            review: PullRequestReview::Required as i32,
+            updated_ms: 6,
+            finished_ms: 5,
+        }],
+        truncated: true,
+    };
+    // Field 120, length 34, with one row of 23 bytes.
+    assert_golden(
+        EnvelopePayload::PullRequestListReply(reply),
+        b"\xc2\x07\x22\x0a\x01n\x10\x09\x18\x01\x22\x17\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x28\x01",
+    );
+}
+
+#[test]
+fn sync_pull_requests_v1_roundtrips_each_state() {
+    let rows = [
+        PullRequestState::Open,
+        PullRequestState::Draft,
+        PullRequestState::Merged,
+        PullRequestState::Closed,
+    ]
+    .map(row);
+    let sent = reply(rows.into());
+    assert_eq!(roundtrip_reply(sent.clone()).expect("reply"), sent);
+    assert!(has_pull_requests_capability([CAPABILITY_PULL_REQUESTS_V1]));
+    assert!(!has_pull_requests_capability([CAPABILITY_REPO_CLONE_V1]));
+}
+
+#[test]
+fn sync_pull_requests_v1_removes_controls_and_bounds_text() {
+    let mut dirty = row(PullRequestState::Open);
+    dirty.title = format!(
+        "\u{1b}[31mred\u{7}\nnext\u{9b}{}",
+        "æ".repeat(MAX_PULL_REQUEST_TITLE_CHARS)
+    );
+    dirty.head_branch = format!("a\u{0}{}", "b".repeat(MAX_PULL_REQUEST_BRANCH_CHARS));
+    let clean = roundtrip_reply(reply(vec![dirty])).expect("reply").rows.remove(0);
+    assert!(clean.title.starts_with("[31mred nextæ"), "{}", clean.title);
+    assert_eq!(clean.title.chars().count(), MAX_PULL_REQUEST_TITLE_CHARS);
+    assert_eq!(clean.head_branch.chars().count(), MAX_PULL_REQUEST_BRANCH_CHARS);
+    assert!(!clean.head_branch.contains('\0'));
+}
+
+#[test]
+fn sync_pull_requests_v1_rejects_invalid_rows() {
+    type Change = fn(&mut PullRequestRow);
+    let cases: [(&str, Change); 9] = [
+        ("repository", |r| r.repository = "acme".into()),
+        ("repository path", |r| r.repository = "acme/../web".into()),
+        ("number", |r| r.number = 0),
+        ("no state", |r| r.state = 0),
+        ("unknown state", |r| r.state = 99),
+        ("checks", |r| r.checks = 0),
+        ("review", |r| r.review = 99),
+        ("open with a finish time", |r| r.finished_ms = 1),
+        ("merged without a finish time", |r| {
+            r.state = PullRequestState::Merged as i32;
+        }),
+    ];
+    for (name, change) in cases {
+        let mut bad = row(PullRequestState::Open);
+        change(&mut bad);
+        assert!(roundtrip_reply(reply(vec![bad])).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn sync_pull_requests_v1_rejects_invalid_envelopes() {
+    for (node_id, request_id) in [("", 1), ("home-1", 0), ("bad node", 1)] {
+        let request = PullRequestListRequest {
+            node_id: node_id.into(),
+            request_id,
+        };
+        assert!(roundtrip(EnvelopePayload::PullRequestListRequest(request)).is_err());
+        let mut bad = reply(Vec::new());
+        bad.node_id = node_id.into();
+        bad.request_id = request_id;
+        assert!(roundtrip_reply(bad).is_err());
+    }
+    for status in [0, 99] {
+        let mut bad = reply(Vec::new());
+        bad.status = status;
+        assert!(roundtrip_reply(bad).is_err(), "status {status}");
+    }
+    let loading = pull_request_list_error_reply("home-1", 1, PullRequestListStatus::Loading);
+    assert_eq!(roundtrip_reply(loading.clone()).expect("loading"), loading);
+    let mut with_rows = loading.clone();
+    with_rows.rows = vec![row(PullRequestState::Open)];
+    assert!(roundtrip_reply(with_rows).is_err());
+    let mut truncated = loading;
+    truncated.truncated = true;
+    assert!(roundtrip_reply(truncated).is_err());
+}
+
+#[test]
+fn sync_pull_requests_v1_largest_reply_fits_one_frame() {
+    assert_eq!(
+        MAX_PULL_REQUEST_ROWS,
+        MAX_OPEN_PULL_REQUESTS + MAX_FINISHED_PULL_REQUESTS
+    );
+    let largest = PullRequestRow {
+        repository: format!("{}/{}", "o".repeat(MAX_REPO_OWNER_LEN), "r".repeat(MAX_REPO_NAME_LEN)),
+        number: u64::MAX,
+        title: "🚗".repeat(MAX_PULL_REQUEST_TITLE_CHARS),
+        head_branch: "🚗".repeat(MAX_PULL_REQUEST_BRANCH_CHARS),
+        updated_ms: u64::MAX,
+        finished_ms: u64::MAX,
+        ..row(PullRequestState::Merged)
+    };
+    let full = reply(vec![largest.clone(); MAX_PULL_REQUEST_ROWS]);
+    let bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::PullRequestListReply(full.clone())),
+    })
+    .expect("encode");
+    assert!(bytes.len() < MAX_FRAME_BYTES / 2, "{}", bytes.len());
+    assert_eq!(roundtrip_reply(full.clone()).expect("reply"), full);
+    let mut over = full;
+    over.rows.push(largest);
+    assert!(roundtrip_reply(over).is_err());
+}

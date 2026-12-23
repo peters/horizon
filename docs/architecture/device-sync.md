@@ -2075,13 +2075,43 @@ program can change its screen between the check and the write. The fixed key
 cannot answer a question in that case. The desktops keep the divider without
 an action, because they have the terminal.
 
+### 24. Pull request list of a home (`SYNC-173`, `SYNC-174`)
+
+A person on an away device wants to see their open pull requests and the
+pull requests that merged or closed recently. The away device has no GitHub
+sign-in. The home has one, in `gh`.
+
+**Decision.** The away device asks the home, as it does for a repository
+search:
+
+- Capability `pull-requests-v1` adds `PullRequestListRequest` (field `119`) and
+  `PullRequestListReply` (field `120`). The protocol version does not change.
+- A row has the repository, the number, the title, the head branch, the state,
+  the check state, the review decision, the update time and the finish time.
+  It has no body, no author and no address. A client makes the address from the
+  repository and the number.
+- One reply has the open rows and the finished rows. The client separates them
+  by state, so two views need one request.
+- The hub uses the admission checks, the relay IDs, the time limit and the rate
+  window of repository clone. A second set of limits would let a device send
+  twice as many requests that start `gh` on a home.
+- Only a **Full access** device can ask, because the rows can include private
+  repositories.
+
+**Limits.** A reply has at most 50 open and 100 finished rows. `truncated` tells
+that GitHub has more rows, or withheld some. An away device sees only the
+capabilities of the hub. When the hub has the capability and the home does not,
+the hub answers `UNAVAILABLE`. Titles and branch names are untrusted text. Read
+[the trust boundary](../review/trust-boundaries/sync-pull-requests.md).
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
   status `Pass` in [the sync contract](sync-contract.md).
 - Trust boundaries stay documented and routed in `docs/review/trust-boundaries/`
   (`sync-protocol.md`, `sync-hub.md`, `sync-publisher.md`,
-  `sync-subscriber.md`, `sync-device.md`, `sync-folder-list.md`).
+  `sync-subscriber.md`, `sync-device.md`, `sync-folder-list.md`,
+  `sync-pull-requests.md`).
 - Horizon does not move a home to another computer. The recovery of a home on
   a rented VM is in [the home recovery ADR](home-recovery.md).
 - Automated tests alone are not sufficient when transport, discovery, terminal
@@ -2319,6 +2349,20 @@ and [CV-132](../testing/procedures/conversation-view.md).
   shows the refusal for an older home. The protocol tests refuse a count on a
   block that is not a divider, a count of `0` or above `64`, and a device
   without **Full access**.
+
+### Pull request list of a home (`SYNC-173`, `SYNC-174`)
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -- pull_requests`
+and [the procedure](../testing/procedures/sync-pull-requests.md).
+
+- Normal case: `sync_pull_requests_hub_relays_per_device_without_store_writes`
+  shows that two devices with the same request ID each get their own answer.
+  `sync_pull_requests_v1_wire_bytes_are_fixed` fixes the wire format.
+- Failure and boundary cases:
+  `sync_pull_requests_hub_refuses_role_capability_and_absent_home` shows that
+  the home gets no request from a device that must not ask.
+  `sync_pull_requests_v1_largest_reply_fits_one_frame` encodes 150 rows with
+  the longest text.
 
 ### Browser scroll overlay and CSS viewport input mapping
 
