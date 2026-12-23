@@ -2385,7 +2385,9 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   the sections.
 - Failure and boundary cases:
   `sync_pull_requests_node_summary_reads_prose_only` shows that hidden comments,
-  code and labels do not become a summary, and
+  code and labels do not become a summary,
+  `sync_pull_requests_node_summary_skips_a_text_without_plain_words` shows that
+  a reference or a list of names does not, and
   `sync_pull_requests_node_summary_shortens_a_long_sentence_at_a_word` shows the
   limit.
   `sync_pull_requests_hub_refuses_role_capability_and_absent_home` shows that
