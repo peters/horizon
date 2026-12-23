@@ -5,6 +5,7 @@
 //! and structured discovery helpers for attached file markers, tool calls/results,
 //! and Markdown images.
 
+mod folders;
 mod variables;
 
 use std::collections::HashSet;
@@ -14,7 +15,7 @@ use crate::model::{AgentKind, AssetRef, DocumentLimits, Embed, EmbedKind, ToolCa
 use crate::reader::agent_common::uploads::rejoin_split_upload_paths;
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawDocument, RawParagraph};
-use variables::{ShellVariables, split_assignment};
+use folders::{FolderCommand, ToolDir, ToolDirStack};
 
 /// Supported raster image file extensions (ASCII lowercase, without leading dot).
 ///
@@ -286,71 +287,6 @@ const UNRESOLVED_CHARS: [char; 2] = ['$', '`'];
 /// Characters that make a shell token a pattern instead of one file name.
 const GLOB_CHARS: [char; 6] = ['*', '?', '[', ']', '{', '}'];
 
-/// The folder that a relative path in a tool call names a file in.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-enum ToolDir {
-    /// No `cd` came before: a relative path stays relative to the panel folder.
-    #[default]
-    Panel,
-    /// A `cd` to this literal folder came before.
-    Changed(String),
-    /// A `cd` to a folder that the text does not name literally came before.
-    Unknown,
-}
-
-impl ToolDir {
-    /// The folder after `cd <target>`; `None` is a `cd` without an argument (the home folder).
-    fn change(self, target: Option<&str>) -> Self {
-        let Some(raw) = target else {
-            return Self::Changed("~".to_owned());
-        };
-        let target = raw.trim_end_matches([';', '&', '|', ')']);
-        let unknown = target.is_empty()
-            || target.starts_with('-')
-            || target.contains(['$', '`', '\\'])
-            || target.contains(GLOB_CHARS)
-            || (target.starts_with('~') && target != "~" && !target.starts_with("~/"))
-            || target.split('/').any(|part| part == "..");
-        if unknown {
-            return Self::Unknown;
-        }
-        let target = if target == "/" {
-            target
-        } else {
-            target.trim_end_matches('/')
-        };
-        if target.starts_with('/') || target.starts_with('~') {
-            return Self::Changed(target.to_owned());
-        }
-        match self {
-            Self::Panel => Self::Changed(target.to_owned()),
-            Self::Changed(dir) => Self::Changed(join_tool_path(&dir, target)),
-            Self::Unknown => Self::Unknown,
-        }
-    }
-
-    /// The asset text for `candidate` in this folder, or `None` when the folder is not known.
-    fn locate(&self, candidate: &str) -> Option<String> {
-        if candidate.starts_with('/') || candidate.starts_with("~/") {
-            return Some(candidate.to_owned());
-        }
-        match self {
-            Self::Panel => Some(candidate.to_owned()),
-            Self::Changed(dir) => Some(join_tool_path(dir, candidate)),
-            Self::Unknown => None,
-        }
-    }
-}
-
-fn join_tool_path(dir: &str, path: &str) -> String {
-    let path = path.trim_start_matches("./");
-    if dir.ends_with('/') {
-        format!("{dir}{path}")
-    } else {
-        format!("{dir}/{path}")
-    }
-}
-
 /// Scan the command of a tool call and return the folder that it leaves for its result lines.
 fn scan_tool_argument(text: &str, out: &mut Vec<Embed>, seen: &mut HashSet<String>, limit: usize) -> ToolDir {
     let mut dirs = ToolDirStack::default();
@@ -389,104 +325,6 @@ fn scan_tool_argument(text: &str, out: &mut Vec<Embed>, seen: &mut HashSet<Strin
         dirs.change(command, None);
     }
     dirs.current
-}
-
-/// A shell command that changes the folder of the commands after it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FolderCommand {
-    Cd,
-    Pushd,
-    Popd,
-}
-
-impl FolderCommand {
-    fn parse(command: &str) -> Option<Self> {
-        match command {
-            "cd" => Some(Self::Cd),
-            "pushd" => Some(Self::Pushd),
-            "popd" => Some(Self::Popd),
-            _ => None,
-        }
-    }
-}
-
-/// The folder and the variables of a command, with those that `popd` and the end of a subshell
-/// go back to.
-#[derive(Debug, Default)]
-struct ToolDirStack<'a> {
-    current: ToolDir,
-    pushed: Vec<ToolDir>,
-    variables: ShellVariables<'a>,
-    subshells: Vec<(ToolDir, usize, ShellVariables<'a>)>,
-}
-
-impl<'a> ToolDirStack<'a> {
-    /// Keep the variable of a `NAME=value` token and open the subshells of the token. The value
-    /// of `NAME=$(command)` is not in the text, but its subshell starts and ends like any other.
-    /// An assignment names no picture; the token that uses the variable does.
-    fn enter_token(&mut self, raw_token: &'a str) -> (&'a str, usize) {
-        let (body, closes) = self.enter_subshells(raw_token);
-        if let Some((name, value)) = split_assignment(body) {
-            self.variables.assign(name, value);
-            let command = value.strip_prefix('"').unwrap_or(value);
-            if command.starts_with("$(") {
-                return self.enter_subshells(command);
-            }
-            return ("", closes);
-        }
-        (body, closes)
-    }
-
-    /// Open one subshell for each leading `(` (also after `$`) and return the rest of the
-    /// token with the number of subshells that its trailing `)` close.
-    fn enter_subshells(&mut self, raw_token: &'a str) -> (&'a str, usize) {
-        let body = raw_token
-            .strip_prefix('$')
-            .filter(|token| token.starts_with('('))
-            .unwrap_or(raw_token);
-        let inner = body.trim_start_matches('(');
-        for _ in inner.len()..body.len() {
-            self.subshells
-                .push((self.current.clone(), self.pushed.len(), self.variables.clone()));
-        }
-        let closing = inner.trim_end_matches([';', '&', '|', '"']);
-        let closes = closing.len() - closing.trim_end_matches(')').len();
-        (inner, closes)
-    }
-
-    /// Go back to the folder from before each closed subshell. A `)` without an open
-    /// subshell leaves a folder that the text does not show.
-    fn leave_subshells(&mut self, closes: usize) {
-        for _ in 0..closes {
-            if let Some((dir, pushed, variables)) = self.subshells.pop() {
-                self.current = dir;
-                self.variables = variables;
-                self.pushed.truncate(pushed);
-            } else if self.current != ToolDir::Panel {
-                self.current = ToolDir::Unknown;
-            }
-        }
-    }
-
-    fn change(&mut self, command: FolderCommand, target: Option<&str>) {
-        match (command, target) {
-            (FolderCommand::Cd, target) => self.current = self.current.clone().change(target),
-            (FolderCommand::Pushd, Some(target)) => {
-                self.pushed.push(self.current.clone());
-                self.current = self.current.clone().change(Some(target));
-            }
-            // A bare `pushd` swaps the two top folders of a stack that the text may not show.
-            (FolderCommand::Pushd, None) => {
-                self.pushed.push(self.current.clone());
-                self.current = ToolDir::Unknown;
-            }
-            (FolderCommand::Popd, _) => self.popd(),
-        }
-    }
-
-    fn popd(&mut self) {
-        self.current = self.pushed.pop().unwrap_or(ToolDir::Unknown);
-    }
 }
 
 fn scan_tool_preview_line(line: &str, dir: &ToolDir, out: &mut Vec<Embed>, seen: &mut HashSet<String>, limit: usize) {
