@@ -1,6 +1,6 @@
 use super::super::{Attention, AttentionBoard, TerminalStateObservation, next_attention_target};
 use super::{ledger, target};
-use crate::agent_work::{BlockedCause, BlockedKind, HookEvent, TurnLedger, TurnState};
+use crate::agent_work::{BlockedCause, BlockedKind, HookEvent, TurnLedger, TurnState, WaitNotification};
 use crate::{PanelAgentState, PanelId};
 use horizon_conversation::{InterruptMarker, InterruptMarkerKind, PermissionPromptForm, QuestionCardForm};
 
@@ -395,6 +395,76 @@ fn elicitation_and_unrecognised_prompts_stay_needs_you_forever_under_fallback() 
     ));
     assert!(!perm_board.reconcile_terminal_state("claude", idle_observation(), 3_600_000));
     assert_eq!(perm_board.state("claude"), Attention::NeedsYou);
+}
+
+/// A panel whose tool call waits, as reported by a `Notification` event at 6 200 ms.
+fn notified(notification: WaitNotification) -> (AttentionBoard, TurnLedger) {
+    let hook = |name: &str, tool: Option<&str>, notification: Option<WaitNotification>| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some("p1".into()),
+        hook_event_name: name.into(),
+        tool_name: tool.map(Into::into),
+        tool_use_id: tool.map(|_| "bash-1".into()),
+        notification_type: notification,
+        ..HookEvent::default()
+    };
+    let mut board = AttentionBoard::default();
+    let mut claude = TurnLedger::default();
+    claude.apply(&hook("UserPromptSubmit", None, None), 100);
+    claude.apply(&hook("PreToolUse", Some("Bash"), None), 200);
+    board.observe_ledger("claude", &claude, 200);
+    assert_eq!(board.state("claude"), Attention::Working);
+
+    // The marker of an earlier turn is still on the screen.
+    let mut earlier = interrupted_observation(InterruptMarkerKind::ToolInterrupted, 10);
+    earlier.settled = false;
+    assert!(!board.reconcile_terminal_state("claude", earlier, 300));
+
+    claude.apply(&hook("Notification", None, Some(notification)), 6_200);
+    assert!(board.observe_ledger("claude", &claude, 6_200));
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+    (board, claude)
+}
+
+#[test]
+fn a_prompt_from_a_notification_clears_after_its_screen_closes_without_a_hook() {
+    for notification in [WaitNotification::PermissionPrompt, WaitNotification::AgentNeedsInput] {
+        for form in [
+            PermissionPromptForm::Unknown,
+            PermissionPromptForm::Parsed {
+                option_count: 3,
+                has_default: true,
+            },
+        ] {
+            let (mut board, claude) = notified(notification);
+            // A quiet screen alone does not end the wait.
+            assert!(!reconcile_after_fresh_read(&mut board, "claude", &claude, 7_000, 7_010));
+            assert_eq!(board.state("claude"), Attention::NeedsYou);
+
+            let mut open = idle_observation();
+            open.panel_state = PanelAgentState::PermissionOpen(form);
+            assert!(!board.reconcile_terminal_state("claude", open, 7_100));
+            assert_eq!(board.state("claude"), Attention::NeedsYou);
+            assert!(reconcile_after_fresh_read(&mut board, "claude", &claude, 7_200, 7_210));
+            assert_eq!(board.state("claude"), Attention::Idle);
+        }
+    }
+}
+
+#[test]
+fn a_notice_that_the_reader_does_not_know_clears_on_the_interrupt_marker_of_its_answer() {
+    let (mut board, claude) = notified(WaitNotification::AgentNeedsInput);
+    let earlier = interrupted_observation(InterruptMarkerKind::ToolInterrupted, 10);
+    assert!(!reconcile_obs_after_fresh_read(
+        &mut board, "claude", &claude, earlier, 7_000, 7_010
+    ));
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+
+    let answered = interrupted_observation(InterruptMarkerKind::ToolInterrupted, 20);
+    assert!(reconcile_obs_after_fresh_read(
+        &mut board, "claude", &claude, answered, 7_200, 7_210
+    ));
+    assert_eq!(board.state("claude"), Attention::Idle);
 }
 
 #[test]

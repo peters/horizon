@@ -26,6 +26,8 @@ use crate::{PanelAgentState, PanelId};
 enum ObservedBlockerScreen {
     Question,
     Permission,
+    /// A prompt that the person answers in the terminal, with or without options that the reader knows.
+    AnyPermission,
 }
 
 /// Maps a recorded [`BlockedKind`] to the screen state the conversation reader
@@ -39,6 +41,7 @@ const fn clearable_blocker_screen(kind: BlockedKind) -> Option<ObservedBlockerSc
     match kind {
         BlockedKind::PermissionRequest => Some(ObservedBlockerScreen::Permission),
         BlockedKind::QuestionTool => Some(ObservedBlockerScreen::Question),
+        BlockedKind::TerminalPrompt => Some(ObservedBlockerScreen::AnyPermission),
         BlockedKind::Elicitation => None,
     }
 }
@@ -279,6 +282,7 @@ struct Panel {
     idle_confirm: IdleConfirm,
     saw_question_screen: bool,
     saw_permission_screen: bool,
+    saw_any_permission_screen: bool,
     last_seen_interrupt_line: Option<u64>,
     turn_baseline_interrupt_line: Option<u64>,
 }
@@ -321,6 +325,7 @@ impl Panel {
             idle_confirm: IdleConfirm::None,
             saw_question_screen: false,
             saw_permission_screen: false,
+            saw_any_permission_screen: false,
             last_seen_interrupt_line: None,
             turn_baseline_interrupt_line: None,
         }
@@ -377,6 +382,7 @@ impl Panel {
         self.idle_confirm = IdleConfirm::None;
         self.saw_question_screen = false;
         self.saw_permission_screen = false;
+        self.saw_any_permission_screen = false;
     }
 
     fn reset_turn(&mut self) {
@@ -455,8 +461,9 @@ impl Panel {
                 self.idle_confirm = IdleConfirm::None;
                 false
             }
-            PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed { .. }) => {
-                self.saw_permission_screen = true;
+            PanelAgentState::PermissionOpen(form) => {
+                self.saw_any_permission_screen = true;
+                self.saw_permission_screen |= matches!(form, PermissionPromptForm::Parsed { .. });
                 self.idle_confirm = IdleConfirm::None;
                 false
             }
@@ -466,14 +473,16 @@ impl Panel {
                 let saw_matching = match required {
                     ObservedBlockerScreen::Question => self.saw_question_screen,
                     ObservedBlockerScreen::Permission => self.saw_permission_screen,
+                    ObservedBlockerScreen::AnyPermission => {
+                        self.saw_any_permission_screen || self.fresh_interrupt(observation).is_some()
+                    }
                 };
                 if !saw_matching {
                     self.idle_confirm = IdleConfirm::None;
                 }
                 saw_matching
             }
-            PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown)
-            | PanelAgentState::WaitingForInput
+            PanelAgentState::WaitingForInput
             | PanelAgentState::Working
             | PanelAgentState::OverlayOpen
             | PanelAgentState::Starting
@@ -485,12 +494,16 @@ impl Panel {
         }
     }
 
-    fn matches_working_reconcile(&mut self, observation: TerminalStateObservation) -> bool {
-        let fresh_evidence = observation.interrupt_marker.filter(|marker| {
+    /// The interrupt marker that the program wrote after the last hook event.
+    fn fresh_interrupt(&self, observation: TerminalStateObservation) -> Option<InterruptMarker> {
+        observation.interrupt_marker.filter(|marker| {
             self.turn_baseline_interrupt_line
                 .is_none_or(|baseline| marker.line_id > baseline)
-        });
-        match (observation.panel_state, fresh_evidence) {
+        })
+    }
+
+    fn matches_working_reconcile(&mut self, observation: TerminalStateObservation) -> bool {
+        match (observation.panel_state, self.fresh_interrupt(observation)) {
             (PanelAgentState::WaitingForInput, Some(marker))
                 if observation.settled && !observation.terminal_working && !observation.title_working =>
             {

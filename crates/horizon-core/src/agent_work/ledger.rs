@@ -5,6 +5,10 @@ use sha2::{Digest, Sha256};
 use super::TurnState;
 use super::repository::{RawSessionGitFacts, clean_branch_name, parse_pull_request_number};
 
+mod notification;
+
+pub use notification::WaitNotification;
+
 /// Normalized lifecycle input. Adapters must omit prompt/tool contents.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct HookEvent {
@@ -29,6 +33,9 @@ pub struct HookEvent {
     /// tool are open in parallel.
     #[serde(default, rename = "tool_input", deserialize_with = "optional_tool_input_fingerprint")]
     pub tool_input_fingerprint: Option<u64>,
+    /// The wait that a `Notification` event reports. Any other type is absent.
+    #[serde(default, deserialize_with = "optional")]
+    pub notification_type: Option<WaitNotification>,
     /// Whether an automatic reviewer handles this `PermissionRequest` instead
     /// of the person. Set by the hook process after reading the transcript;
     /// never deserialized from untrusted hook stdin.
@@ -226,6 +233,9 @@ pub enum BlockedKind {
     /// An MCP elicitation form (`Elicitation` hook), which the conversation
     /// reader does not parse.
     Elicitation,
+    /// A prompt that no other hook announced (`Notification` hook), such as a
+    /// permission prompt without numbers. The person answers it in the terminal.
+    TerminalPrompt,
 }
 
 /// A matching Stop closes only its own prompt. Missing identifiers never
@@ -563,6 +573,7 @@ impl TurnLedger {
             _ if self.turn_closed => return false,
             "PermissionRequest" if event.reviewed_by_agent => {}
             "PermissionRequest" => self.block_on_permission(event),
+            "Notification" => return self.block_on_notification(event),
             "Elicitation" => self.block_on(
                 event.tool_use_id.as_deref(),
                 BlockedCause::Question,
@@ -832,7 +843,7 @@ impl TurnLedger {
             self.pending_causes.push((id.clone(), cause));
         }
         if let Some((_, existing)) = self.pending_kinds.iter_mut().find(|(pending, _)| pending == &id) {
-            if matches!(*existing, BlockedKind::PermissionRequest) {
+            if matches!(*existing, BlockedKind::PermissionRequest | BlockedKind::TerminalPrompt) {
                 *existing = kind;
             }
         } else {

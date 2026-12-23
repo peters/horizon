@@ -686,6 +686,47 @@ panel.
    Result: After the interrupt, the row shows **Done** or **Idle**, not
    **Working**.
 
+### 6.13 A13: Claude Code prompt that only a notification reports
+
+1. Start the candidate on a workspace `Alpha` with one stand-in `Claude` panel
+   and a workspace `Beta` with one `Shell` panel. Click `Beta`.
+
+   Result: `Beta` is the active workspace.
+
+2. Send `UserPromptSubmit`, then `PreToolUse` with tool name `Bash` and a tool
+   ID, for the `Claude` panel.
+
+   Result: The row shows **Working**.
+
+3. Send `Notification` with `notification_type` set to `idle_prompt`.
+
+   Result: The row keeps **Working**.
+
+4. Send `Notification` with `notification_type` set to `permission_prompt`.
+
+   Result: The row shows **Needs you**.
+
+5. Send `PostToolUse` with the tool ID of step 2. Then send the notification of
+   step 4 again.
+
+   Result: The row shows **Working** after each event.
+
+6. Do steps 2 and 4 again with `agent_needs_input`, and then send `Stop`.
+
+   Result: The row shows **Needs you**, and then **Done**.
+
+7. If a real `Claude` with auto mode is available and its check of actions is
+   not available, start a turn that runs a `Bash` command. Do not press a key
+   for 10 seconds.
+
+   Result: The notice **Auto mode can't check actions in this session** shows,
+   and the row shows **Needs you**.
+
+8. Press `Enter`, wait until **No** and **Yes** show, and press `Esc`.
+
+   Result: The row keeps **Needs you** while the prompt is open. After `Esc`
+   the row shows **Idle** or **Done**.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -742,6 +783,10 @@ panel.
 - 6.12 shows **Working** while a `Claude` turn that a message from another
   session started after `Stop` runs main agent tools, keeps the work record at
   `finished`, and shows **Done** after the next `Stop` or an interrupt.
+- 6.13 shows **Needs you** for a prompt that only a `Notification` event
+  reports, and clears it when the tool ends, when the turn ends, or when the
+  operator closes the prompt. A notification of another type or after the end
+  of the tool changes nothing.
 
 ## 8. Cleanup
 
