@@ -5,6 +5,7 @@ use serde::Deserialize;
 use super::*;
 
 const OPENED: u64 = 1_000;
+const NO_ALERT: [u64; 0] = [];
 
 /// Runs the engine one time for each second with one question that stays open, and gives the seconds
 /// after the question when an alert went out.
@@ -33,12 +34,12 @@ fn alert_seconds(engine_owner: Option<&str>, last: u64, present: impl Fn(u64) ->
 #[test]
 fn only_the_owner_of_the_target_holds_an_alert() {
     assert_eq!(alert_seconds(Some(OWNER), 4_000, |_| vec![OTHER]), [20]);
-    assert!(alert_seconds(Some(OWNER), 4_000, |_| vec![OWNER, OTHER]).is_empty());
+    assert_eq!(alert_seconds(Some(OWNER), 4_000, |_| vec![OWNER, OTHER]), NO_ALERT);
 }
 
 #[test]
 fn a_target_without_an_owner_keeps_the_rule_for_each_away_device() {
-    assert!(alert_seconds(None, 4_000, |_| vec![OTHER]).is_empty());
+    assert_eq!(alert_seconds(None, 4_000, |_| vec![OTHER]), NO_ALERT);
     assert_eq!(alert_seconds(None, 4_000, |_| vec![]), [20]);
 }
 
@@ -62,7 +63,7 @@ fn an_alert_goes_out_soon_after_the_owner_went_away() {
 fn a_short_drop_of_the_owner_gives_no_alert_and_a_later_end_gives_one() {
     let short_drops = |now: u64| (100..105).contains(&now) || (110..119).contains(&now);
     let present = move |now: u64| if short_drops(now) { vec![] } else { vec![OWNER] };
-    assert!(alert_seconds(Some(OWNER), 4_000, present).is_empty());
+    assert_eq!(alert_seconds(Some(OWNER), 4_000, present), NO_ALERT);
 
     let away_later = move |now: u64| if now >= 200 { vec![] } else { present(now) };
     assert_eq!(alert_seconds(Some(OWNER), 4_000, away_later), [210]);
@@ -107,7 +108,7 @@ fn a_new_registration_moves_the_owner_and_keeps_waiting_deliveries() {
     );
 
     engine.handle_register(sample_register(None), OWNER);
-    assert!(engine.persisted.pending_deliveries.is_empty(), "another sealing key");
+    assert_eq!(engine.persisted.pending_deliveries.len(), 0, "another sealing key");
 }
 
 /// `PushTarget` of the versions before the owner.
