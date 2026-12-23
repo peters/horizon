@@ -1,17 +1,135 @@
-//! Relay of `pull-requests-v1`. It uses the request tables, the admission and the rate limit of repository clones.
+//! Relay of `pull-requests-v1` and `pull-request-pictures-v1`. Both use the request tables, the admission and the rate
+//! limit of repository clones.
 
+use std::fmt::Debug;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_PULL_REQUESTS_V1, EnvelopePayload, PullRequestListReply, PullRequestListRequest, PullRequestListStatus,
-    pull_request_list_error_reply,
+    CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1, EnvelopePayload, PullRequestListReply,
+    PullRequestListRequest, PullRequestListStatus, PullRequestPictureReply, PullRequestPictureRequest,
+    PullRequestPictureStatus, pull_request_list_error_reply, pull_request_picture_error_reply,
 };
 
-use super::{ActiveRequestRelay, Admission, admit_capable_request, log_repo_clone_failure};
+use super::{
+    ActiveRequestRelay, Admission, RepoCloneRelayState, RequestTable, admit_capable_request, log_repo_clone_failure,
+};
 use crate::server::HubState;
 
-pub(super) fn handle_request(st: &mut HubState, cid: u64, mut req: PullRequestListRequest, now: Instant) -> bool {
-    let refusal = match admit_capable_request(st, cid, &req.node_id, CAPABILITY_PULL_REQUESTS_V1, now) {
+/// One kind of request from a device and its reply from a home.
+trait Exchange {
+    type Status: Copy + Debug;
+    const CAPABILITY: &'static str;
+    const OPERATION: &'static str;
+    const ROLE_DENIED: Self::Status;
+    const UNAVAILABLE: Self::Status;
+
+    fn table(relays: &mut RepoCloneRelayState) -> &mut RequestTable;
+    fn refusal(node_id: &str, request_id: u64, status: Self::Status) -> EnvelopePayload;
+}
+
+struct List;
+
+impl Exchange for List {
+    type Status = PullRequestListStatus;
+    const CAPABILITY: &'static str = CAPABILITY_PULL_REQUESTS_V1;
+    const OPERATION: &'static str = "pull_request_list";
+    const ROLE_DENIED: Self::Status = PullRequestListStatus::RoleDenied;
+    const UNAVAILABLE: Self::Status = PullRequestListStatus::Unavailable;
+
+    fn table(relays: &mut RepoCloneRelayState) -> &mut RequestTable {
+        &mut relays.pull_requests
+    }
+
+    fn refusal(node_id: &str, request_id: u64, status: Self::Status) -> EnvelopePayload {
+        EnvelopePayload::PullRequestListReply(pull_request_list_error_reply(node_id, request_id, status))
+    }
+}
+
+struct Picture;
+
+impl Exchange for Picture {
+    type Status = PullRequestPictureStatus;
+    const CAPABILITY: &'static str = CAPABILITY_PULL_REQUEST_PICTURES_V1;
+    const OPERATION: &'static str = "pull_request_picture";
+    const ROLE_DENIED: Self::Status = PullRequestPictureStatus::RoleDenied;
+    const UNAVAILABLE: Self::Status = PullRequestPictureStatus::Unavailable;
+
+    fn table(relays: &mut RepoCloneRelayState) -> &mut RequestTable {
+        &mut relays.pull_request_pictures
+    }
+
+    fn refusal(node_id: &str, request_id: u64, status: Self::Status) -> EnvelopePayload {
+        EnvelopePayload::PullRequestPictureReply(pull_request_picture_error_reply(node_id, request_id, status))
+    }
+}
+
+pub(super) fn handle_list_request(st: &mut HubState, cid: u64, req: PullRequestListRequest, now: Instant) -> bool {
+    let (node_id, request_id) = (req.node_id.clone(), req.request_id);
+    relay_request::<List>(st, cid, &node_id, request_id, now, |relay_id| {
+        EnvelopePayload::PullRequestListRequest(PullRequestListRequest {
+            request_id: relay_id,
+            ..req
+        })
+    })
+}
+
+pub(super) fn handle_picture_request(
+    st: &mut HubState,
+    cid: u64,
+    req: PullRequestPictureRequest,
+    now: Instant,
+) -> bool {
+    let (node_id, request_id) = (req.node_id.clone(), req.request_id);
+    relay_request::<Picture>(st, cid, &node_id, request_id, now, |relay_id| {
+        EnvelopePayload::PullRequestPictureRequest(PullRequestPictureRequest {
+            request_id: relay_id,
+            ..req
+        })
+    })
+}
+
+pub(super) fn handle_list_reply(st: &mut HubState, owned: Option<&str>, reply: PullRequestListReply) -> bool {
+    let status = reply.status();
+    let failure = (!matches!(status, PullRequestListStatus::Ok | PullRequestListStatus::Loading)).then_some(status);
+    let (node_id, relay_id) = (reply.node_id.clone(), reply.request_id);
+    relay_reply::<List>(st, owned, &node_id, relay_id, failure, |request_id| {
+        EnvelopePayload::PullRequestListReply(PullRequestListReply { request_id, ..reply })
+    })
+}
+
+pub(super) fn handle_picture_reply(st: &mut HubState, owned: Option<&str>, reply: PullRequestPictureReply) -> bool {
+    let status = reply.status();
+    let is_expected = matches!(
+        status,
+        PullRequestPictureStatus::Ok | PullRequestPictureStatus::Loading | PullRequestPictureStatus::None
+    );
+    let failure = (!is_expected).then_some(status);
+    let (node_id, relay_id) = (reply.node_id.clone(), reply.request_id);
+    relay_reply::<Picture>(st, owned, &node_id, relay_id, failure, |request_id| {
+        EnvelopePayload::PullRequestPictureReply(PullRequestPictureReply { request_id, ..reply })
+    })
+}
+
+pub(super) fn sweep_expired(st: &mut HubState, now: Instant, limit: Duration) {
+    let is_expired = |relay: &ActiveRequestRelay| now.saturating_duration_since(relay.started_at) >= limit;
+    fail_matching::<List>(st, is_expired);
+    fail_matching::<Picture>(st, is_expired);
+}
+
+pub(super) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
+    fail_matching::<List>(st, |relay| relay.node_id == node_id);
+    fail_matching::<Picture>(st, |relay| relay.node_id == node_id);
+}
+
+fn relay_request<E: Exchange>(
+    st: &mut HubState,
+    cid: u64,
+    node_id: &str,
+    request_id: u64,
+    now: Instant,
+    to_home: impl FnOnce(u64) -> EnvelopePayload,
+) -> bool {
+    let refusal = match admit_capable_request(st, cid, node_id, E::CAPABILITY, now) {
         Admission::Allowed {
             dev_id,
             client_info,
@@ -22,99 +140,86 @@ pub(super) fn handle_request(st: &mut HubState, cid: u64, mut req: PullRequestLi
                 client_conn_id: cid,
                 client_device_id: dev_id,
                 client_info,
-                client_request_id: req.request_id,
-                node_id: req.node_id.clone(),
+                client_request_id: request_id,
+                node_id: node_id.to_owned(),
                 started_at: now,
             };
-            st.repo_clones.pull_requests.insert(relay_id, relay);
-            req.request_id = relay_id;
+            E::table(&mut st.repo_clones).insert(relay_id, relay);
             let queued = st
                 .sessions
                 .get_mut(&owner_cid)
-                .is_some_and(|slot| slot.try_push_control(EnvelopePayload::PullRequestListRequest(req)));
-            if !queued && let Some(relay) = st.repo_clones.pull_requests.remove(relay_id) {
-                push_unavailable(st, &relay);
+                .is_some_and(|slot| slot.try_push_control(to_home(relay_id)));
+            if !queued && let Some(relay) = E::table(&mut st.repo_clones).remove(relay_id) {
+                push_unavailable::<E>(st, &relay);
             }
             return true;
         }
-        Admission::RoleDenied => PullRequestListStatus::RoleDenied,
-        Admission::Unavailable => PullRequestListStatus::Unavailable,
+        Admission::RoleDenied => E::ROLE_DENIED,
+        Admission::Unavailable => E::UNAVAILABLE,
         Admission::PolicyViolation => return false,
         Admission::MissingSession => return true,
     };
-    push_error(st, cid, &req.node_id, req.request_id, refusal);
+    push_error::<E>(st, cid, node_id, request_id, refusal);
     true
 }
 
-pub(super) fn handle_reply(st: &mut HubState, owned: Option<&str>, mut reply: PullRequestListReply) -> bool {
-    if owned != Some(reply.node_id.as_str()) {
+fn relay_reply<E: Exchange>(
+    st: &mut HubState,
+    owned: Option<&str>,
+    node_id: &str,
+    relay_id: u64,
+    failure: Option<E::Status>,
+    to_device: impl FnOnce(u64) -> EnvelopePayload,
+) -> bool {
+    if owned != Some(node_id) {
         return false;
     }
-    let table = &mut st.repo_clones.pull_requests;
+    let table = E::table(&mut st.repo_clones);
     let asked_this_node = table
         .by_relay_id
-        .get(&reply.request_id)
-        .is_some_and(|relay| relay.node_id == reply.node_id);
+        .get(&relay_id)
+        .is_some_and(|relay| relay.node_id == node_id);
     if !asked_this_node {
         return true;
     }
-    let Some(relay) = table.remove(reply.request_id) else {
+    let Some(relay) = table.remove(relay_id) else {
         return true;
     };
-    let status = reply.status();
-    if !matches!(status, PullRequestListStatus::Ok | PullRequestListStatus::Loading) {
+    if let Some(status) = failure {
         log_repo_clone_failure(
             &relay.client_device_id,
             &relay.client_info,
-            &reply.node_id,
+            node_id,
             relay.client_request_id,
-            "pull_request_list",
+            E::OPERATION,
             status,
         );
     }
     if let Some(slot) = st.sessions.get_mut(&relay.client_conn_id) {
-        reply.request_id = relay.client_request_id;
-        slot.push_control(EnvelopePayload::PullRequestListReply(reply));
+        slot.push_control(to_device(relay.client_request_id));
     }
     true
 }
 
-pub(super) fn sweep_expired(st: &mut HubState, now: Instant, limit: Duration) {
-    fail_matching(st, |relay| now.saturating_duration_since(relay.started_at) >= limit);
-}
-
-pub(super) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
-    fail_matching(st, |relay| relay.node_id == node_id);
-}
-
-fn fail_matching(st: &mut HubState, pred: impl FnMut(&ActiveRequestRelay) -> bool) {
-    for relay in st.repo_clones.pull_requests.drain_matching(pred) {
-        push_unavailable(st, &relay);
+fn fail_matching<E: Exchange>(st: &mut HubState, pred: impl FnMut(&ActiveRequestRelay) -> bool) {
+    for relay in E::table(&mut st.repo_clones).drain_matching(pred) {
+        push_unavailable::<E>(st, &relay);
     }
 }
 
-fn push_unavailable(st: &mut HubState, relay: &ActiveRequestRelay) {
-    push_error(
+fn push_unavailable<E: Exchange>(st: &mut HubState, relay: &ActiveRequestRelay) {
+    push_error::<E>(
         st,
         relay.client_conn_id,
         &relay.node_id,
         relay.client_request_id,
-        PullRequestListStatus::Unavailable,
+        E::UNAVAILABLE,
     );
 }
 
-fn push_error(st: &mut HubState, client_cid: u64, node_id: &str, request_id: u64, status: PullRequestListStatus) {
+fn push_error<E: Exchange>(st: &mut HubState, client_cid: u64, node_id: &str, request_id: u64, status: E::Status) {
     if let Some(slot) = st.sessions.get_mut(&client_cid) {
-        log_repo_clone_failure(
-            &slot.device_id,
-            &slot.client,
-            node_id,
-            request_id,
-            "pull_request_list",
-            status,
-        );
-        slot.push_control(EnvelopePayload::PullRequestListReply(pull_request_list_error_reply(
-            node_id, request_id, status,
-        )));
+        log_repo_clone_failure(&slot.device_id, &slot.client, node_id, request_id, E::OPERATION, status);
+        slot.push_control(E::refusal(node_id, request_id, status));
     }
 }

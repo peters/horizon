@@ -1,6 +1,6 @@
 ---
 procedure: sync-pull-requests
-feature: Device Sync pull request list of a home (pull-requests-v1)
+feature: Device Sync pull request list and pictures of a home (pull-requests-v1, pull-request-pictures-v1)
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -12,13 +12,14 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that the `pull-requests-v1` wire contract accepts only
-valid messages, that the hub relays them with its limits, and that a home
-answers from one `gh` call.
+This procedure proves that the `pull-requests-v1` and `pull-request-pictures-v1`
+wire contracts accept only valid messages, that the hub relays them with its
+limits, and that a home answers from one `gh` call. It also proves that the home
+gets a picture only from GitHub, and sends a small copy of it.
 
 ## 2. Applicability
 
-- Candidate: any build that changes the `pull-requests-v1` messages, their
+- Candidate: any build that changes the messages of these capabilities, their
   validation, the hub relay, the home service or the shared `gh` runner.
 - Platforms: Linux and macOS, automated checks only.
 - This procedure does not test: a view of the list. Horizon desktop has none.
@@ -27,7 +28,8 @@ answers from one `gh` call.
 
 This procedure runs automated tests only. It does not change settings, paired
 devices or files outside the build directory. It does not connect to GitHub.
-A stand-in program replaces `gh`.
+A stand-in program replaces `gh`, and a server on the same computer replaces the
+picture host.
 
 ## 4. Equipment and preconditions
 
@@ -47,12 +49,13 @@ A stand-in program replaces `gh`.
 1. Run the protocol tests:
 
    ```bash
-   cargo nextest run --locked -p horizon-sync-protocol --test pull_requests_v1
+   cargo nextest run --locked -p horizon-sync-protocol --test pull_requests_v1 --test pull_request_pictures_v1
    ```
 
-   Result: All six tests pass. They prove the wire bytes of envelope fields
-   `119` and `120`, the round trip of each state, the text limits, the refusal
-   of invalid values, and that the largest reply fits in one frame.
+   Result: All nine tests pass. They prove the wire bytes of envelope fields
+   `119` to `122`, the round trip of each state, the text limits, the refusal
+   of invalid values, that the largest list fits in one frame, and that only an
+   `OK` reply has a picture.
 
 ### 6.2 PR-LIST-02: Hub relay checks
 
@@ -62,10 +65,10 @@ A stand-in program replaces `gh`.
    cargo nextest run --locked -p horizon-hub --test pull_requests_relay
    ```
 
-   Result: All four tests pass. They prove the route to the device that asked,
+   Result: All six tests pass. They prove the route to the device that asked,
    the refusals for the role, the capability and an absent home, the direction
    checks, the replacement of an older request, the time limit, the rate limit,
-   and zero writes to the store.
+   zero writes to the store, and a picture request beside an open list request.
 
 ### 6.3 PR-LIST-03: Home service checks
 
@@ -75,11 +78,13 @@ A stand-in program replaces `gh`.
    cargo nextest run --locked -p horizon-core -- sync_pull_requests_node
    ```
 
-   Result: All 11 tests pass. They prove the conversion of each state, the
+   Result: All 19 tests pass. They prove the conversion of each state, the
    order, the 14-day limit, the mark for an incomplete list, one `gh` call for
    many requests, and the status and the wait after a failure. They also prove
    which sentence of a description becomes the summary, that code, hidden
-   comments and lists of names do not, and the length limit.
+   comments and lists of names do not, and the length limit. The picture tests
+   prove the only permitted host, the size of the copy, one job for one version
+   of a pull request, the limit of three jobs, and the wait after a failure.
 
 2. Run the tests of the repository list, which uses the same `gh` runner:
 

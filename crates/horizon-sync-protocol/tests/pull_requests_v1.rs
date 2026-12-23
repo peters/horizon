@@ -33,6 +33,7 @@ fn row(state: PullRequestState) -> PullRequestRow {
         updated_ms: 300,
         finished_ms: if finished { 200 } else { 0 },
         summary: "The gate opens again.".into(),
+        has_picture: true,
     }
 }
 
@@ -78,13 +79,14 @@ fn sync_pull_requests_v1_wire_bytes_are_fixed() {
             updated_ms: 6,
             finished_ms: 5,
             summary: "s".into(),
+            has_picture: true,
         }],
         truncated: true,
     };
-    // Field 120, length 37, with one row of 26 bytes.
+    // Field 120, length 39, with one row of 28 bytes.
     assert_golden(
         EnvelopePayload::PullRequestListReply(reply),
-        b"\xc2\x07\x25\x0a\x01n\x10\x09\x18\x01\x22\x1a\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x28\x01",
+        b"\xc2\x07\x27\x0a\x01n\x10\x09\x18\x01\x22\x1c\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x58\x01\x28\x01",
     );
 }
 

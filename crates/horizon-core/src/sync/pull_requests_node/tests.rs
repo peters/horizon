@@ -43,6 +43,7 @@ fn sync_pull_requests_node_maps_states_checks_and_reviews() {
     let mut draft = node(1, "OPEN", "2026-03-10T10:00:04Z", None);
     draft["isDraft"] = json!(true);
     draft["title"] = json!("Fix\u{1b}[31m the\nlayout");
+    draft["body"] = json!("![Gate](https://github.com/user-attachments/assets/1b2c)");
     let mut open = Vec::from([draft]);
     let states = [
         (2, "SUCCESS", "APPROVED"),
@@ -66,6 +67,7 @@ fn sync_pull_requests_node_maps_states_checks_and_reviews() {
 
     assert!(!list.truncated);
     assert_eq!(list.rows[1].summary, "Describes change 2 here.");
+    assert_eq!((list.rows[0].has_picture, list.rows[1].has_picture), (true, false));
     let states: Vec<_> = list
         .rows
         .iter()

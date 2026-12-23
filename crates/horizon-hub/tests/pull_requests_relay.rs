@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
-    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, DeviceRole, EnvelopePayload, Hello, PROTOCOL_VERSION, Ping,
-    Pong, PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus, PullRequestReview,
-    PullRequestRow, PullRequestState, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
-    pull_request_list_error_reply,
+    CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, DeviceRole,
+    EnvelopePayload, Hello, PROTOCOL_VERSION, Ping, Pong, PullRequestChecks, PullRequestListReply,
+    PullRequestListRequest, PullRequestListStatus, PullRequestPictureReply, PullRequestPictureRequest,
+    PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope,
+    decode_and_sanitize_envelope, encode_envelope, pull_request_list_error_reply, pull_request_picture_error_reply,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -33,6 +34,10 @@ impl Fixture {
     }
 
     fn join(&self, dev: &str, node: &str, role: DeviceRole, capability: &str) -> ClientWs {
+        self.join_with(dev, node, role, &[capability])
+    }
+
+    fn join_with(&self, dev: &str, node: &str, role: DeviceRole, capabilities: &[&str]) -> ClientWs {
         let token = self.hub.with_store(|s| {
             s.issue_device(dev, dev, role, node, unix_now_ms())
                 .expect("issue")
@@ -51,7 +56,7 @@ impl Fixture {
             node_id: node.into(),
             display_name: dev.into(),
             role: role as i32,
-            capabilities: vec!["line_log_v2".into(), capability.into()],
+            capabilities: ["line_log_v2"].iter().chain(capabilities).map(|&c| c.into()).collect(),
             ..Default::default()
         };
         send(&mut ws, EnvelopePayload::Hello(hello));
@@ -162,6 +167,7 @@ fn answer(request_id: u64) -> PullRequestListReply {
             updated_ms: 300,
             finished_ms: 0,
             summary: "The gate opens again.".into(),
+            has_picture: true,
         }],
         truncated: true,
     }
@@ -284,4 +290,96 @@ fn sync_pull_requests_hub_replaces_times_out_and_limits_rate() {
     ask(&mut away, NODE, 4);
     assert_refused(&mut away, NODE, 4, PullRequestListStatus::Unavailable);
     assert_no_request(&mut home);
+}
+
+fn ask_picture(ws: &mut ClientWs, request_id: u64) {
+    let request = PullRequestPictureRequest {
+        node_id: NODE.into(),
+        request_id,
+        repository: "acme/parking-web".into(),
+        number: 7,
+    };
+    send(ws, EnvelopePayload::PullRequestPictureRequest(request));
+}
+
+fn recv_picture_ask(ws: &mut ClientWs) -> PullRequestPictureRequest {
+    recv(ws, |p| match p {
+        EnvelopePayload::PullRequestPictureRequest(req) => Some(req),
+        _ => None,
+    })
+}
+
+fn recv_picture(ws: &mut ClientWs) -> PullRequestPictureReply {
+    recv(ws, |p| match p {
+        EnvelopePayload::PullRequestPictureReply(reply) => Some(reply),
+        _ => None,
+    })
+}
+
+fn picture(request_id: u64) -> PullRequestPictureReply {
+    PullRequestPictureReply {
+        node_id: NODE.into(),
+        request_id,
+        status: PullRequestPictureStatus::Ok as i32,
+        jpeg: vec![0xff, 0xd8, 0xff, 0xe0],
+    }
+}
+
+#[test]
+fn sync_pull_requests_hub_relays_a_picture_beside_an_open_list_request() {
+    let fx = Fixture::start(|_| {});
+    let both = &[CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1];
+    let mut home = fx.join_with("dev-node", NODE, DeviceRole::Full, both);
+    let mut away = fx.join_with("away", "", DeviceRole::Full, both);
+
+    ask(&mut away, NODE, 5);
+    let list = recv_ask(&mut home);
+    ask_picture(&mut away, 5);
+    let relayed = recv_picture_ask(&mut home);
+    assert_ne!(relayed.request_id, list.request_id);
+    assert_eq!((relayed.repository.as_str(), relayed.number), ("acme/parking-web", 7));
+    send(
+        &mut home,
+        EnvelopePayload::PullRequestPictureReply(picture(relayed.request_id)),
+    );
+    assert_eq!(recv_picture(&mut away), picture(5));
+    send(
+        &mut home,
+        EnvelopePayload::PullRequestListReply(answer(list.request_id)),
+    );
+    assert_eq!(recv_reply(&mut away), answer(5));
+
+    // A home disconnect ends the open request.
+    ask_picture(&mut away, 6);
+    let _ = recv_picture_ask(&mut home);
+    drop(home);
+    let gone = pull_request_picture_error_reply(NODE, 6, PullRequestPictureStatus::Unavailable);
+    assert_eq!(recv_picture(&mut away), gone);
+}
+
+#[test]
+fn sync_pull_requests_hub_refuses_a_picture_by_role_capability_and_direction() {
+    let fx = Fixture::start(|_| {});
+    let pictures = CAPABILITY_PULL_REQUEST_PICTURES_V1;
+    // This home lists pull requests, but does not send pictures.
+    let mut home = fx.home();
+    let mut viewer = fx.join("viewer", "", DeviceRole::ViewAndApprove, pictures);
+    let mut away = fx.join("away", "", DeviceRole::Full, pictures);
+
+    for (ws, status) in [
+        (&mut viewer, PullRequestPictureStatus::RoleDenied),
+        (&mut away, PullRequestPictureStatus::Unavailable),
+    ] {
+        ask_picture(ws, 1);
+        assert_eq!(recv_picture(ws), pull_request_picture_error_reply(NODE, 1, status));
+    }
+    send(&mut home, EnvelopePayload::Ping(Ping { seq: 98, sent_at_ms: 0 }));
+    recv(&mut home, |p| match p {
+        EnvelopePayload::Pong(pong) if pong.seq == 98 => Some(()),
+        EnvelopePayload::PullRequestPictureRequest(req) => panic!("home received {req:?}"),
+        _ => None,
+    });
+
+    send(&mut away, EnvelopePayload::PullRequestPictureReply(picture(1)));
+    assert_policy_violation(&mut away);
 }

@@ -786,10 +786,11 @@ trust boundary.
   away sessions). Device revocation removes the entries and sends
   `RepoCloneCancel` to the home (even if the device already disconnected).
 
-## Pull request list relay (`pull-requests-v1`)
+## Pull request list and picture relay (`pull-requests-v1`, `pull-request-pictures-v1`)
 
 `crates/horizon-hub/src/repo_clone/pull_requests.rs` relays
-`PullRequestListRequest` and `PullRequestListReply` in RAM only. It uses the
+`PullRequestListRequest`, `PullRequestListReply`, `PullRequestPictureRequest`
+and `PullRequestPictureReply` in RAM only. It uses the
 admission checks, the relay IDs, the search time limit and the rate window of
 the repository clone relay. Read
 `docs/review/trust-boundaries/sync-pull-requests.md` for the trust boundary.

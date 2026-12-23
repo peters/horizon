@@ -2125,6 +2125,39 @@ sentence can be technical or can describe the problem and not the result.
 Titles, branch names and summaries are untrusted text. Read
 [the trust boundary](../review/trust-boundaries/sync-pull-requests.md).
 
+### 25. Picture of a pull request (`SYNC-176`..`SYNC-178`)
+
+A picture shows a visible change faster than a title does. Authors put it in the
+description of the pull request. The away device has no GitHub sign-in, and
+GitHub does not serve these pictures without one.
+
+**Decision.** The away device asks the home for one picture at a time:
+
+- Capability `pull-request-pictures-v1` adds `PullRequestPictureRequest` (field
+  `121`) and `PullRequestPictureReply` (field `122`). A list row has the new field
+  `has_picture`. Thus a device asks only for a picture that exists. The pictures
+  are not in the list, because 150 of them do not fit in one frame.
+- The picture is the first one in the description that a person uploaded to
+  GitHub. A picture on a different host does not count, because the home must not
+  connect to a host that the text of a pull request selects.
+- The home asks GitHub for the rendered description of that pull request. GitHub
+  writes a signed address in it, which is valid for some minutes. Thus the
+  download needs no token, and Horizon does not read the token of `gh`.
+- The home makes a JPEG copy of at most 960 pixels a side and 256 KiB. The device
+  gets a small file of one known format, and the home does the decoding with
+  limits. An animation gives its first frame.
+- The home keeps the copies in memory while the pull request is in the list and
+  has the same update time. It writes no file.
+- A job takes some seconds. The home answers `LOADING`, and the device asks
+  again, as for the list. At most three jobs run at a time.
+- The hub uses the relay of the list with a second table, so that an open picture
+  request does not replace an open list request.
+
+**Limits.** A video has no picture. The first picture is not always the best one.
+A copy is lost when the home stops. When GitHub changes the host of its uploads,
+the reply is `NONE` until Horizon knows the new host. When no quality gives a
+file within the limit, the reply is `FAILED`.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -2396,6 +2429,27 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   shows the statuses for a missing, signed-out and failed `gh`.
   `sync_pull_requests_v1_largest_reply_fits_one_frame` encodes 150 rows with
   the longest text.
+
+### Picture of a pull request (`SYNC-176`..`SYNC-178`)
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- pull_requests`
+and [the procedure](../testing/procedures/sync-pull-requests.md).
+
+- Normal case: `sync_pull_requests_hub_relays_a_picture_beside_an_open_list_request`
+  shows that both requests of one device get their answers.
+  `sync_pull_requests_picture_v1_wire_bytes_are_fixed` fixes the wire format.
+  `sync_pull_requests_node_picture_is_kept_until_the_pull_request_changes` shows
+  one GitHub call for one version of a pull request.
+- Failure and boundary cases:
+  `sync_pull_requests_node_picture_address_must_be_at_the_github_origin` refuses
+  each other host and scheme.
+  `sync_pull_requests_node_picture_needs_a_listed_pull_request_with_a_picture`
+  shows that a request for another pull request starts nothing.
+  `sync_pull_requests_node_picture_failure_waits_before_the_next_try` shows that
+  the home does not follow a redirect and does not repeat a failure at once.
+  `sync_pull_requests_node_picture_errors_do_not_contain_the_signed_address`
+  examines the text of a failure.
+  `sync_pull_requests_node_picture_copy_is_small_and_opaque` shows the size limit.
 
 ### Browser scroll overlay and CSS viewport input mapping
 

@@ -1,9 +1,10 @@
-//! Wire bounds, validation, sanitization, and error reply builder for `pull-requests-v1`.
+//! Wire bounds, validation, sanitization, and error reply builders for `pull-requests-v1` and `pull-request-pictures-v1`.
 
 use crate::sanitize::ensure;
 use crate::{
     CAPABILITY_PULL_REQUESTS_V1, ProtocolValidationError, PullRequestChecks, PullRequestListReply,
-    PullRequestListRequest, PullRequestListStatus, PullRequestReview, PullRequestRow, PullRequestState, sanitize_label,
+    PullRequestListRequest, PullRequestListStatus, PullRequestPictureReply, PullRequestPictureRequest,
+    PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState, sanitize_label,
     validate_repo_name_with_owner, validate_sync_id,
 };
 
@@ -24,6 +25,12 @@ pub const MAX_PULL_REQUEST_BRANCH_CHARS: usize = 255;
 
 /// Maximum character length of a sanitized [`PullRequestRow::summary`].
 pub const MAX_PULL_REQUEST_SUMMARY_CHARS: usize = 240;
+
+/// Maximum size of [`PullRequestPictureReply::jpeg`]. A reply with it uses a quarter of a frame.
+pub const MAX_PULL_REQUEST_PICTURE_BYTES: usize = 256 * 1024;
+
+/// The first bytes of each JPEG file.
+const JPEG_START: [u8; 3] = [0xff, 0xd8, 0xff];
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
 use ProtocolValidationError as VErr;
@@ -53,6 +60,21 @@ pub fn pull_request_list_error_reply(
         status: status as i32,
         rows: Vec::new(),
         truncated: false,
+    }
+}
+
+/// Build a non-`Ok` [`PullRequestPictureReply`] without a picture.
+#[must_use]
+pub fn pull_request_picture_error_reply(
+    node_id: impl Into<String>,
+    request_id: u64,
+    status: PullRequestPictureStatus,
+) -> PullRequestPictureReply {
+    PullRequestPictureReply {
+        node_id: node_id.into(),
+        request_id,
+        status: status as i32,
+        jpeg: Vec::new(),
     }
 }
 
@@ -117,5 +139,41 @@ pub(crate) fn sanitize_pull_request_list_reply(mut reply: PullRequestListReply) 
     for row in &mut reply.rows {
         sanitize_pull_request_row(row)?;
     }
+    Ok(reply)
+}
+
+pub(crate) fn sanitize_pull_request_picture_request(
+    req: PullRequestPictureRequest,
+) -> VResult<PullRequestPictureRequest> {
+    validate_sync_id(&req.node_id, "pull_request_picture_request.node_id")?;
+    ensure(
+        req.request_id > 0,
+        VErr::InvalidPayload("pull_request_picture_request.request_id"),
+    )?;
+    validate_repo_name_with_owner(&req.repository, "pull_request_picture_request.repository")?;
+    ensure(
+        req.number > 0,
+        VErr::InvalidPayload("pull_request_picture_request.number"),
+    )?;
+    Ok(req)
+}
+
+pub(crate) fn sanitize_pull_request_picture_reply(reply: PullRequestPictureReply) -> VResult<PullRequestPictureReply> {
+    validate_sync_id(&reply.node_id, "pull_request_picture_reply.node_id")?;
+    ensure(
+        reply.request_id > 0,
+        VErr::InvalidPayload("pull_request_picture_reply.request_id"),
+    )?;
+    let has_valid_picture = match reply.status() {
+        PullRequestPictureStatus::Unspecified => {
+            return Err(VErr::InvalidPayload("pull_request_picture_reply.status"));
+        }
+        PullRequestPictureStatus::Ok => reply.jpeg.starts_with(&JPEG_START),
+        _ => reply.jpeg.is_empty(),
+    };
+    ensure(
+        has_valid_picture && reply.jpeg.len() <= MAX_PULL_REQUEST_PICTURE_BYTES,
+        VErr::InvalidPayload("pull_request_picture_reply.jpeg"),
+    )?;
     Ok(reply)
 }

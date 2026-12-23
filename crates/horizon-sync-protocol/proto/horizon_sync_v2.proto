@@ -1607,6 +1607,8 @@ message PullRequestRow {
   uint64 finished_ms = 9;
   // One plain sentence from the description. Empty when the description has none, or from an older home.
   string summary = 10;
+  // The description has a picture that the home can send. Always false from an older home.
+  bool has_picture = 11;
 }
 
 // Home-node or hub reply to a `PullRequestListRequest`.
@@ -1618,6 +1620,37 @@ message PullRequestListReply {
   repeated PullRequestRow rows = 4;
   // The list is not complete: GitHub has more rows, or withheld some.
   bool truncated = 5;
+}
+
+// Delivery status carried on `PullRequestPictureReply`.
+enum PullRequestPictureStatus {
+  PULL_REQUEST_PICTURE_STATUS_UNSPECIFIED = 0;
+  PULL_REQUEST_PICTURE_STATUS_OK = 1;
+  // The home gets this or another picture now. The away device sends the request again.
+  PULL_REQUEST_PICTURE_STATUS_LOADING = 2;
+  // The description has no picture that the home can send.
+  PULL_REQUEST_PICTURE_STATUS_NONE = 3;
+  // The home could not get the picture, or the pull request is not in the last list of the home.
+  PULL_REQUEST_PICTURE_STATUS_FAILED = 4;
+  PULL_REQUEST_PICTURE_STATUS_ROLE_DENIED = 5;
+  PULL_REQUEST_PICTURE_STATUS_UNAVAILABLE = 6;
+}
+
+// Away-device request for the first picture in the description of a listed pull request.
+message PullRequestPictureRequest {
+  string node_id = 1;
+  uint64 request_id = 2;
+  string repository = 3;
+  uint64 number = 4;
+}
+
+// Home-node or hub reply to a `PullRequestPictureRequest`.
+message PullRequestPictureReply {
+  string node_id = 1;
+  uint64 request_id = 2;
+  PullRequestPictureStatus status = 3;
+  // A small JPEG copy that the home made. Empty unless the status is `OK`.
+  bytes jpeg = 4;
 }
 
 // Delivery outcome carried on `RepoCloneProbeReply`.
@@ -2042,5 +2075,7 @@ message SyncEnvelope {
     // Capability-gated by `pull-requests-v1`.
     PullRequestListRequest pull_request_list_request = 119;
     PullRequestListReply pull_request_list_reply = 120;
+    PullRequestPictureRequest pull_request_picture_request = 121;
+    PullRequestPictureReply pull_request_picture_reply = 122;
   }
 }
