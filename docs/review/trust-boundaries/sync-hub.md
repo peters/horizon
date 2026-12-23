@@ -18,7 +18,9 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
 `crates/horizon-hub/src/self_revoke.rs`,
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
+`crates/horizon-hub/src/session/connection.rs`,
 `crates/horizon-hub/src/session/input_status.rs`,
+`crates/horizon-hub/src/session/writer.rs`,
 `deploy/horizon-hub/horizon-hub.service`,
 `deploy/horizon-hub/Caddyfile`, `deploy/horizon-hub/install-hub.sh`, and
 `deploy/horizon-hub/provision-hetzner.sh`. In `crates/horizon-core/src/sync/home.rs`,
@@ -161,6 +163,18 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `HubHandle::revoke_device`), sends `DeviceSelfRevokeResult` (field `71`), and
   closes every session of that `device_id`. A second request or a request after
   a home revoke closes cleanly with no side effect.
+- **A peer that does not read cannot hold a session or fill the memory.** The
+  peer decides when it reads, so each write of a session can wait
+  ([decision 25](../../architecture/device-sync.md#25-back-pressure-in-a-session-of-the-hub-sync-176)).
+  When the socket accepts no byte for `silence_timeout` while bytes wait, the
+  session ends, also when the peer continues to send. `SessionWriter` holds one
+  collected step, and the WebSocket buffer holds at most 2 MiB, with the answers
+  to the WebSocket pings of the peer. The queues of the `SessionSlot` keep their
+  limits. A session that ends after a revoke, a stop or a refused frame drops the
+  frames that did not start, and it closes within 250 ms. This does not remove
+  the bytes that the operating system accepted before the revoke: they can still
+  arrive. A peer that reads some bytes in each `silence_timeout` keeps one of
+  the `MAX_CONCURRENT_SESSIONS` places, as an active peer does.
 
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 

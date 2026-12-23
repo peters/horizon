@@ -2158,6 +2158,44 @@ A copy is lost when the home stops. When GitHub changes the host of its uploads,
 the reply is `NONE` until Horizon knows the new host. When no quality gives a
 file within the limit, the reply is `FAILED`.
 
+### 25. Back pressure in a session of the hub (`SYNC-176`)
+
+Each session of the hub has one thread that writes and reads. Before this
+decision, a write waited for the peer. During that time the hub read nothing
+from the peer. When the link stood still for some seconds, the write failed and
+the session ended, although the link came back. A new session costs a new
+handshake and a new catch-up, on the link that is already slow.
+
+**Decision.** The session thread never waits for the peer in a write:
+
+- After the handshake the socket does not block. `SessionWriter`
+  (`crates/horizon-hub/src/session/writer.rs`) holds the frames that the socket
+  did not accept yet. A socket that accepts no more bytes is not an error. The
+  session tries again on each turn of its loop, and it reads between the tries.
+- The session takes the next output from its queues only when the writer is
+  empty. The order of the frames stays the same. The latest screen replaces an
+  older one in the queue until the last moment.
+- The session ends when the socket accepts no byte for the silence limit
+  (25 seconds) while bytes wait. The limit counts bytes and not frames, because
+  a large frame can take longer than the limit on a slow link that works. The
+  hub also ends a session that sends nothing for the same time, as before.
+- A `Ping` that is due during a blocked write goes out one time after it.
+- A session that ends drops the frames that did not start. It then has
+  250 milliseconds to complete the frame that started, to send the last frame
+  and to close. A peer that does not read cannot delay a revoke or a stop.
+
+A second thread for the writes would also keep the reads free. It would need a
+lock around the WebSocket, because an answer to a WebSocket ping is a write of
+the read side.
+
+**Limits.** The writer holds one collected step. The socket buffer of the
+session holds at most 2 MiB. Output that waits stays in the queues of the
+session with their own limits. When the control queue is full (512 entries), the
+hub drops more replies, as before. A peer that reads some bytes in each silence
+limit keeps its session. The bytes that the operating system accepted before a
+revoke can still arrive. During the handshake the socket blocks, with the
+handshake time limit. The wire format does not change.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -2450,6 +2488,31 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   `sync_pull_requests_node_picture_errors_do_not_contain_the_signed_address`
   examines the text of a failure.
   `sync_pull_requests_node_picture_copy_is_small_and_opaque` shows the size limit.
+
+### Back pressure in a session of the hub (`SYNC-176`)
+
+Run `cargo nextest run -p horizon-hub -E 'test(back_pressure::) + test(session::writer::) + test(session::connection::)'`.
+The tests in `back_pressure` use a proxy that stops or delays the bytes. For a
+real link with gaps, do
+[CONVO-LINK-05](../testing/procedures/sync-conversation-poor-link.md#55-convo-link-05-keep-one-session-through-short-gaps).
+
+- Normal case: `a_stalled_link_keeps_the_session_and_each_frame` stops the link
+  for 5 seconds. The session stays, and each page arrives one time and in order.
+  `the_hub_reads_input_and_pings_while_its_write_waits` shows that input gets to
+  the home within 500 milliseconds during a blocked write.
+  `a_slow_reader_keeps_its_session` has a frame that takes longer than the
+  silence limit.
+- Failure and boundary cases:
+  `a_client_that_never_reads_ends_after_the_silence_limit` shows the limit for a
+  peer that sends pings and does not read.
+  `revoke_ends_a_session_whose_write_waits`,
+  `stop_ends_a_session_whose_write_waits` and
+  `a_refused_frame_ends_a_session_whose_write_waits` show the short end.
+  `a_session_with_a_blocked_write_waits_in_the_poll` counts the turns of the
+  loop, so that a blocked write does not use the processor.
+  `a_websocket_keeps_a_frame_that_the_socket_did_not_accept` and
+  `a_websocket_does_not_keep_a_frame_above_its_buffer_limit` fix the rules of
+  the WebSocket library that the writer needs.
 
 ### Browser scroll overlay and CSS viewport input mapping
 

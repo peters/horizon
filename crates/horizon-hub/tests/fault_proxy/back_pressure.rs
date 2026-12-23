@@ -1,0 +1,288 @@
+//! A link that stands still for some seconds does not end a session, and the
+//! hub reads from a client while it still has bytes to write to it.
+
+use horizon_hub::HubHandle;
+use horizon_sync_protocol::{ClientInput, ClientInputPayload, Ping};
+use tempfile::TempDir;
+
+use super::*;
+
+const PAGE_LINES: u32 = 512;
+const LINE_BYTES: usize = 500;
+/// 64 pages of 250 KiB are more than the socket buffers of Linux and macOS hold.
+const PAGES: u64 = 64;
+/// The link is full when the hub could write no byte for this time.
+const LINK_FULL_AFTER: Duration = Duration::from_millis(500);
+const HANDLED_WITHIN: Duration = Duration::from_millis(500);
+
+struct BusyLink {
+    hub: HubHandle,
+    proxy: FaultProxy,
+    node: WebSocket<TcpStream>,
+    viewer: WebSocket<TcpStream>,
+    lines: Vec<String>,
+    pings: u64,
+    _tmp: TempDir,
+}
+
+impl BusyLink {
+    fn start(silence: Duration) -> Self {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut cfg = fast_hub_config(tmp.path().join("hub.sqlite"));
+        cfg.silence_timeout = silence;
+        cfg.retention = RetentionPolicy::new(PAGE_LINES as usize, 1024 * 1024);
+        let hub = start_hub(&cfg).expect("start hub");
+        let proxy = FaultProxy::start(hub.local_addr());
+        let (tok_a, _, tok_v) = issue_trio(&hub);
+
+        let (mut node, _) = connect_peer(hub.local_addr(), &tok_a, "dev-a", DeviceRole::Full, "node-a");
+        send_payload(
+            &mut node,
+            EnvelopePayload::NodePublish(sample_publish("node-a", "ws-a", &["pa-1"], 1)),
+        );
+        let lines: Vec<String> = (0..PAGE_LINES)
+            .map(|i| format!("{i:08}{}", "x".repeat(LINE_BYTES - 8)))
+            .collect();
+        let batch = LineLogBatch {
+            node_id: "node-a".into(),
+            panel_id: "pa-1".into(),
+            epoch: 1,
+            base_line_no: 0,
+            start_line_no: 0,
+            lines: lines.clone(),
+        };
+        send_payload(&mut node, EnvelopePayload::LineLogBatch(batch));
+        let stored = recv_until(&mut node, Duration::from_secs(5), |p| {
+            matches!(p, EnvelopePayload::PanelSyncRequest(r)
+                if r.cursors.iter().any(|c| c.acked_line_no == u64::from(PAGE_LINES)))
+        });
+        assert!(stored.is_some(), "the hub must store the lines");
+
+        let (viewer, _) = connect_peer(proxy.listen_addr, &tok_v, "dev-v", DeviceRole::Full, "");
+        // Shorter than the delay of a slow link: a read must not wait for a complete page,
+        // because the viewer sends no ping while it waits.
+        viewer
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(10)))
+            .expect("read timeout");
+        Self {
+            hub,
+            proxy,
+            node,
+            viewer,
+            lines,
+            pings: 0,
+            _tmp: tmp,
+        }
+    }
+
+    fn request_pages(&mut self) {
+        for request_id in 1..=PAGES {
+            let request = ScrollbackPageRequest {
+                node_id: "node-a".into(),
+                panel_id: "pa-1".into(),
+                epoch: 1,
+                end_line_no_exclusive: u64::MAX,
+                limit: PAGE_LINES,
+                request_id,
+            };
+            send_payload(&mut self.viewer, EnvelopePayload::ScrollbackPageRequest(request));
+        }
+    }
+
+    /// Stops the way to the viewer and returns when the hub can write no more.
+    /// The result is the time when the last byte arrived at the proxy.
+    fn stall_until_full(&mut self) -> Instant {
+        self.proxy.ctrl.stall_downstream.store(true, Ordering::Release);
+        self.request_pages();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let (mut unread, mut changed_at) = (0, Instant::now());
+        while unread == 0 || changed_at.elapsed() < LINK_FULL_AFTER {
+            assert!(Instant::now() < deadline, "the link must fill");
+            let current = self.unread_from_hub();
+            if current != unread {
+                (unread, changed_at) = (current, Instant::now());
+            }
+            self.ping();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        changed_at
+    }
+
+    fn unread_from_hub(&self) -> usize {
+        let held = self.proxy.ctrl.held_sockets.lock().expect("held sockets");
+        let hub_side = held.last().expect("a proxied connection");
+        let mut buf = vec![0u8; 4 * PROXY_RECEIVE_BUFFER];
+        hub_side.peek(&mut buf).unwrap_or(0)
+    }
+
+    /// A closed session refuses the write; the tests look at `hub_closed` for that.
+    fn ping(&mut self) {
+        self.pings += 1;
+        let ping = EnvelopePayload::Ping(Ping {
+            seq: self.pings,
+            sent_at_ms: unix_now_ms(),
+        });
+        let bytes = encode_envelope(&SyncEnvelope { payload: Some(ping) }).expect("encode");
+        let _ = self.viewer.send(Message::Binary(bytes.into()));
+    }
+
+    /// Sends pings until the hub closes the socket. `None` means that it did not in `limit`.
+    fn closed_within(&mut self, limit: Duration) -> Option<Duration> {
+        let started = Instant::now();
+        while started.elapsed() < limit {
+            if self.proxy.ctrl.hub_closed.load(Ordering::Acquire) {
+                return Some(started.elapsed());
+            }
+            self.ping();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    }
+
+    /// Adds the ids of the pages that arrive in `limit`, and checks that each page is complete.
+    fn read_pages(&mut self, ids: &mut Vec<u64>, limit: Duration) {
+        let lines = &self.lines;
+        recv_until(&mut self.viewer, limit, |p| {
+            match p {
+                EnvelopePayload::ScrollbackPageResponse(page) => {
+                    assert!(page.lines == *lines, "page {} must be complete", page.request_id);
+                    ids.push(page.request_id);
+                }
+                EnvelopePayload::Welcome(_) => panic!("the session must be the same"),
+                _ => {}
+            }
+            ids.len() as u64 == PAGES
+        });
+    }
+
+    fn assert_only_a_prefix_arrives(&mut self) {
+        self.proxy.set_half_open(false);
+        let mut ids = Vec::new();
+        self.read_pages(&mut ids, Duration::from_secs(10));
+        assert!((ids.len() as u64) < PAGES, "no page may follow after the end");
+        assert_eq!(ids, page_ids(ids.len() as u64));
+    }
+}
+
+fn page_ids(count: u64) -> Vec<u64> {
+    (1..=count).collect()
+}
+
+#[test]
+fn a_stalled_link_keeps_the_session_and_each_frame() {
+    let mut link = BusyLink::start(Duration::from_secs(8));
+    link.stall_until_full();
+    link.proxy.set_half_open(true);
+    std::thread::sleep(Duration::from_secs(5));
+    link.proxy.set_half_open(false);
+
+    let mut ids = Vec::new();
+    link.read_pages(&mut ids, Duration::from_secs(15));
+    assert_eq!(ids, page_ids(PAGES), "each page must arrive one time and in order");
+}
+
+#[test]
+fn the_hub_reads_input_and_pings_while_its_write_waits() {
+    let mut link = BusyLink::start(Duration::from_secs(5));
+    link.stall_until_full();
+
+    let input = ClientInput {
+        direct_terminal_input: false,
+        device_id: "dev-v".into(),
+        input_seq: 1,
+        target_node_id: "node-a".into(),
+        target_panel_id: "pa-1".into(),
+        created_at_ms: unix_now_ms(),
+        ttl_ms: 5_000,
+        payload: Some(ClientInputPayload::RawBytes(b"ls\n".to_vec())),
+    };
+    send_payload(&mut link.viewer, EnvelopePayload::ClientInput(input));
+    let forwarded = recv_until(
+        &mut link.node,
+        HANDLED_WITHIN,
+        |p| matches!(p, EnvelopePayload::ClientInput(i) if i.input_seq == 1),
+    );
+    assert!(forwarded.is_some(), "the node must get the input in {HANDLED_WITHIN:?}");
+
+    let sent_at_ms = unix_now_ms();
+    link.ping();
+    let deadline = Instant::now() + HANDLED_WITHIN;
+    let mut seen = false;
+    while !seen && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        let devices = link.hub.devices().expect("devices");
+        seen = devices
+            .iter()
+            .any(|d| d.device_id == "dev-v" && d.online && d.last_seen_ms >= sent_at_ms);
+    }
+    assert!(seen, "the hub must handle the ping in {HANDLED_WITHIN:?}");
+}
+
+#[test]
+fn a_client_that_never_reads_ends_after_the_silence_limit() {
+    let silence = Duration::from_secs(3);
+    let mut link = BusyLink::start(silence);
+    let last_byte_at = link.stall_until_full();
+    let closed = link.closed_within(silence + Duration::from_secs(3));
+    let after = last_byte_at.elapsed();
+    assert!(closed.is_some(), "a client that never reads must not keep its session");
+    assert!(
+        after >= silence.saturating_sub(Duration::from_millis(200)),
+        "the session ended after {after:?}, before the limit"
+    );
+    assert!(
+        after <= silence + Duration::from_secs(2),
+        "the session ended after {after:?}, long after the limit"
+    );
+}
+
+#[test]
+fn revoke_ends_a_session_whose_write_waits() {
+    let mut link = BusyLink::start(Duration::from_secs(5));
+    link.stall_until_full();
+    assert!(link.hub.revoke_device("dev-v").expect("revoke"));
+    let closed = link.closed_within(HANDLED_WITHIN);
+    assert!(closed.is_some(), "revoke must close the socket in {HANDLED_WITHIN:?}");
+    link.assert_only_a_prefix_arrives();
+}
+
+#[test]
+fn stop_ends_a_session_whose_write_waits() {
+    let mut link = BusyLink::start(Duration::from_secs(5));
+    link.stall_until_full();
+    assert!(
+        link.hub.stop_with_timeout(HANDLED_WITHIN),
+        "the hub must stop in {HANDLED_WITHIN:?}"
+    );
+    link.assert_only_a_prefix_arrives();
+}
+
+#[test]
+fn a_refused_frame_ends_a_session_whose_write_waits() {
+    let mut link = BusyLink::start(Duration::from_secs(5));
+    link.stall_until_full();
+    link.viewer.send(Message::text("not binary")).expect("send text");
+    let closed = link.closed_within(Duration::from_secs(1));
+    assert!(closed.is_some(), "a policy error must not wait for the client to read");
+    link.assert_only_a_prefix_arrives();
+}
+
+#[test]
+fn a_slow_reader_keeps_its_session() {
+    // 8 KiB for each 80 ms: one page takes longer than the silence limit.
+    let mut link = BusyLink::start(Duration::from_secs(2));
+    link.proxy.ctrl.delay_ms.store(80, Ordering::Relaxed);
+    link.request_pages();
+    let mut ids = Vec::new();
+    let slow_until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < slow_until {
+        link.ping();
+        link.read_pages(&mut ids, Duration::from_millis(100));
+    }
+    assert!((ids.len() as u64) < PAGES, "the link must be slow");
+
+    link.proxy.ctrl.delay_ms.store(0, Ordering::Relaxed);
+    link.read_pages(&mut ids, Duration::from_secs(15));
+    assert_eq!(ids, page_ids(PAGES), "each page must arrive one time and in order");
+}
