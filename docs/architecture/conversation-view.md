@@ -3897,7 +3897,9 @@ text.
 
 1. The crate finds an embed: an attached file, a file path in a tool call or
    an image in Markdown. A path in a tool call must name one file that the
-   home can find (`CONV-144`): a glob pattern makes no embed, a relative path
+   home can find (`CONV-144`): a glob pattern makes no embed, a variable gets
+   the literal value that the same command gives it and a path with an unknown
+   variable makes no embed, a relative path
    after `cd <folder>` in the command gets that folder until `popd` or the end
    of the subshell (`( ... )`) goes back, and a bare file name
    in a result line (for example from `ls`) makes an embed only after a known

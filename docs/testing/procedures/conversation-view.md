@@ -2908,6 +2908,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   and a small picture has a card about 650 points wide. In a panel 520 points
   wide, each picture card fills the column. No card is an almost
   empty box across the panel.
+- **CV-192** Check a picture path with a shell variable in a tool command
+  (`CONV-144`). Run `cargo nextest run -p horizon-conversation -- tool_call_pictures`.
+  Then start the candidate binary on an isolated desktop. Open an agent panel
+  in **Conversation** with a stand-in script that prints two tool calls. Use a
+  synthetic picture `<folder>/a.png` that is on the disk.
+  1. Let the first command be `S=<folder>; cp $S/a.png out/`.
+     Result: one card shows the picture. Its path is `<folder>/a.png`.
+  2. Let the second command be `cp $UNKNOWN/a.png out/`.
+     Result: no picture card and no `Image unavailable` row shows.
 - **CV-69** Start the frozen candidate binary on an isolated desktop with a
   private home and two agent panels (one wide and one narrow) that run a
   stand-in script. The script prints a synthetic picture path whose file

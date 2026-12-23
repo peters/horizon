@@ -5,6 +5,8 @@
 //! and structured discovery helpers for attached file markers, tool calls/results,
 //! and Markdown images.
 
+mod variables;
+
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -12,6 +14,7 @@ use crate::model::{AgentKind, AssetRef, DocumentLimits, Embed, EmbedKind, ToolCa
 use crate::reader::agent_common::uploads::rejoin_split_upload_paths;
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawDocument, RawParagraph};
+use variables::{ShellVariables, split_assignment};
 
 /// Supported raster image file extensions (ASCII lowercase, without leading dot).
 ///
@@ -277,6 +280,9 @@ pub fn find_embeds_in_tool_call(call: &ToolCall, max_embeds: usize) -> Vec<Embed
     out
 }
 
+/// Characters of a shell variable or a command substitution that the text does not resolve.
+const UNRESOLVED_CHARS: [char; 2] = ['$', '`'];
+
 /// Characters that make a shell token a pattern instead of one file name.
 const GLOB_CHARS: [char; 6] = ['*', '?', '[', ']', '{', '}'];
 
@@ -351,13 +357,16 @@ fn scan_tool_argument(text: &str, out: &mut Vec<Embed>, seen: &mut HashSet<Strin
     let mut pending: Option<FolderCommand> = None;
     let mut rest = text.trim();
     while out.len() < limit && !rest.is_empty() {
+        let single_quoted = rest.starts_with('\'');
         let (raw_token, next) = take_shell_like_token(rest);
         rest = next.trim_start();
-        let (body, closes) = dirs.enter_subshells(raw_token);
+        let (body, closes) = dirs.enter_token(raw_token);
         if let Some(command) = pending.take() {
             let target = strip_matching_quotes(body);
             let target = (!matches!(target, "" | "&&" | "||" | ";" | "|")).then_some(target);
-            dirs.change(command, target);
+            // A target that does not expand keeps its `$`, which `ToolDir::change` does not accept.
+            let expanded = target.map(|target| dirs.variables.expand(target).unwrap_or_else(|| target.to_owned()));
+            dirs.change(command, expanded.as_deref());
         } else if !body.is_empty() {
             let command = body.trim_end_matches([';', ')']);
             match FolderCommand::parse(command) {
@@ -366,7 +375,11 @@ fn scan_tool_argument(text: &str, out: &mut Vec<Embed>, seen: &mut HashSet<Strin
                 Some(folder_command) => dirs.change(folder_command, None),
                 None => {
                     let candidate = trim_token_punctuation(strip_matching_quotes(body));
-                    push_tool_picture(out, seen, &dirs.current, candidate, limit);
+                    if !single_quoted && let Some(candidate) = dirs.variables.expand(candidate) {
+                        push_tool_picture(out, seen, &dirs.current, &candidate, limit);
+                    } else {
+                        push_tool_picture(out, seen, &dirs.current, candidate, limit);
+                    }
                 }
             }
         }
@@ -397,27 +410,46 @@ impl FolderCommand {
     }
 }
 
-/// The folder of a command, with the folders that `popd` and the end of a subshell go back to.
+/// The folder and the variables of a command, with those that `popd` and the end of a subshell
+/// go back to.
 #[derive(Debug, Default)]
-struct ToolDirStack {
+struct ToolDirStack<'a> {
     current: ToolDir,
     pushed: Vec<ToolDir>,
-    subshells: Vec<(ToolDir, usize)>,
+    variables: ShellVariables<'a>,
+    subshells: Vec<(ToolDir, usize, ShellVariables<'a>)>,
 }
 
-impl ToolDirStack {
+impl<'a> ToolDirStack<'a> {
+    /// Keep the variable of a `NAME=value` token and open the subshells of the token. The value
+    /// of `NAME=$(command)` is not in the text, but its subshell starts and ends like any other.
+    /// An assignment names no picture; the token that uses the variable does.
+    fn enter_token(&mut self, raw_token: &'a str) -> (&'a str, usize) {
+        let (body, closes) = self.enter_subshells(raw_token);
+        if let Some((name, value)) = split_assignment(body) {
+            self.variables.assign(name, value);
+            let command = value.strip_prefix('"').unwrap_or(value);
+            if command.starts_with("$(") {
+                return self.enter_subshells(command);
+            }
+            return ("", closes);
+        }
+        (body, closes)
+    }
+
     /// Open one subshell for each leading `(` (also after `$`) and return the rest of the
     /// token with the number of subshells that its trailing `)` close.
-    fn enter_subshells<'a>(&mut self, raw_token: &'a str) -> (&'a str, usize) {
+    fn enter_subshells(&mut self, raw_token: &'a str) -> (&'a str, usize) {
         let body = raw_token
             .strip_prefix('$')
             .filter(|token| token.starts_with('('))
             .unwrap_or(raw_token);
         let inner = body.trim_start_matches('(');
         for _ in inner.len()..body.len() {
-            self.subshells.push((self.current.clone(), self.pushed.len()));
+            self.subshells
+                .push((self.current.clone(), self.pushed.len(), self.variables.clone()));
         }
-        let closing = inner.trim_end_matches([';', '&', '|']);
+        let closing = inner.trim_end_matches([';', '&', '|', '"']);
         let closes = closing.len() - closing.trim_end_matches(')').len();
         (inner, closes)
     }
@@ -426,8 +458,9 @@ impl ToolDirStack {
     /// subshell leaves a folder that the text does not show.
     fn leave_subshells(&mut self, closes: usize) {
         for _ in 0..closes {
-            if let Some((dir, pushed)) = self.subshells.pop() {
+            if let Some((dir, pushed, variables)) = self.subshells.pop() {
                 self.current = dir;
+                self.variables = variables;
                 self.pushed.truncate(pushed);
             } else if self.current != ToolDir::Panel {
                 self.current = ToolDir::Unknown;
@@ -505,7 +538,7 @@ fn push_tool_picture(
     candidate: &str,
     limit: usize,
 ) -> bool {
-    if candidate.is_empty() || candidate.contains(GLOB_CHARS) {
+    if candidate.is_empty() || candidate.contains(GLOB_CHARS) || candidate.contains(UNRESOLVED_CHARS) {
         return false;
     }
     if !file_extension(embed_file_name(candidate)).is_some_and(is_supported_image_extension) {
@@ -1161,6 +1194,50 @@ mod tests {
             assert!(tool_assets(unknown, &["Wrote b.png"]).is_empty(), "{unknown}");
         }
         assert_eq!(tool_assets("cd \"$OUT\" && open /abs/c.png", &[]), ["/abs/c.png"]);
+    }
+
+    #[test]
+    fn tool_call_pictures_use_the_variables_of_the_command() {
+        for (command, expected) in [
+            (
+                "S=/tmp/run; cd ~/app; cp $S/gif/a.gif .work/",
+                vec!["/tmp/run/gif/a.gif"],
+            ),
+            ("S=/tmp/run && open \"${S}/a.png\"", vec!["/tmp/run/a.png"]),
+            ("export S='/tmp/run'; cd $S && open a.png", vec!["/tmp/run/a.png"]),
+            ("A=/tmp B=$A/run; open $B/a.png", vec!["/tmp/run/a.png"]),
+            ("S=shots; cd /work; open $S/a.png", vec!["/work/shots/a.png"]),
+            (
+                "S=/a; (S=/b; open $S/in.png); open $S/out.png",
+                vec!["/b/in.png", "/a/out.png"],
+            ),
+            ("open $HOME/a.png", vec!["~/a.png"]),
+            ("OUT=/tmp/a.png; cd /work; draw > $OUT", vec!["/tmp/a.png"]),
+            ("cd /work; H=$(git rev-parse HEAD); open a.png", vec!["/work/a.png"]),
+            ("cd /work; H=\"$(git rev-parse HEAD)\"; open a.png", vec!["/work/a.png"]),
+        ] {
+            assert_eq!(tool_assets(command, &[]), expected, "{command}");
+        }
+    }
+
+    #[test]
+    fn tool_call_pictures_skip_unknown_variables() {
+        for command in [
+            "cd /work; cp $S/a.gif .",
+            "S=/tmp/run; open '$S/a.png'",
+            "S=$(mktemp -d); open $S/a.png",
+            "S=`pwd`; open $S/a.png",
+            "S=/tmp; S=$OTHER; open $S/a.png",
+            "(S=/tmp); open $S/a.png",
+            "cd /work; dd of=/tmp/a.png",
+            "open ${S:-/tmp}/a.png shot-$1.png $/a.png",
+            "S=\"/tmp/two words\"; open $S/a.png",
+        ] {
+            assert!(tool_assets(command, &["Wrote $S/b.png"]).is_empty(), "{command}");
+        }
+        // A value that doubles in each step stops at the length limit of a path.
+        let doubling = (0..64).fold("V=/abcdefgh".to_owned(), |text, _| text + "; V=$V$V");
+        assert!(tool_assets(&format!("{doubling}; open $V/a.png"), &[]).is_empty());
     }
 
     #[test]
