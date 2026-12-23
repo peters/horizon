@@ -10,7 +10,7 @@ use super::ClaudeMarker;
 use super::history::{all_visible_runs_match, is_muted_fg, run_at_byte};
 use super::tool_paint::is_bold_tool_row;
 use crate::reader::input::TerminalLine;
-use crate::reader::layout::collapsed_tool;
+use crate::reader::layout::{COLLAPSED_TOOL_VERBS, collapsed_tool};
 
 const EXPAND_HINT: &str = "(ctrl+o to expand)";
 
@@ -48,6 +48,14 @@ pub(super) fn promote_collapsed_tool_row(
         arg,
         closed: true,
     }
+}
+
+/// Return `true` for the verb of a tool group that still works, such as
+/// `Reading` in `Reading 2 files…`. A completed group has a verb in the past
+/// tense.
+#[must_use]
+pub(crate) fn is_working_group_verb(name: &str) -> bool {
+    name.ends_with("ing") && COLLAPSED_TOOL_VERBS.contains(&name)
 }
 
 /// Return `true` when the marker glyph or the complete key hint is muted.

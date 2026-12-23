@@ -937,7 +937,7 @@ pub(crate) fn preferred_prose_color(words: &HashMap<TerminalColor, usize>) -> Op
     if tie_count == 1 { Some(best_color) } else { None }
 }
 
-const COLLAPSED_TOOL_VERBS: &[&str] = &[
+pub(in crate::reader) const COLLAPSED_TOOL_VERBS: &[&str] = &[
     "Analyzed",
     "Analyzing",
     "Called",

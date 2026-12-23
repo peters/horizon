@@ -135,6 +135,16 @@ work as specified.
    both the desktop view and the home picture server. Colon-prefixed tool output
    lines (`Wrote:`, `Saved:`, `Created:`, `Generated:`) produce image embeds.
 
+4. Run the checks of a tool call that names a picture while the agent works:
+
+   ```bash
+   cargo nextest run -p horizon-conversation --test claude_tool_pictures
+   ```
+
+   Expected result: All four tests pass. A path below a tool group that still
+   works makes no picture. A picture of an earlier call keeps its place while
+   more calls come.
+
 ### 6.3 CONVO-PIC-03: Hub relay and limit checks
 
 1. Run the hub picture relay integration tests on the candidate checkout:
