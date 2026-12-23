@@ -168,12 +168,19 @@ fn better(best: (usize, usize), other: (usize, usize)) -> (usize, usize) {
     if other.0 > best.0 { other } else { best }
 }
 
-/// An equal row counts more than a row that changed.
+/// An equal row counts more than a row that changed. A complete tool row with
+/// text below it does not change, so a similar row is another tool.
 fn score(old: &[String], new: &[String]) -> usize {
+    let text_end = old
+        .iter()
+        .rposition(|row| !row.is_empty() && tool_name(row).is_none())
+        .unwrap_or(0);
     let rows = old.iter().zip(new).enumerate().filter(|(_, (old, _))| !old.is_empty());
     rows.map(|(idx, (known, now))| {
         if known == now {
             2
+        } else if idx < text_end && !is_running_tool(known) {
+            0
         } else {
             usize::from(is_same_row(known, now, idx + 1 == old.len()))
         }
@@ -191,7 +198,16 @@ fn is_same_row(old: &str, new: &str, is_last: bool) -> bool {
 
 /// `R` for `○ Running …` and for `● Ran …`.
 fn tool_letter(row: &str) -> Option<char> {
-    row.strip_prefix(['●', '○', '⏺'])?.strip_prefix(' ')?.chars().next()
+    tool_name(row)?.chars().next()
+}
+
+fn is_running_tool(row: &str) -> bool {
+    tool_name(row).is_some_and(|name| name.ends_with("ing"))
+}
+
+/// The first word of a tool row, for example `Running`.
+fn tool_name(row: &str) -> Option<&str> {
+    row.strip_prefix(['●', '○', '⏺'])?.strip_prefix(' ')?.split(' ').next()
 }
 
 #[cfg(test)]
@@ -281,6 +297,23 @@ mod tests {
             "○ Editing 1 file (pier.txt)",
         ];
         assert_eq!(covered(&composer(&rows), &form(&[rows[0], ""])), rows[..4]);
+    }
+
+    #[test]
+    fn a_new_tool_is_not_an_older_complete_tool() {
+        let rows = [
+            "● Edited 1 file (pier.txt)",
+            "",
+            "  The file is ready.",
+            "",
+            "> Now edit the tide table.",
+            "",
+            "  I start with the table.",
+        ];
+        assert_eq!(
+            covered(&composer(&rows), &form(&["● Edited 1 file (tide.txt)", ""])),
+            rows
+        );
     }
 
     #[test]
