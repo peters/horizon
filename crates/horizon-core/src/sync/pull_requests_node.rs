@@ -1,8 +1,8 @@
 //! Home-side `pull-requests-v1` service: the pull requests of the person signed in to `gh` on this home.
 //!
 //! One `gh api graphql` call runs at a time on a worker thread. Its result serves every away device for
-//! [`LIST_TTL`], so more devices do not make more GitHub requests. Titles and branch names are untrusted text from
-//! GitHub; the protocol crate bounds each row before it leaves the home.
+//! [`LIST_TTL`], so more devices do not make more GitHub requests. Titles, branch names and
+//! descriptions are untrusted text from GitHub; the protocol crate bounds each row before it leaves the home.
 
 use std::cmp::Reverse;
 use std::path::PathBuf;
@@ -19,8 +19,11 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use self::summary::summary_of;
 use crate::current_unix_millis;
 use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify_call_failure, spawn_gh_call};
+
+mod summary;
 
 /// How long one successful list answers requests before the home asks GitHub again.
 const LIST_TTL: Duration = Duration::from_mins(1);
@@ -30,6 +33,9 @@ const FAILED_COOLDOWN: Duration = Duration::from_secs(15);
 
 /// GitHub computes the check state of up to 150 pull requests, which takes several seconds.
 const GH_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The full descriptions of 150 pull requests can be larger than the usual limit of a `gh` call.
+const GH_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Merged and closed pull requests older than this are left out.
 const FINISHED_WINDOW_MS: u64 = 14 * 24 * 60 * 60 * 1000;
@@ -41,7 +47,7 @@ const QUERY: &str = "query=query{viewer{\
     finished:pullRequests(states:[MERGED,CLOSED],first:100,orderBy:{field:UPDATED_AT,direction:DESC})\
     {pageInfo{hasNextPage}nodes{...pr}}}}\
     fragment pr on PullRequest{repository{nameWithOwner}number title headRefName state isDraft reviewDecision \
-    updatedAt closedAt statusCheckRollup{state}}";
+    updatedAt closedAt body statusCheckRollup{state}}";
 
 #[derive(Debug, Default, PartialEq)]
 struct PullRequestList {
@@ -132,7 +138,11 @@ impl PullRequestsNodeService {
 }
 
 fn fetch_list(client: &GhClient, cancel: &AtomicBool) -> Result<PullRequestList, GhError> {
-    let output = client.clone().with_timeout(GH_TIMEOUT).run(
+    let client = client
+        .clone()
+        .with_timeout(GH_TIMEOUT)
+        .with_max_output_bytes(GH_MAX_OUTPUT_BYTES);
+    let output = client.run(
         &["api", "graphql", "--hostname", DEFAULT_GITHUB_HOST, "-f", QUERY],
         cancel,
     )?;
@@ -199,6 +209,7 @@ struct Node {
     review_decision: Option<String>,
     updated_at: String,
     closed_at: Option<String>,
+    body: String,
     status_check_rollup: Option<Rollup>,
 }
 
@@ -276,6 +287,7 @@ fn row_from_node(node: Node) -> Option<PullRequestRow> {
         review: review as i32,
         updated_ms: unix_ms(&node.updated_at)?,
         finished_ms: node.closed_at.as_deref().map_or(Some(0), unix_ms)?,
+        summary: summary_of(&node.body),
     };
     sanitize_pull_request_row(&mut row).ok()?;
     Some(row)

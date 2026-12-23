@@ -1593,7 +1593,7 @@ message PullRequestListRequest {
   uint64 request_id = 2;
 }
 
-// One pull request in a `PullRequestListReply`. `title` and `head_branch` are untrusted text.
+// One pull request in a `PullRequestListReply`. `title`, `head_branch` and `summary` are untrusted text.
 message PullRequestRow {
   string repository = 1;
   uint64 number = 2;
@@ -1605,6 +1605,8 @@ message PullRequestRow {
   uint64 updated_ms = 8;
   // Time of the merge or close. Zero while the pull request is open or a draft.
   uint64 finished_ms = 9;
+  // One plain sentence from the description. Empty when the description has none, or from an older home.
+  string summary = 10;
 }
 
 // Home-node or hub reply to a `PullRequestListRequest`.
