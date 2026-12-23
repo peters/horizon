@@ -2190,9 +2190,10 @@ the read side.
 
 **Limits.** The writer holds one collected step. The socket buffer of the
 session holds at most 2 MiB. Output that waits stays in the queues of the
-session with their own limits. When the control queue is full (512 entries), the
-hub drops more replies, as before. A peer that reads some bytes in each silence
-limit keeps its session. The bytes that the operating system accepted before a
+session with their own limits. As before, the hub drops more
+replies when the control queue is full (512 entries), and it ends the session
+when the queue of a network share is full (256 entries). A peer that reads some
+bytes in each silence limit keeps its session. The bytes that the operating system accepted before a
 revoke can still arrive. During the handshake the socket blocks, with the
 handshake time limit. The wire format does not change.
 
