@@ -1,3 +1,5 @@
+pub(crate) mod document;
+
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read as _};
@@ -5,7 +7,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::panel_file_document::PanelDocumentPaths;
+use self::document::PanelDocumentPaths;
 use super::panel_file_refuse::refused_below_home;
 use super::panel_file_worker::{PanelFileOpenJob, PendingPanelFileOpens, ReadyPanelFileOpen};
 use super::panel_upload::{

@@ -12,11 +12,11 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{PanelFileChunk, PanelFileOutcome, PanelFileRequest, panel_file_terminal_chunk};
 
+use super::panel_file::document::PanelDocumentPaths;
 use super::panel_file::{
     OpenPanelFile, PanelFileClientMeta, PanelFilePolicy, log_and_refuse, open_validated_panel_file_with_video,
     path_scope_label,
 };
-use super::panel_file_document::PanelDocumentPaths;
 use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 
 /// Maximum concurrent panel-file verification/open worker threads on a home node.

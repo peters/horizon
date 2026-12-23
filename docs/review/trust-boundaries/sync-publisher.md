@@ -438,7 +438,7 @@ path, for example `cd ~/repo-b-wt/task; scripts/make.sh .work/out.png`. The
 terminal output has only `.work/out.png`. The conversation document has the
 joined path, and the away device sends that path to open the original. The home
 accepts it when an embed in the document names it (`PanelDocumentPaths` in
-`crates/horizon-core/src/sync/panel_file_document.rs`):
+`crates/horizon-core/src/sync/panel_file/document.rs`):
 
 - The home uses only the current document that it built itself for that panel.
   A document exists only while an away device reads the conversation.

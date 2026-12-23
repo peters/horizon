@@ -10,7 +10,7 @@ use horizon_sync_protocol::{
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
 use super::super::frame_pacing::{publisher_read_poll, read_wait};
 use super::super::output_coalesce::CoalesceDecision;
-use super::super::panel_file_document::PanelDocumentPaths;
+use super::super::panel_file::document::PanelDocumentPaths;
 use super::super::repo_clone_node::{RepoCloneNodeConfig, RepoCloneNodeService};
 use super::super::ws_poll::WsPoll;
 use super::{PublisherRuntime, SessionCtx, Ws, current_video_capabilities, now_ms, send_payload};

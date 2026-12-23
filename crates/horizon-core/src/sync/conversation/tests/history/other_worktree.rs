@@ -15,7 +15,7 @@ use super::own_uploads::picture;
 use super::{NODE_ID, spawn_transcript, subscribe, wait_for_full_document};
 use crate::Terminal;
 use crate::conversation_assets::PanelConversationAssetSource;
-use crate::sync::panel_file_document::PanelDocumentPaths;
+use crate::sync::panel_file::document::PanelDocumentPaths;
 use crate::sync::{PanelFilePolicy, SyncPanelKind, SyncPanelRegistration};
 
 const PANEL: &str = "panel-1";
