@@ -15,6 +15,8 @@ pub use self::quiet_hours::QuietHours;
 
 /// Wait after eligibility before sending an alert so quick desktop answers stay silent.
 pub const ALERT_DELAY_SECS: u64 = 20;
+/// Shortest wait after the owner goes away, longer than a usual reconnect.
+pub const PRESENCE_SETTLE_SECS: u64 = 10;
 /// Suppress alerts while the home recorded local keyboard/pointer input within this window.
 pub const LOCAL_PRESENCE_SECS: u64 = 120;
 /// Send sound on the first alert in this window; subsequent alerts arrive quietly.
@@ -766,7 +768,8 @@ impl PushAlertScheduler {
                 && item.notified_generation != Some(item.alert_generation)
                 && !is_snoozed_in(snoozes, &item.prompt_id, &item.panel_id, now)
             {
-                item.eligible_at = Some(now.saturating_add(ALERT_DELAY_SECS));
+                let earliest = item.opened_at.saturating_add(ALERT_DELAY_SECS);
+                item.eligible_at = Some(earliest.max(now.saturating_add(PRESENCE_SETTLE_SECS)));
             }
         }
     }

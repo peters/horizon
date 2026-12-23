@@ -76,6 +76,7 @@ pub(crate) struct HubState {
 pub(crate) struct SharedHub {
     state: Mutex<HubState>,
     online_devices: Mutex<Vec<String>>,
+    present_devices: Mutex<Vec<String>>,
 }
 
 impl SharedHub {
@@ -83,6 +84,7 @@ impl SharedHub {
         Self {
             state: Mutex::new(state),
             online_devices: Mutex::new(Vec::new()),
+            present_devices: Mutex::new(Vec::new()),
         }
     }
 
@@ -100,6 +102,8 @@ impl SharedHub {
         ids.sort_unstable();
         ids.dedup();
         *self.online_devices.lock().unwrap_or_else(PoisonError::into_inner) = ids;
+        *self.present_devices.lock().unwrap_or_else(PoisonError::into_inner) =
+            crate::push_target::present_device_ids(st);
     }
 }
 
@@ -232,6 +236,18 @@ impl HubHandle {
             }
         }
         updated
+    }
+
+    /// Whether a person uses `device_id` now, or any away device when it is `None` (I/O-free snapshot).
+    /// A session that only refreshes push state does not count.
+    #[must_use]
+    pub fn away_device_present(&self, device_id: Option<&str>) -> bool {
+        let present = self
+            .shared
+            .present_devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        device_id.map_or(!present.is_empty(), |wanted| present.iter().any(|id| id == wanted))
     }
 
     /// Count distinct online connected devices from the I/O-free in-memory snapshot, excluding `excluded_device_id`.

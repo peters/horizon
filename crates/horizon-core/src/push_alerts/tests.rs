@@ -48,8 +48,8 @@ fn presence_defers_without_dropping_and_releases_once_inactive() {
     };
     assert!(sched.poll(1219, local).is_empty());
     assert!(sched.poll(1220, local).is_empty());
-    assert!(sched.poll(1239, local).is_empty());
-    let sent = sched.poll(1240, local);
+    assert!(sched.poll(1229, local).is_empty());
+    let sent = sched.poll(1230, local);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].badge, 1);
 }

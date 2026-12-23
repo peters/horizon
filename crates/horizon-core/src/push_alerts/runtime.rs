@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use horizon_hub::{HOME_LOCAL_DEVICE_ID, HubHandle, PushTargetCall, PushTargetRequest};
+use horizon_hub::{HubHandle, PushTargetCall, PushTargetRequest};
 use horizon_sync_protocol::{
     MAX_PUSH_SNOOZE_SECS, PushAlertCommand, PushAlertCommandKind, PushAlertState, PushSnoozeScopeKind,
     PushTargetRegister, validate_sync_id,
@@ -65,13 +65,14 @@ impl PushDeliveryTransport for RelayClient {
 }
 
 trait PushStateBroadcaster: Send {
-    fn online_away_count(&self) -> usize;
+    /// Whether a person uses `device_id` now, or any away device when it is `None`.
+    fn away_device_present(&self, device_id: Option<&str>) -> bool;
     fn broadcast(&self, state: &PushAlertState);
 }
 
 impl PushStateBroadcaster for Arc<HubHandle> {
-    fn online_away_count(&self) -> usize {
-        self.online_device_count_excluding(HOME_LOCAL_DEVICE_ID)
+    fn away_device_present(&self, device_id: Option<&str>) -> bool {
+        HubHandle::away_device_present(self, device_id)
     }
 
     fn broadcast(&self, state: &PushAlertState) {
@@ -309,38 +310,40 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
         calls: Vec<PushTargetCall>,
         shutdown: &AtomicBool,
     ) {
-        let presence = Presence {
-            app_foreground_connected: self.broadcaster.online_away_count() > 0,
-            last_local_input_at,
-        };
         if let Some(incoming) = prompts {
-            self.reconcile_prompts(incoming, now, presence);
+            self.reconcile_prompts(incoming, now, last_local_input_at);
         }
         for call in calls {
             self.handle_call(call, now);
         }
-        let pushes = self.scheduler.poll(now, self.effective_presence(presence));
+        // A call can change the target and its owner, so read the presence after the calls.
+        let presence = self.presence(last_local_input_at);
+        let pushes = self.scheduler.poll(now, presence);
         self.enqueue_pushes(pushes, now);
         self.deliver_due(now, shutdown);
         self.persist_if_dirty();
         self.broadcast_if_changed();
     }
 
+    /// Presence of the device that owns the target. A target of an earlier version has no owner,
+    /// so each away device counts for it.
+    ///
     /// While no relay target is configured, suppress outbound push emission so
     /// unconfigured homes never burn hourly alert quotas or mark unsent prompts
     /// notified, while still expiring snoozes and retaining durable `unhandled`.
-    fn effective_presence(&self, presence: Presence) -> Presence {
-        if self.persisted.target.is_none() {
-            Presence {
-                app_foreground_connected: true,
-                last_local_input_at: presence.last_local_input_at,
-            }
-        } else {
-            presence
+    fn presence(&self, last_local_input_at: Option<u64>) -> Presence {
+        let app_foreground_connected = self
+            .persisted
+            .target
+            .as_ref()
+            .is_none_or(|target| self.broadcaster.away_device_present(target.owner_device_id.as_deref()));
+        Presence {
+            app_foreground_connected,
+            last_local_input_at,
         }
     }
 
-    fn reconcile_prompts(&mut self, incoming: Vec<PromptInput>, now: u64, presence: Presence) {
+    fn reconcile_prompts(&mut self, incoming: Vec<PromptInput>, now: u64, last_local_input_at: Option<u64>) {
         let valid: Vec<PromptInput> = incoming
             .into_iter()
             .filter(|input| {
@@ -375,7 +378,7 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
             self.dirty = true;
         }
 
-        let eff_presence = self.effective_presence(presence);
+        let presence = self.presence(last_local_input_at);
         let mut next_open = BTreeMap::new();
         for input in valid {
             next_open.insert(input.prompt_id.clone(), input.panel_id.clone());
@@ -387,7 +390,7 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
             {
                 continue;
             }
-            match self.scheduler.record_prompt(input, now, eff_presence) {
+            match self.scheduler.record_prompt(input, now, presence) {
                 Ok(true) => self.dirty = true,
                 Ok(false) => {}
                 Err(err) => tracing::warn!(%err, "failed to record push alert prompt"),
@@ -403,7 +406,7 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
                 call.finish(self.wire_state());
             }
             PushTargetRequest::Register(reg) => {
-                self.handle_register(reg);
+                self.handle_register(reg, call.device_id());
                 self.persist_if_dirty();
                 call.finish(self.wire_state());
             }
@@ -420,7 +423,7 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
         }
     }
 
-    fn handle_register(&mut self, reg: PushTargetRegister) {
+    fn handle_register(&mut self, reg: PushTargetRegister, owner_device_id: &str) {
         if let Err(err) = reg.validate() {
             tracing::warn!(%err, "rejected invalid push target registration");
             return;
@@ -448,11 +451,17 @@ impl<B: PushStateBroadcaster, T: PushDeliveryTransport> RuntimeEngine<B, T> {
             relay_device_id: reg.relay_device_id,
             sealing_public_key,
             home_id: reg.home_id,
+            owner_device_id: Some(owner_device_id.to_owned()),
         };
-        if self.persisted.target.as_ref() != Some(&next_target) {
+        let same_destination = self
+            .persisted
+            .target
+            .as_ref()
+            .is_some_and(|target| target.same_destination(&next_target));
+        if !same_destination {
             self.persisted.pending_deliveries.clear();
-            self.persisted.target = Some(next_target);
         }
+        self.persisted.target = Some(next_target);
         self.dirty = true;
     }
 
@@ -678,7 +687,6 @@ fn current_unix_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::sync::atomic::AtomicUsize;
 
     use horizon_sync_protocol::{PushTargetClear, QuietHours as WireQuietHours};
     use ring::agreement::{EphemeralPrivateKey, X25519};
@@ -686,24 +694,32 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
-    use crate::push_alerts::{ALERT_DELAY_SECS, LOCAL_PRESENCE_SECS, PromptKindLabel};
+    use crate::push_alerts::{LOCAL_PRESENCE_SECS, PRESENCE_SETTLE_SECS, PromptKindLabel};
+
+    mod presence;
+
+    const OWNER: &str = "away-1";
+    const OTHER: &str = "away-2";
 
     #[derive(Clone)]
     struct MockBroadcaster {
-        online: Arc<AtomicUsize>,
+        present: Arc<Mutex<Vec<String>>>,
         broadcasts: Arc<Mutex<Vec<PushAlertState>>>,
     }
 
     impl MockBroadcaster {
-        fn new(online: usize) -> Self {
-            Self {
-                online: Arc::new(AtomicUsize::new(online)),
+        fn new(present: &[&str]) -> Self {
+            let mock = Self {
+                present: Arc::new(Mutex::new(Vec::new())),
                 broadcasts: Arc::new(Mutex::new(Vec::new())),
-            }
+            };
+            mock.set_present(present);
+            mock
         }
 
-        fn set_online(&self, count: usize) {
-            self.online.store(count, Ordering::Release);
+        fn set_present(&self, device_ids: &[&str]) {
+            *self.present.lock().unwrap_or_else(PoisonError::into_inner) =
+                device_ids.iter().map(|id| (*id).to_owned()).collect();
         }
 
         fn take_broadcasts(&self) -> Vec<PushAlertState> {
@@ -712,8 +728,9 @@ mod tests {
     }
 
     impl PushStateBroadcaster for MockBroadcaster {
-        fn online_away_count(&self) -> usize {
-            self.online.load(Ordering::Acquire)
+        fn away_device_present(&self, device_id: Option<&str>) -> bool {
+            let present = self.present.lock().unwrap_or_else(PoisonError::into_inner);
+            device_id.map_or(!present.is_empty(), |wanted| present.iter().any(|id| id == wanted))
         }
 
         fn broadcast(&self, state: &PushAlertState) {
@@ -819,7 +836,7 @@ mod tests {
         let first = RuntimeEngine::load_or_init(
             path.clone(),
             "home-1".into(),
-            MockBroadcaster::new(0),
+            MockBroadcaster::new(&[]),
             MockTransport::new(),
         )
         .expect("init first");
@@ -836,8 +853,9 @@ mod tests {
         assert_eq!(first_state.home_key_id.len(), 22);
         assert_eq!(first_state.home_signing_public_key.len(), 43);
 
-        let second = RuntimeEngine::load_or_init(path, "home-1".into(), MockBroadcaster::new(0), MockTransport::new())
-            .expect("reload second");
+        let second =
+            RuntimeEngine::load_or_init(path, "home-1".into(), MockBroadcaster::new(&[]), MockTransport::new())
+                .expect("reload second");
         let second_state = second.wire_state();
         assert_eq!(second_state.home_key_id, first_state.home_key_id);
         assert_eq!(
@@ -850,7 +868,7 @@ mod tests {
     fn register_and_clear_validate_and_preserve_unhandled() {
         let dir = tempdir().expect("tempdir");
         let path = dir.path().join(PUSH_ALERTS_FILENAME);
-        let bc = MockBroadcaster::new(0);
+        let bc = MockBroadcaster::new(&[]);
         let tx = MockTransport::new();
         let stop = AtomicBool::new(false);
         let mut engine = RuntimeEngine::load_or_init(path, "home-1".into(), bc.clone(), tx.clone()).expect("init");
@@ -874,7 +892,7 @@ mod tests {
             end_minute: 120,
             timezone: "Mars/Olympus".into(),
         }));
-        engine.handle_register(bad_reg);
+        engine.handle_register(bad_reg, OWNER);
         assert!(!engine.wire_state().target_configured);
 
         // Valid registration preserves durable unhandled queue and sets quiet hours.
@@ -884,7 +902,7 @@ mod tests {
             end_minute: 0,
             timezone: "UTC".into(),
         }));
-        engine.handle_register(ok_reg);
+        engine.handle_register(ok_reg, OWNER);
         engine.persist_if_dirty();
         engine.broadcast_if_changed();
         let state = engine.wire_state();
@@ -906,11 +924,11 @@ mod tests {
     fn idempotent_snooze_wake_and_mark_handled_commands_round_trip() {
         let dir = tempdir().expect("tempdir");
         let path = dir.path().join(PUSH_ALERTS_FILENAME);
-        let bc = MockBroadcaster::new(0);
+        let bc = MockBroadcaster::new(&[]);
         let tx = MockTransport::new();
         let stop = AtomicBool::new(false);
         let mut engine = RuntimeEngine::load_or_init(path, "home-1".into(), bc, tx.clone()).expect("init");
-        engine.handle_register(sample_register(None));
+        engine.handle_register(sample_register(None), OWNER);
         engine.step(
             1_000,
             None,
@@ -997,12 +1015,12 @@ mod tests {
     fn presence_suppression_releases_and_token_gone_clears_target_preserving_unhandled() {
         let dir = tempdir().expect("tempdir");
         let path = dir.path().join(PUSH_ALERTS_FILENAME);
-        let bc = MockBroadcaster::new(1);
+        let bc = MockBroadcaster::new(&[OWNER]);
         let tx = MockTransport::new();
         let stop = AtomicBool::new(false);
         let mut engine =
             RuntimeEngine::load_or_init(path.clone(), "home-1".into(), bc.clone(), tx.clone()).expect("init");
-        engine.handle_register(sample_register(None));
+        engine.handle_register(sample_register(None), OWNER);
         engine.persist_if_dirty();
         engine.broadcast_if_changed();
         let _ = bc.take_broadcasts();
@@ -1020,7 +1038,7 @@ mod tests {
         assert_eq!(engine.wire_state().unhandled.len(), 1);
 
         // Disconnect away device, but local input is recent -> still suppressed.
-        bc.set_online(0);
+        bc.set_present(&[]);
         engine.step(1_100, Some(1_050), None, Vec::new(), &stop);
         assert_eq!(tx.sent_count(), 0);
 
@@ -1033,7 +1051,7 @@ mod tests {
         tx.push_outcome(Ok(DeliveryOutcome::RetryLater { retry_after_secs: 5 }));
         tx.push_outcome(Ok(DeliveryOutcome::TokenGone));
 
-        let due_at = inactive_at + ALERT_DELAY_SECS;
+        let due_at = inactive_at + PRESENCE_SETTLE_SECS;
         engine.step(due_at, Some(1_050), None, Vec::new(), &stop);
         assert_eq!(tx.sent_count(), 1);
         assert!(engine.wire_state().target_configured);
@@ -1133,6 +1151,9 @@ mod tests {
         send_env(&mut ws, EnvelopePayload::PushTargetRegister(sample_register(None)));
         let registered = recv_push_state_matching(&mut ws, &|s| s.target_configured);
         assert_eq!(registered.unhandled.len(), 1);
+        let stored = PersistedPushState::load(&dir.path().join(PUSH_ALERTS_FILENAME));
+        let target = stored.expect("load").expect("present").target.expect("target");
+        assert_eq!(target.owner_device_id.as_deref(), Some("away-1"));
 
         // MarkHandled over push-target-v1 acknowledges request_id and moves prompt to handled_open_prompt_ids.
         send_env(
