@@ -18,6 +18,7 @@ mod grid_copy;
 pub mod model_picker;
 mod model_switch_gate;
 pub(crate) mod paging;
+pub(crate) mod permission_decision;
 pub mod question_plan;
 mod reading_position;
 mod retention;
@@ -355,6 +356,7 @@ pub use model_picker::{
 pub use paging::{
     HistoryGenerationChange, HistoryGenerationChangeReason, HistoryView, HistoryViewKey, PageRequestStatus,
 };
+pub use permission_decision::{PermissionDecision, live_permission_key, permission_keys_are_known};
 pub use reading_position::{ReadingPosition, ReadingTarget};
 pub use scroll_tracker::{ConversationScrollTracker, TrackerTransition};
 #[cfg(test)]

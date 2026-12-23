@@ -24,6 +24,7 @@ use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
 mod message_guard;
+mod permission_guard;
 mod waiting_questions;
 
 /// The longest time that a model change holds the input of its panel. A model change ends in about 40 seconds at
@@ -767,6 +768,16 @@ pub(super) struct PanelInputEvaluation {
     pub(super) delayed_submit: Option<(String, crate::SyncTerminalHandle, Vec<u8>)>,
 }
 
+impl PanelInputEvaluation {
+    fn refused(detail: String) -> Self {
+        Self {
+            outcome: InputOutcome::Refused,
+            detail: Some(detail),
+            delayed_submit: None,
+        }
+    }
+}
+
 /// Deliver one terminal, browser or device input to `panel`, checked against the home time `now_ms`. Returns the
 /// outcome, any refusal detail, and for a prompt answer that ends with Enter, the Enter to send later.
 pub(super) fn evaluate_panel_input(
@@ -839,13 +850,16 @@ pub(super) fn evaluate_panel_input(
     if oc == InputOutcome::Delivered
         && let Some(detail) = message_guard::refusal(inp, panel, term, held_inputs, now)
     {
-        return PanelInputEvaluation {
-            outcome: InputOutcome::Refused,
-            detail: Some(detail),
-            delayed_submit: None,
-        };
+        return PanelInputEvaluation::refused(detail);
     }
-    let bytes = resolve_input_bytes(inp, prompt);
+    let decision = (oc == InputOutcome::Delivered).then(|| permission_guard::key(inp, panel, term));
+    let bytes = match decision.flatten() {
+        Some(Err(detail)) => {
+            return PanelInputEvaluation::refused(detail);
+        }
+        Some(Ok(key)) => Some(key),
+        None => resolve_input_bytes(inp, prompt),
+    };
     let mut delayed_submit = None;
     if oc == InputOutcome::Delivered {
         let is_prompt_action = matches!(&inp.payload, Some(ClientInputPayload::PromptAction(_)));

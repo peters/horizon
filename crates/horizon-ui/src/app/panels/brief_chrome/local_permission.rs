@@ -1,0 +1,29 @@
+//! The key of **Allow** and **Deny** in the row below a local panel (SYNC-28).
+
+use horizon_core::sync::{SyncActivePrompt, SyncPromptAction, SyncPromptDecision};
+use horizon_core::{PanelId, PermissionDecision, TitlePermission, agent_kind_for_panel, live_permission_key};
+
+use crate::app::HorizonApp;
+
+impl HorizonApp {
+    /// The key of **Allow** or **Deny** for a hook prompt, from the live screen. A prompt that the title of the
+    /// agent gave has its own check in [`Self::claim_local_decision`].
+    pub(super) fn local_permission_key(
+        &self,
+        id: PanelId,
+        prompt: &SyncActivePrompt,
+        action: &SyncPromptAction,
+    ) -> Option<Result<Vec<u8>, &'static str>> {
+        let decision = match action.decision() {
+            SyncPromptDecision::Approve => PermissionDecision::Allow,
+            SyncPromptDecision::Reject => PermissionDecision::Deny,
+            _ => return None,
+        };
+        if TitlePermission::recognizes_id(&prompt.prompt_id) {
+            return None;
+        }
+        let panel = self.board.panel(id)?;
+        let kind = agent_kind_for_panel(panel.kind)?;
+        Some(live_permission_key(kind, &panel.terminal()?.sync_handle(), decision))
+    }
+}

@@ -12,6 +12,7 @@ use crate::attention::Attention;
 use crate::board::WorkspaceLayout;
 use crate::config::Config;
 use crate::panel::PanelKind;
+use crate::panel::conversation::permission_decision::PERMISSION_DENY_KEY;
 use crate::sync::{SyncActivePrompt, SyncInputRecord};
 
 pub const SYNC_PROMPT_LABEL_PERMISSION: &str = "Approve agent action?";
@@ -230,11 +231,13 @@ impl Config {
         slug.truncate(MAX_ID_BYTES.saturating_sub(32));
         let prompt_id = format!("prompt:{slug}:{since_millis}");
         let (label, approve_bytes, reject_bytes) = match cause {
-            Some(BlockedCause::Permission) => (
+            // These bytes only say that the panel has the buttons. The home takes the key from the live screen.
+            Some(BlockedCause::Permission) if crate::permission_keys_are_known(kind) => (
                 SYNC_PROMPT_LABEL_PERMISSION,
-                permission_approve_bytes(kind).to_vec(),
-                PERMISSION_REJECT_BYTES.to_vec(),
+                b"1".to_vec(),
+                PERMISSION_DENY_KEY.to_vec(),
             ),
+            Some(BlockedCause::Permission) => (SYNC_PROMPT_LABEL_PERMISSION, Vec::new(), Vec::new()),
             Some(BlockedCause::Question) => (SYNC_PROMPT_LABEL_QUESTION, Vec::new(), Vec::new()),
             None => (SYNC_PROMPT_LABEL_INPUT, Vec::new(), Vec::new()),
         };
@@ -244,18 +247,5 @@ impl Config {
             approve_bytes,
             reject_bytes,
         }
-    }
-}
-
-/// Escape cancels the request whatever row is marked. A letter and Enter do not: Claude
-/// Code ignores the letter `n`, and Enter then takes the marked row, which is "Yes".
-const PERMISSION_REJECT_BYTES: &[u8] = b"\x1b";
-
-/// The first row of the form. The marked row does not change its meaning, so no Enter follows it.
-const fn permission_approve_bytes(kind: PanelKind) -> &'static [u8] {
-    match kind {
-        PanelKind::Claude | PanelKind::Codex | PanelKind::Agy => b"1",
-        // These permission forms are not measured. Enter takes the row that the agent marks first.
-        _ => b"y\r",
     }
 }

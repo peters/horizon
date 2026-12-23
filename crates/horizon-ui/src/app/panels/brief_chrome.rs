@@ -19,6 +19,8 @@ use crate::app::sync::prompt::{SyncPromptBarOutcome, format_prompt_detail_toolti
 use crate::text::single_line_label_job;
 use crate::theme;
 
+mod local_permission;
+
 /// Height of the single-line `Goal` strip directly under the panel title bar.
 pub(in crate::app) const GOAL_LINE_HEIGHT: f32 = 26.0;
 /// Height of the bottom prompt bar for permission prompts (text + Deny + Allow).
@@ -359,7 +361,13 @@ impl HorizonApp {
             };
             let cause = remote.blocked_cause();
             let view_only = self.sync.is_mirror_input_blocked(panel_id);
-            let mut controls = prompt_bar_controls(cause, cause == Some(BlockedCause::Permission));
+            // The home sends no prompt bytes. It gives a recognized screen its own prompt ID.
+            let has_keys = connection.is_some()
+                || self
+                    .board
+                    .panel(panel_id)
+                    .is_some_and(|panel| horizon_core::permission_keys_are_known(panel.kind));
+            let mut controls = prompt_bar_controls(cause, has_keys);
             if controls == PromptBarControls::ReplyField {
                 controls = self.mirror_reply_controls(panel_id, view_only, &remote.prompt_detail)?;
             }
@@ -888,7 +896,17 @@ impl HorizonApp {
                 }
             }
             PromptDispatchTarget::Local(active_prompt) => {
-                if let Some(bytes) = active_prompt.resolve_action_bytes(&action)
+                let bytes = match self.local_permission_key(panel_id, &active_prompt, &action) {
+                    Some(Err(reason)) => {
+                        self.sync
+                            .set_notice(format!("No key was sent: {reason}."), Instant::now());
+                        ctx.request_repaint();
+                        return;
+                    }
+                    Some(Ok(key)) => Some(key),
+                    None => active_prompt.resolve_action_bytes(&action),
+                };
+                if let Some(bytes) = bytes
                     && (!TitlePermission::recognizes_id(&active_prompt.prompt_id)
                         || (active_prompt.prompt_id == action.prompt_id
                             && self.claim_local_decision(panel_id, &action.prompt_id)))
@@ -957,6 +975,9 @@ fn prompt_hover_tooltip(tool: &str, detail: &str, display_text: &str, elided: bo
         (None, false) => None,
     }
 }
+
+#[cfg(test)]
+mod permission_tests;
 
 #[cfg(test)]
 mod title_tests;

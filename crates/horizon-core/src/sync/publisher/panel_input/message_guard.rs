@@ -11,11 +11,12 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::composer::{BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
-use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_controls};
+use horizon_conversation::reader::input_field::AgentInputField;
 use horizon_conversation::{AgentKind, ComposerError, ForwardedKey, QuestionCardForm, QuestionFocus};
 use horizon_sync_protocol::{ClientInput, ClientInputPayload, PromptDecision};
 
 use super::{HeldPanelInputs, InputTime, PasteEndKind, classify_paste_chunk_end, update_paste_tail};
+use crate::panel::conversation::permission_decision::LiveAgentScreen;
 use crate::sync::SyncPanelRegistration;
 use crate::{ComposerKeyClass, ComposerKeyWrite, PanelAgentState, plan_composer_key_rule};
 
@@ -403,22 +404,8 @@ fn live_screen(
     terminal: &crate::SyncTerminalHandle,
 ) -> Option<(AgentKind, PanelAgentState, AgentInputField)> {
     let kind = crate::sync::conversation::agent_kind_from_sync_panel(panel.summary.kind)?;
-    let mut tracker = crate::ConversationScrollTracker::default();
-    let snapshot = terminal.extract_conversation_snapshot(&mut tracker);
-    let is_alternate_screen = snapshot.is_alternate_screen();
-    let (document, field) = if is_alternate_screen {
-        (None, AgentInputField::Unavailable)
-    } else {
-        let extracted = snapshot.into_terminal_lines_with_hrows();
-        let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
-        let field = extract_agent_controls(kind, &extracted.lines, screen_start).input_field;
-        (
-            Some(horizon_conversation::document::build(kind, &extracted.lines, None)),
-            field,
-        )
-    };
-    let state = crate::derive_agent_state(document.as_ref(), terminal.process_life(), is_alternate_screen);
-    Some((kind, state, field))
+    let screen = LiveAgentScreen::read(kind, terminal);
+    Some((kind, screen.state, screen.field))
 }
 
 #[cfg(test)]

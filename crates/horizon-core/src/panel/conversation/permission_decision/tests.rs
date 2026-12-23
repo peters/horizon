@@ -1,0 +1,156 @@
+use horizon_conversation::PermissionPromptOption;
+
+use super::*;
+use crate::{AgentProcessLife, Terminal};
+
+macro_rules! screen {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../../../../horizon-conversation/tests/fixtures/",
+            $name,
+            ".txt"
+        ))
+    };
+}
+
+fn key(kind: AgentKind, screen: &str, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {
+    let (terminal, _mirror) = Terminal::spawn_synced_mirror(60, 200, 200);
+    let screen = screen.replace("\\x1b", "\x1b").trim_end().replace('\n', "\r\n");
+    terminal.feed_static_bytes(screen.as_bytes());
+    // A mirror has no program, so its life is "ended". The agent of these screens runs.
+    let mut live = LiveAgentScreen::read(kind, &terminal.sync_handle());
+    live.state = derive_agent_state(live.document.as_ref(), AgentProcessLife::Alive, false);
+    live.permission_key(decision)
+}
+
+fn prompt(kind: PermissionPromptKind, labels: &[&str]) -> PermissionPrompt {
+    PermissionPrompt {
+        kind,
+        title: String::new(),
+        target: None,
+        environment: None,
+        description: None,
+        fields: Vec::new(),
+        code: None,
+        options: labels
+            .iter()
+            .zip(b'1'..)
+            .map(|(label, digit)| PermissionPromptOption {
+                key: char::from(digit).to_string(),
+                label: (*label).to_owned(),
+                send_bytes: vec![digit],
+                is_default: digit == b'1',
+            })
+            .collect(),
+        default_option: Some(0),
+    }
+}
+
+#[test]
+fn permission_allow_takes_the_option_for_one_request() {
+    for (name, kind, screen, expected) in [
+        (
+            "claude command",
+            AgentKind::Claude,
+            screen!("claude-2-1-355-command-60-columns"),
+            Ok(b"1".to_vec()),
+        ),
+        (
+            "claude edit",
+            AgentKind::Claude,
+            screen!("terminal/c28-claude-perm-edit-open"),
+            Ok(b"1".to_vec()),
+        ),
+        (
+            "claude fetch",
+            AgentKind::Claude,
+            screen!("terminal/claude-perm-webfetch"),
+            Ok(b"1".to_vec()),
+        ),
+        // Row 1 of a plan starts auto mode. Row 2 keeps the approval of each edit.
+        (
+            "claude plan",
+            AgentKind::Claude,
+            screen!("terminal/claude-perm-plan-approval"),
+            Ok(b"2".to_vec()),
+        ),
+        (
+            "codex command",
+            AgentKind::Codex,
+            screen!("terminal/codex-perm-command-open"),
+            Ok(b"1".to_vec()),
+        ),
+        (
+            "agy command",
+            AgentKind::Agy,
+            screen!("agy-1-6-2-command"),
+            Ok(b"1".to_vec()),
+        ),
+        ("agy edit", AgentKind::Agy, screen!("agy-1-6-2-edit"), Ok(b"1".to_vec())),
+        (
+            "agy file",
+            AgentKind::Agy,
+            screen!("agy-1-6-2-file-access-60-columns"),
+            Ok(b"1".to_vec()),
+        ),
+        (
+            "agy text field",
+            AgentKind::Agy,
+            screen!("agy-1-6-2-command-amend"),
+            Err(PERMISSION_NEEDS_TERMINAL),
+        ),
+    ] {
+        assert_eq!(key(kind, screen, PermissionDecision::Allow), expected, "{name}");
+        assert_eq!(
+            key(kind, screen, PermissionDecision::Deny),
+            Ok(b"\x1b".to_vec()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn permission_allow_never_takes_an_option_with_a_wider_grant() {
+    for (kind, labels) in [
+        (
+            PermissionPromptKind::Command,
+            &["Yes, and don't ask again for ls", "No"][..],
+        ),
+        (
+            PermissionPromptKind::Edit,
+            &["Yes, allow all edits during this session", "No"],
+        ),
+        (PermissionPromptKind::Tool, &["Yes, always allow", "No"]),
+        (
+            PermissionPromptKind::Tool,
+            &["Yes, switch to Sonnet 5.5", "No, go back"],
+        ),
+        (PermissionPromptKind::Command, &["Yes", "Yes, proceed", "No"]),
+        (
+            PermissionPromptKind::Plan,
+            &["Yes, and use auto mode", "Tell Claude what to change"],
+        ),
+        (PermissionPromptKind::Plan, &["Yes", "No, keep planning"]),
+        (PermissionPromptKind::Unknown, &["Yes", "No"]),
+        (PermissionPromptKind::TrustFolder, &["Yes, proceed", "No, exit"]),
+        (PermissionPromptKind::Command, &["No"]),
+    ] {
+        let prompt = prompt(kind, labels);
+        assert_eq!(
+            permission_key(&prompt, PermissionDecision::Allow),
+            Err(PERMISSION_NEEDS_TERMINAL),
+            "{labels:?}"
+        );
+        assert_eq!(permission_key(&prompt, PermissionDecision::Deny), Ok(b"\x1b".to_vec()));
+    }
+}
+
+#[test]
+fn permission_allow_accepts_only_a_digit_as_its_key() {
+    let mut prompt = prompt(PermissionPromptKind::Command, &["Yes", "No"]);
+    prompt.options[0].send_bytes = b"\r".to_vec();
+    assert_eq!(
+        permission_key(&prompt, PermissionDecision::Allow),
+        Err(PERMISSION_NEEDS_TERMINAL)
+    );
+}

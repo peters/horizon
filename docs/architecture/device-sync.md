@@ -1554,24 +1554,50 @@ is treated as a normal bare Enter), and `PromptDecision::ReplyText` (refused by
 the total rule for `PermissionOpen`), returning `InputOutcome::Refused` with
 zero PTY bytes. All other raw input (option digits, bare Enter not paired with
 a refused or in-flight paste, Escape, arrow keys, and typed characters in the
-terminal mirror) and explicit hook-based `PromptAction::Approve` and
-`PromptAction::Reject` still reach the panel.
+terminal mirror) still reaches the panel. A hook-based
+`PromptAction::Approve` or `PromptAction::Reject` gets its key from the live
+screen, as described below.
 
-**Keys of Deny and Allow with a permission hook.** The home used to write `n`
-and Enter for **Deny**. Claude Code ignores `n`, and Enter then takes the
-marked row, **Yes**. A refused command thus ran. The home now writes keys that
-do not depend on the marked row. **Deny** is Escape for each agent, and no
-Enter follows. **Allow** is `1` for Claude Code, Codex and agy, also without
-Enter. This is the first row of the form. For a command or a file change it
-allows the request one time. For a plan of Claude Code the first row can also
-start auto mode. The keys were measured with Claude Code 2.1.355 and Codex
-0.179.0. For agy they come from the keys that its form shows. The other agents
-keep `y` and Enter for **Allow**, because their forms are not measured. The local row below a panel and the away devices
-use the same keys (`SYNC-28`).
+**Keys of Deny and Allow with a permission hook (`SYNC-28`).** The home used
+to write `n` and Enter for **Deny**. Claude Code ignores `n`, and Enter then
+takes the marked row, **Yes**. A refused command thus ran. A hook can also
+arrive late. The buttons then stay after the person answered in the terminal,
+and a key goes to the input field or to a question.
 
-Verification: `active_prompt_bytes_never_confirm_the_marked_row_on_a_refusal`
-checks the keys for each agent. For a check with the real programs, do
-[`SYNC-UI-12`](../testing/procedures/sync-ui-v2.md) step 5.
+Decision: the home reads the live terminal when it gets the decision.
+`panel/conversation/permission_decision.rs` has the rules, and the row below a
+local panel and the away devices use the same function.
+
+- Without an open permission prompt, the home sends no key and gives the
+  reason.
+- **Deny** is Escape for each prompt. No Enter follows. Escape does not depend
+  on the marked row.
+- **Allow** is the digit of the one option that permits only this request. For
+  a plan of Claude Code, it is the option that keeps the approval of each edit,
+  not the option that starts auto mode.
+- If the prompt does not have exactly one such option, the home sends no key
+  for **Allow**. The person chooses in the terminal. An example is the form of
+  agy in which the first row is a text field.
+- Claude Code, Codex and agy have the buttons. The other agents do not have
+  them, because their forms are not measured. The person answers in the
+  terminal. A decision from an older away device gets `PromptStale`.
+
+Limits: the agent can close the prompt between the read and the key. The keys
+were measured with Claude Code 2.1.355 and Codex 0.179.0. For agy 1.6.2 they
+come from the keys that its form shows. A screen permission without a hook
+keeps its own check (`CONV-130`).
+
+Verification: `permission_allow_takes_the_option_for_one_request` and
+`permission_allow_never_takes_an_option_with_a_wider_grant` check the choice.
+`sync_decision_answers_the_open_permission_prompt`,
+`sync_decision_without_an_open_permission_prompt_sends_no_key`,
+`sync_allow_without_a_plain_yes_leaves_the_choice_to_the_terminal` and
+`sync_decision_for_an_unmeasured_agent_sends_no_key` check an away device.
+`local_permission_buttons_answer_the_live_prompt` and
+`local_permission_buttons_send_no_key_after_the_prompt_closed` check the local
+row. `active_prompt_bytes_never_confirm_the_marked_row_on_a_refusal` checks
+which agents have the buttons. For a check with the real programs, do
+[`SYNC-UI-12`](../testing/procedures/sync-ui-v2.md) steps 5 and 6.
 
 **Messages and own answers (`SYNC-172`).** An away device decides from a
 screen that can be old, and a message and its Enter are separate inputs.

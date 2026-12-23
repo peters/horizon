@@ -12,12 +12,15 @@ use crate::{Terminal, TerminalSpawnOptions};
 macro_rules! screen {
     ($name:literal) => {
         include_str!(concat!(
-            "../../../../../../horizon-conversation/tests/fixtures/",
+            env!("CARGO_MANIFEST_DIR"),
+            "/../horizon-conversation/tests/fixtures/",
             $name,
             ".txt"
         ))
     };
 }
+
+mod permission;
 
 /// Three options with the cursor on the first one. `4` is the own-answer row.
 const CODEX_FORM: &str = screen!("codex-0-179-0-form");

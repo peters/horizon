@@ -1,0 +1,117 @@
+//! **Allow** and **Deny** of a hook prompt in the row below a local panel (SYNC-28).
+use std::time::{Duration, Instant};
+
+use horizon_core::agent_work::BlockedCause;
+use horizon_core::sync::SyncPromptDecision;
+use horizon_core::{Panel, PanelContent, PanelKind, PanelView, Terminal, TerminalSpawnOptions};
+
+use super::{Config, HorizonApp, PanelId, PromptDispatchTarget, SyncPromptAction};
+use crate::app::test_support::test_app;
+
+const COMMAND: &str =
+    include_str!("../../../../../horizon-conversation/tests/fixtures/claude-2-1-355-command-60-columns.txt");
+const PLAN: &str =
+    include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/claude-perm-plan-approval.txt");
+const IDLE: &str = "\x1b[2m⏺ \x1b[0mAll done.\n";
+
+/// The byte that the test types after the click. The agent reads nothing after it.
+const END: &str = "~";
+
+/// Clicks a button of a hook prompt while a live agent shows `screen`. The agent keeps the first `reads` bytes of
+/// its input. Returns these bytes and the notice.
+fn click(kind: PanelKind, screen: &str, decision: SyncPromptDecision, reads: usize) -> (String, Option<String>) {
+    let (directory, mut app) = test_app();
+    let ctx = egui::Context::default();
+    let workspace = app.board.create_workspace("Studio");
+    let rows = screen.replace("\\x1b", "\x1b").trim_end().replace('\n', "\r\n");
+    std::fs::write(directory.path().join("screen"), rows).expect("screen");
+    let agent =
+        format!("stty -echo raw; cat screen; dd bs=1 count={reads} of=keys 2>/dev/null; mv keys done; sleep 30");
+    let terminal = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), agent],
+        cwd: Some(directory.path().to_path_buf()),
+        rows: 60,
+        cols: 200,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 200,
+        window_id: 1,
+        replay_bytes: Vec::new(),
+        env: std::collections::HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("agent");
+    let id = PanelId(41);
+    let mut panel = Panel::from_content(id, workspace, kind, PanelContent::Terminal(terminal));
+    panel.set_view(PanelView::Terminal);
+    app.board.panels.push(panel);
+    app.board.workspace_mut(workspace).expect("workspace").add_panel(id);
+    let terminal = |app: &HorizonApp, use_it: &dyn Fn(&Terminal) -> bool| {
+        use_it(app.board.panel(id).and_then(Panel::terminal).expect("terminal"))
+    };
+    let last_row = strip_ansi(screen.trim_end().lines().last().expect("row"));
+    wait_until("the agent shows its screen", || {
+        terminal(&app, &|terminal| terminal.last_lines_text(60).contains(last_row.trim()))
+    });
+    let prompt = Config::sync_active_prompt_for_attention(kind, "p1", 1, Some(BlockedCause::Permission));
+    let action = SyncPromptAction {
+        prompt_id: prompt.prompt_id.clone(),
+        decision: decision as i32,
+        reply_text: String::new(),
+    };
+    HorizonApp::dispatch_panel_prompt_action(&mut app, id, PromptDispatchTarget::Local(prompt), action, &ctx);
+    terminal(&app, &|terminal| {
+        terminal.write_input(END.as_bytes());
+        true
+    });
+    let done = directory.path().join("done");
+    wait_until("the agent reads its input", || done.exists());
+    let keys = std::fs::read_to_string(done).expect("keys");
+    (keys, app.sync.notice_text().map(str::to_owned))
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(10), "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The text of a fixture row without its colours. A fixture has the escape byte or its name.
+fn strip_ansi(row: &str) -> String {
+    let row = row.replace("\\x1b", "\x1b");
+    let mut parts = row.split("\x1b[");
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |text, part| {
+        text + part.split_once('m').map_or("", |(_, rest)| rest)
+    })
+}
+
+#[test]
+fn local_permission_buttons_answer_the_live_prompt() {
+    for (screen, decision, key) in [
+        (COMMAND, SyncPromptDecision::Approve, "1"),
+        (COMMAND, SyncPromptDecision::Reject, "\x1b"),
+        (PLAN, SyncPromptDecision::Approve, "2"),
+        (PLAN, SyncPromptDecision::Reject, "\x1b"),
+    ] {
+        assert_eq!(
+            click(PanelKind::Claude, screen, decision, 2),
+            (format!("{key}{END}"), None)
+        );
+    }
+}
+
+#[test]
+fn local_permission_buttons_send_no_key_after_the_prompt_closed() {
+    for decision in [SyncPromptDecision::Approve, SyncPromptDecision::Reject] {
+        let (keys, notice) = click(PanelKind::Claude, IDLE, decision, 1);
+        assert_eq!(keys, END);
+        assert_eq!(
+            notice.as_deref(),
+            Some("No key was sent: the permission prompt is no longer open.")
+        );
+    }
+}

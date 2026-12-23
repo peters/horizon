@@ -120,16 +120,23 @@ fn sync_config_and_view_helpers_round_trip_deterministically() {
 
 #[test]
 fn active_prompt_bytes_never_confirm_the_marked_row_on_a_refusal() {
-    for (kind, approve) in [
-        (PanelKind::Claude, &b"1"[..]),
-        (PanelKind::Agy, b"1"),
-        (PanelKind::Codex, b"1"),
-        (PanelKind::OpenCode, b"y\r"),
+    // Enter takes the marked row, which is "Yes". No agent gets it, and an unmeasured agent gets no buttons.
+    for (kind, approve, reject) in [
+        (PanelKind::Claude, &b"1"[..], &b"\x1b"[..]),
+        (PanelKind::Agy, b"1", b"\x1b"),
+        (PanelKind::Codex, b"1", b"\x1b"),
+        (PanelKind::OpenCode, b"", b""),
+        (PanelKind::KiloCode, b"", b""),
+        (PanelKind::Pi, b"", b""),
+        (PanelKind::Grok, b"", b""),
     ] {
         let perm = Config::sync_active_prompt_for_attention(kind, "panel-1", 1, Some(BlockedCause::Permission));
-        assert_eq!(perm.approve_bytes, approve, "{kind:?}");
-        // Enter takes the marked row, which is "Yes". A refusal must not contain it.
-        assert_eq!(perm.reject_bytes, b"\x1b", "{kind:?}");
+        assert_eq!(perm.label, SYNC_PROMPT_LABEL_PERMISSION);
+        assert_eq!(
+            (&perm.approve_bytes[..], &perm.reject_bytes[..]),
+            (approve, reject),
+            "{kind:?}"
+        );
     }
 }
 
