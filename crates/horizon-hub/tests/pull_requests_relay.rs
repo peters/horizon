@@ -161,6 +161,7 @@ fn answer(request_id: u64) -> PullRequestListReply {
             review: PullRequestReview::Required as i32,
             updated_ms: 300,
             finished_ms: 0,
+            summary: "The gate opens again.".into(),
         }],
         truncated: true,
     }

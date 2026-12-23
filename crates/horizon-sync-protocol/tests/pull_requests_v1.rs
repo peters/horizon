@@ -1,10 +1,10 @@
 use horizon_sync_protocol::{
     CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, EnvelopePayload, MAX_FINISHED_PULL_REQUESTS,
     MAX_FRAME_BYTES, MAX_OPEN_PULL_REQUESTS, MAX_PULL_REQUEST_BRANCH_CHARS, MAX_PULL_REQUEST_ROWS,
-    MAX_PULL_REQUEST_TITLE_CHARS, MAX_REPO_NAME_LEN, MAX_REPO_OWNER_LEN, PullRequestChecks, PullRequestListReply,
-    PullRequestListRequest, PullRequestListStatus, PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope,
-    WireCodecError, decode_and_sanitize_envelope, encode_envelope, has_pull_requests_capability,
-    pull_request_list_error_reply,
+    MAX_PULL_REQUEST_SUMMARY_CHARS, MAX_PULL_REQUEST_TITLE_CHARS, MAX_REPO_NAME_LEN, MAX_REPO_OWNER_LEN,
+    PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus, PullRequestReview,
+    PullRequestRow, PullRequestState, SyncEnvelope, WireCodecError, decode_and_sanitize_envelope, encode_envelope,
+    has_pull_requests_capability, pull_request_list_error_reply,
 };
 
 fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
@@ -32,6 +32,7 @@ fn row(state: PullRequestState) -> PullRequestRow {
         review: PullRequestReview::Approved as i32,
         updated_ms: 300,
         finished_ms: if finished { 200 } else { 0 },
+        summary: "The gate opens again.".into(),
     }
 }
 
@@ -76,13 +77,14 @@ fn sync_pull_requests_v1_wire_bytes_are_fixed() {
             review: PullRequestReview::Required as i32,
             updated_ms: 6,
             finished_ms: 5,
+            summary: "s".into(),
         }],
         truncated: true,
     };
-    // Field 120, length 34, with one row of 23 bytes.
+    // Field 120, length 37, with one row of 26 bytes.
     assert_golden(
         EnvelopePayload::PullRequestListReply(reply),
-        b"\xc2\x07\x22\x0a\x01n\x10\x09\x18\x01\x22\x17\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x28\x01",
+        b"\xc2\x07\x25\x0a\x01n\x10\x09\x18\x01\x22\x1a\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x28\x01",
     );
 }
 
@@ -109,11 +111,14 @@ fn sync_pull_requests_v1_removes_controls_and_bounds_text() {
         "æ".repeat(MAX_PULL_REQUEST_TITLE_CHARS)
     );
     dirty.head_branch = format!("a\u{0}{}", "b".repeat(MAX_PULL_REQUEST_BRANCH_CHARS));
+    dirty.summary = format!("a\n\u{1b}b{}", "c".repeat(MAX_PULL_REQUEST_SUMMARY_CHARS));
     let clean = roundtrip_reply(reply(vec![dirty])).expect("reply").rows.remove(0);
     assert!(clean.title.starts_with("[31mred nextæ"), "{}", clean.title);
     assert_eq!(clean.title.chars().count(), MAX_PULL_REQUEST_TITLE_CHARS);
     assert_eq!(clean.head_branch.chars().count(), MAX_PULL_REQUEST_BRANCH_CHARS);
     assert!(!clean.head_branch.contains('\0'));
+    assert!(clean.summary.starts_with("a bc"), "{}", clean.summary);
+    assert_eq!(clean.summary.chars().count(), MAX_PULL_REQUEST_SUMMARY_CHARS);
 }
 
 #[test]
@@ -178,6 +183,7 @@ fn sync_pull_requests_v1_largest_reply_fits_one_frame() {
         number: u64::MAX,
         title: "🚗".repeat(MAX_PULL_REQUEST_TITLE_CHARS),
         head_branch: "🚗".repeat(MAX_PULL_REQUEST_BRANCH_CHARS),
+        summary: "🚗".repeat(MAX_PULL_REQUEST_SUMMARY_CHARS),
         updated_ms: u64::MAX,
         finished_ms: u64::MAX,
         ..row(PullRequestState::Merged)

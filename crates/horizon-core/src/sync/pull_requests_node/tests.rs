@@ -15,6 +15,7 @@ fn node(number: u64, state: &str, updated: &str, closed: Option<&str>) -> Value 
         "reviewDecision": null,
         "updatedAt": updated,
         "closedAt": closed,
+        "body": format!("## Purpose\n\nDescribes change {number} here. More text."),
         "statusCheckRollup": null,
     })
 }
@@ -64,6 +65,7 @@ fn sync_pull_requests_node_maps_states_checks_and_reviews() {
     let list = list(body(&open, false, &finished, false), "2026-03-10T12:00:00Z");
 
     assert!(!list.truncated);
+    assert_eq!(list.rows[1].summary, "Describes change 2 here.");
     let states: Vec<_> = list
         .rows
         .iter()
@@ -185,6 +187,7 @@ fn sync_pull_requests_node_says_when_the_list_is_not_complete() {
 fn sync_pull_requests_node_query_asks_for_the_row_limits() {
     assert!(QUERY.contains(&format!("states:OPEN,first:{MAX_OPEN_PULL_REQUESTS},")));
     assert!(QUERY.contains(&format!("states:[MERGED,CLOSED],first:{MAX_FINISHED_PULL_REQUESTS},")));
+    assert!(QUERY.contains(" body "));
     assert_eq!(FINISHED_WINDOW_MS, 14 * DAY_MS);
 }
 

@@ -2087,9 +2087,19 @@ search:
 - Capability `pull-requests-v1` adds `PullRequestListRequest` (field `119`) and
   `PullRequestListReply` (field `120`). The protocol version does not change.
 - A row has the repository, the number, the title, the head branch, the state,
-  the check state, the review decision, the update time and the finish time.
-  It has no body, no author and no address. A client makes the address from the
+  the check state, the review decision, the update time, the finish time and a
+  summary. It has no author and no address. A client makes the address from the
   repository and the number.
+- The summary is one plain sentence from the description, so that a person sees
+  what a pull request did without opening it. The home picks the sentence and
+  does not send the description. Thus each client shows the same text, and the
+  reply stays small. The home looks first below a heading with the words
+  "people see", then below "Purpose" or "Summary", and then in the remaining
+  text. It uses the first sentence that has at least three plain words and in
+  which at least half of the words are plain. Thus `Part of #12.` and a list of
+  file names do not count. It reads prose only: not code, tables, quotes, HTML
+  or pictures. It does not write a summary with a model, because a list must not
+  cost tokens or invent a result.
 - One reply has the open rows and the finished rows. The client separates them
   by state, so two views need one request.
 - The hub uses the admission checks, the relay IDs, the time limit and the rate
@@ -2109,7 +2119,10 @@ search:
 **Limits.** A reply has at most 50 open and 100 finished rows. `truncated` tells
 that GitHub has more rows, or withheld some. An away device sees only the
 capabilities of the hub. When the hub has the capability and the home does not,
-the hub answers `UNAVAILABLE`. Titles and branch names are untrusted text. Read
+the hub answers `UNAVAILABLE`. A summary has at most 240 characters. It is
+empty when the description has no usable sentence, and from an older home. A
+sentence can be technical or can describe the problem and not the result.
+Titles, branch names and summaries are untrusted text. Read
 [the trust boundary](../review/trust-boundaries/sync-pull-requests.md).
 
 ## Consequences
@@ -2368,7 +2381,13 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   `sync_pull_requests_v1_wire_bytes_are_fixed` fixes the wire format.
   `sync_pull_requests_node_serves_many_requests_from_one_gh_call` shows that
   several requests start `gh` one time.
+  `sync_pull_requests_node_summary_prefers_what_people_see` shows the order of
+  the sections.
 - Failure and boundary cases:
+  `sync_pull_requests_node_summary_reads_prose_only` shows that hidden comments,
+  code and labels do not become a summary, and
+  `sync_pull_requests_node_summary_shortens_a_long_sentence_at_a_word` shows the
+  limit.
   `sync_pull_requests_hub_refuses_role_capability_and_absent_home` shows that
   the home gets no request from a device that must not ask.
   `sync_pull_requests_node_reports_failures_and_waits_before_the_next_call`

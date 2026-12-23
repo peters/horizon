@@ -16,9 +16,9 @@ contract rows are `SYNC-173` and later.
 - Each field of a `PullRequestListReply` from a home, at the hub and at the
   away device.
 - The output of `gh` on the home, and its exit status.
-- The title, the branch name and the repository name of each row. Other people
-  can edit a title on GitHub. The text can contain instructions for an agent,
-  or can imitate a message from Horizon.
+- The title, the branch name, the repository name and the description of each
+  row. Other people can edit a title or a description on GitHub. The text can
+  contain instructions for an agent, or can imitate a message from Horizon.
 
 ## Guarantees of the protocol
 
@@ -28,8 +28,8 @@ contract rows are `SYNC-173` and later.
   `number` is not zero. A client can make a GitHub address from these two
   values, because they cannot contain a separator, a space or a control
   character.
-- A title has at most 256 characters and a branch name has at most 255. The
-  receiver removes control characters from both.
+- A title has at most 256 characters, a branch name has at most 255 and a
+  summary has at most 240. The receiver removes control characters from them.
 - An unknown state, check state, review decision or status makes the envelope
   invalid. An open row has no finish time, and a finished row has one.
 - A reply with a status other than `OK` has no rows.
@@ -57,6 +57,10 @@ contract rows are `SYNC-173` and later.
   its output and a time limit of 30 seconds. One call runs at a time.
 - One result answers all devices for 60 seconds. A failure answers them for 15
   seconds. Requests in that time do not make GitHub requests.
+- The description of a pull request does not leave the home. The home sends one
+  sentence of its prose, without markup, hidden comments, code and addresses of
+  links. The answer of `gh` has a limit of 16 MiB, because it contains the
+  descriptions. A larger answer gives `GH_FAILED`.
 - The home bounds and checks each row before it sends it. It leaves out a row
   that is not valid, and sets `truncated`.
 - A failure gives a status only. The error text of `gh` stays in the log of the
@@ -64,11 +68,13 @@ contract rows are `SYNC-173` and later.
 
 ## Not guaranteed
 
-- That a title is true, safe or polite. Show it as plain text. Do not run it,
-  do not give it to an agent as an instruction, and do not read links or markup
-  from it.
+- That a title or a summary is true, safe or polite. Show it as plain text. Do
+  not run it, do not give it to an agent as an instruction, and do not read
+  links or markup from it.
+- That a summary contains no private detail. It is text that the author wrote in
+  the description, and an address that is visible as text stays in it.
 - Removal of Unicode format characters, for example those that change the text
-  direction. A client that shows a title beside other text must isolate it.
+  direction. A client that shows a title or a summary beside other text must isolate it.
 - A list for the account that `gh` uses now. After a change of account in `gh`,
   the home can send the list of the earlier account for up to 60 seconds.
 - A complete list. GitHub can withhold rows, and a person can have more rows

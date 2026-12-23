@@ -22,6 +22,9 @@ pub const MAX_PULL_REQUEST_TITLE_CHARS: usize = 256;
 /// Maximum character length of a sanitized [`PullRequestRow::head_branch`].
 pub const MAX_PULL_REQUEST_BRANCH_CHARS: usize = 255;
 
+/// Maximum character length of a sanitized [`PullRequestRow::summary`].
+pub const MAX_PULL_REQUEST_SUMMARY_CHARS: usize = 240;
+
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
 use ProtocolValidationError as VErr;
 
@@ -63,6 +66,7 @@ pub fn sanitize_pull_request_row(row: &mut PullRequestRow) -> VResult {
     ensure(row.number > 0, VErr::InvalidPayload("pull_request_row.number"))?;
     row.title = sanitize_label(&row.title, MAX_PULL_REQUEST_TITLE_CHARS);
     row.head_branch = sanitize_label(&row.head_branch, MAX_PULL_REQUEST_BRANCH_CHARS);
+    row.summary = sanitize_label(&row.summary, MAX_PULL_REQUEST_SUMMARY_CHARS);
     let finished = match row.state() {
         PullRequestState::Unspecified => return Err(VErr::InvalidPayload("pull_request_row.state")),
         PullRequestState::Open | PullRequestState::Draft => false,

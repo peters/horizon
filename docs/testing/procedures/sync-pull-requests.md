@@ -75,9 +75,11 @@ A stand-in program replaces `gh`.
    cargo nextest run --locked -p horizon-core -- sync_pull_requests_node
    ```
 
-   Result: All seven tests pass. They prove the conversion of each state, the
+   Result: All ten tests pass. They prove the conversion of each state, the
    order, the 14-day limit, the mark for an incomplete list, one `gh` call for
-   many requests, and the status and the wait after a failure.
+   many requests, and the status and the wait after a failure. They also prove
+   which sentence of a description becomes the summary, that code and hidden
+   comments do not, and the length limit.
 
 2. Run the tests of the repository list, which uses the same `gh` runner:
 
