@@ -125,11 +125,16 @@ program gets the hangup of its terminal and no other signal. The recorder
 Limit: the stop waits not more than `2 s` for the starts. A start that is not
 finished then gets no end step.
 
+Limit on macOS: a program that ignores the hangup can continue after the stop.
+The stop itself still ends in time. The probable cause is that the stop signals
+the process group of the recorder `script`, but the program has its own group.
+
 ## Verification
 
 - `shutdown_ends_the_program_of_a_panel_that_still_starts`: the program of a
   panel runs and ignores the hangup, but no pass attached its terminal. The stop
   attaches it, ends it and returns in less than `2 s`.
+  The test measures the time of the stop, not the end of the program.
 - `cargo test -p horizon-ui --bin horizon headless::tests` covers the stop of a
   panel that already has its terminal.
 
