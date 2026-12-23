@@ -90,6 +90,7 @@ impl ConversationView {
         self.virtual_list
             .note_panel_height(options.panel_height.unwrap_or(full_rect.height()));
         self.virtual_list.note_list_top(options.list_top);
+        self.virtual_list.note_list_end(options.list_end);
         self.virtual_list.stage_history_inputs(options.history);
         self.keep_toggled_tool_runs(doc);
     }

@@ -1643,22 +1643,30 @@ conversation renderer:
   the newest messages. The person then reads complete text, and
   **Jump to live** stays available.
 - **Free space below the end.** The end of a conversation gets shorter when a
-  status line, a question or a live tool row goes away, and the message area
-  gets taller when the composer shrinks. A view that follows the end exactly
-  then moves the text down. `tail_slack.rs` keeps the first visible message in
+  status line, a queue row or a live tool row goes away. These rows often come
+  back in the next redraw. A view that follows the end exactly then moves the
+  text down and up again. `tail_slack.rs` keeps the first visible message in
   its place and leaves the space below the last message free. New text fills
-  that space before the view scrolls again. At rest, the free space is at most
-  20 % of the message area, because a person sees a larger space as an empty
-  panel. One eased move of 190 ms removes the surplus. It goes in one direction,
-  and new text during the move takes the space that is left. The move starts
-  0.2 seconds after the text got shorter. It waits while a pointer button is
-  down, while text is selected, and until the pointer over the text is still for
-  one second. With animation off, the surplus goes away in one frame. A new
+  that space before the view scrolls again. The space has no use when the rows
+  do not come back, and a person sees it as a hole. Thus one eased move of
+  190 ms removes all of it. It goes in one direction, and new text during the
+  move takes the space that is left. The move starts 0.2 seconds after the text
+  got shorter, also when no new output comes: the view requests that one frame.
+  It waits while a pointer button is down, and until the pointer over the text
+  is still for one second. A selection does not stop it, because a selection can
+  stay for hours. With animation off, the space goes away in one frame. A new
   panel height, a new width
   or a jump to the end removes the space, because the person asked for a new
   layout. The interface rounds each position to 1/32 point. Growth of the space
   of at most 0.1 points in a frame is rounding, not shorter text, and the view
   ignores it. Without this limit the space grew a little in each idle frame.
+- **The end follows the composer.** The composer gets smaller when the person
+  clears the draft or goes to another panel, and a card goes away after its
+  answer. The panel gives the upper edge of the composer or the card to the list
+  (`ConversationViewOptions::list_end`). A view at the end goes down with this
+  edge in the same frame, because the edge is the cause of the movement. Rows
+  between the list and that edge, such as the queue, do not change the edge, and
+  the hold above applies to them. A reader higher up stays in place.
 - **A row above the list covers text and does not move it.** The **Why** strip
   comes with the first message of the person, and the find bar comes when the
   person opens it. Each of them moves the top edge of the list. The panel gives
@@ -1779,8 +1787,8 @@ conversation renderer:
   document and no message near it survives, `restore_anchor` resets the view to
   the top (`0.0`, or the top of loaded content right below any unloaded top
   reserve). At the end of a conversation, the text moves down one time, with an
-  eased move, when the free space at rest is more than 20 % of the message area,
-  and without one when a redraw takes more than 0.2 seconds. On a live
+  eased move, when rows at the end go away and do not come back. If a redraw
+  takes more than 0.2 seconds, the text can move down and up again. On a live
   width drag, `LayoutInputs` restores the anchor by `within_fraction` within
   the same block rather than clamping pixel offsets.
 
@@ -4331,10 +4339,14 @@ must keep its place. `cargo nextest run -p horizon-ui -- anchor_tests::reading_r
 checks the row above the list, the return to the remembered place, and that a
 person who scrolled in between does not go back. Boundary cases: `cargo nextest run -p horizon-ui -- anchor_tests::changed_ids` checks
 repeated messages, a changed anchor and removed text, and
-`cargo nextest run -p horizon-ui -- anchor_tests::end_space` checks the limits
-of the free space: the surplus goes away in one move and in one direction, and
-the move waits for the pointer and for a selection. The jump tests count the
-frames of this move separately (`closing_moves`).
+`cargo nextest run -p horizon-ui -- anchor_tests::end_space` checks the free
+space: it goes away in one move and in one direction, without new output, and
+the move waits for the pointer. It also checks that the end follows a composer
+that shrinks in the same frame, and that a reader higher up does not move. The
+jump tests count the frames of the move separately (`closing_moves`), and each
+scene that stops at the end must have no free space at rest.
+`conversation_jump_tests::free_space` clears a draft, leaves the panel, closes a
+question and removes a status line, all without new text after it.
 `only_a_cut_reply_loses_the_text_at_the_end` and
 `a_changed_block_keeps_the_error_of_its_last_estimate` check the height of a
 changed block: one more word below a script of 140 lines shows at once, and a
@@ -4343,7 +4355,7 @@ with each agent, and `conversation_jump_tests::list_number` checks the first
 digit of the next list number.
 For a check in the window, `scripts/conversation-smoke/replay_fixture.py --live`
 plays the same sequences. `tall-question` stops after a high card goes away, which
-is the largest free space at rest. `long-group` ends with one long tool group and a
+is the largest hold. `long-group` ends with one long tool group and a
 short reply, which is the boundary case for a high panel.
 
 The jump tests have no fixed waiting time, because the macOS runner of CI has

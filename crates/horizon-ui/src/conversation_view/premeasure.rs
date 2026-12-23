@@ -71,7 +71,19 @@ impl EmbedPainter for SizingEmbedPainter<'_> {
 }
 
 impl ConversationView {
-    /// Whether the view removes the surplus of the space below the end now.
+    /// Free space that the view holds below the last message.
+    #[cfg(test)]
+    pub(crate) const fn free_space(&self) -> f32 {
+        self.virtual_list.tail_slack()
+    }
+
+    /// Upper edge of the composer or the card below the view.
+    #[cfg(test)]
+    pub(crate) const fn composer_top(&self) -> Option<f32> {
+        self.virtual_list.list_end()
+    }
+
+    /// Whether the view removes the space below the end now.
     #[cfg(test)]
     pub(crate) const fn is_closing_space(&self) -> bool {
         self.virtual_list.is_closing_space()

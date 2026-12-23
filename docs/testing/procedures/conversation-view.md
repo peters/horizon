@@ -3069,18 +3069,19 @@ board for the run before and the run after.
      Result: no message moves.
   10. At the end of the conversation, type six lines in the composer. Then
       delete them.
-      Result: the text moves up when the composer grows. It does not move down
-      when the composer shrinks, if the free space below the last message is at
-      most 20 % of the message area.
-      Then type 20 lines and delete them. Keep the pointer out of the messages.
-      Result: a larger space gets smaller in one smooth move down, and at most
-      20 % of the message area stays free. Do this step again with a word
-      selected in the last reply.
-      Result: the text does not move until you remove the selection.
+      Result: the text moves up when the composer grows. It moves down together
+      with the upper edge of the composer when the composer shrinks. No second
+      movement comes after it. The distance from the last message to the composer
+      is the same as before.
+      Click the composer, and then click a different panel.
+      Result: the composer gets smaller, and the text stays at its upper edge.
+      Scroll up 14 wheel steps. Type six lines and delete them.
+      Result: the messages do not move.
       Then open a new panel with the arguments
-      `--live tall-question --start-after 14` and do not scroll.
-      Result: the high permission card opens and goes away. At most 20 % of the
-      message area stays free below the last message.
+      `--live tall-question --start-after 14`. Do not scroll, and keep the
+      pointer out of the messages.
+      Result: the high permission card opens and goes away. No free space stays
+      below the last message.
   11. If you have recordings of terminal output, put them in one private folder.
       Each recording has three files. `NAME.bin` has the bytes. `NAME.idx` has
       one row for each read: the time in milliseconds, the offset and the

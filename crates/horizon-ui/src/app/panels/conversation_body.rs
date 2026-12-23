@@ -562,6 +562,7 @@ pub(super) fn show_conversation_body(
         conv_options.pointer_interactive,
     );
     conv_options.list_top = Some(find_pre.list_rect.min.y - body_rect.min.y);
+    conv_options.list_end = Some(split_y - body_rect.min.y);
     if find_state.is_open() && render_doc.status.is_some() {
         let metrics = crate::conversation_view::style::ConversationMetrics::for_columns(
             &conv_columns,
