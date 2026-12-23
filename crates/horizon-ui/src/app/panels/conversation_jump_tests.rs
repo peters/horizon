@@ -7,6 +7,7 @@
 mod agent;
 mod content;
 mod covered;
+mod free_space;
 mod list_number;
 mod long_reply;
 mod replay;
@@ -44,7 +45,7 @@ fn crossed_matrix(name: &str, scenario: impl Fn(Setup) -> Rig) {
 fn run_matrix(name: &str, setups: impl Iterator<Item = (f32, u16)>, scenario: impl Fn(Setup) -> Rig) {
     let mut failures = Vec::new();
     for (width, text_percent) in setups {
-        let rig = scenario(Setup { width, text_percent });
+        let mut rig = scenario(Setup { width, text_percent });
         let largest = rig.jumps.iter().map(|jump| jump.size.abs()).fold(0.0_f32, f32::max);
         println!(
             "JUMPS|{name}|{width}|{text_percent}|{}|{largest:.0}|{}|{}|{}|{}",
@@ -54,6 +55,14 @@ fn run_matrix(name: &str, setups: impl Iterator<Item = (f32, u16)>, scenario: im
             rig.of_kind(JumpKind::Follow),
             rig.of_kind(JumpKind::Reverse),
         );
+        if rig.view().is_following_tail() {
+            let space = rig.space_at_rest();
+            if space > 1.0 {
+                failures.push(format!(
+                    "{width} pt, {text_percent} %: {space:.1} pt stay free below the end"
+                ));
+            }
+        }
         if let Some(first) = rig.jumps.first() {
             let Jump { frame, kind, size, row } = first;
             failures.push(format!(

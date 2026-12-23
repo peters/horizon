@@ -184,6 +184,9 @@ pub struct ConversationViewOptions {
     /// Distance from the top of the panel body to the top of the view. Rows of
     /// the caller above the view change it, and the text keeps its pixel.
     pub list_top: Option<f32>,
+    /// Distance from the top of the panel body to the composer or the card below
+    /// the view. Rows between the view and this edge do not change it.
+    pub list_end: Option<f32>,
 }
 
 impl Default for ConversationViewOptions {
@@ -202,6 +205,7 @@ impl Default for ConversationViewOptions {
             columns: None,
             panel_height: None,
             list_top: None,
+            list_end: None,
         }
     }
 }

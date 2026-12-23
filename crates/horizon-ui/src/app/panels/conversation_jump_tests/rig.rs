@@ -36,6 +36,8 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(20);
 pub(super) const TERMINAL_FRAMES: usize = 8;
 /// Time from the last turn of the wheel until the person reads.
 const WHEEL_SECONDS: f64 = 40.0 * FRAME_TIME;
+/// Frames of the hold of a removed row and of the move after it.
+const HOLD_FRAMES: usize = 28;
 /// Frames without a change after which the view is at rest.
 const QUIET_FRAMES: usize = 4;
 
@@ -57,8 +59,10 @@ pub(super) struct Sample {
     pub(super) viewport: Rect,
     /// Width of the reading column.
     pub(super) column: f32,
-    /// The view removes surplus space below the end in one eased move.
+    /// The view removes the free space below the end in one eased move.
     pub(super) closing_space: bool,
+    /// Upper edge of the composer or the card, from the top of the panel.
+    pub(super) composer_top: f32,
     pub(super) revision: u64,
     pub(super) generation: u64,
 }
@@ -106,7 +110,7 @@ pub(super) struct Rig {
     pub(super) jumps: Vec<Jump>,
     /// Changes of the column width that no change of the panel width asked for.
     pub(super) column_changes: Vec<f32>,
-    /// Movements of the text while the view removes surplus space below the end.
+    /// Movements of the text while the view removes the free space below the end.
     pub(super) closing_moves: Vec<f32>,
     pub(super) trace: bool,
 }
@@ -453,6 +457,27 @@ impl Rig {
 
     /// Click the last row on the screen that shows `text`, and record the frames after the click.
     pub(super) fn click_row(&mut self, text: &str) {
+        let pos = self.row_on_screen(text);
+        self.step(vec![Event::PointerMoved(pos), button(pos, true)]);
+        self.step(vec![button(pos, false)]);
+        self.step(vec![Event::PointerGone]);
+        self.run_to_rest();
+    }
+
+    /// The text that the copy shortcut gives. The frame is not recorded.
+    pub(super) fn copied(&mut self) -> String {
+        let commands = self.frame(vec![Event::Copy]).platform_output.commands;
+        commands
+            .into_iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Place on the last row on the screen that shows `text`.
+    pub(super) fn row_on_screen(&mut self, text: &str) -> Pos2 {
         let output = self.frame(Vec::new());
         let viewport = self.scroll_rect_on_screen();
         let mut found = Vec::new();
@@ -469,17 +494,24 @@ impl Rig {
             .iter()
             .rfind(|(row, _)| row.contains(text))
             .expect("the row is on the screen");
-        let pos = Pos2::new(column.min + 60.0, top + 6.0);
-        self.step(vec![Event::PointerMoved(pos), button(pos, true)]);
-        self.step(vec![button(pos, false)]);
-        self.step(vec![Event::PointerGone]);
-        self.run_to_rest();
+        Pos2::new(column.min + 60.0, top + 6.0)
     }
 
     pub(super) fn set_focus(&mut self, focused: bool) {
         self.focused = focused;
         self.step(vec![Event::WindowFocused(focused)]);
         self.run_frames(6);
+    }
+
+    /// Another panel or the canvas gets the input focus.
+    pub(super) fn leave_panel(&mut self) {
+        self.app.board.focused = None;
+        self.ctx.memory_mut(|memory| {
+            if let Some(field) = memory.focused() {
+                memory.surrender_focus(field);
+            }
+        });
+        self.run_to_rest();
     }
 
     pub(super) fn set_view(&mut self, view: PanelView) {
@@ -534,6 +566,12 @@ impl Rig {
 
     pub(super) fn last_sample(&self) -> Sample {
         self.last.clone().expect("a recorded frame")
+    }
+
+    /// Wait until a hold is over, and give the free space that stays below the end.
+    pub(super) fn space_at_rest(&mut self) -> f32 {
+        self.run_frames(HOLD_FRAMES);
+        self.view().free_space()
     }
 
     /// Record a jump when the first row of `before` that shows now has moved.
@@ -592,6 +630,7 @@ impl Rig {
             viewport,
             column: column.span(),
             closing_space: view.is_closing_space(),
+            composer_top: view.composer_top().unwrap_or(0.0) * self.app.canvas_view.zoom,
             revision: doc.revision,
             generation: panel.conversation().history_generation(),
         })
@@ -638,6 +677,8 @@ impl Rig {
             })?;
             Some((text, y - old))
         });
+        // The end follows the edge of a composer or a card that gets smaller.
+        let edge = (now.composer_top - last.composer_top).max(0.0);
         match shared {
             // A card can take the complete height of the panel (`CONV-98`), and
             // then no text was on the screen that could move.
@@ -661,7 +702,7 @@ impl Rig {
             Some((_, moved)) if now.closing_space && now.following && moved >= 0.0 => {
                 self.closing_moves.push(moved);
             }
-            Some((text, moved)) if now.following && last.following && moved > 1.0 => {
+            Some((text, moved)) if now.following && last.following && moved > edge + 1.0 => {
                 push(JumpKind::Reverse, moved, text);
             }
             Some(_) => {}
@@ -695,7 +736,7 @@ pub(super) fn wheel(delta: f32) -> Event {
     }
 }
 
-fn button(pos: Pos2, pressed: bool) -> Event {
+pub(super) fn button(pos: Pos2, pressed: bool) -> Event {
     Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,

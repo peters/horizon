@@ -1,5 +1,5 @@
 use egui::scroll_area::ScrollSource;
-use egui::{Align, FontId, Layout, Rect, ScrollArea, Sense, Ui, Vec2, pos2};
+use egui::{Align, FontId, Layout, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2};
 use horizon_conversation::{BlockId, ConversationDocument};
 
 use crate::theme;
@@ -123,7 +123,7 @@ impl ConversationView {
         let mut pre_viewport_anchor: Option<ScrollAnchor> = None;
 
         let scroll_out = ui.scope_builder(
-            egui::UiBuilder::new()
+            UiBuilder::new()
                 .max_rect(scroll_rect)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
@@ -433,7 +433,12 @@ impl ConversationView {
         let block_resp = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.add_space(side_margin);
-            let col_resp = ui.vertical(|ui| {
+            // A selection and a drag belong to widget ids. The ids of a block thus
+            // stay the same when another block comes into view above it.
+            let column = UiBuilder::new()
+                .scope_id(ui.make_persistent_id(("horizon_conv_block", block.id)))
+                .layout(Layout::top_down(Align::Min));
+            let col_resp = ui.scope_builder(column, |ui| {
                 ui.set_width(column_width);
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 let block_top_y = ui.cursor().top();

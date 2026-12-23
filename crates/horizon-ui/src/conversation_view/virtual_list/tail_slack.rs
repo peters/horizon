@@ -4,21 +4,18 @@
 //! or the viewport gets taller. A scroll offset that follows the end exactly
 //! then moves that text down, although the person did not scroll. The list
 //! keeps the first visible block in place and leaves the space below the last
-//! block free. New text fills this space before the view scrolls again. When the
-//! conversation comes to rest with a large space, one eased move removes the
-//! surplus.
+//! block free for the time of one redraw. New text fills this space before the
+//! view scrolls again. When the removed rows do not come back, one eased move
+//! removes the space. The composer and the cards are different: the end follows
+//! their upper edge in the same frame, unless a pointer button is down.
 
 use egui::Ui;
-use egui::text_selection::LabelSelectionState;
 use horizon_conversation::ConversationDocument;
 
 use super::super::scroll_anim::{SCROLL_ANIM_DURATION_SECS, ease_out_cubic};
 use super::super::style::ConversationMetrics;
 use super::{ScrollAnchor, VirtualListState};
 
-/// Part of the viewport that can stay free below the end of a conversation
-/// that is at rest.
-const MAX_REST_SLACK_FRACTION: f32 = 0.2;
 /// Part of the viewport that a document fills, unless the agent is in the
 /// middle of a redraw. Smaller than the content at rest, because it is compared
 /// with estimated heights.
@@ -27,11 +24,11 @@ const REDRAW_CONTENT_FRACTION: f32 = 0.4;
 pub(in crate::conversation_view) const REDRAW_SECONDS: f64 = 0.2;
 
 /// Time in seconds without a movement of the pointer over the text before the
-/// surplus of the space goes away.
+/// space goes away.
 const POINTER_QUIET_SECONDS: f64 = 1.0;
-/// Surplus that is too small for a move, because the scroll area puts the offset
+/// Space that is too small for a move, because the scroll area puts the offset
 /// on whole pixels.
-const MIN_SURPLUS_PX: f32 = 1.0;
+const MIN_SPACE_PX: f32 = 1.0;
 
 /// Growth of the space that is only rounding. The scroll area puts the offset on
 /// its grid, and each frame would add that difference to the space.
@@ -41,18 +38,22 @@ const ROUNDING_PX: f32 = 0.1;
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct TailSlack {
     height: f32,
-    /// Space that the held text needs, without the limit for a view at rest.
+    /// Space that the held text needs, before a move takes a part of it.
     needed: f32,
     /// First visible block of the last painted frame. `None` at the start of
     /// the conversation, where a shorter end moves no text and no older page
     /// can come in.
     place: Option<ScrollAnchor>,
     panel_height: Option<f32>,
+    /// Distance from the top of the panel to the composer or the card below the
+    /// list, in this frame and in the last painted frame.
+    list_end: Option<f32>,
+    painted_list_end: Option<f32>,
     grown_at: f64,
     closing: Option<Closing>,
 }
 
-/// The eased move that removes the surplus of the space.
+/// The eased move that removes the space.
 #[derive(Clone, Copy, Debug)]
 struct Closing {
     since: f64,
@@ -63,12 +64,12 @@ struct Closing {
     shown: f32,
 }
 
-/// When and how the surplus of the space can go away.
+/// When and how the space can go away.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::conversation_view) struct SpaceMotion {
     now: f64,
     /// Remaining frame time in seconds until the person is quiet. `None` while a
-    /// pointer button is down or text is selected: the next input wakes the view.
+    /// pointer button is down: the next input wakes the view.
     quiet_in: Option<f64>,
     /// The person asked for no animation.
     instant: bool,
@@ -81,8 +82,7 @@ impl SpaceMotion {
             let pointer = &input.pointer;
             (input.time, pointer.any_down(), pointer.time_since_last_movement())
         });
-        let is_selecting = || ui.ctx().plugin::<LabelSelectionState>().lock().has_selection();
-        let quiet_in = if is_down || is_selecting() {
+        let quiet_in = if is_down {
             None
         } else if ui.rect_contains_pointer(ui.max_rect()) {
             Some(POINTER_QUIET_SECONDS - f64::from(still_for))
@@ -112,7 +112,7 @@ impl VirtualListState {
         self.tail_slack.closing = None;
     }
 
-    /// Whether the view removes the surplus of the free space now.
+    /// Whether the view removes the free space now.
     #[cfg(test)]
     pub(in crate::conversation_view) const fn is_closing_space(&self) -> bool {
         self.tail_slack.closing.is_some()
@@ -128,6 +128,28 @@ impl VirtualListState {
         {
             self.clear_tail_slack();
         }
+    }
+
+    /// The composer or a card below the list has its upper edge at `list_end`.
+    ///
+    /// A view at the end goes down with this edge at once, unless a pointer
+    /// button is down. Rows between the list and the edge can come back, so they
+    /// do not move it.
+    pub fn note_list_end(&mut self, list_end: Option<f32>) {
+        self.tail_slack.list_end = list_end;
+    }
+
+    #[cfg(test)]
+    pub(in crate::conversation_view) const fn list_end(&self) -> Option<f32> {
+        self.tail_slack.list_end
+    }
+
+    /// Distance that the composer or the card went down since the painted frame.
+    fn list_end_moved_down(&self) -> f32 {
+        self.tail_slack
+            .list_end
+            .zip(self.tail_slack.painted_list_end)
+            .map_or(0.0, |(now, painted)| (now - painted).max(0.0))
     }
 
     /// Whether `doc` is too short to keep the text of a view at the end.
@@ -163,6 +185,7 @@ impl VirtualListState {
             closing.painted = closing.shown;
             self.tail_slack.needed = self.tail_slack.height;
         }
+        self.tail_slack.painted_list_end = self.tail_slack.list_end;
         // An older page can come in above text that starts at offset zero.
         self.tail_slack.place = if self.scroll_offset_y > 0.0 || self.synced_history.has_more_above {
             self.premeasure_anchor(self.scroll_offset_y, viewport_height, scroll_pad_top)
@@ -201,7 +224,11 @@ impl VirtualListState {
         let closing = self.tail_slack.closing.take();
         let place = self.tail_slack.place?;
         self.find_slot(place.block_id)?;
-        let wanted = self.restore_anchor(place, scroll_pad_top, super::AnchorRestoreMode::ExactPx);
+        let mut wanted = self.restore_anchor(place, scroll_pad_top, super::AnchorRestoreMode::ExactPx);
+        // Text that a person selects stays below the pointer.
+        if self.follow_tail && motion.quiet_in.is_some() {
+            wanted -= self.list_end_moved_down();
+        }
         if wanted <= 0.0 || viewport_height <= 0.0 {
             return None;
         }
@@ -218,8 +245,8 @@ impl VirtualListState {
         self.tail_slack.height = slack;
         self.tail_slack.needed = slack;
         // A document that fits in the view has space below it in all cases.
-        let at_rest = (viewport_height * MAX_REST_SLACK_FRACTION).max(-end);
-        if !self.follow_tail || slack <= at_rest + MIN_SURPLUS_PX {
+        let at_rest = (-end).max(0.0);
+        if !self.follow_tail || slack <= at_rest + MIN_SPACE_PX {
             return None;
         }
         let redraw = REDRAW_SECONDS - (motion.now - self.tail_slack.grown_at);
@@ -231,8 +258,8 @@ impl VirtualListState {
         Some(0.0)
     }
 
-    /// Take the next part of `surplus` away. The text goes down by the same distance.
-    fn close_space(&mut self, surplus: f32, closing: Option<Closing>, motion: SpaceMotion) {
+    /// Take the next part of `space` away. The text goes down by the same distance.
+    fn close_space(&mut self, space: f32, closing: Option<Closing>, motion: SpaceMotion) {
         let mut closing = closing.unwrap_or(Closing {
             since: motion.now,
             painted: 0.0,
@@ -246,7 +273,7 @@ impl VirtualListState {
         } else {
             (closing.shown - closing.painted) / (1.0 - closing.painted)
         };
-        self.tail_slack.height -= surplus * part;
+        self.tail_slack.height -= space * part;
         self.tail_slack.closing = Some(closing);
         self.pending_scroll_to_bottom = true;
     }
