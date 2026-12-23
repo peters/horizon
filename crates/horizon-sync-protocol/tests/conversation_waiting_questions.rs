@@ -85,7 +85,7 @@ fn open(count: u32) -> ClientInput {
         created_at_ms: 1_000,
         ttl_ms: 5_000,
         payload: Some(ClientInputPayload::OpenWaitingQuestions(OpenWaitingQuestions { count })),
-        direct_terminal_input: false,
+        ..ClientInput::default()
     }
 }
 

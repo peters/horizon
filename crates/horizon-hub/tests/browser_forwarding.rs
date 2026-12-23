@@ -423,7 +423,6 @@ fn fault_proxy_1_in_flight_coalescing_blackout_recovery_and_role_enforcement() {
 
     let mk_act = |dev: &str, seq: u64, ttl: u32, act: BrowserActionKind| {
         EnvelopePayload::ClientInput(ClientInput {
-            direct_terminal_input: false,
             device_id: dev.into(),
             input_seq: seq,
             target_node_id: "node-a".into(),
@@ -431,6 +430,7 @@ fn fault_proxy_1_in_flight_coalescing_blackout_recovery_and_role_enforcement() {
             created_at_ms: unix_now_ms(),
             ttl_ms: ttl,
             payload: Some(ClientInputPayload::BrowserAction(BrowserAction { action: Some(act) })),
+            ..ClientInput::default()
         })
     };
     let click = BrowserActionKind::Pointer(BrowserPointerEvent {

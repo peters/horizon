@@ -34,6 +34,7 @@ fn input(payload: ClientInputPayload, direct_terminal_input: bool) -> ClientInpu
         ttl_ms: 5_000,
         payload: Some(payload),
         direct_terminal_input,
+        ..ClientInput::default()
     }
 }
 

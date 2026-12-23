@@ -633,7 +633,9 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
         }
         None => return Err(VErr::InvalidPayload("client_input.payload")),
     });
-    input.direct_terminal_input &= matches!(input.payload, Some(ClientInputPayload::RawBytes(_)));
+    let raw = matches!(input.payload, Some(ClientInputPayload::RawBytes(_)));
+    input.submit &= raw;
+    input.direct_terminal_input &= raw && !input.submit;
     Ok(input)
 }
 

@@ -26,7 +26,6 @@ fn sample_jpeg(size: usize) -> Vec<u8> {
 
 fn mk_device_input(action: Option<DeviceActionKind>, ttl_ms: u32) -> ClientInput {
     ClientInput {
-        direct_terminal_input: false,
         device_id: "dev-client-1".into(),
         input_seq: 1,
         target_node_id: "node-a".into(),
@@ -34,6 +33,7 @@ fn mk_device_input(action: Option<DeviceActionKind>, ttl_ms: u32) -> ClientInput
         created_at_ms: 10_000,
         ttl_ms,
         payload: Some(ClientInputPayload::DeviceAction(DeviceAction { action })),
+        ..ClientInput::default()
     }
 }
 

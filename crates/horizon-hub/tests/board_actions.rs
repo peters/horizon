@@ -95,7 +95,6 @@ fn send_board_action(ws: &mut ClientWs, device_id: &str, input_seq: u64, action:
     send_payload(
         ws,
         EnvelopePayload::ClientInput(ClientInput {
-            direct_terminal_input: false,
             device_id: device_id.into(),
             input_seq,
             target_node_id: "node-home".into(),
@@ -103,6 +102,7 @@ fn send_board_action(ws: &mut ClientWs, device_id: &str, input_seq: u64, action:
             created_at_ms: unix_now_ms(),
             ttl_ms: 15_000,
             payload: Some(ClientInputPayload::BoardAction(BoardAction { action: Some(action) })),
+            ..ClientInput::default()
         }),
     );
 }
@@ -592,7 +592,6 @@ fn send_open_waiting_questions(ws: &mut ClientWs, input_seq: u64) {
     send_payload(
         ws,
         EnvelopePayload::ClientInput(ClientInput {
-            direct_terminal_input: false,
             device_id: "dev-away".into(),
             input_seq,
             target_node_id: "node-home".into(),
@@ -602,6 +601,7 @@ fn send_open_waiting_questions(ws: &mut ClientWs, input_seq: u64) {
             payload: Some(ClientInputPayload::OpenWaitingQuestions(OpenWaitingQuestions {
                 count: 2,
             })),
+            ..ClientInput::default()
         }),
     );
 }

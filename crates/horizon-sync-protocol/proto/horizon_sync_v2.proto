@@ -55,6 +55,12 @@ enum InputOutcome {
   INPUT_OUTCOME_TARGET_MISSING = 5;
   // The home received the action but could not carry it out. `detail` says why.
   INPUT_OUTCOME_REFUSED = 6;
+  // The home typed the text of a `ClientInput` with `submit` and wrote no Enter: the text stands in the input field.
+  // `detail` says why. Only an input with `submit` gets this outcome.
+  INPUT_OUTCOME_NOT_SUBMITTED = 7;
+  // Nothing was typed. This home cannot check the input field of this panel for this text, so the device sends the
+  // text and its Enter as two inputs. Only an input with `submit` gets this outcome.
+  INPUT_OUTCOME_SUBMIT_UNAVAILABLE = 8;
 }
 
 // Delivery outcome carried on `PanelFileChunk`.
@@ -904,6 +910,11 @@ message ClientInput {
   // writes such bytes as direct terminal input and does not apply the conversation-composer paste guard to them.
   // Unset (older clients, composer writes) keeps the home's byte classification. Ignored for other payloads.
   bool direct_terminal_input = 12;
+  // Set for raw_bytes that hold one message as one complete bracketed paste. The home types the text, reads the input
+  // field of the agent, and writes the Enter only when the field holds exactly this text. The `InputStatus` comes after
+  // the Enter. A device sets it only for a hub with `input-submit-v1`: an older hub drops the field. Ignored for other
+  // payloads. `direct_terminal_input` has no effect together with it.
+  bool submit = 14;
 }
 
 // Ask the home to open the question form of Codex in the terminal of the target panel.

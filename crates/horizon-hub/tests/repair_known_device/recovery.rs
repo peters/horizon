@@ -212,7 +212,7 @@ fn sync_recovery_cancels_pending_input_and_keeps_a_siblings_queue() {
             created_at_ms: unix_now_ms(),
             ttl_ms: 60_000,
             payload: Some(ClientInputPayload::RawBytes(b"x".to_vec())),
-            direct_terminal_input: false,
+            ..ClientInput::default()
         };
         assert!(send_payload(&mut client, EnvelopePayload::ClientInput(input)));
         let acked = |p: &EnvelopePayload| matches!(p, EnvelopePayload::InputAck(a) if a.acked_input_seq == 7);
