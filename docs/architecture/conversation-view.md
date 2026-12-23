@@ -4441,6 +4441,12 @@ higher up. The covered rows stay in the conversation in their order, and no text
 moves. Boundary cases: rows that went into the scrollback occur one time, and a
 new width or other text removes the remembered rows. A form of a new tool that
 opens before Horizon reads the tool row keeps the text below an older tool.
+`cargo nextest run -p horizon-core -- covered_rows` does this with a real
+terminal grid: `/clear`, a new width and a closed panel end the memory, the
+alternate screen keeps it, and a form can open in the first screen after a
+resume. The open question or permission stays the last part with the same
+options. If the form was open before the first read, the covered rows are not
+known.
 
 For `CONV-171` to `CONV-181`, run
 `cargo nextest run -p horizon-conversation --test agy_reply --test agy_lists --test agy_working_rows --test agy_forms`.
