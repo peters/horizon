@@ -218,3 +218,9 @@ edit applies to the folder that the person typed. A failed sign-in or a
 network failure shows a text that names the home. Read
 `docs/review/trust-boundaries/sync-repo-clone.md` for the wire contract and
 trust boundary.
+
+`spawn_gh_call` in `crates/horizon-core/src/repo_clone/github.rs` is the one
+place that starts `gh` on a worker thread for a list. The repository list and
+the pull request list of a home
+([Device Sync, section 24](device-sync.md)) both use it, so they find `gh`,
+stop it and recognize a missing sign-in in the same way.

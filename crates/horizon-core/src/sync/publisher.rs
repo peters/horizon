@@ -39,10 +39,11 @@ use super::conversation::ConversationPublisher;
 use super::device::DeviceFrameExporter;
 use super::device_video::VideoCapabilities;
 use super::device_video::budget::EncodeBudgetController;
-use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
+use super::folder_list::FolderListNodeService;
 use super::frame_pacing::earliest_wait;
 use super::output_coalesce::OutputCoalescer;
 use super::panel_file::PanelFileNodeService;
+use super::pull_requests_node::PullRequestsNodeService;
 use super::repo_clone_node::{DEFAULT_CLONE_SHUTDOWN_WAIT, RepoCloneNodeService};
 use super::ws_poll::WsPoll;
 use super::{
@@ -125,6 +126,7 @@ struct PublisherRuntime {
     panel_files: PanelFileNodeService,
     folder_lists: FolderListNodeService,
     repo_clones: RepoCloneNodeService,
+    pull_requests: PullRequestsNodeService,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
     in_flight_board_actions: HashMap<(String, u64), Option<&'static str>>,
@@ -335,10 +337,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
         rt.panel_files = PanelFileNodeService::new(policy.clone());
     }
     rt.conversation.set_upload_policy(rt.panel_files.policy().clone());
-    if let Some(home_dir) = &cfg.folder_list_home_dir {
-        rt.folder_lists = FolderListNodeService::new(Some(home_dir.clone()), DEFAULT_FOLDER_LIST_NODE_TIMEOUT);
-    }
-    rt.repo_clones = session::init_repo_clones(cfg);
+    session::init_home_services(&mut rt, cfg);
     let sync_wake: SyncWakeFn = {
         let s = Arc::clone(slot);
         Arc::new(move || s.wake())
@@ -584,6 +583,7 @@ impl SessionCtx<'_> {
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
                         Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
                         Some(EnvelopePayload::RepoSearchRequest(req)) => session::handle_repo_search(self, req),
+                        Some(EnvelopePayload::PullRequestListRequest(req)) => session::handle_pull_requests(self, req),
                         Some(EnvelopePayload::RepoCloneProbeRequest(req)) => session::handle_repo_probe(self, req),
                         Some(EnvelopePayload::RepoCloneStart(req)) => session::handle_repo_start(self, req),
                         Some(EnvelopePayload::RepoCloneCancel(req)) => session::handle_repo_cancel(self, &req),

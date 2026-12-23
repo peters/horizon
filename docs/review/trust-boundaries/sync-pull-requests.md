@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/pull_requests.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs"
+applyTo: "crates/horizon-sync-protocol/src/pull_requests.rs,crates/horizon-hub/src/repo_clone/pull_requests.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**"
 ---
 
 # Trust boundary of the pull request list
@@ -15,6 +15,7 @@ contract rows are `SYNC-173` and later.
 - Each field of a `PullRequestListRequest` from an away device.
 - Each field of a `PullRequestListReply` from a home, at the hub and at the
   away device.
+- The output of `gh` on the home, and its exit status.
 - The title, the branch name and the repository name of each row. Other people
   can edit a title on GitHub. The text can contain instructions for an agent,
   or can imitate a message from Horizon.
@@ -48,6 +49,19 @@ contract rows are `SYNC-173` and later.
 - The hub keeps the rows in memory only until it sends them. It does not write
   them to its store or its log.
 
+## Guarantees of the home
+
+- A request selects nothing. The query, the host (`github.com`) and the
+  arguments of `gh` are constants, and no shell runs. The query only reads.
+- `gh` runs on a worker thread, with the limits of the shared `gh` runner for
+  its output and a time limit of 30 seconds. One call runs at a time.
+- One result answers all devices for 60 seconds. A failure answers them for 15
+  seconds. Requests in that time do not make GitHub requests.
+- The home bounds and checks each row before it sends it. It leaves out a row
+  that is not valid, and sets `truncated`.
+- A failure gives a status only. The error text of `gh` stays in the log of the
+  home. The reply contains no token and no account name.
+
 ## Not guaranteed
 
 - That a title is true, safe or polite. Show it as plain text. Do not run it,
@@ -55,5 +69,9 @@ contract rows are `SYNC-173` and later.
   from it.
 - Removal of Unicode format characters, for example those that change the text
   direction. A client that shows a title beside other text must isolate it.
+- A list for the account that `gh` uses now. After a change of account in `gh`,
+  the home can send the list of the earlier account for up to 60 seconds.
+- A complete list. GitHub can withhold rows, and a person can have more rows
+  than the limits.
 - Privacy from the hub or from other **Full access** devices. The rows can
   include private repositories. Each device with this role can read them.

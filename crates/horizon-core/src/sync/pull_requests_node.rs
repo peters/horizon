@@ -1,0 +1,290 @@
+//! Home-side `pull-requests-v1` service: the pull requests of the person signed in to `gh` on this home.
+//!
+//! One `gh api graphql` call runs at a time on a worker thread. Its result serves every away device for
+//! [`LIST_TTL`], so more devices do not make more GitHub requests. Titles and branch names are untrusted text from
+//! GitHub; the protocol crate bounds each row before it leaves the home.
+
+use std::cmp::Reverse;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::TryRecvError;
+use std::time::{Duration, Instant};
+
+use horizon_sync_protocol::{
+    MAX_FINISHED_PULL_REQUESTS, MAX_OPEN_PULL_REQUESTS, PullRequestChecks, PullRequestListReply,
+    PullRequestListRequest, PullRequestListStatus, PullRequestReview, PullRequestRow, PullRequestState,
+    pull_request_list_error_reply, sanitize_pull_request_row,
+};
+use serde::Deserialize;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+use crate::current_unix_millis;
+use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify_call_failure, spawn_gh_call};
+
+/// How long one successful list answers requests before the home asks GitHub again.
+const LIST_TTL: Duration = Duration::from_mins(1);
+
+/// How long a failure answers requests before the home tries again.
+const FAILED_COOLDOWN: Duration = Duration::from_secs(15);
+
+/// GitHub computes the check state of up to 150 pull requests, which takes several seconds.
+const GH_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Merged and closed pull requests older than this are left out.
+const FINISHED_WINDOW_MS: u64 = 14 * 24 * 60 * 60 * 1000;
+
+/// The page sizes equal [`MAX_OPEN_PULL_REQUESTS`] and [`MAX_FINISHED_PULL_REQUESTS`].
+const QUERY: &str = "query=query{viewer{\
+    open:pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC})\
+    {pageInfo{hasNextPage}nodes{...pr}}\
+    finished:pullRequests(states:[MERGED,CLOSED],first:100,orderBy:{field:UPDATED_AT,direction:DESC})\
+    {pageInfo{hasNextPage}nodes{...pr}}}}\
+    fragment pr on PullRequest{repository{nameWithOwner}number title headRefName state isDraft reviewDecision \
+    updatedAt closedAt statusCheckRollup{state}}";
+
+#[derive(Debug, Default, PartialEq)]
+struct PullRequestList {
+    rows: Vec<PullRequestRow>,
+    truncated: bool,
+}
+
+#[derive(Default)]
+enum ListState {
+    #[default]
+    Idle,
+    Loading(GhCall<PullRequestList>),
+    Loaded {
+        list: PullRequestList,
+        at: Instant,
+    },
+    Failed {
+        status: PullRequestListStatus,
+        at: Instant,
+    },
+}
+
+/// Answers [`PullRequestListRequest`] without blocking the publisher loop.
+#[derive(Default)]
+pub(crate) struct PullRequestsNodeService {
+    gh_program: Option<PathBuf>,
+    state: ListState,
+}
+
+impl PullRequestsNodeService {
+    /// Uses `gh_program`, or the `gh` on `PATH` when it is `None`.
+    pub(crate) fn new(gh_program: Option<PathBuf>) -> Self {
+        Self {
+            gh_program,
+            state: ListState::Idle,
+        }
+    }
+
+    /// Takes the result of a finished `gh` call. Its age counts from this moment, so the publisher loop calls this
+    /// continuously.
+    pub(crate) fn poll(&mut self, now: Instant) {
+        let ListState::Loading(call) = &self.state else {
+            return;
+        };
+        self.state = match call.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Ok(Ok(list)) => ListState::Loaded { list, at: now },
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not list pull requests");
+                let status = failure_status(&error);
+                ListState::Failed { status, at: now }
+            }
+            Err(TryRecvError::Disconnected) => ListState::Failed {
+                status: PullRequestListStatus::GhFailed,
+                at: now,
+            },
+        };
+    }
+
+    /// Answers from the current state and starts a `gh` call when that state is too old. The device asks again while
+    /// the answer is [`PullRequestListStatus::Loading`].
+    pub(crate) fn handle(&mut self, req: PullRequestListRequest, now: Instant) -> PullRequestListReply {
+        self.poll(now);
+        let refresh = match &self.state {
+            ListState::Idle => true,
+            ListState::Loading(_) => false,
+            ListState::Loaded { at, .. } => now.saturating_duration_since(*at) >= LIST_TTL,
+            ListState::Failed { at, .. } => now.saturating_duration_since(*at) >= FAILED_COOLDOWN,
+        };
+        if refresh {
+            let client = self.gh_program.clone().map(GhClient::with_program);
+            self.state = ListState::Loading(spawn_gh_call(client, fetch_list));
+        }
+        match &self.state {
+            ListState::Idle | ListState::Loading(_) => {
+                pull_request_list_error_reply(req.node_id, req.request_id, PullRequestListStatus::Loading)
+            }
+            ListState::Failed { status, .. } => pull_request_list_error_reply(req.node_id, req.request_id, *status),
+            ListState::Loaded { list, .. } => PullRequestListReply {
+                node_id: req.node_id,
+                request_id: req.request_id,
+                status: PullRequestListStatus::Ok as i32,
+                rows: list.rows.clone(),
+                truncated: list.truncated,
+            },
+        }
+    }
+}
+
+fn fetch_list(client: &GhClient, cancel: &AtomicBool) -> Result<PullRequestList, GhError> {
+    let output = client.clone().with_timeout(GH_TIMEOUT).run(
+        &["api", "graphql", "--hostname", DEFAULT_GITHUB_HOST, "-f", QUERY],
+        cancel,
+    )?;
+    match serde_json::from_slice(&output.stdout) {
+        Ok(response) => Ok(build_list(response, u64::try_from(current_unix_millis()).unwrap_or(0))),
+        Err(_) if output.status.success() => Err(GhError::InvalidJson),
+        Err(_) => Err(classify_call_failure(&output)),
+    }
+}
+
+const fn failure_status(error: &GhError) -> PullRequestListStatus {
+    match error {
+        GhError::NotInstalled => PullRequestListStatus::GhMissing,
+        GhError::NotSignedIn => PullRequestListStatus::GhSignedOut,
+        GhError::TimedOut
+        | GhError::OutputTooLarge
+        | GhError::InvalidJson
+        | GhError::Cancelled
+        | GhError::CommandFailed(_) => PullRequestListStatus::GhFailed,
+    }
+}
+
+/// The GraphQL response. `gh` prints it also when it exits with a failure because GitHub withheld some rows, for
+/// example those of an organization that needs its own sign-in.
+#[derive(Deserialize)]
+struct Response {
+    data: Data,
+    errors: Option<Vec<serde::de::IgnoredAny>>,
+}
+
+#[derive(Deserialize)]
+struct Data {
+    viewer: Viewer,
+}
+
+#[derive(Deserialize)]
+struct Viewer {
+    open: Connection,
+    finished: Connection,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Connection {
+    page_info: PageInfo,
+    nodes: Vec<Option<Node>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Node {
+    repository: Repository,
+    number: u64,
+    title: String,
+    head_ref_name: String,
+    state: String,
+    is_draft: bool,
+    review_decision: Option<String>,
+    updated_at: String,
+    closed_at: Option<String>,
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Repository {
+    name_with_owner: String,
+}
+
+#[derive(Deserialize)]
+struct Rollup {
+    state: String,
+}
+
+fn build_list(response: Response, now_ms: u64) -> PullRequestList {
+    let Viewer { open, finished } = response.data.viewer;
+    let oldest_finished = now_ms.saturating_sub(FINISHED_WINDOW_MS);
+    let mut truncated = response.errors.is_some_and(|errors| !errors.is_empty()) || open.page_info.has_next_page;
+
+    let mut open_rows = valid_rows(open.nodes, &mut truncated);
+    open_rows.sort_by_key(|row| Reverse(row.updated_ms));
+    open_rows.truncate(MAX_OPEN_PULL_REQUESTS);
+
+    let mut finished_rows = valid_rows(finished.nodes, &mut truncated);
+    // GitHub sorts by update time, and a pull request is never closed after its last update. The next page can hold
+    // a row of the time window only if this page ends inside that window.
+    truncated |=
+        finished.page_info.has_next_page && finished_rows.last().is_none_or(|row| row.updated_ms >= oldest_finished);
+    finished_rows.retain(|row| row.finished_ms >= oldest_finished);
+    finished_rows.sort_by_key(|row| Reverse(row.finished_ms));
+    finished_rows.truncate(MAX_FINISHED_PULL_REQUESTS);
+
+    open_rows.append(&mut finished_rows);
+    PullRequestList {
+        rows: open_rows,
+        truncated,
+    }
+}
+
+/// Converts the nodes in their order, and sets `incomplete` when one is withheld or not valid.
+fn valid_rows(nodes: Vec<Option<Node>>, incomplete: &mut bool) -> Vec<PullRequestRow> {
+    let count = nodes.len();
+    let rows: Vec<_> = nodes.into_iter().flatten().filter_map(row_from_node).collect();
+    *incomplete |= rows.len() < count;
+    rows
+}
+
+fn row_from_node(node: Node) -> Option<PullRequestRow> {
+    let state = match node.state.as_str() {
+        "OPEN" if node.is_draft => PullRequestState::Draft,
+        "OPEN" => PullRequestState::Open,
+        "MERGED" => PullRequestState::Merged,
+        "CLOSED" => PullRequestState::Closed,
+        _ => return None,
+    };
+    let checks = match node.status_check_rollup.as_ref().map(|rollup| rollup.state.as_str()) {
+        Some("SUCCESS") => PullRequestChecks::Passing,
+        Some("FAILURE" | "ERROR") => PullRequestChecks::Failing,
+        Some("PENDING" | "EXPECTED") => PullRequestChecks::Pending,
+        _ => PullRequestChecks::None,
+    };
+    let review = match node.review_decision.as_deref() {
+        Some("REVIEW_REQUIRED") => PullRequestReview::Required,
+        Some("APPROVED") => PullRequestReview::Approved,
+        Some("CHANGES_REQUESTED") => PullRequestReview::ChangesRequested,
+        _ => PullRequestReview::None,
+    };
+    let mut row = PullRequestRow {
+        repository: node.repository.name_with_owner,
+        number: node.number,
+        title: node.title,
+        head_branch: node.head_ref_name,
+        state: state as i32,
+        checks: checks as i32,
+        review: review as i32,
+        updated_ms: unix_ms(&node.updated_at)?,
+        finished_ms: node.closed_at.as_deref().map_or(Some(0), unix_ms)?,
+    };
+    sanitize_pull_request_row(&mut row).ok()?;
+    Some(row)
+}
+
+fn unix_ms(timestamp: &str) -> Option<u64> {
+    let nanos = OffsetDateTime::parse(timestamp, &Rfc3339).ok()?.unix_timestamp_nanos();
+    u64::try_from(nanos / 1_000_000).ok()
+}
+
+#[cfg(test)]
+mod tests;

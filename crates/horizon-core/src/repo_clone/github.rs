@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::child::{BoundedRunError, resolve_program, run_bounded_command, sanitize_untrusted_text};
+use super::child::{BoundedOutput, BoundedRunError, resolve_program, run_bounded_command, sanitize_untrusted_text};
 use super::source::{CloneSource, CloneTransport, DEFAULT_GITHUB_HOST};
 
 /// Default timeout for each `gh` probe or API page call.
@@ -99,45 +99,48 @@ pub enum GhError {
 /// Result delivered by a `gh` repository listing.
 pub type GhListResult = Result<Vec<GhRepo>, GhError>;
 
-/// Handle to a running `gh` repository listing on a worker thread.
+/// Handle to a running `gh` call on a worker thread.
 ///
-/// Dropping this handle cancels the listing and kills the active child process
+/// Dropping this handle cancels the call and kills the active child process
 /// group in the background without blocking the caller.
-pub struct RepoList {
-    rx: mpsc::Receiver<GhListResult>,
+pub struct GhCall<T> {
+    rx: mpsc::Receiver<Result<T, GhError>>,
     cancel: Arc<AtomicBool>,
 }
 
-impl RepoList {
+/// Handle to a running `gh` repository listing on a worker thread.
+pub type RepoList = GhCall<Vec<GhRepo>>;
+
+impl<T> GhCall<T> {
     /// Non-blocking poll suitable for the UI thread.
     ///
     /// # Errors
     ///
     /// Propagates [`TryRecvError`] from the underlying channel.
-    pub fn try_recv(&self) -> Result<GhListResult, TryRecvError> {
+    pub fn try_recv(&self) -> Result<Result<T, GhError>, TryRecvError> {
         self.rx.try_recv()
     }
 
-    /// Blocks until the listing completes (for worker threads and tests).
+    /// Blocks until the call completes (for worker threads and tests).
     ///
     /// # Errors
     ///
     /// Returns [`mpsc::RecvError`] if the worker thread disconnects.
-    pub fn recv(&self) -> Result<GhListResult, mpsc::RecvError> {
+    pub fn recv(&self) -> Result<Result<T, GhError>, mpsc::RecvError> {
         self.rx.recv()
     }
 
-    /// Blocks up to `timeout` for the listing result.
+    /// Blocks up to `timeout` for the result.
     ///
     /// # Errors
     ///
     /// Propagates [`RecvTimeoutError`] from the underlying channel.
-    pub fn recv_timeout(&self, timeout: Duration) -> Result<GhListResult, RecvTimeoutError> {
+    pub fn recv_timeout(&self, timeout: Duration) -> Result<Result<T, GhError>, RecvTimeoutError> {
         self.rx.recv_timeout(timeout)
     }
 }
 
-impl Drop for RepoList {
+impl<T> Drop for GhCall<T> {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -280,6 +283,29 @@ impl GhClient {
         }
     }
 
+    /// Runs `gh` with `args` and returns its output, also when it exits with a
+    /// failure. Run on a worker thread.
+    pub(crate) fn run(&self, args: &[&str], cancel: &AtomicBool) -> Result<BoundedOutput, GhError> {
+        let mut command = Command::new(&self.program);
+        command.args(args);
+        run_bounded_command(
+            &mut command,
+            self.timeout,
+            self.max_output_bytes,
+            MAX_GH_STDERR_BYTES,
+            cancel,
+        )
+        .map_err(|error| match error {
+            BoundedRunError::NotFound => GhError::NotInstalled,
+            BoundedRunError::TimedOut => GhError::TimedOut,
+            BoundedRunError::OutputTooLarge => GhError::OutputTooLarge,
+            BoundedRunError::Cancelled => GhError::Cancelled,
+            BoundedRunError::SpawnFailed(reason) => {
+                GhError::CommandFailed(sanitize_untrusted_text(&reason, MAX_REASON_CHARS))
+            }
+        })
+    }
+
     /// Spawns a repository listing on a worker thread.
     #[must_use]
     pub fn spawn_list(&self) -> RepoList {
@@ -287,33 +313,34 @@ impl GhClient {
     }
 }
 
-/// Spawns a repository listing using the `gh` executable on `PATH`.
-#[must_use]
-pub fn spawn_repo_list() -> RepoList {
+/// Runs `call` on a worker thread with `client`, or with the `gh` on `PATH`.
+pub(crate) fn spawn_gh_call<T: Send + 'static>(
+    client: Option<GhClient>,
+    call: impl FnOnce(&GhClient, &AtomicBool) -> Result<T, GhError> + Send + 'static,
+) -> GhCall<T> {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     thread::spawn(move || {
-        let result = match GhClient::resolve() {
-            Some(client) => run_repo_list(&client, &worker_cancel),
-            None => Err(GhError::NotInstalled),
-        };
+        let result = client
+            .or_else(GhClient::resolve)
+            .ok_or(GhError::NotInstalled)
+            .and_then(|client| call(&client, &worker_cancel));
         let _ = tx.send(result);
     });
-    RepoList { rx, cancel }
+    GhCall { rx, cancel }
+}
+
+/// Spawns a repository listing using the `gh` executable on `PATH`.
+#[must_use]
+pub fn spawn_repo_list() -> RepoList {
+    spawn_gh_call(None, run_repo_list)
 }
 
 /// Spawns a repository listing using an explicit [`GhClient`].
 #[must_use]
 pub fn spawn_repo_list_with_client(client: GhClient) -> RepoList {
-    let (tx, rx) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let worker_cancel = Arc::clone(&cancel);
-    thread::spawn(move || {
-        let result = run_repo_list(&client, &worker_cancel);
-        let _ = tx.send(result);
-    });
-    RepoList { rx, cancel }
+    spawn_gh_call(Some(client), run_repo_list)
 }
 
 /// Filters and ranks listed GitHub repositories locally without starting any
@@ -391,51 +418,25 @@ fn run_repo_list(client: &GhClient, cancel: &AtomicBool) -> GhListResult {
         }
 
         let page_arg = format!("page={page}");
-        let mut command = Command::new(&client.program);
-        command.args([
-            "api",
-            "--method",
-            "GET",
-            "user/repos",
-            "-f",
-            &per_page_arg,
-            "-f",
-            "sort=pushed",
-            "-f",
-            "affiliation=owner,collaborator,organization_member",
-            "-f",
-            &page_arg,
-        ]);
-
-        let output = match run_bounded_command(
-            &mut command,
-            client.timeout,
-            client.max_output_bytes,
-            MAX_GH_STDERR_BYTES,
+        let output = client.run(
+            &[
+                "api",
+                "--method",
+                "GET",
+                "user/repos",
+                "-f",
+                &per_page_arg,
+                "-f",
+                "sort=pushed",
+                "-f",
+                "affiliation=owner,collaborator,organization_member",
+                "-f",
+                &page_arg,
+            ],
             cancel,
-        ) {
-            Ok(output) => output,
-            Err(BoundedRunError::NotFound) => return Err(GhError::NotInstalled),
-            Err(BoundedRunError::TimedOut) => return Err(GhError::TimedOut),
-            Err(BoundedRunError::OutputTooLarge) => return Err(GhError::OutputTooLarge),
-            Err(BoundedRunError::Cancelled) => return Err(GhError::Cancelled),
-            Err(BoundedRunError::SpawnFailed(reason)) => {
-                return Err(GhError::CommandFailed(sanitize_untrusted_text(
-                    &reason,
-                    MAX_REASON_CHARS,
-                )));
-            }
-        };
-
+        )?;
         if !output.status.success() {
-            let combined = combined_output_text(&output.stdout, &output.stderr);
-            if is_not_signed_in_message(&combined) && !is_network_error_message(&combined) {
-                return Err(GhError::NotSignedIn);
-            }
-            return Err(GhError::CommandFailed(sanitize_untrusted_text(
-                &combined,
-                MAX_REASON_CHARS,
-            )));
+            return Err(classify_call_failure(&output));
         }
 
         let transport = *protocol.get_or_insert_with(|| client.detect_git_protocol(cancel));
@@ -514,6 +515,15 @@ fn validate_repo_row(row: RawApiRepoRow, protocol: CloneTransport) -> Option<GhR
         archived: row.archived,
         fork: row.fork,
     })
+}
+
+/// Classifies a `gh api` call that exited with a failure.
+pub(crate) fn classify_call_failure(output: &BoundedOutput) -> GhError {
+    let combined = combined_output_text(&output.stdout, &output.stderr);
+    if is_not_signed_in_message(&combined) && !is_network_error_message(&combined) {
+        return GhError::NotSignedIn;
+    }
+    GhError::CommandFailed(sanitize_untrusted_text(&combined, MAX_REASON_CHARS))
 }
 
 fn classify_auth_failure(stdout: &[u8], stderr: &[u8]) -> GhStatus {

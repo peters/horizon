@@ -31,6 +31,7 @@ pub(crate) mod panel_upload;
 mod panel_upload_client;
 mod predict;
 mod publisher;
+mod pull_requests_node;
 mod repo_clone_client;
 mod repo_clone_node;
 mod subscriber;
@@ -117,12 +118,7 @@ pub use self::predict::{
     EchoPredictor, MAX_PREDICTIONS_PER_PANEL, PREDICT_EXPIRY_P95_MULTIPLIER, PREDICT_LATENCY_THRESHOLD,
     PREDICT_MIN_EXPIRY, PredictGridState, PredictMode, PredictedChar, prediction_expiry, should_show_predictions,
 };
-pub use self::repo_clone_client::{
-    CloneCancelFn, DEFAULT_REPO_CLONE_PROBE_CLIENT_TIMEOUT, DEFAULT_REPO_SEARCH_CLIENT_TIMEOUT,
-    MAX_INFLIGHT_REPO_PROBES, MAX_INFLIGHT_REPO_SEARCHES, RepoCloneJobEvent, RepoCloneJobHandle, RepoCloneProbe,
-    RepoCloneProbeError, RepoCloneProbeHandle, RepoCloneRefusalReason, RepoCloneRequest, RepoCloneWake,
-    RepoSearchError, RepoSearchHandle, RepoSearchListing, RepoSearchRow, SubscriberRepoCloneState,
-};
+pub use self::repo_clone_client::*;
 pub use self::repo_clone_node::{
     DEFAULT_CLONE_SHUTDOWN_WAIT, DEFAULT_REPO_CLONE_PROBE_TIMEOUT, DEFAULT_REPO_LIST_TTL,
     DEFAULT_WORKSPACE_CREATE_TIMEOUT, MAX_ACTIVE_CLONES, PROGRESS_MIN_INTERVAL, RepoCloneNodeConfig,
