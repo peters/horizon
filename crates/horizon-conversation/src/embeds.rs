@@ -6,6 +6,7 @@
 //! and Markdown images.
 
 mod folders;
+mod position;
 mod variables;
 
 use std::collections::HashSet;
@@ -295,13 +296,21 @@ fn scan_tool_argument(text: &str, out: &mut Vec<Embed>, seen: &mut HashSet<Strin
     while out.len() < limit && !rest.is_empty() {
         let single_quoted = rest.starts_with('\'');
         let (raw_token, next) = take_shell_like_token(rest);
+        let quoted = raw_token.len() + next.len() < rest.len();
         rest = next.trim_start();
-        let (body, closes) = dirs.enter_token(raw_token);
+        let gap = &next[..next.len() - rest.len()];
+        // The target of `cd` is a folder name, also when it looks like an assignment.
+        let (body, closes) = dirs.enter_token(raw_token, quoted || pending.is_some());
         if let Some(command) = pending.take() {
             let target = strip_matching_quotes(body);
             let target = (!matches!(target, "" | "&&" | "||" | ";" | "|")).then_some(target);
             // A target that does not expand keeps its `$`, which `ToolDir::change` does not accept.
-            let expanded = target.map(|target| dirs.variables.expand(target).unwrap_or_else(|| target.to_owned()));
+            let expanded = target.map(|target| {
+                (!single_quoted)
+                    .then(|| dirs.variables.expand(target))
+                    .flatten()
+                    .unwrap_or_else(|| target.to_owned())
+            });
             dirs.change(command, expanded.as_deref());
         } else if !body.is_empty() {
             let command = body.trim_end_matches([';', ')']);
@@ -319,7 +328,7 @@ fn scan_tool_argument(text: &str, out: &mut Vec<Embed>, seen: &mut HashSet<Strin
                 }
             }
         }
-        dirs.leave_subshells(closes);
+        dirs.end_token(raw_token, quoted, closes, gap);
     }
     if let Some(command) = pending {
         dirs.change(command, None);
@@ -1049,6 +1058,13 @@ mod tests {
                 "S=/a; (S=/b; open $S/in.png); open $S/out.png",
                 vec!["/b/in.png", "/a/out.png"],
             ),
+            ("cd /work\nS=/tmp/run\nopen $S/a.png", vec!["/tmp/run/a.png"]),
+            ("if true; then S=/tmp/run; fi; open $S/a.png", vec!["/tmp/run/a.png"]),
+            (
+                "S=/tmp/run; echo 'S=/b' \"S=$S\"; open $S/a.png",
+                vec!["/tmp/run/a.png"],
+            ),
+            ("M=\"two words\"; S=/tmp/run; open $S/a.png", vec!["/tmp/run/a.png"]),
             ("open $HOME/a.png", vec!["~/a.png"]),
             ("OUT=/tmp/a.png; cd /work; draw > $OUT", vec!["/tmp/a.png"]),
             ("cd /work; H=$(git rev-parse HEAD); open a.png", vec!["/work/a.png"]),
@@ -1070,6 +1086,18 @@ mod tests {
             "cd /work; dd of=/tmp/a.png",
             "open ${S:-/tmp}/a.png shot-$1.png $/a.png",
             "S=\"/tmp/two words\"; open $S/a.png",
+            // The shell does not expand text in single quotes.
+            "S=/a; cd '$S'; open b.png",
+            "X=/a; S='$X'; open $S/b.png",
+            // Only a token before the command word sets a variable.
+            "echo 'S=/a'; open $S/b.png",
+            "echo \"S=/a\" && open $S/b.png",
+            "make OUT=build; open $OUT/a.png",
+            "S=/a; make S=/b; open $S/a.png",
+            "S=/a open $S/b.png",
+            "cat <<E\nS=/a\nE\nopen $S/b.png",
+            "git commit --message=\"one\nS=/a\"; open $S/b.png",
+            "S=/a;T=/b; open $S/c.png",
         ] {
             assert!(tool_assets(command, &["Wrote $S/b.png"]).is_empty(), "{command}");
         }

@@ -9,6 +9,9 @@ use crate::model::DocumentLimits;
 /// More names than this in one command are not kept, so a long command stays cheap to scan.
 const MAX_VARIABLES: usize = 32;
 
+/// Characters in a value that need a full shell parser.
+const NOT_LITERAL: [char; 10] = ['\'', '"', '\\', '`', ';', '&', '|', '<', '>', '('];
+
 /// A name and its value; `None` is a value that the text does not give.
 type Variable<'a> = (&'a str, Option<Rc<str>>);
 
@@ -18,16 +21,25 @@ pub(super) struct ShellVariables<'a>(Rc<Vec<Variable<'a>>>);
 
 impl<'a> ShellVariables<'a> {
     /// Keep `name=value`. A value that the text does not give literally makes the name unknown.
+    /// The shell does not expand a value in single quotes, so a `$` in it makes the name unknown too.
     pub(super) fn assign(&mut self, name: &'a str, value: &str) {
         let literal = value.trim_end_matches([';', '&', '|', ')']);
+        let single_quoted = literal.starts_with('\'');
         let literal = ['\'', '"']
             .iter()
             .find_map(|quote| literal.strip_prefix(*quote)?.strip_suffix(*quote))
             .unwrap_or(literal);
-        let value = (!literal.contains(['\'', '"']))
-            .then(|| self.expand(literal))
-            .flatten()
-            .map(Rc::from);
+        let unknown = literal.contains(NOT_LITERAL) || (single_quoted && literal.contains('$'));
+        let value = (!unknown).then(|| self.expand(literal)).flatten().map(Rc::from);
+        self.set(name, value);
+    }
+
+    /// Make `name` unknown: the text gives it a value that this scan cannot follow.
+    pub(super) fn forget(&mut self, name: &'a str) {
+        self.set(name, None);
+    }
+
+    fn set(&mut self, name: &'a str, value: Option<Rc<str>>) {
         let variables = Rc::make_mut(&mut self.0);
         if let Some(entry) = variables.iter_mut().find(|(known, _)| *known == name) {
             entry.1 = value;

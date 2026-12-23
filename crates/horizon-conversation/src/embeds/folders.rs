@@ -1,6 +1,7 @@
 //! The folder and the variables that a tool command is in, followed through its own text.
 
 use super::GLOB_CHARS;
+use super::position::CommandPosition;
 use super::variables::{ShellVariables, split_assignment};
 
 /// The folder that a relative path in a tool call names a file in.
@@ -95,23 +96,45 @@ pub(super) struct ToolDirStack<'a> {
     pushed: Vec<ToolDir>,
     pub(super) variables: ShellVariables<'a>,
     subshells: Vec<(ToolDir, usize, ShellVariables<'a>)>,
+    position: CommandPosition<'a>,
 }
 
 impl<'a> ToolDirStack<'a> {
     /// Keep the variable of a `NAME=value` token and open the subshells of the token. The value
     /// of `NAME=$(command)` is not in the text, but its subshell starts and ends like any other.
-    /// An assignment names no picture; the token that uses the variable does.
-    pub(super) fn enter_token(&mut self, raw_token: &'a str) -> (&'a str, usize) {
+    /// An assignment names no picture; the token that uses the variable does. After the command
+    /// word, `NAME=value` is an argument, and a quoted token is never an assignment.
+    pub(super) fn enter_token(&mut self, raw_token: &'a str, quoted: bool) -> (&'a str, usize) {
         let (body, closes) = self.enter_subshells(raw_token);
-        if let Some((name, value)) = split_assignment(body) {
+        let Some((name, value)) = split_assignment(body).filter(|_| !quoted) else {
+            self.pass_word(body, quoted);
+            return (body, closes);
+        };
+        if self.position.takes_assignment() {
             self.variables.assign(name, value);
-            let command = value.strip_prefix('"').unwrap_or(value);
-            if command.starts_with("$(") {
-                return self.enter_subshells(command);
-            }
-            return ("", closes);
+            self.position.assigned(name);
+        } else {
+            self.variables.forget(name);
         }
-        (body, closes)
+        let command = value.strip_prefix('"').unwrap_or(value);
+        if command.starts_with("$(") {
+            let (body, closes) = self.enter_subshells(command);
+            self.pass_word(body, quoted);
+            return (body, closes);
+        }
+        ("", closes)
+    }
+
+    fn pass_word(&mut self, word: &str, quoted: bool) {
+        for name in self.position.pass_word(word, quoted) {
+            self.variables.forget(name);
+        }
+    }
+
+    /// Close the subshells of a token and find where the token after `gap` stands.
+    pub(super) fn end_token(&mut self, raw_token: &str, quoted: bool, closes: usize, gap: &str) {
+        self.leave_subshells(closes);
+        self.position.end_token(raw_token, quoted, gap);
     }
 
     /// Open one subshell for each leading `(` (also after `$`) and return the rest of the
@@ -122,6 +145,9 @@ impl<'a> ToolDirStack<'a> {
             .filter(|token| token.starts_with('('))
             .unwrap_or(raw_token);
         let inner = body.trim_start_matches('(');
+        if inner.len() < body.len() {
+            self.position.begin_command();
+        }
         for _ in inner.len()..body.len() {
             self.subshells
                 .push((self.current.clone(), self.pushed.len(), self.variables.clone()));
@@ -133,7 +159,10 @@ impl<'a> ToolDirStack<'a> {
 
     /// Go back to the folder from before each closed subshell. A `)` without an open
     /// subshell leaves a folder that the text does not show.
-    pub(super) fn leave_subshells(&mut self, closes: usize) {
+    fn leave_subshells(&mut self, closes: usize) {
+        if closes > 0 {
+            self.position.leave_subshell();
+        }
         for _ in 0..closes {
             if let Some((dir, pushed, variables)) = self.subshells.pop() {
                 self.current = dir;
