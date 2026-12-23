@@ -1580,7 +1580,8 @@ local panel and the away devices use the same function.
   agy in which the first row is a text field.
 - Claude Code, Codex and agy have the buttons. The other agents do not have
   them, because their forms are not measured. The person answers in the
-  terminal. A decision from an older away device gets `PromptStale`.
+  terminal. The hooks of agy do not report a permission today, so its buttons
+  do not show. Its rule applies when such a hook exists. A decision from an older away device gets `PromptStale`.
 
 Limits: the agent can close the prompt between the read and the key. The keys
 were measured with Claude Code 2.1.355 and Codex 0.179.0. For agy 1.6.2 they
