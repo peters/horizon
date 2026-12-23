@@ -306,6 +306,15 @@ fn agent_panel_refused_path_shows_unavailable_and_opens_nothing() {
     let outside_dir = TempDir::new().expect("outside_dir");
     let secret_png = outside_dir.path().join("outside-secret.png");
     fs::write(&secret_png, make_png(64, 64, [200, 40, 40, 255])).expect("write secret png");
+    // The home serves the temp folder for file previews, so the plain path would load. No source
+    // accepts a path that leaves the launch folder with `..`.
+    let refused_path = Path::new("..")
+        .join(outside_dir.path().file_name().expect("folder name"))
+        .join("outside-secret.png");
+    assert!(
+        work_dir.path().join(&refused_path).is_file(),
+        "the refused picture exists"
+    );
 
     let mut config = fixture_config();
     config.features.conversation_view = true;
@@ -324,7 +333,7 @@ fn agent_panel_refused_path_shows_unavailable_and_opens_nothing() {
 
     let transcript = format!(
         "\u{276f} Show image.\r\n\r\n\u{23fa} Result:\r\n  ![Secret]({})\r\n",
-        secret_png.display()
+        refused_path.display()
     );
     let panel_id = add_agent_panel(
         &mut app,
@@ -335,7 +344,7 @@ fn agent_panel_refused_path_shows_unavailable_and_opens_nothing() {
     );
 
     let initial_out = wait_for_conversation_doc(&ctx, &mut app, panel_id);
-    let asset = AssetRef::new(secret_png.display().to_string());
+    let asset = AssetRef::new(refused_path.display().to_string());
     let embed = find_conversation_embed(&app, panel_id, &asset).expect("refused embed in doc");
     let (output, failure) = settle_failed_conversation_embed(&mut app, panel_id, &embed, Some(initial_out), |app| {
         frame(&ctx, app, Vec::new())
