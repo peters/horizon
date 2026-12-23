@@ -2158,7 +2158,7 @@ A copy is lost when the home stops. When GitHub changes the host of its uploads,
 the reply is `NONE` until Horizon knows the new host. When no quality gives a
 file within the limit, the reply is `FAILED`.
 
-### 25. Back pressure in a session of the hub (`SYNC-176`)
+### 26. Back pressure in a session of the hub (`SYNC-179`)
 
 Each session of the hub has one thread that writes and reads. Before this
 decision, a write waited for the peer. During that time the hub read nothing
@@ -2510,7 +2510,7 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   examines the text of a failure.
   `sync_pull_requests_node_picture_copy_is_small_and_opaque` shows the size limit.
 
-### Back pressure in a session of the hub (`SYNC-176`)
+### Back pressure in a session of the hub (`SYNC-179`)
 
 Run `cargo nextest run -p horizon-hub -E 'test(back_pressure::) + test(session::writer::) + test(session::connection::)'`.
 The tests in `back_pressure` use a proxy that stops or delays the bytes. For a

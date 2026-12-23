@@ -165,7 +165,7 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   a home revoke closes cleanly with no side effect.
 - **A peer that does not read cannot hold a session or fill the memory.** The
   peer decides when it reads, so each write of a session can wait
-  ([decision 25](../../architecture/device-sync.md#25-back-pressure-in-a-session-of-the-hub-sync-176)).
+  ([decision 26](../../architecture/device-sync.md#26-back-pressure-in-a-session-of-the-hub-sync-179)).
   When the socket accepts no byte for `write_stall_timeout` (10 minutes) while
   bytes wait, the session ends, also when the peer continues to send. A peer that
   sends nothing ends after `silence_timeout`. `SessionWriter` holds one
