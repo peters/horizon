@@ -2,8 +2,8 @@ use std::net::TcpListener;
 use std::sync::atomic::AtomicBool;
 
 use horizon_sync_protocol::{
-    CAPABILITY_INPUT_STATUS_RECONCILE_V1, ClientInput, InputStatus, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, Pong,
-    ScrollbackPageResponse, client_input, decode_envelope, encode_envelope,
+    BoardSummary, CAPABILITY_INPUT_STATUS_RECONCILE_V1, ClientInput, InputStatus, PROTOCOL_VERSION,
+    PRUNED_INPUT_STATUS_DETAIL, Pong, ScrollbackPageResponse, client_input, decode_envelope, encode_envelope,
 };
 use tungstenite::WebSocket;
 use tungstenite::client::client_with_config;
@@ -253,4 +253,40 @@ fn an_input_in_the_old_connection_has_no_effect_after_the_new_welcome() {
     }
     assert!(new.turn().is_continue());
     assert_eq!(waiting_inputs(), 1);
+}
+
+#[test]
+fn a_newer_board_takes_the_place_of_the_one_that_waits() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_test_hub(&tmp);
+    let stop = AtomicBool::new(false);
+    let (ctx, _client) = open(&hub, &stop);
+    let mut st = hub.shared().lock();
+    let slot = st.sessions.get_mut(&ctx.conn_id).expect("slot");
+    slot.control_queue.clear();
+    let board = |board_rev| BoardSummary {
+        board_rev,
+        ..Default::default()
+    };
+    let pong = EnvelopePayload::Pong(Pong { seq: 1, sent_at_ms: 1 });
+
+    slot.push_control(pong.clone());
+    slot.push_board(board(1));
+    while slot.try_push_control(pong.clone()) {}
+    let full = slot.control_queue.len();
+    slot.push_board(board(2));
+
+    assert_eq!(
+        slot.control_queue.len(),
+        full,
+        "a full queue still takes the newer board"
+    );
+    assert_eq!(
+        slot.control_queue[1],
+        env_of(EnvelopePayload::BoardSummary(board(2))),
+        "the board keeps its place behind the first message"
+    );
+    let boards = slot.control_queue.iter();
+    let boards = boards.filter(|env| matches!(env.payload, Some(EnvelopePayload::BoardSummary(_))));
+    assert_eq!(boards.count(), 1);
 }
