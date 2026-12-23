@@ -28,6 +28,7 @@ use crate::model::{
     AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, DocumentLimits,
     Embed, Node, PERSON_SHELL_TOOL_NAME, StatusLine, ToolCall,
 };
+use crate::reader::claude::is_working_group_verb;
 use crate::reader::layout::CODE_MARK;
 use crate::reader::{RawBlockContent, RawDocument, TerminalLines, read};
 
@@ -256,22 +257,23 @@ fn convert_blocks_with_sent_files(
                         RawBlockContent::Tool { .. } | RawBlockContent::Result { .. }
                     );
                 let start = idx;
-                let (mut calls, last_tool_id) = collect_tool_run(&raw.blocks, &mut idx);
+                let (mut calls, call_ids) = collect_tool_run(&raw.blocks, &mut idx);
                 if !calls.is_empty() {
                     // A continuation carries text only. Splitting a run must not expand image discovery.
                     let tool_embeds = if continuation {
-                        Vec::new()
+                        None
                     } else {
-                        collect_tool_run_embeds(&calls, &mut out.remaining_doc_embeds)
+                        collect_tool_run_embeds(kind, &calls, &mut out.remaining_doc_embeds)
                     };
                     if let Some(lines) = source {
                         // The next block bounds an argument even if the last call has no result.
                         wrapped_tools::restore(&raw.blocks[start..], &mut calls, lines);
                     }
                     let _ = out.push_block(first_id, BlockBody::ToolRun(calls));
-                    if !tool_embeds.is_empty() {
-                        let embed_nodes = tool_embeds.into_iter().map(Node::Embed).collect();
-                        let _ = out.push_block(last_tool_id, BlockBody::Agent(embed_nodes));
+                    if let Some((first_call, embeds)) = tool_embeds {
+                        // The call that names the first picture keeps its line while the run grows.
+                        let embed_nodes = embeds.into_iter().map(Node::Embed).collect();
+                        let _ = out.push_block(call_ids[first_call], BlockBody::Agent(embed_nodes));
                     }
                 }
             }
@@ -297,8 +299,8 @@ fn convert_blocks_with_sent_files(
     out.finish()
 }
 
-fn collect_tool_run(raw_blocks: &[crate::reader::RawBlock], idx: &mut usize) -> (Vec<ToolCall>, u64) {
-    let mut last_tool_id = raw_blocks[*idx].id;
+fn collect_tool_run(raw_blocks: &[crate::reader::RawBlock], idx: &mut usize) -> (Vec<ToolCall>, Vec<u64>) {
+    let mut call_ids = Vec::new();
     let mut calls: Vec<ToolCall> = Vec::new();
     while *idx < raw_blocks.len() {
         match &raw_blocks[*idx].content {
@@ -307,7 +309,7 @@ fn collect_tool_run(raw_blocks: &[crate::reader::RawBlock], idx: &mut usize) -> 
                 if calls.len() == DocumentLimits::MAX_TOOL_CALLS_PER_RUN {
                     break;
                 }
-                last_tool_id = raw_blocks[*idx].id;
+                call_ids.push(raw_blocks[*idx].id);
                 calls.push(ToolCall {
                     name: truncate_utf8(name, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
                     argument: truncate_utf8(argument, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
@@ -316,8 +318,8 @@ fn collect_tool_run(raw_blocks: &[crate::reader::RawBlock], idx: &mut usize) -> 
                 *idx += 1;
             }
             RawBlockContent::Result { plain_lines, .. } => {
-                last_tool_id = raw_blocks[*idx].id;
                 if calls.is_empty() {
+                    call_ids.push(raw_blocks[*idx].id);
                     calls.push(ToolCall {
                         name: String::new(),
                         argument: String::new(),
@@ -332,7 +334,7 @@ fn collect_tool_run(raw_blocks: &[crate::reader::RawBlock], idx: &mut usize) -> 
             _ => break,
         }
     }
-    (calls, last_tool_id)
+    (calls, call_ids)
 }
 
 fn append_preview_lines(preview: &mut Vec<String>, plain_lines: &[String]) {
@@ -352,14 +354,17 @@ fn strip_code_mark(line: &str) -> String {
     line.chars().filter(|&ch| ch != CODE_MARK).collect()
 }
 
-fn collect_tool_run_embeds(calls: &[ToolCall], remaining_doc_embeds: &mut usize) -> Vec<Embed> {
+/// The pictures of a tool run, with the index of the call that names the first one.
+fn collect_tool_run_embeds(
+    kind: AgentKind,
+    calls: &[ToolCall],
+    remaining_doc_embeds: &mut usize,
+) -> Option<(usize, Vec<Embed>)> {
     let block_budget = (*remaining_doc_embeds).min(DocumentLimits::MAX_EMBEDS_PER_BLOCK);
-    if block_budget == 0 {
-        return Vec::new();
-    }
+    let mut first_call = None;
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    for call in calls {
+    for (call_index, call) in calls.iter().enumerate() {
         if out.len() >= block_budget {
             break;
         }
@@ -367,8 +372,13 @@ fn collect_tool_run_embeds(calls: &[ToolCall], remaining_doc_embeds: &mut usize)
         if call.name == PERSON_SHELL_TOOL_NAME {
             continue;
         }
+        // The line below a working group names the file of the moment, and the program removes it.
+        if kind == AgentKind::Claude && is_working_group_verb(&call.name) {
+            continue;
+        }
         for embed in embeds::find_embeds_in_tool_call(call, block_budget - out.len()) {
             if seen.insert(embed.asset.as_str().to_owned()) {
+                first_call.get_or_insert(call_index);
                 out.push(embed);
                 if out.len() >= block_budget {
                     break;
@@ -377,7 +387,7 @@ fn collect_tool_run_embeds(calls: &[ToolCall], remaining_doc_embeds: &mut usize)
         }
     }
     *remaining_doc_embeds = remaining_doc_embeds.saturating_sub(out.len());
-    out
+    first_call.map(|call_index| (call_index, out))
 }
 
 fn trim_embeds_to_budget(nodes: &mut Vec<Node>, remaining_doc_embeds: &mut usize) {

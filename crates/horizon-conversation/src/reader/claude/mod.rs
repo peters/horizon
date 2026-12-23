@@ -46,6 +46,7 @@ use crate::reader::{OpenReply, ParseWindow};
 
 pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index, promote_indented_tool_calls};
+pub(crate) use collapsed_row::is_working_group_verb;
 use collapsed_row::promote_collapsed_tool_row;
 pub(crate) use earlier_form::ends_earlier_form;
 use history::{

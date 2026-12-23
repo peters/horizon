@@ -2342,6 +2342,20 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   Without the glyph, the rule of the completed collapsed row applies. The
   limit: a reply row that starts with a tool verb, ends with the key hint and
   has one of these styles is read as a tool call.
+- **A picture from a tool call stays in place while the agent works
+  (`document/mod.rs`, `CONV-184`).** Two things made such a picture come and
+  go. First, while a tool group works, Claude Code shows the file of the
+  moment below the summary row (`Reading 2 files…`), and removes that line
+  after a moment. The reader made a picture from the line. The document now
+  makes no picture from a tool group whose verb says that it still works. The
+  line stays in the result text of the call. Second, the block with the
+  pictures of a tool run had the line of the last call of the run as its id.
+  Each new call changed the id, and a client loaded the picture again. The id
+  is now the line of the call that names the first picture. If that call opens
+  the run, the id is the line after it. The limit: a completed group
+  (`Read 2 files`) names no file, so a picture that Claude Code only reads in a
+  collapsed group does not show. A picture in a result, in an expanded call or
+  from a file that the agent sends shows as before.
 - **The paint of the marker decides the kind of a Claude Code row
   (`reader/claude/tool_paint.rs`, `CONV-149`).** The marker of a reply has the
   color of reply text. The marker of a tool is muted while the tool waits or
@@ -4579,6 +4593,19 @@ Real screens of the three programs give the marked row as `cursor`. Boundary
 cases: the own-answer row gives no cursor and the focus `OwnAnswer`, and a
 review, also one with unknown answer rows, a queued form and a fallback card
 give no cursor.
+
+For `CONV-184`, run
+`cargo nextest run -p horizon-conversation --test claude_tool_pictures`. The
+rows are synthetic and have the form of the program row.
+`file_of_the_moment_below_a_working_group_makes_no_picture` checks a path in
+the line below the working row, also in a shell command and after `Wrote `.
+`working_group_keeps_the_picture_of_the_call_before_it` and
+`picture_keeps_its_block_while_the_tool_run_grows` check that a picture of an
+earlier call keeps its block id and its position while more calls come, also
+when a later call adds a second picture. Boundary case:
+`completed_read_call_keeps_its_picture` checks that an expanded `Read` call
+still shows its picture. Each check compares the full, the incremental and the
+paged build.
 
 For `CONV-146`, run
 `cargo nextest run -p horizon-conversation --test claude_collapsed_rows`. The
