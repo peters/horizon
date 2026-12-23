@@ -19,9 +19,14 @@ use crate::reader::claude::history::{all_visible_runs_match, is_claude_accent_fg
 use crate::reader::common::{is_border, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, advance_escape};
 
-/// Maximum number of terminal rows a wrapped Claude Code background notice may
-/// span (the leading `● ` row plus up to four 2-space-indented continuations).
-pub(crate) const MAX_BACKGROUND_NOTICE_LINES: usize = 5;
+/// Maximum number of terminal rows of a notice whose marker glyph has the
+/// accent color of the program. The notice holds the complete command, so a
+/// long command on a narrow terminal takes many rows.
+const MAX_STYLED_BACKGROUND_NOTICE_LINES: usize = 256;
+
+/// Maximum number of terminal rows of a notice without styles. Only the text
+/// tells it from agent prose, so the limit stays low.
+const MAX_PLAIN_BACKGROUND_NOTICE_LINES: usize = 5;
 
 /// Parsed background command/task completion notice.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,47 +93,45 @@ pub(crate) fn parse_claude_background_notice(
     }
 
     let mut joined = first_rest.to_owned();
-    let max_end = body_end.min(idx + MAX_BACKGROUND_NOTICE_LINES);
+    let max_end = body_end.min(idx + max_background_notice_lines(first_term));
     let mut end_idx = idx + 1;
-
-    if let Some((label, result)) = split_background_notice_parts(&joined) {
-        let clean_result = strip_program_key_hint_suffix(&result, Some(first_term));
-        return Some(BackgroundNotice {
-            label,
-            result: clean_result.to_owned(),
-            next_idx: end_idx,
-        });
-    }
-
     while end_idx < max_end {
-        let next_plain = &plain_slice[end_idx];
-        let Some(cont) = next_plain.strip_prefix("  ") else {
+        let Some(cont) = background_notice_continuation(&plain_slice[end_idx]) else {
             break;
         };
-        if cont.is_empty()
-            || cont.starts_with(' ')
-            || is_border(next_plain)
-            || strip_claude_bullet(next_plain).is_some()
-            || next_plain.starts_with("❯ ")
-            || next_plain.starts_with("❯\u{00A0}")
-            || next_plain.starts_with("  ⎿")
-        {
-            break;
-        }
         joined.push(' ');
         joined.push_str(trim_spaces(cont));
         end_idx += 1;
-        if let Some((label, result)) = split_background_notice_parts(&joined) {
-            let clean_result = strip_program_key_hint_suffix(&result, Some(&terminal_slice[end_idx - 1]));
-            return Some(BackgroundNotice {
-                label,
-                result: clean_result.to_owned(),
-                next_idx: end_idx,
-            });
-        }
     }
 
-    None
+    // The outcome can wrap too, and a command can hold the words of an outcome.
+    // Read all rows first, then take the last closing quote with an outcome.
+    let (label, result) = split_background_notice_parts(&joined)?;
+    let clean_result = strip_program_key_hint_suffix(&result, Some(&terminal_slice[end_idx - 1]));
+    Some(BackgroundNotice {
+        label,
+        result: clean_result.to_owned(),
+        next_idx: end_idx,
+    })
+}
+
+fn max_background_notice_lines(first_term: &TerminalLine) -> usize {
+    if first_term.has_ansi() {
+        MAX_STYLED_BACKGROUND_NOTICE_LINES
+    } else {
+        MAX_PLAIN_BACKGROUND_NOTICE_LINES
+    }
+}
+
+/// Return the text of a 2-space-indented continuation row of a notice.
+fn background_notice_continuation(plain: &str) -> Option<&str> {
+    let cont = plain.strip_prefix("  ")?;
+    let ends_notice = trim_spaces(cont).is_empty()
+        || cont.starts_with(' ')
+        || cont.starts_with('⎿')
+        || is_border(plain)
+        || strip_claude_bullet(plain).is_some();
+    (!ends_notice).then_some(cont)
 }
 
 /// Return `true` when line `idx` near `body_end` begins a proved background
@@ -141,7 +144,7 @@ pub(crate) fn is_claude_background_notice_pending_at_tail(
     idx: usize,
     body_end: usize,
 ) -> bool {
-    if idx >= body_end || body_end - idx > MAX_BACKGROUND_NOTICE_LINES {
+    if idx >= body_end || body_end - idx > max_background_notice_lines(&terminal_slice[idx]) {
         return false;
     }
     let Some(rest) = strip_claude_bullet(&plain_slice[idx]) else {

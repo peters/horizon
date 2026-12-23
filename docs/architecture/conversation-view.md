@@ -2377,6 +2377,16 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   (`Read 2 files`) names no file, so a picture that Claude Code only reads in a
   collapsed group does not show. A picture in a result, in an expanded call or
   from a file that the agent sends shows as before.
+- **A completion notice can hold a command of any usual length
+  (`reader/program_notices.rs`, `CONV-185`).** When a background command ends,
+  Claude Code writes the full command in the notice, as one block of rows. The
+  reader stopped after five rows. A longer notice then showed as a reply of the
+  agent. The reader also stopped at the first row with an outcome, so the end of
+  a wrapped outcome, for example `code 0)`, went into the text. The reader now
+  reads all rows of the block, and then takes the last closing quote that has
+  an outcome after it. The limits: a notice with a colored marker has at most
+  256 rows. A notice without cell styles has at most five rows, because only
+  its words tell it from a reply.
 - **The paint of the marker decides the kind of a Claude Code row
   (`reader/claude/tool_paint.rs`, `CONV-149`).** The marker of a reply has the
   color of reply text. The marker of a tool is muted while the tool waits or
@@ -4655,6 +4665,18 @@ For `CONV-159`, run
 `cargo nextest run --locked -p horizon-conversation --test claude_activity_row`.
 A row without the key hint gives the same document as the row with it. The same
 words with the paint of a reply or a thinking preview stay text.
+
+For `CONV-185`, run
+`cargo nextest run -p horizon-conversation --test program_notices`.
+`a_long_background_notice_is_one_tool_event` reads two recorded screens of
+Claude Code 2.1.357 with a synthetic command. The outcome wraps at a different
+place in each screen, and the notice is one tool event with the full command
+and the full outcome. `an_outcome_word_inside_the_command_does_not_end_the_notice`
+checks a notice of 40 rows. Boundary case:
+`a_long_reply_with_the_words_of_a_notice_stays_a_reply` checks the same rows
+with the marker color of a reply.
+`paged_and_incremental_parity_on_all_program_notice_fixtures` compares the full,
+the incremental and the paged build.
 
 For `CONV-183`, run
 `cargo nextest run -p horizon-conversation --test claude_answered_plan`. The
