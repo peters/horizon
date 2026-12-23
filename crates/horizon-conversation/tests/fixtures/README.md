@@ -160,7 +160,7 @@ colors. The excerpts omit the start screen, and the folder is
 
 The `claude-2-1-357-*.txt` files are screens of Claude Code 2.1.357 at 120
 columns, with the scrollback and without colors. A local test server sent
-synthetic requests. See `CONV-180`.
+synthetic requests. See `CONV-182`.
 
 - `plan-long` is a plan approval with 32 steps that is longer than 80 rows.
 - `plan-own-menu` is a plan with its own numbered list, rules, table and menu.

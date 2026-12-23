@@ -1578,7 +1578,7 @@ local panel and the away devices use the same function.
 - If the prompt does not have exactly one such option, the home sends no key
   for **Allow**. The person chooses in the terminal. An example is the form of
   agy in which the first row is a text field.
-- The options of a Claude Code prompt can have no numbers (`CONV-180`). The
+- The options of a Claude Code prompt can have no numbers (`CONV-182`). The
   home then sends no key for **Allow**, and **Deny** is Escape as usual. Only
   arrow keys and Enter answer such a prompt with **Yes**. Between the move and
   Enter, the agent can draw the prompt again and mark a different row. One key

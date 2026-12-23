@@ -3238,7 +3238,7 @@ The conversation view has a text field below the conversation.
   painter (`mono_text`) that keeps thin `-` and `_` glyphs visible below zoom
   1.0.
 
-#### A Claude Code permission form of any length (CONV-180)
+#### A Claude Code permission form of any length (CONV-182)
 
 The reader looked for a permission prompt in the last 80 rows only. The form
 of a long plan starts above these rows. The heading of the plan was then not
@@ -5000,7 +5000,7 @@ and the command center each give an agent overlay, and none of their rows is
 in the reply. The boundary cases are a command center without its heading and
 the same words above a live composer, which stays ready for a message.
 
-For `CONV-180`, run
+For `CONV-182`, run
 `cargo nextest run -p horizon-conversation --test claude_long_forms`. The tests
 read recorded screens of Claude Code 2.1.357.
 `a_plan_of_any_practical_length_is_a_plan` reads plans of 3 to 1900 steps.
