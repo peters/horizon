@@ -27,7 +27,7 @@ use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 use body::{
     build_bounded_code, extract_codex_edit_metadata, extract_codex_permission_metadata,
     extract_command_target_and_description, extract_edit_target_and_diff, extract_plan_markdown,
-    extract_tool_target_description_and_payload, is_dashed_rule, strip_outer_dashed_rules, trim_outer_blank_lines,
+    extract_tool_target_description_and_payload, strip_outer_dashed_rules, trim_outer_blank_lines,
 };
 use frame::claude_form_frame;
 use plan::is_claude_plan_prompt;
