@@ -11,6 +11,8 @@ mod conversation_composer;
 #[path = "../src/mono_text.rs"]
 #[allow(dead_code)]
 mod mono_text;
+#[path = "../src/overflow_cue.rs"]
+mod overflow_cue;
 #[path = "../src/conversation_view/style.rs"]
 #[allow(dead_code)]
 mod style;
@@ -25,7 +27,8 @@ use std::sync::Arc;
 
 use egui::{CornerRadius, FontData, FontDefinitions, FontFamily, Margin, RichText, Stroke};
 use horizon_conversation::{
-    AgentKind, AgentState, AssetRef, ComposerAction, ComposerAttachment, ImageAttachmentData, Question, QuestionOption,
+    AgentKind, AgentState, AssetRef, ComposerAction, ComposerAttachment, ImageAttachmentData, Question, QuestionFocus,
+    QuestionOption,
 };
 use horizon_core::sync::{SyncAgentEffortOption, SyncAgentModelCatalog, SyncAgentModelOption, SyncPanelKind};
 use horizon_core::{AgentProcessLife, AppearanceTheme, ModelChipState, ModelSelection};
@@ -224,6 +227,8 @@ impl GalleryApp {
             active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
+            focus: QuestionFocus::Choice,
+            cursor: None,
         };
 
         Self {

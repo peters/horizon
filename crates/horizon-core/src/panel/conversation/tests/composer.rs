@@ -5,15 +5,15 @@ use horizon_conversation::reader::{
 };
 use horizon_conversation::{
     AgentKind, AssetRef, Block, BlockBody, BlockId, ComposerAction, ComposerError, ConversationDocument, DelayedWrite,
-    PROMPT_SUBMIT_ENTER_DELAY, Question, QuestionCardForm, QuestionOption, QuestionReviewAnswer, QuestionTab,
-    StatusLine,
+    PROMPT_SUBMIT_ENTER_DELAY, Question, QuestionCardForm, QuestionFocus, QuestionOption, QuestionReviewAnswer,
+    QuestionTab, StatusLine,
 };
 
 use crate::panel::PanelId;
 use crate::panel::conversation::composer::{
     ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, ExpectedPanelStates,
     PanelAgentState, derive_agent_state, interrupt_bytes_for_agent, plan_composer_action, plan_panel_submit,
-    plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes, validate_delayed_submit_write,
+    plan_question_option_bytes, validate_delayed_submit_write,
 };
 
 fn doc_with(blocks: Vec<Block>, status: Option<&str>) -> ConversationDocument {
@@ -45,6 +45,8 @@ fn single_select_question(option_count: usize, allow_free_text: bool, tab_count:
             })
             .collect(),
         active_tab: None,
+        focus: QuestionFocus::Choice,
+        cursor: None,
         review: Vec::new(),
         allow_free_text,
     }
@@ -69,6 +71,8 @@ fn multi_select_question(option_count: usize, allow_free_text: bool, tab_count: 
             })
             .collect(),
         active_tab: None,
+        focus: QuestionFocus::Choice,
+        cursor: None,
         review: Vec::new(),
         allow_free_text,
     }
@@ -98,6 +102,8 @@ fn review_question(tab_count: usize) -> Question {
             })
             .collect(),
         active_tab: None,
+        focus: QuestionFocus::Choice,
+        cursor: None,
         review: vec![QuestionReviewAnswer {
             question: "Which color?".to_owned(),
             answer: "Blue".to_owned(),
@@ -114,6 +120,8 @@ fn fallback_question() -> Question {
         multi_select: false,
         tabs: Vec::new(),
         active_tab: None,
+        focus: QuestionFocus::Choice,
+        cursor: None,
         review: Vec::new(),
         allow_free_text: false,
     }
@@ -182,6 +190,7 @@ fn derive_agent_state_covers_all_five_states_and_precedence() {
             tab_count: 2,
             active_tab: None,
             has_cursor: true,
+            focus: QuestionFocus::Choice,
         })
     );
     // Alternate screen takes precedence over question and working.
@@ -278,6 +287,7 @@ fn raw_review_question() -> RawQuestionState {
                 value: "Blue".to_owned(),
             }],
         }),
+        focus: QuestionFocus::Choice,
     })
 }
 
@@ -305,6 +315,7 @@ fn raw_custom_other_question(other_option_number: Option<usize>) -> RawQuestionS
         is_multi_select: false,
         cursor_number: Some(1),
         review: None,
+        focus: QuestionFocus::Choice,
     })
 }
 
@@ -350,6 +361,7 @@ fn reviewer_cases_refuse_free_text_on_review_fallback_and_digit_above_nine() {
             tab_count: 1,
             active_tab: None,
             has_cursor: true,
+            focus: QuestionFocus::Choice,
         }
     );
     assert_eq!(
@@ -385,56 +397,18 @@ fn free_text_question_prefixes_type_something_option_digit() {
 }
 
 #[test]
-fn question_card_planners_cover_single_multi_review_and_tabs() {
-    let single = QuestionCardForm::from_question(&single_select_question(2, true, 2));
-    assert_eq!(
-        plan_question_option_bytes(single, 0).map(|p| p.initial),
-        Some(b"1".to_vec())
-    );
-    assert_eq!(
-        plan_question_option_bytes(single, 1).map(|p| p.initial),
-        Some(b"2".to_vec())
-    );
-    assert_eq!(plan_question_option_bytes(single, 2), None);
-    assert_eq!(plan_question_submit_bytes(single), None);
-    assert_eq!(plan_question_skip_bytes(single), None);
+fn question_option_planner_covers_single_multi_review_and_fallback() {
+    let digits = |form| [0, 1, 2].map(|option| plan_question_option_bytes(form, option).map(|plan| plan.initial));
+    let one_and_two = [Some(b"1".to_vec()), Some(b"2".to_vec()), None];
 
-    let multi_single_tab = QuestionCardForm::from_question(&multi_select_question(2, true, 1));
-    assert_eq!(
-        plan_question_option_bytes(multi_single_tab, 1).map(|p| p.initial),
-        Some(b"2".to_vec())
-    );
-    assert_eq!(
-        plan_question_submit_bytes(multi_single_tab).map(|p| p.initial),
-        Some(b"\r".to_vec())
-    );
-    assert_eq!(
-        plan_question_skip_bytes(multi_single_tab).map(|p| p.initial),
-        Some(b"\x1b".to_vec())
-    );
-
-    let multi_two_tabs = QuestionCardForm::from_question(&multi_select_question(2, true, 2));
-    assert_eq!(
-        plan_question_skip_bytes(multi_two_tabs).map(|p| p.initial),
-        Some(b"\t".to_vec())
-    );
-
-    let review = QuestionCardForm::from_question(&review_question(1));
-    assert_eq!(
-        plan_question_option_bytes(review, 0).map(|p| p.initial),
-        Some(b"1".to_vec())
-    );
-    assert_eq!(
-        plan_question_option_bytes(review, 1).map(|p| p.initial),
-        Some(b"2".to_vec())
-    );
-    assert_eq!(plan_question_submit_bytes(review), None);
-    assert_eq!(plan_question_skip_bytes(review), None);
-
-    let fallback = QuestionCardForm::Fallback;
-    assert_eq!(plan_question_option_bytes(fallback, 0), None);
-    assert_eq!(plan_question_submit_bytes(fallback), None);
-    assert_eq!(plan_question_skip_bytes(fallback), None);
+    for question in [
+        single_select_question(2, true, 2),
+        multi_select_question(2, true, 1),
+        review_question(1),
+    ] {
+        assert_eq!(digits(QuestionCardForm::from_question(&question)), one_and_two);
+    }
+    assert_eq!(digits(QuestionCardForm::Fallback), [None, None, None]);
 }
 
 #[test]
@@ -445,6 +419,7 @@ fn interrupt_bytes_match_agent_kind_and_state() {
         tab_count: 1,
         active_tab: None,
         has_cursor: true,
+        focus: QuestionFocus::Choice,
     });
     for kind in [
         AgentKind::Claude,
@@ -549,6 +524,7 @@ fn test_single_card(option_count: usize, free_text_option: Option<usize>, tab_co
         tab_count,
         active_tab: None,
         has_cursor: true,
+        focus: QuestionFocus::Choice,
     })
 }
 
@@ -559,6 +535,8 @@ fn test_multi_card(option_count: usize, free_text_option: Option<usize>, tab_cou
         tab_count,
         active_tab: None,
         has_cursor: true,
+        focus: QuestionFocus::Choice,
+        is_answered: false,
     })
 }
 
@@ -735,7 +713,7 @@ fn property_submit_never_emits_bare_enter_unless_state_accepts_free_text() {
             bracketed_paste,
         );
 
-        if !state.accepts_free_text() {
+        if !state.can_send_to(Some(kind)) {
             assert!(
                 matches!(outcome, ComposerWriteOutcome::Refused(_)),
                 "non-free-text state {state:?} must refuse Submit, got {outcome:?}"

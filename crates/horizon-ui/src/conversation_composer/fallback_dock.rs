@@ -2,7 +2,8 @@
 //!
 //! A fallback must not move the draft or the keyboard focus to the agent. The
 //! composer stays docked under the terminal while it holds a draft, or while
-//! it holds keyboard focus after the person typed into it.
+//! it holds keyboard focus after the person typed into it or while the
+//! terminal can show a prompt.
 
 use super::ComposerWidgetState;
 
@@ -30,13 +31,14 @@ impl ComposerWidgetState {
     /// Whether the composer stays docked under the terminal during a fallback.
     ///
     /// `holds_focus` is true when the composer field holds keyboard focus in
-    /// an active panel. `typed` is true when this frame carries typed text.
+    /// an active panel. `keeps_keys` is true when this frame carries typed
+    /// text, or when the terminal can show a prompt that a key would answer.
     #[must_use]
-    pub fn stays_docked_in_fallback(&self, holds_focus: bool, typed: bool) -> bool {
+    pub fn stays_docked_in_fallback(&self, holds_focus: bool, keeps_keys: bool) -> bool {
         if self.fallback_dock.hidden {
             return false;
         }
-        !self.draft.is_empty() || !self.unsent.is_empty() || (holds_focus && (self.fallback_dock.docked || typed))
+        !self.draft.is_empty() || !self.unsent.is_empty() || (holds_focus && (self.fallback_dock.docked || keeps_keys))
     }
 
     /// Record whether the composer was docked on this fallback frame.

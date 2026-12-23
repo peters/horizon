@@ -10,7 +10,7 @@
           "options": [
             {
               "label": "Submit answers",
-              "description": "Which shapes? → Circle",
+              "description": null,
               "selected": true
             },
             {

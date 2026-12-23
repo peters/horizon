@@ -1,0 +1,72 @@
+❯ Explain how the harbour forecast handles a buoy that stops reporting.
+
+● The buoy network reports tide height every ten minutes, and the forecast service blends those readings with the
+  harmonic model for the harbour. When a buoy goes quiet, the service holds its last good reading for thirty
+  minutes, lowers the weight of that station step by step, and then drops it from the blend until two clean readings
+  arrive in a row.
+
+  I moved the blend into its own module so the scheduler no longer owns any forecast math. The scheduler now asks
+  for a forecast and gets either a complete curve or a clear reason why there is none, which keeps the retry rules
+  in one place and makes the failure visible on the harbour page.
+
+  - Readings older than thirty minutes never enter the blend
+  - A station returns after two clean readings in a row
+  - The harbour page names the stations that are missing
+
+❯ Compare the three storage options for the readings.
+
+● Here is the comparison for one year of readings from forty stations.
+
+  ┌──────────────────────┬──────────────────────────────┬────────────────────────────────────┬──────────────────────────┐
+  │ Option               │ Write path                   │ Read path for the harbour page     │ When to choose it        │
+  ├──────────────────────┼──────────────────────────────┼────────────────────────────────────┼──────────────────────────┤
+  │ Append-only log      │ One file per station and     │ Reads the last two files and       │ Few stations and a       │
+  │                      │ day, flushed every ten       │ merges them in memory before the   │ simple backup story      │
+  │                      │ minutes                      │ curve is drawn                     │                          │
+  ├──────────────────────┼──────────────────────────────┼────────────────────────────────────┼──────────────────────────┤
+  │ Embedded database    │ One transaction per batch    │ One indexed query returns the      │ One machine and many     │
+  │                      │ with a busy timeout          │ window that the page needs         │ short reads              │
+  ├──────────────────────┼──────────────────────────────┼────────────────────────────────────┼──────────────────────────┤
+  │ Time series service  │ Batched network writes with  │ Server-side aggregation at the     │ Several harbours that    │
+  │                      │ a retry queue                │ resolution of the screen           │ share one history        │
+  └──────────────────────┴──────────────────────────────┴────────────────────────────────────┴──────────────────────────┘
+
+  The embedded database is the best fit today. It keeps the whole harbour on one machine and gives the page a single
+  fast query.
+
+❯ Show the blend function and run its tests.
+
+● Bash(cargo test -p forecast blend)
+  ⎿  running 14 tests
+     test result: ok. 14 passed; 0 failed
+
+● The function keeps the weights normalized, so a missing station never lowers the curve:
+
+  \x1b[94mpub fn\x1b[39m \x1b[33mblend\x1b[39m(readings: &[Reading], model: &HarmonicModel, now: Timestamp) -> Result<Curve, BlendError> {
+      \x1b[94mlet\x1b[39m fresh: Vec<_> = readings.iter().filter(|reading| now - reading.at <= MAX_AGE).collect();
+      \x1b[94mif\x1b[39m fresh.is_empty() {
+          \x1b[94mreturn\x1b[39m Err(BlendError::NoFreshStations { newest: readings.iter().map(|reading| reading.at).max() });
+      }
+      \x1b[94mlet\x1b[39m total: f64 = fresh.iter().map(|reading| reading.weight(now)).sum();
+      Ok(model.curve(now).offset(fresh.iter().map(|reading| reading.delta * reading.weight(now) / total).sum()))
+  }
+
+  All fourteen tests pass, including the new one for a station that returns after a gap.
+
+❯ Good. Now write the note for the harbour crew. Keep it short, say what changes on the page, and tell them what to
+  do when a station is missing for more than a day, because they asked about that twice last month.
+
+● Harbour forecast, what changes for you
+
+  1. The page names each station that is missing, with the time of its last reading.
+  2. The curve stays complete while at least one station reports.
+  3. If a station is missing for more than a day, check the buoy lamp first, then call the station desk.
+
+  The note is ready to send. I kept the station desk number out of it because it is already printed on the page.
+
+✻ Cooked for 41s
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ \x1b[2mSend the note to the crew list\x1b[0m
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · 91% context left

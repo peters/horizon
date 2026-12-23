@@ -2086,7 +2086,8 @@ fn sync_permission_prompt_device_without_conversation_capability_matches_main_fo
             .then_some(())
     });
 
-    // Every non-paste input arrives byte-identically to origin/main while the permission prompt is open.
+    // Every non-paste input arrives unchanged while the permission prompt is open. Allow and Deny get their key
+    // from the live screen, so the stored refusal byte does not reach the agent.
     let cases: [(&str, ClientInputPayload, &[u8]); 11] = [
         ("option digit 1", ClientInputPayload::RawBytes(b"1".to_vec()), b"1"),
         ("option digit 3", ClientInputPayload::RawBytes(b"3".to_vec()), b"3"),
@@ -2117,7 +2118,7 @@ fn sync_permission_prompt_device_without_conversation_capability_matches_main_fo
                 decision: SyncPromptDecision::Reject as i32,
                 reply_text: String::new(),
             }),
-            b"3",
+            b"\x1b",
         ),
     ];
 

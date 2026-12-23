@@ -6,13 +6,13 @@
 //! with foreign text, and so restored prompts after Stop can be moved back to
 //! the composer and cleared with screen-confirmed emptiness.
 
-use crate::model::{AgentKind, PermissionPromptKind};
-use crate::reader::agent_common::codex::locate_codex_composer_span;
+use crate::model::AgentKind;
+use crate::reader::agent_common::codex::{locate_codex_composer_span, special_field_marker};
 use crate::reader::agent_common::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, is_dim_placeholder};
 use crate::reader::claude::{self, input_box_span, is_queue_edit_hint};
 use crate::reader::common::{is_border, strip_left, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
-use crate::reader::permission::extract_trailing_permission;
+use crate::reader::line_format::TailCard;
 use crate::reader::prompt_suggestion::{extract_dim_prompt_suggestion, is_all_dim_suggestion_span};
 
 /// Observed state of the agent's own terminal input field.
@@ -146,11 +146,14 @@ fn extract_claude_input_field(
         return (AgentInputField::Unavailable, None);
     };
     let first_body = strip_prompt_lead(first_plain, '❯');
-    let cont_terms = &draft_terms[1..];
     let cont_plain = &draft[1..];
     if draft.len() == 1 && (trim_spaces(first_body).is_empty() || is_queue_edit_hint(first_term)) {
         return (AgentInputField::Empty, None);
     }
+    let dimmed: Vec<TerminalLine> = draft_terms.iter().map(claude::with_dim_field_hint).collect();
+    let (Some(first_term), Some(cont_terms)) = (dimmed.first(), dimmed.get(1..)) else {
+        return (AgentInputField::Unavailable, None);
+    };
     if is_all_dim_suggestion_span(first_term, cont_terms, allow_inverse_cursor) {
         let suggestion = on_screen
             .then(|| {
@@ -190,7 +193,13 @@ fn extract_codex_input_field(
     if !has_continuations && is_agent_empty_prompt(first_plain) {
         return (AgentInputField::Empty, None);
     }
-    let first_body = strip_prompt_lead(trim_spaces(first_plain), '›');
+    let shown = trim_spaces(first_plain);
+    let marker = special_field_marker(shown).unwrap_or('›');
+    let first_body = strip_prompt_lead(shown, marker);
+    if marker == '!' {
+        // The program keeps the `!` of a shell command outside the text.
+        return (collect_field_lines(&format!("!{first_body}"), cont_plain, 2), None);
+    }
     if is_all_dim_suggestion_span(first_term, cont_terms, true) {
         let on_screen = slice_start + span.prompt_idx >= screen_start;
         let suggestion = on_screen
@@ -221,8 +230,9 @@ fn extract_line_agent_input_field(
     slice_start: usize,
     screen_start: usize,
 ) -> (AgentInputField, Option<String>) {
-    if let Some((_, prompt)) = extract_trailing_permission(kind, terminal_slice, plain_slice)
-        && prompt.kind != PermissionPromptKind::Unknown
+    if TailCard::read(kind, terminal_slice, plain_slice)
+        .proved_start()
+        .is_some()
     {
         return (AgentInputField::Unavailable, None);
     }

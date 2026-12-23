@@ -26,6 +26,8 @@
 //! 4. **Stuck working state:** [`StopGuard::effective_agent_state`] shows
 //!    Send again when the screen still shows the same working status
 //!    [`STOP_FALLBACK_RELEASE_AFTER`] after a Stop and the panel is quiet.
+//!    Output after that time ends this until the next Stop
+//!    ([`StopGuard::note_output`]).
 //!    It is a pure function of the record of the last Stop. It changes the
 //!    displayed state only and can never swallow a key.
 //!
@@ -193,6 +195,9 @@ struct StopRecord {
     status_text: Option<String>,
     prompt_restored: bool,
     text_edited: bool,
+    /// The agent printed something [`STOP_FALLBACK_RELEASE_AFTER`] or later
+    /// after this Stop, so it is not stuck.
+    output_after_release: bool,
 }
 
 /// Per-panel record of the last Stop. All decisions are pure functions of
@@ -240,9 +245,22 @@ impl StopGuard {
                 status_text: active_status_text.map(str::to_owned),
                 prompt_restored: false,
                 text_edited: false,
+                output_after_release: false,
             });
         }
         decision
+    }
+
+    /// Record that the panel received terminal output at `now`. Output that
+    /// comes [`STOP_FALLBACK_RELEASE_AFTER`] or later after the last Stop
+    /// shows that the agent did not stay stuck. The status text cannot show
+    /// that: its clock has the same value again in a later turn.
+    pub fn note_output(&mut self, now: Instant) {
+        if let Some(stop) = self.last_stop.as_mut()
+            && now.saturating_duration_since(stop.at) >= STOP_FALLBACK_RELEASE_AFTER
+        {
+            stop.output_after_release = true;
+        }
     }
 
     /// Record that Stop prompt recovery restored the stopped prompt into the
@@ -299,7 +317,8 @@ impl StopGuard {
     /// Returns `raw_state`, with one exception: `raw_state` is
     /// [`PanelAgentState::Working`], the last Stop is at least
     /// [`STOP_FALLBACK_RELEASE_AFTER`] old, the panel is quiet
-    /// ([`AgentStatus::Idle`]), and the screen shows the same working status
+    /// ([`AgentStatus::Idle`]) with no output since that time
+    /// ([`Self::note_output`]), and the screen shows the same working status
     /// text as at that Stop. Then the Stop did not change the screen, the
     /// working state is taken as wrong, and the result is
     /// [`PanelAgentState::WaitingForInput`] so the person can send. New
@@ -314,6 +333,7 @@ impl StopGuard {
     ) -> PanelAgentState {
         let stuck_after_stop = self.last_stop.as_ref().is_some_and(|stop| {
             now.saturating_duration_since(stop.at) >= STOP_FALLBACK_RELEASE_AFTER
+                && !stop.output_after_release
                 && stop.status_text.as_deref() == active_status_text
         });
         if raw_state == PanelAgentState::Working && panel_status == AgentStatus::Idle && stuck_after_stop {

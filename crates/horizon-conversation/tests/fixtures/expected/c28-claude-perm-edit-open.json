@@ -357,79 +357,8 @@
           "text": "|---|\n| Organism | Where you'll find it |\n|---|\n| Sea anemone | Shaded crevices and pool walls |\n|---|\n| Hermit crab | Sandy patches and among seaweed |\n|---|\n| Sea star | Under rocks and on the pool floor |\n|---|"
         },
         {
-          "rows": [
-            {
-              "marker": null,
-              "runs": [
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": "pools = {"
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "\"sea anemone\""
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": ": "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "\"crevices\""
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": ", "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "\"hermit crab\""
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": ": "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "\"sand and seaweed\""
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": ", "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "\"sea star\""
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": ": "
-                },
-                {
-                  "linkURI": null,
-                  "style": 4,
-                  "text": "\"under rocks\""
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": "}"
-                }
-              ]
-            }
-          ],
-          "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\", \"sea star\": \"under rocks\"}"
+          "rows": null,
+          "text": "⁣pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\", \"sea star\": \"under rocks\"}"
         },
         {
           "rows": null,

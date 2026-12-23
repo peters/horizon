@@ -11,13 +11,35 @@
 //! the first character must be plain in each case, because a command such as
 //! `echo` can end with a full stop. All other rows keep the rules of the code
 //! run.
+//!
+//! Two more proofs do not depend on the signs. Links carry the only color of
+//! the paragraph, or the paragraph is a long text: many plain words with one
+//! accent color, few code signs, a plain start and a plain sentence end.
+//!
+//! A bold title with hashes can hold inline code in one accent color. It has
+//! no plain words, so it has its own proof.
 
 use std::ops::Range;
 
-use super::{LineSgrSummary, TerminalColor, TerminalLine, WrapInfo, inspect_line_runs};
+use super::{CellAttributes, LineSgrSummary, StyleRun, TerminalColor, TerminalLine, WrapInfo, inspect_line_runs};
 
 const MIN_PLAIN_WORDS: usize = 3;
 const MAX_COLS: usize = 260;
+/// A long text has this many plain words. A command or a statement with one
+/// accent color, a plain start and a plain sentence end is shorter.
+const LONG_TEXT_WORDS: usize = 12;
+/// Plain words that a long text needs for each plain code sign.
+const WORDS_PER_CODE_SIGN: usize = 3;
+
+/// What the code run above a row tells about it.
+#[derive(Clone, Copy)]
+pub(super) struct Context {
+    /// The row continues a code run, directly or after blank rows.
+    pub(super) is_below_code: bool,
+    /// No blank row is between the code run and the row.
+    pub(super) touches_code: bool,
+    pub(super) prose_color: TerminalColor,
+}
 
 /// The verdict for the paragraph that was examined last. The rows of one
 /// paragraph are adjacent, so one entry is sufficient.
@@ -32,9 +54,8 @@ impl ProseGroups {
         idx: usize,
         out: &[String],
         terminal_lines: &[TerminalLine],
-        is_below_code: bool,
         wrap: &WrapInfo,
-        prose_color: TerminalColor,
+        context: Context,
     ) -> bool {
         if let Some((rows, verdict)) = &self.last
             && rows.contains(&idx)
@@ -50,23 +71,25 @@ impl ProseGroups {
         while after < end && wrap.is_wrapped(after) {
             after += 1;
         }
-        let verdict = is_prose_paragraph(
-            &out[first..after],
-            &terminal_lines[first..after],
-            is_below_code,
-            prose_color,
-        );
+        let verdict = is_prose_paragraph(&out[first..after], &terminal_lines[first..after], context);
         self.last = Some((first..after, verdict));
         verdict
     }
 }
 
-fn is_prose_paragraph(
-    rows: &[String],
-    lines: &[TerminalLine],
-    is_below_code: bool,
-    prose_color: TerminalColor,
-) -> bool {
+pub(super) fn is_prose_paragraph(rows: &[String], lines: &[TerminalLine], context: Context) -> bool {
+    let Context {
+        is_below_code,
+        touches_code,
+        prose_color,
+    } = context;
+    if !touches_code
+        && (has_color_on_links_only(lines, prose_color)
+            || is_long_text(lines, prose_color)
+            || is_title_with_code(lines, prose_color))
+    {
+        return true;
+    }
     let mut colors = 0;
     let mut plain_words = 0;
     let mut starts_plain = true;
@@ -130,16 +153,141 @@ fn is_prose_paragraph(
     (ends_sentence && (starts_plain || is_one_color_sentence)) || (ends_colon && starts_plain)
 }
 
-/// The first character that is not a space has the plain text color.
-fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
-    line.runs
-        .iter()
-        .find(|run| {
-            line.text
+/// Every colored part of the paragraph is a link. Highlighted code has color on
+/// its own words, so such a paragraph has no code evidence.
+fn has_color_on_links_only(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
+    let mut has_plain = false;
+    let mut has_link = false;
+    for line in lines {
+        for run in &line.runs {
+            if line
+                .text
                 .get(run.start..run.end)
-                .is_some_and(|text| text.chars().any(|ch| ch != ' '))
-        })
-        .is_some_and(|run| run.fg == prose_color || run.fg == TerminalColor::DefaultForeground)
+                .is_none_or(|text| text.trim().is_empty())
+            {
+                continue;
+            }
+            if run.link_uri.is_some() {
+                has_link = true;
+            } else if is_plain_color(run.fg, prose_color) {
+                has_plain = true;
+            } else {
+                return false;
+            }
+        }
+    }
+    has_link && has_plain
+}
+
+/// Many plain words with one accent color are a text, also when the text has
+/// quotes, brackets, semicolons or an inline name that fills a row. Strong text
+/// can have its own color. The end is a sentence end, or a path in brackets.
+fn is_long_text(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
+    let starts_as_text = lines.first().is_some_and(|line| {
+        first_visible_run(line)
+            .is_some_and(|run| run.attributes.contains(CellAttributes::BOLD) || is_plain_color(run.fg, prose_color))
+    });
+    if !starts_as_text {
+        return false;
+    }
+    // A width estimate can group short rows. Count the words of each sentence,
+    // so a sign in a command cannot use the words of the next row.
+    let mut accent = None;
+    let mut ends_plain = false;
+    let mut ends_path = false;
+    let mut opens_bracket = false;
+    let mut total_words = 0;
+    for sentence in lines.split_inclusive(|line| line.text.trim_end().ends_with(['.', '?', '!', ':'])) {
+        let mut words = 0;
+        let mut signs = 0;
+        for line in sentence {
+            let mut previous = ' ';
+            for run in &line.runs {
+                let Some(text) = line.text.get(run.start..run.end) else {
+                    return false;
+                };
+                if text.trim().is_empty() {
+                    previous = ' ';
+                    continue;
+                }
+                let plain = is_plain_color(run.fg, prose_color);
+                if !plain
+                    && !run.attributes.contains(CellAttributes::BOLD)
+                    && run.link_uri.is_none()
+                    && *accent.get_or_insert(run.fg) != run.fg
+                {
+                    return false;
+                }
+                for ch in text.chars() {
+                    if plain {
+                        words += usize::from(previous == ' ' && ch.is_alphabetic());
+                        signs +=
+                            usize::from(ch == ';' || is_shell_sign(ch, previous) || is_statement_sign(ch, previous));
+                    }
+                    previous = if ch.is_whitespace() { ' ' } else { ch };
+                }
+                ends_plain =
+                    plain && (text.trim_end().ends_with(['.', '?', '!', ':']) || (ends_path && text.trim_end() == ")"));
+                ends_path = !plain && (ends_path || opens_bracket && text.contains('/'));
+                opens_bracket = plain && (text.trim_end().ends_with(" (") || text.trim() == "(");
+            }
+        }
+        if signs > 0 && words < LONG_TEXT_WORDS.max(signs * WORDS_PER_CODE_SIGN) {
+            return false;
+        }
+        total_words += words;
+    }
+    accent.is_some() && ends_plain && total_words >= LONG_TEXT_WORDS
+}
+
+/// A bold title that starts with hashes, with inline code in one accent color.
+fn is_title_with_code(lines: &[TerminalLine], prose_color: TerminalColor) -> bool {
+    let mut title = None;
+    let mut accent = None;
+    for line in lines {
+        for run in &line.runs {
+            let Some(text) = line.text.get(run.start..run.end) else {
+                return false;
+            };
+            if text.trim().is_empty() {
+                continue;
+            }
+            let is_bold = run.attributes.contains(CellAttributes::BOLD);
+            if title.is_none() && !(is_bold && starts_with_hashes(text.trim_start())) {
+                return false;
+            }
+            if !is_bold && is_plain_color(run.fg, prose_color) {
+                return false;
+            }
+            let color = if is_bold { &mut title } else { &mut accent };
+            if *color.get_or_insert(run.fg) != run.fg {
+                return false;
+            }
+        }
+    }
+    accent.is_some()
+}
+
+fn starts_with_hashes(text: &str) -> bool {
+    let title = text.trim_start_matches('#');
+    title.len() < text.len() && title.starts_with(' ')
+}
+
+pub(super) fn is_plain_color(color: TerminalColor, prose_color: TerminalColor) -> bool {
+    color == prose_color || color == TerminalColor::DefaultForeground
+}
+
+/// The first character that is not a space has the plain text color.
+pub(super) fn starts_uncolored(line: &TerminalLine, prose_color: TerminalColor) -> bool {
+    first_visible_run(line).is_some_and(|run| is_plain_color(run.fg, prose_color))
+}
+
+pub(super) fn first_visible_run(line: &TerminalLine) -> Option<&StyleRun> {
+    line.runs.iter().find(|run| {
+        line.text
+            .get(run.start..run.end)
+            .is_some_and(|text| text.chars().any(|ch| ch != ' '))
+    })
 }
 
 /// A plain semicolon can be prose punctuation. Check both clauses before
@@ -161,7 +309,7 @@ fn has_plain_clauses(lines: &[TerminalLine], prose_color: TerminalColor, accent:
             let Some(text) = line.text.get(run.start..run.end) else {
                 return false;
             };
-            let plain = run.fg == prose_color || run.fg == TerminalColor::DefaultForeground;
+            let plain = is_plain_color(run.fg, prose_color);
             let inline_name = !plain && starts_with_letter(text.trim()) && !text.trim().contains(char::is_whitespace);
             for ch in text.chars() {
                 if ch.is_whitespace() {
@@ -204,7 +352,7 @@ fn is_statement_sign(ch: char, previous: char) -> bool {
     matches!(ch, '=' | '{' | '}' | '[' | ']') || (ch == '(' && previous != ' ')
 }
 
-fn has_code_sign(row: &str) -> bool {
+pub(super) fn has_code_sign(row: &str) -> bool {
     let mut previous = ' ';
     for ch in row.chars() {
         if ch == ';' || is_statement_sign(ch, previous) {

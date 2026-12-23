@@ -1,0 +1,40 @@
+  [1mAgent command center[0;2m  Group: Project  ^g[0m
+  [1;4m All 10 [0m [2m Needs you 0 [0m [2m Working 0 [0m [2m Ready 0 [0m [2m Inactive 10 [0m                                      [1mtab/shift+tab[0m filter
+  [2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+      [2mTasks[0m                                                [2mStatus[0m    [2mUpdated[0m  [2m│[0m [1mTask details[0m
+  [2m/home/demo/work/  10[0m                                                        [2m│[0m
+  [1;7m› [48;2;128;128;128m○[49m Reply ready                                          Inactive   1m ago [0m [2m│[0m [1m[38;2;250;179;135mReply ready[0m
+    [38;2;128;128;128m○[39m [38;2;180;190;254mReply with the word ready only.                    [39m  Inactive  [2m 2m ago[0m  [2m│[0m [2m○[0m Inactive
+    [38;2;128;128;128m○[39m [38;2;242;205;205mReply with the word ready only.                    [39m  Inactive  [2m 6m ago[0m  [2m│[0m
+    [38;2;128;128;128m○[39m [38;2;137;220;235mReply with the word ready only.                    [39m  Inactive  [2m 7m ago[0m  [2m│[0m [2mModel: [0mgpt-6.3-astra
+    [38;2;128;128;128m○[39m [38;2;180;190;254mReply with the word ready only.                    [39m  Inactive  [2m 8m ago[0m  [2m│[0m [2mReasoning: [0mlow
+    [38;2;128;128;128m○[39m [38;2;180;190;254mReply with the word ready only.                    [39m  Inactive  [2m 9m ago[0m  [2m│[0m
+    [38;2;128;128;128m○[39m [38;2;137;220;235mReply with the word ready only.                    [39m  Inactive  [2m 9m ago[0m  [2m│[0m [2mProject[0m
+    [38;2;128;128;128m○[39m [38;2;242;205;205mReply with the word ready only.                    [39m  Inactive  [2m 9m ago[0m  [2m│[0m /home/demo/work
+    [38;2;128;128;128m○[39m [38;2;180;190;254mReply with the word ready only.                    [39m  Inactive  [2m17m ago[0m  [2m│[0m
+    [38;2;128;128;128m○[39m [38;2;235;160;172mReply with the word ready only.                    [39m  Inactive  [2m51m ago[0m  [2m│[0m [2mBranch[0m
+                                                                              [2m│[0m master
+      Show more                                                               [2m│[0m
+                                                                              [2m│[0m [2mLast message[0m
+                                                                              [2m│[0m Hello! Your test message came through.
+                                                                              [2m│[0m
+                                                                              [2m│[0m [2mPrompt[0m
+                                                                              [2m│[0m hello from a test
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+                                                                              [2m│[0m
+  [1m?[0m help · [1mesc[0m back · [1m↑/↓[0m move · [1menter[0m open · [1mn[0m new

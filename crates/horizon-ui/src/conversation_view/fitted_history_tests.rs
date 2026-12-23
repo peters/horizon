@@ -4,8 +4,10 @@ use egui::{Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, Ra
 use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, Node};
 
 use crate::test_egui::DiscardTextures as _;
+use crate::theme::ResolvedTheme;
 
 use super::anchor_tests::{SteppedClock, assert_idle_zero_repaints, capture_default, find_text_rect};
+use super::style::ConversationMetrics;
 use super::tests::find_painted_galley;
 use super::{ConversationView, ConversationViewOptions, ConversationViewOutput, HistoryExtentInput};
 
@@ -214,12 +216,15 @@ fn history_start_fits_the_top_padding_without_moving_the_reply() {
             zoom,
             ..Default::default()
         };
+        capture_default(&panel.ctx, &mut clock, size, &mut panel.view, &panel.doc, opts);
+        let panel_top = panel.view.last_scroll_rect().top();
         let mut capture = |opts| capture_default(&panel.ctx, &mut clock, size, &mut panel.view, &panel.doc, opts);
         for _ in 0..4 {
             capture(opts);
         }
         let baseline = capture(opts);
         let reply = find_text_rect(&baseline.shapes, "wide column").expect("reply");
+        let block_gap = ConversationMetrics::for_view(width, zoom, ResolvedTheme::Dark).block_gap;
         opts.history_paging_supported = true;
         for (start, label) in [
             (Proven, "Start of conversation"),
@@ -246,7 +251,16 @@ fn history_start_fits_the_top_padding_without_moving_the_reply() {
                 clip.contains_rect(bounds),
                 "{label} {bounds:?} outside {clip:?} at {width} pt, zoom {zoom}"
             );
-            assert!(bounds.bottom() <= reply.top());
+            let gap = reply.top() - bounds.bottom();
+            assert!(
+                gap >= 8.0 * zoom,
+                "{label}: {gap} pt above the text at {width} pt, zoom {zoom}"
+            );
+            let above = bounds.top() - panel_top;
+            assert!(
+                above >= block_gap - 0.1,
+                "{label}: {above} pt below the top, a block has {block_gap} pt, at {width} pt, zoom {zoom}"
+            );
             assert_eq!(find_text_rect(&frame.shapes, "wide column"), Some(reply));
             assert!(!frame.output.request_older_history);
         }

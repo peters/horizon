@@ -1,0 +1,56 @@
+[0;38;2;255;255;255m●[0m The first step is short and easy to follow:
+  [0;38;5;12mif[0m bed.dry {
+      bed.[0;38;5;3mwater[0m();
+  }
+  The next line touches the block above, [0;1mbold[0m and [0;38;2;177;185;249mcode[0m and a link (https://example.org/a).
+
+  1. Rake the soil with the tool from the shed:
+  [0;38;5;12mif[0m dry {
+      [0;38;5;3mrake[0m();
+  }
+  [0;38;5;3mrest[0m();
+  2. Sow the seeds:
+
+  [0;38;5;6mcd[0m garden
+  npm install
+
+     Then rest for a while.
+  - Water it
+  [0;38;5;12mif[0m dry:
+      water
+  - Done
+
+  [0;2m▎[0m [0;3mQuoted[0m [0;3mtext[0m [0;3mhere[0m
+  [0;2m▎[0m [0;3;38;5;12mif[0;3m (dry)[0m [0;3m{[0m
+  [0;2m▎[0m [0;3m [0m [0;3;38;5;3mwater[0;3m();[0m
+  [0;2m▎[0m [0;3m}[0m
+
+  A soft line
+  break stays here with [0;38;2;177;185;249mcode[0m
+  and ends
+
+  [0;38;2;177;185;249mno language[0m
+    [0;38;2;177;185;249mhere[0m
+
+  indented block
+    of code
+  Term [0;38;2;177;185;249ma[0m and [0;3mitalic[0m and [0;1;3mboth[0m ~~gone~~ <b>tag</b> 12 "string" ]8;;https://example.org/b\https://example.org/b]8;;\ #12 owner/repo#4 @name
+
+  [0;1mHead[0m [0;1;38;2;177;185;249mx[0m
+
+  ---
+
+  - [x] done
+  - [ ] open
+
+  image (https://example.org/i.png)
+
+  ┌─────┬─────┐
+  │  a  │  b  │
+  ├─────┼─────┤
+  │ [0;38;2;177;185;249mx[0m   │ [0;1my[0m   │
+  └─────┴─────┘
+
+  [0;38;5;12mlet[0m water = [0;38;5;1m"a very long string that goes on and on so that the row must break at the edge of the screen somewhere[0m
+  [0;38;5;1mhere, and it holds more words"[0m;
+  [0;38;5;3mrest[0m();

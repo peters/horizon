@@ -282,6 +282,121 @@ fn a_tool_result_or_a_different_reader_does_not_start_a_title() {
     assert!(has_code(&doc, "Where"), "{doc:?}");
 }
 
+#[test]
+fn a_submitted_answer_ends_the_tool_above_it() {
+    let answer = |title: &str, words: &str| {
+        format!(
+            "{BAND}{:80}{RESET}\n{BAND}{ACCENT}↪ {DIM}Re: {title}{RESET}{BAND}{:20}{RESET}\n{BAND}{:80}{RESET}\n{BAND}  {words:<78}{RESET}\n{BAND}{:80}{RESET}",
+            "", "", "", ""
+        )
+    };
+    let answers = format!("{}\n\n{}", answer("Where do we meet?", "Pier"), answer("When?", "Noon"));
+    for above in [
+        "• Ran cat sample.txt\n  └ result",
+        "• Explored\n  └ Read sample.txt",
+        "• Ran cat sample.txt\n  └ result\n\n────────────────────────────────────────",
+    ] {
+        let doc = read(&format!("{INTRO}\n\n{above}\n\n{answers}\n\n• Noted."));
+        let texts: Vec<String> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.body {
+                BlockBody::Agent(nodes) => Some(nodes),
+                _ => None,
+            })
+            .flatten()
+            .map(|node| match node {
+                Node::Paragraph(spans) => {
+                    assert!(spans.iter().all(|s| s.style == InlineStyle::NONE), "{above}: {spans:?}");
+                    spans.iter().map(|s| s.text.as_str()).collect()
+                }
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            texts[1..],
+            ["↪ Re: Where do we meet?", "Pier", "↪ Re: When?", "Noon", "Noted."],
+            "{above}"
+        );
+        for block in &doc.blocks {
+            if let BlockBody::ToolRun(calls) = &block.body {
+                assert!(calls.iter().all(|c| c.preview.iter().all(|row| !row.contains("Re:"))));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_painted_answer_is_ordinary_text() {
+    let paint = "\x1b[38;2;238;238;238m";
+    let row = |color: &str, text: &str| {
+        format!(
+            "{BAND}{color}{text}{RESET}{BAND}{:1$}{RESET}\n",
+            "",
+            80 - text.chars().count()
+        )
+    };
+    let screen = |color: &str| {
+        let prompt = row(color, "Is the path open?");
+        let answer: String = [
+            "  Meet at the old pier beside the bakery, because the bus stops there and the",
+            "  path to the lake is dry.",
+            "",
+            "  Bring a map",
+        ]
+        .map(|text| row(color, text))
+        .concat();
+        format!(
+            "{INTRO}\n\n{}{}{}{answer}{}\n  The file is \x1b[38;2;166;227;161mpath.txt{RESET} today.\n\n{}{BAND}\x1b[1;2m› {RESET}{prompt}{}\n• Noted.",
+            row("", ""),
+            row(ACCENT, "↪ Re: Where do we meet?"),
+            row("", ""),
+            row("", ""),
+            row("", ""),
+            row("", ""),
+        )
+    };
+    let doc = read(&screen(paint));
+    assert_eq!(doc, read(&screen("")));
+    assert!(has_code(&doc, "path.txt"));
+    let BlockBody::Agent(nodes) = &doc.blocks[0].body else {
+        panic!("missing reply in {doc:?}");
+    };
+    let texts: Vec<String> = nodes
+        .iter()
+        .filter_map(|node| match node {
+            Node::Paragraph(spans) => Some(spans.iter().map(|s| s.text.as_str()).collect()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        texts[1..],
+        [
+            "↪ Re: Where do we meet?",
+            "Meet at the old pier beside the bakery, because the bus stops there and the path to the lake is dry.",
+            "Bring a map",
+            "The file is path.txt today.",
+        ]
+    );
+    assert!(matches!(doc.blocks[1].body, BlockBody::Person(_)), "{doc:?}");
+}
+
+#[test]
+fn tool_output_that_looks_like_an_answer_stays_in_the_tool() {
+    let shown = format!(
+        "{BAND}{ACCENT}    ↪ Re: Where?{:60}{RESET}\n\n{BAND}      {:74}{RESET}",
+        "", "Pier"
+    );
+    let plain = "↪ Re: Where?\n\n  Pier";
+    for output in [shown.as_str(), plain] {
+        let doc = read(&format!("{INTRO}\n\n• Ran cat sample.txt\n  └ result\n\n{output}"));
+        let Some(BlockBody::ToolRun(calls)) = doc.blocks.last().map(|b| &b.body) else {
+            panic!("missing tool preview in {doc:?}");
+        };
+        assert!(calls[0].preview.iter().any(|row| row.contains("Re: Where?")));
+    }
+}
+
 const DIM: &str = "\x1b[2m";
 
 fn wrapped_answer(start: &str, body: &str, carry: &str) -> String {

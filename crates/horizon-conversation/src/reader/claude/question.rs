@@ -1,10 +1,12 @@
 //! Interactive trailing question card and answer-review parser for Claude Code.
 
-use super::is_result_hook;
+use super::{ends_earlier_form, is_result_hook};
+use crate::QuestionFocus;
 use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine, clamp_utf8, push_bounded};
 use crate::reader::raw::{
     RawQuestionForm, RawQuestionOption, RawQuestionReview, RawQuestionState, RawQuestionTab, RawReviewAnswer,
+    is_review_options,
 };
 
 fn is_box_char(ch: char) -> bool {
@@ -45,27 +47,40 @@ pub(crate) fn extract_trailing_question(
     let has_footer = lower_last.contains("esc to cancel")
         || (lower_last.contains("to select")
             && (lower_last.contains("to navigate") || lower_last.contains("to confirm")));
-    let has_arrow_tab_switch = lower_last.contains("←/→ to switch");
+    // On the own-answer row and on the Submit row the footer names Enter in
+    // another way and does not name the keys that switch between questions.
+    let has_typed_row_footer = lower_last.contains("to navigate")
+        && lower_last.contains("esc to cancel")
+        && (lower_last.contains("enter to confirm") || lower_last.contains("enter to submit"));
+    let has_arrow_tab_switch = has_typed_row_footer || lower_last.contains("←/→ to switch");
     let has_tab_switch_footer = has_arrow_tab_switch || lower_last.contains("tab to switch");
     let unclosed_box = first_box.is_some_and(|i| {
         let lead = trim_spaces(&tail[i]).chars().next().unwrap_or(' ');
         matches!(lead, '┌' | '╭')
+            && !tail[i].contains('┬')
             && !tail[i + 1..]
                 .iter()
                 .any(|l| matches!(trim_spaces(l).chars().next().unwrap_or(' '), '└' | '╰'))
     });
     let has_other = opts.iter().any(|o| is_other_option_label(&o.label));
-    let review = if opts.len() == 2 && opts[0].label == "Submit answers" && opts[1].label == "Cancel" {
-        tail.iter().rposition(|l| {
-            trim_spaces(l) == "Review your answers" || (has_tab_switch_footer && is_answered_ask_header(l))
-        })
+    let review = if opts.len() == 2 && is_review_options(&opts[0].label, &opts[1].label) {
+        tail.iter()
+            .rposition(|l| {
+                trim_spaces(l) == "Review your answers" || (has_tab_switch_footer && is_answered_ask_header(l))
+            })
+            .or_else(|| unanswered_review_header(&tail[..first_opt?], has_tab_switch_footer))
     } else {
         None
     };
 
+    let has_cursor = opts.iter().any(|o| o.cursor);
+    // A numbered list and a table in a reply have the same characters as a form in a box. Only a form has a cursor
+    // or a footer with its keys.
     let looks_like_question = review.is_some()
-        || (first_box.is_some() && (first_opt.is_some() || unclosed_box))
-        || (opts.iter().any(|o| o.cursor) && (has_other || has_footer));
+        || (first_box.is_some() && !opts.is_empty() && (has_cursor || has_footer))
+        || (unclosed_box && (has_cursor || has_footer))
+        || (has_cursor && (has_other || has_footer))
+        || (has_footer && !opts.is_empty() && tail.iter().any(|line| is_submit_row_with_cursor(line)));
     if !looks_like_question {
         return None;
     }
@@ -105,6 +120,21 @@ pub(crate) fn extract_trailing_question(
     Some((tail_start + start, RawQuestionState::Fallback { raw_lines: raw }))
 }
 
+/// The `Submit` or `Next` row of a multi-select form with the cursor on it.
+fn is_submit_row_with_cursor(line: &str) -> bool {
+    trim_spaces(line)
+        .strip_prefix('❯')
+        .is_some_and(|label| matches!(trim_spaces(label), "Submit" | "Next"))
+}
+
+fn follows_checkbox_row(above: &[String]) -> bool {
+    above
+        .iter()
+        .rfind(|line| !line.is_empty())
+        .and_then(|line| parse_option(line))
+        .is_some_and(|option| option.has_box)
+}
+
 fn question_tail_start(lines: &[String], last_idx: usize) -> usize {
     let win = last_idx.saturating_sub(60);
     (win..=last_idx)
@@ -118,7 +148,10 @@ fn question_tail_start(lines: &[String], last_idx: usize) -> usize {
                     .iter()
                     .any(|g| s.starts_with(g) && s[g.len()..].starts_with(' '))
                 || is_result_hook(s)
-                || ((t == "❯" || s.starts_with("❯ ")) && parse_option(s).is_none())
+                || ends_earlier_form(&lines[..=last_idx], i)
+                || ((t == "❯" || s.starts_with("❯ "))
+                    && parse_option(s).is_none()
+                    && !(is_submit_row_with_cursor(s) && follows_checkbox_row(&lines[..i])))
         })
         .map_or(win, |i| i + 1)
 }
@@ -216,7 +249,9 @@ fn build_review_state(
                 (tabs, review_active)
             },
         );
-    let confirmed = if ask_tabs.is_empty() {
+    let confirmed = if let Some(topic) = parse_single_question_header(&tail[rev_idx]) {
+        read_single_question_review(&tail[(rev_idx + 1)..first_o], topic)
+    } else if ask_tabs.is_empty() {
         read_question_review(&tail[start..])
     } else {
         read_ask_question_review(&tail[(rev_idx + 1)..first_o], &ask_tabs)
@@ -230,6 +265,7 @@ fn build_review_state(
         submit_option_number: None,
         is_multi_select: false,
         cursor_number,
+        focus: QuestionFocus::Choice,
         review: confirmed,
     })
 }
@@ -246,7 +282,6 @@ struct RawOptRow {
 struct StrictHeader {
     tabs: Vec<RawQuestionTab>,
     active_tab: Option<usize>,
-    is_ask_tab_bar: bool,
     box_start: usize,
 }
 
@@ -265,7 +300,6 @@ fn parse_strict_header(
         .filter(|_| has_tab_switch_footer)
         .filter(|line| parse_tabs(line).is_none())
         .and_then(|line| parse_ask_tabs_with_active(line, terminal_slice.get(first_idx), has_arrow_tab_switch));
-    let is_ask_tab_bar = ask_tabs.is_some();
     let (tabs, active_tab) = match ask_tabs {
         Some((tabs, active)) => {
             let valid_active = active.filter(|&idx| idx < tabs.len());
@@ -288,7 +322,6 @@ fn parse_strict_header(
     StrictHeader {
         tabs,
         active_tab,
-        is_ask_tab_bar,
         box_start,
     }
 }
@@ -302,7 +335,6 @@ fn parse_strict(
     let StrictHeader {
         tabs,
         active_tab,
-        is_ask_tab_bar,
         box_start,
     } = parse_strict_header(terminal_slice, slice, has_tab_switch_footer, has_arrow_tab_switch);
     let (question_text, box_next) = parse_box(slice, box_start)?;
@@ -361,21 +393,27 @@ fn parse_strict(
         .map(|o| o.num)
         .or_else(|| submit.map(|(n, _)| n));
 
-    let other = raw.pop()?;
-    if !is_other_option_label(&other.label) {
-        return None;
-    }
+    let submit_has_cursor = submit.is_some_and(|(_, has_cursor)| has_cursor);
+    let own_answer_has_cursor = raw.last().is_some_and(|row| row.cursor);
+    let is_multi_select = raw.first().is_some_and(|row| row.has_box);
+    // A typed own answer replaces the `Type something` label. In a multi-select
+    // it is then one more ticked option, which its digit switches on and off.
+    let other_number = match raw.last() {
+        Some(last) if is_other_option_label(&last.label) => raw.pop().map(|other| other.num),
+        Some(last) if is_multi_select && last.has_box && submit.is_some() => None,
+        _ => return None,
+    };
     let box_count = raw.iter().filter(|o| o.has_box).count();
     if raw.len() < 2 || (box_count != 0 && box_count != raw.len()) {
         return None;
     }
-    let is_multi_select = box_count == raw.len();
-    // In the `Ask <tabs> Submit` form, Enter toggles the option under the
-    // cursor instead of moving to the next tab, so the Submit bytes of a
-    // multi-select tab are not proved and it stays on the read-only card.
-    if is_multi_select && is_ask_tab_bar {
-        return None;
-    }
+    let focus = if submit_has_cursor {
+        QuestionFocus::Submit
+    } else if own_answer_has_cursor {
+        QuestionFocus::OwnAnswer
+    } else {
+        QuestionFocus::Choice
+    };
     let options = raw
         .into_iter()
         .map(|o| RawQuestionOption {
@@ -391,10 +429,11 @@ fn parse_strict(
         active_tab,
         question: question_text,
         options,
-        other_option_number: Some(other.num),
+        other_option_number: other_number,
         submit_option_number: submit.map(|(n, _)| n),
         is_multi_select,
         cursor_number: cursor,
+        focus,
         review: None,
     })
 }
@@ -607,6 +646,23 @@ fn is_answered_ask_header(line: &str) -> bool {
     parse_ask_tabs(line).is_some_and(|tabs| tabs.iter().all(|tab| tab.is_answered))
 }
 
+/// The header of a review page with a question that has no answer. The header
+/// alone is the same as that of an open question, so each question must also
+/// have its answer row below the header.
+fn unanswered_review_header(above_options: &[String], has_tab_switch_footer: bool) -> Option<usize> {
+    (0..above_options.len()).rev().find(|&header| {
+        let rows = &above_options[header + 1..];
+        match parse_single_question_header(&above_options[header]) {
+            Some(topic) => read_single_question_review(rows, topic).is_some(),
+            None => {
+                has_tab_switch_footer
+                    && parse_ask_tabs(&above_options[header])
+                        .is_some_and(|tabs| read_ask_question_review(rows, &tabs).is_some())
+            }
+        }
+    })
+}
+
 fn split_multi_space_tabs_with_ranges(text: &str) -> Vec<(&str, usize, usize)> {
     let mut tabs = Vec::new();
     let mut start: Option<usize> = None;
@@ -786,6 +842,19 @@ fn read_ask_question_review(lines: &[String], tabs: &[RawQuestionTab]) -> Option
     Some(RawQuestionReview {
         tabs: tabs.iter().map(|tab| tab.title.clone()).collect(),
         answers,
+    })
+}
+
+/// The review page of one question: its only row is `<topic>:  <answer>`.
+fn read_single_question_review(lines: &[String], topic: &str) -> Option<RawQuestionReview> {
+    let tab = RawQuestionTab {
+        title: topic.to_owned(),
+        is_answered: false,
+    };
+    let review = read_ask_question_review(lines, &[tab])?;
+    Some(RawQuestionReview {
+        tabs: Vec::new(),
+        ..review
     })
 }
 

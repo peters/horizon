@@ -1,6 +1,8 @@
 //! Body, command, diff, and dashed-rule extraction helpers for permission prompts.
 
-use crate::model::{DocumentLimits, PermissionPromptCode, PermissionPromptField};
+use crate::model::{
+    DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
+};
 use crate::reader::common::trim_spaces;
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, clamp_utf8};
 
@@ -94,18 +96,14 @@ pub(super) fn extract_command_target_and_description(
             .unwrap_or(first_rule);
         if first_rule < last_rule {
             let cmd_lines = clean_command_lines(&body_slice[(first_rule + 1)..last_rule]);
-            let mut desc_parts = Vec::new();
-            if let Some(before) = join_description_lines(&body_slice[..first_rule]) {
-                desc_parts.push(before);
-            }
+            let mut desc = join_description_lines(&body_slice[..first_rule]);
             if let Some(after) = join_description_lines(&body_slice[(last_rule + 1)..]) {
-                desc_parts.push(after);
+                desc = Some(match desc {
+                    Some(before) if before.ends_with(['.', '!', '?', ':']) => format!("{before} {after}"),
+                    Some(before) => format!("{before}. {after}"),
+                    None => after,
+                });
             }
-            let desc = if desc_parts.is_empty() {
-                None
-            } else {
-                Some(desc_parts.join(" "))
-            };
             return (target, cmd_lines, desc);
         }
         let after = &body_slice[(first_rule + 1)..];
@@ -433,16 +431,21 @@ fn format_plan_line(plain: &str, term: &TerminalLine) -> String {
             continue;
         }
         if is_code_color {
-            if !in_code {
+            // Claude Code can colour the space beside the code. It belongs
+            // to the text, not to the span.
+            let code = slice.trim_matches(' ');
+            let leading = slice.len() - slice.trim_start_matches(' ').len();
+            pending_spaces.push_str(&slice[..leading]);
+            if in_code || !out.is_empty() {
                 out.push_str(&pending_spaces);
-                pending_spaces.clear();
+            }
+            pending_spaces.clear();
+            if !in_code {
                 out.push('`');
                 in_code = true;
-            } else if !pending_spaces.is_empty() {
-                out.push_str(&pending_spaces);
-                pending_spaces.clear();
             }
-            out.push_str(slice);
+            out.push_str(code);
+            pending_spaces.push_str(&slice[leading + code.len()..]);
         } else {
             if in_code {
                 out.push('`');
@@ -632,6 +635,55 @@ pub(super) fn extract_codex_permission_metadata(lines: &[String]) -> (Option<Str
 fn strip_ascii_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let head = text.get(..prefix.len())?;
     head.eq_ignore_ascii_case(prefix).then_some(&text[prefix.len()..])
+}
+
+/// Reads `Description:` and `Destination:` when they are all that a Codex edit
+/// prompt holds. The diff itself stands in the conversation above the prompt.
+pub(super) fn extract_codex_edit_metadata(lines: &[String]) -> Option<(String, PermissionPromptField)> {
+    let mut rows = lines.iter().map(|line| trim_spaces(line)).filter(|row| !row.is_empty());
+    let mut description = trim_spaces(rows.next()?.strip_prefix("Description:")?).to_owned();
+    let mut destination: Option<String> = None;
+    for row in rows {
+        if looks_like_diff_line(row) {
+            return None;
+        }
+        if destination.is_none()
+            && let Some(first) = row.strip_prefix("Destination:")
+        {
+            destination = Some(trim_spaces(first).to_owned());
+            continue;
+        }
+        let part = destination.as_mut().unwrap_or(&mut description);
+        if !part.is_empty() {
+            part.push(' ');
+        }
+        part.push_str(row);
+    }
+    let value = destination.filter(|value| !value.is_empty())?;
+    Some((
+        description,
+        PermissionPromptField {
+            label: "Destination".to_owned(),
+            value,
+        },
+    ))
+}
+
+/// Read-only card for a question whose `rows` do not prove the answers. It
+/// shows the rows and opens the terminal.
+pub(crate) fn terminal_question(rows: &[String]) -> PermissionPrompt {
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    PermissionPrompt {
+        kind: PermissionPromptKind::Unknown,
+        title: PermissionPrompt::TERMINAL_QUESTION_TITLE.to_owned(),
+        target: None,
+        environment: None,
+        description: None,
+        fields: Vec::new(),
+        code: build_bounded_code(None, &trim_outer_blank_lines(&rows)),
+        options: Vec::new(),
+        default_option: None,
+    }
 }
 
 pub(super) fn build_bounded_code(language: Option<&str>, lines: &[String]) -> Option<PermissionPromptCode> {

@@ -262,7 +262,7 @@ fn convert_blocks_with_sent_files(
                     let tool_embeds = if continuation {
                         Vec::new()
                     } else {
-                        collect_tool_run_embeds(kind, &calls, &mut out.remaining_doc_embeds)
+                        collect_tool_run_embeds(&calls, &mut out.remaining_doc_embeds)
                     };
                     if let Some(lines) = source {
                         // The next block bounds an argument even if the last call has no result.
@@ -352,7 +352,7 @@ fn strip_code_mark(line: &str) -> String {
     line.chars().filter(|&ch| ch != CODE_MARK).collect()
 }
 
-fn collect_tool_run_embeds(kind: AgentKind, calls: &[ToolCall], remaining_doc_embeds: &mut usize) -> Vec<Embed> {
+fn collect_tool_run_embeds(calls: &[ToolCall], remaining_doc_embeds: &mut usize) -> Vec<Embed> {
     let block_budget = (*remaining_doc_embeds).min(DocumentLimits::MAX_EMBEDS_PER_BLOCK);
     if block_budget == 0 {
         return Vec::new();
@@ -364,7 +364,7 @@ fn collect_tool_run_embeds(kind: AgentKind, calls: &[ToolCall], remaining_doc_em
             break;
         }
         // Image paths in the person's shell session do not belong to an agent reply.
-        if kind == AgentKind::Claude && call.name == PERSON_SHELL_TOOL_NAME {
+        if call.name == PERSON_SHELL_TOOL_NAME {
             continue;
         }
         for embed in embeds::find_embeds_in_tool_call(call, block_budget - out.len()) {

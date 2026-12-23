@@ -2,7 +2,7 @@
 //! [`Question`] blocks.
 
 use crate::markdown::parse::truncate_utf8;
-use crate::model::{DocumentLimits, Question, QuestionOption, QuestionReviewAnswer, QuestionTab};
+use crate::model::{DocumentLimits, Question, QuestionFocus, QuestionOption, QuestionReviewAnswer, QuestionTab};
 use crate::reader::{RawQuestionForm, RawQuestionState};
 
 /// Convert a reader question state into a bounded [`Question`].
@@ -18,6 +18,8 @@ pub(crate) fn convert_question(state: &RawQuestionState) -> Question {
     }
 }
 
+/// Text of a card when the terminal shows a question without readable rows.
+const UNREADABLE_PROMPT: &str = "Open Terminal view to answer.";
 const QUEUED_TITLE: &str = "The agent asks ";
 
 fn question_unit(count: usize) -> &'static str {
@@ -80,6 +82,8 @@ fn convert_queued(questions: &[String], seconds_left: Option<u16>) -> Question {
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 
@@ -90,7 +94,8 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
         .iter()
         .take(DocumentLimits::MAX_QUESTION_OPTIONS)
         .map(|opt| {
-            let description = if opt.description.is_empty() {
+            // The confirmed review rows already show these answers.
+            let description = if opt.description.is_empty() || form.review.is_some() {
                 None
             } else {
                 Some(clamp_text(&opt.description))
@@ -159,6 +164,11 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
         active_tab,
         review,
         allow_free_text: form.other_option_number.is_some(),
+        focus: form.focus,
+        cursor: form
+            .cursor_number
+            .filter(|_| !form.is_review())
+            .and_then(|number| form.options.iter().position(|option| option.number == number)),
     }
 }
 
@@ -182,20 +192,42 @@ fn convert_fallback(raw_lines: &[String]) -> Question {
         prompt_buf.pop();
     }
 
-    let prompt = if prompt_buf.is_empty() { None } else { Some(prompt_buf) };
+    if prompt_buf.is_empty() {
+        prompt_buf.push_str(UNREADABLE_PROMPT);
+    }
 
     Question {
         title: String::from("Question"),
-        prompt,
+        prompt: Some(prompt_buf),
         options: Vec::new(),
         multi_select: false,
         tabs: Vec::new(),
         active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
+        focus: QuestionFocus::Choice,
+        cursor: None,
     }
 }
 
 fn clamp_text(text: &str) -> String {
     truncate_utf8(text, DocumentLimits::MAX_TEXT_BYTES).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_without_readable_rows_says_what_to_do() {
+        for raw_lines in [Vec::new(), vec![String::new(), "   ".to_owned()]] {
+            let question = convert_question(&RawQuestionState::Fallback { raw_lines });
+            assert_eq!(question.prompt.as_deref(), Some(UNREADABLE_PROMPT));
+            assert!(question.options.is_empty());
+        }
+        let read = convert_question(&RawQuestionState::Fallback {
+            raw_lines: vec![String::new(), "Which door?".to_owned()],
+        });
+        assert_eq!(read.prompt.as_deref(), Some("Which door?"));
+    }
 }

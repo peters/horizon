@@ -63,6 +63,8 @@
 //! - `Grok`: input-box bottom border in `c18-grok-draft.txt`
 //!   (`╰─ sample model ────────────────────────────────────────────────╯`).
 
+mod agy;
+
 use serde::{Deserialize, Serialize};
 
 use crate::model::{AgentKind, is_deceptive_display_char};
@@ -76,6 +78,7 @@ use crate::reader::common::{
 };
 use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines, clamp_utf8, is_zero_width};
 use crate::reader::wrap::compute_wrap_info;
+use agy::{parse_agy_confirmation, parse_agy_status_line};
 
 /// Maximum byte length of a parsed model display name.
 pub const MAX_MODEL_NAME_BYTES: usize = 128;
@@ -628,21 +631,6 @@ fn parse_codex_confirmation(body: &str) -> Option<ConfirmationEvidence> {
     Some(ConfirmationEvidence::ModelAndEffort { model, effort })
 }
 
-fn parse_agy_confirmation(body: &str) -> Option<ConfirmationEvidence> {
-    // Recorded form (`horizon-core/src/sync/agent_model_switch.rs` & `reader/common.rs`):
-    //   `Model set to Gemini 4 Neon`
-    let rest = body.strip_prefix("Model set to ")?;
-    let trimmed = trim_spaces(rest).trim_end_matches('.');
-    if let Some(info) = parse_parenthesized_effort_model(trimmed) {
-        return Some(ConfirmationEvidence::ModelAndEffort {
-            model: info.model,
-            effort: info.effort,
-        });
-    }
-    let model = sanitize_bounded(trimmed, MAX_MODEL_NAME_BYTES);
-    (!model.is_empty()).then_some(ConfirmationEvidence::ModelClearingEffort(model))
-}
-
 fn parse_live_footer_line(
     kind: AgentKind,
     line: &str,
@@ -653,7 +641,13 @@ fn parse_live_footer_line(
     match kind {
         AgentKind::Claude => None,
         AgentKind::Codex => parse_codex_status_line(line, terminal_line, plain, idx),
-        AgentKind::Agy => parse_agy_status_line(line),
+        // The status row is the last row. The key help of an open card is above
+        // it and has the same separators (`↑/↓ Navigate · tab Amend`).
+        AgentKind::Agy => plain[idx + 1..]
+            .iter()
+            .all(String::is_empty)
+            .then(|| parse_agy_status_line(line))
+            .flatten(),
         AgentKind::OpenCode => parse_boxed_footer_line(line, "Build", &["OpenCode Zen", "OpenCode"]),
         AgentKind::KiloCode => parse_boxed_footer_line(line, "Code", &["Kilo Gateway", "Kilo"]),
         AgentKind::Pi => parse_pi_footer_line(line),
@@ -849,43 +843,6 @@ fn uniform_explicit_fg(line: &TerminalLine, start: usize, end: usize) -> Option<
         }
     }
     fg
-}
-
-fn parse_agy_status_line(line: &str) -> Option<ModelInfo> {
-    // Recorded status forms (`c18-agy.txt`, `c18-agy-draft.txt`, `c20-agy-layout.txt`,
-    // `c22-agy-tip-interrupted.txt`):
-    // `? for shortcuts    plan · Gemini 4 Neon · high · AI Credits: 100`
-    // `? for shortcuts    auto · Gemini 4 Neon · high · AI Credits: 13811`
-    let t = trim_spaces(line);
-    if !t.contains(" · ") {
-        return None;
-    }
-    let after_shortcuts = t.strip_prefix("? for shortcuts").map_or(t, trim_spaces);
-    let segments: Vec<&str> = after_shortcuts
-        .split('·')
-        .map(trim_spaces)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if segments.len() < 2 {
-        return None;
-    }
-    let mut model: Option<String> = None;
-    let mut effort: Option<String> = None;
-    for seg in segments {
-        let lower = seg.to_lowercase();
-        if matches!(lower.as_str(), "plan" | "auto" | "ask" | "fast")
-            || lower.starts_with("ai credits")
-            || lower.contains("shortcuts")
-        {
-            continue;
-        }
-        if is_effort_word(&lower) {
-            effort = Some(sanitize_bounded(seg, MAX_EFFORT_BYTES));
-        } else if model.is_none() {
-            model = Some(sanitize_bounded(seg, MAX_MODEL_NAME_BYTES));
-        }
-    }
-    model.filter(|m| !m.is_empty()).map(|m| ModelInfo { model: m, effort })
 }
 
 fn parse_boxed_footer_line(line: &str, mode_prefix: &str, provider_suffixes: &[&str]) -> Option<ModelInfo> {

@@ -9,6 +9,7 @@ use horizon_conversation::ComposerDraft;
 use horizon_core::sync::{SyncDeviceRole, SyncInputDelivery, SyncInputDispatch, SyncInputReceipt, SyncSubscriber};
 
 const MAX_MESSAGES: usize = 64;
+const MAX_REASON_CHARS: usize = 200;
 const WARN_AFTER: Duration = Duration::from_secs(15);
 const CONFIRM_FOR: Duration = Duration::from_secs(2);
 const KEEP_WARNING: Duration = Duration::from_secs(15);
@@ -41,9 +42,18 @@ impl SendingNotice {
     }
 }
 
+/// A message that the home refused.
+pub(crate) struct RefusedMessage {
+    /// The message, if the home wrote no byte of it. `None` when only the final Enter was refused: the text then
+    /// stands in the terminal, and a second copy in the field could send it twice.
+    pub draft: Option<ComposerDraft>,
+    pub reason: String,
+}
+
 #[derive(Clone)]
 struct Message {
     notice: SendingNotice,
+    draft: ComposerDraft,
     since: Instant,
     paste: SyncInputReceipt,
     enter: SyncInputReceipt,
@@ -53,7 +63,7 @@ struct Message {
 pub(crate) struct Deliveries {
     // At most one delayed submit per panel. Once its Enter is dispatched
     // other prompts may start before their predecessors have settled.
-    waiting: Option<(SyncInputReceipt, SendingNotice)>,
+    waiting: Option<(SyncInputReceipt, ComposerDraft)>,
     terminal: Option<u64>,
     messages: VecDeque<Message>,
     warning_until: Option<Instant>,
@@ -68,7 +78,21 @@ impl fmt::Debug for Deliveries {
     }
 }
 
-type Target<'a> = (&'a SyncSubscriber, &'a str, &'a str);
+/// The reason comes from another computer. Show one bounded line of it.
+fn refusal_text(reason: &str) -> String {
+    let line: String = reason
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REASON_CHARS)
+        .collect();
+    if line.trim().is_empty() {
+        "The other device did not accept the message.".to_owned()
+    } else {
+        line
+    }
+}
+
+pub(crate) type Target<'a> = (&'a SyncSubscriber, &'a str, &'a str);
 
 impl Deliveries {
     pub(crate) const fn new() -> Self {
@@ -86,7 +110,7 @@ impl Deliveries {
             *self = Self::default();
             self.terminal = Some(terminal);
         }
-        self.waiting = Some((paste, SendingNotice::local(draft)));
+        self.waiting = Some((paste, draft.clone()));
     }
 
     pub(crate) fn cancel(&mut self) {
@@ -111,8 +135,57 @@ impl Deliveries {
             )
     }
 
+    /// Why the home refused the paste of the message whose Enter still waits.
+    pub(crate) fn waiting_refusal(&self, target: Option<Target<'_>>) -> Option<String> {
+        let ((paste, _), (sub, node, panel)) = (self.waiting.as_ref()?, target?);
+        sub.input_refusal(paste, node, panel)
+            .map(|reason| refusal_text(&reason))
+    }
+
+    /// Messages that can still come back to the field.
+    pub(crate) fn outstanding(&self) -> usize {
+        self.messages.len()
+    }
+
+    /// Take the messages that the home refused after their Enter was sent. Every other result stays with
+    /// [`Self::notice`].
+    pub(crate) fn take_refused(&mut self, target: Option<Target<'_>>) -> Vec<RefusedMessage> {
+        let Some((sub, node, panel)) = target.filter(|_| !self.messages.is_empty()) else {
+            return Vec::new();
+        };
+        self.split_refused(
+            |input| sub.input_delivery(input, node, panel),
+            |input| sub.input_refusal(input, node, panel),
+        )
+    }
+
+    pub(crate) fn split_refused(
+        &mut self,
+        status: impl Fn(&SyncInputReceipt) -> SyncInputDelivery,
+        refusal: impl Fn(&SyncInputReceipt) -> Option<String>,
+    ) -> Vec<RefusedMessage> {
+        let mut refused = Vec::new();
+        self.messages.retain_mut(|message| {
+            let (draft, reason) = if let Some(reason) = refusal(&message.paste) {
+                (Some(std::mem::take(&mut message.draft)), reason)
+            } else if status(&message.paste) == SyncInputDelivery::Delivered
+                && let Some(reason) = refusal(&message.enter)
+            {
+                (None, reason)
+            } else {
+                return true;
+            };
+            refused.push(RefusedMessage {
+                draft,
+                reason: refusal_text(&reason),
+            });
+            false
+        });
+        refused
+    }
+
     pub(crate) fn finish(&mut self, enter: SyncInputDispatch, now: Instant) -> bool {
-        let (Some((paste, notice)), SyncInputDispatch::Tracked(enter)) = (self.waiting.take(), enter) else {
+        let (Some((paste, draft)), SyncInputDispatch::Tracked(enter)) = (self.waiting.take(), enter) else {
             return false;
         };
         if self.messages.len() == MAX_MESSAGES {
@@ -122,7 +195,8 @@ impl Deliveries {
         self.messages.push_back(Message {
             paste,
             enter,
-            notice,
+            notice: SendingNotice::local(&draft),
+            draft,
             since: now,
         });
         true

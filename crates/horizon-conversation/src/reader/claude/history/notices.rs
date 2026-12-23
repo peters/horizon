@@ -25,6 +25,7 @@ use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine
 use crate::reader::layout::collapsed_tool;
 
 use super::local_commands::is_proved_claude_person_prompt_line;
+use super::open_notice::open_notice_end;
 use super::position::{ClaudeLinePosition, ClaudeLinePositions};
 use super::{
     all_visible_runs_match, is_claude_accent_fg, is_muted_fg, leading_spaces, run_at_byte,
@@ -63,14 +64,37 @@ pub(crate) fn is_proved_compacted_notice_line(plain: &str, terminal_line: &Termi
     })
 }
 
-/// Return `true` when `plain` + `terminal_line` match the muted indented path
-/// continuation line right below a proved `∷ Conversation compacted` divider.
-#[must_use]
-pub(crate) fn is_proved_compacted_saved_path_line(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if !plain.starts_with("  Earlier messages are saved in ") {
-        return false;
+/// The muted note below a proved `∷ Conversation compacted` divider. It names
+/// the file with the earlier messages. A long path starts on its own row.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CompactedPathNote {
+    #[default]
+    None,
+    /// The row above is the divider.
+    Expected,
+    /// The row above is part of the note.
+    Open,
+}
+
+impl CompactedPathNote {
+    /// Return `true` when the row is part of the note, and go to the next row.
+    #[must_use]
+    pub(crate) fn skips(&mut self, terminal_line: &TerminalLine) -> bool {
+        // The layout pass marks two indented rows as code, so read the cells.
+        let row = terminal_line.text.trim_end();
+        let is_part =
+            match self {
+                Self::None => return false,
+                Self::Expected => row
+                    .strip_prefix("  Earlier messages are saved in")
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' ')),
+                Self::Open => row
+                    .strip_prefix("  ")
+                    .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(' ')),
+            } && all_visible_runs_match(terminal_line, 2, row.len(), |run| is_muted_fg(run.fg, run.attributes));
+        *self = if is_part { Self::Open } else { Self::None };
+        is_part
     }
-    all_visible_runs_match(terminal_line, 2, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
 }
 
 /// Return `true` when `trimmed` is a `<N> more notice[s] hidden (ctrl+o to expand)` line.
@@ -205,6 +229,12 @@ pub(super) fn try_strip_standalone_start_notices(
     }
     let is_leading_start =
         pos == ClaudeLinePosition::LeadingPreamble && (0..idx).all(|j| trim_spaces(&plain_slice[j]).is_empty());
+    if is_leading_start && let Some(end) = open_notice_end(&terminal_slice[..body_end], idx) {
+        for line in &mut plain_slice[idx..end] {
+            line.clear();
+        }
+        return StandaloneNoticeOutcome::Stripped(end);
+    }
     if !is_ansi_proved_start_notice_entry(plain_slice, terminal_slice, idx, body_end, is_leading_start) {
         return StandaloneNoticeOutcome::None;
     }

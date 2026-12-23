@@ -14,6 +14,7 @@ use horizon_conversation::{
     WhySummary, derive_why_summary, extract_interrupt_marker, extract_model_info,
 };
 
+use super::covered_rows::CoveredRowsByPanel;
 use super::extract::{ExtractedTerminalLines, GridSnapshot};
 #[cfg(test)]
 use super::paging::worker_state::WorkerThreadOpHook;
@@ -496,6 +497,7 @@ struct WorkerCaches {
     last_interrupts: HashMap<PanelId, Option<InterruptMarker>>,
     last_controls: HashMap<PanelId, AgentControls>,
     paged_states: HashMap<PanelId, PanelPagedState>,
+    covered_rows: CoveredRowsByPanel,
 }
 
 impl WorkerCaches {
@@ -507,6 +509,7 @@ impl WorkerCaches {
         self.last_interrupts.remove(&panel_id);
         self.last_controls.remove(&panel_id);
         self.paged_states.remove(&panel_id);
+        self.covered_rows.remove(panel_id);
     }
 
     fn resolve_why_summary(
@@ -600,7 +603,7 @@ fn process_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: TailB
 }
 
 fn process_plain_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req: BuildRequest) -> bool {
-    let lines = req.snapshot.into_terminal_lines_with_hrows();
+    let lines = (caches.covered_rows).extract(req.panel_id, req.agent_kind, PLAIN_STREAM_EPOCH, req.snapshot);
     let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, PLAIN_STREAM_EPOCH, &lines);
     if shared.lock().shutdown {
         return false;
@@ -632,8 +635,8 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
             return true;
         }
     }
-    let extracted = req.snapshot.into_terminal_lines_with_hrows();
     let stream_epoch = (req.reset_epoch, req.continuity_epoch);
+    let extracted = (caches.covered_rows).extract(req.panel_id, req.agent_kind, stream_epoch, req.snapshot);
     let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, stream_epoch, &extracted);
     {
         let state = shared.lock();

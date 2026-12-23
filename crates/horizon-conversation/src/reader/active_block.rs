@@ -1,5 +1,7 @@
 //! In-progress block assembly shared across conversation readers.
 
+use crate::AgentKind;
+
 use super::common::{
     PrefixKind, cut_line_prefix, strip_left, trim_right, trim_spaces, truncate_argument, update_fence,
 };
@@ -8,7 +10,7 @@ use super::layout::tables::clamp_pipe_table_columns;
 use super::layout::{AnswerLine, CODE_MARK, LayoutColors, QUOTE_BAR, TABLE_RULE};
 use super::program_notices::{strip_program_key_hint_plain_and_raw, strip_program_key_hint_suffix};
 use super::raw::{RawBlockContent, RawParagraph};
-use super::wrap::{is_pipe_table_row, is_standalone};
+use super::wrap::{ItemMarker, RowFlow, is_pipe_table_row, is_standalone, item_marker};
 
 /// Prepend [`CODE_MARK`] to `text` when it is not already marked.
 #[must_use]
@@ -221,7 +223,7 @@ impl ActiveBlock {
         line: &str,
         terminal_line: Option<&TerminalLine>,
         quoted: bool,
-        is_wrapped: bool,
+        flow: RowFlow,
         reference: Option<TerminalColor>,
         table: Option<&RawParagraph>,
     ) {
@@ -243,6 +245,7 @@ impl ActiveBlock {
         } else {
             line
         };
+        let is_wrapped = flow.is_wrapped();
         let fence = FenceStep::advance(in_fence, raw_text, *is_person, quoted, is_wrapped);
         if quoted && raw_text.is_empty() {
             *new_para = true;
@@ -300,20 +303,16 @@ impl ActiveBlock {
             if is_wrapped && last.opening_row_end.is_some_and(|end| end.get() == last.text.len()) {
                 last.opening_row_end = None;
             }
-            let use_newline = should_join_with_newline(
-                last,
-                text,
-                *last_len,
-                quoted,
-                is_wrapped,
-                fence.force_newline || *last_table,
-            );
             let continuation = table.cloned().unwrap_or_else(|| {
                 RawParagraph::new_with_kind(text, terminal_line, false, is_table, last.prose_color())
             });
+            let force_newline = fence.force_newline || *last_table || (!is_wrapped && continuation.has_painted_task(0));
+            let use_newline = should_join_with_newline(last, text, *last_len, quoted, flow, force_newline);
             let separator = if use_newline {
                 "\n"
-            } else if is_wrapped && !*is_person && !last_code && last.completes_address(&continuation) {
+            } else if !last_code
+                && (flow == RowFlow::SplitWord || (is_wrapped && !*is_person && last.completes_address(&continuation)))
+            {
                 ""
             } else {
                 " "
@@ -326,7 +325,24 @@ impl ActiveBlock {
         *last_len = text.chars().count();
     }
 
-    pub(super) fn prepare_list_row(&mut self, plain: &str) -> Option<ProsePosition> {
+    /// Keep what the paint tells about `plain`: a task, or the level of a
+    /// heading if it is the first row of its paragraph.
+    pub(super) fn mark_painted_row(&mut self, plain: &str, level: Option<u8>) {
+        if let Self::Prose {
+            is_person: false,
+            paragraphs,
+            ..
+        } = self
+            && let Some(last) = paragraphs.last_mut()
+        {
+            last.painted_tasks |= item_marker(plain.trim_start()) == Some(ItemMarker::Task);
+            if last.text.trim() == plain.trim() {
+                last.painted_heading = level;
+            }
+        }
+    }
+
+    pub(super) fn prepare_list_row(&mut self, plain: &str, kind: AgentKind) -> Option<ProsePosition> {
         let Self::Prose {
             is_person: false,
             paragraphs,
@@ -340,7 +356,7 @@ impl ActiveBlock {
         // A blank row can separate two items. A hard interruption must
         // also win when prose folding joined it to the preceding item.
         if let Some(last) = paragraphs.last()
-            && let Some(start_new) = last.list_boundary(plain)
+            && let Some(start_new) = last.list_boundary(plain, kind)
         {
             *new_para = start_new;
         }
@@ -357,7 +373,7 @@ impl ActiveBlock {
         })
     }
 
-    pub(super) fn record_list_indent(&mut self, plain: &str, before: Option<ProsePosition>) {
+    pub(super) fn record_list_indent(&mut self, plain: &str, before: Option<ProsePosition>, kind: AgentKind) {
         if self.prose_position() == before {
             return;
         }
@@ -369,7 +385,7 @@ impl ActiveBlock {
         } = self
             && let Some(last) = paragraphs.last_mut()
         {
-            last.record_list_indent(plain);
+            last.record_list_indent(plain, kind);
         }
     }
 
@@ -385,7 +401,12 @@ impl ActiveBlock {
             Self::Prose { is_person, .. } => {
                 let is_person = *is_person;
                 let in_fence = !is_person && self.is_in_fence();
-                let is_wrapped = self.can_wrap_prose() && colors.wrap.is_wrapped(index);
+                let flow = if self.can_wrap_prose() {
+                    colors.wrap.flow(index)
+                } else {
+                    RowFlow::default()
+                };
+                let is_wrapped = flow.is_wrapped();
                 let allow_quote = !in_fence && (!is_wrapped || self.last_is_quoted());
                 let mut trimmed = if in_fence {
                     strip_left(plain, 2)
@@ -405,18 +426,23 @@ impl ActiveBlock {
                     sink(trimmed, quoted);
                 }
                 let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
+                // Only the Claude reader appends the rows of a reply here.
                 let record = !in_fence && !quoted && !is_wrapped && line_for_para.is_some();
-                let before = if record { self.prepare_list_row(plain) } else { None };
+                let before = if record {
+                    self.prepare_list_row(plain, AgentKind::Claude)
+                } else {
+                    None
+                };
                 self.append_prose(
                     trimmed,
                     line_for_para,
                     quoted,
-                    is_wrapped,
+                    flow,
                     colors.reference(index, quoted),
                     colors.linked_tables.get(&index),
                 );
                 if record {
-                    self.record_list_indent(plain, before);
+                    self.record_list_indent(plain, before, AgentKind::Claude);
                 }
             }
             Self::PreMarker(lines) => {
@@ -470,7 +496,8 @@ impl ActiveBlock {
             Self::Prose {
                 is_person, paragraphs, ..
             } => {
-                if paragraphs.is_empty() {
+                // A lone marker without its first word is not a reply yet.
+                if paragraphs.is_empty() || (!is_person && paragraphs.iter().all(|part| part.text.trim().is_empty())) {
                     return None;
                 }
                 if is_person {
@@ -605,14 +632,19 @@ fn should_join_with_newline(
     text: &str,
     last_len: usize,
     quoted: bool,
-    is_wrapped: bool,
+    flow: RowFlow,
     force_newline: bool,
 ) -> bool {
     let ends_sent = last.text.chars().last().is_some_and(|ch| matches!(ch, '.' | '!' | '?'));
     let prev_is_dash = last_len == 1 && last.text.ends_with('-');
     let hard_break = quoted && last_len < 50;
     !prev_is_dash
-        && (force_newline || (!is_wrapped && (is_standalone(text) || hard_break || (ends_sent && last_len < 72))))
+        && (force_newline
+            || match flow {
+                RowFlow::Wrapped | RowFlow::SplitWord => false,
+                RowFlow::Authored => true,
+                RowFlow::Unproved => is_standalone(text) || hard_break || (ends_sent && last_len < 72),
+            })
 }
 
 #[cfg(test)]
@@ -630,8 +662,15 @@ mod tests {
             last_len: 7,
             in_fence: Some(('`', 3)),
         };
-        block.append_prose("pub fn offset_minutes() -> i32 { 60 }", None, false, false, None, None);
-        block.append_prose("```", None, false, false, None, None);
+        block.append_prose(
+            "pub fn offset_minutes() -> i32 { 60 }",
+            None,
+            false,
+            RowFlow::Unproved,
+            None,
+            None,
+        );
+        block.append_prose("```", None, false, RowFlow::Unproved, None, None);
         let ActiveBlock::Prose { paragraphs, .. } = block else {
             panic!("expected prose block");
         };

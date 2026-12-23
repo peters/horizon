@@ -1,15 +1,15 @@
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockId, CodeToken, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem,
-    Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
+    Node, Question, QuestionFocus, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
     questions_waiting_label,
 };
 
 use super::validate::{divider_label, waiting_questions};
 use crate::{
     ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationEmbed, ConversationInline,
-    ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionOption,
-    ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationStatusLine, ConversationTableCell,
-    ConversationTableRow, ConversationTokenClass, ConversationToolCall, ProtocolValidationError,
+    ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionFocus,
+    ConversationQuestionOption, ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationStatusLine,
+    ConversationTableCell, ConversationTableRow, ConversationTokenClass, ConversationToolCall, ProtocolValidationError,
 };
 
 use ProtocolValidationError as VErr;
@@ -577,6 +577,22 @@ fn embed_into_model(pb: ConversationEmbed) -> Embed {
     }
 }
 
+const fn focus_from_model(focus: QuestionFocus) -> ConversationQuestionFocus {
+    match focus {
+        QuestionFocus::Choice => ConversationQuestionFocus::Unspecified,
+        QuestionFocus::OwnAnswer => ConversationQuestionFocus::OwnAnswer,
+        QuestionFocus::Submit => ConversationQuestionFocus::Submit,
+    }
+}
+
+fn focus_to_model(focus: i32) -> QuestionFocus {
+    match ConversationQuestionFocus::try_from(focus) {
+        Ok(ConversationQuestionFocus::OwnAnswer) => QuestionFocus::OwnAnswer,
+        Ok(ConversationQuestionFocus::Submit) => QuestionFocus::Submit,
+        Ok(ConversationQuestionFocus::Unspecified) | Err(_) => QuestionFocus::Choice,
+    }
+}
+
 fn question_from_model(q: &Question) -> ConversationQuestion {
     ConversationQuestion {
         title: q.title.clone(),
@@ -609,6 +625,8 @@ fn question_from_model(q: &Question) -> ConversationQuestion {
             .collect(),
         allow_free_text: q.allow_free_text,
         active_tab: q.active_tab.and_then(|idx| u32::try_from(idx).ok()),
+        focus: focus_from_model(q.focus) as i32,
+        cursor: q.cursor.and_then(|index| u32::try_from(index).ok()),
     }
 }
 
@@ -644,6 +662,8 @@ fn question_to_model(pb: &ConversationQuestion) -> Question {
             })
             .collect(),
         allow_free_text: pb.allow_free_text,
+        focus: focus_to_model(pb.focus),
+        cursor: pb.cursor.map(|index| index as usize),
     }
 }
 
@@ -679,5 +699,7 @@ fn question_into_model(pb: ConversationQuestion) -> Question {
             })
             .collect(),
         allow_free_text: pb.allow_free_text,
+        focus: focus_to_model(pb.focus),
+        cursor: pb.cursor.map(|index| index as usize),
     }
 }

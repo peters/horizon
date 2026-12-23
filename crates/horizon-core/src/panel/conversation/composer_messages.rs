@@ -1,7 +1,7 @@
 //! Visible guidance, refusal, hint, and placeholder planning for the
 //! conversation composer across every [`PanelAgentState`].
 
-use horizon_conversation::{PermissionPromptForm, QuestionCardForm};
+use horizon_conversation::{AgentKind, PermissionPromptForm, QuestionCardForm};
 
 use super::composer::PanelAgentState;
 
@@ -51,7 +51,7 @@ pub struct ComposerVisibleMessages {
 }
 
 /// Decide every visible guidance, refusal, hint, and placeholder string for
-/// `(state, has_non_whitespace_draft, last_send_result)` in one exhaustive match.
+/// `(state, kind, has_non_whitespace_draft, last_send_result)` in one exhaustive match.
 ///
 /// Invariants:
 /// - At most one of `card_notice`, `show_inline_refusal`, and `action_row_hint`
@@ -70,10 +70,11 @@ pub struct ComposerVisibleMessages {
 #[must_use]
 pub const fn plan_composer_messages(
     state: PanelAgentState,
+    kind: Option<AgentKind>,
     has_non_whitespace_draft: bool,
     last_send_result: ComposerLastSendResult,
 ) -> ComposerVisibleMessages {
-    let placeholder = state.composer_placeholder();
+    let placeholder = state.composer_placeholder(kind);
     let show_inline_refusal = match last_send_result {
         ComposerLastSendResult::None => false,
         ComposerLastSendResult::RefusedSend => {
@@ -92,6 +93,9 @@ pub const fn plan_composer_messages(
 
     let (card_notice, action_row_hint) = match state {
         PanelAgentState::WaitingForInput => (None, Some(SEND_HINT)),
+        PanelAgentState::Working if has_non_whitespace_draft && state.takes_message_while_working(kind) => {
+            (None, Some("Agent is working · Enter sends"))
+        }
         PanelAgentState::Working if has_non_whitespace_draft => (None, Some("Not queued · Support unknown")),
         PanelAgentState::Working => (None, Some("Agent is working · Esc interrupts")),
         PanelAgentState::PermissionOpen(form) => match form {

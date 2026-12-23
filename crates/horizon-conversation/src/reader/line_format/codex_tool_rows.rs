@@ -7,6 +7,7 @@
 //! more files has a `  └ path (+a -r)` row for each file. A web action is
 //! one row with a bold label from a fixed set.
 
+use crate::model::PERSON_SHELL_TOOL_NAME;
 use std::borrow::Cow;
 
 use super::LineFormatState;
@@ -22,13 +23,18 @@ use crate::reader::program_notices::strip_program_key_hint_plain_and_raw;
 
 const BULLET: &str = "• ";
 const COMMAND_RAIL: &str = "  │";
-const COMMAND_VERBS: [&str; 3] = ["Ran", "Running", "Started"];
+const COMMAND_VERBS: [&str; 4] = ["Ran", "Running", "Started", PERSON_SHELL_TOOL_NAME];
+/// The label of a command that the person ran with `!` in the input box.
+const PERSON_COMMAND_LABEL: &str = "You ran";
 /// The verb of a command that Codex left running in a background terminal.
 /// The shared verb list does not have it, because a reply of another agent
 /// can start with the same word. Only the styled tool header proves it.
 const BACKGROUND_COMMAND_VERB: &str = "Started";
 /// The label of a row that sends input to a background terminal.
 const INTERACTION_LABEL: &str = "Interacted with";
+/// The label of the row above the questions that the person answered.
+const QUESTIONS_LABEL: &str = "Questions";
+const QUESTION_ROW: &str = "  • ";
 const FILE_CHANGE_VERBS: [&str; 3] = ["Added", "Deleted", "Edited"];
 const DIFF_ROW_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 const DIFF_ROW_INDENT: &str = "    ";
@@ -59,13 +65,20 @@ pub(super) fn codex_tool_header(
     idx: usize,
     body_end: usize,
 ) -> Option<(String, String)> {
-    if let Some(action) = web_action(rest, terminal_line).or_else(|| interaction(rest, terminal_line)) {
+    if let Some(action) = web_action(rest, terminal_line)
+        .or_else(|| interaction(rest, terminal_line))
+        .or_else(|| answered_questions(rest, terminal_line))
+    {
         return Some(action);
     }
-    let (verb, arg) = split_verb_arg(rest, AGENT_TOOL_VERBS, false)
+    let (verb, arg) = person_command(rest)
+        .or_else(|| split_verb_arg(rest, AGENT_TOOL_VERBS, false))
         .or_else(|| split_verb_arg(rest, &[BACKGROUND_COMMAND_VERB], true))?;
     if verb.eq_ignore_ascii_case(BACKGROUND_COMMAND_VERB) && !is_codex_styled_tool_header(terminal_line, &verb, &arg) {
         return None;
+    }
+    if verb == PERSON_SHELL_TOOL_NAME {
+        return is_codex_styled_tool_header(terminal_line, PERSON_COMMAND_LABEL, &arg).then_some((verb, arg));
     }
     let mut next = idx + 1;
     if is_verb(&verb, &COMMAND_VERBS) {
@@ -117,6 +130,9 @@ impl LineFormatState<'_, '_> {
                 true
             }
             Some(ActiveBlock::Tool { name, arg, .. }) if is_file_change(name, arg) && is_diff_row(&plain) => {
+                self.append_result_cut(cut_line_prefix(&plain, DIFF_ROW_PREFIX), &plain, terminal_line, line_no)
+            }
+            Some(ActiveBlock::Tool { name, .. }) if name == QUESTIONS_LABEL && plain.starts_with(QUESTION_ROW) => {
                 self.append_result_cut(cut_line_prefix(&plain, DIFF_ROW_PREFIX), &plain, terminal_line, line_no)
             }
             Some(ActiveBlock::Result { .. }) => {
@@ -265,6 +281,13 @@ fn web_action(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
     Some(((*label).to_owned(), detail.to_owned()))
 }
 
+/// Read `• You ran <command>`, the row of a command that the person ran.
+/// The caller proves the style, because a reply can start with these words.
+fn person_command(rest: &str) -> Option<(String, String)> {
+    let command = trim_spaces(rest.strip_prefix(PERSON_COMMAND_LABEL)?.strip_prefix(' ')?);
+    (!command.is_empty()).then(|| (PERSON_SHELL_TOOL_NAME.to_owned(), command.to_owned()))
+}
+
 /// Read the row that sends input to a background terminal:
 /// ``• Interacted with `<terminal>` ``, with an optional `` , sent `<input>` ``. The
 /// label is bold in the default color. The program writes the backticks in
@@ -296,6 +319,33 @@ fn interaction(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
         && !detail_has_bold
         && tick_is_colored)
         .then(|| (INTERACTION_LABEL.to_owned(), detail.to_owned()))
+}
+
+/// Read `• Questions <n>/<m> answered`. Codex prints it with the questions
+/// and the answers of the person when a question form closes. The label is
+/// bold and the count is dim, and the space after the bullet is not dim.
+fn answered_questions(rest: &str, line: &TerminalLine) -> Option<(String, String)> {
+    let detail = rest.strip_prefix(QUESTIONS_LABEL)?.strip_prefix(' ')?;
+    let (count, tail) = detail.split_once(" answered")?;
+    let is_number = |digits: &str| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    let label_start = BULLET.len();
+    let label_end = label_start + QUESTIONS_LABEL.len();
+    let count_end = line.text.len().checked_sub(tail.len())?;
+    let has_dim = |start: usize, end: usize| {
+        line.runs
+            .iter()
+            .filter(|run| run.end > start && run.start < end)
+            .all(|run| run.attributes.contains(CellAttributes::DIM))
+    };
+    (line.text.starts_with(BULLET)
+        && count
+            .split_once('/')
+            .is_some_and(|(answered, total)| is_number(answered) && is_number(total))
+        && (tail.is_empty() || tail.starts_with(" ("))
+        && is_program_bold(line, label_start, label_end)
+        && !has_dim(label_start - 1, label_start)
+        && has_dim(label_end + 1, count_end))
+    .then(|| (QUESTIONS_LABEL.to_owned(), detail.to_owned()))
 }
 
 #[cfg(test)]

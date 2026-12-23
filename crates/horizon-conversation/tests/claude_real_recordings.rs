@@ -75,6 +75,12 @@ fn person_turns(lines: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// This check examines who speaks. `wrapped_continuation` examines the line
+/// breaks inside a turn, thus a break equals a space here.
+fn on_one_line(text: &str) -> String {
+    text.replace('\n', " ")
+}
+
 fn is_sent_prompt(prompts: &[String], text: &str) -> bool {
     let is_reply_prompt = text.strip_prefix("Reply with only: ").is_some_and(|token| {
         !token.is_empty()
@@ -107,16 +113,16 @@ fn every_real_recording_shows_only_person_turns_that_main_shows() {
             .into_iter()
             .map(|row| unique_lines[row])
             .collect();
-        let actual = person_turns(&lines);
-        let main: Vec<&str> = recording
+        let actual: Vec<String> = person_turns(&lines).iter().map(|text| on_one_line(text)).collect();
+        let main: Vec<String> = recording
             .main_person
             .iter()
-            .map(|&text| corpus.person_texts[text].as_str())
+            .map(|&text| on_one_line(&corpus.person_texts[text]))
             .collect();
 
         let mut budget: BTreeMap<&str, usize> = BTreeMap::new();
         for text in &main {
-            *budget.entry(*text).or_default() += 1;
+            *budget.entry(text.as_str()).or_default() += 1;
         }
         for text in &actual {
             match budget.get_mut(text.as_str()) {

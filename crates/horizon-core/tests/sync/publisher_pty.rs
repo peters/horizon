@@ -147,7 +147,7 @@ fn stop_pair(mut pub_h: SyncPublisher, mut term: Terminal) {
 fn catalog_for(term: &Terminal, prompt: Option<SyncActivePrompt>) -> SyncNodeCatalog {
     let mut ws = SyncWorkspaceSummary::default();
     (ws.workspace_id, ws.name, ws.cwd, ws.color_idx) = ("ws-a".into(), "Main".into(), "/tmp".into(), 1);
-    let mut pn = SyncPanelRegistration::new("pa-1", "ws-a", "Shell", SyncPanelKind::Claude, Some(term.sync_handle()));
+    let mut pn = SyncPanelRegistration::new("pa-1", "ws-a", "Shell", SyncPanelKind::Shell, Some(term.sync_handle()));
     let att = [SyncAttention::Working, SyncAttention::NeedsYou][usize::from(prompt.is_some())];
     (pn.summary.title, pn.summary.attention, pn.active_prompt) = ("pty-shell".into(), att as i32, prompt);
     let mut cat = SyncNodeCatalog::default();

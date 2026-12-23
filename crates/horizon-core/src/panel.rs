@@ -12,7 +12,7 @@ pub use ssh_state::SshConnectionEnd;
 
 use std::borrow::Cow;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -665,6 +665,7 @@ impl Panel {
         self.had_recent_output = had_output;
         if had_output {
             self.last_output_at_millis = Some(current_unix_millis());
+            self.stop_guard_mut().note_output(Instant::now());
         }
         if self.kind == PanelKind::Ssh {
             self.track_ssh_connection(child_exited, had_output);

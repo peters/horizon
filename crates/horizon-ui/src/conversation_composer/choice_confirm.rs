@@ -86,6 +86,11 @@ pub(super) fn keep_readable_answers(
                 }
                 option
             }
+            ComposerAction::ForwardKey(ForwardedKey::Enter)
+                if current.enter_submits && previous.is_none_or(|before| before.enter_submits) =>
+            {
+                return true;
+            }
             ComposerAction::ForwardKey(ForwardedKey::Enter | ForwardedKey::Space) => {
                 let Some(selected) = current.selected else { return false };
                 if previous.is_some_and(|before| before.selected != Some(selected)) {
@@ -97,6 +102,13 @@ pub(super) fn keep_readable_answers(
         };
         current.label_shows(index) && previous.is_none_or(|before| before.label_shows(index))
     });
+}
+
+/// True for one click on a choice. The next question of a form can take the
+/// place of the answered one between the two clicks of a double click. The
+/// second click then belongs to the answered question, not to this choice.
+pub(super) fn answers_choice(response: &egui::Response) -> bool {
+    response.clicked() && !response.double_clicked() && !response.triple_clicked()
 }
 
 /// The choice that waits for its second key press.

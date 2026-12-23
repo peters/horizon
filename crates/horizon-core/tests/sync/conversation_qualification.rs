@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::composer::{BRACKETED_PASTE_END, BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
 use horizon_conversation::{
-    AgentKind, Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node, Question, QuestionOption,
-    StatusLine, changed_blocks, document,
+    AgentKind, Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node, Question, QuestionFocus,
+    QuestionOption, StatusLine, changed_blocks, document,
 };
 use horizon_core::sync::{
     DeltaApplyOutcome, ProfileName, RemoteConversationState, RemoteConversationStatus, SyncDeviceRole,
@@ -477,6 +477,8 @@ fn conversation_qualification_reordering_duplication_and_question_card_state() {
             active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
+            focus: QuestionFocus::Choice,
+            cursor: None,
         }),
     };
     let doc2 = doc_with(

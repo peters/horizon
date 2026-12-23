@@ -1,0 +1,20 @@
+[1m[34m> Use your tool for asking the user questions. Ask two questions in one call: Which color? (Red,[0m
+[1m[34m  Green) and Which shape? (Circle, Square). Wait for my answers.[0m
+
+[37m▸ Thought for 4s, 300 tokens[39m
+[37m  Target questions map to separate attributes, requiring parallel queries for color and shape se...[39m
+
+[1m[33m?[0m Which color?
+[1m[33m?[0m Which shape?
+
+[1m[33mQuestion[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[1m[39mQuestion 1/2: Which color?[0m
+
+[94m> 1. Red[39m
+  2. Green
+  3. Write-in...
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94m→[0m[90m Next · [1m[94menter[0m[90m Select · [1m[94mesc[0m[90m Skip[39m
+[90mesc to cancel[39m                                      [2mGemini Neon · high · [0m[33m⚑ 1 needs you[2m[39m · alt+[ agents

@@ -170,8 +170,13 @@ input.
   missing or exited terminals return `InputOutcome::TargetMissing`, and
   `PromptAction` inputs whose `prompt_id` does not match the panel's current
   `active_prompt` return `InputOutcome::PromptStale` without writing to the PTY.
+  For `Approve` and `Reject` on a panel of Claude Code, Codex or agy, the home
+  does not use a key from the peer or from the hook. It reads the live terminal
+  and takes the key from the open permission prompt. Without such a prompt, or
+  without an option that permits only this request, it returns
+  `InputOutcome::Refused` and writes nothing (`SYNC-28`).
   When a validated `PromptAction` resolves to non-empty bytes with a trailing
-  `\r` (such as `y\r`, `n\r`, or a reply), the publisher writes the prefix to
+  `\r` (such as a reply), the publisher writes the prefix to
   the PTY at once and queues the trailing `\r` in a bounded
   `MAX_PENDING_PROMPT_SUBMITS` (`64`) list with a `PROMPT_SUBMIT_ENTER_DELAY`
   (`250` ms) delay. The list drains during active sessions and offline backoff
@@ -770,6 +775,24 @@ home`) only when `features.conversation_view` is enabled.
   `ConversationDelta` carrying the complete replacement (empty string to clear).
   The suggestion is untrusted display text extracted from terminal output and
   never triggers input or grants authority.
+- **Messages against the live screen (`SYNC-172`).** The home does not trust the
+  away device to know which prompt is open. `panel_input/message_guard.rs`
+  reads the live terminal before each part of a message and before its Enter.
+  An ordinary message, or its Enter up to 30 seconds later, never reaches an
+  open question, permission prompt or overlay. An own answer reaches only the
+  own-answer row of an open question. The Tab and the Enter after an own answer
+  of a multi-select question of Claude Code go through only when the terminal
+  shows that answer in its row. An ordinary message never joins text that
+  is already in the input field of the agent. The field text comes from the
+  screen, so a program can forge it: the worst result is a refusal. The home
+  does not send the field text to the away device in the refusal. Shift+Tab
+  that is not marked as Terminal-view input never reaches an open permission
+  prompt, an unknown prompt, a menu or a full-screen program, because it can
+  approve a file and all later edits. A refusal
+  writes no byte. The state holds
+  at most 256 open messages. It gives no protection against a device with
+  **Full access** that sends single keys or marks its input as Terminal-view
+  input: such a device can operate the terminal.
 - **Composer input at the home.** While a permission prompt is open on a
   home agent panel, `evaluate_panel_input` checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`) via
@@ -777,7 +800,10 @@ home`) only when `features.conversation_view` is enabled.
   continuation chunks of refused or in-flight pastes, their paired follow-up
   Enter (`\r`) from the same `(panel_id, device_id)` within `PASTE_ENTER_GRACE`
   (`1 s`, because `ClientInputPayload::RawBytes` carries no wire pairing marker;
-  after grace expires a later Enter is treated as a normal bare Enter), and
+  after grace expires a later Enter is treated as a normal bare Enter). For a
+  refused paste, the grace also applies to the clock of the sender
+  (`created_at_ms`) for at most `30 s`. A wrong clock can only make the home
+  refuse an Enter. The home also refuses
   `PromptDecision::ReplyText` (refused by the total rule for `PermissionOpen`),
   returning `InputOutcome::Refused` with zero PTY bytes. Direct terminal input
   (option digits, bare Enter not paired with a paste, Escape, arrow keys, and

@@ -290,3 +290,98 @@ fn review_start_with_a_long_instruction_is_one_divider() {
     assert_eq!(dividers(&doc)[1], "Code review finished");
     assert!(dividers(&doc)[0].ends_with("the limit of the pool"), "{:?}", doc.blocks);
 }
+
+#[test]
+fn setting_row_below_the_banner_path_is_not_a_reply() {
+    let mut banner = banner();
+    banner.insert(3, "\x1b[2m  permissions: \x1b[0;1;38;5;5mYOLO mode\x1b[0m".to_owned());
+    let tip = rows(&[
+        "  \x1b[1;38;2;243;139;168mTip:\x1b[0m Use /help to see each command of the program.",
+        "",
+    ]);
+    for parts in [vec![banner.clone()], vec![banner.clone(), tip]] {
+        let mut parts = parts;
+        parts.extend([rows(&[PERSON, "", REPLY]), composer()]);
+        let doc = document(&parts);
+        assert_eq!(kinds(&doc), ["person", "agent"], "{:?}", doc.blocks);
+        assert!(!format!("{:?}", doc.blocks).contains("YOLO"), "{:?}", doc.blocks);
+    }
+}
+
+#[test]
+fn background_terminal_note_after_an_interruption_is_not_a_reply() {
+    let doc_with = |note: &str| {
+        document(&[
+            banner(),
+            rows(&[
+                PERSON,
+                "",
+                REPLY,
+                "",
+                "\x1b[38;2;140;145;155m■ Conversation interrupted - use /feedback if something went wrong\x1b[0m",
+                "",
+                note,
+            ]),
+            composer(),
+        ])
+    };
+    for note in [
+        "\x1b[2m  1 background terminal running · /ps to view · /stop to close\x1b[0m",
+        "\x1b[2m  12 background terminals running · /ps to view · /stop to close\x1b[0m",
+        "\x1b[2m  2 background terminals running · /ps to…\x1b[0m",
+    ] {
+        let doc = doc_with(note);
+        assert_eq!(kinds(&doc), ["person", "agent", "divider"], "{note}");
+    }
+    for text in [
+        "  1 background terminal running · /ps to view · /stop to close",
+        "\x1b[2m  1 background terminal is still open\x1b[0m",
+    ] {
+        let doc = doc_with(text);
+        assert!(format!("{:?}", doc.blocks).contains("1 background terminal"), "{text}");
+    }
+}
+
+#[test]
+fn answered_questions_are_one_tool_call() {
+    let answers = rows(&[
+        "\x1b[2m•\x1b[0m \x1b[1mQuestions\x1b[0;2m 2/2 answered\x1b[0m",
+        "  • Which zone do you want to see before",
+        "    the others?",
+        "\x1b[2m    answer: \x1b[0;38;2;99;168;248mHigh\x1b[0m",
+        "  • When do we start?",
+        "\x1b[2m    answer: \x1b[0;38;2;99;168;248mToday\x1b[0m",
+        "",
+        REPLY,
+    ]);
+    let doc = document(&[banner(), rows(&[PERSON, ""]), answers, composer()]);
+    assert_eq!(kinds(&doc), ["person", "tools", "agent"], "{:?}", doc.blocks);
+    let BlockBody::ToolRun(calls) = &doc.blocks[1].body else {
+        panic!("{:?}", doc.blocks[1]);
+    };
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        (calls[0].name.as_str(), calls[0].argument.as_str()),
+        ("Questions", "2/2 answered")
+    );
+    let preview = calls[0].preview.join("|");
+    assert_eq!(
+        preview,
+        "• Which zone do you want to see before|the others?|answer: High|• When do we start?|answer: Today"
+    );
+}
+
+#[test]
+fn a_reply_that_begins_with_questions_answered_stays_a_reply() {
+    for header in [
+        "\x1b[2m• \x1b[0;1mQuestions\x1b[0m 2/2 answered",
+        "• Questions 2/2 answered",
+    ] {
+        let doc = document(&[
+            banner(),
+            rows(&[PERSON, "", header, "", "  They are in the list."]),
+            composer(),
+        ]);
+        assert_eq!(kinds(&doc), ["person", "agent"], "{header}: {:?}", doc.blocks);
+    }
+}

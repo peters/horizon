@@ -12,6 +12,7 @@ use crate::attention::Attention;
 use crate::board::WorkspaceLayout;
 use crate::config::Config;
 use crate::panel::PanelKind;
+use crate::panel::conversation::permission_decision::PERMISSION_DENY_KEY;
 use crate::sync::{SyncActivePrompt, SyncInputRecord};
 
 pub const SYNC_PROMPT_LABEL_PERMISSION: &str = "Approve agent action?";
@@ -217,6 +218,7 @@ impl Config {
 
     #[must_use]
     pub fn sync_active_prompt_for_attention(
+        kind: PanelKind,
         panel_local_id: &str,
         since_millis: u64,
         cause: Option<BlockedCause>,
@@ -229,7 +231,13 @@ impl Config {
         slug.truncate(MAX_ID_BYTES.saturating_sub(32));
         let prompt_id = format!("prompt:{slug}:{since_millis}");
         let (label, approve_bytes, reject_bytes) = match cause {
-            Some(BlockedCause::Permission) => (SYNC_PROMPT_LABEL_PERMISSION, b"y\r".to_vec(), b"n\r".to_vec()),
+            // These bytes only say that the panel has the buttons. The home takes the key from the live screen.
+            Some(BlockedCause::Permission) if crate::permission_keys_are_known(kind) => (
+                SYNC_PROMPT_LABEL_PERMISSION,
+                b"1".to_vec(),
+                PERMISSION_DENY_KEY.to_vec(),
+            ),
+            Some(BlockedCause::Permission) => (SYNC_PROMPT_LABEL_PERMISSION, Vec::new(), Vec::new()),
             Some(BlockedCause::Question) => (SYNC_PROMPT_LABEL_QUESTION, Vec::new(), Vec::new()),
             None => (SYNC_PROMPT_LABEL_INPUT, Vec::new(), Vec::new()),
         };

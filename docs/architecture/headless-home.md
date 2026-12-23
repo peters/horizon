@@ -107,10 +107,36 @@ wakes at once and `HeadlessHomeRunner::shutdown` runs these bounded steps:
 3. Stop `SyncController` within `1.5 s` to remove transient mirror panels before
    the final board save.
 4. Flush queued `SettingsIo` writes within `2 s`.
-5. Drain terminal output and stop non-agent terminal process groups (`Shell`,
-   `Ssh`, and `Command` recorders).
+5. Refuse the open browser requests and apply the finished panel starts, within
+   `2 s`. Then drain terminal output and stop non-agent terminal process groups
+   (`Shell`, `Ssh`, and `Command` recorders). See [the decision](#decision).
 6. Run `HorizonApp::run_exit_cleanup` to stop watchers and browser panels,
    reconcile agent sessions, save `RuntimeState`, and release the session lease.
+
+## Decision
+
+A stop applies each finished panel start before it ends the programs of the
+panels. A worker opens the terminal of a panel, and a later pass of the loop
+attaches it. If the stop comes between the two, the panel has no terminal yet
+but its program runs. If the start attaches only at the exit cleanup, the
+program gets the hangup of its terminal and no other signal. The recorder
+`script` then holds the stop for `2 s`.
+
+Limit: the stop waits not more than `2 s` for the starts. A start that is not
+finished then gets no end step.
+
+Limit on macOS: a program that ignores the hangup can continue after the stop.
+The stop itself still ends in time. The probable cause is that the stop signals
+the process group of the recorder `script`, but the program has its own group.
+
+## Verification
+
+- `shutdown_ends_the_program_of_a_panel_that_still_starts`: the program of a
+  panel runs and ignores the hangup, but no pass attached its terminal. The stop
+  attaches it, ends it and returns in less than `2 s`.
+  The test measures the time of the stop, not the end of the program.
+- `cargo test -p horizon-ui --bin horizon headless::tests` covers the stop of a
+  panel that already has its terminal.
 
 ## The `horizon home` command and user service
 

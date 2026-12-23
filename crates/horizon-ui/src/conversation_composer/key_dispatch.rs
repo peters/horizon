@@ -5,11 +5,12 @@
 
 use egui::{Id, Key, Modifiers, Ui};
 use horizon_conversation::{
-    AgentState, ComposerAction, ComposerError, ComposerKey, ForwardedKey, KeyInput, QuestionCardForm,
+    AgentKind, AgentState, ComposerAction, ComposerError, ComposerKey, ForwardedKey, KeyInput, QuestionCardForm,
     resolve_key_action,
 };
 use horizon_core::{
     ComposerKeyClass, ComposerKeyWrite, ModelSwitchComposerGate, PanelAgentState, plan_composer_key_rule,
+    plan_composer_submit_rule,
 };
 
 use super::card_space::key_needs_shown_composer;
@@ -44,6 +45,7 @@ pub(super) fn handle_keyboard_events(
     text_edit_id: Id,
     output: &mut ComposerOutput,
 ) {
+    state.place_caret_after_restored_text(ui.ctx(), text_edit_id);
     let (cursor_on_first_line, cursor_on_last_line, cursor_char_idx) =
         cursor_line_flags(ui.ctx(), text_edit_id, &state.draft.text);
     let panel_state = panel_agent_state(props);
@@ -157,12 +159,12 @@ fn consume_premature_choice_key(
 }
 
 impl ComposerWidgetState {
-    pub(crate) fn explain_held_enter(&mut self, panel_state: PanelAgentState) {
+    pub(crate) fn explain_held_enter(&mut self, panel_state: PanelAgentState, kind: Option<AgentKind>) {
         let reason = self
             .submit_hold
-            .filter(|hold| panel_state.can_send() || matches!(hold, super::input::SubmitHold::Offline { .. }))
+            .filter(|hold| panel_state.can_send_to(kind) || matches!(hold, super::input::SubmitHold::Offline { .. }))
             .map(|hold| hold.message().to_owned())
-            .or_else(|| super::input::blocked_send_message(panel_state))
+            .or_else(|| super::input::blocked_send_message(panel_state, kind))
             .unwrap_or_else(|| "Draft kept. Press Enter again to send.".to_owned());
         self.set_send_refusal(reason, panel_state);
     }
@@ -258,6 +260,7 @@ fn handle_single_key_event(
                 ctx,
                 state,
                 frame_ctx.panel_state,
+                props.agent_kind,
                 props.model_change_pending,
                 key,
                 &mut output.actions,
@@ -315,6 +318,7 @@ fn handle_submit_key(
     ctx: &egui::Context,
     state: &mut ComposerWidgetState,
     panel_state: PanelAgentState,
+    kind: Option<AgentKind>,
     model_change_pending: bool,
     key: Key,
     actions: &mut Vec<ComposerAction>,
@@ -324,14 +328,14 @@ fn handle_submit_key(
         state.set_send_refusal(ComposerError::ModelSwitchInFlight.to_string(), panel_state);
         return;
     }
-    let rule = plan_composer_key_rule(ComposerKeyClass::SubmitText, panel_state);
+    let rule = plan_composer_submit_rule(panel_state, kind);
     if rule.consume {
         consume_key_event(ctx, key);
     }
     match rule.terminal_write {
         ComposerKeyWrite::Write => commit_submit(state, actions),
         ComposerKeyWrite::Refuse => {
-            if let Some(message) = super::input::blocked_send_message(panel_state) {
+            if let Some(message) = super::input::blocked_send_message(panel_state, kind) {
                 state.set_send_refusal(message, panel_state);
             }
         }
@@ -399,27 +403,18 @@ fn apply_resolved_key_action(
             if props.enter_submit_blocked {
                 consume_key_event(ctx, key);
             } else {
-                handle_submit_key(ctx, state, panel_state, props.model_change_pending, key, actions);
+                handle_submit_key(
+                    ctx,
+                    state,
+                    panel_state,
+                    props.agent_kind,
+                    props.model_change_pending,
+                    key,
+                    actions,
+                );
             }
         }
-        ComposerAction::InsertNewline => {
-            let rule = plan_composer_key_rule(ComposerKeyClass::ShiftEnterEmpty, panel_state);
-            if !frame_ctx.draft_empty_for_shortcuts || rule.consume {
-                consume_key_event(ctx, key);
-            }
-            if !frame_ctx.draft_empty_for_shortcuts || rule.may_change_draft {
-                match insert_newline_at_cursor(ctx, frame_ctx.text_edit_id, state, frame_ctx.cursor_char_idx) {
-                    Ok(()) => {
-                        output.user_edited_text = true;
-                        clear_error_if_valid(state);
-                        actions.push(ComposerAction::InsertNewline);
-                    }
-                    Err(err) => {
-                        state.set_submit_error(err.to_string());
-                    }
-                }
-            }
-        }
+        ComposerAction::InsertNewline => insert_newline_key(ctx, state, frame_ctx, key, output),
         ComposerAction::HistoryPrev | ComposerAction::HistoryNext
             if state.submit_pending || !state.unsent.is_empty() =>
         {
@@ -489,6 +484,30 @@ fn apply_resolved_key_action(
             }
         }
         other => actions.push(other),
+    }
+}
+
+/// Shift + Enter in the field.
+fn insert_newline_key(
+    ctx: &egui::Context,
+    state: &mut ComposerWidgetState,
+    frame_ctx: FrameKeyCtx,
+    key: Key,
+    output: &mut ComposerOutput,
+) {
+    let rule = plan_composer_key_rule(ComposerKeyClass::ShiftEnterEmpty, frame_ctx.panel_state);
+    if !frame_ctx.draft_empty_for_shortcuts || rule.consume {
+        consume_key_event(ctx, key);
+    }
+    if !frame_ctx.draft_empty_for_shortcuts || rule.may_change_draft {
+        match insert_newline_at_cursor(ctx, frame_ctx.text_edit_id, state, frame_ctx.cursor_char_idx) {
+            Ok(()) => {
+                output.user_edited_text = true;
+                clear_error_if_valid(state);
+                output.actions.push(ComposerAction::InsertNewline);
+            }
+            Err(err) => state.set_submit_error(err.to_string()),
+        }
     }
 }
 

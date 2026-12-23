@@ -109,6 +109,32 @@ fn obscured_choice_never_answers_on_click_digit_enter_or_space() {
 }
 
 #[test]
+fn enter_submits_a_multi_select_without_a_ticked_option_and_space_waits_for_a_choice() {
+    use super::super::super::choice_confirm::keep_readable_answers;
+    use horizon_conversation::ForwardedKey;
+    for multi_select in [true, false] {
+        let mut open = sample_question();
+        open.multi_select = multi_select;
+        for option in &mut open.options {
+            option.selected = false;
+        }
+        let panel = short_panel(Card::Question(open), LARGE, false);
+        let measure = panel.composer.card_measure().expect("painted card").clone();
+        let mut actions = vec![
+            ComposerAction::ForwardKey(ForwardedKey::Enter),
+            ComposerAction::ForwardKey(ForwardedKey::Space),
+        ];
+        keep_readable_answers(&mut actions, Some(&measure), &measure);
+        let expected = if multi_select { &actions_enter()[..] } else { &[] };
+        assert_eq!(actions, expected, "multi-select {multi_select}");
+    }
+}
+
+fn actions_enter() -> [ComposerAction; 1] {
+    [ComposerAction::ForwardKey(horizon_conversation::ForwardedKey::Enter)]
+}
+
+#[test]
 fn same_question_after_a_quiet_close_needs_its_own_confirmation() {
     let mut panel = short_panel(question(), LARGE, false);
     let id = horizon_conversation::BlockId(17);

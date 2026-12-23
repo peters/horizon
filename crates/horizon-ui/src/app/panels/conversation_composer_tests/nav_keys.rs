@@ -565,6 +565,14 @@ fn page_step_moves_one_viewport_minus_one_line_and_returns_to_live_at_bottom() {
     assert!(take_writes(&writes).is_empty());
 }
 
+/// Space above the first block, plus one point for rounding.
+fn top_pad(app: &HorizonApp, panel_id: PanelId) -> f32 {
+    let width = app.panel_render_caches.conversation_views[&panel_id]
+        .last_scroll_rect()
+        .width();
+    ConversationMetrics::for_view(width, 1.0, ResolvedTheme::Dark).scroll_pad_top + 1.0
+}
+
 #[test]
 fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
     // Generate > 2,400 logical lines so ConversationSource has unloaded older scrollback.
@@ -594,7 +602,7 @@ fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
     let loaded_top = app.panel_render_caches.conversation_views[&panel_id].top_reserve_height();
     let after_home = scroll_y(&app, panel_id);
     assert!(
-        after_home < before && (after_home - loaded_top).abs() <= 24.0,
+        after_home < before && (after_home - loaded_top).abs() <= top_pad(&app, panel_id),
         "Ctrl+Home must animate to top of loaded history (loaded_top={loaded_top}, before={before}, got={after_home})"
     );
     assert!(
@@ -649,7 +657,7 @@ fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
     let remote_loaded_top = app.panel_render_caches.conversation_views[&panel_id].top_reserve_height();
     let after_remote_home = scroll_y(&app, panel_id);
     assert!(
-        (after_remote_home - remote_loaded_top).abs() <= 24.0,
+        (after_remote_home - remote_loaded_top).abs() <= top_pad(&app, panel_id),
         "remote jump_to_history_top must animate to loaded top (loaded_top={remote_loaded_top}, got={after_remote_home})"
     );
 }

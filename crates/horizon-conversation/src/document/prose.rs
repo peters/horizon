@@ -2,6 +2,7 @@
 //! Markdown and bounded [`Node`]s.
 
 mod heading;
+mod next_number;
 mod prompt_links;
 mod reply_links;
 
@@ -15,6 +16,7 @@ use crate::model::{AgentKind, AssetRef, CodeToken, DocumentLimits, Inline, Inlin
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawParagraph, ReaderLimits};
 
+use self::next_number::ListNumbers;
 use self::reply_links::convert_runs;
 
 use super::table::format_table_paragraph;
@@ -497,19 +499,27 @@ fn prose_rows(para: &RawParagraph, mut start: usize) -> impl Iterator<Item = Cla
     let mut columns = [0; DocumentLimits::MAX_NESTING_DEPTH];
     let mut level = 0;
     let mut previous = None;
+    let mut numbers = ListNumbers::default();
     body.split('\n')
         .take(ReaderLimits::MAX_PARSED_LINES)
         .enumerate()
         .map_while(move |(index, line)| {
             let end = start + line.len();
             let mut row = classify_line(para, line, start, end);
+            if previous.is_some() && end == para.text.len() && matches!(row, ClassifiedLine::Plain { .. }) {
+                let text = line.trim_start_matches(' ');
+                let column = line.len() - text.len() + para.list_indent(start);
+                if let Some(item) = numbers.starts_next(text, column, &columns[..=level], end) {
+                    row = item;
+                }
+            }
             start = end + 1;
             if index >= DocumentLimits::MAX_NODES_PER_CONTAINER
                 && (previous.is_none() || !matches!(row, ClassifiedLine::ListItem { .. }))
             {
                 return None;
             }
-            if let ClassifiedLine::ListItem { indent, .. } = &mut row {
+            if let ClassifiedLine::ListItem { indent, kind, .. } = &mut row {
                 // A partial dedent returns to the nearest shallower column.
                 // Keep this stack across sibling lists at the item limit.
                 let column = *indent;
@@ -525,6 +535,7 @@ fn prose_rows(para: &RawParagraph, mut start: usize) -> impl Iterator<Item = Cla
                     }
                 }
                 *indent = level;
+                numbers.note(level, *kind);
                 previous = Some(column);
             } else {
                 previous = None;
@@ -638,12 +649,21 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
     let trimmed = &raw_line[padding..];
     let observed = para.list_indent(line_start);
     let indent = padding + observed;
+    // The programs draw the marker of the last item before its text.
+    let is_last = line_end == para.text.len();
+    let is_empty_item = is_last && matches!(trimmed, "-" | "•" | "◦");
     let after_marker = ["- ", "• ", "◦ "]
         .into_iter()
         .find_map(|prefix| trimmed.strip_prefix(prefix))
-        .or_else(|| (observed > 0 && trimmed.starts_with(['☑', '☐'])).then_some(trimmed));
+        .or_else(|| is_empty_item.then_some(""))
+        .or_else(|| {
+            let is_task =
+                trimmed.starts_with(['☑', '☐']) && (observed > 0 || para.has_painted_task(line_start + padding));
+            is_task.then_some(trimmed)
+        })
+        .or_else(|| (para.painted_tasks && painted_task(trimmed).is_some()).then_some(trimmed));
     if let Some(item) = after_marker {
-        let task = strip_task_marker(item);
+        let task = strip_task_marker(item).or_else(|| painted_task(item).filter(|_| para.painted_tasks));
         return ClassifiedLine::ListItem {
             indent,
             kind: if task.is_some() {
@@ -658,8 +678,11 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
     }
 
     let digits_len = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    // A plain number with a full stop can be a reply. An item has a color.
+    let is_empty_number =
+        is_last && &trimmed[digits_len..] == "." && para.painted_head(line_start + padding) == Some(trimmed);
     if digits_len > 0
-        && trimmed[digits_len..].starts_with(". ")
+        && (is_empty_number || trimmed[digits_len..].starts_with(". "))
         && let Ok(number) = trimmed[..digits_len].parse::<u64>()
     {
         // CommonMark accepts up to nine digits. A numeric start loses any padding.
@@ -667,7 +690,7 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
         let (kind, marker_len) = if digits_len > 9 || (digits_len > 1 && trimmed.starts_with('0')) {
             (ListKind::Literal, 0)
         } else {
-            (ListKind::Ordered(number), digits_len + 2)
+            (ListKind::Ordered(number), (digits_len + 2).min(trimmed.len()))
         };
         return ClassifiedLine::ListItem {
             indent,
@@ -682,6 +705,14 @@ fn classify_line(para: &RawParagraph, raw_line: &str, line_start: usize, line_en
         start: line_start,
         end: line_end,
     }
+}
+
+/// Agy paints a task without a bullet, and with a check mark (CONV-179).
+fn painted_task(text: &str) -> Option<(bool, usize)> {
+    [("[✓] ", true), ("[ ] ", false)]
+        .into_iter()
+        .find(|(marker, _)| text.starts_with(marker))
+        .map(|(marker, checked)| (checked, marker.len()))
 }
 
 fn strip_task_marker(text: &str) -> Option<(bool, usize)> {

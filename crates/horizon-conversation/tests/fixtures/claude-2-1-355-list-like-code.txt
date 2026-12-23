@@ -1,0 +1,27 @@
+[0;38;2;255;255;255m●[0m The plan for the beds:
+
+  [0;38;5;6mbeds:[0m
+    - [0;38;5;6mname:[0m [0;38;5;1mnorth[0m
+      [0;38;5;6mwater:[0m [0;38;5;12mtrue[0m
+      [0;38;5;6mlitres:[0m [0;38;5;2m12[0m
+      [0;38;5;6mtools:[0m
+        - [0;38;5;1mrake[0m
+        - [0;38;5;1m"long[0m [0;38;5;1mhose"[0m
+    - [0;38;5;6mname:[0m [0;38;5;1msouth[0m
+      [0;38;5;6mports:[0m [[0;38;5;2m8080[0m, [0;38;5;2m9090[0m]
+
+  [0;38;5;6msteps:[0m
+  - [0;38;5;6muses:[0m [0;38;5;1mgarden/water@v2[0m
+  - [0;38;5;6mrun:[0m [0;38;5;1mnpm[0m [0;38;5;1mtest[0m
+
+  - Change the rows:
+  [0;38;5;1m-[0m [0;38;5;1mold[0m [0;38;5;1mbed[0m
+  [0;38;5;2m+[0m [0;38;5;2mnew[0m [0;38;5;2mbed[0m
+  - [0;38;2;177;185;249mnorth[0m stays open
+  - See the plan (]8;;https://garden.example/plan\https://garden.example/plan]8;;\) and [0;38;2;177;185;249mbeds.txt[0m
+  - [0;1mRest[0m for a day
+
+  - [0;38;5;1mnorth[0m
+  - [0;38;5;1msouth[0m
+
+  Then rest.

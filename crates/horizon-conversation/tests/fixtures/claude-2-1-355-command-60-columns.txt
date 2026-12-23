@@ -1,0 +1,36 @@
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mRun exactly this shell command in the foreground: printf [39m
+  [38;2;255;255;255m'%s\n' alpha beta gamma delta epsilon zeta eta theta iota[39m
+  [38;2;255;255;255mkappa lambda mu nu xi omicron pi rho sigma tau upsilon [39m
+  [38;2;255;255;255mphi chi psi omega > p0-long.txt && wc -l p0-long.txt && [39m
+  [38;2;255;255;255mrm p0-long.txt[39m
+
+[38;2;168;168;168m[49m● [1m[39mBash[0m(printf '%s\n' alpha beta gamma delta epsilon zeta eta
+      theta iota kappa lambda mu nu xi omicron pi rho sigma
+      tau upsilon phi chi psi omega > p0-long.txt && wc
+      -l…)
+  [38;2;168;168;168m⎿  Waiting…[39m
+
+[38;2;177;185;249m────────────────────────────────────────────────────────────
+[39m [1m[38;2;177;185;249mBash command[0m
+ [38;2;168;168;168mWrite 24 Greek words to a file, count lines, then delete[39m
+ [38;2;168;168;168mit[39m
+
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [2m│ [0mprintf '%s\n' alpha beta gamma delta epsilon zeta eta
+ [2m│  [0mtheta iota kappa lambda mu nu xi omicron pi rho sigma
+ [2m│  [0mtau upsilon phi chi psi omega > p0-long.txt && wc -l
+ [2m│  [0mp0-long.txt && rm p0-long.txt
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to proceed?
+ [38;2;177;185;249m❯ [38;2;168;168;168m1. [38;2;177;185;249mYes[39m
+   [38;2;168;168;168m2. [39mYes, and don't ask again for [1mprintf '%s\n' alpha beta[0m
+      [1mgamma delta epsilon zeta eta theta iota kappa lambda[0m
+      [1mmu nu xi omicron pi rho sigma tau upsilon phi chi[0m
+      [1mpsi omega [0mand [1mrm p0-long.txt [0mcommands in
+      [1m/home/demo/work[0m
+   [38;2;168;168;168m3. [39mYes, and switch to auto mode [38;2;168;168;168m· auto mode handles[39m
+      [38;2;168;168;168mthese prompts for you[39m
+   [38;2;168;168;168m4. [39mNo
+
+ [38;2;168;168;168mtab to amend · esc to cancel[39m

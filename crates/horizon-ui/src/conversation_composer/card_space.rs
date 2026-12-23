@@ -2,7 +2,8 @@
 //! card body (description and command preview) and the choices list. Each
 //! part scrolls inside the height that the space order (`space_order.rs`)
 //! gives it. The card title, the card buttons and the card note keep their
-//! height.
+//! height. The panel height, and not the space order, limits the lines of a
+//! long title.
 //!
 //! When the panel body does not hold the smallest card together with the
 //! smallest composer, the card has the body alone and the composer is not
@@ -20,12 +21,14 @@ use horizon_core::CardNoticeTone;
 
 use crate::theme;
 
+use super::card_text::{card_scale, card_size};
 use super::choice_confirm::ChoiceMark;
 use super::paint::SECTION_GAP;
 use super::space_order::{Flex, SpacePlan};
 
-/// The smallest card body: one line of a command preview in its box.
-pub(super) const CARD_BODY_LEAST: f32 = 34.0;
+/// The smallest card body at the default text size: one line of a command
+/// preview in its box.
+const CARD_BODY_LEAST: f32 = 34.0;
 
 /// Heights that the space order gives to the card parts in this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,10 +94,14 @@ pub(super) struct CardMeasure {
     pub(super) choice_least: f32,
     /// The choice that the card showed as selected.
     pub(super) selected: Option<usize>,
+    /// Enter submits the ticked options and does not choose one.
+    pub(super) enter_submits: bool,
     /// Rectangle of each choice, in the order of the options.
     pub(super) choice_rects: Vec<ChoiceRect>,
     /// Height to restore when estimating the card next to the editor.
     compact_savings: f32,
+    /// Scale of the card text that these values were measured with.
+    text_scale: f32,
     /// Identity of the card content that these values belong to.
     pub(super) key: u64,
     /// Height of the full card on screen.
@@ -119,6 +126,15 @@ pub(super) struct ChoiceFrame {
 }
 
 impl CardMeasure {
+    /// A card that is not painted yet. Enter on a multi-select sends the
+    /// ticked options, so it needs no choice in view.
+    pub(super) fn for_question(multi_select: bool) -> Self {
+        Self {
+            enter_submits: multi_select,
+            ..Self::default()
+        }
+    }
+
     /// Budget each step against the same regular frame. At half canvas
     /// zoom, the panel heading can use an extra 38 points. A passive tab
     /// summary may share the title row when smaller gaps alone cannot
@@ -133,6 +149,7 @@ impl CardMeasure {
         passive_tabs: Option<egui::RichText>,
     ) -> ChoiceFrame {
         const GAP: f32 = 8.0;
+        self.text_scale = card_scale(ui);
         if !card.compact || !has_choices {
             return ChoiceFrame {
                 frame,
@@ -198,7 +215,12 @@ impl CardMeasure {
 
     /// The card body as a part of the space order.
     pub(super) fn body_flex(&self) -> Flex {
-        Flex::new(self.body.want, CARD_BODY_LEAST.min(self.body.want))
+        Flex::new(self.body.want, self.body_least().min(self.body.want))
+    }
+
+    /// The smallest card body at the text scale of this card.
+    pub(super) fn body_least(&self) -> f32 {
+        CARD_BODY_LEAST * self.text_scale.max(1.0)
     }
 
     /// The choices list as a part of the space order.
@@ -221,7 +243,7 @@ impl CardMeasure {
     }
 
     pub(super) fn wraps_warning(&self, ui: &Ui, hint: &str) -> bool {
-        let line = ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(NOTE_SIZE)));
+        let line = ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(card_size(ui, NOTE_SIZE))));
         self.note_height(ui, Some((hint, CardNoticeTone::Warning))) > line + 0.5
     }
 
@@ -230,7 +252,12 @@ impl CardMeasure {
         note.map_or(0.0, |(text, tone)| {
             let (size, color) = note_style(tone, self.note_body_size);
             ui.painter()
-                .layout(text.to_owned(), FontId::proportional(size), color, self.note_width)
+                .layout(
+                    text.to_owned(),
+                    FontId::proportional(card_size(ui, size)),
+                    color,
+                    self.note_width,
+                )
                 .size()
                 .y
         })
@@ -261,7 +288,7 @@ pub(super) fn alone_card_note(
     }
 }
 
-/// Text size of a card note.
+/// Text size of a card note at the default text size.
 const NOTE_SIZE: f32 = 11.5;
 
 fn note_style(tone: CardNoticeTone, body_size: f32) -> (f32, egui::Color32) {
@@ -279,7 +306,10 @@ pub(super) fn show_card_note(ui: &mut Ui, measure: &mut CardMeasure, note: CardN
     measure.note_body_size = body_size;
     if let Some((text, tone)) = note {
         let (size, color) = note_style(tone, body_size);
-        measure.note = ui.label(RichText::new(text).size(size).color(color)).rect.height();
+        measure.note = ui
+            .label(RichText::new(text).size(card_size(ui, size)).color(color))
+            .rect
+            .height();
     }
 }
 
@@ -307,6 +337,8 @@ pub(super) fn planned_card_space(measure: Option<&CardMeasure>, plan: &SpacePlan
 pub(super) struct CardFrame<'a> {
     pub(super) compact: bool,
     pub(super) reply_in_bar: bool,
+    /// The most lines of the card title.
+    pub(super) title_rows: usize,
     pub(super) id_salt: &'a str,
     /// Identity of the card content. A new card starts at its first line.
     pub(super) key: u64,

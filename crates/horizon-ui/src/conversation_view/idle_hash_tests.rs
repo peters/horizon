@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 
 use egui::Vec2;
 use horizon_conversation::{
-    Block, BlockBody, BlockId, ConversationDocument, Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab,
+    Block, BlockBody, BlockId, ConversationDocument, Node, Question, QuestionFocus, QuestionOption,
+    QuestionReviewAnswer, QuestionTab,
 };
 
 use crate::test_egui::with_theme;
@@ -61,6 +62,8 @@ fn question_card_cache_misses_on_active_tab_and_review_cursor_change() {
                 },
             ],
             allow_free_text: false,
+            focus: QuestionFocus::Choice,
+            cursor: None,
         };
         ConversationDocument::from_parts(
             true,

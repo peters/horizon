@@ -10,6 +10,7 @@ mod anchors;
 pub mod composer;
 pub mod composer_keys;
 pub mod composer_messages;
+mod covered_rows;
 mod extract;
 mod find;
 mod find_worker;
@@ -17,6 +18,8 @@ mod grid_copy;
 pub mod model_picker;
 mod model_switch_gate;
 pub(crate) mod paging;
+pub(crate) mod permission_decision;
+pub mod question_plan;
 mod reading_position;
 mod retention;
 mod scroll_tracker;
@@ -318,13 +321,14 @@ pub use composer::{
     ComposerLastSendResult, ComposerVisibleMessages, ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision,
     DueDelayedWrite, ExpectedPanelStates, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, PanelAgentState,
     RemoteTerminalInputKind, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP, STOP_RESTORE_OBSERVE_WINDOW, StepAdvanceOutcome,
-    StopPromptRecovery, StopRecoveryStep, active_permission, active_question, check_input_field_for_composer_send,
-    clear_bytes_for_lines, clear_presses_for_lines, derive_agent_state, derive_agent_state_with_status,
-    field_text_is_sent_prefix, field_text_matches_sent, interrupt_bytes_for_agent, plan_composer_action,
-    plan_composer_action_with_context, plan_composer_action_with_gate, plan_composer_action_with_prompt,
-    plan_composer_key_rule, plan_composer_messages, plan_forwarded_key, plan_panel_submit,
-    plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
-    plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, strip_bracketed_paste,
+    StopPromptRecovery, StopRecoveryStep, active_permission, active_question, answers_question,
+    check_input_field_for_composer_send, clear_bytes_for_lines, clear_presses_for_lines, derive_agent_state,
+    derive_agent_state_with_status, field_text_is_sent_prefix, field_text_matches_sent, follow_up_steps,
+    interrupt_bytes_for_agent, plan_composer_action, plan_composer_action_with_context, plan_composer_action_with_gate,
+    plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages, plan_composer_submit_rule,
+    plan_forwarded_key, plan_message_submit, plan_panel_submit, plan_panel_submit_with_input_field,
+    plan_permission_option_bytes, plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes,
+    plan_question_tab_switch_bytes, question_skip_refusal, question_submit_refusal, strip_bracketed_paste,
     validate_delayed_submit_write, validate_remote_raw_bytes, validate_remote_raw_bytes_with_input_field,
     validate_step,
 };
@@ -352,6 +356,7 @@ pub use model_picker::{
 pub use paging::{
     HistoryGenerationChange, HistoryGenerationChangeReason, HistoryView, HistoryViewKey, PageRequestStatus,
 };
+pub use permission_decision::{PermissionDecision, live_permission_key, permission_keys_are_known};
 pub use reading_position::{ReadingPosition, ReadingTarget};
 pub use scroll_tracker::{ConversationScrollTracker, TrackerTransition};
 #[cfg(test)]

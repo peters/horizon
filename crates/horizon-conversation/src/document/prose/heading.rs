@@ -57,7 +57,32 @@ pub(super) fn separate_opening_row(para: &RawParagraph, nodes: &mut Vec<Node>) {
     nodes.insert(0, Node::Heading { level, text });
 }
 
+/// A bold paragraph can also be a warning. Only a short one reads as a title.
+const MAX_PAINTED_TITLE_CHARS: usize = 120;
+
+/// Agy paints a heading without its marker (CONV-179). The reader gives the
+/// level, and the complete paragraph must have the style of a title.
+fn format_painted(para: &RawParagraph, level: u8) -> Option<String> {
+    let title = para.text.trim();
+    if title.is_empty() || title.contains('\n') || title.chars().count() > MAX_PAINTED_TITLE_CHARS {
+        return None;
+    }
+    let start = para.text.len() - para.text.trim_start().len();
+    let runs = para.runs_in(start, start + title.len(), false);
+    let is_title = runs.iter().all(|run| {
+        run.link_uri.is_none()
+            && (run.text.trim().is_empty()
+                || run.style.contains(InlineStyle::BOLD)
+                || run.style.contains(InlineStyle::CODE))
+    });
+    (is_title && runs.iter().flat_map(|run| run.text.bytes()).eq(title.bytes()))
+        .then(|| write::heading(level, &convert_runs(runs)))
+}
+
 pub(super) fn format(para: &RawParagraph) -> Option<String> {
+    if let Some(level) = para.painted_heading {
+        return format_painted(para, level);
+    }
     let line = &para.text;
     let (level, body) = parts(line)?;
     let start = line.len() - body.len();
@@ -75,9 +100,11 @@ pub(super) fn format(para: &RawParagraph) -> Option<String> {
     }
     let runs = para.runs_in(start, line.len(), false);
     // Only a complete, styled title qualifies. A line of ordinary text
-    // folded into the same paragraph must not turn into a heading.
+    // folded into the same paragraph must not turn into a heading. Codex
+    // gives inline code in a title its own color without bold.
+    let is_title = |style: InlineStyle| style.contains(bold) || style.contains(InlineStyle::CODE);
     if runs.is_empty()
-        || !runs.iter().all(|r| r.text.trim().is_empty() || r.style.contains(bold))
+        || !runs.iter().all(|r| r.text.trim().is_empty() || is_title(r.style))
         || !runs.iter().flat_map(|r| r.text.bytes()).eq(body.bytes())
     {
         return None;

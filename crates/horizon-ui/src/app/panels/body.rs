@@ -357,8 +357,8 @@ fn show_fallback_body(
     }
     let was_docked = input.remote_fallback.is_some() && composer.stays_docked_in_fallback(true, false);
     let fallback = show_fallback_composer(ui, panel, composer, &mut input);
-    if was_docked && !matches!(fallback, FallbackComposer::Docked(_)) {
-        // Lay out Reply again after the empty dock lost focus.
+    if input.remote_fallback.is_some() && was_docked != matches!(fallback, FallbackComposer::Docked(_)) {
+        // Lay out Reply again after the dock opened, or after the empty dock lost focus.
         ui.ctx().request_repaint();
     }
     let (terminal_rect, composer_holds_keys, clicked) = match fallback {

@@ -1,8 +1,8 @@
 use egui::{Context, Event, FullOutput, Key, Modifiers, Rect, Shape};
 
 use super::super::{
-    CapturedWrites, HorizonApp, PanelId, VIEWPORT, WORKING_CLAUDE_TRANSCRIPT, app_with_flag, key_press, key_release,
-    raw_input, run_app_frame_with_input, take_writes,
+    CapturedWrites, HorizonApp, PanelId, REFUSES_WHILE_WORKING, VIEWPORT, WORKING_GROK_TRANSCRIPT, app_with_flag,
+    key_press, key_release, raw_input, run_app_frame_with_input, take_writes,
 };
 use super::draft_with_pictures;
 
@@ -24,7 +24,15 @@ fn settle(ctx: &Context, app: &mut HorizonApp, events: Vec<Event>) -> FullOutput
 const DRAFT: &str = "one\ntwo\nthree\nfourx";
 
 fn empty_field(ctx: &Context, app: &mut HorizonApp, height: f32, size: u16) -> (PanelId, CapturedWrites) {
-    let (id, writes) = draft_with_pictures(app, ctx, WORKING_CLAUDE_TRANSCRIPT, [320.0, height], size, 1);
+    let (id, writes) = draft_with_pictures(
+        app,
+        ctx,
+        REFUSES_WHILE_WORKING,
+        WORKING_GROK_TRANSCRIPT,
+        [320.0, height],
+        size,
+        1,
+    );
     // Keep even the tallest panel inside the window.
     app.board.panel_mut(id).expect("panel").layout.position[1] = -80.0;
     app.panel_render_caches

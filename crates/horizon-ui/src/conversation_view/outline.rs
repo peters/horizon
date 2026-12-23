@@ -46,10 +46,10 @@ const OUTLINE_ACCENT_BAR_WIDTH: f32 = 2.0;
 /// leaving clear space for the 2 px accent bar.
 const OUTLINE_TEXT_INSET_EM: f32 = 0.65;
 
-/// Return the outline rect inside `scroll_rect` when wide mode is active.
+/// Return the outline rect inside `scroll_rect` when the view has room for the outline.
 #[must_use]
 pub(super) fn outline_rect_for_scroll_rect(scroll_rect: Rect, metrics: &ConversationMetrics) -> Option<Rect> {
-    let wide = metrics.wide?;
+    let wide = metrics.wide.filter(|wide| wide.outline_width > 0.0)?;
     Some(Rect::from_min_size(
         pos2(scroll_rect.min.x + wide.outline_left, scroll_rect.min.y),
         Vec2::new(wide.outline_width, scroll_rect.height()),
@@ -77,6 +77,8 @@ pub(super) struct OutlineFrame<'a> {
     pub(super) id_salt: u64,
     pub(super) scroll_rect: Rect,
     pub(super) first_visible_block: Option<BlockId>,
+    /// The transcript shows its end, so the newest turn is the current one.
+    pub(super) at_end: bool,
     pub(super) atlas_epoch: u64,
     pub(super) pointer_interactive: bool,
     pub(super) metrics: &'a ConversationMetrics,
@@ -85,6 +87,7 @@ pub(super) struct OutlineFrame<'a> {
 /// Stateful wide-mode turn outline cached per conversation view.
 #[derive(Default)]
 pub(super) struct TurnOutlineState {
+    turns: frame::TurnPresence,
     synced_key: Option<(u64, u64)>,
     rows: Vec<OutlineRow>,
     /// Top and bottom of each row in list coordinates, for `row_spans_key`.
@@ -251,7 +254,11 @@ impl TurnOutlineState {
             self.last_outline_rect = Some(outline_rect);
         }
 
-        let current_index = current_row_index(&self.rows, frame.first_visible_block);
+        let current_index = if frame.at_end {
+            self.rows.len().checked_sub(1)
+        } else {
+            current_row_index(&self.rows, frame.first_visible_block)
+        };
         let current_block = current_index.map(|idx| self.rows[idx].block_id);
         let pixels_per_point = ui.ctx().pixels_per_point();
         let text_inset = (OUTLINE_TEXT_INSET_EM * metrics.body_size).round();
@@ -297,6 +304,14 @@ impl TurnOutlineState {
             self.rebuild_row_spans(ui, &spec);
         }
         let content_height = self.row_spans.last().map_or(0.0, |span| span.1);
+        // A lower list hides its last row, for example when the composer grows.
+        // Show the current row again if it was in view.
+        if viewport_height < self.last_viewport_height
+            && let Some(&(top, bottom)) = current_index.and_then(|idx| self.row_spans.get(idx))
+        {
+            self.keep_current_in_view |=
+                top >= self.scroll_offset_y && bottom <= self.scroll_offset_y + self.last_viewport_height;
+        }
         self.last_content_height = content_height;
         self.last_viewport_height = viewport_height;
 

@@ -982,6 +982,48 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Smoke,
+        file: "question-long.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
+        file: "question-multiple.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
+        file: "question-one.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
+        file: "question-several.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
+        file: "suggestion.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
+        file: "wide-conversation.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
         file: "codex.txt",
         kind: AgentKind::Codex,
         origin: FixtureOrigin::SyntheticUnitFixture,
@@ -1980,4 +2022,25 @@ fn claude_local_overlay_table_and_hidden_model_change_property() {
         }),
         "orphaned proved model result hidden at line 0 must update the model chip"
     );
+}
+
+/// A narrow agy 1.6.2 terminal shows the count of waiting agents in the place
+/// of the model. The count and the key help above it are not model names.
+#[test]
+fn agy_count_of_waiting_agents_is_never_the_model() {
+    let wide = include_str!("fixtures/agy-1-6-2-command.txt");
+    let model = Some(("Gemini Neon", Some("high")));
+    for (screen, expected) in [
+        (wide, model),
+        (include_str!("fixtures/agy-1-6-2-command-60-columns.txt"), None),
+        (include_str!("fixtures/agy-1-6-2-edit-long-60-columns.txt"), None),
+        (include_str!("fixtures/agy-1-6-2-file-access-60-columns.txt"), None),
+    ] {
+        assert!(screen.contains("⚑ 1 needs you"), "the recording shows the count");
+        let read = extract_model_info(AgentKind::Agy, &TerminalLines::from_raw_lines(0, screen.lines()));
+        assert_eq!(
+            read.as_ref().map(|info| (info.model.as_str(), info.effort.as_deref())),
+            expected
+        );
+    }
 }

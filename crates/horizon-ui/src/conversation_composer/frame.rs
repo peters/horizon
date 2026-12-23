@@ -10,6 +10,7 @@ use horizon_core::{
 };
 
 use super::card_space::{CardFrame, CardSpace, alone_card_note, card_key, keep_hidden_field_focus};
+use super::card_text::{most_title_rows, set_card_scale};
 use super::choice_confirm::{keep_readable_answers, note_or_hint};
 use super::focus_height::{AttachmentTrayLayout, ComposerFrameLayout, show_multiline_field};
 use super::input::{
@@ -20,9 +21,10 @@ use super::key_dispatch::handle_keyboard_events;
 use super::model_picker::{ModelPickerOutcome, handle_model_picker_keys, parse_fallback_chip, show_model_picker_popup};
 use super::paint::{
     ActionRowProps, ActionRowResult, SECTION_GAP, StoppedDraftBannerAction, composer_container_frame, show_action_row,
-    show_question_card, show_queued_card, show_stopped_draft_banner,
+    show_stopped_draft_banner,
 };
 use super::prompt_card::show_permission_card;
+use super::question_card::{show_question_card, show_queued_card};
 use super::short_panel::{fit_action_row, show_field_notice, show_planned_tray};
 use super::slash_popup::{handle_slash_popup_keys, show_floating_slash_popup};
 use super::space_order::TrayMode;
@@ -241,6 +243,8 @@ pub(super) fn show_active_card(
         notice: card_notice,
     } = input;
     let space = layout.card;
+    let outer_style = ui.style().clone();
+    set_card_scale(ui, layout.field_text, layout.panel_height, layout.wrap_width);
     let question = props.question.filter(|_| props.agent_state == AgentState::Asking);
     let queued = props.agent_kind == Some(AgentKind::Codex)
         && question.is_some_and(|q| QuestionCardForm::from_question(q) == QuestionCardForm::Queued);
@@ -259,6 +263,7 @@ pub(super) fn show_active_card(
     }
     let card = CardFrame {
         reply_in_bar: layout.reply_in_bar,
+        title_rows: most_title_rows(layout.panel_height),
         compact: (layout.card_owns_body || layout.reply_in_bar)
             && previous.as_ref().is_some_and(|last| last.needs_compact_layout(space)),
         id_salt: props.id_salt,
@@ -297,15 +302,20 @@ pub(super) fn show_active_card(
                 actions,
             )
         } else {
-            show_question_card(ui, card, question, enabled, card_notice, actions)
+            show_question_card(ui, card, props.agent_kind, question, enabled, card_notice, actions)
         };
         measure.key = key;
         measure.settle_fixed_heights(ui, with_composer, alone);
         state.card_measure = Some(measure);
     }
+    // The keys of this frame came before the card and can be refused here, so
+    // the card's own actions are kept apart from them.
+    let mut card_actions = actions.split_off(actions_before.min(actions.len()));
     if let Some(measure) = &state.card_measure {
         keep_readable_answers(actions, previous.as_ref(), measure);
+        keep_readable_answers(&mut card_actions, previous.as_ref(), measure);
     }
+    ui.set_style(outer_style);
     state.settle_marked_choice(ui, key);
     // The plan of the next frame reads this measure. Without a new frame, a
     // card that opened, changed or closed would keep the form of the old plan
@@ -318,9 +328,11 @@ pub(super) fn show_active_card(
     if !settled {
         ui.ctx().request_repaint();
     }
-    actions[actions_before..]
+    let acted = card_actions
         .iter()
-        .any(|action| !matches!(action, ComposerAction::SwitchToTerminal))
+        .any(|action| !matches!(action, ComposerAction::SwitchToTerminal));
+    actions.append(&mut card_actions);
+    acted
 }
 
 /// The composer while an open card has the panel body alone: no field, no
@@ -431,7 +443,7 @@ pub(super) fn show_composer_frame(
                 Some(to_global.map_or(field_result.field_rect, |transform| transform * field_result.field_rect));
         }
 
-        let frame_messages = show_field_notice(ui, state, panel_state, plain_editor, working_draft);
+        let frame_messages = show_field_notice(ui, state, panel_state, props.agent_kind, plain_editor, working_draft);
         let mut insert_slash = false;
         // A release can share the frame with a paste. The field collects the pixels after the row.
         let receiving_image = was_focused
@@ -453,6 +465,7 @@ pub(super) fn show_composer_frame(
             &row_props,
             &row_result,
             ActionRowClickContext {
+                agent_kind: props.agent_kind,
                 height_focused: frame_layout.height_focused,
                 panel_active: props.active,
                 insert_slash,
@@ -577,6 +590,7 @@ fn record_action_row_geometry(
 
 #[derive(Clone, Copy)]
 struct ActionRowClickContext {
+    agent_kind: Option<AgentKind>,
     height_focused: bool,
     panel_active: bool,
     insert_slash: bool,
@@ -623,7 +637,7 @@ fn handle_action_row_clicks(
     if (row_result.send_clicked || blocked_press) && row_props.enabled {
         if model_change_pending {
             state.set_send_refusal(ComposerError::ModelSwitchInFlight.to_string(), panel_state);
-        } else if let Some(message) = super::input::blocked_send_message(panel_state) {
+        } else if let Some(message) = super::input::blocked_send_message(panel_state, click_ctx.agent_kind) {
             state.set_send_refusal(message, panel_state);
         } else if row_result.send_clicked || row_props.submit_notice.is_some() {
             commit_submit(state, actions);
@@ -700,7 +714,7 @@ fn build_action_row_props<'a>(
     enabled: bool,
     hint: Option<&'a str>,
 ) -> ActionRowProps<'a> {
-    let send_allowed = panel_state.can_send() && !props.model_change_pending;
+    let send_allowed = panel_state.can_send_to(props.agent_kind) && !props.model_change_pending;
     let hold = state.submit_hold.filter(|_| send_allowed);
     let submit_notice = hold.map(super::input::SubmitHold::message);
     let hint = match hold {
@@ -726,6 +740,7 @@ fn build_action_row_props<'a>(
     let model_enabled = enabled && click_state == ModelChipClickState::CanOpen;
     ActionRowProps {
         agent_state: props.agent_state,
+        refuses_while_working: !panel_state.can_send_to(props.agent_kind),
         stop_behind_card: props.stop_behind_card
             && panel_state == PanelAgentState::QuestionOpen(QuestionCardForm::Queued),
         process_life: props.process_life,

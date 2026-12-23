@@ -28,8 +28,8 @@ pub use composer::{
     AgentState, BRACKETED_PASTE_END, BRACKETED_PASTE_START, ComposerAction, ComposerAttachment, ComposerDraft,
     ComposerError, ComposerKey, ComposerLimits, DelayedWrite, ForwardedKey, ImageAttachmentData, KeyInput,
     PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm, PromptHistory, QuestionCardForm, SUBMIT_ENTER_BYTES, SlashCommand,
-    TerminalWritePlan, filter_slash_commands, format_attachment_ref, model_command_for_agent, plan_submit_bytes,
-    resolve_key_action, sanitize_for_paste, slash_commands_for_agent, truncate_str_to_byte_limit,
+    TerminalWritePlan, filter_slash_commands, format_attachment_ref, is_slash_command, model_command_for_agent,
+    plan_submit_bytes, resolve_key_action, sanitize_for_paste, slash_commands_for_agent, truncate_str_to_byte_limit,
 };
 pub use diff::{BlockDelta, changed_blocks};
 pub use embeds::{
@@ -49,12 +49,12 @@ pub use model::{
     AgentKind, AssetRef, BACKGROUND_NOTICE_TOOL_NAME, Block, BlockBody, BlockId, CodeToken, ConversationDocument,
     ConversationDocumentBuilder, DocumentError, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node,
     PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind, PermissionPromptOption,
-    Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
+    Question, QuestionFocus, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
     escape_untrusted_display_text, is_background_notice_failure, is_background_notice_tool_call,
     is_deceptive_display_char, questions_waiting_label,
 };
 pub use reader::{
-    AgentInputField, InterruptMarker, InterruptMarkerKind, MAX_PROMPT_SUGGESTION_BYTES, ModelInfo,
+    AgentInputField, AgyCoveredRows, InterruptMarker, InterruptMarkerKind, MAX_PROMPT_SUGGESTION_BYTES, ModelInfo,
     extract_agent_input_field, extract_interrupt_marker, extract_model_info,
 };
 pub use started_with::{StartedWith, sanitize_started_with, started_with_place};

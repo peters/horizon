@@ -1554,8 +1554,134 @@ is treated as a normal bare Enter), and `PromptDecision::ReplyText` (refused by
 the total rule for `PermissionOpen`), returning `InputOutcome::Refused` with
 zero PTY bytes. All other raw input (option digits, bare Enter not paired with
 a refused or in-flight paste, Escape, arrow keys, and typed characters in the
-terminal mirror) and explicit hook-based `PromptAction::Approve` and
-`PromptAction::Reject` retain their existing keys.
+terminal mirror) still reaches the panel. A hook-based
+`PromptAction::Approve` or `PromptAction::Reject` gets its key from the live
+screen, as described below.
+
+**Keys of Deny and Allow with a permission hook (`SYNC-28`).** The home used
+to write `n` and Enter for **Deny**. Claude Code ignores `n`, and Enter then
+takes the marked row, **Yes**. A refused command thus ran. A hook can also
+arrive late. The buttons then stay after the person answered in the terminal,
+and a key goes to the input field or to a question.
+
+Decision: the home reads the live terminal when it gets the decision.
+`panel/conversation/permission_decision.rs` has the rules, and the row below a
+local panel and the away devices use the same function.
+
+- Without an open permission prompt, the home sends no key and gives the
+  reason.
+- **Deny** is Escape for each prompt. No Enter follows. Escape does not depend
+  on the marked row.
+- **Allow** is the digit of the one option that permits only this request. For
+  a plan of Claude Code, it is the option that keeps the approval of each edit,
+  not the option that starts auto mode.
+- If the prompt does not have exactly one such option, the home sends no key
+  for **Allow**. The person chooses in the terminal. An example is the form of
+  agy in which the first row is a text field.
+- Claude Code, Codex and agy have the buttons. The other agents do not have
+  them, because their forms are not measured. The person answers in the
+  terminal. The hooks of agy do not report a permission today, so its buttons
+  do not show. Its rule applies when such a hook exists. A decision from an older away device gets `PromptStale`.
+
+Limits: the agent can close the prompt between the read and the key. The keys
+were measured with Claude Code 2.1.355 and Codex 0.179.0. For agy 1.6.2 they
+come from the keys that its form shows. A screen permission without a hook
+keeps its own check (`CONV-130`).
+
+Verification: `permission_allow_takes_the_option_for_one_request` and
+`permission_allow_never_takes_an_option_with_a_wider_grant` check the choice.
+`sync_decision_answers_the_open_permission_prompt`,
+`sync_decision_without_an_open_permission_prompt_sends_no_key`,
+`sync_allow_without_a_plain_yes_leaves_the_choice_to_the_terminal` and
+`sync_decision_for_an_unmeasured_agent_sends_no_key` check an away device.
+`local_permission_buttons_answer_the_live_prompt` and
+`local_permission_buttons_send_no_key_after_the_prompt_closed` check the local
+row. `active_prompt_bytes_never_confirm_the_marked_row_on_a_refusal` checks
+which agents have the buttons. For a check with the real programs, do
+[`SYNC-UI-12`](../testing/procedures/sync-ui-v2.md) steps 5 and 6.
+
+**Messages and own answers (`SYNC-172`).** An away device decides from a
+screen that can be old, and a message and its Enter are separate inputs.
+Before this decision the home accepted each message while a question was open.
+The Enter then chose the option under the cursor. The home also accepted a
+late Enter of a message after a permission prompt or a question opened.
+
+Decision: the home reads the live terminal before each part of a message and
+before its Enter. `panel_input/message_guard.rs` has the rules. A message is a
+bracketed paste, text of two or more characters without control characters, or
+a reply to a hook prompt.
+
+- While a question is open, the home accepts text only for the own-answer row.
+  The number of that row can be in the same write as the paste. It can also
+  arrive directly before the text, or the cursor can be on the row. The number
+  of a different option before a paste causes a refusal of the full write.
+- The home keeps the message open for its Enter for 30 seconds, for each panel
+  and device. The next other input ends this time. The Enter of an ordinary
+  message is refused when a question, a permission prompt or an overlay is
+  open. The Enter of an own answer is refused when that question closed or the
+  cursor is on an option. The screen can show the row late, so for 1 second
+  the same question is sufficient.
+- On the own-answer row of Claude Code and Codex the cursor is in the text.
+  The row of Agy is only a button, so its number must come before the text.
+  Without the number, a digit in the text would tick an option.
+- A device that does not know the cursor row submits a multi-select question of
+  Claude Code as arrows, text without paste marks, Tab and Enter. If the text
+  is refused, its Tab and its Enter are refused too. The ticks alone would be
+  only half of the answer. After an accepted text, Tab must find the same
+  question. The Enter then needs the cursor on the `Submit` row, or on the
+  own-answer row for 1 second after the Tab. One letter on an option row can be
+  a key, so it passes, but a Tab directly after it is refused with its Enter.
+- A reply to a hook prompt can also be the number of an option when the form
+  has only one question.
+- The start of an ordinary message is refused when the input field of the
+  agent already has text. The away device cannot see that text. Without this
+  rule, the agent read the text and the message as one message. A grey
+  suggestion is not text. For 1 second after the Enter of the last message,
+  the screen can still show that message, so the home does not apply the rule.
+  A device can send one line in more than one input, so its own text in the
+  field is permitted until the Enter.
+- After a refused text, its Enter is refused too. A slow network can hold the
+  Enter back. The home therefore compares the times of the sender also: an
+  Enter that the device made less than 1 second after the text belongs to it,
+  for up to 30 seconds. Otherwise a late Enter would answer the prompt that
+  caused the refusal.
+- Shift+Tab from the conversation goes to the agent only in a state where the
+  key table of the composer sends it (`composer_keys.rs`). The home reads the
+  live terminal for this. In a file prompt, Claude Code reads the key as a yes
+  to the file and to all later edits. An away device cannot show that prompt
+  in the conversation, so a person would approve a file that they did not see.
+  The home refuses the key also while an unknown prompt, a menu or a
+  full-screen program is open. Terminal-view input passes, because the person
+  sees the prompt there.
+- A refusal writes no byte and gives the reason. The text that arrived before
+  a refused Enter stays in the terminal, and the reason tells the person to
+  look there.
+
+Limits: after **Stop**, an agent can put the stopped message back in its
+field. Then the next message from an away device is refused until a person
+clears the field in the Terminal view. One digit as an own answer from such a
+device is the same input as a tick, so the home cannot refuse its Tab. One character without a paste mark is
+a key, because the home cannot know its purpose. Escape, arrows, Tab (not Shift+Tab), Enter without a message and
+Terminal-view input (`SYNC-167`) also stay direct input. The home cannot see a
+prompt that the agent did not paint yet. The waiting Codex notice is not an
+open question, so messages continue to pass there. A peer that does not mark
+its Terminal-view input gets the refusal of Shift+Tab there too. It can use
+the number of the option.
+
+Verification: the tests in `panel_input/message_guard/tests.rs` use the
+recorded screens of the three agents. For example,
+`sync_ordinary_message_never_reaches_an_open_question` and
+`sync_enter_of_an_earlier_message_never_answers_a_new_prompt` show the
+refusals. `sync_own_answer_in_separate_inputs_keeps_its_enter` shows the
+normal case. `sync_shift_tab_from_the_conversation_never_approves_an_edit` and
+`sync_shift_tab_without_a_prompt_changes_the_mode` show the rule for Shift+Tab.
+`sync_multi_select_without_its_own_answer_is_never_submitted`
+sends the keys of a released device to an old cursor row: no Enter goes out.
+`sync_multi_select_with_its_own_answer_is_submitted` and
+`sync_multi_select_of_ticks_alone_is_submitted` show the complete answers.
+`sync_message_never_joins_the_text_of_the_home_field` shows the
+refusal for a used field and the send after a person cleared it. [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is
+the procedure.
 
 **Terminal-view input (`SYNC-167`).** The home cannot tell from the bytes
 alone whether a bracketed paste comes from the composer or from the
@@ -1928,8 +2054,8 @@ home to open the form:
   conversation ends with the notice for the same count.
 - The key opens the question form. In the Codex input field the same key moves
   the cursor, and in an open form it selects the next question. It never
-  selects an answer. The person reads the questions in the open form before an
-  answer.
+  selects an answer. The open form then arrives as a question block with its
+  options (CONV-128). The person reads the question before an answer.
 - The capability `conversation-waiting-questions-v1` is in the `Hello` of a home
   that publishes conversations and in the `Welcome` of the hub. A device shows
   the action only when the block has the count and `Welcome` has the

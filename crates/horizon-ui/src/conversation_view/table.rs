@@ -8,12 +8,26 @@ use crate::theme;
 use crate::typeface::Weight;
 
 use super::ConversationAction;
+use super::cache::CachedTextGalley;
 use super::find::{FindPaint, HorizontalReveal};
 use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley_with_find_reveal};
 use super::style::{ConversationMetrics, MAX_RENDER_TABLE_COLUMNS, muted_text};
 
 const MIN_COLUMN_WIDTH: f32 = 56.0;
-const MAX_COLUMN_WIDTH: f32 = 320.0;
+/// Narrowest width at which a cell wraps its text. A table with too many
+/// columns for this width scrolls sideways.
+const MIN_WRAP_COLUMN_WIDTH: f32 = 150.0;
+/// A table grows to at most this multiple of the width of its text, so that
+/// the cells of one row stay near each other in a very wide column.
+const MAX_SPREAD: f32 = 1.6;
+/// Width up to which a table fills the column whatever its text needs, in em
+/// of the body size.
+const FILL_EM: f32 = 54.0;
+
+struct TableGalleys {
+    head: Vec<CachedTextGalley>,
+    body: Vec<Vec<CachedTextGalley>>,
+}
 
 /// Render a conversation table inside a rounded frame with horizontal scrolling when wide.
 #[allow(clippy::too_many_arguments)]
@@ -39,38 +53,16 @@ pub fn render_table(
         return;
     }
 
-    let head_font = egui::FontId::proportional(0.72 * metrics.body_size);
-    let head_line_height = head_font.size * 1.4;
-    let font = metrics.table_font();
     let line_height = metrics.table_text_size * 1.4;
     let pad_x = metrics.table_cell_pad_x;
     let pad_y = metrics.table_cell_pad_y;
     let min_col = MIN_COLUMN_WIDTH * metrics.zoom;
-    let max_col = MAX_COLUMN_WIDTH * metrics.zoom;
 
-    let (head_galleys, body_galleys) = shape_table_galleys(
-        ui,
-        head,
-        rows,
-        col_count,
-        &head_font,
-        head_line_height,
-        &font,
-        line_height,
-        max_col - pad_x * 2.0,
-        metrics,
-        pool,
-    );
-
-    let col_widths = compute_column_widths(
-        &head_galleys,
-        &body_galleys,
-        col_count,
-        available_width,
-        pad_x,
-        min_col,
-        max_col,
-    );
+    let (galleys, col_widths) = lay_out_table(ui, head, rows, col_count, available_width, metrics, pool);
+    let TableGalleys {
+        head: head_galleys,
+        body: body_galleys,
+    } = galleys;
     let table_width: f32 = col_widths.iter().sum();
 
     let inner_width = available_width.max(min_col);
@@ -84,7 +76,7 @@ pub fn render_table(
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
 
                 if !head.is_empty() {
-                    let head_height = row_height(&head_galleys, pad_y, head_line_height);
+                    let head_height = row_height(&head_galleys, pad_y, head_font(metrics).size * 1.4);
                     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(table_width, head_height), Sense::hover());
                     paint_table_row(
                         ui,
@@ -132,95 +124,121 @@ pub fn render_table(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
-fn shape_table_galleys(
+fn head_font(metrics: &ConversationMetrics) -> egui::FontId {
+    egui::FontId::proportional(0.72 * metrics.body_size)
+}
+
+/// Shape the cells and choose the column widths. Text stays on one line while
+/// the table fits `available_width`. In a wider table only the wide columns
+/// wrap, all at the same width.
+fn lay_out_table(
     ui: &Ui,
     head: &[Vec<Inline>],
     rows: &[Vec<Vec<Inline>>],
     col_count: usize,
-    head_font: &egui::FontId,
-    head_line_height: f32,
-    font: &egui::FontId,
-    line_height: f32,
-    cell_max_w: f32,
+    available_width: f32,
     metrics: &ConversationMetrics,
     pool: &mut GalleyPool<'_>,
-) -> (
-    Vec<super::cache::CachedTextGalley>,
-    Vec<Vec<super::cache::CachedTextGalley>>,
-) {
-    let head_color = muted_text(metrics.theme);
-    let mut head_galleys = Vec::with_capacity(col_count);
+) -> (TableGalleys, Vec<f32>) {
+    let pad = metrics.table_cell_pad_x * 2.0;
+    let min_col = MIN_COLUMN_WIDTH * metrics.zoom;
+    let min_wrap = MIN_WRAP_COLUMN_WIDTH * metrics.zoom;
+    let available = available_width.max(min_col);
+
+    let widest = available.max(min_wrap);
+    let mut galleys = TableGalleys {
+        head: Vec::with_capacity(col_count),
+        body: Vec::with_capacity(rows.len()),
+    };
     for col in 0..col_count {
-        let cell = head.get(col).map_or(&[][..], Vec::as_slice);
-        let cached = pool.next_or_layout(ui, || {
-            build_inlines_job(
-                cell,
-                head_font,
-                head_color,
-                Weight::Semibold,
-                head_line_height,
-                cell_max_w,
-                metrics,
-            )
-        });
-        head_galleys.push(cached);
+        galleys
+            .head
+            .push(shape_cell(ui, head, None, col, widest - pad, metrics, pool));
     }
-
-    let mut body_galleys = Vec::with_capacity(rows.len());
     for row in rows {
-        let mut row_galleys = Vec::with_capacity(col_count);
-        for col in 0..col_count {
-            let cell = row.get(col).map_or(&[][..], Vec::as_slice);
-            let (cell_color, cell_weight) = if col == 0 {
-                (theme::FG(), Weight::Medium)
-            } else {
-                (theme::FG_SOFT(), Weight::Regular)
-            };
-            let cached = pool.next_or_layout(ui, || {
-                build_inlines_job(cell, font, cell_color, cell_weight, line_height, cell_max_w, metrics)
-            });
-            row_galleys.push(cached);
-        }
-        body_galleys.push(row_galleys);
+        let cells = (0..col_count).map(|col| shape_cell(ui, head, Some(row), col, widest - pad, metrics, pool));
+        galleys.body.push(cells.collect());
     }
 
-    (head_galleys, body_galleys)
+    let mut widths = text_widths(&galleys, col_count, pad, min_col);
+    if let Some(wrap) = shared_wrap_width(&widths, available, min_wrap) {
+        for (col, _) in widths.iter().enumerate().filter(|(_, width)| **width > wrap) {
+            galleys.head[col] = shape_cell(ui, head, None, col, wrap - pad, metrics, pool);
+            for (cells, row) in galleys.body.iter_mut().zip(rows) {
+                cells[col] = shape_cell(ui, head, Some(row), col, wrap - pad, metrics, pool);
+            }
+        }
+        widths = text_widths(&galleys, col_count, pad, min_col);
+    }
+    spread(&mut widths, available, FILL_EM * metrics.body_size);
+    (galleys, widths)
 }
 
-fn compute_column_widths(
-    head_galleys: &[super::cache::CachedTextGalley],
-    body_galleys: &[Vec<super::cache::CachedTextGalley>],
-    col_count: usize,
-    available_width: f32,
-    pad_x: f32,
-    min_col: f32,
-    max_col: f32,
-) -> Vec<f32> {
-    let mut col_widths = vec![min_col; col_count];
-    for (col, cached) in head_galleys.iter().enumerate() {
-        let natural = (cached.galley.size().x + pad_x * 2.0).clamp(min_col, max_col);
-        col_widths[col] = col_widths[col].max(natural);
-    }
-    for row in body_galleys {
-        for (col, cached) in row.iter().enumerate() {
-            let natural = (cached.galley.size().x + pad_x * 2.0).clamp(min_col, max_col);
-            col_widths[col] = col_widths[col].max(natural);
-        }
-    }
-
-    let inner_available = available_width.max(min_col);
-    let natural_total: f32 = col_widths.iter().sum();
-    if natural_total > 0.0 && natural_total < inner_available {
-        let scale = inner_available / natural_total;
-        for width in &mut col_widths {
-            *width *= scale;
-        }
-    }
-    col_widths
+/// Shape one cell of `row`, or of the head when `row` is `None`.
+fn shape_cell(
+    ui: &Ui,
+    head: &[Vec<Inline>],
+    row: Option<&Vec<Vec<Inline>>>,
+    col: usize,
+    wrap_width: f32,
+    metrics: &ConversationMetrics,
+    pool: &mut GalleyPool<'_>,
+) -> CachedTextGalley {
+    let cells = row.map_or(head, Vec::as_slice);
+    let cell = cells.get(col).map_or(&[][..], Vec::as_slice);
+    let (font, color, weight) = match (row, col) {
+        (None, _) => (head_font(metrics), muted_text(metrics.theme), Weight::Semibold),
+        (Some(_), 0) => (metrics.table_font(), theme::FG(), Weight::Medium),
+        (Some(_), _) => (metrics.table_font(), theme::FG_SOFT(), Weight::Regular),
+    };
+    let line_height = font.size * 1.4;
+    pool.next_or_layout(ui, || {
+        build_inlines_job(cell, &font, color, weight, line_height, wrap_width, metrics)
+    })
 }
 
-fn row_height(cells: &[super::cache::CachedTextGalley], pad_y: f32, min_line: f32) -> f32 {
+fn text_widths(galleys: &TableGalleys, col_count: usize, pad: f32, min_col: f32) -> Vec<f32> {
+    let mut widths = vec![min_col; col_count];
+    for cells in std::iter::once(&galleys.head).chain(&galleys.body) {
+        for (width, cell) in widths.iter_mut().zip(cells) {
+            *width = width.max(cell.galley.size().x + pad);
+        }
+    }
+    widths
+}
+
+/// The column width at which a table wider than `available` wraps, or `None`
+/// when the table fits. Columns narrower than the result keep their width.
+fn shared_wrap_width(widths: &[f32], available: f32, min_wrap: f32) -> Option<f32> {
+    if widths.iter().sum::<f32>() <= available {
+        return None;
+    }
+    let mut sorted = widths.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let mut rest = available;
+    let mut columns = f32::from(u16::try_from(sorted.len()).unwrap_or(u16::MAX));
+    for width in sorted {
+        if width * columns > rest {
+            break;
+        }
+        rest -= width;
+        columns -= 1.0;
+    }
+    Some((rest / columns.max(1.0)).floor().max(min_wrap))
+}
+
+/// Share spare width between the columns, in proportion to their text.
+fn spread(widths: &mut [f32], available: f32, fill: f32) {
+    let text: f32 = widths.iter().sum();
+    let target = (text * MAX_SPREAD).max(fill).min(available);
+    if text > 0.0 && text < target {
+        for width in widths {
+            *width *= target / text;
+        }
+    }
+}
+
+fn row_height(cells: &[CachedTextGalley], pad_y: f32, min_line: f32) -> f32 {
     let content_h = cells.iter().map(|cell| cell.galley.size().y).fold(min_line, f32::max);
     content_h + pad_y * 2.0
 }
@@ -230,7 +248,7 @@ fn paint_table_row(
     ui: &mut Ui,
     row_rect: Rect,
     col_widths: &[f32],
-    cells: &[super::cache::CachedTextGalley],
+    cells: &[CachedTextGalley],
     pad_x: f32,
     pad_y: f32,
     actions: &mut Vec<ConversationAction>,
@@ -254,5 +272,38 @@ fn paint_table_row(
             actions.push(ConversationAction::LinkClicked(url));
         }
         x += *width;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{shared_wrap_width, spread};
+
+    #[test]
+    fn only_the_wide_columns_of_a_table_that_does_not_fit_wrap() {
+        assert_eq!(shared_wrap_width(&[100.0, 200.0, 300.0], 600.0, 150.0), None);
+        // The two narrow columns keep 300 points. The two wide ones share the rest.
+        assert_eq!(
+            shared_wrap_width(&[100.0, 700.0, 200.0, 900.0], 1000.0, 150.0),
+            Some(350.0)
+        );
+        // Below the smallest useful width the table scrolls sideways.
+        assert_eq!(shared_wrap_width(&[400.0; 6], 500.0, 150.0), Some(150.0));
+    }
+
+    #[test]
+    fn spare_width_is_shared_but_the_cells_of_a_row_stay_near_each_other() {
+        let mut small = [100.0, 100.0];
+        spread(&mut small, 700.0, 972.0);
+        assert_eq!(small, [350.0, 350.0]);
+        let mut usual = [300.0, 900.0];
+        spread(&mut usual, 1600.0, 972.0);
+        assert_eq!(usual, [400.0, 1200.0]);
+        let mut very_wide = [500.0, 1500.0];
+        spread(&mut very_wide, 4500.0, 1188.0);
+        assert_eq!(very_wide, [800.0, 2400.0]);
+        let mut too_wide = [900.0, 900.0];
+        spread(&mut too_wide, 500.0, 972.0);
+        assert_eq!(too_wide, [900.0, 900.0]);
     }
 }

@@ -12,13 +12,15 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::reader::RawQuestionState;
-use crate::{AssetRef, DocumentLimits, PermissionPrompt, PermissionPromptKind, Question};
+use crate::{AssetRef, DocumentLimits, PermissionPrompt, PermissionPromptKind, Question, QuestionFocus};
 
 pub use bytes::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, DelayedWrite, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
     TerminalWritePlan, format_attachment_ref, plan_submit_bytes, sanitize_for_paste,
 };
-pub use commands::{SlashCommand, filter_slash_commands, model_command_for_agent, slash_commands_for_agent};
+pub use commands::{
+    SlashCommand, filter_slash_commands, is_slash_command, model_command_for_agent, slash_commands_for_agent,
+};
 pub use history::PromptHistory;
 
 /// Centralized size and count bounds for the conversation composer.
@@ -54,6 +56,8 @@ pub enum ComposerError {
     EmptySubmission,
     #[error("wait for the agent to finish or press Stop before sending")]
     AgentBusy,
+    #[error("Commands wait until the agent is ready. Draft kept.")]
+    CommandWhileWorking,
     #[error("Draft kept. Wait for the previous send, then try again.")]
     SubmitInProgress,
     #[error("starting the agent")]
@@ -64,6 +68,10 @@ pub enum ComposerError {
     AlternateScreenActive,
     #[error("this question card does not accept typed text; choose an option or switch to Terminal")]
     QuestionRequiresChoice,
+    #[error("choose an option first, or type your own answer")]
+    QuestionHasNoAnswer,
+    #[error("this question has an answer; remove the ticks to skip it")]
+    QuestionHasAnswer,
     #[error("choose a permission option above or press Esc to cancel")]
     PermissionRequiresChoice,
     #[error("unrecognized prompt; switch to Terminal view to respond")]
@@ -133,6 +141,7 @@ pub enum QuestionCardForm {
         tab_count: usize,
         active_tab: Option<usize>,
         has_cursor: bool,
+        focus: QuestionFocus,
     },
     /// Multi-select checkbox list with `option_count` numbered choices (`1..=option_count`).
     MultiSelect {
@@ -141,6 +150,9 @@ pub enum QuestionCardForm {
         tab_count: usize,
         active_tab: Option<usize>,
         has_cursor: bool,
+        focus: QuestionFocus,
+        /// At least one option has a tick. A typed own answer is an option with a tick.
+        is_answered: bool,
     },
     /// Review-your-answers confirmation card (`Submit answers` / `Cancel`).
     /// Never has a free-text entry.
@@ -189,6 +201,8 @@ impl QuestionCardForm {
                         tab_count,
                         active_tab,
                         has_cursor: form.cursor_number.is_some(),
+                        focus: form.focus,
+                        is_answered: form.options.iter().any(|option| option.is_checked),
                     }
                 } else {
                     let has_cursor = form
@@ -200,6 +214,7 @@ impl QuestionCardForm {
                         tab_count,
                         active_tab,
                         has_cursor,
+                        focus: form.focus,
                     }
                 }
             }
@@ -237,6 +252,8 @@ impl QuestionCardForm {
                 tab_count,
                 active_tab,
                 has_cursor: true,
+                focus: question.focus,
+                is_answered: question.options.iter().any(|option| option.selected),
             }
         } else {
             let has_cursor = question.options.iter().filter(|o| o.selected).count() == 1;
@@ -246,7 +263,94 @@ impl QuestionCardForm {
                 tab_count,
                 active_tab,
                 has_cursor,
+                focus: question.focus,
             }
+        }
+    }
+
+    /// Row under the terminal cursor. A card without option rows of its own
+    /// kind has the default.
+    #[must_use]
+    pub const fn focus(self) -> QuestionFocus {
+        match self {
+            Self::SingleSelect { focus, .. } | Self::MultiSelect { focus, .. } => focus,
+            Self::Review { .. } | Self::Queued | Self::Fallback => QuestionFocus::Choice,
+        }
+    }
+
+    /// Whether `now` can be this same multi-select question after the cursor
+    /// moved, options changed or the person's own answer was typed. The filled
+    /// own answer is one more ordinary option.
+    #[must_use]
+    pub fn is_same_multi_select(self, now: Self) -> bool {
+        match (self, now) {
+            (
+                Self::MultiSelect {
+                    option_count,
+                    tab_count,
+                    active_tab,
+                    ..
+                },
+                Self::MultiSelect {
+                    option_count: now_count,
+                    tab_count: now_tabs,
+                    active_tab: now_tab,
+                    ..
+                },
+            ) => {
+                tab_count == now_tabs
+                    && active_tab == now_tab
+                    && (option_count == now_count || self.gained_own_answer(now) || now.gained_own_answer(self))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `now` can be this same question after the cursor moved or the
+    /// person's own answer was typed.
+    #[must_use]
+    pub fn is_same_question(self, now: Self) -> bool {
+        match (self, now) {
+            (
+                Self::SingleSelect {
+                    option_count,
+                    free_text_option,
+                    tab_count,
+                    active_tab,
+                    ..
+                },
+                Self::SingleSelect {
+                    option_count: now_count,
+                    free_text_option: now_free_text,
+                    tab_count: now_tabs,
+                    active_tab: now_tab,
+                    ..
+                },
+            ) => {
+                (option_count, tab_count, active_tab) == (now_count, now_tabs, now_tab)
+                    && (now_free_text.is_none() || free_text_option == now_free_text)
+            }
+            _ => self.is_same_multi_select(now),
+        }
+    }
+
+    /// Whether `now` shows text in the own-answer row that was empty in `self`.
+    #[must_use]
+    pub fn gained_own_answer(self, now: Self) -> bool {
+        match (self, now) {
+            (
+                Self::MultiSelect {
+                    option_count,
+                    free_text_option: Some(own),
+                    ..
+                },
+                Self::MultiSelect {
+                    option_count: now_count,
+                    free_text_option: None,
+                    ..
+                },
+            ) => own == option_count + 1 && now_count == own,
+            _ => false,
         }
     }
 

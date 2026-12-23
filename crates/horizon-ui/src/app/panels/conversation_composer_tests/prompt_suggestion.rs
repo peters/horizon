@@ -17,7 +17,7 @@ use crate::conversation_composer::composer_text_edit_id;
 const SUGGESTION_TEXT: &str = "Check the afternoon tide log";
 const SUGGESTION_HINT: &str = "Tab or Space to use suggestion · Enter sends";
 
-const CLAUDE_WITH_SUGGESTION: &[u8] = b"\
+pub(super) const CLAUDE_WITH_SUGGESTION: &[u8] = b"\
 \x1b[?2004h\
 \xe2\x9d\xaf Summarize the morning harbour checks.\r\n\
 \r\n\

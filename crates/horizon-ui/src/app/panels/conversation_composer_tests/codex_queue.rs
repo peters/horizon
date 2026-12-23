@@ -52,8 +52,6 @@ fn codex_queue_without_previews_keeps_the_live_status_escape_and_stop() {
         );
         if !draft.is_empty() {
             let _ = frame(&ctx, &mut app, vec![Event::Text(draft.to_owned())]);
-            let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-            assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());
         }
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
         assert_eq!(take_writes(&writes), [b"\x1b".to_vec()], "draft {draft:?}");
@@ -258,15 +256,25 @@ fn codex_queue_keeps_the_message_and_open_key_separate_across_redraws() {
         .expect("terminal")
         .feed_static_bytes(opened.as_bytes());
     let output = wait_for_conversation(&ctx, &mut app, id, "open form", |source| {
-        source
-            .current()
-            .is_some_and(|doc| active_question(Some(&doc)).is_none())
+        active_question(source.current().as_deref()).is_some_and(|question| question.title == "Which color?")
     });
     let labels = collect_texts(&output);
-    assert_eq!(labels.iter().filter(|(s, _)| s == "Question in Terminal").count(), 1);
-    assert!(!labels.iter().any(|(s, _)| s == "Unrecognized prompt"));
+    for label in ["Which color?", "Question 1 of 2", "Gold"] {
+        assert_eq!(
+            labels.iter().filter(|(s, _)| s.ends_with(label)).count(),
+            1,
+            "{label}: {labels:?}"
+        );
+    }
+    for label in ["Unrecognized prompt", "Question in Terminal"] {
+        assert!(!labels.iter().any(|(s, _)| s == label), "{label}");
+    }
     app.execute_composer_actions(&ctx, id, vec![ComposerAction::OpenQueuedQuestions], QUEUED);
     assert!(take_writes(&writes).is_empty(), "a stale click must send nothing");
+    let output = frame(&ctx, &mut app, Vec::new());
+    let gold = find_text_rect(&output, "Gold").expect("the option").center();
+    let _ = click_at(&ctx, &mut app, gold);
+    assert_eq!(take_writes(&writes), vec![b"2".to_vec()]);
     assert_eq!(
         app.panel_render_caches.conversation_composers[&id].draft.text,
         "Keep this draft"
@@ -363,9 +371,7 @@ fn codex_queue_cancels_the_delayed_message_key_on_interrupt_or_open() {
                 .expect("terminal")
                 .feed_static_bytes(rest.as_bytes());
             let _ = wait_for_conversation(&ctx, &mut app, id, "open form", |source| {
-                source
-                    .current()
-                    .is_some_and(|doc| active_question(Some(&doc)).is_none())
+                active_question(source.current().as_deref()).is_some_and(|question| question.title == "Which color?")
             });
         }
         let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
@@ -592,7 +598,7 @@ fn codex_queue_drops_a_redraw_click_on_new_output_new_input_or_timeout() {
             let doc = source.current();
             let q = active_question(doc.as_deref());
             match case {
-                "opened" => q.is_none(),
+                "opened" => q.is_some_and(|q| q.title == "Which color?"),
                 "replaced" => q.is_some_and(|q| q.tabs.iter().any(|t| t.title == "Which drink?")),
                 _ => q.is_some_and(|q| q.prompt.as_deref() == Some("19s remaining")),
             }

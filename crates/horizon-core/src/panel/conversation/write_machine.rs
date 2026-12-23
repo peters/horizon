@@ -17,7 +17,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{
-    ComposerDraft, ComposerError, DelayedWrite, QuestionCardForm, SUBMIT_ENTER_BYTES, TerminalWritePlan,
+    AgentKind, ComposerDraft, ComposerError, DelayedWrite, QuestionCardForm, QuestionFocus, SUBMIT_ENTER_BYTES,
+    TerminalWritePlan,
 };
 
 use crate::panel::PanelId;
@@ -31,6 +32,10 @@ pub enum ExpectedPanelStates {
     /// Plain prompt submission: the agent is still idle and waiting for input
     /// (including while pasted text sits in the agent's input box).
     WaitingForInput,
+    /// A message to an agent that also takes one while it works. The turn can
+    /// start or end between the paste and the Enter; a prompt, a menu or an
+    /// exit still withholds the Enter.
+    WaitingOrWorking,
     /// Free-text answer to a parsed question card: accepts either the original
     /// parsed card form (before the terminal echoes the edit) or the named
     /// transitional [`QuestionCardForm::Fallback`] form produced by the Claude
@@ -42,14 +47,10 @@ pub enum ExpectedPanelStates {
     /// cards; `Fallback` is accepted only for the follow-up step of a
     /// free-text submit that was already validated against `initial_form`.
     FreeTextQuestionEdit { initial_form: QuestionCardForm },
-    /// Multi-select question interaction (for example toggling options with
-    /// Space/digits and then submitting with Enter): the same multi-select
-    /// card shape remains open while checkbox states update.
-    MultiSelectQuestion {
-        option_count: usize,
-        free_text_option: Option<usize>,
-        tab_count: usize,
-    },
+    /// The same question as `form`, with the terminal cursor on a `row` where
+    /// Enter submits and neither ticks nor chooses an option. The step waits a
+    /// short time for the terminal to show that row.
+    QuestionRow { form: QuestionCardForm, row: QuestionFocus },
     /// Exact single state match.
     Exact(PanelAgentState),
 }
@@ -60,8 +61,13 @@ impl ExpectedPanelStates {
     pub fn matches(self, current: PanelAgentState) -> bool {
         match self {
             Self::WaitingForInput => matches!(current, PanelAgentState::WaitingForInput),
+            Self::WaitingOrWorking => {
+                matches!(current, PanelAgentState::WaitingForInput | PanelAgentState::Working)
+            }
             Self::FreeTextQuestionEdit { initial_form } => match current {
-                PanelAgentState::QuestionOpen(form) => form == initial_form || form == QuestionCardForm::Fallback,
+                PanelAgentState::QuestionOpen(form) => {
+                    form == initial_form || form == QuestionCardForm::Fallback || is_own_answer_of(initial_form, form)
+                }
                 PanelAgentState::PermissionOpen(_)
                 | PanelAgentState::OverlayOpen
                 | PanelAgentState::WaitingForInput
@@ -70,32 +76,31 @@ impl ExpectedPanelStates {
                 | PanelAgentState::Exited
                 | PanelAgentState::AlternateScreen => false,
             },
-            Self::MultiSelectQuestion {
-                option_count,
-                free_text_option,
-                tab_count,
-            } => match current {
-                PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
-                    option_count: oc,
-                    free_text_option: ft,
-                    tab_count: tc,
-                    ..
-                }) => oc == option_count && ft == free_text_option && tc == tab_count,
-                PanelAgentState::QuestionOpen(
-                    QuestionCardForm::SingleSelect { .. }
-                    | QuestionCardForm::Review { .. }
-                    | QuestionCardForm::Queued
-                    | QuestionCardForm::Fallback,
-                )
-                | PanelAgentState::PermissionOpen(_)
-                | PanelAgentState::OverlayOpen
-                | PanelAgentState::WaitingForInput
-                | PanelAgentState::Working
-                | PanelAgentState::Starting
-                | PanelAgentState::Exited
-                | PanelAgentState::AlternateScreen => false,
-            },
+            Self::QuestionRow { form, row } => {
+                matches!(current, PanelAgentState::QuestionOpen(now) if form.is_same_question(now) && now.focus() == row)
+            }
             Self::Exact(expected) => current == expected,
+        }
+    }
+
+    /// Whether the expected state can still come: the question is open, but the
+    /// terminal does not show the cursor on the wanted row yet.
+    #[must_use]
+    pub fn can_follow(self, current: PanelAgentState) -> bool {
+        matches!(
+            (self, current),
+            (Self::QuestionRow { form, .. }, PanelAgentState::QuestionOpen(now)) if form.is_same_question(now)
+        )
+    }
+
+    /// Expectation for the delayed Enter of a message to an agent of `kind`.
+    #[must_use]
+    pub const fn for_message_enter(initial_state: PanelAgentState, kind: AgentKind) -> Self {
+        match initial_state {
+            PanelAgentState::WaitingForInput | PanelAgentState::Working if kind.accepts_message_while_working() => {
+                Self::WaitingOrWorking
+            }
+            _ => Self::for_submit_enter(initial_state),
         }
     }
 
@@ -118,6 +123,18 @@ impl ExpectedPanelStates {
         }
     }
 }
+
+/// Whether `now` is `initial` after the person's own answer was typed in it.
+fn is_own_answer_of(initial: QuestionCardForm, now: QuestionCardForm) -> bool {
+    initial.is_same_multi_select(now) && (now.focus() == QuestionFocus::OwnAnswer || initial.gained_own_answer(now))
+}
+
+/// Interval between two looks at the terminal while a step waits for its row.
+const ROW_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Time that a step waits for its row before the sequence stops. It covers a
+/// slow link to a home; a person sees the question open in the meantime.
+const ROW_WAIT_LIMIT: Duration = Duration::from_secs(3);
 
 /// One checked step in a multi-step terminal write sequence.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,6 +223,13 @@ impl CheckedWriteSequence {
     #[must_use]
     pub fn next_delay(&self) -> Option<Duration> {
         self.steps.front().map(|step| step.delay)
+    }
+
+    /// Whether the next step must look again later instead of a write or a stop.
+    fn waits_in(&self, current_state: PanelAgentState) -> bool {
+        self.steps.front().is_some_and(|step| {
+            !step.expected_states.matches(current_state) && step.expected_states.can_follow(current_state)
+        })
     }
 
     /// Validate and advance the next step against `current_state`.
@@ -322,6 +346,8 @@ pub struct DueDelayedWrite {
 struct PendingSequence {
     panel_id: PanelId,
     next_due_at: Instant,
+    /// Last moment to wait for the row of the step that is due.
+    wait_until: Instant,
     sequence: CheckedWriteSequence,
 }
 
@@ -364,6 +390,7 @@ impl DelayedTerminalWrites {
         if !matches!(
             step.expected_states,
             ExpectedPanelStates::WaitingForInput
+                | ExpectedPanelStates::WaitingOrWorking
                 | ExpectedPanelStates::Exact(PanelAgentState::QuestionOpen(QuestionCardForm::Queued))
         ) || step.bytes != SUBMIT_ENTER_BYTES
         {
@@ -380,6 +407,7 @@ impl DelayedTerminalWrites {
         self.entries.push(PendingSequence {
             panel_id,
             next_due_at: now + delay,
+            wait_until: now + delay + ROW_WAIT_LIMIT,
             sequence,
         });
     }
@@ -396,6 +424,18 @@ impl DelayedTerminalWrites {
     ) {
         let sequence = CheckedWriteSequence::from_delayed_submit(expected_state, write, restore_draft);
         self.schedule_sequence(panel_id, now, sequence);
+    }
+
+    /// Schedule the checked `steps` that follow the first write of an action,
+    /// with the draft to give back when a step is withheld.
+    pub fn schedule_steps(
+        &mut self,
+        panel_id: PanelId,
+        now: Instant,
+        steps: Vec<CheckedWriteStep>,
+        restore_draft: Option<ComposerDraft>,
+    ) {
+        self.schedule_sequence(panel_id, now, CheckedWriteSequence::from_steps(steps, restore_draft));
     }
 
     /// Schedule `write` for `panel_id` relative to `now`, recording the
@@ -458,6 +498,11 @@ impl DelayedTerminalWrites {
                 ));
                 continue;
             }
+            if now < entry.wait_until && entry.sequence.waits_in(current_state) {
+                entry.next_due_at = now + ROW_CHECK_INTERVAL;
+                remaining.push(entry);
+                continue;
+            }
             if let Some(outcome) = entry.sequence.advance(current_state) {
                 if let StepAdvanceOutcome::Write {
                     next_delay: Some(delay),
@@ -465,6 +510,7 @@ impl DelayedTerminalWrites {
                 } = &outcome
                 {
                     entry.next_due_at = now + *delay;
+                    entry.wait_until = entry.next_due_at + ROW_WAIT_LIMIT;
                     remaining.push(entry);
                 }
                 outcomes.push((panel_id, outcome));

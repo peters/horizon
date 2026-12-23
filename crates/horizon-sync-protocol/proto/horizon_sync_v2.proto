@@ -1111,6 +1111,16 @@ enum ConversationBlockKind {
   CONVERSATION_BLOCK_KIND_QUESTION = 4;
 }
 
+// Row of the terminal form that has the cursor while a question is open.
+enum ConversationQuestionFocus {
+  // An option, or a peer that does not send the row.
+  CONVERSATION_QUESTION_FOCUS_UNSPECIFIED = 0;
+  // The row for a typed answer. Digits are text there.
+  CONVERSATION_QUESTION_FOCUS_OWN_ANSWER = 1;
+  // The row that submits the answers.
+  CONVERSATION_QUESTION_FOCUS_SUBMIT = 2;
+}
+
 // Structured node variant inside a person or agent block.
 enum ConversationNodeKind {
   CONVERSATION_NODE_KIND_UNSPECIFIED = 0;
@@ -1219,6 +1229,12 @@ message ConversationQuestion {
   repeated ConversationQuestionReviewAnswer review = 6;
   bool allow_free_text = 7;
   optional uint32 active_tab = 8;
+  // An unknown value has the meaning of the unspecified value.
+  ConversationQuestionFocus focus = 9;
+  // The option under the terminal cursor. Absent when the cursor is on another
+  // row, and from a sender that does not know the cursor. A receiver can use it
+  // as proof that the question takes keys.
+  optional uint32 cursor = 10;
 }
 
 // One top-level block in a conversation document.

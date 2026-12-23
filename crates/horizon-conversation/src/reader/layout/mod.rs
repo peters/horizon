@@ -3,8 +3,11 @@
 
 pub(crate) mod tables;
 
+mod code_groups;
+mod hook_output;
 mod indented;
 mod prose_row;
+mod text_rows;
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,6 +17,7 @@ use super::input::{
     inspect_line_runs_from, is_zero_width,
 };
 use super::raw::{RawParagraph, list_item};
+use super::split_words;
 use super::stability::LayoutStability;
 use super::wrap::{WrapInfo, compute_wrap_info_with_min_width};
 
@@ -53,6 +57,28 @@ impl LayoutColors {
     }
 }
 
+/// How a program draws the code blocks of a reply.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CodeStyle {
+    /// No known rule. The colors of each row are the only evidence.
+    Colored,
+    /// The program colors only a part of its code, with the basic palette.
+    PartlyColored,
+    /// The program colors all of its code and draws a blank row around it.
+    SetApart,
+    /// Each part of a reply has its own column. The reader of the program
+    /// marked the code rows before this pass (CONV-171).
+    Columns,
+}
+
+/// What the layout pass must know about the program that wrote the rows.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LayoutRules {
+    pub allow_col0_prose: bool,
+    pub code_style: CodeStyle,
+    pub min_window_width: usize,
+}
+
 /// Run the two-pass layout normalization shared by all agent formats:
 /// frames and tables first, then prose color inference and code-block marking
 /// when any line carries ANSI styling.
@@ -64,26 +90,32 @@ pub(crate) fn mark_layout<F, T>(
     terminal_lines: &[TerminalLine],
     end: usize,
     window_base: u64,
-    allow_col0_prose: bool,
-    min_window_width: usize,
+    rules: LayoutRules,
     parse: F,
 ) -> (T, LayoutStability)
 where
     F: Fn(&[String], &LayoutColors, Option<&mut dyn FnMut(AnswerLine)>) -> T,
 {
-    let normalized = tables::mark_tables_and_frames(plain, terminal_lines, end);
+    let is_set_apart = rules.code_style == CodeStyle::SetApart;
+    let normalized = tables::mark_tables_and_frames(plain, terminal_lines, end, is_set_apart);
     let unstable_from_line = normalized
         .unstable_from_idx
         .map(|idx| window_base.saturating_add(idx as u64));
     let has_table_at_start = normalized.has_table_at_start;
-    let wrap = compute_wrap_info_with_min_width(
+    let mut wrap = compute_wrap_info_with_min_width(
         &normalized.lines,
         terminal_lines,
         end,
         Some(&normalized.in_table),
-        allow_col0_prose,
-        min_window_width,
+        rules.allow_col0_prose,
+        rules.min_window_width,
     );
+    if is_set_apart {
+        split_words::mark(&mut wrap, &terminal_lines[..end]);
+    }
+    if rules.code_style == CodeStyle::Columns {
+        wrap.follow_columns(&normalized.lines[..end], &normalized.in_table, rules.min_window_width);
+    }
     let max_line_width = wrap.max_line_width;
     let earliest_max_line_width_line = wrap
         .earliest_max_line_width_idx
@@ -125,19 +157,18 @@ where
     }
     let body: Vec<AnswerLine> = answers
         .into_iter()
-        .filter(|a| !normalized.in_table.contains(&a.index))
+        .filter(|a| !normalized.in_table.contains(&a.index) && !a.text.starts_with(CODE_MARK))
         .collect();
     let has_styled_answer_lines = !body.is_empty();
     let prov = provisional_prose_color_info(&body, terminal_lines);
-    let (marked_lines, in_code) = mark_code(
-        normalized.lines,
-        terminal_lines,
-        end,
-        &normalized.in_table,
-        &body,
-        prov.color,
-        &wrap,
-    );
+    let context = CodeContext {
+        skip: &normalized.in_table,
+        answers: body.iter().filter(|a| !a.quoted).map(|a| a.index).collect(),
+        prose_color: prov.color,
+        wrap: &wrap,
+        code_style: rules.code_style,
+    };
+    let (marked_lines, in_code) = mark_code(normalized.lines, terminal_lines, end, &context);
     let prose_lines: Vec<AnswerLine> = body.into_iter().filter(|a| !in_code.contains(&a.index)).collect();
     let (mut colors, prose_info) = resolve_prose_colors_info(&prose_lines, terminal_lines);
     colors.linked_tables = normalized.linked;
@@ -191,17 +222,6 @@ fn is_not_code_head(ch: char) -> bool {
             | '╭'
             | '╰'
     )
-}
-
-fn is_preceded_by_codex_bullet(lines: &[String], idx: usize) -> bool {
-    let start = idx.saturating_sub(2);
-    (start..idx)
-        .rev()
-        .find(|&j| !lines[j].trim().is_empty())
-        .is_some_and(|prev| {
-            let trimmed = lines[prev].trim_start_matches(' ');
-            trimmed.starts_with("• ") || trimmed.starts_with("● ")
-        })
 }
 
 struct CodeRunItem {
@@ -491,29 +511,69 @@ fn classify_marker_code_line(
     })
 }
 
+/// A row that starts with a character of the reader or with a list number is
+/// not code on its own.
+fn is_reserved_head(head: char, body: &str) -> bool {
+    is_not_code_head(head) || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'))
+}
+
+struct CodeContext<'a> {
+    skip: &'a HashSet<usize>,
+    /// Rows of the reply that are not in a quote.
+    answers: HashSet<usize>,
+    prose_color: TerminalColor,
+    wrap: &'a WrapInfo,
+    code_style: CodeStyle,
+}
+
+/// The code rows of the reply. Columns already marked them for a program that
+/// sets its code apart by columns; the colors decide for the other programs.
 fn mark_code(
+    lines: Vec<String>,
+    terminal_lines: &[TerminalLine],
+    end: usize,
+    context: &CodeContext<'_>,
+) -> (Vec<String>, HashSet<usize>) {
+    if context.code_style == CodeStyle::Columns {
+        let marked = (0..end).filter(|&row| lines[row].contains(CODE_MARK)).collect();
+        return (lines, marked);
+    }
+    mark_colored_code(lines, terminal_lines, end, context)
+}
+
+fn mark_colored_code(
     mut out: Vec<String>,
     terminal_lines: &[TerminalLine],
     end: usize,
-    skip: &HashSet<usize>,
-    answers: &[AnswerLine],
-    prose_color: TerminalColor,
-    wrap: &WrapInfo,
+    context: &CodeContext<'_>,
 ) -> (Vec<String>, HashSet<usize>) {
-    let mut in_code = HashSet::new();
-    let answer_indices: HashSet<usize> = answers.iter().filter(|a| !a.quoted).map(|a| a.index).collect();
+    let &CodeContext {
+        skip,
+        answers: ref answer_indices,
+        prose_color,
+        wrap,
+        ..
+    } = context;
+    let mut in_code = code_groups::mark_all(&mut out[..end], terminal_lines, context);
+    let text = text_rows::find(&out[..end], terminal_lines, context);
 
     let mut run = CodeRunState::default();
     let mut prose = prose_row::ProseGroups::default();
-    let mut after_codex_hook_indent: Option<usize> = None;
+    let mut hook = hook_output::HookOutput::default();
 
     for i in 0..end {
-        let marker_prefix = answer_indices
-            .contains(&i)
-            .then(|| agent_marker_prefix_len(&out[i]))
-            .flatten();
+        if text.breaks.contains(&i) {
+            run.flush(&mut out, &mut in_code);
+        }
+        // A rule of a program decided about the row before this pass.
+        if in_code.contains(&i) || text.rows.contains(&i) {
+            run.flush(&mut out, &mut in_code);
+            continue;
+        }
+        let is_answer = answer_indices.contains(&i);
+        let marker_prefix = is_answer.then(|| agent_marker_prefix_len(&out[i])).flatten();
         if let Some(marker_len) = marker_prefix {
-            after_codex_hook_indent = None;
+            hook.end();
             run.flush(&mut out, &mut in_code);
             if let Some(item) = classify_marker_code_line(i, &out[i], marker_len, &terminal_lines[i], skip, prose_color)
             {
@@ -527,7 +587,7 @@ fn mark_code(
         let body = line.trim_start_matches(' ');
         let line_indent = line.len() - body.len();
         let Some(head) = body.chars().next() else {
-            after_codex_hook_indent = None;
+            hook.end();
             if run.last_is_answer() && (run.can_bridge_blank() || run.is_candidate_start()) {
                 run.pending_blanks.push(i);
             } else {
@@ -536,36 +596,27 @@ fn mark_code(
             continue;
         };
 
-        if body.starts_with("└ ") && line_indent > 0 && line_indent <= 4 && is_preceded_by_codex_bullet(&out, i) {
-            after_codex_hook_indent = Some(line_indent);
+        if hook.owns(&out, i, body, line_indent) {
             run.flush(&mut out, &mut in_code);
             continue;
         }
-        if let Some(hook_indent) = after_codex_hook_indent {
-            if line_indent > hook_indent {
-                run.flush(&mut out, &mut in_code);
-                continue;
-            }
-            after_codex_hook_indent = None;
-        }
 
-        let reserved = is_not_code_head(head)
-            || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'));
+        let reserved = is_reserved_head(head, body);
         let in_expression = reserved
             && run.follows_colored_answer()
-            && answer_indices.contains(&i)
+            && is_answer
             && prose_row::continues_expression(body, &terminal_lines[i], prose_color);
         if body.len() == line.len()
             || skip.contains(&i)
-            || (reserved && !in_expression)
+            || (reserved && !in_expression && !text.code.contains(&i))
             || trim_spaces(line).ends_with("(ctrl+o to expand)")
         {
             run.flush(&mut out, &mut in_code);
             continue;
         }
 
-        let is_hard = run.last_idx().is_some_and(|prev| prev + 1 == i) || !wrap.is_wrapped(i);
-        if !is_hard {
+        let is_below_code = run.last_idx().is_some_and(|prev| prev + 1 == i);
+        if !is_below_code && wrap.is_wrapped(i) {
             run.flush(&mut out, &mut in_code);
             continue;
         }
@@ -580,29 +631,24 @@ fn mark_code(
         } else {
             None
         };
-        let is_below_code = run.last_idx().is_some_and(|prev| prev + 1 == i);
-        if (!is_below_code
-            && answer_indices.contains(&i)
-            && prose_row::has_action_links(&terminal_lines[i], line_indent))
-            || prose.is_prose_row(i, &out, terminal_lines, is_below_code, wrap, prose_color)
+        let context = prose_row::Context {
+            is_below_code,
+            touches_code: is_below_code && run.pending_blanks.is_empty(),
+            prose_color,
+        };
+        if (!is_below_code && is_answer && prose_row::has_action_links(&terminal_lines[i], line_indent))
+            || prose.is_prose_row(i, &out, terminal_lines, wrap, context)
         {
             run.flush(&mut out, &mut in_code);
             continue;
         }
-        run.push_indented(
-            i,
-            line_indent,
-            answer_indices.contains(&i),
-            summary.as_ref(),
-            &mut out,
-            &mut in_code,
-        );
+        run.push_indented(i, line_indent, is_answer, summary.as_ref(), &mut out, &mut in_code);
     }
     run.flush(&mut out, &mut in_code);
     indented::mark_examples(
         &mut out[..end],
         terminal_lines,
-        &answer_indices,
+        answer_indices,
         prose_color,
         &mut in_code,
     );

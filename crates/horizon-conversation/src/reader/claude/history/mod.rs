@@ -13,6 +13,7 @@ mod local_actions;
 mod local_command_wrap;
 pub(super) mod local_commands;
 pub(super) mod notices;
+mod open_notice;
 pub(super) mod position;
 pub(super) mod welcome;
 
@@ -29,7 +30,7 @@ pub(crate) use local_commands::{
     ProvedLocalCommandResultKind, is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,
     prove_claude_orphaned_model_result,
 };
-pub(crate) use notices::{claude_banner_preamble_end_after, is_proved_compacted_saved_path_line};
+pub(crate) use notices::{CompactedPathNote, claude_banner_preamble_end_after};
 pub(crate) use position::{ClaudeLinePosition, ClaudeLinePositions};
 
 pub(super) fn starts_with_col0_claude_marker(plain: &str) -> bool {

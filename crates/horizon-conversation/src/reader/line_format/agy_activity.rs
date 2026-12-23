@@ -6,13 +6,15 @@ use crate::model::{AgentKind, DocumentLimits};
 use crate::reader::agent_common::{MAX_RAIL_INDENT, MAX_RESULT_HOOK_INDENT, has_live_agy_composer};
 use crate::reader::common::{ActiveBlock, is_border, pending_preview, strip_left, trim_spaces};
 use crate::reader::input::TerminalLine;
-use crate::reader::live_status::parse_line_format_live_status;
+use crate::reader::live_status::{is_completed_summary_text, parse_line_format_live_status};
 use crate::reader::raw::RawStatus;
 
 const AGY_QUEUE_MARKER: &str = "▸ ";
 const AGY_QUEUE_HINT: &str = " (alt+m to send immediately)";
 /// Stay inside the 26-row mutable tail of the line-format incremental reader.
 const MAX_TAIL_ROWS: usize = 24;
+/// The row below a queued message while Agy hands it to the agent.
+const AGY_QUEUE_SENDING: &str = "⎿  Sending to agent...";
 const MAX_QUEUED_ENTRY_ROWS: usize = 8;
 const MAX_TIP_CONT_ROWS: usize = 2;
 
@@ -35,27 +37,36 @@ impl AgyLiveTail {
         }
         let mut cut = trim_blank_end(lines, end);
         let first = cut.saturating_sub(MAX_TAIL_ROWS);
+        let is_sending = cut > first && lines[cut - 1].trim_start() == AGY_QUEUE_SENDING;
+        if is_sending {
+            cut -= 1;
+        }
         let mut queued_previews = Vec::new();
         while cut > first
             && queued_previews.len() < DocumentLimits::MAX_QUEUED_PREVIEWS
-            && lines[cut - 1].ends_with(AGY_QUEUE_HINT)
+            // Agy 1.6.2 puts the key hint on the last entry only.
+            && (is_sending || lines[cut - 1].ends_with(AGY_QUEUE_HINT) || !queued_previews.is_empty())
         {
             let Some((entry_start, preview)) = read_queued_entry(lines, first, cut) else {
                 break;
             };
             queued_previews.push(preview);
-            cut = trim_blank_end(lines, entry_start);
+            cut = entry_start;
         }
+        if is_sending && queued_previews.is_empty() {
+            return None;
+        }
+        cut = trim_blank_end(lines, cut);
         queued_previews.reverse();
 
         let mut status = None;
         if !ended_with_completed && cut > first {
-            if let Some(tip_start) = agy_tip_start(lines, first, cut) {
-                if tip_start > first
-                    && let Some(parsed) = parse_line_format_live_status(AgentKind::Agy, &lines[tip_start - 1])
+            if let Some(below) = agy_tip_start(lines, first, cut).or_else(|| agy_task_list_start(lines, first, cut)) {
+                if below > first
+                    && let Some(parsed) = parse_line_format_live_status(AgentKind::Agy, &lines[below - 1])
                 {
                     status = Some(parsed);
-                    cut = tip_start - 1;
+                    cut = below - 1;
                 }
             } else if let Some(parsed) = parse_line_format_live_status(AgentKind::Agy, &lines[cut - 1])
                 && (!queued_previews.is_empty() || (cut >= 2 && !lines[cut - 2].is_empty()))
@@ -100,6 +111,10 @@ fn trim_blank_end(lines: &[String], mut end: usize) -> usize {
 
 fn read_queued_entry(lines: &[String], first: usize, end: usize) -> Option<(usize, String)> {
     let last = end.checked_sub(1)?;
+    if lines[last].is_empty() {
+        return None;
+    }
+    let hinted = lines[last].ends_with(AGY_QUEUE_HINT);
     let entry_min = end.saturating_sub(MAX_QUEUED_ENTRY_ROWS).max(first);
     let mut start = None;
     for idx in (entry_min..=last).rev() {
@@ -107,14 +122,15 @@ fn read_queued_entry(lines: &[String], first: usize, end: usize) -> Option<(usiz
         if idx < last && (row.is_empty() || is_border(row) || row.ends_with(AGY_QUEUE_HINT)) {
             return None;
         }
-        if is_agy_queue_start(row) {
+        if is_agy_queue_start(row, hinted) {
             start = Some(idx);
             break;
         }
-        if idx < last
-            && ["● ", "○ ", "⏺ ", "└ ", "> "]
-                .iter()
-                .any(|prefix| strip_left(row, MAX_RESULT_HOOK_INDENT).starts_with(prefix))
+        if (idx < last || !hinted)
+            && (parse_line_format_live_status(AgentKind::Agy, row).is_some()
+                || ["● ", "○ ", "⏺ ", "└ ", "> "]
+                    .iter()
+                    .any(|prefix| strip_left(row, MAX_RESULT_HOOK_INDENT).starts_with(prefix)))
         {
             return None;
         }
@@ -129,7 +145,7 @@ fn read_queued_entry(lines: &[String], first: usize, end: usize) -> Option<(usiz
             part = strip_left(part, MAX_RAIL_INDENT).strip_prefix(AGY_QUEUE_MARKER)?;
         }
         let body_before_hint = if i + 1 == slice.len() {
-            part.strip_suffix(AGY_QUEUE_HINT)?
+            part.strip_suffix(AGY_QUEUE_HINT).unwrap_or(part)
         } else {
             part
         };
@@ -151,8 +167,11 @@ fn read_queued_entry(lines: &[String], first: usize, end: usize) -> Option<(usiz
     Some((start, pending_preview(&joined, false)))
 }
 
-fn is_agy_queue_start(row: &str) -> bool {
-    strip_left(row, MAX_RAIL_INDENT).starts_with(AGY_QUEUE_MARKER)
+/// A row without the key hint can be a finished turn (`▸ Worked for 12s`).
+fn is_agy_queue_start(row: &str, hinted: bool) -> bool {
+    strip_left(row, MAX_RAIL_INDENT)
+        .strip_prefix(AGY_QUEUE_MARKER)
+        .is_some_and(|text| hinted || !is_completed_summary_text(trim_spaces(text)))
 }
 
 fn agy_tip_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
@@ -168,6 +187,22 @@ fn agy_tip_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
             return None;
         }
         idx = idx.checked_sub(1)?;
+    }
+    None
+}
+
+/// The task list that Agy 1.6 hangs below its live row. The row itself has the
+/// count of the finished tasks.
+fn agy_task_list_start(lines: &[String], first: usize, end: usize) -> Option<usize> {
+    let is_task = |text: &str| ["● ", "○ ", "✓ "].iter().any(|mark| text.starts_with(mark));
+    for idx in (first..end).rev() {
+        let row = lines[idx].trim_start();
+        if row.strip_prefix('⎿').is_some_and(|rest| is_task(rest.trim_start())) {
+            return Some(idx);
+        }
+        if !lines[idx].starts_with([' ', '\t']) || row.is_empty() {
+            return None;
+        }
     }
     None
 }

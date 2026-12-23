@@ -1,7 +1,7 @@
 //! Program controls from the full-screen transcript. The terminal has only
 //! the count and the last label for a folded group. Do not invent calls.
 
-use super::codex_status::{MAX_DETAIL_ROWS, live_status_rows, status_text};
+use super::codex_status::{MAX_DETAIL_ROWS, cut_status, live_status_rows, status_text};
 use super::{LineFormatState, is_all_dim};
 use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{is_chromatic_color, locate_codex_composer_span};
@@ -38,7 +38,7 @@ impl LiveTail {
                 queued_previews,
             });
         }
-        if !terminal[end - 1].text.starts_with("  ") {
+        if !terminal[end - 1].text.starts_with("  ") && !lines[end - 1].ends_with('…') {
             return None;
         }
         let composer = locate_codex_composer_span(terminal, lines)?;
@@ -93,7 +93,9 @@ impl LiveTail {
         let mut status = compaction(&rows[..activity_end]);
         if status.is_some() {
             cut = activity_end - 2;
-        } else if let Some(start) = status_with_detail(terminal, lines, first, first + activity_end) {
+        } else if let Some(start) = status_with_detail(terminal, lines, first, first + activity_end)
+            .or_else(|| cut_status(terminal, lines, first + activity_end, &terminal[composer.box_start]))
+        {
             status = status_text(lines, start);
             cut = start - first;
         }

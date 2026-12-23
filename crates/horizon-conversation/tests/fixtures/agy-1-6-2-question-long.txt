@@ -1,0 +1,30 @@
+[1m[34m> Use your tool for asking the user a question. Ask one question: Which plan should we follow for the[0m
+[1m[34m  synthetic migration of the example data set? Give three options, and each option label must be about 12[0m
+[1m[34m  words and each description about 40 words. Wait for my answer.[0m
+
+[37m▸ Thought for 17s, 2.1k tokens[39m
+[37m  Drafting the second migration plan risks exceeding word length limits unless verbs are tightened. Trimmi...[39m
+
+[1m[33m?[0m Which plan should we follow for the synthetic migration of the example data set?
+
+[1m[33mQuestion[0m
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[1m[39mQuestion 1/1: Which plan should we follow for the synthetic migration of the example data set?[0m
+
+[94m> 1. (Recommended) Phased dual-write synthetic migration with automated parity checks across all target tables
+— Run a staged synthetic migration writing example records to both legacy and new schemas in parallel while [39m
+[94mcontinuously validating row counts, checksums, and referential integrity. Cut over traffic only after every [39m
+[94mtable passes automated parity checks, preserving an instant rollback path.[39m
+  2. Single-pass offline bulk export and reload of the entire synthetic example dataset — Pause writes to the
+example dataset during a scheduled maintenance window, export all synthetic records in one batch, transform
+them offline, and bulk-load them into the target database. Verify schema constraints and sample queries
+afterward before reopening access to downstream consumers.
+  3. Incremental shadow-environment replay using synthetic change streams before the final production cutover
+— Stand up an isolated shadow environment seeded with a baseline snapshot of the example dataset, then
+continuously replay synthetic change-data-capture events to measure latency and catch edge cases. Promote
+the shadow database once stability targets are met over several dry-run cycles.
+  4. Write-in...
+
+  [1m[94m↑/↓[0m[90m Navigate · [1m[94menter[0m[90m Select · [1m[94mesc[0m[90m Skip[39m
+[90mesc to cancel[39m                                                [2mGemini Neon · high · [0m[33m⚑ 1 needs you[2m[39m · alt+[ agents

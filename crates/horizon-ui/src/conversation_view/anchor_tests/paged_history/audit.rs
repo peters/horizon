@@ -5,7 +5,9 @@
 //!   nav-key audit table.
 
 use egui::{Event, Pos2, Vec2};
-use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Node, Question, QuestionOption};
+use horizon_conversation::{
+    Block, BlockBody, BlockId, ConversationDocument, Node, Question, QuestionFocus, QuestionOption,
+};
 
 use crate::theme::ResolvedTheme;
 
@@ -356,6 +358,8 @@ fn visible_line_range_and_anchor_agree_at_exact_loaded_origin_seam_and_hidden_sl
             active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
+            focus: QuestionFocus::Choice,
+            cursor: None,
         }),
     };
     let hidden_doc = make_doc(vec![hidden_q], 1);
@@ -657,7 +661,7 @@ fn page_up_while_straddling_deep_reserve_never_jumps_downward() {
         ResolvedTheme::Dark,
     );
     let short_origin = short_view.top_reserve_height() + short_metrics.scroll_pad_top;
-    short_view.set_scroll_offset_y(short_origin + 80.0);
+    short_view.set_scroll_offset_y(short_origin + 63.5);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
     let _ = capture_default(&ctx, &mut clock, size, &mut short_view, &doc, short_opts);
     let short_rect = short_view.last_layout().full_rect;

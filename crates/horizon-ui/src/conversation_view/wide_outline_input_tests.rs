@@ -136,7 +136,7 @@ impl Stage {
 #[test]
 fn outline_click_puts_the_block_top_below_the_top_of_the_transcript() {
     let _guard = with_theme(ResolvedTheme::Dark);
-    let mut stage = Stage::new(401, 30, vec2(1450.0, 600.0));
+    let mut stage = Stage::new(401, 30, vec2(1680.0, 600.0));
     let (target, _, target_rect) = stage.view.outline_state().last_row_rects()[3];
 
     stage.frames(1, click_events(target_rect.center()));
@@ -162,7 +162,7 @@ fn outline_click_puts_the_block_top_below_the_top_of_the_transcript() {
 #[test]
 fn outline_click_leaves_nothing_of_the_block_before_the_target_in_view() {
     let _guard = with_theme(ResolvedTheme::Dark);
-    let mut stage = Stage::new(406, 30, vec2(1450.0, 600.0));
+    let mut stage = Stage::new(406, 30, vec2(1680.0, 600.0));
     let (target, _, target_rect) = stage.view.outline_state().last_row_rects()[3];
     let index = stage
         .doc
@@ -194,7 +194,7 @@ fn outline_click_leaves_nothing_of_the_block_before_the_target_in_view() {
 fn click_between_two_outline_rows_goes_to_the_nearer_row() {
     let _guard = with_theme(ResolvedTheme::Dark);
     for (index, upper_part) in [(3_usize, true), (4, false)] {
-        let mut stage = Stage::new(402, 30, vec2(1450.0, 600.0));
+        let mut stage = Stage::new(402, 30, vec2(1680.0, 600.0));
         let rows = stage.view.outline_state().last_row_rects().to_vec();
         let (upper, lower) = (rows[3].2, rows[4].2);
         let gap = lower.min.y - upper.max.y;
@@ -226,7 +226,7 @@ fn click_between_two_outline_rows_goes_to_the_nearer_row() {
 #[test]
 fn keyboard_focus_on_a_row_outside_the_view_scrolls_the_outline_to_it() {
     let _guard = with_theme(ResolvedTheme::Dark);
-    let mut stage = Stage::new(403, 200, vec2(1450.0, 720.0));
+    let mut stage = Stage::new(403, 200, vec2(1680.0, 720.0));
     let header = stage.view.outline_state().last_header_rect().expect("header rect");
     let outline_rect = stage.view.outline_state().last_outline_rect().expect("outline rect");
     let rows = stage.view.outline_state().last_row_rects().to_vec();
@@ -292,7 +292,7 @@ fn outline_and_column_start_on_whole_pixels_at_a_fractional_scale() {
         let mut view = ConversationView::new(404);
         let doc = make_doc(16);
         let screen = vec2(1600.0, 720.0);
-        let view_rect = Rect::from_min_size(pos2(left, 0.0), vec2(1450.0, 720.0));
+        let view_rect = Rect::from_min_size(pos2(left, 0.0), vec2(1680.0, 720.0));
         for step in 0..3_u8 {
             run_frame(&ctx, &mut view, &doc, screen, view_rect, f64::from(step) * 0.1, vec![]);
         }
@@ -310,9 +310,9 @@ fn outline_and_column_start_on_whole_pixels_at_a_fractional_scale() {
                 "{label}: the {name} starts at {px} px, which is not a whole pixel"
             );
         }
-        let unsnapped = super::style::ViewColumns::for_view(1450.0, 1.0)
+        let unsnapped = super::style::ViewColumns::for_view(1680.0, 1.0)
             .wide
-            .expect("wide at 1450 pt");
+            .expect("wide at 1680 pt");
         assert!(
             (outline_x - (left + unsnapped.outline_left)).abs() < 1.0 / scale,
             "{label}: the outline moved by one pixel or more"
@@ -327,7 +327,7 @@ fn outline_and_column_start_on_whole_pixels_at_a_fractional_scale() {
 #[test]
 fn top_inset_keeps_the_first_block_at_offset_zero() {
     let _guard = with_theme(ResolvedTheme::Dark);
-    let mut stage = Stage::new(405, 30, vec2(1450.0, 600.0));
+    let mut stage = Stage::new(405, 30, vec2(1680.0, 600.0));
     let first = stage.doc.blocks[0].id;
     let later = stage.doc.blocks[10].id;
 
@@ -348,4 +348,80 @@ fn top_inset_keeps_the_first_block_at_offset_zero() {
     stage.frames(3, vec![]);
     assert!(stage.view.scroll_offset_y().abs() < 0.01);
     assert!((stage.block_top(first) - header.min.y).abs() <= 0.5);
+}
+
+/// The first and the last row that the list shows in full.
+fn full_rows(stage: &Stage) -> (BlockId, BlockId) {
+    let outline = stage.view.outline_state();
+    let list = outline.last_outline_rect().expect("the outline is open");
+    let top = outline.last_header_rect().expect("header").max.y;
+    let mut rows = outline
+        .last_row_rects()
+        .iter()
+        .filter(|(_, _, rect)| rect.min.y >= top && rect.max.y <= list.max.y)
+        .map(|(id, _, _)| *id);
+    let first = rows.next().expect("a row in view");
+    (first, rows.next_back().unwrap_or(first))
+}
+
+#[test]
+fn at_the_end_the_outline_shows_and_marks_the_newest_turn() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut stage = Stage::new(340, 40, vec2(1680.0, 600.0));
+    let newest = BlockId::new(39 * 10 + 1);
+    assert!(stage.view.is_following_tail());
+    assert_eq!(stage.view.outline_state().last_current_row(), Some(newest));
+    assert_eq!(full_rows(&stage).1, newest);
+
+    // The composer grows, so the list gets lower.
+    stage.size.y = 500.0;
+    stage.frames(2, vec![]);
+    assert_eq!(stage.view.outline_state().last_current_row(), Some(newest));
+    assert_eq!(full_rows(&stage).1, newest);
+
+    // A new turn arrives.
+    stage
+        .doc
+        .blocks
+        .push(text_block(401, true, "Turn 40: check the tide-pool gauge."));
+    stage.doc.revision += 1;
+    stage.frames(2, vec![]);
+    assert_eq!(stage.view.outline_state().last_current_row(), Some(BlockId::new(401)));
+    assert_eq!(full_rows(&stage).1, BlockId::new(401));
+
+    // Higher up, the turn on the reading line is the current one.
+    let _ = stage
+        .view
+        .animate_scroll_to_block(BlockId::new(101), BlockAlign::TopInset);
+    stage.frames(30, vec![]);
+    assert!(!stage.view.is_following_tail());
+    assert_eq!(stage.view.outline_state().last_current_row(), Some(BlockId::new(101)));
+}
+
+#[test]
+fn at_the_end_the_person_can_scroll_the_outline() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut stage = Stage::new(341, 40, vec2(1680.0, 600.0));
+    let over = stage
+        .view
+        .outline_state()
+        .last_outline_rect()
+        .expect("outline")
+        .center();
+    let wheel = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, 300.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: egui::MouseWheelSource::Trackpad,
+    };
+    let end = stage.view.outline_state().scroll_offset_y();
+    stage.frames(1, vec![Event::PointerMoved(over)]);
+    stage.frames(20, vec![wheel]);
+    let read = stage.view.outline_state().scroll_offset_y();
+    assert!(read < end - 100.0);
+    // The panel gets lower; the mark is out of view, so the list stays.
+    stage.size.y = 500.0;
+    stage.frames(3, vec![]);
+    assert!((stage.view.outline_state().scroll_offset_y() - read).abs() < f32::EPSILON);
 }

@@ -63,7 +63,9 @@ need a real window, a real agent or two machines.
    For offline smoke runs without signed-in agent accounts, run agent panels
    with `scripts/conversation-smoke/replay_fixture.py --fixture <path>` against
    committed synthetic captures under
-   `crates/horizon-conversation/tests/fixtures/terminal/`.
+   `crates/horizon-conversation/tests/fixtures/terminal/`. For an agent that
+   changes its screen while you look at it, use `--live <scenarios>` instead of
+   `--fixture`. `--live all` runs each scenario. `--help` lists them.
 
 3. Make one workspace in the demo project.
 
@@ -903,6 +905,12 @@ that names the design.
       In a reply, change the mode row between updates.
       Check both reply paragraphs, both equal entries and the draft.
       Check that the receiver gets no input.
+  16. In a real Claude Code panel, ask for a command that runs for
+      20 seconds. While it runs, send two more messages. Expect
+      **2 queued** above the composer and no new bubble in the history.
+      Check that the list stays while the marker of the tool blinks and
+      when a tip appears below the live status. Repeat with a light
+      theme. When the command ends, the messages move to the history.
 
 ### 6.3 Drawing
 
@@ -945,14 +953,33 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   9. Set **Text size** to **Auto**.
      Result: The bubble fits the message. A long word can use several lines.
 - **CV-21** Set automatic text size. Open one turn, then a long conversation
-  with a picture, code and a table. Drag the view from 680 to 1,100, 1,680
-  and 2,400 points wide and back. The reading column measures 600, 725.5,
-  972 and 972 points respectively. Allow one point for rounding. The outline
-  and text stay centered as a group. The composer follows the text edges.
-  At 1,680 and 2,400 points, wide code and tables can use 1,080 points.
-  Keep a paragraph in view during the drag. Check both themes. Repeat at
-  80 % and 200 % text size. The column grows from 40 em to at most 54 em
-  after the outline appears. It stays within the view.
+  with a picture, code and a table. Set the view to each width in this table.
+  For code and tables, replay
+  `scripts/conversation-smoke/fixtures/wide-conversation.txt`. For a next
+  message suggestion, replay `suggestion.txt` in the same folder.
+  Result: the text column has the width in the table. Allow one point for
+  rounding. The text, the status line and the composer have the same left and
+  right edges. No side has an empty area wider than the side padding.
+
+  | View width | Text size | Text column | Outline |
+  | --- | --- | --- | --- |
+  | 320 | 15 | 275 | no |
+  | 520 | 15 | 475 | no |
+  | 800 | 18 | 746 | no |
+  | 1,200 | 18 | 1,146 | no |
+  | 1,680 | 18 | 1,311 | yes |
+  | 2,400 | 19 | 2,010.5 | yes |
+  | 3,400 | 21 | 2,969.5 | yes |
+  | 5,000 | 22 | 4,549 | yes |
+
+  Show a table with four columns, one of them with cells of about 75
+  characters. Result: at 800 and 1,200 points each column is in view and the
+  long cells wrap. At 2,400 points each cell is on one line.
+
+  Drag the panel edge slowly from 1,250 to 1,700 points and back. Result: the
+  outline opens at the left with no sudden move of the text. The lines keep
+  their breaks from 1,296 to 1,611 points. Keep a paragraph in view during the
+  drag. Check both themes. Repeat at 80 %, 150 % and 200 % text size.
 - **CV-22** Set the canvas zoom to 50 %, 100 %, 150 % and 200 %. Result: text
   is sharp at each zoom.
 - **CV-23** Check a closed tool run row `N tool calls`. Result: the row has no
@@ -1304,8 +1331,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   8. Scroll up on the away panel.
   9. Select **Jump to live**.
      Result: The panel shows the last reply again.
-  10. Repeat the first four steps on a local panel. The page stays in
-      view with **Start of conversation** at the top.
+  10. Do steps 1 to 3 again on a local panel, but do not scroll.
+      Result: the older page comes in without a scroll. The reply does not
+      move. The page stays in view with **Start of conversation** at the top.
   11. Repeat steps 1 to 4 with 24 tool calls in one group.
       Number the commands from 01 to 24.
   12. On the away desktop, select **24 tool calls** once.
@@ -1346,7 +1374,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   32. Repeat both cases with an empty input field. No action sends input to the test program.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
-  16, 17, 18 and 18 points. The text column is 431, 640, 680, 720 and 972
+  16, 17, 18 and 18 points. The text column is 431, 652, 689, 882 and 1,447
   points wide. The composer frame matches the left and right
   edges of the text column within 1 point. Show a code block with a line of 80
   characters at view widths 688, 740 and 936 points: the code block has no
@@ -1453,7 +1481,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      with its second mark.
   3. Check that the live queue still shows a single waiting card.
      An open form keeps its existing controls. A fenced example stays
-     code. Run `cargo nextest run --locked -p horizon-conversation --test
+     code. Use one sample where the answer comes directly after a tool.
+     The answer is ordinary text below the tool, not in its output and
+     not in a code box. Run `cargo nextest run --locked -p horizon-conversation --test
      codex_question_history` for the cut, mixed style and update cases.
 - **CV-130** Check the line breaks of an indented example.
   Run `cargo test -p horizon-conversation --test indented_reply`.
@@ -1987,6 +2017,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       to check slow, failed and late outcomes. Trigger a model switch
       before the key in `sync_refused_delayed_enter_keeps_the_unsent_message_and_the_next_draft`.
       The receiver gets only the paste. Both drafts remain available.
+  11. Open a permission prompt on the home and send a message from the
+      paired desktop before its panel shows the prompt (`CONV-163`).
+      Result: the message comes back to the field with the reason of the
+      home. Repeat with a new draft in the field. The new draft stays, and
+      the refused message is in the list of unsent messages.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
   image from the clipboard (repeat on a local panel and on an away mirror panel).
   Try an 11th file and a file above 20 MB. Result: each picture tile shows a
@@ -2103,8 +2138,32 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Conversation, check the count of three and the order, then let the queue
   drain. An unstyled copy of the queue hint alone cannot produce a preview.
   Result: when empty, the red **Stop** button (with the `Stop (Esc)` tooltip)
-  replaces **Send**; when a draft exists, both the red **Stop** button and a
-  disabled **Send** button stay visible. Include a picture and repeat
+  replaces **Send**; when a draft exists, both the red **Stop** button and
+  the **Send** button stay visible.
+
+  With Claude Code, Codex and Agy, look for **Agent is working · Enter
+  sends**. Press Enter. The receiver gets one paste and one Enter while the
+  agent works, and the field becomes empty. Type `/compact` and press Enter.
+  The field keeps the text, the receiver gets nothing and the line shows
+  **Commands wait until the agent is ready. Draft kept.** Run
+  `cargo nextest run -p horizon-ui -- working_send`.
+
+  Type ` now` after the refusal. The field shows `/compact now`.
+
+  Send a message of three lines with a tool that types without a pause
+  (`xdotool type --delay 0`, Shift+Enter between the lines, then Enter). Do
+  this in a panel with a long conversation. The receiver gets the three
+  complete lines in order, one time. Run
+  `cargo nextest run -p horizon-ui -- enter_order`.
+
+  Open a question with three options and keep the field empty. Type
+  `fig 2 leaf` with the same tool and no pause. The field shows `fig 2 leaf`,
+  and the receiver gets nothing. Do the same with a permission prompt and with
+  a suggestion in the prompt of the agent. Then clear the field and press `2`.
+  The receiver gets the answer `2` one time.
+
+  With another agent kind, for example Grok, **Send** is disabled.
+  Include a picture and repeat
   with a narrow panel. Look for **Not queued · Support unknown**
   between the draft and the buttons. Remove the text and leave the
   picture. The same line stays visible. Check that the field has no
@@ -2153,11 +2212,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the draft stays separate from any pending list. A fresh send delivers
   the text and both pictures once.
   On a separate test panel, use a receiver that records each input.
-  Have it show a working status immediately after the first paste.
+  Have it show a permission prompt immediately after the first paste.
   Send one line with a picture from an idle panel. Check for **Final
   Enter canceled. Check Terminal before retrying.** and the original
   draft with its picture. Use a test clock for the next run
-  (`cargo nextest run -p horizon-ui -- work_after_paste_cancels_the_final_enter`).
+  (`cargo nextest run -p horizon-ui -- prompt_after_paste_cancels_the_final_enter`).
   If a new draft and picture are in the field before the 250 ms delay
   ends, only that draft and picture stay in the field. Switch to **Terminal** and
   back. Let the receiver show an idle prompt. The notice clears.
@@ -2213,7 +2272,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   In an isolated test panel, use the screen from
   `send_after_stop_distinguishes_the_queue_edit_hint_from_a_typed_draft`.
   Keep the queue visible and type a new message in Conversation.
-  Enter during work sends nothing. Click **Stop** and keep the screen
+  Do not send it yet. Click **Stop** and keep the screen
   unchanged for two seconds. With the cursor on the first letter of
   `Press up to edit queued messages` and every later letter dim, click
   **Send**. The receiver gets only the new message and one Enter after
@@ -2232,7 +2291,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Result: the Bash card shows the command alone, the Edit card keeps unchanged
   `-` lines in neutral color, the Fetch card shows `url` and `prompt` as fields
   without key-hint chrome in the header, and the Plan card shows **Plan
-  approval** with wrapped Markdown prose and the real options. Press `1` or
+  approval** with wrapped Markdown prose and the real options. Use a command
+  that is wider than the card: the fade at its right edge stays inside the
+  command box and does not cover the options below. Press `1` or
   click an option. Result: the chosen option runs.
 - **CV-39** In Claude Code, ask for a single-question choice (`Ask · <topic>`
   with `Type something else`) and a multi-question `Ask <tabs> Submit` form
@@ -2242,17 +2303,22 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   bar shows. The multi-question card shows the tabs with the active tab
   highlighted, the `←/→ to switch` hint, the question and the options of the
   first tab. Click an option of the first tab. Result: the card shows the
-  second tab as active, and the first tab shows as answered. Click the first
+  second tab as active, and the first tab has a check mark. Click the first
   tab in the tab strip. Result: the card sends `Left` and returns to the first
   tab. Answer the remaining tabs (including option `2`). Result: the card shows
   **Review your answers** with `Submit` active, one `<tab>: <answer>` row for
   each tab, and **Submit answers** highlighted to match the terminal cursor
-  (never **Cancel**). Press `Enter` or click **Submit answers**. Result: your
+  (never **Cancel**). The choices do not repeat the answers. Press `Enter` or click **Submit answers**. Result: your
   exact answers arrive at the agent. Ask for a single-question choice again.
   Type an answer that is not one of the options into the free-text input of
   the card and press `Enter`. Result: the answer arrives at the agent, the
   input becomes empty, no error shows and the card does not change into a
-  confirmation.
+  confirmation. Ask for a form with three questions again. Double-click an
+  option of the first tab. Result: only the first tab gets an answer, and the
+  second tab waits for an answer. Ask for a single-question choice one more
+  time, set the panel to 320 by 700 points and the text size to 150 %. Result:
+  the choices wrap between words, and the card and the message field are in the
+  panel together.
 - **CV-132** Check the Codex questions that can wait (CONV-127).
   1. In the test workspace, start a local Codex panel with the stand-in
      below as its command. Use a terminal of 120 columns and 30 rows.
@@ -2352,7 +2418,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       that the draft is intact and the form appears once.
       Repeat with `--activity --no-preview --busy` on a fresh stand-in
       with a draft and with an empty field. The interrupt footer gives
-      the same result. Enter must leave the draft unsent.
+      the same result. Enter sends the draft one time, because Codex adds
+      a message to the turn that runs.
       Press Esc twice within 300 ms. Check that the stand-in shows no
       unexpected input and a draft stays intact. The captured terminal test
       `codex_queue_without_previews_keeps_the_live_status_escape_and_stop`
@@ -2434,7 +2501,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      once while the working symbol changes. Repeat with a second group
      after the countdown disappears.
      Result: a verified group opens once. The draft stays intact. The
-     person must still choose and confirm each answer in **Terminal**.
+     open form selects no answer. It is a question card (CONV-128), or
+     **Question in Terminal** when the form does not have the known layout.
+     The person must still choose each answer.
   2. Run the focused checks for the same recording with a worker read
      pending on the last layout pass.
 
@@ -2451,20 +2520,21 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-133** Check the open Codex form (CONV-128).
   1. Follow steps 1 to 5 of CV-132 with the stand-in at 120 columns.
      After **Answer**, read the end of the reply in **Conversation**.
-     The reply ends before the queue. **Question in Terminal** has `1 of 2`,
-     `Which color?`, `2. Gold` and the submit row. Scroll within the
-     card if necessary. There are no clickable choices.
-  2. Select **Open terminal view**. Check the position, choices and
-     selected row against the card. The draft stays in the composer
-     when you return to **Conversation**.
-  3. Repeat with the invented badge questions in step 9 of CV-132.
-     Answer the first in **Terminal**. Check that the submitted answer
-     survives and the next numbered form stays inside its card.
-     Finish the questions. Check the next reply and unsent draft.
-  4. Repeat step 17 of CV-132 and click **Answer**.
-     Result: **Question in Terminal** has `Which fruit?`, the choices and
-     the submit row without a position. The reply contains no queue,
-     question or status.
+     Result: the reply ends before the queue. The card has `Question 1 of
+     2`, `Which color?` and the choices as buttons. The draft stays.
+  2. Select **Terminal**. Check the question, the choices and the row with
+     the cursor against the card. Go back to **Conversation**.
+     Result: the numbers of the choices agree. The draft stays.
+  3. Repeat with the invented badge questions in step 9 of CV-132 and a real
+     Codex 0.179 agent. Choose the second choice of the first question in
+     the card. Type an own answer for the second question and push `Enter`.
+     Result: Codex shows the second choice and the own answer after `↪ Re:`.
+     No answer goes to a different question.
+  4. Repeat step 17 of CV-132 and click **Answer**. Type an own answer in
+     **Terminal** in the `Other` row, and do not submit it. Go back to
+     **Conversation**.
+     Result: the choices stay available. The card takes no second own
+     answer. The reply contains no queue, question or status.
   5. Run both regression checks.
 
      ```sh
@@ -2494,10 +2564,32 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   during the 4 seconds. Click outside the candidate window to remove focus,
   then click back inside. Result: the byte log records `ESC[O` one time on
   focus loss and `ESC[I` one time on focus regain.
-- **CV-39i** In Claude Code, ask for a multi-question form whose first question
-  is multi-select. Result: a read-only card with **Open terminal view** shows,
-  the card has no option buttons, and the tab bar does not leak into the
-  person bubble.
+- **CV-39i** In Claude Code, ask for two multi-select questions in one form.
+  Result: the card shows the two tab titles and the options of the first
+  question with check boxes. The tab bar is not in the person bubble.
+  Click two options, then **Submit**. Result: the terminal shows the same two
+  ticks and goes to the second question. No other option gets a tick. Do the
+  same for the second question, then push `1` on the review card. Result: the
+  agent repeats exactly the options that the cards showed.
+  Ask for one multi-select question. Tick one option, type an answer of your
+  own and push `Enter`. Result: the agent gets the option and the typed text.
+  Ask again. In Terminal view, move the cursor to the row `Type something
+  else`. Go back to Conversation view and click the first option. Result: the
+  option gets a tick, and the answer row stays empty.
+  In Terminal view, move the cursor to the second option. Go back to
+  Conversation view. Result: the second option has a light fill and no tick.
+  Push `Space` with an empty field. Result: the second option gets a tick.
+  Answer the question. In Terminal view, type `1. first`, push `Shift+Enter`
+  or `Ctrl+J`, and type `2. Other`. Do not send the text. Go back to
+  Conversation view. Result: no question card and no permission card shows.
+  Remove the text in Terminal view.
+  Automated checks:
+
+  ```bash
+  cargo nextest run -p horizon-conversation --test claude_question_rows
+  cargo nextest run -p horizon-core -- question_plan
+  cargo nextest run -p horizon-ui -- question_submit
+  ```
 - **CV-39j** Set the panel width to 380 points, then to 520 points. For each
   width, show a permission prompt whose second option names a long scope (for
   example `Yes, and don't ask again for commands that read files in
@@ -2521,6 +2613,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   row are not shown, and nothing is drawn outside the panel. The title of the
   card is one line. The choices show, with the selected choice in view. When
   not all choices fit, the list of choices has a visible scrollbar.
+  Make the panel 900 points high and use a question of about 160 characters.
+  Replay `scripts/conversation-smoke/fixtures/question-long.txt` for it. The
+  files `question-one.txt`, `question-several.txt` and `question-multiple.txt`
+  show the other card forms.
+  Result: the question wraps and all its text is in view. Limit: the title of a
+  card has at most four lines (CONV-110). At a panel width of 320 points and a
+  text size of 150 % or more, the title of this question can end with an
+  ellipsis. The full text is in Terminal view. Set the text size to
+  Auto and compare the panel widths 520 and 2,400 points. Result: the text, the
+  buttons and the key badges of the card are larger at 2,400 points, as the
+  text of the conversation is.
   Turn the mouse wheel on the choices. Result: the list scrolls and each
   choice can come into view.
   Do the step again with a question that has a text of three lines and six
@@ -2693,8 +2796,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   prompt is open, refuses away composer submits (bracketed pastes, split-chunk
   pastes, paired follow-up Enters within `PASTE_ENTER_GRACE`, and
   `PromptDecision::ReplyText`) with zero PTY bytes, and passes direct terminal
-  input (option digits, bare Enter, Escape, arrow keys, typed characters) and
-  non-paste input from devices without the conversation capability unchanged.
+  input (option digits, bare Enter, Escape, arrow keys, typed characters)
+  unchanged. Text of two or more characters without the
+  `direct_terminal_input` flag is a message, also from a device without the
+  conversation capability, and the home checks it (SYNC-172).
 - **CV-70** Open an agent panel in Conversation view with a code block or table
   that fills the text column. Resize the panel to 476, 700, and 936 points wide.
   At 476 points, type three lines in the composer. Result: at each width, the
@@ -2799,6 +2904,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   unavailable` row without **Open**; the unknown-kind PDF shows its file name
   and **Open**; switching to **Terminal** shows the raw terminal and releases
   image textures, and switching back to **Conversation** restores the pictures.
+  In a panel 2,400 points wide, each picture card is as wide as its picture,
+  and a small picture has a card about 650 points wide. In a panel 520 points
+  wide, each picture card fills the column. No card is an almost
+  empty box across the panel.
 - **CV-69** Start the frozen candidate binary on an isolated desktop with a
   private home and two agent panels (one wide and one narrow) that run a
   stand-in script. The script prints a synthetic picture path whose file
@@ -2926,6 +3035,91 @@ board for the run before and the run after.
      Ten identical exchanges without a redraw signal all remain visible.
      Check that each streamed prefix of the overlapping case agrees with
      a fresh read.
+- **CV-150** Measure each movement of the text (`CONV-170`).
+  1. Run
+     `cargo nextest run -p horizon-ui --success-output immediate -- conversation_jump_tests`.
+     Result: all tests pass. Each `JUMPS|` line shows a count of 0.
+  2. Set `RUST_LOG=horizon=info,horizon::conversation_scroll=trace` for the
+     candidate. Keep its log in a file.
+  3. Open a Claude Code panel of 950 by 660 points with the command
+     `scripts/conversation-smoke/replay_fixture.py` and the arguments
+     `--live redraw,compact --start-after 14`.
+     Result: the Conversation view shows 40 turns.
+  4. Before the 14 seconds end, scroll up 14 wheel steps. Move the pointer out
+     of the panel.
+     Result: **Jump to live** is in view.
+  5. Wait until the agent has printed its transcript again and has compacted it.
+     Do not touch the panel.
+     Result: the same messages stay at the same height on the screen in each
+     frame. **Jump to live** stays in view.
+  6. In the log, compare consecutive events that have `discarded=false`. The
+     value `blocks` gives the content hash and the screen position of each
+     visible message.
+     Result: after the last wheel step, no message moves more than one physical
+     pixel, and `following` stays `false`.
+  7. Click **Jump to live**.
+     Result: the newest message is in view.
+  8. Open a new panel with the arguments
+     `--live stream,tools,table,question,queue,status --start-after 14`. Do not
+     scroll.
+     Result: new text moves the older text up. No text moves down when the
+     question, the queue row, the status line or a live tool row goes away.
+     `following` stays `true`.
+  9. Do step 8 again, but scroll up 14 wheel steps before the 14 seconds end.
+     Result: no message moves.
+  10. At the end of the conversation, type six lines in the composer. Then
+      delete them.
+      Result: the text moves up when the composer grows. It does not move down
+      when the composer shrinks, if the free space below the last message is at
+      most 20 % of the message area.
+      Then type 20 lines and delete them. Keep the pointer out of the messages.
+      Result: a larger space gets smaller in one smooth move down, and at most
+      20 % of the message area stays free. Do this step again with a word
+      selected in the last reply.
+      Result: the text does not move until you remove the selection.
+      Then open a new panel with the arguments
+      `--live tall-question --start-after 14` and do not scroll.
+      Result: the high permission card opens and goes away. At most 20 % of the
+      message area stays free below the last message.
+  11. If you have recordings of terminal output, put them in one private folder.
+      Each recording has three files. `NAME.bin` has the bytes. `NAME.idx` has
+      one row for each read: the time in milliseconds, the offset and the
+      length. `NAME.json` has `cols`, `rows` and `agent` (`claude`, `codex` or
+      `agy`). Set `HORIZON_JUMP_STREAMS` to this folder and run
+      `cargo nextest run -p horizon-ui --run-ignored only --no-capture -- recorded_sessions_do_not_move_the_text`.
+      Set `HORIZON_JUMP_ONLY` to replay one recording.
+      Result: each `REPLAY|` line shows a count of 0 after the width. If you
+      have no recordings, write "not run".
+  12. Set the panel height to a larger value.
+      Result: the message area fills with text. No free space stays below the
+      last message.
+  13. Make the panel 2,700 points wide. If the minimap covers the lower right
+      corner of the panel, push Ctrl+Shift+M. Scroll up 14 wheel steps. Note
+      the first row that is completely in view.
+  14. Drag the lower right corner slowly to 1,250 points, and then back to 2,700
+      points.
+      Result: the noted message stays at the top of the view. The text size
+      changes in small steps. The outline closes and opens again without a step
+      of the text column. At the end the noted row is at its first position.
+  15. Open an agent that prints text before the person writes, in a panel of
+      1,600 points or more. Scroll up. Send the first message from a different
+      device or with the terminal of the panel.
+      Result: the outline opens one time. The row at the top of the view stays
+      in place.
+  16. Scroll up in a conversation with more than one screen of text. Note the
+      position of a row in the middle of the view. Press Ctrl+F, and then Esc.
+      Result: the find bar covers the upper text. The noted row does not move
+      when the bar opens or closes.
+  17. Scroll to the first message of the conversation.
+      Result: free space separates **No earlier messages** from the first
+      message.
+  18. Make a panel 1,600 points high with the arguments
+      `--live long-group --turns 80 --start-after 14`. The agent prints 80
+      turns, then 900 tool calls in one group, and then a reply of five lines.
+      Do not scroll.
+      Result: older messages fill the area above the tool group by themselves.
+      The reply does not move while they come in. No request repeats after the
+      panel is full.
 
 ### 6.7 Away devices
 
@@ -3067,7 +3261,17 @@ board for the run before and the run after.
   8. Connect with **View & approve** and repeat steps 1 to 3.
      Result: the notice explains that terminal input needs **Full access**.
      A key in the terminal sends no answer.
-  9. Repeat with a complete numbered question form from CV-132, then
+  9. Connect with **Full access** again. Send a message that makes the agent
+     ask for a permission after some seconds. Keep the keyboard focus in the
+     empty field. When the prompt opens, type `yp1` and look at the terminal.
+     Result: the field shows `yp1`, and the prompt stays open with the same
+     option selected. The line above the field says
+     `The agent waits for an approval in the terminal. Your draft is kept.`
+     Press `Enter`. Result: the home refuses the message, the field shows the
+     draft again and gives the reason. Type `yp1` again. Result: the text goes
+     to the field and the prompt stays open. Click in the terminal and press
+     the key for **No**. Result: the prompt closes.
+  10. Repeat with a complete numbered question form from CV-132, then
      switch to the permission prompt and back. On both roles the question
      gives **Check Terminal** when space allows. Only the permission
      request gets the approval notice. Check both tooltips at both widths.
@@ -3133,8 +3337,8 @@ board for the run before and the run after.
   page arrive. Compare the numbers just before and after the notch, then
   again after the page settles. Repeat at **200 %** and in a wider panel.
   The two views share at least one answer. Shared lines move by one
-  scroll step and stay there. If the next answer has changed, the view
-  uses the usual eviction fallback. Run
+  scroll step and stay there. If the next answer has changed, the answer
+  after it stays in place. Run
   `cargo test --locked -p horizon-ui anchor_tests::paged_history::joined_group`
   for a middle page, the first page and a changed answer.
 
@@ -3149,7 +3353,9 @@ board for the run before and the run after.
   Result: The local panel shows `"Start of conversation"` at the top.
   The mirror panel shows `"No earlier messages"` at the top.
   At 320 points and **200 %**, read both labels through the last word.
-  Check that each fits above the first message. Scroll away and return
+  Check that each fits above the first message. The space between the
+  **Why** row and the label must be as large as the space between two
+  messages. Scroll away and return
   to the top, then widen the panel. The same words must remain visible.
 
   Use a fresh local panel with 38 rows, 120 columns and a 24,000-row
@@ -3474,12 +3680,11 @@ board for the run before and the run after.
   visible, and zero bytes reach the PTY.
 - **CV-102** Open a Conversation view panel with at least 12 person messages
   (one longer than two outline lines and one containing a bidi override and a
-  control character). Check the panel at view widths 936, 1088, 1089, 1450, and
-  1816 pt at 100 % text size, and at 936 pt at 80 % text size, in dark and
-  light themes. Result: at 936 and 1088 pt (100 %), no outline shows and the
-  panel is pixel-identical to the base; at 1089, 1450, and 1816 pt (100 %) and
-  at 936 pt (80 %), the `Turns` outline sits 3 em to the left of the reading
-  column, the composer, status line, loading row, and **Jump to live** pill
+  control character). Check the panel at view widths 936, 1296, 1457, 1458, and
+  1816 pt at 100 % text size, and at 1250 pt at 80 % text size, in dark and
+  light themes. Result: at 936, 1296, and 1457 pt (100 %), no outline shows;
+  at 1458 and 1816 pt (100 %) and at 1250 pt (80 %), the `Turns` outline sits
+  at the left of the reading column, the composer, status line, loading row, and **Jump to live** pill
   align to the column, and the why strip, find bar, and vertical scroll bar
   keep the full view width. Clicking or pressing `Enter` or `Space` on a row
   smoothly scrolls that turn until the top of its message is near the line of
@@ -3494,10 +3699,18 @@ board for the run before and the run after.
   scroll bar at rest), wheel events over the empty band at its left scroll the
   transcript, dragging from an outline row does not select transcript text,
   hostile characters render as visible escapes, long rows elide after two
-  lines, and crossing the 1088 to 1089 pt step moves x only without re-laying
-  out prose or shifting the reading position. Open the why sheet and click
+  lines, and a drag from 1296 to 1611 pt moves x only, without a new line break
+  in the prose or a shift of the reading position. Open the why sheet and click
   `Go to the message`. Result: the message stops with the same small gap below
-  the why strip.
+  the why strip. Then open a panel 2,400 points wide with an agent that prints
+  a reply before the person writes. Result: no outline shows, and the text and
+  the composer fill the panel with equal padding. Send a message. Result: the
+  outline opens one time with that message, and the text moves to its right.
+  Open a conversation with more turns than the outline can show, and select
+  **Jump to live**. Result: the outline shows the newest turn and marks it with
+  the accent bar. Scroll the outline up with the wheel. Result: the outline
+  stays where you put it. Scroll it down again and type six lines in the
+  composer. Result: the newest turn stays in view in the outline.
 
 <a id="cv-105"></a>
 
@@ -3547,14 +3760,18 @@ board for the run before and the run after.
 - **CV-124** Start Codex in a Conversation view panel. Press `Shift+Tab`
   until the footer shows `Plan mode`. Send
   `Plan a label for notes.txt. Ask via request_user_input: Sand or Rock. One-line plan. No files or shell.`
-  and wait for the question. Result: the question, its options and its key
-  hints show one time, in the **Unrecognized prompt** card, and the reply
-  above the card does not show them. Press `Ctrl+F` and search for
-  `unanswered`. Result: Find reports no match in an agent message. Click
-  **Open terminal view**. Result: the terminal shows one question. Do the
-  task again with the panel at a narrow width, where the key hints fill two
-  or more lines, and with a prompt that asks two questions in one call.
-  Result: each question shows one time. Known limits: outside Plan mode
+  and wait for the question. Result: a question card shows the question and
+  its options one time, and the reply above the card does not show them.
+  Press `Ctrl+F` and search for `unanswered`. Result: Find reports no match
+  in an agent message. Switch to the Terminal view. Result: the terminal
+  shows one question. Press `Tab`. Switch to the Conversation view. Result:
+  the **Unrecognized prompt** card shows the form with the notes field. Go
+  to the Terminal view, press `Esc` and go back. Result: the question card
+  shows again. Click the second option. Result: Codex continues with that
+  answer. Do the task again with the panel at a narrow width, where the
+  options and the key hints fill two or more lines, and with a prompt that
+  asks two questions in one call. Result: each question shows one time, and
+  two tabs show which question is open. Known limits: outside Plan mode
   Codex shows the question as `Queued follow-up inputs`, a different form,
   which this step does not cover, and a header that the terminal wraps keeps the earlier
   behavior (the lines show in the reply and in the card).
@@ -3747,6 +3964,106 @@ board for the run before and the run after.
   Select **Copy** on the code block. Check that the copy contains only
   the two commands. Make the panel narrow and check the same reply.
   Repeat with each available reader and on a paired away device.
+- **CV-153** Check the start of a long Codex session (`CONV-153`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_replay_notice`.
+     Result: all tests pass.
+  2. In an isolated test panel of 90 columns, ask Codex for five replies of
+     300 short numbered lines each. Close Codex.
+  3. Start `codex resume --last` in the same panel. Open Terminal and scroll
+     to the first row.
+     Result: the notice `Earlier messages are available` is above the first
+     rows of the replay.
+  4. Open Conversation and scroll to the top.
+     Result: no block contains the notice. The first rows below it are in a
+     reply, or in a prompt of the person when the replay starts in a prompt.
+     They are not a block of code.
+  5. Change the width of the panel to 60 columns. Wait for the replay, then
+     repeat steps 3 and 4.
+     Result: the result is the same. The notice can use two rows.
+- **CV-154** Check a wide Codex table in a narrow panel (`CONV-154`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_table_records`.
+     Result: all tests pass.
+  2. In an isolated test panel of 200 columns, ask Codex for a table of four
+     garden beds with five columns. Ask for a sentence of 20 words in two of
+     the columns.
+     Result: Conversation shows one table with five columns and four rows.
+  3. Change the width of the panel to 90 columns, and then to 60 columns.
+     Open Terminal at each width.
+     Result: Terminal shows a label and a value for each field.
+  4. Open Conversation at each width.
+     Result: the table has the same columns, rows and text as in step 2. The
+     text above and below the table is not in the table.
+- **CV-155** Check paths and words with hyphens at the end of a row (`CONV-155`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_split_words`.
+     Result: all tests pass.
+  2. In an isolated test panel of 70 columns, ask Codex to write a paragraph,
+     a list and a table that contain the path
+     `/work/garden/north-side/tools/beds/water-plan/summer.ts`.
+     Result: Terminal shows the path on two or more rows in one or more places.
+  3. Open Conversation. Select the path in the paragraph, the list and the
+     table, and copy each selection.
+     Result: each copied path is equal to the path in step 2 and has no space.
+  4. Change the width of the panel to 120 columns.
+     Result: the text in Conversation does not change.
+- **CV-156** Check table records that use more than one row (`CONV-156`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test table_records`.
+     Result: all tests pass.
+  2. In an isolated test panel of 90 columns, ask Codex for a table of three
+     garden beds with three columns. Ask for a sentence of 15 words in the
+     first column and in the last column. Look at Conversation during the
+     reply.
+     Result: the table grows by one row for each bed. No row has only a part
+     of a sentence.
+  3. Do step 2 again in a Claude Code panel. Ask for different lengths of
+     the sentences.
+     Result: Claude Code shows text with vertical lines until the table is
+     complete. Then the table has one row for each bed.
+- **CV-157** Check that streamed blocks keep their kind (`CONV-157`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test text_rows`.
+     Result: all tests pass.
+  2. In an isolated test panel of 90 columns, ask Codex for a task list with
+     one completed task and one open task, below a horizontal line. Look at
+     Conversation.
+     Result: the list has one checked box and one empty box. It is not a
+     code block.
+  3. Ask Codex for a sentence that starts with `Checks:` and holds a command
+     of 80 characters with slashes in inline code. Look at Conversation
+     during the reply.
+     Result: the sentence does not become a code block at any time.
+  4. Ask Agy or Claude Code for a numbered list of 12 items with two lines
+     below each item. Look at Conversation when item 10 arrives.
+     Result: the first digit of the number does not become a paragraph below
+     the list.
+- **CV-190** Check the text above a tall Agy form (`CONV-190`).
+  1. Run `cargo nextest run --locked -p horizon-ui -- conversation_jump_tests::covered`.
+     Result: all tests pass. Each `JUMPS|` line shows a count of 0.
+  2. In an isolated test panel of 100 columns, ask Agy for a reply of 60 lines.
+     Then ask it to run a command of eight lines that needs a permission.
+     Result: the form opens. The full reply is in Conversation, and its text does
+     not move down.
+  3. Scroll up in the reply. Then select an answer.
+     Result: the text does not move when the form closes. No row of the reply is
+     missing, and no row occurs two times.
+
+- **CV-158** Check a Claude start notice without its logo (`CONV-158`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_start_notice`.
+     Result: all tests pass.
+  2. If Claude Code shows a notice such as `… · /<command> to open` below its
+     logo, make the panel 60 columns wide. Send prompts until the logo is
+     above the first row of the terminal. Look at Conversation.
+     Result: no part of the notice is a reply or a code block.
+- **CV-159** Check activity rows without their key hint (`CONV-159`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_activity_row`.
+     Result: all tests pass.
+  2. In an isolated test panel of 120 columns, ask Claude Code to read one
+     file and to run one shell command. Look at the terminal and at
+     Conversation during the work and after it.
+     Result: each row such as `Read 1 file` is a tool row, also when the
+     terminal does not show `(ctrl+o to expand)`. It is not a part of the
+     prompt or the reply.
+  3. Make the panel 50 columns wide.
+     Result: the tool rows do not change.
+
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
      away mirror, `SYNC-171`) in Conversation view where the agent waits for

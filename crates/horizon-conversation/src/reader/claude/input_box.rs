@@ -113,6 +113,13 @@ pub(crate) fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLin
     end
 }
 
+/// Claude Code paints a no-break space after the marker of its input box and an
+/// ordinary space after the cursor of an option. Only this difference tells a
+/// draft that starts with `1.` from the first option of a form.
+fn has_composer_marker(line: &str) -> bool {
+    line.starts_with("❯\u{00A0}")
+}
+
 /// Locate the `(upper_border, lower_border)` line indices of Claude Code's
 /// trailing `❯` input box, if present.
 #[must_use]
@@ -142,7 +149,8 @@ pub(crate) fn input_box_span(lines: &[String], terminal_slice: &[TerminalLine]) 
         if is_border(&lines[upper]) {
             let draft = &lines[(upper + 1)..lower];
             let first_is_active_prompt = draft.first().is_some_and(|l| l.starts_with('❯'))
-                && !is_prompt_option_line_in_list(lines, upper + 1, lower, &['❯'])
+                && (has_composer_marker(&lines[upper + 1])
+                    || !is_prompt_option_line_in_list(lines, upper + 1, lower, &['❯']))
                 && !has_shaded_prompt_bg(terminal_slice.get(upper + 1));
             let rest_is_draft = draft[1..]
                 .iter()
@@ -162,7 +170,7 @@ fn trim_borders_and_blanks_above(lines: &[String], mut end: usize, wrap: &WrapIn
 
 /// Detect a half-drawn Claude Code input box at the tail (upper border drawn
 /// above an unshaded `❯` draft, before the lower border has been rendered).
-fn unclosed_input_box_start(lines: &[String], terminal_slice: &[TerminalLine]) -> Option<usize> {
+pub(super) fn unclosed_input_box_start(lines: &[String], terminal_slice: &[TerminalLine]) -> Option<usize> {
     let tail = lines.iter().rposition(|l| !l.is_empty()).map_or(0, |i| i + 1);
     if tail < 2 {
         return None;
@@ -177,8 +185,8 @@ fn unclosed_input_box_start(lines: &[String], terminal_slice: &[TerminalLine]) -
             return None;
         }
         let first = &lines[upper + 1];
-        let first_is_unshaded_draft = (first.starts_with("❯\u{00A0}") || first.starts_with("❯ "))
-            && !is_prompt_option_line_in_list(lines, upper + 1, tail, &['❯'])
+        let first_is_unshaded_draft = (has_composer_marker(first)
+            || (first.starts_with("❯ ") && !is_prompt_option_line_in_list(lines, upper + 1, tail, &['❯'])))
             && !has_shaded_prompt_bg(terminal_slice.get(upper + 1));
         if !first_is_unshaded_draft {
             return None;

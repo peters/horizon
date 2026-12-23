@@ -44,6 +44,22 @@ pub(in crate::app::sync) struct AwayFitLease {
     pub last_input_seq: u64,
 }
 
+#[cfg(test)]
+impl crate::app::sync::SyncController {
+    /// Keep the rows and columns of a terminal, as a remote fit does.
+    pub(in crate::app) fn test_keep_terminal_size(&mut self, panel_id: PanelId, rows: u16, cols: u16) {
+        self.home_fit_leases.insert(
+            panel_id,
+            HomeFitLease {
+                original_rows: rows,
+                original_cols: cols,
+                leased_by_device_id: "test".into(),
+                leased_at: Instant::now(),
+            },
+        );
+    }
+}
+
 impl HorizonApp {
     pub(super) fn expire_home_fit_leases(&mut self, now: Instant) -> bool {
         let expired: Vec<PanelId> = self

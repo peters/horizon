@@ -18,7 +18,7 @@
 
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentInputField, ComposerDraft, ComposerError, QuestionCardForm};
+use horizon_conversation::{AgentInputField, ComposerDraft, ComposerError, ComposerLimits, QuestionCardForm};
 
 use super::composer::PanelAgentState;
 
@@ -42,6 +42,9 @@ pub const MAX_CLEAR_PRESSES_PER_ROUND: usize = 16;
 /// stopping and letting the general non-empty input-field guard protect sends.
 pub const MAX_CLEAR_ROUNDS: usize = 8;
 
+/// Messages of one turn that Stop recovery remembers.
+const MAX_QUEUED_PROMPTS: usize = 16;
+
 /// Validate whether a composer free-text submission is permitted given the
 /// panel's live `state`, the reader's observed `input_field`, and whether a
 /// Stop restored-prompt clear is currently running.
@@ -54,7 +57,7 @@ pub const MAX_CLEAR_ROUNDS: usize = 8;
 ///
 /// Returns [`ComposerError::StopClearInProgress`] while a restored prompt is
 /// being cleared, or [`ComposerError::TerminalInputNotEmpty`] when the agent
-/// is waiting for input and its terminal input field already contains text.
+/// waits for input or works and its terminal input field already contains text.
 pub const fn check_input_field_for_composer_send(
     state: PanelAgentState,
     input_field: &AgentInputField,
@@ -62,7 +65,9 @@ pub const fn check_input_field_for_composer_send(
 ) -> Result<(), ComposerError> {
     if !matches!(
         state,
-        PanelAgentState::WaitingForInput | PanelAgentState::QuestionOpen(QuestionCardForm::Queued)
+        PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::QuestionOpen(QuestionCardForm::Queued)
     ) {
         return Ok(());
     }
@@ -218,9 +223,36 @@ enum StopRecoveryPhase {
 /// the agent's own input field after Stop.
 #[derive(Clone, Debug, Default)]
 pub struct StopPromptRecovery {
-    last_sent_text: Option<String>,
-    last_sent_draft: Option<ComposerDraft>,
+    /// Messages of the current turn, oldest first: the one that started it and
+    /// those that the agent took while it worked.
+    sent: Vec<SentPrompt>,
     phase: StopRecoveryPhase,
+}
+
+#[derive(Clone, Debug)]
+struct SentPrompt {
+    text: String,
+    draft: Option<ComposerDraft>,
+}
+
+/// Join the drafts of several messages, or `None` when one has no draft or the
+/// result is over a composer limit.
+fn join_drafts(prompts: &[SentPrompt]) -> Option<ComposerDraft> {
+    let mut joined = ComposerDraft::new();
+    let mut text = String::new();
+    for (index, prompt) in prompts.iter().enumerate() {
+        let draft = prompt.draft.as_ref()?;
+        if index > 0 {
+            text.push('\n');
+        }
+        text.push_str(&draft.text);
+        joined.attachments.extend(draft.attachments.iter().cloned());
+    }
+    if joined.attachments.len() > ComposerLimits::MAX_ATTACHMENTS {
+        return None;
+    }
+    joined.set_text(text).ok()?;
+    Some(joined)
 }
 
 impl StopPromptRecovery {
@@ -228,8 +260,7 @@ impl StopPromptRecovery {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            last_sent_text: None,
-            last_sent_draft: None,
+            sent: Vec::new(),
             phase: StopRecoveryPhase::Idle,
         }
     }
@@ -240,16 +271,47 @@ impl StopPromptRecovery {
         if sent_text.trim().is_empty() {
             return;
         }
-        self.last_sent_text = Some(sent_text);
-        self.last_sent_draft = draft;
+        self.sent.clear();
+        self.note_queued_submit(sent_text, draft);
+    }
+
+    /// Record a message that the agent takes while it works. A Stop can put all
+    /// of the turn's waiting messages back into the agent's field, one per line.
+    pub fn note_queued_submit(&mut self, sent_text: String, draft: Option<ComposerDraft>) {
+        if sent_text.trim().is_empty() {
+            return;
+        }
+        if self.sent.len() >= MAX_QUEUED_PROMPTS {
+            self.sent.remove(0);
+        }
+        self.sent.push(SentPrompt { text: sent_text, draft });
         self.phase = StopRecoveryPhase::Idle;
+    }
+
+    /// The newest sent messages that together fill the agent's field with
+    /// `observed`, joined to one prompt. The composer gets one draft back, so
+    /// several messages match only when their joined draft fits its limits.
+    fn restored_prompt(&self, observed: &str) -> Option<SentPrompt> {
+        (0..self.sent.len()).rev().find_map(|start| {
+            let prompts = &self.sent[start..];
+            if let [only] = prompts {
+                return field_text_matches_sent(&only.text, observed).then(|| only.clone());
+            }
+            let texts: Vec<&str> = prompts.iter().map(|prompt| prompt.text.as_str()).collect();
+            let text = texts.join("\n");
+            if !field_text_matches_sent(&text, observed) {
+                return None;
+            }
+            let draft = Some(join_drafts(prompts)?);
+            Some(SentPrompt { text, draft })
+        })
     }
 
     /// Record that Stop / interrupt was sent to the agent at `now`, arming the
     /// bounded screen-observation window if a composer prompt was previously
     /// sent.
     pub fn note_interrupt(&mut self, now: Instant) {
-        if self.last_sent_text.is_some() {
+        if !self.sent.is_empty() {
             self.phase = StopRecoveryPhase::Observing { started_at: now };
         }
     }
@@ -314,16 +376,18 @@ impl StopPromptRecovery {
     ) -> StopRecoveryStep {
         match input_field {
             AgentInputField::NonEmpty { text, line_count } => {
-                let matches = self
-                    .last_sent_text
-                    .as_deref()
-                    .is_some_and(|sent| field_text_matches_sent(sent, text));
-                if !matches {
+                let Some(SentPrompt {
+                    text: restored_text,
+                    draft: restored_draft,
+                }) = self.restored_prompt(text)
+                else {
                     self.phase = StopRecoveryPhase::Idle;
                     return StopRecoveryStep::StoppedForeignText;
-                }
-                let restored_text = self.last_sent_text.clone().unwrap_or_default();
-                let restored_draft = self.last_sent_draft.take();
+                };
+                self.sent = vec![SentPrompt {
+                    text: restored_text.clone(),
+                    draft: None,
+                }];
                 self.phase = StopRecoveryPhase::Clearing {
                     next_check_at: now + STOP_CLEAR_OBSERVE_STEP,
                     attempts: 1,
@@ -363,9 +427,9 @@ impl StopPromptRecovery {
             }
             AgentInputField::NonEmpty { text, line_count } => {
                 let still_ours = self
-                    .last_sent_text
-                    .as_deref()
-                    .is_some_and(|sent| field_text_is_sent_prefix(sent, text));
+                    .sent
+                    .last()
+                    .is_some_and(|sent| field_text_is_sent_prefix(&sent.text, text));
                 if !still_ours {
                     self.phase = StopRecoveryPhase::Idle;
                     return StopRecoveryStep::StoppedForeignText;

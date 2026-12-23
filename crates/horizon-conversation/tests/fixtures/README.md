@@ -78,3 +78,80 @@ screen. See `CONV-127` and `CONV-128`.
 2.1.351 with two tabs, with the SGR colors of `tmux capture-pane -e`.
 The synthetic request asked for a color and a shape. The excerpt omits
 the start screen.
+
+## Claude Code 2.1.355 question rows
+
+The `claude-2-1-355-*.txt` files are question forms of Claude Code
+2.1.355 at 100 columns, with the SGR colors of `tmux capture-pane -e`.
+The synthetic requests asked for fruits and colors. The excerpts omit
+the start screen. The name tells where the terminal cursor is.
+
+- `multi-*` is one multi-select question: on an option (`open`), on the
+  empty own-answer row (`own-empty`), on the typed answer (`own-filled`),
+  after `Up` from the typed answer (`own-left`) and on the `Submit` row
+  (`submit-row`).
+- `single-own-empty` is a single-choice question with the cursor on the
+  empty own-answer row.
+- `tabs-*` is a form with two multi-select questions: the first question,
+  its typed answer, its `Next` row, the second question and the last page
+  with the answers.
+- `review-empty`, `tabs-review-empty` and `tabs-review-partial` are the last
+  page when one question, two questions or one of two questions have no answer.
+- `command-60-columns` is a permission prompt for a long shell command at 60
+  columns. The second answer has five rows.
+
+## Codex 0.179.0 questions
+
+The `codex-0-179-0-*.txt` files are screens of Codex 0.179.0 with the SGR
+colors of `tmux capture-pane -e`. The capture writes a color one time for
+many rows, so each row here repeats the color that is active at its start.
+The width is 60 columns when the name says so, and 100 columns otherwise. The
+synthetic requests asked for a color or a fruit. The excerpts omit the start
+screen.
+
+- `queue-after-message` is a waiting question directly below the message.
+- `queue-long-60-columns` is a waiting question with choices of several rows.
+- `form*` is the form after `Shift+Left`. In `form-other-*` the cursor is on
+  the `Other` row, which is empty or holds typed text of one or two rows.
+  `form-first-of-two` and `form-last-of-two` have a position row.
+  `form-answered` is the screen after the answer. See `CONV-128`.
+
+## Claude Code 2.1.355 code blocks
+
+The `claude-2-1-355-code-*.txt` files are replies of Claude Code 2.1.355 at
+120 columns, with the SGR colors of the terminal. A local test server sent
+synthetic Markdown. The excerpts omit the request and the input field.
+
+- `code-blocks` has 40 sentences, each with one code block. The languages are
+  different, and many rows have no color. See `CONV-151`.
+- `code-touching` has code blocks directly above and below text and lists.
+- `code-on-marker-row` starts with code on the marker row.
+
+## Codex 0.179.0 and Claude Code 2.1.355 text and code
+
+The files are replies at 120 columns, with the SGR colors of the terminal. A
+local test server sent synthetic Markdown. The excerpts omit the request and
+the input field. See `CONV-152`.
+
+- `codex-0-179-0-text-and-code` has paragraphs and lists with much inline
+  code directly before and after code blocks.
+- `codex-0-179-0-list-like-code` and `claude-2-1-355-list-like-code` have the
+  same reply with YAML and a diff between text and a list.
+
+## Agy 1.6.2 forms
+
+The `agy-1-6-2-*.txt` files are forms of Agy 1.6.2 with the SGR colors of
+`tmux capture-pane -e`. The width is 60 columns when the name says so, and
+100 to 120 columns otherwise. The synthetic requests asked for harmless
+commands, for edits of a scratch repository and for a choice of fruits and
+colors. The excerpts omit the start screen, and the folder is
+`/home/demo/work`. One row of the model list is omitted.
+
+- `command*`, `edit*` and `file-access*` are permission prompts. In
+  `command-amend` the text field of the first answer is open.
+- `question*`, `two-questions*` and `multi-select*` are question forms. In
+  `multi-select-own-answer` the cursor is on the `Write-in` row, and in
+  `own-answer-open` the text field of this row is open.
+- `two-questions-answered` is the history after the answers.
+- `model-menu` is the menu of `/model`, and `trust` is the question for a new
+  folder. See `CONV-160`.

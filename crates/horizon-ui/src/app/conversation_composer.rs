@@ -19,8 +19,8 @@ use horizon_core::{
     ComposerWriteOutcome, Config, InterruptDecision, InterruptPath, ModelPickerRequest, ModelSwitchDecision,
     ModelSwitchInput, OutgoingPanelAction, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP,
     STOP_POST_COOLDOWN, StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep, active_permission, active_question,
-    active_status_text, classify_interrupt_like_action, current_label, decide_model_switch, match_current_label,
-    plan_composer_action_with_gate, strip_bracketed_paste, user_home_dir,
+    active_status_text, answers_question, classify_interrupt_like_action, current_label, decide_model_switch,
+    follow_up_steps, match_current_label, plan_composer_action_with_gate, strip_bracketed_paste, user_home_dir,
 };
 
 use crate::clipboard_image::PasteDestination;
@@ -38,6 +38,7 @@ use super::panels::conversation_body::{
     queued_questions_are_current,
 };
 use super::sync::{PanelKey, SyncController};
+pub(in crate::app) use dispatch::native_paste_pending;
 
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
 
@@ -269,6 +270,13 @@ impl HorizonApp {
             && queued_questions_are_current(&self.board, &self.sync, panel_id, composer, doc)
     }
 
+    fn take_submitted_draft(&mut self, panel_id: PanelId) -> Option<horizon_conversation::ComposerDraft> {
+        self.panel_render_caches
+            .conversation_composers
+            .get_mut(&panel_id)
+            .and_then(ComposerWidgetState::take_last_submitted_draft)
+    }
+
     fn execute_pty_composer_action(
         &mut self,
         ctx: &Context,
@@ -317,14 +325,7 @@ impl HorizonApp {
         }
 
         let submit = matches!(action, ComposerAction::Submit { .. });
-        let submitted_draft = if submit {
-            self.panel_render_caches
-                .conversation_composers
-                .get_mut(&panel_id)
-                .and_then(ComposerWidgetState::take_last_submitted_draft)
-        } else {
-            None
-        };
+        let submitted_draft = submit.then(|| self.take_submitted_draft(panel_id)).flatten();
         // The link can drop after the field handles Enter but before we start the paste.
         if submit && self.sync.composer_submit_offline(panel_id) {
             self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, OFFLINE_DRAFT_NOTICE);
@@ -332,6 +333,11 @@ impl HorizonApp {
         }
         // A second paste or opening a form could change what the pending Enter submits.
         let pending = submit && self.delayed_composer_writes.has_pending_for_panel(panel_id);
+        // The keys of one answer are still on their way. Another key now would
+        // land on a row that the card does not show.
+        if answers_question(action, agent_state) && self.delayed_composer_writes.has_pending_for_panel(panel_id) {
+            return;
+        }
         let uses_queue = matches!(action, ComposerAction::OpenQueuedQuestions) || (agent_state == QUEUED && submit);
         if pending || (uses_queue && !self.can_write_to_queue(panel_id, now, current_doc.as_deref())) {
             if submit {
@@ -372,6 +378,7 @@ impl HorizonApp {
                 self.dispatch_written_composer_plan(
                     ctx,
                     panel_id,
+                    kind,
                     action,
                     agent_state,
                     current_doc.as_deref(),
@@ -389,12 +396,13 @@ impl HorizonApp {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "plan dispatch needs context, panel, action, state, doc, optional draft, write plan, and clock"
+        reason = "plan dispatch needs context, panel, kind, action, state, doc, optional draft, write plan, and clock"
     )]
     fn dispatch_written_composer_plan(
         &mut self,
         ctx: &Context,
         panel_id: PanelId,
+        kind: AgentKind,
         action: &ComposerAction,
         agent_state: PanelAgentState,
         current_doc: Option<&ConversationDocument>,
@@ -413,7 +421,7 @@ impl HorizonApp {
             || interrupt_path == Some(InterruptPath::ComposerWhileWorking)
             || (interrupt_path.is_some() && agent_state == QUEUED);
         let draft = submitted_draft.as_ref().filter(|_| {
-            matches!(agent_state, PanelAgentState::WaitingForInput | QUEUED)
+            (agent_state.can_send_to(Some(kind)) || agent_state == QUEUED)
                 && plan
                     .follow_up
                     .as_ref()
@@ -452,12 +460,14 @@ impl HorizonApp {
             }
             return;
         }
-        if matches!(action, ComposerAction::Submit { .. }) && agent_state == PanelAgentState::WaitingForInput {
+        if matches!(action, ComposerAction::Submit { .. }) && agent_state.can_send_to(Some(kind)) {
             let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
-            self.stop_prompt_recoveries
-                .entry(panel_id)
-                .or_default()
-                .note_composer_submit(sent_text, submitted_draft.clone());
+            let recovery = self.stop_prompt_recoveries.entry(panel_id).or_default();
+            if agent_state == PanelAgentState::Working {
+                recovery.note_queued_submit(sent_text, submitted_draft.clone());
+            } else {
+                recovery.note_composer_submit(sent_text, submitted_draft.clone());
+            }
         }
         if is_interrupt {
             self.delayed_composer_writes.cancel_panel(panel_id);
@@ -470,20 +480,17 @@ impl HorizonApp {
             }
         }
         if let Some(follow_up) = plan.follow_up {
+            let steps = follow_up_steps(action, kind, agent_state, follow_up);
             if agent_state == QUEUED
                 && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
             {
                 composer.note_queued_submit();
             }
-            let delay = follow_up.delay;
-            self.delayed_composer_writes.schedule_submit_with_draft(
-                panel_id,
-                agent_state,
-                now,
-                follow_up,
-                submitted_draft,
-            );
-            ctx.request_repaint_after(delay);
+            self.delayed_composer_writes
+                .schedule_steps(panel_id, now, steps, submitted_draft);
+            if let Some(delay) = self.delayed_composer_writes.next_due_delay(now) {
+                ctx.request_repaint_after(delay);
+            }
         }
         ctx.request_repaint();
     }
@@ -605,11 +612,10 @@ impl HorizonApp {
         if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
             if let Some(draft) = submitted_draft {
                 composer.restore_draft_if_empty(draft);
-            } else if let ComposerAction::Submit { text, .. } = action
-                && composer.draft.is_empty()
-                && !text.is_empty()
-            {
-                let _ = composer.draft.set_text(text.clone());
+            } else if let ComposerAction::Submit { text, .. } = action {
+                let mut draft = horizon_conversation::ComposerDraft::new();
+                let _ = draft.set_text(text.clone());
+                composer.restore_draft_if_empty(draft);
             }
             composer.set_send_refusal(err.to_string(), agent_state);
         }
@@ -703,11 +709,15 @@ impl HorizonApp {
                     ctx.request_repaint();
                 }
                 StepAdvanceOutcome::Aborted { reason, restore_draft } => {
+                    let refusal = self.waiting_delivery_refusal(panel_id);
                     self.cancel_delivery(panel_id);
                     self.keep_unwritten_draft(ctx, panel_id, restore_draft);
                     let live_state = live_panel_agent_state_from_board(&self.board, &self.sync, panel_id, now);
                     if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                        composer.set_canceled_enter(&reason, live_state);
+                        match refusal {
+                            Some(refusal) => composer.set_submit_error(refusal),
+                            None => composer.set_canceled_enter(&reason, live_state),
+                        }
                     }
                     ctx.request_repaint();
                 }

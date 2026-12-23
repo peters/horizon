@@ -5,14 +5,14 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::{CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, TokenClass};
+use crate::{AgentKind, CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, QuestionFocus, TokenClass};
 
 use super::claude::history::is_muted_fg;
 use super::input::{
     CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
 };
 use super::layout::{CODE_MARK, QUOTE_BAR, preferred_prose_color, prose_word_starts_runs};
-use super::wrap::{is_pipe_table_row, list_marker_display_width, reply_marker_body};
+use super::wrap::{LONE_BULLET, is_pipe_table_row, list_marker_display_width, reply_marker_body};
 
 /// Raw conversation document emitted by a terminal reader pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -121,6 +121,10 @@ pub struct RawParagraph {
     pub text: String,
     /// End of a marked opening row. A wrapped continuation cancels this boundary.
     pub(crate) opening_row_end: Option<NonZeroUsize>,
+    /// Level of a heading that the program painted without a marker.
+    pub(crate) painted_heading: Option<u8>,
+    /// The program paints `[✓]` and `[ ]` in the place of a bullet.
+    pub(crate) painted_tasks: bool,
     prose_color: Option<TerminalColor>,
     spans: Vec<ParagraphSpan>,
     code_tokens: Vec<CodeToken>,
@@ -148,6 +152,8 @@ impl RawParagraph {
             list_content_column: list_marker_display_width(&text),
             text,
             opening_row_end: None,
+            painted_heading: None,
+            painted_tasks: false,
             prose_color,
             spans: Vec::new(),
             code_tokens: Vec::new(),
@@ -409,14 +415,30 @@ impl RawParagraph {
         &self.code_tokens
     }
 
+    /// A program can draw a task as a box without a bullet. The box and its
+    /// space then have a color of their own. A box in plain text is text.
+    pub(crate) fn has_painted_task(&self, line_start: usize) -> bool {
+        matches!(self.painted_head(line_start), Some("☑" | "☐"))
+    }
+
+    /// The first part of a line, when this part alone has a color.
+    pub(crate) fn painted_head(&self, line_start: usize) -> Option<&str> {
+        let span = self.spans.iter().find(|span| span.range.start == line_start)?;
+        (span.style == InlineStyle::CODE).then(|| self.text[span.range.clone()].trim_end())
+    }
+
     /// Only override the paragraph boundary for an indented marker after
     /// another item. A heading or an outdented row ends the active parent.
-    pub(super) fn list_boundary(&self, plain: &str) -> Option<bool> {
+    pub(super) fn list_boundary(&self, plain: &str, kind: AgentKind) -> Option<bool> {
         let text = plain.strip_prefix("   ")?.trim_start_matches(' ').trim_end();
-        if !is_list_marker(text)
+        if item_marker_width(text, kind).is_none()
             || self.text.starts_with([CODE_MARK, QUOTE_BAR])
             || self.text.len() + 1 + text.len() > ReaderLimits::MAX_TEXT_BYTES
-            || !self.text.rsplit('\n').next().is_some_and(is_list_marker)
+            || self
+                .text
+                .rsplit('\n')
+                .next()
+                .is_none_or(|row| item_marker_width(row, kind).is_none())
         {
             return None;
         }
@@ -425,13 +447,15 @@ impl RawParagraph {
 
     /// Keep terminal columns separate from the trimmed text used for styled
     /// spans and wrapping. Only a complete, separate list row has a column.
-    pub(crate) fn record_list_indent(&mut self, plain: &str) {
+    /// Agy puts a wrapped row left of the item text, which does not end the item.
+    pub(crate) fn record_list_indent(&mut self, plain: &str, kind: AgentKind) {
         let body = plain.trim_start_matches(' ');
         let indent = (plain.len() - body.len()).saturating_sub(2);
-        let Some(width) = list_marker_display_width(body) else {
+        let Some(width) = item_marker_width(body, kind) else {
             if self
                 .list_content_column
                 .is_some_and(|column| indent < column || is_heading(body))
+                && !(kind == AgentKind::Agy && self.is_joined(body.trim_end()))
             {
                 self.list_content_column = None;
             }
@@ -466,6 +490,13 @@ impl RawParagraph {
         if indent > 0 {
             self.list_indents.push((offset, column));
         }
+    }
+
+    /// Whether the last row of the text is a wrapped part of the row above it.
+    fn is_joined(&self, row: &str) -> bool {
+        self.text
+            .strip_suffix(row)
+            .is_some_and(|above| !above.is_empty() && !above.ends_with('\n'))
     }
 
     pub(crate) fn list_indent(&self, line_start: usize) -> usize {
@@ -822,6 +853,12 @@ fn is_heading(text: &str) -> bool {
     (1..=6).contains(&(text.len() - title.len())) && (title.is_empty() || title.starts_with([' ', '\t']))
 }
 
+/// The width of the marker of a list row. Only Agy leaves a bullet alone.
+fn item_marker_width(body: &str, kind: AgentKind) -> Option<usize> {
+    let lone = kind == AgentKind::Agy && body.trim_end() == LONE_BULLET;
+    if lone { Some(2) } else { list_marker_display_width(body) }
+}
+
 fn is_list_marker(text: &str) -> bool {
     list_marker_display_width(text).is_some()
 }
@@ -902,7 +939,22 @@ pub struct RawQuestionForm {
     /// One-based option number currently marked by the terminal cursor (`❯`),
     /// or `None` when the cursor row cannot be determined with certainty.
     pub cursor_number: Option<usize>,
+    /// Kind of row under the terminal cursor.
+    pub focus: QuestionFocus,
     pub review: Option<RawQuestionReview>,
+}
+
+impl RawQuestionForm {
+    /// The form that asks to submit the given answers. `review` is absent when
+    /// the reader cannot prove its answer rows.
+    pub(crate) fn is_review(&self) -> bool {
+        self.review.is_some()
+            || matches!(self.options.as_slice(), [submit, cancel] if is_review_options(&submit.label, &cancel.label))
+    }
+}
+
+pub(crate) fn is_review_options(first: &str, second: &str) -> bool {
+    first == "Submit answers" && second == "Cancel"
 }
 
 fn sgr_to_token_class(fg: TerminalColor, attributes: CellAttributes) -> Option<TokenClass> {

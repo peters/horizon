@@ -87,7 +87,9 @@ fn paged_prepend_with_top_reserve_keeps_anchor_exact_px_and_zero_idle_repaints()
     assert!(reserve_before > 1_000.0, "expected positive top reserve");
 
     // Scroll into the middle of the loaded tail (away from bottom and top reserve).
-    let mid_offset = reserve_before + 1_800.01;
+    // Part of a pixel, on the 1/32 pt grid: beside a rounding edge of that grid the precision of
+    // f32 in a list of 1000 blocks decides the painted row.
+    let mid_offset = reserve_before + 1_800.25;
     view.set_scroll_offset_y(mid_offset);
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &tail_doc, opts);
     let settled = capture_default(&ctx, &mut clock, size, &mut view, &tail_doc, opts);
@@ -464,7 +466,7 @@ fn scrollbar_estimate_recalibrates_on_layout_inputs_change_and_keeps_anchor_stab
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &doc, opts);
     let px_per_row_1x = view.virtual_list.scrollbar_estimate().px_per_row();
     let reserve_1x = view.top_reserve_height();
-    view.set_scroll_offset_y(reserve_1x + 1_200.0);
+    view.set_scroll_offset_y(reserve_1x + 1_216.5);
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &doc, opts);
     let settled_1x = capture_default(&ctx, &mut clock, size, &mut view, &doc, opts);
     let anchor_1x = settled_1x.output.first_visible_block.expect("anchor block at 1x");
@@ -518,7 +520,7 @@ fn assert_short_reserve_case(
 ) {
     let ctx = test_ctx();
     let mut clock = SteppedClock::new();
-    let size = Vec2::new(860.0, 640.0);
+    let size = Vec2::new(860.0, 766.0);
     let mut view = ConversationView::new(salt);
 
     let tail_doc = make_doc(make_uniform_blocks(500, 80, 2), 1);
@@ -539,7 +541,7 @@ fn assert_short_reserve_case(
     let reserve = view.top_reserve_height();
     let scroll_h = view.last_scroll_rect().height();
     assert!(
-        reserve > 0.0 && reserve + 18.0 * zoom < scroll_h - 40.0,
+        reserve > 0.0 && reserve + 44.5 * zoom < scroll_h - 40.0,
         "{label}: expected short top reserve < viewport (reserve={reserve}, scroll_h={scroll_h})"
     );
 

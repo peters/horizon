@@ -366,6 +366,13 @@ pub(in crate::app) struct SyncPromptBarOutcome {
     pub(in crate::app) consumed_keyboard: bool,
 }
 
+#[cfg(test)]
+impl super::SyncController {
+    pub(in crate::app) fn notice_text(&self) -> Option<&str> {
+        self.notice.as_ref().map(|(text, _)| text.as_str())
+    }
+}
+
 impl HorizonApp {
     /// Measures mirrored head inputs for `HeadLayout`. Returns `None` with zero
     /// allocations or text layout for local (non-mirrored) panels.

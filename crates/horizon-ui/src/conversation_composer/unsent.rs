@@ -6,6 +6,7 @@ use egui::{Align2, CursorIcon, Event, FontId, Id, Key, Role, Sense, TextEdit, Ui
 use horizon_conversation::{ComposerDraft, ComposerLimits};
 
 use super::ComposerWidgetState;
+use super::delivery::Target;
 use super::input::{return_focus_to_composer, set_cursor_to_end};
 use super::paint::CTRL_SIZE;
 use crate::theme;
@@ -23,8 +24,9 @@ impl UnsentDrafts {
         self.0.is_empty()
     }
 
-    pub(super) fn full(&self) -> bool {
-        self.0.len() >= ComposerLimits::MAX_HISTORY_ENTRIES
+    /// `outstanding` messages can still come back and need a place.
+    pub(super) fn full(&self, outstanding: usize) -> bool {
+        self.0.len() + outstanding >= ComposerLimits::MAX_HISTORY_ENTRIES
     }
 }
 
@@ -46,6 +48,22 @@ fn incoming_edit(ctx: &egui::Context) -> bool {
 }
 
 impl ComposerWidgetState {
+    /// Restore a previously submitted [`ComposerDraft`] (text and attachments)
+    /// when the field is still empty so typed text is never lost silently.
+    pub fn restore_draft_if_empty(&mut self, draft: ComposerDraft) {
+        if self.draft.is_empty() && !draft.is_empty() {
+            self.draft = draft;
+            self.caret_to_end = true;
+        }
+    }
+
+    /// The next typed character must follow the text that came back.
+    pub(super) fn place_caret_after_restored_text(&mut self, ctx: &egui::Context, text_edit_id: Id) {
+        if std::mem::take(&mut self.caret_to_end) {
+            set_cursor_to_end(ctx, text_edit_id, &self.draft.text);
+        }
+    }
+
     pub(crate) fn keep_after_canceled_enter(&mut self, ctx: &egui::Context, pasting: bool, draft: ComposerDraft) {
         if draft.is_empty() {
             return;
@@ -56,7 +74,18 @@ impl ComposerWidgetState {
             // Each submit reserves one place before the paste. No other event adds a draft.
             self.unsent.0.push_back(draft);
         } else {
-            self.draft = draft;
+            self.restore_draft_if_empty(draft);
+        }
+    }
+
+    /// Give back the messages that the home of a mirrored panel refused, with its reason.
+    /// `pasting` says that the system still brings the text of a paste.
+    pub(crate) fn take_back_refused(&mut self, ctx: &egui::Context, pasting: bool, target: Option<Target<'_>>) {
+        for refused in self.deliveries.take_refused(target) {
+            if let Some(draft) = refused.draft {
+                self.keep_after_canceled_enter(ctx, pasting, draft);
+            }
+            self.set_submit_error(refused.reason);
         }
     }
 
@@ -93,7 +122,7 @@ impl ComposerWidgetState {
         });
         if simultaneous {
             super::input::consume_key_event(ctx, Key::Enter);
-            self.waiting_for_enter_release = true;
+            self.enter.wait_for_release = true;
         }
     }
 
@@ -296,7 +325,7 @@ mod tests {
         assert_eq!(actions.len(), 0);
         assert_eq!(state.history.len(), 0);
         assert_eq!(state.draft, draft("East"));
-        assert!(state.unsent.full());
+        assert!(state.unsent.full(0));
         state.draft = ComposerDraft::new();
         assert!(state.rotate_unsent_drafts(&ctx, Id::unique("field"), Direction::Next));
         assert_eq!(state.draft, draft("0"));

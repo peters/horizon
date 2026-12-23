@@ -5,27 +5,38 @@
 //!
 //! While the view does not follow the tail, the anchor block stays at the same
 //! screen pixel across any document or layout change in the same frame; while
-//! it follows the tail, the bottom stays at the bottom.
+//! it follows the tail, new text moves older text up, and a shorter end leaves
+//! free space below the last block (`tail_slack`) instead of moving text down.
+//!
+//! The anchor is the text and not its line number: when a [`BlockId`] does not
+//! continue, `surviving_anchor` finds the message by content and neighbours.
 //!
 //! One anchor type ([`ScrollAnchor`]) and one capture/restore rule
 //! ([`VirtualListState::capture_anchor`] / [`VirtualListState::restore_anchor`])
 //! govern every cause:
 //! - a new document revision;
 //! - blocks prepended above the viewport;
-//! - blocks evicted above the viewport (if the anchor block itself is evicted,
-//!   the scroll position resets to the top);
+//! - blocks evicted above the viewport (if the anchor block is evicted and no
+//!   message near it survives, the scroll position resets to the top);
 //! - a height change above the viewport (first measurement, picture decode or
 //!   failure, streaming text growth above, or tool-run toggle above);
-//! - a layout-context change (identified exclusively by [`LayoutInputs`] and
-//!   restored by `within_fraction` once measured);
+//! - a layout-context change (identified exclusively by [`LayoutInputs`]): the
+//!   first complete block near the top keeps its pixel, and a larger part of a
+//!   cut block is restored by `within_fraction` once measured (`reading_row`);
+//! - another row above the list, which moves the top of the list;
 //! - a viewport height change (composer growth or panel resize).
 
 mod estimate;
+mod reading_row;
 mod scroll_pins;
 mod scroll_state;
 mod slots;
+mod surviving_anchor;
+mod tail_slack;
 
 pub use scroll_state::ScrollFrameFinish;
+pub use surviving_anchor::PlaceFit;
+pub(super) use tail_slack::{REDRAW_SECONDS, SpaceMotion};
 
 use horizon_conversation::BlockId;
 
@@ -106,6 +117,8 @@ pub struct BlockSlot {
     pub y_start: f32,
     pub height: f32,
     pub measured: bool,
+    /// The height that `virtual_list/estimate.rs` gives for this content.
+    pub estimate: f32,
     pub has_embed: bool,
     pub embed_height_sum: f32,
 }
@@ -138,6 +151,8 @@ pub struct VirtualListState {
     last_hide_trailing_question: bool,
     last_expand_tool_runs_by_default: bool,
     loaded_height: f32,
+    tail_slack: tail_slack::TailSlack,
+    reading_row: reading_row::ReadingRow,
     follow_tail: bool,
     scroll_offset_y: f32,
     last_actual_scroll_y: Option<f32>,
@@ -171,6 +186,8 @@ impl Default for VirtualListState {
             last_hide_trailing_question: false,
             last_expand_tool_runs_by_default: false,
             loaded_height: 0.0,
+            tail_slack: tail_slack::TailSlack::default(),
+            reading_row: reading_row::ReadingRow::default(),
             follow_tail: true,
             scroll_offset_y: 0.0,
             last_actual_scroll_y: None,
@@ -256,12 +273,12 @@ impl VirtualListState {
         self.loaded_height
     }
 
-    /// Combined virtual content height (`top_reserve_height + loaded_height`).
+    /// Combined virtual content height (`top_reserve_height + loaded_height + tail_slack`).
     #[must_use]
     pub fn total_height(&self) -> f32 {
         #[allow(clippy::cast_possible_truncation)]
         {
-            (f64::from(self.top_reserve_height()) + f64::from(self.loaded_height)) as f32
+            (f64::from(self.top_reserve_height()) + f64::from(self.loaded_height) + f64::from(self.tail_slack())) as f32
         }
     }
 

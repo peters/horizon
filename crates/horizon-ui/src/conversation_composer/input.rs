@@ -9,7 +9,7 @@ use egui::{
     text::{CCursor, CCursorRange, CharIndex},
 };
 use horizon_conversation::{
-    AgentState, ComposerError, ComposerKey, ComposerLimits, ImageAttachmentData, PermissionPromptForm,
+    AgentKind, AgentState, ComposerError, ComposerKey, ComposerLimits, ImageAttachmentData, PermissionPromptForm,
     PermissionPromptKind, QuestionCardForm, truncate_str_to_byte_limit,
 };
 use horizon_core::PanelAgentState;
@@ -90,7 +90,10 @@ impl ComposerWidgetState {
         let hold = offline
             .map(|message| SubmitHold::Offline { message, pasting })
             .or(pasting.then_some(SubmitHold::Pasting))
-            .or(self.unsent.full().then_some(SubmitHold::DraftsFull));
+            .or(self
+                .unsent
+                .full(self.deliveries.outstanding())
+                .then_some(SubmitHold::DraftsFull));
         if self.submit_hold == Some(SubmitHold::Pasting)
             && self.submit_hold != hold
             && self.submit_error() == Some(SubmitHold::Pasting.message())
@@ -639,7 +642,10 @@ pub(super) fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
 const WORKING_DRAFT_NOTICE: &str = "Not queued. Wait for Send.";
 
 /// This attempt came from the field, before any paste or delayed key.
-pub(super) fn blocked_send_message(panel_state: PanelAgentState) -> Option<String> {
+pub(super) fn blocked_send_message(panel_state: PanelAgentState, kind: Option<AgentKind>) -> Option<String> {
+    if panel_state.can_send_to(kind) {
+        return None;
+    }
     let reason = panel_state.send_blocked_error()?;
     Some(match reason {
         ComposerError::AgentBusy => WORKING_DRAFT_NOTICE.to_owned(),
@@ -666,7 +672,7 @@ pub(super) const fn send_button_tooltip(
     active: bool,
     enabled: bool,
     process_life: horizon_core::AgentProcessLife,
-    agent_working: bool,
+    refuses_while_working: bool,
 ) -> &'static str {
     if active {
         "Send"
@@ -676,7 +682,7 @@ pub(super) const fn send_button_tooltip(
             horizon_core::AgentProcessLife::Ended => "This agent ended",
             horizon_core::AgentProcessLife::Alive => "Send",
         }
-    } else if agent_working {
+    } else if refuses_while_working {
         WORKING_DRAFT_NOTICE
     } else {
         "Type a message or attach a file to send"

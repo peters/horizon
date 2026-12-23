@@ -602,41 +602,11 @@
       "preview": "1 file"
     },
     {
+      "argument": "",
       "id": 148,
-      "isMonospace": false,
-      "kind": "agent",
-      "paragraphs": [
-        {
-          "rows": [
-            {
-              "marker": null,
-              "runs": [
-                {
-                  "linkURI": null,
-                  "style": 1,
-                  "text": "Updated"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " "
-                },
-                {
-                  "linkURI": null,
-                  "style": 1,
-                  "text": "plan"
-                },
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": " Claude is exploring and planning an approach."
-                }
-              ]
-            }
-          ],
-          "text": "Updated plan Claude is exploring and planning an approach."
-        }
-      ]
+      "kind": "tool",
+      "name": "Updated plan",
+      "preview": ""
     },
     {
       "argument": "1 file",

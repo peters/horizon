@@ -309,7 +309,7 @@ fn publish_prompt_catalog(pub_h: &SyncPublisher, term: &Terminal, prompt: SyncAc
         "pa-1",
         "ws-node-a",
         "pa-1",
-        SyncPanelKind::Claude,
+        SyncPanelKind::Shell,
         Some(term.sync_handle()),
     );
     pn.summary.attention = SyncAttention::NeedsYou as i32;

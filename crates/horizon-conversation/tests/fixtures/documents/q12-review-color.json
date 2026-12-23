@@ -10,7 +10,7 @@
           "options": [
             {
               "label": "Submit answers",
-              "description": "Which shore? → North Which color? → Blue",
+              "description": null,
               "selected": true
             },
             {

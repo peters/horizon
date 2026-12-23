@@ -409,6 +409,80 @@ fn ambiguous_semicolons_keep_the_previous_code_rule() {
 }
 
 #[test]
+fn long_texts_with_code_signs_stay_prose() {
+    assert_no_code(&[
+        "  The \x1b[32mtide\x1b[0m table is ready for the west coast; the staff read it (\"high water\" [4]) before each",
+        "  trip; the \x1b[32mshore\x1b[0m table follows next week, and then we can close the list for this year.",
+    ]);
+}
+
+#[test]
+fn long_text_with_colored_strong_words_stays_prose() {
+    assert_no_code(&[
+        "  2. \x1b[1;31mThe tide table is ready\x1b[0m; each row has the name of a port, and the file",
+        "     \x1b[32mtide.txt\x1b[0m has the height of the water (\x1b[32mhigh\x1b[0m and low) for every hour.",
+    ]);
+}
+
+#[test]
+fn long_text_with_an_inline_name_that_fills_a_row_stays_prose() {
+    assert_no_code(&[
+        "  1. Read the file that holds the names of all the ports before you start with",
+        "     \x1b[32mreports/west-coast/harbors/tide-tables/2026/height-of-the-water-for-each-hour\x1b[0m",
+        "     \x1b[32m-of-the-day.txt:12\x1b[0m; then compare the names with the list from last year.",
+    ]);
+}
+
+#[test]
+fn link_lists_with_few_plain_words_stay_prose_and_keep_the_links() {
+    let rows = [
+        "  Sources: \x1b]8;;https://example.org/tides\x07\x1b[34mTide chart\x1b[0m (\x1b[34mhttps://example.org/tides\x1b[0m\x1b]8;;\x07), \x1b]8;;https://example.org/ports\x07\x1b[34mPort\x1b[0m\x1b]8;;\x07",
+        "  \x1b]8;;https://example.org/ports\x07\x1b[34mguide\x1b[0m (\x1b[34mhttps://example.org/ports\x1b[0m\x1b]8;;\x07)",
+    ];
+    assert_no_code(&rows);
+    for (kind, marker) in KINDS {
+        let nodes = agent_nodes(kind, marker, &rows);
+        let found = links(&nodes);
+        for link in ["https://example.org/tides", "https://example.org/ports"] {
+            assert!(found.contains(&link), "{kind:?}: {nodes:#?}");
+        }
+    }
+}
+
+#[test]
+fn long_text_after_code_and_a_blank_row_stays_prose() {
+    let body = [
+        "  \x1b[94mimport\x1b[0m math",
+        "  \x1b[94mdef\x1b[0m \x1b[33mtide\x1b[0m(t):",
+        "      \x1b[94mreturn\x1b[0m math.sin(t)",
+        "",
+        "  Sources: \x1b]8;;https://example.org/tides\x07\x1b[34mTide chart\x1b[0m\x1b]8;;\x07",
+        "",
+        "  The staff read the table (\"high water\" [4]) before each trip; the \x1b[33mshore\x1b[0m table follows next week.",
+    ];
+    assert_code_holds(&body, &["import math", "def tide(t):", "return math.sin(t)"]);
+    for (kind, marker) in KINDS {
+        let nodes = agent_nodes(kind, marker, &body);
+        let code = code_texts(&nodes).join("\n");
+        assert!(
+            !code.contains("Sources") && !code.contains("The staff"),
+            "{kind:?}: {nodes:#?}"
+        );
+    }
+}
+
+#[test]
+fn long_command_rows_stay_code() {
+    assert_code_holds(
+        &[
+            "  add names \x1b[32mwest\x1b[0m tide shore harbor port beach bay cape reef dune cliff lagoon delta",
+            "  add names \x1b[32meast\x1b[0m tide shore harbor port beach bay cape reef dune cliff lagoon delta",
+        ],
+        &["add names west", "add names east"],
+    );
+}
+
+#[test]
 fn clause_text_in_a_fence_stays_code() {
     assert_code_holds(
         &[

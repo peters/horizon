@@ -74,3 +74,68 @@ fn narrow_tip_preserves_unconfirmed_examples() {
         assert!(format!("{:?}", doc.blocks).contains("Tip:"), "{text:?}");
     }
 }
+
+const DETAIL: &str = "\n\x1b[2m  └ Connection failed: error sending\x1b[0m\n\x1b[2m    request\x1b[0m";
+
+/// Codex 0.179 on a color band. `label` and `clock` are the visible parts of
+/// the row that the program cut at the width of the box.
+fn band_screen(label: &str, clock: &str, detail: &str, width: usize) -> String {
+    let band = |bg: &str| format!("\x1b[48;2;{bg}m{:width$}\x1b[0m", "");
+    let (turn, field) = (band("53;56;64"), band("43;47;55"));
+    let pad = width - 2;
+    format!(
+        "{turn}\n\x1b[1;2;38;2;224;230;241;48;2;53;56;64m› \x1b[22m{:pad$}\x1b[0m\n{turn}\n\n\
+         \x1b[1;38;2;224;230;241m•\x1b[0m \x1b[38;2;119;124;134m{label}\x1b[0m{clock}{detail}\n\n\
+         {field}\n\x1b[1;38;2;224;230;241;48;2;43;47;55m›\x1b[22m {:pad$}\x1b[0m\n{field}\n  model low · ~/demo\n  ← for agents · ? for shortcuts",
+        "Water the garden", "Then rake"
+    )
+}
+
+#[test]
+fn a_row_cut_at_the_box_width_stays_the_activity() {
+    let esc = " \x1b[2m(6s • \x1b[0;1;38;2;224;230;241mesc\x1b[0;2m";
+    for (label, clock, width) in [
+        ("Reconnecting to the pier", &*format!("{esc} to interrup…\x1b[0m"), 49),
+        ("Reconnecting to the pier", &*format!("{esc} t…\x1b[0m"), 39),
+        ("Reconnecting to the pier", " \x1b[2m(…\x1b[0m", 29),
+        ("Reconnecting to the pier", " …", 28),
+        ("Reconnecting to the pi…", "", 25),
+    ] {
+        for detail in ["", DETAIL] {
+            let text = band_screen(label, clock, detail, width);
+            let doc = read(&text);
+            assert_eq!(doc.blocks.len(), 1, "{width} {:?}", doc.blocks);
+            let status = doc.status.map(|status| status.text).unwrap_or_default();
+            assert!(
+                status.starts_with("Reconnecting to the pi") && status.ends_with('…'),
+                "{status:?}"
+            );
+
+            let mut builder = IncrementalDocumentBuilder::new(AgentKind::Codex);
+            let streamed = builder.build(&TerminalLines::from_raw_lines(0, text.lines()));
+            assert_eq!((streamed.blocks.len(), streamed.status.is_some()), (1, true));
+        }
+    }
+}
+
+#[test]
+fn a_cut_row_without_the_program_style_or_width_stays_in_the_reply() {
+    let label = "Reconnecting to the pi…";
+    let good = band_screen(label, "", DETAIL, 25);
+    for text in [
+        band_screen(label, "", DETAIL, 26),
+        band_screen(label, "", DETAIL, 24),
+        good.replace("\x1b[38;2;119;124;134m", ""),
+        good.replace("\x1b[38;2;119;124;134m", "\x1b[38;2;166;227;161m"),
+        good.replace("\x1b[1;38;2;224;230;241m•", "\x1b[2m•"),
+        good.replace(
+            label,
+            &format!("\x1b]8;;https://example.org\x1b\\{label}\x1b]8;;\x1b\\"),
+        ),
+        good.replace("    request\x1b[0m", "    request\x1b[0m\n\n  The pier is open."),
+    ] {
+        assert_ne!(text, good);
+        let doc = read(&text);
+        assert!(format!("{:?}", doc.blocks).contains("Reconnecting"), "{text:?}");
+    }
+}

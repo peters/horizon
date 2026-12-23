@@ -22,6 +22,22 @@ const AGENT_FOOTER_HINTS: &[&str] = &[
     "tab to queue",
 ];
 
+/// First footer segment of Agy below a composer that takes text: idle, working,
+/// and with messages in its queue (Agy 1.6.2).
+const AGY_COMPOSER_FOOTERS: &[&str] = &["? for shortcuts", "esc to cancel", "press up to edit queued messages"];
+
+/// Text of an Agy footer after its composer hint: the mode, model and effort.
+#[must_use]
+pub(crate) fn after_agy_footer_hint(footer: &str) -> &str {
+    AGY_COMPOSER_FOOTERS
+        .iter()
+        .find_map(|hint| {
+            let (head, rest) = footer.split_at_checked(hint.len())?;
+            head.eq_ignore_ascii_case(hint).then(|| trim_spaces(rest))
+        })
+        .unwrap_or(footer)
+}
+
 /// Drop trailing composer box, draft prompt, and footer hints from an agent window.
 #[must_use]
 pub(crate) fn drop_agent_tail(terminal_slice: &[TerminalLine], plain_slice: &[String], kind: AgentKind) -> usize {
@@ -140,7 +156,7 @@ pub(crate) fn has_live_agy_composer(terminal_slice: &[TerminalLine], plain_slice
     footer.iter().any(|line| {
         trim_spaces(line).split("  ").flat_map(|col| col.split('·')).any(|seg| {
             let s = trim_spaces(seg);
-            s.eq_ignore_ascii_case("? for shortcuts") || s.eq_ignore_ascii_case("esc to cancel")
+            AGY_COMPOSER_FOOTERS.iter().any(|hint| s.eq_ignore_ascii_case(hint))
         })
     })
 }
@@ -198,16 +214,22 @@ fn paired_composer_span_with_tail(
             tail,
         });
     }
-    let lower_min = tail.saturating_sub(12);
-    let footer_lower = (lower_min..tail)
-        .rev()
-        .find(|&i| is_composer_rule(&plain_slice[i], kind))?;
-    let footer_non_empty = ((footer_lower + 1)..tail)
-        .filter(|&i| !plain_slice[i].is_empty())
-        .count();
-    if footer_non_empty > 4 {
-        return None;
-    }
+    let menu_rule = (kind == AgentKind::Agy)
+        .then(|| agy_command_menu_rule(plain_slice, tail))
+        .flatten();
+    let footer_lower = if let Some(rule) = menu_rule {
+        rule
+    } else {
+        let lower_min = tail.saturating_sub(12);
+        let rule = (lower_min..tail)
+            .rev()
+            .find(|&i| is_composer_rule(&plain_slice[i], kind))?;
+        let footer_non_empty = ((rule + 1)..tail).filter(|&i| !plain_slice[i].is_empty()).count();
+        if footer_non_empty > 4 {
+            return None;
+        }
+        rule
+    };
     let inner_lower = if kind == AgentKind::Agy {
         agy_task_strip_top(plain_slice, footer_lower).unwrap_or(footer_lower)
     } else {
@@ -254,6 +276,26 @@ fn paired_composer_span_with_tail(
     }
     None
 }
+
+/// Agy 1.6 lists its commands below the composer while the draft starts with
+/// `/`. The marker `> ` of the selected command is not a prompt of the person.
+/// Return the composer rule above the list (CONV-177).
+fn agy_command_menu_rule(plain_slice: &[String], tail: usize) -> Option<usize> {
+    let keys = (tail.saturating_sub(AGY_MENU_FOOTER_ROWS)..tail)
+        .rev()
+        .find(|&idx| trim_spaces(&plain_slice[idx]) == AGY_MENU_KEYS)?;
+    let rule = (keys.saturating_sub(AGY_MENU_MAX_ROWS)..keys)
+        .rev()
+        .find(|&idx| is_composer_rule(&plain_slice[idx], AgentKind::Agy))?;
+    plain_slice[rule + 1..keys]
+        .iter()
+        .all(|row| row.is_empty() || row.starts_with("  ") || row.starts_with("> /"))
+        .then_some(rule)
+}
+
+const AGY_MENU_KEYS: &str = "↑/↓ Navigate · enter Select · tab Complete";
+const AGY_MENU_FOOTER_ROWS: usize = 4;
+const AGY_MENU_MAX_ROWS: usize = 24;
 
 /// Agy lists its running tasks between the composer and the footer rule:
 /// `● [18:07:26] <command> running`. Return the composer rule above the

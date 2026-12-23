@@ -121,6 +121,31 @@ impl SyncSubscriber {
         }
         status
     }
+
+    /// The reason of the home when it refused every chunk of this write. A refused chunk never reaches the
+    /// terminal, so the caller can give the text back. A partial or unknown result gives `None`.
+    #[must_use]
+    pub fn input_refusal(&self, receipt: &SyncInputReceipt, node: &str, panel: &str) -> Option<String> {
+        let mem = self.0.lock();
+        if !Arc::ptr_eq(&receipt.generation, &mem.input_generation) {
+            return None;
+        }
+        let records = &mem.outbox.2;
+        let first = records.partition_point(|record| record.input_seq < receipt.sequences.start);
+        let mut results = records[first..].iter();
+        let mut reason = None;
+        for seq in receipt.sequences.clone() {
+            let record = results.next().filter(|record| {
+                record.input_seq == seq
+                    && record.outcome == Some(InputOutcome::Refused)
+                    && record.device_id == self.0.0.0
+                    && record.target_node_id == node
+                    && record.target_panel_id == panel
+            })?;
+            reason.get_or_insert_with(|| record.detail.clone());
+        }
+        reason
+    }
 }
 
 #[cfg(test)]
@@ -215,6 +240,33 @@ mod tests {
         assert_eq!(other.input_delivery(&receipt, "home", "panel"), Unknown);
         sub.0.lock().input_generation = Arc::default();
         assert_eq!(sub.input_delivery(&receipt, "home", "panel"), Unknown);
+    }
+
+    #[test]
+    fn refusal_reason_needs_every_chunk_of_the_same_write() {
+        let (sub, terminal) = attached();
+        let receipt = send(&terminal, &vec![b'q'; MAX_RAW_INPUT_BYTES + 1]);
+        let reason = || sub.input_refusal(&receipt, "home", "panel");
+        let refuse = |at: usize| {
+            let mut mem = sub.0.lock();
+            mem.outbox.2[at].outcome = Some(InputOutcome::Refused);
+            mem.outbox.2[at].detail = format!("reason {at}");
+        };
+        assert_eq!(reason(), None, "no result yet");
+        refuse(0);
+        assert_eq!(reason(), None, "one part has no result");
+        sub.0.lock().outbox.2[1].outcome = Some(InputOutcome::Delivered);
+        assert_eq!(reason(), None, "one part is in the terminal");
+        refuse(1);
+        assert_eq!(reason().as_deref(), Some("reason 0"));
+        assert_eq!(sub.input_refusal(&receipt, "other", "panel"), None);
+        assert_eq!(sub.input_refusal(&receipt, "home", "second"), None);
+        assert_eq!(sub.0.lock().outbox.1.len(), 2, "a refusal sends nothing again");
+        let pruned = sub.0.lock().outbox.2.remove(0);
+        assert_eq!(reason(), None, "a pruned part is unknown");
+        sub.0.lock().outbox.2.insert(0, pruned);
+        sub.0.lock().input_generation = Arc::default();
+        assert_eq!(reason(), None, "an old outbox proves nothing");
     }
 
     #[test]

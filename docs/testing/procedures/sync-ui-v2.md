@@ -232,6 +232,14 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: The hub rejects raw terminal bytes with `RoleDenied` and delivers `Approve`, `Reject`, and `ReplyText` prompt decisions to `studio-box`.
 
+5. Do this step with Claude Code and with Codex, and with permission hooks on `studio-box`. Ask the agent to create the empty file `deny-check.txt` with a command. Click **Deny** on `desk-viewer`. Ask again and click **Allow**. For Claude Code, do the step again with a file that its edit tool writes.
+
+   Result: After **Deny**, the file does not exist and the agent shows the request as refused. After **Allow**, the file exists. The agent has no new rule that always allows the command.
+
+6. Start Claude Code in plan mode on `studio-box` and ask for a plan. When the plan prompt opens, click **Allow** on `desk-viewer`. Do the step again and click **Deny**.
+
+   Result: After **Allow**, Claude Code starts the work and asks before each edit. Auto mode is off. After **Deny**, Claude Code stays in plan mode and changes no file.
+
 ### 6.13 `SYNC-UI-13` — Non-ASCII UTF-8 input across mirrors (`SYNC-24`)
 
 1. On `desk-viewer` paired with `full` role, focus a mirror terminal and type `æøå ÆØÅ → 日本語 한글`.

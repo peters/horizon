@@ -288,16 +288,16 @@ fn contrast_of_dim_label_and_quote_is_at_least_4_5_in_both_themes() {
 }
 
 #[test]
-fn sheet_quote_box_spans_full_text_column_width_for_short_reply() {
+fn sheet_quote_box_spans_the_full_sheet_for_short_reply() {
     let (doc, summary) = sample_doc_and_summary();
     assert_eq!(summary.newest().expect("newest").text, "yes");
     for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
         let _guard = with_theme(resolved);
         for (width, expected_col) in [
             (476.0_f32, 449.0_f32),
-            (820.0_f32, 720.0_f32),
-            (1450.0, 900.5),
-            (1600.0, 972.0),
+            (820.0, 793.0),
+            (1600.0, 1573.0),
+            (3400.0, 3373.0),
         ] {
             let mut h = StripHarness::new(vec2(width, 520.0));
             let _ = h.step(&doc, &summary, false, Vec::new(), false);

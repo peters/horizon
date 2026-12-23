@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentInputField, AgentKind, PermissionPromptForm, QuestionCardForm};
+use horizon_conversation::{AgentInputField, AgentKind, PermissionPromptForm, QuestionCardForm, QuestionFocus};
 use horizon_sync_protocol::{AgentEffortOption, AgentModelCatalog, AgentModelOption, PanelKind as SyncPanelKind};
 
 use crate::agent_work::AgentModelInUse;
@@ -45,6 +45,7 @@ fn all_panel_states() -> [PanelAgentState; 14] {
             tab_count: 1,
             active_tab: Some(0),
             has_cursor: true,
+            focus: QuestionFocus::Choice,
         }),
         PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
             option_count: 2,
@@ -52,6 +53,7 @@ fn all_panel_states() -> [PanelAgentState; 14] {
             tab_count: 1,
             active_tab: Some(0),
             has_cursor: true,
+            focus: QuestionFocus::Choice,
         }),
         PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
             option_count: 2,
@@ -59,6 +61,8 @@ fn all_panel_states() -> [PanelAgentState; 14] {
             tab_count: 1,
             active_tab: Some(0),
             has_cursor: true,
+            focus: QuestionFocus::Choice,
+            is_answered: false,
         }),
         PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
             option_count: 2,
@@ -66,6 +70,8 @@ fn all_panel_states() -> [PanelAgentState; 14] {
             tab_count: 1,
             active_tab: Some(0),
             has_cursor: true,
+            focus: QuestionFocus::Choice,
+            is_answered: false,
         }),
         PanelAgentState::QuestionOpen(QuestionCardForm::Review {
             option_count: 2,

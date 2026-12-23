@@ -323,7 +323,7 @@ fn anchor_exact_zero_px_on_picture_decode_and_failure_above_viewport() {
     let _ = capture_frame(&ctx, &mut clock, size, &mut view, &doc, options, &mut cache);
     // Position viewport just below the embed block so block 11 sits in upper overscan.
     let embed_bottom = view.virtual_list.slots()[10].y_start + view.virtual_list.slots()[10].height;
-    view.set_scroll_offset_y(embed_bottom + 40.0);
+    view.set_scroll_offset_y(embed_bottom + 56.5);
     let base = capture_frame(&ctx, &mut clock, size, &mut view, &doc, options, &mut cache);
     let (_, tag, y_prev) = pick_visible_marker(&base.shapes, &doc, view.last_layout().scroll_rect);
     let generation = submitted
@@ -383,7 +383,7 @@ fn assert_custom_embed_painter_m2_discard(
     let mut custom_painter = DynamicHeightCustomEmbedPainter { height: 60.0 };
     let _ = capture_frame(ctx, clock, size, &mut custom_view, doc, options, &mut custom_painter);
     let c_embed_bottom = custom_view.virtual_list.slots()[10].y_start + custom_view.virtual_list.slots()[10].height;
-    custom_view.set_scroll_offset_y(c_embed_bottom + 40.0);
+    custom_view.set_scroll_offset_y(c_embed_bottom + 56.5);
     let c_base = capture_frame(ctx, clock, size, &mut custom_view, doc, options, &mut custom_painter);
     let (_, c_tag, c_y_prev) = pick_visible_marker(&c_base.shapes, doc, custom_view.last_layout().scroll_rect);
 
@@ -425,7 +425,7 @@ fn anchor_exact_zero_px_on_tool_run_expand_above_viewport() {
 
     let _ = capture_default(&ctx, &mut clock, size, &mut view, &doc, collapsed);
     let tool_bottom = view.virtual_list.slots()[10].y_start + view.virtual_list.slots()[10].height;
-    view.set_scroll_offset_y(tool_bottom + 40.0);
+    view.set_scroll_offset_y(tool_bottom + 56.5);
     let base = capture_default(&ctx, &mut clock, size, &mut view, &doc, collapsed);
     let (_, tag, y_prev) = pick_visible_marker(&base.shapes, &doc, view.last_layout().scroll_rect);
 

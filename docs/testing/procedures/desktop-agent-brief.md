@@ -89,9 +89,21 @@ reply field for questions) on waiting agent panels.
 
 2. Click `Allow` on the waiting panel.
 
-   Result: Horizon writes the shared permission-approval bytes (`y\r`) to the
-   panel PTY, the agent continues its turn, the yellow outline and prompt bar
-   clear, and the terminal reclaims the bar height cleanly.
+   Result: Horizon writes the digit of the option that permits only this
+   request to the panel PTY. The agent continues its turn. The yellow outline
+   and the prompt bar clear, and the terminal gets the height of the bar back.
+
+3. Let the agent ask again. Answer in the terminal, and click `Deny` or `Allow`
+   immediately, before the prompt bar clears.
+
+   Result: Horizon writes no key. The notice `No key was sent: the permission
+   prompt is no longer open.` shows. If the bar clears before the click, do the
+   step again.
+
+4. Do step 1 with an agent other than Claude Code, Codex and agy.
+
+   Result: The panel has the yellow outline. The prompt bar has no `Deny` and
+   no `Allow`.
 
 ### 5.4 BRIEF-04 — Question prompt reply field and away mirror parity
 

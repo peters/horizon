@@ -2,12 +2,17 @@
 //! (Codex, Agy, and Grok).
 
 mod agy_activity;
+mod agy_covered;
 mod agy_rows;
+mod agy_screen;
+mod tail_card;
 mod unknown_prompt;
 
-use agy_rows::{is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot};
+use agy_rows::{
+    agy_question_text, agy_tool, is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot,
+};
 
-use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
+use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{
     drop_codex_tail_with_info, is_codex_live_composer_prompt, is_codex_model_change_notice,
     is_proved_codex_person_line, row_belongs_to_band_bg, skip_codex_model_change_notices, skip_codex_welcome_commands,
@@ -22,34 +27,40 @@ use crate::reader::common::{
     ActiveBlock, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, parse_tool_call,
     skip_leading_banner, strip_embedded_banners, strip_left, trim_right, trim_spaces,
 };
-use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
-use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
+use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
+use crate::reader::layout::{AnswerLine, CodeStyle, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
 use crate::reader::live_status::{
     has_codex_interrupt_footer, line_format_live_status_index, parse_line_format_live_status,
 };
-use crate::reader::permission::{
-    extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind,
-};
-use crate::reader::raw::{RawBlockContent, RawDocument, RawStatus};
+use crate::reader::permission::{is_prompt_option_line_in_list, strip_embedded_prompt_menus_for_kind};
+use crate::reader::raw::RawDocument;
 use crate::reader::stability::ReaderStability;
 use crate::reader::timing::{is_codex_timestamp_token, is_duration_token};
 use crate::reader::wrap::compute_wrap_info_with_min_width;
-use crate::reader::{OpenReply, ParseWindow};
+use crate::reader::{OpenReply, ParseWindow, window_start};
 
 mod codex_activity;
 mod codex_cut_prompt;
+mod codex_question_form;
 mod codex_question_history;
 mod codex_queue;
+mod codex_queue_form;
+mod codex_replay;
 mod codex_rows;
 mod codex_status;
 mod codex_tool_header;
 mod codex_tool_rows;
 mod hook_notice;
 
+pub use agy_covered::AgyCoveredRows;
 use codex_queue::QuestionTail;
+pub(in crate::reader) use codex_replay::replay_start;
 use codex_tool_rows::codex_tool_header;
+pub(crate) use tail_card::TailCard;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
+/// The columns before the text of an Agy result, which stand below `  ⎿  `.
+const AGY_RESULT_INDENT: &str = "     ";
 
 const GROK_TOOL_RAIL_PREFIX: PrefixKind<'static> = PrefixKind::Marker {
     max_indent: MAX_RAIL_INDENT,
@@ -81,26 +92,23 @@ pub(crate) fn read_with_stability_with_min_width(
     if input.lines.is_empty() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
-    let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
+    let slice_start = window_start(kind, input);
     let window_base = input.base_line.saturating_add(slice_start as u64);
     let window = ParseWindow::new(window_base, open_reply);
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
-    let trailing_permission = extract_trailing_permission(kind, terminal_slice, &plain_slice);
-    let trailing = trailing_permission.as_ref();
-    let recognized_permission_start = trailing
-        .filter(|(_, prompt)| prompt.kind != PermissionPromptKind::Unknown)
-        .map(|(start_idx, _)| *start_idx);
+    let tail_card = TailCard::read(kind, terminal_slice, &plain_slice);
+    let trailing = tail_card.permission();
     let (body_end, unproved_plain_tail_cut) = resolve_line_format_body_end(
         kind,
         terminal_slice,
         &plain_slice,
-        recognized_permission_start,
+        tail_card.proved_start(),
         has_trailing_sentinel,
     );
     let body_end = unknown_prompt::body_end_above_question_form(&plain_slice, body_end, trailing);
-    if body_end == 0 && trailing_permission.is_none() {
+    if body_end == 0 && tail_card.is_none() {
         let mut stability = ReaderStability::default();
         if let Some(idx) = unproved_plain_tail_cut {
             stability.clamp_stable_before(window_base.saturating_add(idx as u64));
@@ -109,10 +117,11 @@ pub(crate) fn read_with_stability_with_min_width(
     }
 
     let codex_tail_busy = kind == AgentKind::Codex
-        && trailing_permission.is_none()
+        && tail_card.is_none()
         && has_codex_interrupt_footer(terminal_slice, &plain_slice, body_end);
 
     let agy_trailing_rail_start = if kind == AgentKind::Agy {
+        agy_screen::prepare(&mut plain_slice[..body_end], terminal_slice);
         strip_agy_dismiss_tips(&mut plain_slice, body_end)
     } else {
         None
@@ -138,7 +147,7 @@ pub(crate) fn read_with_stability_with_min_width(
 
     // As before, read waiting previews after menu cleanup and before
     // layout can mistake the indented queue rows for a code block.
-    let queued = if kind == AgentKind::Codex && trailing_permission.is_none() {
+    let queued = if kind == AgentKind::Codex && tail_card.is_none() {
         QuestionTail::waiting(terminal_slice, &plain_slice, body_end)
     } else {
         opened
@@ -152,14 +161,21 @@ pub(crate) fn read_with_stability_with_min_width(
         terminal_slice,
         body_end,
         window_base,
-        allow_col0_prose,
-        min_window_width,
+        LayoutRules {
+            allow_col0_prose,
+            code_style: match kind {
+                AgentKind::Codex => CodeStyle::SetApart,
+                AgentKind::Agy => CodeStyle::Columns,
+                _ => CodeStyle::Colored,
+            },
+            min_window_width,
+        },
         |lines, colors, on_answer| {
             let state = LineFormatState::new(kind, window_base, colors, on_answer);
             parse_line_format(terminal_slice, lines, body_end, window, state, queued.as_ref())
         },
     );
-    let perm_start = apply_line_format_tail_state(&mut body_out, codex_tail_busy, trailing_permission);
+    let form_start = tail_card.apply(&mut body_out, codex_tail_busy, window_base);
 
     let stability = ReaderStability::for_line_format(
         window_base,
@@ -172,7 +188,7 @@ pub(crate) fn read_with_stability_with_min_width(
             pending_model_echo,
             banner_open_fence,
             unstripped_menu_start,
-            perm_start,
+            form_start,
             unproved_plain_tail_cut,
             body_out.agy_live_tail_start,
         ],
@@ -181,48 +197,14 @@ pub(crate) fn read_with_stability_with_min_width(
     (body_out.doc, stability)
 }
 
-fn apply_line_format_tail_state(
-    body_out: &mut LineFormatBodyOutput,
-    codex_tail_busy: bool,
-    trailing_permission: Option<(usize, PermissionPrompt)>,
-) -> Option<usize> {
-    if codex_tail_busy
-        && !body_out.ended_with_completed_marker
-        && !matches!(
-            body_out.doc.blocks.last().map(|b| &b.content),
-            Some(RawBlockContent::Question(_))
-        )
-        && body_out.doc.has_conversation_form
-        && body_out.doc.status.is_none()
-    {
-        body_out.doc.status = Some(RawStatus {
-            symbol: "•".to_owned(),
-            text: "Working…".to_owned(),
-        });
-    }
-    let perm_start = trailing_permission.as_ref().map(|(s, _)| *s);
-    if let Some((_, mut prompt)) = trailing_permission {
-        let recognized = prompt.kind != PermissionPromptKind::Unknown;
-        if recognized || body_out.doc.has_conversation_form {
-            if recognized {
-                body_out.doc.has_conversation_form = true;
-            } else if let Some(title) = body_out.prompt_title {
-                title.clone_into(&mut prompt.title);
-            }
-            body_out.doc.permission_prompt = Some(prompt);
-        }
-    }
-    perm_start
-}
-
 fn resolve_line_format_body_end(
     kind: AgentKind,
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
-    recognized_permission_start: Option<usize>,
+    known_card_start: Option<usize>,
     has_trailing_sentinel: bool,
 ) -> (usize, Option<usize>) {
-    if let Some(start_idx) = recognized_permission_start {
+    if let Some(start_idx) = known_card_start {
         let body_end = (0..start_idx)
             .rev()
             .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
@@ -247,10 +229,11 @@ struct LineFormatState<'a, 'b> {
     builder: TranscriptBuilder<'a, 'b>,
     person_band_bg: Option<TerminalColor>,
     person_is_bold: bool,
-    person_ended_sentence: bool,
     tool_has_rail: bool,
     /// First row after the last Codex boundary, notice or question title.
     boundary_rows_end: usize,
+    /// The band of the submitted answer below a question title.
+    answer_band: Option<TerminalColor>,
 }
 
 impl<'a, 'b> LineFormatState<'a, 'b> {
@@ -266,9 +249,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             builder: TranscriptBuilder::new(window_base, colors, on_answer),
             person_band_bg: None,
             person_is_bold: false,
-            person_ended_sentence: false,
             tool_has_rail: false,
             boundary_rows_end: 0,
+            answer_band: None,
         }
     }
 
@@ -303,12 +286,13 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
     fn process_line(&mut self, terminal_slice: &[TerminalLine], plain_slice: &[String], body_end: usize, idx: usize) {
         let line_no = self.window_base.saturating_add(idx as u64);
         let plain = &plain_slice[idx];
-        let terminal_line = &terminal_slice[idx];
         let trimmed = trim_spaces(plain);
 
         if idx < self.boundary_rows_end {
             return;
         }
+        let answer = self.answer_row(&terminal_slice[idx], idx);
+        let terminal_line = answer.as_ref().unwrap_or(&terminal_slice[idx]);
         if plain.is_empty() {
             self.handle_blank_line(terminal_line);
             return;
@@ -370,7 +354,6 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
                 None
             };
             self.person_is_bold = self.kind != AgentKind::Codex && has_bold_text(terminal_line);
-            self.person_ended_sentence = body.chars().last().is_some_and(|c| matches!(c, '.' | '!' | '?'));
             self.tool_has_rail = false;
             self.builder.start_prose(true, &body, terminal_line, false, line_no);
             return;
@@ -394,12 +377,10 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             self.builder.start_tool(name, arg, true, line_no);
             return;
         }
-        if self.try_tool_or_result_continuation(plain, terminal_line, line_no)
-            || self.try_person_continuation(plain, terminal_line, trimmed, idx)
+        if !self.try_person_continuation(plain, terminal_line, trimmed, idx)
+            && !self.take_question_title(terminal_slice, &plain_slice[..body_end], idx, line_no)
+            && !self.try_tool_or_result_continuation(plain, terminal_line, line_no)
         {
-            return;
-        }
-        if !self.take_question_title(terminal_slice, &plain_slice[..body_end], idx, line_no) {
             self.append_text_row(plain, terminal_line, line_no);
         }
     }
@@ -407,19 +388,22 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
     fn append_text_row(&mut self, plain: &str, terminal_line: &TerminalLine, line_no: u64) {
         if self.builder.saw_marker {
             let allow_ascii = !is_person_active(self.builder.active.as_ref());
-            let record = self.kind == AgentKind::Codex && !self.builder.is_dry_run();
+            let record = matches!(self.kind, AgentKind::Codex | AgentKind::Agy) && !self.builder.is_dry_run();
             let before = if record {
                 self.builder
                     .active
                     .as_mut()
-                    .and_then(|active| active.prepare_list_row(plain))
+                    .and_then(|active| active.prepare_list_row(plain, self.kind))
             } else {
                 None
             };
             self.builder
                 .append_agent(plain, terminal_line, line_no, allow_ascii, self.kind == AgentKind::Grok);
             if record && let Some(active) = self.builder.active.as_mut() {
-                active.record_list_indent(plain, before);
+                active.record_list_indent(plain, before, self.kind);
+                if self.kind == AgentKind::Agy {
+                    active.mark_painted_row(plain, agy_screen::heading_level(terminal_line));
+                }
             }
         } else {
             self.builder.append_pre_marker(plain, terminal_line, line_no);
@@ -453,8 +437,17 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return true;
         }
         if self.builder.active.as_ref().is_some_and(ActiveBlock::is_result)
-            && (self.kind == AgentKind::Codex || (self.kind == AgentKind::Grok && plain.starts_with("  ")))
-            && let Some(cut) = cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX)
+            && let Some(cut) = match self.kind {
+                AgentKind::Codex => cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX),
+                AgentKind::Grok if plain.starts_with("  ") => cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX),
+                AgentKind::Agy if plain.starts_with(AGY_RESULT_INDENT) => cut_line_prefix(
+                    plain,
+                    PrefixKind::Padding {
+                        max_spaces: AGY_RESULT_INDENT.len(),
+                    },
+                ),
+                _ => None,
+            }
         {
             self.append_result_row(&cut, plain, terminal_line, line_no);
             return true;
@@ -506,12 +499,11 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
                 && if self.person_is_bold {
                     has_bold_text(terminal_line)
                 } else {
-                    plain.starts_with("  ") && (self.kind != AgentKind::Agy || !self.person_ended_sentence)
+                    plain.starts_with("  ")
                 }
         });
         if continues {
             self.builder.append_person_continuation(trimmed, terminal_line, idx);
-            self.person_ended_sentence = trimmed.chars().last().is_some_and(|c| matches!(c, '.' | '!' | '?'));
             return true;
         }
         self.builder.flush();
@@ -789,7 +781,7 @@ fn is_codex_worked_timing_line(
         return false;
     }
     let Some(rest) = trimmed.strip_prefix("Worked for ") else {
-        return codex_rows::is_restored_clock_row(&plain_slice[idx]);
+        return codex_rows::is_dim_note_row(&plain_slice[idx]);
     };
     if let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) {
         is_duration_token(trim_spaces(duration)) && is_codex_timestamp_token(trim_spaces(time_part))
@@ -864,6 +856,15 @@ fn parse_line_person(
     None
 }
 
+fn text_bullet(text: &str) -> LineBullet {
+    LineBullet {
+        tool_name: None,
+        text: text.to_owned(),
+        closed: true,
+        has_rail: false,
+    }
+}
+
 fn parse_line_bullet(
     plain: &str,
     terminal_line: &TerminalLine,
@@ -880,6 +881,9 @@ fn parse_line_bullet(
             closed: true,
             has_rail,
         });
+    }
+    if let Some(text) = agy_question_text(kind, plain, terminal_line) {
+        return Some(text_bullet(text));
     }
     let lead = if kind == AgentKind::Agy {
         strip_left(plain, 2)
@@ -935,14 +939,12 @@ fn parse_line_bullet(
                 has_rail: false,
             });
         }
-        return Some(LineBullet {
-            tool_name: None,
-            text: rest.to_owned(),
-            closed: true,
-            has_rail: false,
-        });
+        return Some(text_bullet(rest));
     }
-    if let Some((name, arg, closed)) = parse_tool_call(rest) {
+    let own_tool = agy_tool(rest);
+    if own_tool.is_none()
+        && let Some((name, arg, closed)) = parse_tool_call(rest)
+    {
         return Some(LineBullet {
             tool_name: Some(name),
             text: arg,
@@ -950,7 +952,7 @@ fn parse_line_bullet(
             has_rail: false,
         });
     }
-    if let Some((verb, arg)) = split_verb_arg(rest, AGENT_TOOL_VERBS, true) {
+    if let Some((verb, arg)) = own_tool.or_else(|| split_verb_arg(rest, AGENT_TOOL_VERBS, true)) {
         Some(LineBullet {
             tool_name: Some(verb),
             text: arg,
@@ -958,12 +960,7 @@ fn parse_line_bullet(
             has_rail: false,
         })
     } else {
-        (!is_agy_blink_frame(kind, lead)).then(|| LineBullet {
-            tool_name: None,
-            text: rest.to_owned(),
-            closed: true,
-            has_rail: false,
-        })
+        (!is_agy_blink_frame(kind, lead)).then(|| text_bullet(rest))
     }
 }
 
