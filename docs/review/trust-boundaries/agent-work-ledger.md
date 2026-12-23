@@ -114,6 +114,16 @@ untrusted input.
   no open call matches uniquely, the request stays uncorrelated and keeps the
   turn blocked until the turn ends. A permission step of a question tool does
   not change the cause from question to permission.
+- **A notification can only report a wait of the open turn.** The Claude
+  work-hook plugin registers `Notification` with the matcher
+  `permission_prompt|agent_needs_input`. `HookEvent` reads the type and drops
+  the message and the title. `TurnLedger::block_on_notification`
+  (`crates/horizon-core/src/agent_work/ledger/notification.rs`) sets `Blocked`
+  only when the turn is open and `Working` and a tool call is open. The event
+  names no tool call, so it blocks on each open call, without the calls that
+  run a sub-agent when another call is open. The turn stays blocked until these
+  calls end. Any other type, a late event and an event for another prompt
+  change nothing.
 - **Codex automatic approval review reads bounded rollout metadata and falls
   back to blocking.** The Codex JSONL rollout file at `transcript_path` is
   agent-written and untrusted. In the hook process
@@ -228,12 +238,16 @@ untrusted input.
   call of the same turn is still blocked or open
   (`TurnLedger::has_parallel_calls_while_blocked` is `false`),
   `TurnLedger::blocked_kind` matches an explicit clearable `BlockedKind`
-  (`QuestionTool` or `PermissionRequest`, with no wildcard arm), the
+  (`QuestionTool`, `PermissionRequest` or `TerminalPrompt`, with no wildcard
+  arm), the
   conversation reader positively observed that exact screen open after the
   blocking hook (`PanelAgentState::QuestionOpen` or
   `PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed { .. })`), the
   reader has now settled back at `PanelAgentState::WaitingForInput` with no
-  working indicator, and `title_working` is `false`. Every other blocker kind
+  working indicator, and `title_working` is `false`. `TerminalPrompt` comes from
+  a `Notification` event. For it, a prompt that the reader does not know
+  (`PermissionPromptForm::Unknown`) or a fresh interrupt marker is also
+  sufficient as the observation. Every other blocker kind
   (`BlockedKind::Elicitation`, `None` for unrecognised or mixed prompts, and
   any future kind) stays `NeedsYou`. For `TurnState::Working`, seeing the
   working line disappear and the prompt return is not evidence that work ended:

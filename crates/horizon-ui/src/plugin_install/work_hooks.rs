@@ -6,6 +6,9 @@ use serde_json::json;
 
 const PI_EXTENSION: &str = include_str!(concat!(env!("OUT_DIR"), "/assets/plugins/pi/horizon-work.ts"));
 
+/// The notifications that can be the only sign of an open prompt.
+const WAIT_NOTIFICATIONS: &str = "permission_prompt|agent_needs_input";
+
 /// This plugin is attached only to opted-in panels. Its command uses a quoted
 /// environment expansion so paths remain data and every hook runs the same
 /// executable as its owning Horizon process.
@@ -27,13 +30,15 @@ pub(super) fn install(directory: &Path) -> io::Result<()> {
         "PermissionRequest",
         "Elicitation",
         "ElicitationResult",
+        "Notification",
     ] {
-        hooks.insert(
-            event.into(),
-            json!([{"hooks": [{
-                "type": "command", "command": HOOK_COMMAND, "shell": HOOK_SHELL, "timeout": 3
-            }]}]),
-        );
+        let mut entry = json!({"hooks": [{
+            "type": "command", "command": HOOK_COMMAND, "shell": HOOK_SHELL, "timeout": 3
+        }]});
+        if event == "Notification" {
+            entry["matcher"] = WAIT_NOTIFICATIONS.into();
+        }
+        hooks.insert(event.into(), json!([entry]));
     }
     super::sync_file_if_changed(
         &directory.join("hooks/hooks.json"),
@@ -53,7 +58,12 @@ mod tests {
         install(directory.path()).expect("install");
         let text = std::fs::read_to_string(directory.path().join("hooks/hooks.json")).expect("hooks");
         let value: serde_json::Value = serde_json::from_str(&text).expect("json");
-        assert_eq!(value["hooks"].as_object().expect("events").len(), 11);
+        assert_eq!(value["hooks"].as_object().expect("events").len(), 12);
+        assert_eq!(
+            value["hooks"]["Notification"][0]["matcher"],
+            "permission_prompt|agent_needs_input"
+        );
+        assert!(value["hooks"]["PermissionRequest"][0].get("matcher").is_none());
         assert!(value["hooks"].get("PostToolUseFailure").is_some());
         assert_eq!(value["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 3);
         assert!(!text.contains(directory.path().to_str().expect("path")));

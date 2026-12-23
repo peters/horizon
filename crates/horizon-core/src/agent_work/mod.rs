@@ -32,7 +32,7 @@ pub use lifecycle::{
 };
 pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 
-pub use ledger::{BlockedCause, BlockedKind, HookEvent, TurnLedger};
+pub use ledger::{BlockedCause, BlockedKind, HookEvent, TurnLedger, WaitNotification};
 pub use model_in_use::AgentModelInUse;
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};
 pub use prompt_detail::PromptDetail;
