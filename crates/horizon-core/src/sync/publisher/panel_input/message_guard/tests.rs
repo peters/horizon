@@ -33,6 +33,9 @@ const AGY_QUESTION: &str = screen!("agy-1-6-2-question");
 const AGY_TEXT_FIELD: &str = screen!("agy-1-6-2-own-answer-open");
 const AGY_MULTI_ROW: &str = screen!("agy-1-6-2-multi-select-own-answer");
 const AGY_COMMAND: &str = screen!("agy-1-6-2-command");
+const CLAUDE_COMMAND: &str = screen!("claude-2-1-355-command-60-columns");
+/// The file prompt of Claude Code. Its second option has the shortcut Shift+Tab.
+const CLAUDE_EDIT: &str = screen!("terminal/c28-claude-perm-edit-open");
 const IDLE: &str = "\x1b[2m• \x1b[0mAll done.\n";
 
 const CLAUDE_FIELD: &str = concat!(
@@ -51,6 +54,7 @@ const AGY_FIELD: &str = concat!(
     "? for shortcuts                Gemini\n"
 );
 
+const SHIFT_TAB: &[u8] = b"\x1b[Z";
 const PASTE: &[u8] = b"\x1b[200~Fig\x1b[201~";
 const KEY_AND_PASTE: &[u8] = b"4\x1b[200~Fig\x1b[201~";
 const CHOOSE: &str = "this question card does not accept typed text; choose an option or switch to Terminal";
@@ -359,6 +363,45 @@ fn sync_single_keys_and_terminal_input_still_reach_a_question() {
         assert_eq!(home.input(&raw(bytes, true)), Ok(()));
     }
     assert_eq!(home.writes(), [&keys.concat(), PASTE, b"Fig\r"].concat());
+}
+
+#[test]
+fn sync_shift_tab_from_the_conversation_never_approves_an_edit() {
+    let edit = CLAUDE_EDIT.replace("\\x1b", "\x1b");
+    let full_screen = format!("\x1b[?1049h{IDLE}");
+    let permission = "choose a permission option above or press Esc to cancel";
+    let alternate = "a full-screen program is active in the terminal; switch to Terminal to interact";
+    for (kind, screen, reason) in [
+        (PanelKind::Claude, edit.as_str(), permission),
+        (PanelKind::Claude, CLAUDE_COMMAND, permission),
+        (PanelKind::Agy, AGY_COMMAND, permission),
+        (PanelKind::Agy, AGY_TEXT_FIELD, CHOOSE),
+        (PanelKind::Codex, &full_screen, alternate),
+    ] {
+        let mut home = Home::new(kind, screen);
+        assert_eq!(home.send(SHIFT_TAB), refused(reason), "{kind:?} {reason}");
+        assert_eq!(home.writes(), b"");
+        assert_eq!(
+            home.input(&raw(SHIFT_TAB, true)),
+            Ok(()),
+            "the person sees the terminal"
+        );
+        assert_eq!(home.writes(), SHIFT_TAB);
+    }
+}
+
+#[test]
+fn sync_shift_tab_without_a_prompt_changes_the_mode() {
+    for (kind, screen) in [
+        (PanelKind::Claude, CLAUDE_FIELD),
+        (PanelKind::Claude, CLAUDE_MULTI),
+        (PanelKind::Codex, CODEX_FIELD),
+        (PanelKind::Agy, AGY_FIELD),
+    ] {
+        let mut home = Home::new(kind, screen);
+        assert_eq!(home.send(SHIFT_TAB), Ok(()), "{kind:?}");
+        assert_eq!(home.writes(), SHIFT_TAB);
+    }
 }
 
 #[test]

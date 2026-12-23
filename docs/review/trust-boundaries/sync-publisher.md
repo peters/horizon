@@ -171,7 +171,7 @@ input.
   `PromptAction` inputs whose `prompt_id` does not match the panel's current
   `active_prompt` return `InputOutcome::PromptStale` without writing to the PTY.
   When a validated `PromptAction` resolves to non-empty bytes with a trailing
-  `\r` (such as `y\r`, `n\r`, or a reply), the publisher writes the prefix to
+  `\r` (such as `y\r` or a reply), the publisher writes the prefix to
   the PTY at once and queues the trailing `\r` in a bounded
   `MAX_PENDING_PROMPT_SUBMITS` (`64`) list with a `PROMPT_SUBMIT_ENTER_DELAY`
   (`250` ms) delay. The list drains during active sessions and offline backoff
@@ -780,7 +780,10 @@ home`) only when `features.conversation_view` is enabled.
   shows that answer in its row. An ordinary message never joins text that
   is already in the input field of the agent. The field text comes from the
   screen, so a program can forge it: the worst result is a refusal. The home
-  does not send the field text to the away device in the refusal. A refusal
+  does not send the field text to the away device in the refusal. Shift+Tab
+  that is not marked as Terminal-view input never reaches an open permission
+  prompt, an unknown prompt, a menu or a full-screen program, because it can
+  approve a file and all later edits. A refusal
   writes no byte. The state holds
   at most 256 open messages. It gives no protection against a device with
   **Full access** that sends single keys or marks its input as Terminal-view

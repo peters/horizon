@@ -313,4 +313,10 @@ All tests must pass. Then do this check with a home, an away desktop with
    cursor on the home.
    Result: the agent receives the second option and `Fig` one time. The
    composer of the away device is empty and shows no error.
-9. Do steps 1 to 6 with Codex and with Agy.
+9. On the home, ask Claude Code to make a new file, and wait for the file
+   prompt. On the away desktop, put the focus in the empty composer of the
+   conversation and press `Shift+Tab`.
+   Result: the prompt stays open, the file does not exist and the mode of the
+   agent is the same. The away desktop shows the reason. After you answer the
+   prompt with `3`, `Shift+Tab` changes the mode again.
+10. Do steps 1 to 6 with Codex and with Agy.

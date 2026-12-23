@@ -408,7 +408,7 @@ impl HorizonApp {
             approval.prompt()
         } else {
             let since_u64 = u64::try_from(since_ms.max(0)).unwrap_or(0);
-            Config::sync_active_prompt_for_attention(&panel.local_id, since_u64, cause)
+            Config::sync_active_prompt_for_attention(panel.kind, &panel.local_id, since_u64, cause)
         };
         let has_bytes = !active_prompt.approve_bytes.is_empty() && !active_prompt.reject_bytes.is_empty();
         let controls = prompt_bar_controls(cause, has_bytes);
