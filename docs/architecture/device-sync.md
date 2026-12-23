@@ -1534,8 +1534,10 @@ conversation capabilities, and the hub declares it in `Welcome`. An away device
 declares nothing. An older home sends nothing when the cursor is current. For a
 connected home without the capability, the hub therefore sets the cursor to zero,
 and the home answers with a full document as before. For an offline home the hub
-keeps the cursor and replays it when the home comes back. The messages and
-`PROTOCOL_VERSION` do not change.
+keeps the cursor and replays it when the home comes back. A home starts new
+stream epochs with each hub session, so it answers this cursor with a full
+document, also without the capability. The messages and `PROTOCOL_VERSION` do
+not change.
 
 Before a home workstation publishes its first board catalog,
 `handle_conversation_subscribe` holds each valid `ConversationSubscribe` in

@@ -71,7 +71,7 @@ checks for `SYNC-136` use the candidate based on `c1769c74c`.
 The open question checks for `SYNC-165` use the candidate based on `43bbd79dd`.
 The pending preview checks for `SYNC-166` use the candidate based on `deb04b9ef`.
 The Terminal-view input checks for `SYNC-167` use the candidate based on `b84004fae`.
-The conversation resume checks for `SYNC-184` use the candidate based on `ec508e5f5`.
+The conversation resume checks for `SYNC-184` use the candidate based on `f07ae47ff`.
 
 ## Check values
 
