@@ -1,6 +1,6 @@
 //! A conversation that gets shorter at its end does not pull the text down.
 
-use egui::{Context, Event, Vec2};
+use egui::{Context, Event, Modifiers, PointerButton, Pos2, Vec2};
 use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Node};
 
 use crate::test_egui::with_theme;
@@ -196,12 +196,6 @@ fn the_space_stays_while_the_pointer_is_active() {
     // A person selects a word. The text keeps its place below the pointer.
     let word = find_text_rect(&follower.show(&short).shapes, &tag).expect("the text is on the screen");
     let at = egui::pos2(word.min.x + 40.0, word.min.y + 6.0);
-    let press = |pos, pressed| Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
     follower.events = vec![Event::PointerMoved(at), press(at, true)];
     follower.show(&short);
     follower.events = vec![Event::PointerMoved(at + Vec2::new(60.0, 0.0))];
@@ -215,6 +209,44 @@ fn the_space_stays_while_the_pointer_is_active() {
     follower.events = vec![Event::PointerGone];
     let shown = positions(&mut follower, &short, &tag, CLOSING_FRAMES);
     assert!(movements(&shown).iter().all(|step| *step > 0.0));
+    assert!(follower.slack() <= REST, "the space is {}", follower.slack());
+}
+
+const fn press(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn a_selection_keeps_its_place_below_the_pointer() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut follower = Follower::new(1313);
+    let doc = doc_with_end(30, 4, 1);
+    follower.composer = 140.0;
+    follower.show(&doc);
+    let shown = follower.show(&doc);
+    let (_, tag, y) = pick_visible_marker(&shown.shapes, &doc, follower.view.last_layout().scroll_rect);
+    let row = find_text_rect(&shown.shapes, &tag).expect("the text is on the screen");
+    let from = row.min + Vec2::new(2.0, 6.0);
+    let to = from + Vec2::new(60.0, 0.0);
+
+    // The composer gets smaller in the frame of the press, and again during the drag.
+    follower.composer = 80.0;
+    follower.events = vec![Event::PointerMoved(from), press(from, true)];
+    let mut held = positions(&mut follower, &doc, &tag, 1);
+    follower.events = vec![Event::PointerMoved(to)];
+    held.extend(positions(&mut follower, &doc, &tag, 30));
+    follower.composer = 40.0;
+    held.extend(positions(&mut follower, &doc, &tag, 60));
+    assert!(held.iter().all(|now| (now - y).abs() < 0.01), "from {y}: {held:?}");
+
+    follower.events = vec![press(to, false), Event::PointerGone];
+    let shown = positions(&mut follower, &doc, &tag, CLOSING_FRAMES);
+    assert!((shown[shown.len() - 1] - y - 100.0).abs() < 1.5, "{shown:?}");
     assert!(follower.slack() <= REST, "the space is {}", follower.slack());
 }
 

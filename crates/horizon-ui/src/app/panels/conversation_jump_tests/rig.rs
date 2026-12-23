@@ -457,6 +457,27 @@ impl Rig {
 
     /// Click the last row on the screen that shows `text`, and record the frames after the click.
     pub(super) fn click_row(&mut self, text: &str) {
+        let pos = self.row_on_screen(text);
+        self.step(vec![Event::PointerMoved(pos), button(pos, true)]);
+        self.step(vec![button(pos, false)]);
+        self.step(vec![Event::PointerGone]);
+        self.run_to_rest();
+    }
+
+    /// The text that the copy shortcut gives. The frame is not recorded.
+    pub(super) fn copied(&mut self) -> String {
+        let commands = self.frame(vec![Event::Copy]).platform_output.commands;
+        commands
+            .into_iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Place on the last row on the screen that shows `text`.
+    pub(super) fn row_on_screen(&mut self, text: &str) -> Pos2 {
         let output = self.frame(Vec::new());
         let viewport = self.scroll_rect_on_screen();
         let mut found = Vec::new();
@@ -473,11 +494,7 @@ impl Rig {
             .iter()
             .rfind(|(row, _)| row.contains(text))
             .expect("the row is on the screen");
-        let pos = Pos2::new(column.min + 60.0, top + 6.0);
-        self.step(vec![Event::PointerMoved(pos), button(pos, true)]);
-        self.step(vec![button(pos, false)]);
-        self.step(vec![Event::PointerGone]);
-        self.run_to_rest();
+        Pos2::new(column.min + 60.0, top + 6.0)
     }
 
     pub(super) fn set_focus(&mut self, focused: bool) {
@@ -719,7 +736,7 @@ pub(super) fn wheel(delta: f32) -> Event {
     }
 }
 
-fn button(pos: Pos2, pressed: bool) -> Event {
+pub(super) fn button(pos: Pos2, pressed: bool) -> Event {
     Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,

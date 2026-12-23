@@ -1653,18 +1653,22 @@ conversation renderer:
   move takes the space that is left. The move starts 0.2 seconds after the text
   got shorter, also when no new output comes: the view requests that one frame.
   It waits while a pointer button is down, and until the pointer over the text
-  is still for one second. A selection does not stop it, because a selection can
-  stay for hours. With animation off, the space goes away in one frame. A new
-  panel height, a new width
-  or a jump to the end removes the space, because the person asked for a new
-  layout. The interface rounds each position to 1/32 point. Growth of the space
-  of at most 0.1 points in a frame is rounding, not shorter text, and the view
-  ignores it. Without this limit the space grew a little in each idle frame.
+  is still for one second. The text thus stays below the pointer while a person
+  selects it. A finished selection does not stop the move, because it can stay
+  for hours. It moves with its text and marks the same words. The widget ids of
+  a block therefore come from the id of the block, not from its place on the
+  screen. With animation off, the space goes away in one frame. A new panel
+  height, a new width or a jump to the end removes the space, because the person
+  asked for a new layout. The interface rounds each position to 1/32 point.
+  Growth of the space of at most 0.1 points in a frame is rounding, not shorter
+  text, and the view ignores it. Without this limit the space grew a little in each idle frame.
 - **The end follows the composer.** The composer gets smaller when the person
   clears the draft or goes to another panel, and a card goes away after its
   answer. The panel gives the upper edge of the composer or the card to the list
   (`ConversationViewOptions::list_end`). A view at the end goes down with this
-  edge in the same frame, because the edge is the cause of the movement. Rows
+  edge in the same frame, because the edge is the cause of the movement. While a
+  pointer button is down, the end does not follow the edge: the text can be below
+  the pointer of a person who selects it. The hold above then applies. Rows
   between the list and that edge, such as the queue, do not change the edge, and
   the hold above applies to them. A reader higher up stays in place.
 - **A row above the list covers text and does not move it.** The **Why** strip
@@ -4342,11 +4346,15 @@ repeated messages, a changed anchor and removed text, and
 `cargo nextest run -p horizon-ui -- anchor_tests::end_space` checks the free
 space: it goes away in one move and in one direction, without new output, and
 the move waits for the pointer. It also checks that the end follows a composer
-that shrinks in the same frame, and that a reader higher up does not move. The
+that shrinks in the same frame, and that a reader higher up does not move.
+`a_selection_keeps_its_place_below_the_pointer` makes the composer smaller during
+a selection. The
 jump tests count the frames of the move separately (`closing_moves`), and each
 scene that stops at the end must have no free space at rest.
 `conversation_jump_tests::free_space` clears a draft, leaves the panel, closes a
-question and removes a status line, all without new text after it.
+question and removes a status line, all without new text after it. It also
+closes a question while a person selects text above it: the text stays below the
+pointer, and the copy shortcut gives the same words before and after the move.
 `only_a_cut_reply_loses_the_text_at_the_end` and
 `a_changed_block_keeps_the_error_of_its_last_estimate` check the height of a
 changed block: one more word below a script of 140 lines shows at once, and a

@@ -7,7 +7,7 @@
 //! block free for the time of one redraw. New text fills this space before the
 //! view scrolls again. When the removed rows do not come back, one eased move
 //! removes the space. The composer and the cards are different: the end follows
-//! their upper edge in the same frame.
+//! their upper edge in the same frame, unless a pointer button is down.
 
 use egui::Ui;
 use horizon_conversation::ConversationDocument;
@@ -132,8 +132,9 @@ impl VirtualListState {
 
     /// The composer or a card below the list has its upper edge at `list_end`.
     ///
-    /// A view at the end goes down with this edge at once. Rows between the list
-    /// and the edge can come back, so they do not move it.
+    /// A view at the end goes down with this edge at once, unless a pointer
+    /// button is down. Rows between the list and the edge can come back, so they
+    /// do not move it.
     pub fn note_list_end(&mut self, list_end: Option<f32>) {
         self.tail_slack.list_end = list_end;
     }
@@ -224,7 +225,8 @@ impl VirtualListState {
         let place = self.tail_slack.place?;
         self.find_slot(place.block_id)?;
         let mut wanted = self.restore_anchor(place, scroll_pad_top, super::AnchorRestoreMode::ExactPx);
-        if self.follow_tail {
+        // Text that a person selects stays below the pointer.
+        if self.follow_tail && motion.quiet_in.is_some() {
             wanted -= self.list_end_moved_down();
         }
         if wanted <= 0.0 || viewport_height <= 0.0 {

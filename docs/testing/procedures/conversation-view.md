@@ -3082,6 +3082,12 @@ board for the run before and the run after.
       pointer out of the messages.
       Result: the high permission card opens and goes away. No free space stays
       below the last message.
+      Open a new panel with the same arguments. When the card is open, press the
+      pointer button on a word above it and drag over the text. Keep the button
+      down until the card goes away.
+      Result: the text does not move below the pointer.
+      Release the button and move the pointer out of the messages.
+      Result: the text moves down one time, and the same words are selected.
   11. If you have recordings of terminal output, put them in one private folder.
       Each recording has three files. `NAME.bin` has the bytes. `NAME.idx` has
       one row for each read: the time in milliseconds, the offset and the
