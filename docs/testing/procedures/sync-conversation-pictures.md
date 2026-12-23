@@ -43,8 +43,10 @@ work as specified.
 - One supported coding agent or a stand-in script on the home computer.
 - One synthetic PNG picture (`1200 x 680`, opaque) and one synthetic PNG
   picture with transparency inside `/home/demo/tide-pool`.
-- One plain text file renamed to `not-a-pic.png` and one symlink to a file
-  outside `/home/demo/tide-pool`.
+- One plain text file renamed to `not-a-pic.png` and one symlink to a picture
+  in `/opt/demo`, which is outside the home folder of the user.
+- One synthetic PNG picture `.work/out.png` in `/home/demo/reef-wt/task`, which
+  is the worktree of another repository.
 
 ## 5. Setup
 
@@ -299,6 +301,48 @@ work as specified.
    Check the same case with
    `sync_history_attached_pictures_require_a_page_and_current_panel_access`.
 
+### 6.9 CONVO-PIC-09: Picture in the worktree of another repository
+
+1. Turn on `sync.allow_panel_file_fetch` on the home computer. Open an agent
+   panel in `/home/demo/tide-pool`.
+
+   Result: The mirrored panel appears on the away device.
+
+2. Have the agent run `cd ~/reef-wt/task; ls .work/out.png`.
+
+   Result: The picture shows in Conversation view on the home and on the away
+   device. The terminal has only the relative name `.work/out.png`.
+
+3. On the away device, open the original of the picture.
+
+   Result: The original file opens.
+
+4. Have the agent run `cd ~/reef-wt/task; ls gone.png`.
+
+   Result: The home answers with `NotFound`, not with `NotAllowed`. The away
+   device shows `Image unavailable`.
+
+5. Put a synthetic PNG picture in `~/.config/gh/` of the test user. Have the
+   agent run `cd ~/.config/gh; ls` with the name of that picture.
+
+   Result: The home refuses the picture with `NotAllowed`. No bytes go to the
+   away device.
+
+6. Turn off `sync.allow_panel_file_fetch`. Have the agent do step 2 again with
+   a copy of the picture that has a new name.
+
+   Result: The home answers with `NotAllowed`. The away device shows `Image
+   unavailable`. The home desktop continues to show the picture.
+
+7. Remove the picture from `~/.config/gh/`.
+
+   Result: The folder has no test picture.
+
+The tests in `conversation_assets/tests/places.rs`,
+`sync/conversation/tests/history/other_worktree.rs` and
+`sync_conversation_picture_in_another_worktree_loads_and_opens_as_the_original`
+examine the same cases.
+
 ## 7. Pass criteria
 
 - `CONVO-PIC-01` through `CONVO-PIC-04` pass with zero warnings.
@@ -309,6 +353,8 @@ work as specified.
   and old-peer fallback intact.
 - `CONVO-PIC-08` shows a picture uploaded from an away device in its own panel
   on both home and away Conversation views, and refuses it in any other panel.
+- `CONVO-PIC-09` shows a picture from another worktree, opens its original, and
+  refuses it when the place is refused or the file setting is off.
 
 ## 8. Cleanup
 

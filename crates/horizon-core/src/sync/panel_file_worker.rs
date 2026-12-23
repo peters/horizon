@@ -16,6 +16,7 @@ use super::panel_file::{
     OpenPanelFile, PanelFileClientMeta, PanelFilePolicy, log_and_refuse, open_validated_panel_file_with_video,
     path_scope_label,
 };
+use super::panel_file_document::PanelDocumentPaths;
 use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 
 /// Maximum concurrent panel-file verification/open worker threads on a home node.
@@ -58,6 +59,7 @@ pub(crate) struct PanelFileOpenJob {
     pub(crate) allow_video: bool,
     pub(crate) terminal: SyncTerminalHandle,
     pub(crate) cwd: Option<PathBuf>,
+    pub(crate) document: Option<PanelDocumentPaths>,
     pub(crate) client: PanelFileClientMeta,
     pub(crate) wake: SyncWakeFn,
 }
@@ -93,6 +95,7 @@ impl PendingPanelFileOpens {
             allow_video,
             terminal,
             cwd,
+            document,
             client,
             wake,
         } = job;
@@ -115,7 +118,8 @@ impl PendingPanelFileOpens {
             .name("horizon-panel-file".into())
             .spawn(move || {
                 let _guard = ActiveWorkerGuard(guard_counter);
-                let panel_has_path = terminal.contains_output_text(&req.path);
+                let panel_has_path = terminal.contains_output_text(&req.path)
+                    || document.is_some_and(|document| document.names(&req.path, policy.home_dir.as_deref()));
                 let outcome = match open_validated_panel_file_with_video(
                     &policy,
                     &req,
@@ -294,6 +298,7 @@ mod tests {
                 scoped: false,
                 terminal: Some(handle),
                 cwd: None,
+                document: None,
                 client: PanelFileClientMeta::unknown(),
             },
             wake,

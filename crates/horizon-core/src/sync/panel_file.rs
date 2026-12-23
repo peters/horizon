@@ -5,6 +5,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::panel_file_document::PanelDocumentPaths;
 use super::panel_file_refuse::refused_below_home;
 use super::panel_file_worker::{PanelFileOpenJob, PendingPanelFileOpens, ReadyPanelFileOpen};
 use super::panel_upload::{
@@ -24,7 +25,7 @@ const MAX_NODE_ACTIVE_FILE_TRANSFERS: usize = 16;
 const DEFAULT_NODE_FILE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Path and size policy enforced by the home node before serving a panel file.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PanelFilePolicy {
     pub home_dir: Option<PathBuf>,
     pub temp_dir: Option<PathBuf>,
@@ -181,6 +182,8 @@ pub(crate) struct PanelFileOpenContext {
     pub(crate) scoped: bool,
     pub(crate) terminal: Option<SyncTerminalHandle>,
     pub(crate) cwd: Option<PathBuf>,
+    /// The current conversation document of the panel, for a path that only the document has in full.
+    pub(crate) document: Option<PanelDocumentPaths>,
     pub(crate) client: PanelFileClientMeta,
 }
 
@@ -256,6 +259,7 @@ impl PanelFileNodeService {
             scoped,
             terminal,
             cwd,
+            document,
             client,
         } = ctx;
         self.sweep_expired(Instant::now());
@@ -281,6 +285,7 @@ impl PanelFileNodeService {
             allow_video: self.allow_video,
             terminal,
             cwd: scoped_cwd,
+            document,
             client,
             wake,
         })
@@ -552,29 +557,114 @@ pub(super) fn resolve_panel_file_location(
     panel_id: &str,
     raw_path: &str,
 ) -> Result<(PathBuf, PathBuf), &'static str> {
+    let candidate = panel_file_candidate(policy, cwd, raw_path)?;
+    let canon = std::fs::canonicalize(&candidate).map_err(|_| "canonicalize_failed")?;
+    classify_panel_file_location(policy, uploads, cwd, node_id, panel_id, &canon)
+}
+
+/// The answer of the place rule for one path that a panel names.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PanelFilePlace {
+    /// An existing path: the served root, and the path below it without symlinks.
+    Served { root: PathBuf, rel: PathBuf },
+    /// No file has this path, and the home would serve the place where it would be.
+    Missing,
+    /// The home does not serve this place, or the path is not usable.
+    Refused,
+}
+
+/// Apply the rule of [`resolve_panel_file_location`] for a source other than a panel file request.
+pub(crate) fn panel_file_place(
+    policy: &PanelFilePolicy,
+    cwd: Option<&Path>,
+    node_id: &str,
+    panel_id: &str,
+    raw_path: &str,
+) -> PanelFilePlace {
+    let uploads = UploadRoots::new(policy.upload_dir.as_deref(), policy.home_dir.as_deref());
+    match resolve_panel_file_location(policy, &uploads, cwd, node_id, panel_id, raw_path) {
+        Ok((root, rel)) => PanelFilePlace::Served { root, rel },
+        Err(_) if is_missing_in_served_place(policy, &uploads, cwd, node_id, panel_id, raw_path) => {
+            PanelFilePlace::Missing
+        }
+        Err(_) => PanelFilePlace::Refused,
+    }
+}
+
+/// Whether `raw_path` names a file that does not exist, in a place that
+/// [`resolve_panel_file_location`] serves.
+///
+/// A path that exists, a symlink without a target and a path in a refused place all give `false`,
+/// so the answer tells nothing about a place that the home does not serve.
+fn is_missing_in_served_place(
+    policy: &PanelFilePolicy,
+    uploads: &UploadRoots,
+    cwd: Option<&Path>,
+    node_id: &str,
+    panel_id: &str,
+    raw_path: &str,
+) -> bool {
+    let Ok(candidate) = panel_file_candidate(policy, cwd, raw_path) else {
+        return false;
+    };
+    let mut existing = candidate.as_path();
+    loop {
+        match std::fs::symlink_metadata(existing) {
+            Ok(_) => break,
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+        let Some(parent) = existing.parent() else {
+            return false;
+        };
+        existing = parent;
+    }
+    let Ok(rest) = candidate.strip_prefix(existing) else {
+        return false;
+    };
+    if !has_normal_components(rest) {
+        return false;
+    }
+    std::fs::canonicalize(existing).is_ok_and(|canon| {
+        canon.is_dir()
+            && classify_panel_file_location(policy, uploads, cwd, node_id, panel_id, &canon.join(rest)).is_ok()
+    })
+}
+
+fn panel_file_candidate(policy: &PanelFilePolicy, cwd: Option<&Path>, raw_path: &str) -> Result<PathBuf, &'static str> {
     let requested = Path::new(raw_path);
     if requested.components().any(|c| c == Component::ParentDir) {
         return Err("invalid_path");
     }
-    let candidate = if raw_path == "~" {
+    if raw_path == "~" {
         return Err("invalid_path");
-    } else if let Some(rest) = raw_path.strip_prefix("~/") {
+    }
+    if let Some(rest) = raw_path.strip_prefix("~/") {
         let home = policy.home_dir.as_deref().ok_or("no_home_dir")?;
         if rest.is_empty() {
             return Err("invalid_path");
         }
-        home.join(rest)
+        Ok(home.join(rest))
     } else if requested.is_absolute() {
-        requested.to_path_buf()
+        Ok(requested.to_path_buf())
     } else if let Some(cwd) = cwd {
         let canon_cwd = std::fs::canonicalize(cwd).map_err(|_| "no_working_folder")?;
-        canon_cwd.join(requested)
+        Ok(canon_cwd.join(requested))
     } else {
-        return Err("relative_path");
-    };
+        Err("relative_path")
+    }
+}
 
-    let canon = std::fs::canonicalize(&candidate).map_err(|_| "canonicalize_failed")?;
-    match uploads.scope(&canon, node_id, panel_id) {
+/// The place rule for one path without symlinks: the served root and the path below it.
+fn classify_panel_file_location(
+    policy: &PanelFilePolicy,
+    uploads: &UploadRoots,
+    cwd: Option<&Path>,
+    node_id: &str,
+    panel_id: &str,
+    canon: &Path,
+) -> Result<(PathBuf, PathBuf), &'static str> {
+    match uploads.scope(canon, node_id, panel_id) {
         UploadScope::Own(root, rel) => return Ok((root, rel)),
         UploadScope::Other => return Err("private_upload_folder"),
         UploadScope::Outside => {}

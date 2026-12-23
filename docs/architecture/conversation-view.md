@@ -3892,6 +3892,18 @@ sizes a picture from its original pixel dimensions (`original_width` x
   after `120 ms` and hold it for at least `250 ms`. Shimmer repaints (`32 ms`)
   run only while loading or queued and painted on screen and stop under reduced
   motion (`style.animation_time <= 0.0`).
+- **Pictures in another worktree (CONV-32).** An agent often leaves the launch
+  folder of its panel. The embed scan joins the folder of a `cd` with the
+  relative name, so the document names the full path. The picture then loads
+  from the places that the panel file preview serves for that panel. The reason
+  is one place rule: before, the preview served such a file and the
+  conversation refused it. `panel_file_place` gives the rule to both. The
+  conversation adds limits and no places: picture names only, no `..`, a
+  confined open of the real path, and a file of the same user. The panel file
+  route accepts a path that an agent block of the current document names,
+  because the terminal has only the relative name. The home gives these
+  pictures to an away device only while the file setting is on. A panel on
+  another computer does not get the places.
 - **Wrapped uploads in a person turn (CONV-32).** The terminal may
   split one or more uploaded picture and PDF paths across rows. The
   reader records the position of each separator it adds to the first
@@ -4402,6 +4414,16 @@ the tool call and from the result rows. The upload of another panel and
 a file in another state folder of Horizon stay `NotAllowed`. A break in the user-controlled part
 of the root, a panel folder name that is one digit short, and two complete
 paths are not joined.
+
+For pictures in another worktree, run
+`cargo nextest run -p horizon-core -- conversation_assets::tests::places in_another_worktree sync_the_document_names`.
+A command `cd ~/repo-b-wt/task; scripts/make.sh .work/out.png` in a panel of
+`~/repo-a` gives a picture with the result `Ok`, and the original opens. A name
+without a file is `NotFound`. A credential folder, the upload folder of another
+panel, a link to a refused place and a `..` path are refused. With the file
+setting off, or for a mirror or a panel on another computer, the picture is
+`NotAllowed`. The file route refuses a path that only the person or nobody
+named.
 
 For `CONV-37`, run `cargo nextest run -p horizon-ui -- redrawn_reply`
 and [CV-51](../testing/procedures/conversation-view.md#66-performance).

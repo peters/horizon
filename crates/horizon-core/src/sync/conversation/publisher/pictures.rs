@@ -17,7 +17,7 @@ use horizon_sync_protocol::{
     conversation_picture_error_chunk, find_block_embed_by_index,
 };
 
-use super::{ConversationPublisher, PanelConversationState, effective_asset_source};
+use super::{ConversationPublisher, PanelConversationState};
 use crate::conversation_assets::PanelConversationAssetSource;
 use crate::panel::conversation::RepaintHook;
 use crate::sync::SyncPanelRegistration;
@@ -116,7 +116,7 @@ impl ConversationPublisher {
         let Some(reg) = panels.iter().find(|p| p.summary.panel_id == req.panel_id) else {
             return err(ConversationPictureOutcome::NotFound);
         };
-        let source = effective_asset_source(self.upload_policy.as_ref(), node_id, reg);
+        let source = self.file_access.asset_source(node_id, reg);
         let roots = resolved.picture_roots(&source);
         let asset = embed.asset.clone();
         // The decoded dimensions are a result for the stamps only if this request resolves the
@@ -160,7 +160,7 @@ impl ConversationPublisher {
         let issued_seq = self.pictures.issued_seq();
         for (panel_id, state) in &mut self.panels {
             if let Some(reg) = panels.get(panel_id.as_str()) {
-                let source = effective_asset_source(self.upload_policy.as_ref(), node_id, reg);
+                let source = self.file_access.asset_source(node_id, reg);
                 state.sync_picture_roots(&source, issued_seq, now);
             }
         }

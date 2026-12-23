@@ -22,6 +22,7 @@ use super::dir_identity::{
     PrivateUploadTrees, map_walk_errno, open_confined_root_unix, open_dir_following_symlinks_refusing_private_trees,
     open_verified_dir_unix,
 };
+use super::places::try_open_place_picture;
 use super::upload::{UploadResolution, try_open_upload_asset};
 use super::{AssetResolveError, ConversationAssetRoots, OpenedAsset, ResolvedAsset};
 
@@ -215,6 +216,14 @@ fn open_resolved_asset_inner(
             private_trees,
             before_final_open,
         ) {
+            Ok(opened) => return Ok(opened),
+            Err(err) => merge_error(&mut best_err, err),
+        }
+    }
+
+    // 5. `places`: a picture where the panel file preview of this panel serves files.
+    if let Some(result) = try_open_place_picture(raw, roots, private_trees, before_final_open) {
+        match result {
             Ok(opened) => return Ok(opened),
             Err(err) => merge_error(&mut best_err, err),
         }
@@ -495,7 +504,7 @@ fn map_std_io_error(err: &std::io::Error) -> AssetResolveError {
 }
 
 #[cfg(unix)]
-fn walk_confined_in_dir(
+pub(super) fn walk_confined_in_dir(
     canon_root: &Path,
     rel: &Path,
     trailing_sep: bool,
@@ -695,7 +704,7 @@ fn open_verified_file_unix(
 }
 
 #[cfg(not(unix))]
-fn walk_confined_in_dir(
+pub(super) fn walk_confined_in_dir(
     canon_root: &Path,
     rel: &Path,
     trailing_sep: bool,

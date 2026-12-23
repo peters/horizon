@@ -10,6 +10,7 @@ use horizon_sync_protocol::{
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
 use super::super::frame_pacing::{publisher_read_poll, read_wait};
 use super::super::output_coalesce::CoalesceDecision;
+use super::super::panel_file_document::PanelDocumentPaths;
 use super::super::repo_clone_node::{RepoCloneNodeConfig, RepoCloneNodeService};
 use super::super::ws_poll::WsPoll;
 use super::{PublisherRuntime, SessionCtx, Ws, current_video_capabilities, now_ms, send_payload};
@@ -243,6 +244,11 @@ pub(super) fn handle_panel_file_request(ctx: &mut SessionCtx<'_>, req: PanelFile
     let registration = allow_enabled.then(|| ctx.file_panel(&req.panel_id)).flatten();
     let terminal = registration.as_ref().and_then(|p| p.terminal.clone());
     let cwd = registration.and_then(|p| p.file_working_dir);
+    // Without a working folder here, the paths of the document belong to another computer.
+    let document = cwd.clone().and_then(|cwd| {
+        let document = ctx.rt.conversation.current_document(&req.panel_id)?;
+        Some(PanelDocumentPaths { document, cwd })
+    });
     let client = super::super::panel_file::PanelFileClientMeta::from_pair(
         ctx.cfg
             .panel_file_client_lookup
@@ -254,6 +260,7 @@ pub(super) fn handle_panel_file_request(ctx: &mut SessionCtx<'_>, req: PanelFile
         scoped,
         terminal,
         cwd,
+        document,
         client,
     };
     if let Some(chunk) = ctx.rt.panel_files.submit_open(req, open_ctx, Arc::clone(ctx.sync_wake)) {
@@ -384,6 +391,7 @@ pub(super) fn handle_conversation_picture_request(ctx: &mut SessionCtx<'_>, req:
     );
     let cat = ctx.slot.catalog_lock().clone();
     let panels = cat.as_ref().map(super::clamp_panels).unwrap_or_default();
+    ctx.rt.conversation.set_files_allowed(ctx.slot.allow_panel_file_fetch());
     let immediate =
         ctx.rt
             .conversation
@@ -434,6 +442,7 @@ pub(super) fn publish_conversation_step(
     if !ctx.rt.conversation.has_active_subscriptions() {
         return true;
     }
+    ctx.rt.conversation.set_files_allowed(ctx.slot.allow_panel_file_fetch());
     let (convo_out, convo_wake) = ctx.rt.conversation.step(&ctx.cfg.node_id, panels, ctx.sync_wake, now);
     for payload in convo_out {
         if send_payload(ctx.ws, payload).is_err() {

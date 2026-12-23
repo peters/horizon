@@ -21,7 +21,7 @@ use horizon_sync_protocol::{
 
 use self::deferred::DeferredSubscribes;
 use self::fallback::{SentFallback, fallback_payload};
-use self::files::effective_asset_source;
+use self::files::HomeFileAccess;
 #[cfg(test)]
 pub(crate) use self::files::tests::sent_file_fixture;
 use self::history::{
@@ -349,14 +349,14 @@ pub(crate) struct ConversationPublisher {
     recent_streams: resume::RecentStreams,
     pictures: ConversationPictureService,
     files: ConversationFileService,
-    upload_policy: Option<PanelFilePolicy>,
+    file_access: HomeFileAccess,
 }
 
 impl ConversationPublisher {
     pub(crate) fn set_upload_policy(&mut self, policy: PanelFilePolicy) {
         self.files
             .set_policy(ConversationFilePolicy::from_panel_file_policy(&policy));
-        self.upload_policy = Some(policy);
+        self.file_access.set_policy(policy);
     }
 
     fn ensure_worker(&mut self) -> &ConversationWorker {
@@ -633,7 +633,7 @@ impl ConversationPublisher {
                 closed_panels.push(pid.clone());
                 continue;
             };
-            let asset_source = effective_asset_source(self.upload_policy.as_ref(), node_id, reg);
+            let asset_source = self.file_access.asset_source(node_id, reg);
             step_panel(
                 node_id,
                 pid,

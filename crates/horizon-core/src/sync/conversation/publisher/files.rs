@@ -2,46 +2,85 @@
 //! [`super::ConversationPublisher`].
 
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::Instant;
 
+use horizon_conversation::ConversationDocument;
 use horizon_sync_protocol::{
     ConversationFileCancel, ConversationFileChunkAck, ConversationFileOutcome, ConversationFileRequest,
     EnvelopePayload, conversation_file_error_chunk, find_block_embed_by_index,
 };
 
 use super::ConversationPublisher;
-use crate::conversation_assets::{PanelConversationAssetSource, PanelUploadScope};
+use crate::conversation_assets::{
+    ConversationAssetRoots, PanelConversationAssetSource, PanelPlaceScope, PanelUploadScope,
+};
 use crate::panel::conversation::RepaintHook;
 use crate::sync::conversation::files::ConversationFileSubmit;
 use crate::sync::{PanelFilePolicy, SyncPanelRegistration};
 
-pub(super) fn effective_asset_source<'a>(
-    upload_policy: Option<&PanelFilePolicy>,
-    node_id: &str,
-    reg: &'a SyncPanelRegistration,
-) -> Cow<'a, PanelConversationAssetSource> {
-    if !reg.conversation_assets.allow_local_resolution {
-        return Cow::Borrowed(&reg.conversation_assets);
+/// What the home gives an away device from the files of a panel: the policy and the file setting.
+#[derive(Default)]
+pub(super) struct HomeFileAccess {
+    policy: Option<PanelFilePolicy>,
+    allowed: bool,
+}
+
+impl HomeFileAccess {
+    pub(super) fn set_policy(&mut self, policy: PanelFilePolicy) {
+        self.policy = Some(policy);
     }
-    let Some(policy) = upload_policy else {
-        return Cow::Borrowed(&reg.conversation_assets);
-    };
-    if reg
-        .conversation_assets
-        .panel_upload
-        .as_ref()
-        .is_some_and(|scope| scope.matches_policy(policy, node_id, &reg.summary.panel_id))
-    {
-        return Cow::Borrowed(&reg.conversation_assets);
+
+    pub(super) fn set_allowed(&mut self, allowed: bool) {
+        self.allowed = allowed;
     }
-    let upload = PanelUploadScope::from_policy(policy, node_id, &reg.summary.panel_id);
-    if reg.conversation_assets.panel_upload == upload {
-        return Cow::Borrowed(&reg.conversation_assets);
+
+    /// The asset source of `reg`, with the upload folder and the places of this home.
+    ///
+    /// The home decides the places here and never keeps those of the registration. A panel gets
+    /// them only while the file setting is on and the panel has a working folder on this computer:
+    /// a path of an SSH or remote panel belongs to another computer.
+    pub(super) fn asset_source<'a>(
+        &self,
+        node_id: &str,
+        reg: &'a SyncPanelRegistration,
+    ) -> Cow<'a, PanelConversationAssetSource> {
+        let assets = &reg.conversation_assets;
+        if !assets.allow_local_resolution {
+            return Cow::Borrowed(assets);
+        }
+        let panel_id = &reg.summary.panel_id;
+        let policy = self.policy.as_ref();
+        let place_policy = policy.filter(|_| self.allowed && reg.file_working_dir.is_some());
+        let places_match = match (&assets.places, place_policy) {
+            (Some(scope), Some(policy)) => scope.matches(policy, node_id, panel_id),
+            (None, None) => true,
+            _ => false,
+        };
+        let upload = match (&assets.panel_upload, policy) {
+            (_, None) => assets.panel_upload.clone(),
+            (Some(scope), Some(policy)) if scope.matches_policy(policy, node_id, panel_id) => Some(scope.clone()),
+            (_, Some(policy)) => PanelUploadScope::from_policy(policy, node_id, panel_id),
+        };
+        if places_match && assets.panel_upload == upload {
+            return Cow::Borrowed(assets);
+        }
+        let places = place_policy.map(|policy| PanelPlaceScope::new(policy.clone(), node_id, panel_id));
+        Cow::Owned(assets.clone().with_panel_upload(upload).with_places(places))
     }
-    Cow::Owned(reg.conversation_assets.clone().with_panel_upload(upload))
 }
 
 impl ConversationPublisher {
+    /// Follow the file setting of the person: whether an away device can open files of a panel.
+    pub(crate) fn set_files_allowed(&mut self, allowed: bool) {
+        self.file_access.set_allowed(allowed);
+    }
+
+    /// The current document of a panel that an away device reads.
+    pub(crate) fn current_document(&self, panel_id: &str) -> Option<Arc<ConversationDocument>> {
+        self.panels.get(panel_id)?.current_doc.clone()
+    }
+
     /// Handle an inbound `ConversationFileRequest` for a subscribed panel.
     pub(crate) fn handle_file_request(
         &mut self,
@@ -93,8 +132,12 @@ impl ConversationPublisher {
             return err(ConversationFileOutcome::NotFound);
         };
 
-        let source = effective_asset_source(self.upload_policy.as_ref(), node_id, reg);
-        let roots = source.roots_for_document(&doc);
+        let source = self.file_access.asset_source(node_id, reg);
+        // The places are for pictures. A sent file loads only from the sources of this route.
+        let roots = ConversationAssetRoots {
+            places: None,
+            ..source.roots_for_document(&doc)
+        };
         let submit = ConversationFileSubmit {
             node_id: req.node_id.clone(),
             panel_id: req.panel_id.clone(),
