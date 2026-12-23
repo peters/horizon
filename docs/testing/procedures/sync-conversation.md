@@ -162,7 +162,7 @@ names, tailnet names, IP addresses, or local paths in any report.
    the same `(stream_epoch, revision)` without triggering a resync storm, and
    converges to the complete home document.
 
-Do this part for `SYNC-181`. The away device must be the only device that reads
+Do this part for `SYNC-184`. The away device must be the only device that reads
 the panel.
 
 6. Run `cargo nextest run -p horizon-core -p horizon-hub -- sync_resume`.

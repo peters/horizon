@@ -1444,7 +1444,7 @@ per subscription (never comparing revisions across epochs), enforces direction
 with fatal `policy_violation`, defers and retries node control frames if the
 home control queue is full, and never forwards conversation messages to a home
 node without both tokens (returning `ConversationFallback::Unavailable` instead).
-The hub also declares `conversation-resume-v1` (`SYNC-181`). It keeps no document,
+The hub also declares `conversation-resume-v1` (`SYNC-184`). It keeps no document,
 only the cursor of each away session. Each connection of an away device is a new
 subscriber for the home, and the home addresses the answer to it. Thus a resume
 needs no copy at the hub.
@@ -1476,7 +1476,7 @@ for subscribed panels even when hidden on the home screen, when the home uses
 Terminal view, or when running headless. It stops when no subscriber remains.
 The home then holds the published revisions for a short time, as described next.
 
-**Brief loss of the last reader (`SYNC-121`, `SYNC-156`, `SYNC-181`).** A
+**Brief loss of the last reader (`SYNC-121`, `SYNC-156`, `SYNC-184`).** A
 connection can stop for some seconds and come back. Without held state, the
 home starts a new stream epoch and sends the complete document again, even when
 nothing changed. The person also loses the older pages.
@@ -1527,7 +1527,7 @@ comes back names its epoch and revision (its cursor). The answer is:
   then unknown. More than `16` new revisions while the earlier session is still
   connected push the cursor out of the history.
 
-**Capability `conversation-resume-v1` (`SYNC-181`).** It promises that a
+**Capability `conversation-resume-v1` (`SYNC-184`).** It promises that a
 `ConversationSubscribe` with a cursor always gets an answer: a delta, a full
 document or a fallback. A home declares it in `Hello` together with the other
 conversation capabilities, and the hub declares it in `Welcome`. An away device
@@ -2413,7 +2413,7 @@ including after a reply extended the warm tail before the disconnect. A
 closed panel, ended agent, replacement terminal, clear, reset, unknown
 revision or older file page cannot resume that history.
 
-### Resume of a conversation after a short loss (`SYNC-121`, `SYNC-181`)
+### Resume of a conversation after a short loss (`SYNC-121`, `SYNC-184`)
 
 Run `cargo nextest run -p horizon-core -p horizon-hub -- sync_resume` and
 [CONVO-SYNC-04](../testing/procedures/sync-conversation.md).

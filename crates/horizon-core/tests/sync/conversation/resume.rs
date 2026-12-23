@@ -1,4 +1,4 @@
-//! The only away client loses its connection and comes back through a real hub (`SYNC-181`).
+//! The only away client loses its connection and comes back through a real hub (`SYNC-184`).
 
 use super::*;
 

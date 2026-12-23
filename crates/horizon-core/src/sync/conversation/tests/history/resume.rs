@@ -1,4 +1,4 @@
-//! A client that comes back to a live terminal gets the difference from its cursor (`SYNC-181`).
+//! A client that comes back to a live terminal gets the difference from its cursor (`SYNC-184`).
 
 mod states;
 

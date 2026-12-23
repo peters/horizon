@@ -724,7 +724,7 @@ home`) only when `features.conversation_view` is enabled.
   all parsing on one lazily started `ConversationWorker` thread. Unsubscribing
   the last away device cancels the panel and shuts down the worker. The
   published revisions stay in RAM for a short time, as the next item states.
-- **Held state after the last unsubscribe (`SYNC-181`).** The publisher holds
+- **Held state after the last unsubscribe (`SYNC-184`).** The publisher holds
   the state of a panel in RAM after its last subscriber leaves
   (`crates/horizon-core/src/sync/conversation/publisher/resume.rs`). The state
   has conversation text of the person: up to `16` published revisions and the
