@@ -72,11 +72,6 @@ fn panel_that_nobody_comes_back_to_releases_the_stamps_and_starts_without_them()
     assert_eq!(home.dims(10), (640, 360));
 }
 
-/// Earlier defect: a job of a panel that closed gave its result to the panel that opened again
-/// under the same key.
-///
-/// The gate holds the worker so that the job of the closed panel runs after the new panel has
-/// its entries. The closed panel was in another directory, so its job reads other dimensions.
 /// The picture keeps its dimensions for a client that comes back, and a new look at the file finds
 /// what changed while nobody read the panel.
 #[test]
@@ -101,6 +96,38 @@ fn panel_that_a_client_comes_back_to_keeps_the_stamps_and_looks_at_the_files_aga
     assert_eq!(home.dims(10), (320, 180));
 }
 
+/// A client that comes back shows its document at once and can ask for a picture of the held
+/// revision before the first build. What the home allows at that time decides, as in a live
+/// panel, so a picture that is no longer allowed gives no bytes.
+#[test]
+fn picture_request_for_a_held_revision_uses_the_access_rules_of_that_moment() {
+    let outside = TempDir::new().expect("outside directory");
+    let chart = outside.path().join("chart.png");
+    fs::write(&chart, make_png(640, 360)).expect("write picture");
+    for (still_allowed, expected) in [
+        (true, ConversationPictureOutcome::Ok),
+        (false, ConversationPictureOutcome::NotAllowed),
+    ] {
+        let mut home = Home::new();
+        home.set_attached(vec![chart.clone()]);
+        home.publish_one_stamped_picture(&chart.to_string_lossy());
+        let (epoch, revision) = (home.state().stream_epoch, home.revision());
+
+        home.unsubscribe(SUBSCRIBER);
+        if !still_allowed {
+            home.set_attached(Vec::new());
+        }
+        home.subscribe(SUBSCRIBER, epoch, revision);
+        assert!(home.request_picture(SUBSCRIBER, revision, 10).is_none());
+        home.wait_for_jobs();
+        let out = home.step();
+        let chunks = picture_chunks(&out);
+        assert!(!chunks.is_empty());
+        assert_eq!(chunks[0].outcome, expected as i32);
+        assert_eq!(chunks[0].data.is_empty(), !still_allowed);
+    }
+}
+
 #[test]
 fn closed_and_reopened_panel_same_key_drops_late_completion_from_closed_panel() {
     late_completion_from_before_the_return_gives_no_stamp(true);
@@ -111,6 +138,12 @@ fn panel_that_a_client_comes_back_to_drops_late_completion_from_before() {
     late_completion_from_before_the_return_gives_no_stamp(false);
 }
 
+/// Earlier defect: a job of a panel that closed gave its result to the panel that opened again
+/// under the same key.
+///
+/// The gate holds the worker so that the job of the first subscription runs after the new one has
+/// its entries. The panel was in another directory then, so that job reads other dimensions.
+///
 /// `closes`: the panel closes before the client comes back. If not, the publisher holds revision 1
 /// and the client gets revision 2 as its first document.
 fn late_completion_from_before_the_return_gives_no_stamp(closes: bool) {

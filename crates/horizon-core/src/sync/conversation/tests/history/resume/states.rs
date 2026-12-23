@@ -137,7 +137,7 @@ fn sync_resume_costs_less_than_one_kilobyte_for_an_unchanged_document() {
     home.publisher.age_held_panels(Duration::from_secs(100));
     home.come_back(5, &mut reader);
     assert_eq!((reader.fulls, reader.deltas), (1, 0));
-    assert!(reader.bytes >= full_bytes);
+    assert!(reader.bytes > 200_000, "{} bytes after 100 s", reader.bytes);
     assert_ne!(reader.state.stream_epoch(), epoch);
 }
 

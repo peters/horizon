@@ -4,9 +4,11 @@
 //! stream epoch, the published revisions and the row tracker, which gives the same block lines to
 //! the same rows. The worker, the history source and all subscriber state go away.
 //!
-//! Held state is a base for a comparison and never content. After a return the publisher sends no
-//! document before a new build of the live terminal gives one. Thus a change of the source always
-//! wins: another terminal, another agent or a tracker restart starts a new stream epoch.
+//! Held state is a base for a comparison and never a document to send. After a return the
+//! publisher sends no document before a new build of the live terminal gives one. Thus a change of
+//! the source always wins: another terminal, another agent or a tracker restart starts a new
+//! stream epoch. A request for a file or picture can name a held revision. It gets the access
+//! checks of that moment, as in a live panel.
 
 mod size;
 
