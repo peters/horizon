@@ -1,0 +1,151 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.357[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus[39m [38;5;248m5.6[39m [38;5;248m·[39m [38;5;248mAPI[39m [38;5;248mUsage[39m [38;5;248mBilling[39m
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m/work/agent[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mask longplan[39m
+
+[38;5;114m[49m●[39m [1mUpdated plan[0m
+[38;5;248m  ⎿  /plan to preview[39m
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mReady to code?[0m
+ [38;5;248mHere is Claude's plan:[39m
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [1;3;4mSurvey plan[0m
+
+ [1mContext[0m
+
+ The team counts animals in the tide pools.
+
+ [1mSteps[0m
+
+ 1. Visit pool 1 in the middle zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 2. Visit pool 2 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers in
+    the shared notebook before the tide turns.
+ 3. Visit pool 3 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 4. Visit pool 4 in the middle zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 5. Visit pool 5 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers in
+    the shared notebook before the tide turns.
+ 6. Visit pool 6 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 7. Visit pool 7 in the middle zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 8. Visit pool 8 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers in
+    the shared notebook before the tide turns.
+ 9. Visit pool 9 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 10. Visit pool 10 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 11. Visit pool 11 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 12. Visit pool 12 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 13. Visit pool 13 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 14. Visit pool 14 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 15. Visit pool 15 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 16. Visit pool 16 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 17. Visit pool 17 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 18. Visit pool 18 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 19. Visit pool 19 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 20. Visit pool 20 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 21. Visit pool 21 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 22. Visit pool 22 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 23. Visit pool 23 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+[38;5;248m [39m [38;5;248m⎿[39m [38;5;248m Rejected[39m [38;5;248mClaude's[39m [38;5;248mplan:[39m
+     [38;5;73m╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+[39m     [38;5;73m│[39m [1;3;4mSurvey plan[0m                                                                                                     [38;5;73m│
+[39m     [38;5;73m│[39m                                                                                                                 [38;5;73m│
+[39m     [38;5;73m│[39m [1mContext[0m                                                                                                         [38;5;73m│
+[39m     [38;5;73m│[39m                                                                                                                 [38;5;73m│
+[39m     [38;5;73m│[39m The team counts animals in the tide pools.                                                                      [38;5;73m│
+[39m     [38;5;73m│[39m                                                                                                                 [38;5;73m│
+[39m     [38;5;73m│[39m [1mSteps[0m                                                                                                           [38;5;73m│
+[39m     [38;5;73m│[39m                                                                                                                 [38;5;73m│
+[39m     [38;5;73m│[39m 1. Visit pool 1 in the middle zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m    numbers in the shared notebook before the tide turns.                                                        [38;5;73m│
+[39m     [38;5;73m│[39m 2. Visit pool 2 in the low zone, count the crabs and the snails, take one photo from the path and write the     [38;5;73m│
+[39m     [38;5;73m│[39m    numbers in the shared notebook before the tide turns.                                                        [38;5;73m│
+[39m     [38;5;73m│[39m 3. Visit pool 3 in the high zone, count the crabs and the snails, take one photo from the path and write the    [38;5;73m│
+[39m     [38;5;73m│[39m    numbers in the shared notebook before the tide turns.                                                        [38;5;73m│
+[39m     [38;5;73m│[39m 4. Visit pool 4 in the middle zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m    numbers in the shared notebook before the tide turns.                                                        [38;5;73m│
+[39m     [38;5;73m│[39m 5. Visit pool 5 in the low zone, count the crabs and the snails, take one photo from the path and write the     [38;5;73m│
+[39m     [38;5;73m│[39m    numbers in the shared notebook before the tide turns.                                                        [38;5;73m│
+[39m     [38;5;73m│[39m 6. Visit pool 6 in the high zone, count the crabs and the snails, take one photo from the path and write the    [38;5;73m│
+[39m     [38;5;73m│[39m    numbers in the shared notebook before the tide turns.                                                        [38;5;73m│
+[39m     [38;5;73m│[39m 7. Visit pool 7 in the middle zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m    numbers in the shared notebook before the tide turns.                                                        [38;5;73m│
+[39m     [38;5;73m│[39m 8. Visit pool 8 in the low zone, count the crabs and the snails, take one photo from the path and write the     [38;5;73m│
+[39m     [38;5;73m│[39m    numbers in the shared notebook before the tide turns.                                                        [38;5;73m│
+[39m     [38;5;73m│[39m 9. Visit pool 9 in the high zone, count the crabs and the snails, take one photo from the path and write the    [38;5;73m│
+[39m     [38;5;73m│[39m    numbers in the shared notebook before the tide turns.                                                        [38;5;73m│
+[39m     [38;5;73m│[39m 10. Visit pool 10 in the middle zone, count the crabs and the snails, take one photo from the path and write    [38;5;73m│
+[39m     [38;5;73m│[39m     the numbers in the shared notebook before the tide turns.                                                   [38;5;73m│
+[39m     [38;5;73m│[39m 11. Visit pool 11 in the low zone, count the crabs and the snails, take one photo from the path and write the   [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 12. Visit pool 12 in the high zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 13. Visit pool 13 in the middle zone, count the crabs and the snails, take one photo from the path and write    [38;5;73m│
+[39m     [38;5;73m│[39m     the numbers in the shared notebook before the tide turns.                                                   [38;5;73m│
+[39m     [38;5;73m│[39m 14. Visit pool 14 in the low zone, count the crabs and the snails, take one photo from the path and write the   [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 15. Visit pool 15 in the high zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 16. Visit pool 16 in the middle zone, count the crabs and the snails, take one photo from the path and write    [38;5;73m│
+[39m     [38;5;73m│[39m     the numbers in the shared notebook before the tide turns.                                                   [38;5;73m│
+[39m     [38;5;73m│[39m 17. Visit pool 17 in the low zone, count the crabs and the snails, take one photo from the path and write the   [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 18. Visit pool 18 in the high zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 19. Visit pool 19 in the middle zone, count the crabs and the snails, take one photo from the path and write    [38;5;73m│
+[39m     [38;5;73m│[39m     the numbers in the shared notebook before the tide turns.                                                   [38;5;73m│
+[39m     [38;5;73m│[39m 20. Visit pool 20 in the low zone, count the crabs and the snails, take one photo from the path and write the   [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 21. Visit pool 21 in the high zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 22. Visit pool 22 in the middle zone, count the crabs and the snails, take one photo from the path and write    [38;5;73m│
+[39m     [38;5;73m│[39m     the numbers in the shared notebook before the tide turns.                                                   [38;5;73m│
+[39m     [38;5;73m│[39m 23. Visit pool 23 in the low zone, count the crabs and the snails, take one photo from the path and write the   [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 24. Visit pool 24 in the high zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 25. Visit pool 25 in the middle zone, count the crabs and the snails, take one photo from the path and write    [38;5;73m│
+[39m     [38;5;73m│[39m     the numbers in the shared notebook before the tide turns.                                                   [38;5;73m│
+[39m     [38;5;73m│[39m 26. Visit pool 26 in the low zone, count the crabs and the snails, take one photo from the path and write the   [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 27. Visit pool 27 in the high zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 28. Visit pool 28 in the middle zone, count the crabs and the snails, take one photo from the path and write    [38;5;73m│
+[39m     [38;5;73m│[39m     the numbers in the shared notebook before the tide turns.                                                   [38;5;73m│
+[39m     [38;5;73m│[39m 29. Visit pool 29 in the low zone, count the crabs and the snails, take one photo from the path and write the   [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 30. Visit pool 30 in the high zone, count the crabs and the snails, take one photo from the path and write the  [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m│[39m 31. Visit pool 31 in the middle zone, count the crabs and the snails, take one photo from the path and write    [38;5;73m│
+[39m     [38;5;73m│[39m     the numbers in the shared notebook before the tide turns.                                                   [38;5;73m│
+[39m     [38;5;73m│[39m 32. Visit pool 32 in the low zone, count the crabs and the snails, take one photo from the path and write the   [38;5;73m│
+[39m     [38;5;73m│[39m     numbers in the shared notebook before the tide turns.                                                       [38;5;73m│
+[39m     [38;5;73m╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;73m⏸[39m [38;5;73mplan[39m [38;5;73mmode[39m [38;5;73mon[38;5;248m (shift+tab[39m [38;5;248mto[39m [38;5;248mcycle)[39m
+
+

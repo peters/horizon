@@ -1,6 +1,7 @@
 //! Claude Code terminal conversation reader.
 
 mod activity_row;
+mod answered_plan;
 mod blank_marker;
 mod collapsed_row;
 mod continued;
@@ -202,9 +203,9 @@ pub(crate) fn read_with_stability_with_min_width(
         &mut body_out,
         layout,
     );
-    if let Some(start) = redraw_start {
-        // A later edit to either field can invalidate the entire comparison.
-        stability.invalidates_prefix = true;
+    // A later edit to either field can invalidate the entire comparison.
+    stability.invalidates_prefix |= redraw_start.is_some();
+    for start in [redraw_start, prepass.answered_plans.open_start].into_iter().flatten() {
         stability.clamp_stable_before(window_base.saturating_add(start as u64));
     }
     (body_out.doc, stability)
@@ -932,7 +933,7 @@ fn scan_claude_body_lines(
         {
             pending_background_notice_idx = Some(pending_background_notice_idx.map_or(idx, |cur| cur.min(idx)));
         }
-        if state.compacted_path.skips(terminal_line) {
+        if ctx.prepass.answered_plans.removed(idx) || state.compacted_path.skips(terminal_line) {
             idx += 1;
             continue;
         }

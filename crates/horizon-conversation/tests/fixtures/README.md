@@ -138,6 +138,18 @@ the input field. See `CONV-152`.
 - `codex-0-179-0-list-like-code` and `claude-2-1-355-list-like-code` have the
   same reply with YAML and a diff between text and a list.
 
+## Claude Code 2.1.357 answered plans
+
+The `claude-2-1-357-plan-*.txt` files are the history of Claude Code 2.1.357
+after the answer to a plan, at 120 columns, with the SGR colors of the
+terminal. A local test server sent synthetic plans. See `CONV-183`.
+
+- `rejected-long` and `approved-long` have a plan that is longer than the
+  panel. The first rows of the form are above the answer.
+- `rejected-own-menu` is the same with a plan that has its own list, rules,
+  table and menu.
+- `rejected-short` has a plan that fits in the panel, so no row stays.
+
 ## Agy 1.6.2 forms
 
 The `agy-1-6-2-*.txt` files are forms of Agy 1.6.2 with the SGR colors of

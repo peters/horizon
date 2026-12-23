@@ -2368,6 +2368,21 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   no recording with styles shows a row without the key hint. The reader expects
   the same paint in both forms. Text without cell styles gives no proof, so
   such a row stays text.
+- **The rest of an answered plan form is not conversation text
+  (`reader/claude/answered_plan.rs`, `CONV-183`).** Claude Code erases an
+  answered plan form only on the screen. When the plan is longer than the
+  panel, its first rows are already in the scrollback and stay there. The row
+  of the answer follows them directly. The reader joined these rows to the
+  message or to the tool row above them. It now removes them before it looks
+  for turns. It finds the form by its solid rule in the first column, the two
+  heading rows `Ready to code?` and `Here is Claude's plan:`, and the dashed
+  rule in the first column. Claude Code indents the text of a message, a reply
+  and a tool result, so that text cannot start such a form. The form ends at a
+  row that starts in the first column or at the result row of the answer. A
+  form without an end stays, and `stable_before_line` is not above its first
+  row, because an answer can still come. The limits: a page or a scrollback
+  that starts below the heading of the form gives no proof, so these rows stay
+  text. The heading is the English text of Claude Code 2.1.357.
 - **The row before a dialog is status (`reader/claude/waiting_row.rs`,
   `CONV-149`).** Before a dialog opens, a muted row such as
   `Waiting for permission…` replaces the live status row for some frames. The
@@ -4582,6 +4597,18 @@ For `CONV-159`, run
 `cargo nextest run --locked -p horizon-conversation --test claude_activity_row`.
 A row without the key hint gives the same document as the row with it. The same
 words with the paint of a reply or a thinking preview stay text.
+
+For `CONV-183`, run
+`cargo nextest run -p horizon-conversation --test claude_answered_plan`. The
+tests read recorded histories of Claude Code 2.1.357.
+`the_rest_of_a_rejected_plan_form_is_not_part_of_the_conversation` compares
+each history with the same history without the rest of the form.
+`a_rejected_plan_does_not_join_the_request_above_it` is the case with the form
+directly below the message. The boundary cases are
+`a_form_without_an_answer_stays` and
+`a_reply_that_quotes_the_form_stays_complete`.
+`a_later_answer_gives_the_same_document_as_a_full_read` compares the
+incremental read and the paged read after each row.
 
 For `CONV-149`, run
 `cargo nextest run -p horizon-conversation --test claude_marker_paint`. The

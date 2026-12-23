@@ -31,6 +31,7 @@
 //! proved banner so banner/notice stripping (see [`super::notices`]), `/clear`,
 //! `/compact`, and `model_info` all consult the same position classification.
 
+use crate::reader::claude::answered_plan::{self, AnsweredPlans};
 use crate::reader::common::{LocalCommandEcho, classify_local_command_echo, is_banner_line, parse_status, trim_spaces};
 use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
@@ -122,6 +123,8 @@ pub(crate) struct ClaudeHistoryPrepass {
     /// echo (meaning a tail splice at this line could miss an active
     /// `in_tool_call` state from before the slice).
     pub starts_with_local_command_echo: bool,
+    /// Rows of answered plan forms, which this prepass cleared.
+    pub answered_plans: AnsweredPlans,
 }
 
 impl ClaudeHistoryPrepass {
@@ -187,6 +190,7 @@ pub(crate) fn preprocess_claude_history(
     positions: &ClaudeLinePositions,
     body_end: usize,
 ) -> ClaudeHistoryPrepass {
+    let answered_plans = answered_plan::strip(&mut plain_slice[..body_end]);
     let stripped = strip_claude_banners_and_notices(plain_slice, terminal_slice, positions, body_end);
     let overridden_fence_start = positions.overridden_fence_start_before(body_end);
 
@@ -286,6 +290,7 @@ pub(crate) fn preprocess_claude_history(
         pending_orphan_result_start,
         pending_start_notice_start,
         starts_with_local_command_echo,
+        answered_plans,
     }
 }
 

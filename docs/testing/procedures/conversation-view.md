@@ -4070,6 +4070,18 @@ board for the run before and the run after.
      prompt or the reply.
   3. Make the panel 50 columns wide.
      Result: the tool rows do not change.
+- **CV-183** Check the conversation after the answer to a long plan (`CONV-183`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_answered_plan`.
+     Result: all tests pass.
+  2. In an isolated test panel of 120 columns and 30 rows, start Claude Code in
+     plan mode. Ask for a plan with 30 steps.
+     Result: the plan approval is open.
+  3. Press `Esc` in the terminal. Look at Conversation.
+     Result: your message has only your text. No row has `Ready to code?`. The
+     tool row shows `Rejected Claude's plan:` and the start of the plan.
+  4. Ask for the plan again and select **Yes, manually approve edits**.
+     Result: your message has only your text, and the plan has a tool row with
+     the name `Approved Claude's plan`.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
