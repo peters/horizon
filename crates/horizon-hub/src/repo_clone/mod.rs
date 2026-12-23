@@ -1,4 +1,5 @@
 mod outbound;
+mod pull_requests;
 
 use std::collections::{HashMap, VecDeque};
 use std::ops::ControlFlow;
@@ -74,7 +75,7 @@ impl RequestTable {
     }
 }
 
-/// RAM-only relay state for `repo-clone-v1` searches, probes, and clones.
+/// RAM-only relay state for `repo-clone-v1` searches, probes, and clones, and for `pull-requests-v1` lists.
 ///
 /// The hub writes zero repository clone state to SQLite. Limits are enforced
 /// per authenticated `device_id` across sessions and per target `node_id`.
@@ -82,6 +83,7 @@ pub(crate) struct RepoCloneRelayState {
     next_relay_id: u64,
     searches: RequestTable,
     probes: RequestTable,
+    pull_requests: RequestTable,
     clones_by_relay_id: HashMap<u64, ActiveCloneRelay>,
     clone_by_device: HashMap<String, u64>,
     rate_windows: HashMap<String, VecDeque<Instant>>,
@@ -94,6 +96,7 @@ impl Default for RepoCloneRelayState {
             next_relay_id: 1,
             searches: RequestTable::default(),
             probes: RequestTable::default(),
+            pull_requests: RequestTable::default(),
             clones_by_relay_id: HashMap::new(),
             clone_by_device: HashMap::new(),
             rate_windows: HashMap::new(),
@@ -115,6 +118,11 @@ impl RepoCloneRelayState {
                 .by_relay_id
                 .get(&req.request_id)
                 .is_some_and(|r| r.node_id == req.node_id),
+            Some(EnvelopePayload::PullRequestListRequest(req)) => self
+                .pull_requests
+                .by_relay_id
+                .get(&req.request_id)
+                .is_some_and(|r| r.node_id == req.node_id),
             Some(EnvelopePayload::RepoCloneStart(req)) => self
                 .clones_by_relay_id
                 .get(&req.request_id)
@@ -129,6 +137,7 @@ impl RepoCloneRelayState {
             self.next_relay_id = id.wrapping_add(1).max(1);
             if !self.searches.by_relay_id.contains_key(&id)
                 && !self.probes.by_relay_id.contains_key(&id)
+                && !self.pull_requests.by_relay_id.contains_key(&id)
                 && !self.clones_by_relay_id.contains_key(&id)
             {
                 return id;
@@ -199,6 +208,10 @@ enum Admission {
 }
 
 fn admit_away_request(st: &mut HubState, cid: u64, node_id: &str, now: Instant) -> Admission {
+    admit_capable_request(st, cid, node_id, CAPABILITY_REPO_CLONE_V1, now)
+}
+
+fn admit_capable_request(st: &mut HubState, cid: u64, node_id: &str, capability: &str, now: Instant) -> Admission {
     let Some(peer) = st.sessions.get(&cid) else {
         return Admission::MissingSession;
     };
@@ -208,7 +221,7 @@ fn admit_away_request(st: &mut HubState, cid: u64, node_id: &str, now: Instant) 
     if peer.role != DeviceRole::Full {
         return Admission::RoleDenied;
     }
-    if !peer.capabilities.contains(CAPABILITY_REPO_CLONE_V1) {
+    if !peer.capabilities.contains(capability) {
         return Admission::Unavailable;
     }
     let dev_id = peer.device_id.clone();
@@ -221,7 +234,7 @@ fn admit_away_request(st: &mut HubState, cid: u64, node_id: &str, now: Instant) 
     ) {
         return Admission::Unavailable;
     }
-    let Some(owner_cid) = ready_node_conn(st, node_id) else {
+    let Some(owner_cid) = capable_node_conn(st, node_id, capability) else {
         return Admission::Unavailable;
     };
     Admission::Allowed {
@@ -246,6 +259,12 @@ pub(crate) fn dispatch_repo_clone_payload(
             ControlFlow::Break(owned.is_none() && handle_probe_request(st, cid, req, Instant::now()))
         }
         EnvelopePayload::RepoCloneProbeReply(reply) => ControlFlow::Break(handle_probe_reply(st, owned, reply)),
+        EnvelopePayload::PullRequestListRequest(req) => {
+            ControlFlow::Break(owned.is_none() && pull_requests::handle_request(st, cid, req, Instant::now()))
+        }
+        EnvelopePayload::PullRequestListReply(reply) => {
+            ControlFlow::Break(pull_requests::handle_reply(st, owned, reply))
+        }
         EnvelopePayload::RepoCloneStart(req) => {
             ControlFlow::Break(owned.is_none() && handle_clone_start(st, cid, req, Instant::now()))
         }
@@ -258,9 +277,13 @@ pub(crate) fn dispatch_repo_clone_payload(
 }
 
 fn ready_node_conn(st: &HubState, node_id: &str) -> Option<u64> {
+    capable_node_conn(st, node_id, CAPABILITY_REPO_CLONE_V1)
+}
+
+fn capable_node_conn(st: &HubState, node_id: &str, capability: &str) -> Option<u64> {
     let &owner_cid = st.active_node_conn.get(node_id)?;
     let slot = st.sessions.get(&owner_cid)?;
-    if slot.disconnect.load(Ordering::Acquire) || !slot.capabilities.contains(CAPABILITY_REPO_CLONE_V1) {
+    if slot.disconnect.load(Ordering::Acquire) || !slot.capabilities.contains(capability) {
         return None;
     }
     Some(owner_cid)
@@ -623,6 +646,8 @@ pub(crate) fn sweep_expired_repo_clones(st: &mut HubState, now: Instant) {
         );
     }
 
+    pull_requests::sweep_expired(st, now, search_limit);
+
     let probe_limit = st.config.repo_clone_probe_timeout;
     for relay in st
         .repo_clones
@@ -652,6 +677,10 @@ pub(crate) fn sweep_expired_repo_clones(st: &mut HubState, now: Instant) {
 pub(crate) fn on_client_disconnect(st: &mut HubState, conn_id: u64) {
     let _ = st.repo_clones.searches.drain_matching(|r| r.client_conn_id == conn_id);
     let _ = st.repo_clones.probes.drain_matching(|r| r.client_conn_id == conn_id);
+    let _ = st
+        .repo_clones
+        .pull_requests
+        .drain_matching(|r| r.client_conn_id == conn_id);
     // Running clones continue on the home (decision D4): keep the relay entry so
     // per-device and per-home limits stay true, and drop later events for this session.
     for relay in st.repo_clones.clones_by_relay_id.values_mut() {
@@ -664,6 +693,7 @@ pub(crate) fn on_client_disconnect(st: &mut HubState, conn_id: u64) {
 pub(crate) fn on_device_revoked(st: &mut HubState, device_id: &str) {
     st.repo_clones.searches.remove_for_device(device_id);
     st.repo_clones.probes.remove_for_device(device_id);
+    st.repo_clones.pull_requests.remove_for_device(device_id);
     if let Some(relay_id) = st.repo_clones.clone_by_device.get(device_id).copied()
         && let Some(relay) = st.repo_clones.remove_clone(relay_id)
     {
@@ -679,6 +709,7 @@ pub(crate) fn on_device_revoked(st: &mut HubState, device_id: &str) {
 }
 
 pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
+    pull_requests::on_node_disconnect(st, node_id);
     for relay in st.repo_clones.searches.drain_matching(|r| r.node_id == node_id) {
         push_search_error(
             st,

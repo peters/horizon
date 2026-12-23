@@ -1,0 +1,117 @@
+//! Wire bounds, validation, sanitization, and error reply builder for `pull-requests-v1`.
+
+use crate::sanitize::ensure;
+use crate::{
+    CAPABILITY_PULL_REQUESTS_V1, ProtocolValidationError, PullRequestChecks, PullRequestListReply,
+    PullRequestListRequest, PullRequestListStatus, PullRequestReview, PullRequestRow, PullRequestState, sanitize_label,
+    validate_repo_name_with_owner, validate_sync_id,
+};
+
+/// Maximum number of open and draft rows that a home puts in a [`PullRequestListReply`].
+pub const MAX_OPEN_PULL_REQUESTS: usize = 50;
+
+/// Maximum number of merged and closed rows that a home puts in a [`PullRequestListReply`].
+pub const MAX_FINISHED_PULL_REQUESTS: usize = 100;
+
+/// Maximum number of rows of all states carried in a [`PullRequestListReply`].
+pub const MAX_PULL_REQUEST_ROWS: usize = MAX_OPEN_PULL_REQUESTS + MAX_FINISHED_PULL_REQUESTS;
+
+/// Maximum character length of a sanitized [`PullRequestRow::title`].
+pub const MAX_PULL_REQUEST_TITLE_CHARS: usize = 256;
+
+/// Maximum character length of a sanitized [`PullRequestRow::head_branch`].
+pub const MAX_PULL_REQUEST_BRANCH_CHARS: usize = 255;
+
+type VResult<T = ()> = Result<T, ProtocolValidationError>;
+use ProtocolValidationError as VErr;
+
+/// Returns `true` when `capabilities` carries [`CAPABILITY_PULL_REQUESTS_V1`].
+#[must_use]
+pub fn has_pull_requests_capability<I, S>(capabilities: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    capabilities
+        .into_iter()
+        .any(|cap| cap.as_ref() == CAPABILITY_PULL_REQUESTS_V1)
+}
+
+/// Build a non-`Ok` [`PullRequestListReply`] with empty rows and `truncated = false`.
+#[must_use]
+pub fn pull_request_list_error_reply(
+    node_id: impl Into<String>,
+    request_id: u64,
+    status: PullRequestListStatus,
+) -> PullRequestListReply {
+    PullRequestListReply {
+        node_id: node_id.into(),
+        request_id,
+        status: status as i32,
+        rows: Vec::new(),
+        truncated: false,
+    }
+}
+
+/// Bounds the text of `row` and checks its repository, number, states and times.
+///
+/// # Errors
+/// Returns [`ProtocolValidationError`] if the repository is not a valid `owner/repo` pair, the number is zero, a state
+/// is unknown, or `finished_ms` does not agree with the state.
+pub fn sanitize_pull_request_row(row: &mut PullRequestRow) -> VResult {
+    validate_repo_name_with_owner(&row.repository, "pull_request_row.repository")?;
+    ensure(row.number > 0, VErr::InvalidPayload("pull_request_row.number"))?;
+    row.title = sanitize_label(&row.title, MAX_PULL_REQUEST_TITLE_CHARS);
+    row.head_branch = sanitize_label(&row.head_branch, MAX_PULL_REQUEST_BRANCH_CHARS);
+    let finished = match row.state() {
+        PullRequestState::Unspecified => return Err(VErr::InvalidPayload("pull_request_row.state")),
+        PullRequestState::Open | PullRequestState::Draft => false,
+        PullRequestState::Merged | PullRequestState::Closed => true,
+    };
+    ensure(
+        (row.finished_ms > 0) == finished,
+        VErr::InvalidPayload("pull_request_row.finished_ms"),
+    )?;
+    ensure(
+        row.checks() != PullRequestChecks::Unspecified,
+        VErr::InvalidPayload("pull_request_row.checks"),
+    )?;
+    ensure(
+        row.review() != PullRequestReview::Unspecified,
+        VErr::InvalidPayload("pull_request_row.review"),
+    )
+}
+
+pub(crate) fn sanitize_pull_request_list_request(req: PullRequestListRequest) -> VResult<PullRequestListRequest> {
+    validate_sync_id(&req.node_id, "pull_request_list_request.node_id")?;
+    ensure(
+        req.request_id > 0,
+        VErr::InvalidPayload("pull_request_list_request.request_id"),
+    )?;
+    Ok(req)
+}
+
+pub(crate) fn sanitize_pull_request_list_reply(mut reply: PullRequestListReply) -> VResult<PullRequestListReply> {
+    validate_sync_id(&reply.node_id, "pull_request_list_reply.node_id")?;
+    ensure(
+        reply.request_id > 0,
+        VErr::InvalidPayload("pull_request_list_reply.request_id"),
+    )?;
+    let status = reply.status();
+    ensure(
+        status != PullRequestListStatus::Unspecified,
+        VErr::InvalidPayload("pull_request_list_reply.status"),
+    )?;
+    ensure(
+        status == PullRequestListStatus::Ok || (reply.rows.is_empty() && !reply.truncated),
+        VErr::InvalidPayload("pull_request_list_reply.rows"),
+    )?;
+    ensure(
+        reply.rows.len() <= MAX_PULL_REQUEST_ROWS,
+        VErr::CountExceeded("pull_request_list_reply.rows", reply.rows.len(), MAX_PULL_REQUEST_ROWS),
+    )?;
+    for row in &mut reply.rows {
+        sanitize_pull_request_row(row)?;
+    }
+    Ok(reply)
+}

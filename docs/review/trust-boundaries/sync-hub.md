@@ -14,6 +14,7 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/probe.rs`,
 `crates/horizon-hub/src/repo_clone/mod.rs`,
 `crates/horizon-hub/src/repo_clone/outbound.rs`,
+`crates/horizon-hub/src/repo_clone/pull_requests.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
 `crates/horizon-hub/src/self_revoke.rs`,
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
@@ -784,6 +785,14 @@ trust boundary.
   event or home disconnect (which sends `REFUSED` + `UNAVAILABLE` to connected
   away sessions). Device revocation removes the entries and sends
   `RepoCloneCancel` to the home (even if the device already disconnected).
+
+## Pull request list relay (`pull-requests-v1`)
+
+`crates/horizon-hub/src/repo_clone/pull_requests.rs` relays
+`PullRequestListRequest` and `PullRequestListReply` in RAM only. It uses the
+admission checks, the relay IDs, the search time limit and the rate window of
+the repository clone relay. Read
+`docs/review/trust-boundaries/sync-pull-requests.md` for the trust boundary.
 
 ## Conversation older history relay (`conversation-history-v1`)
 

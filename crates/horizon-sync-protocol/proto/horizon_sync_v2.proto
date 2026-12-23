@@ -1548,6 +1548,76 @@ message RepoSearchReply {
   bool truncated = 5;
 }
 
+// Delivery status carried on `PullRequestListReply`.
+enum PullRequestListStatus {
+  PULL_REQUEST_LIST_STATUS_UNSPECIFIED = 0;
+  PULL_REQUEST_LIST_STATUS_OK = 1;
+  // The home asks GitHub now. The away device sends the request again.
+  PULL_REQUEST_LIST_STATUS_LOADING = 2;
+  PULL_REQUEST_LIST_STATUS_GH_MISSING = 3;
+  PULL_REQUEST_LIST_STATUS_GH_SIGNED_OUT = 4;
+  PULL_REQUEST_LIST_STATUS_GH_FAILED = 5;
+  PULL_REQUEST_LIST_STATUS_ROLE_DENIED = 6;
+  PULL_REQUEST_LIST_STATUS_UNAVAILABLE = 7;
+  PULL_REQUEST_LIST_STATUS_INVALID = 8;
+}
+
+enum PullRequestState {
+  PULL_REQUEST_STATE_UNSPECIFIED = 0;
+  PULL_REQUEST_STATE_OPEN = 1;
+  PULL_REQUEST_STATE_DRAFT = 2;
+  PULL_REQUEST_STATE_MERGED = 3;
+  PULL_REQUEST_STATE_CLOSED = 4;
+}
+
+// Combined result of the checks on the newest commit of a pull request.
+enum PullRequestChecks {
+  PULL_REQUEST_CHECKS_UNSPECIFIED = 0;
+  PULL_REQUEST_CHECKS_NONE = 1;
+  PULL_REQUEST_CHECKS_PENDING = 2;
+  PULL_REQUEST_CHECKS_PASSING = 3;
+  PULL_REQUEST_CHECKS_FAILING = 4;
+}
+
+enum PullRequestReview {
+  PULL_REQUEST_REVIEW_UNSPECIFIED = 0;
+  PULL_REQUEST_REVIEW_NONE = 1;
+  PULL_REQUEST_REVIEW_REQUIRED = 2;
+  PULL_REQUEST_REVIEW_APPROVED = 3;
+  PULL_REQUEST_REVIEW_CHANGES_REQUESTED = 4;
+}
+
+// Away-device request for the pull requests of the person signed in to `gh` on a home node.
+message PullRequestListRequest {
+  string node_id = 1;
+  uint64 request_id = 2;
+}
+
+// One pull request in a `PullRequestListReply`. `title` and `head_branch` are untrusted text.
+message PullRequestRow {
+  string repository = 1;
+  uint64 number = 2;
+  string title = 3;
+  string head_branch = 4;
+  PullRequestState state = 5;
+  PullRequestChecks checks = 6;
+  PullRequestReview review = 7;
+  uint64 updated_ms = 8;
+  // Time of the merge or close. Zero while the pull request is open or a draft.
+  uint64 finished_ms = 9;
+}
+
+// Home-node or hub reply to a `PullRequestListRequest`.
+message PullRequestListReply {
+  string node_id = 1;
+  uint64 request_id = 2;
+  PullRequestListStatus status = 3;
+  // Open and draft rows, newest update first, then merged and closed rows, newest finish first.
+  repeated PullRequestRow rows = 4;
+  // The list is not complete: GitHub has more rows, or withheld some.
+  bool truncated = 5;
+}
+
 // Delivery outcome carried on `RepoCloneProbeReply`.
 enum RepoCloneProbeOutcome {
   REPO_CLONE_PROBE_OUTCOME_UNSPECIFIED = 0;
@@ -1967,5 +2037,8 @@ message SyncEnvelope {
     PushTargetClear push_target_clear = 116;
     PushAlertCommand push_alert_command = 117;
     PushAlertState push_alert_state = 118;
+    // Capability-gated by `pull-requests-v1`.
+    PullRequestListRequest pull_request_list_request = 119;
+    PullRequestListReply pull_request_list_reply = 120;
   }
 }
