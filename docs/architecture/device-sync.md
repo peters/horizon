@@ -2175,14 +2175,32 @@ handshake and a new catch-up, on the link that is already slow.
 - The session takes the next output from its queues only when the writer is
   empty. The order of the frames stays the same. The latest screen replaces an
   older one in the queue until the last moment.
-- The session ends when the socket accepts no byte for the silence limit
-  (25 seconds) while bytes wait. The limit counts bytes and not frames, because
-  a large frame can take longer than the limit on a slow link that works. The
-  hub also ends a session that sends nothing for the same time, as before.
+- A peer that sends nothing for the silence limit (25 seconds) loses its
+  session, as before. A dead link ends in this way, because each client sends
+  a `Ping` every 10 seconds.
+- A peer that still sends loses its session only when the socket accepts no
+  byte for 10 minutes while bytes wait. The limit counts bytes and not frames,
+  because a large frame can take a long time on a slow link that works.
 - A `Ping` that is due during a blocked write goes out one time after it.
 - A session that ends drops the frames that did not start. It then has
   250 milliseconds to complete the frame that started, to send the last frame
   and to close. A peer that does not read cannot delay a revoke or a stop.
+
+The second time limit is much longer than the first, because the hub cannot see
+that a slow peer reads. When a peer reads more slowly than the data arrives, its
+receive queue becomes full. Its operating system then accepts new bytes only
+after the peer has read a large part of the queue. During that time the socket
+of the hub accepts nothing, although the peer reads without a pause. This table
+gives the longest such time in tests with full buffers:
+
+| The peer reads | Linux | macOS |
+|---|---|---|
+| 100 KiB/s | 2.8 s | 5.1 s |
+| 25 KiB/s | 5.3 s | 22.7 s |
+| 3 KiB/s | 48 s | 174 s |
+
+With a limit of 25 seconds for the two rules, a peer that reads 3 KiB/s loses a
+session that works.
 
 A second thread for the writes would also keep the reads free. It would need a
 lock around the WebSocket, because an answer to a WebSocket ping is a write of
@@ -2192,10 +2210,12 @@ the read side.
 session holds at most 2 MiB. Output that waits stays in the queues of the
 session with their own limits. As before, the hub drops more replies when the
 control queue is full (512 entries), and it ends the session when the queue of
-a network share is full (256 entries). A peer that reads some bytes in each
-silence limit keeps its session. The bytes that the operating system accepted
-before a revoke can still arrive. During the handshake the socket blocks, with
-the handshake time limit. The wire format does not change.
+a network share is full (256 entries). A peer that sends and does not read keeps
+one of the 64 session places for 10 minutes. A peer that reads less than about
+1 KiB/s can still lose its session when its receive queue is full. The bytes
+that the operating system accepted before a revoke can still arrive. During the
+handshake the socket blocks, with the handshake time limit. The wire format does
+not change.
 
 ## Consequences
 
@@ -2502,10 +2522,11 @@ real link with gaps, do
   `the_hub_reads_input_and_pings_while_its_write_waits` shows that input gets to
   the home within 1 second during a blocked write.
   `a_slow_reader_keeps_its_session` has a frame that takes longer than the
-  silence limit.
+  silence limit. `a_full_receive_queue_does_not_end_a_session_whose_peer_sends`
+  stops the bytes to the peer for two silence limits, and then each page arrives.
 - Failure and boundary cases:
-  `a_client_that_never_reads_ends_after_the_silence_limit` shows the limit for a
-  peer that sends pings and does not read.
+  `a_client_that_never_reads_ends_after_the_write_stall_limit` shows the limit for
+  a peer that sends pings and does not read.
   `revoke_ends_a_session_whose_write_waits`,
   `stop_ends_a_session_whose_write_waits` and
   `a_refused_frame_ends_a_session_whose_write_waits` show the short end.

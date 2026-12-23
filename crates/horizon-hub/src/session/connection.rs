@@ -38,6 +38,7 @@ struct ConnCtx<'a> {
     stop: &'a AtomicBool,
     ping_iv: Duration,
     silence_to: Duration,
+    write_stall_to: Duration,
     last_rx: Instant,
     last_ping: Instant,
     ping_seq: u64,
@@ -54,12 +55,13 @@ pub(crate) fn run_socket(stream: TcpStream, shared: &Arc<SharedHub>, stop: &Atom
 
 /// The handshake uses a blocking socket. From the result on, the socket never blocks.
 fn open_session<'a>(mut stream: TcpStream, shared: &'a Arc<SharedHub>, stop: &'a AtomicBool) -> Option<ConnCtx<'a>> {
-    let (hello_to, ping_iv, silence_to) = {
+    let (hello_to, ping_iv, silence_to, write_stall_to) = {
         let st = shared.lock();
         (
             st.config.hello_timeout,
             st.config.ping_interval,
             st.config.silence_timeout,
+            st.config.write_stall_timeout,
         )
     };
     let _ = stream.set_nonblocking(false);
@@ -112,6 +114,7 @@ fn open_session<'a>(mut stream: TcpStream, shared: &'a Arc<SharedHub>, stop: &'a
         stop,
         ping_iv,
         silence_to,
+        write_stall_to,
         last_rx: Instant::now(),
         last_ping: Instant::now(),
         ping_seq: 0,
@@ -138,7 +141,7 @@ impl ConnCtx<'_> {
             return ControlFlow::Break(None);
         }
         let had_output = !self.writer.is_empty();
-        if self.writer.advance(&mut self.ws).is_err() || self.writer.stalled_for() >= self.silence_to {
+        if self.writer.advance(&mut self.ws).is_err() || self.writer.stalled_for() >= self.write_stall_to {
             return ControlFlow::Break(None);
         }
         let no_more_input = self.read_available()?;

@@ -27,9 +27,13 @@ struct BusyLink {
 
 impl BusyLink {
     fn start(silence: Duration) -> Self {
+        Self::start_with(|cfg| cfg.silence_timeout = silence)
+    }
+
+    fn start_with(configure: impl FnOnce(&mut HubConfig)) -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
         let mut cfg = fast_hub_config(tmp.path().join("hub.sqlite"));
-        cfg.silence_timeout = silence;
+        configure(&mut cfg);
         cfg.retention = RetentionPolicy::new(PAGE_LINES as usize, 1024 * 1024);
         let hub = start_hub(&cfg).expect("start hub");
         let proxy = FaultProxy::start(hub.local_addr());
@@ -220,19 +224,36 @@ fn the_hub_reads_input_and_pings_while_its_write_waits() {
 }
 
 #[test]
-fn a_client_that_never_reads_ends_after_the_silence_limit() {
-    let silence = Duration::from_secs(3);
+fn a_full_receive_queue_does_not_end_a_session_whose_peer_sends() {
+    let silence = Duration::from_secs(2);
     let mut link = BusyLink::start(silence);
+    link.stall_until_full();
+    let closed = link.closed_within(2 * silence);
+    assert_eq!(closed, None, "the silence limit is for a peer that sends nothing");
+
+    link.proxy.ctrl.stall_downstream.store(false, Ordering::Release);
+    let mut ids = Vec::new();
+    link.read_pages(&mut ids, Duration::from_secs(15));
+    assert_eq!(ids, page_ids(PAGES), "each page must arrive one time and in order");
+}
+
+#[test]
+fn a_client_that_never_reads_ends_after_the_write_stall_limit() {
+    let limit = Duration::from_secs(4);
+    let mut link = BusyLink::start_with(|cfg| {
+        cfg.silence_timeout = Duration::from_secs(2);
+        cfg.write_stall_timeout = limit;
+    });
     let last_byte_at = link.stall_until_full();
-    let closed = link.closed_within(silence + Duration::from_secs(3));
+    let closed = link.closed_within(limit + Duration::from_secs(3));
     let after = last_byte_at.elapsed();
     assert!(closed.is_some(), "a client that never reads must not keep its session");
     assert!(
-        after >= silence.saturating_sub(Duration::from_millis(200)),
+        after >= limit.saturating_sub(Duration::from_millis(200)),
         "the session ended after {after:?}, before the limit"
     );
     assert!(
-        after <= silence + Duration::from_secs(2),
+        after <= limit + Duration::from_secs(2),
         "the session ended after {after:?}, long after the limit"
     );
 }
@@ -270,7 +291,8 @@ fn a_refused_frame_ends_a_session_whose_write_waits() {
 
 #[test]
 fn a_slow_reader_keeps_its_session() {
-    // 8 KiB for each 80 ms: one page takes longer than the silence limit.
+    // 8 KiB for each 80 ms: one page takes longer than the silence limit, and the
+    // socket of the hub can stand still for longer than that between two window updates.
     let mut link = BusyLink::start(Duration::from_secs(2));
     link.proxy.ctrl.delay_ms.store(80, Ordering::Relaxed);
     link.request_pages();

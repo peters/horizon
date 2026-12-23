@@ -103,7 +103,9 @@ impl SessionWriter {
         self.blocked.is_some()
     }
 
-    /// The time in which the socket accepted no byte although bytes waited.
+    /// The time in which the socket accepted no byte although bytes waited. A
+    /// peer can read all this time: its system opens the receive window again
+    /// only when a large part of the receive queue is empty.
     pub(super) fn stalled_for(&self) -> Duration {
         self.blocked.as_ref().map_or(Duration::ZERO, |b| b.since.elapsed())
     }

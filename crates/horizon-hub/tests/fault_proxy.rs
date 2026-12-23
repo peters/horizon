@@ -28,7 +28,7 @@ struct ProxyControl {
     delay_ms: AtomicU64,
     stop: AtomicBool,
     hub_closed: AtomicBool,
-    held_sockets: Mutex<Vec<TcpStream>>,
+    held_sockets: Mutex<Vec<Arc<TcpStream>>>,
 }
 
 struct FaultProxy {
@@ -50,15 +50,13 @@ impl FaultProxy {
                 let (Ok(c), Ok(u)) = (incoming, connect_with_small_buffer(target)) else {
                     continue;
                 };
-                let (Ok(cr), Ok(cw), Ok(ur), Ok(uw)) = (c.try_clone(), c.try_clone(), u.try_clone(), u.try_clone())
-                else {
-                    continue;
-                };
+                // Shared and not cloned: a process on macOS can have only 256 open files.
+                let (c, u) = (Arc::new(c), Arc::new(u));
                 if let Ok(mut g) = bg.held_sockets.lock() {
-                    g.extend([c, u]);
+                    g.extend([Arc::clone(&c), Arc::clone(&u)]);
                 }
-                spawn_pipe(cr, uw, Arc::clone(&bg), true);
-                spawn_pipe(ur, cw, Arc::clone(&bg), false);
+                spawn_pipe(Arc::clone(&c), Arc::clone(&u), Arc::clone(&bg), true);
+                spawn_pipe(u, c, Arc::clone(&bg), false);
             }
         });
         Self { listen_addr, ctrl }
@@ -93,10 +91,11 @@ fn connect_with_small_buffer(target: SocketAddr) -> std::io::Result<TcpStream> {
     Ok(socket.into())
 }
 
-fn spawn_pipe(mut rx: TcpStream, mut tx: TcpStream, ctrl: Arc<ProxyControl>, upstream: bool) {
+fn spawn_pipe(rx: Arc<TcpStream>, tx: Arc<TcpStream>, ctrl: Arc<ProxyControl>, upstream: bool) {
     let _ = rx.set_read_timeout(Some(Duration::from_millis(15)));
     let _ = tx.set_nodelay(true);
     std::thread::spawn(move || {
+        let (mut rx, mut tx) = (&*rx, &*tx);
         let stall = if upstream {
             &ctrl.stall_upstream
         } else {

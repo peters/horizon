@@ -166,15 +166,17 @@ candidate, and WebSocket frame from a network peer is untrusted input.
 - **A peer that does not read cannot hold a session or fill the memory.** The
   peer decides when it reads, so each write of a session can wait
   ([decision 25](../../architecture/device-sync.md#25-back-pressure-in-a-session-of-the-hub-sync-176)).
-  When the socket accepts no byte for `silence_timeout` while bytes wait, the
-  session ends, also when the peer continues to send. `SessionWriter` holds one
+  When the socket accepts no byte for `write_stall_timeout` (10 minutes) while
+  bytes wait, the session ends, also when the peer continues to send. A peer that
+  sends nothing ends after `silence_timeout`. `SessionWriter` holds one
   collected step, and the WebSocket buffer holds at most 2 MiB, with the answers
   to the WebSocket pings of the peer. The queues of the `SessionSlot` keep their
   limits. A session that ends after a revoke, a stop or a refused frame drops the
   frames that did not start, and it closes within 250 ms. This does not remove
   the bytes that the operating system accepted before the revoke: they can still
-  arrive. A peer that reads some bytes in each `silence_timeout` keeps one of
-  the `MAX_CONCURRENT_SESSIONS` places, as an active peer does.
+  arrive. A paired peer that sends and does not read keeps one of the
+  `MAX_CONCURRENT_SESSIONS` places for 10 minutes. This is not more than an active
+  peer can keep, and a revoke ends it immediately.
 
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
