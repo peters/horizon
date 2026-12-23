@@ -307,8 +307,8 @@ fn recorded_sessions_do_not_move_the_text() {
                 );
                 for (jump, (at_ms, ends)) in run.rig.jumps.iter().zip(&run.jump_places) {
                     println!(
-                        "MOVED|{name}|{place}|{width}|{at_ms} ms|{:?}|{:.1}\n  was {ends}",
-                        jump.kind, jump.size
+                        "MOVED|{name}|{place}|{width}|{at_ms} ms|{:?}|{:.1}|{}\n  was {ends}",
+                        jump.kind, jump.size, jump.row
                     );
                 }
                 for hold in &run.holds {

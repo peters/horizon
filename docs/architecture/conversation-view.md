@@ -1227,7 +1227,10 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   the transcript rows of the last screen with a composer. It finds the place of
   the visible rows in them and gives back the rows above. Rows that go into the
   scrollback leave the memory, so no row occurs two times. For a taller composer,
-  the first three rows of the screen must be equal as proof. `panel/conversation/covered_rows.rs` keeps
+  the first three rows of the screen must be equal as proof. A tool row changes
+  its verb when the tool ends, so a similar tool row also shows the place. A
+  complete tool row with text below it does not change: a similar row is then a
+  new tool, and all remembered rows are above it. `panel/conversation/covered_rows.rs` keeps
   one memory for each Agy panel and puts the rows between the scrollback and the
   screen. The memory holds at most one screen. The terminal itself does not
   change. Limit: a panel that opens while a form is open has no memory of the
@@ -4424,7 +4427,8 @@ and `cargo nextest run -p horizon-ui -- conversation_jump_tests::covered`. A
 tall form opens and closes, also while a reply is long and while a person reads
 higher up. The covered rows stay in the conversation in their order, and no text
 moves. Boundary cases: rows that went into the scrollback occur one time, and a
-new width or other text removes the remembered rows.
+new width or other text removes the remembered rows. A form of a new tool that
+opens before Horizon reads the tool row keeps the text below an older tool.
 
 For `CONV-171` to `CONV-181`, run
 `cargo nextest run -p horizon-conversation --test agy_reply --test agy_lists --test agy_working_rows --test agy_forms`.
