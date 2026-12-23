@@ -1,4 +1,5 @@
-//! Home-side `pull-requests-v1` service: the pull requests of the person signed in to `gh` on this home.
+//! Home-side `pull-requests-v1` service: the pull requests of the person signed in to `gh` on this home. The child
+//! module `pictures` answers `pull-request-pictures-v1` for the rows of the list.
 //!
 //! One `gh api graphql` call runs at a time on a worker thread. Its result serves every away device for
 //! [`LIST_TTL`], so more devices do not make more GitHub requests. Titles, branch names and
@@ -12,17 +13,20 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     MAX_FINISHED_PULL_REQUESTS, MAX_OPEN_PULL_REQUESTS, PullRequestChecks, PullRequestListReply,
-    PullRequestListRequest, PullRequestListStatus, PullRequestReview, PullRequestRow, PullRequestState,
-    pull_request_list_error_reply, sanitize_pull_request_row,
+    PullRequestListRequest, PullRequestListStatus, PullRequestPictureReply, PullRequestPictureRequest,
+    PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState, pull_request_list_error_reply,
+    pull_request_picture_error_reply, sanitize_pull_request_row,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use self::pictures::{PullRequestPictures, has_picture};
 use self::summary::summary_of;
 use crate::current_unix_millis;
 use crate::repo_clone::{DEFAULT_GITHUB_HOST, GhCall, GhClient, GhError, classify_call_failure, spawn_gh_call};
 
+mod pictures;
 mod summary;
 
 /// How long one successful list answers requests before the home asks GitHub again.
@@ -70,11 +74,12 @@ enum ListState {
     },
 }
 
-/// Answers [`PullRequestListRequest`] without blocking the publisher loop.
+/// Answers [`PullRequestListRequest`] and [`PullRequestPictureRequest`] without blocking the publisher loop.
 #[derive(Default)]
 pub(crate) struct PullRequestsNodeService {
     gh_program: Option<PathBuf>,
     state: ListState,
+    pictures: PullRequestPictures,
 }
 
 impl PullRequestsNodeService {
@@ -82,19 +87,27 @@ impl PullRequestsNodeService {
     pub(crate) fn new(gh_program: Option<PathBuf>) -> Self {
         Self {
             gh_program,
-            state: ListState::Idle,
+            ..Self::default()
         }
     }
 
-    /// Takes the result of a finished `gh` call. Its age counts from this moment, so the publisher loop calls this
+    /// Takes the results of finished calls. Their age counts from this moment, so the publisher loop calls this
     /// continuously.
     pub(crate) fn poll(&mut self, now: Instant) {
+        self.poll_list(now);
+        self.pictures.poll(now);
+    }
+
+    fn poll_list(&mut self, now: Instant) {
         let ListState::Loading(call) = &self.state else {
             return;
         };
         self.state = match call.try_recv() {
             Err(TryRecvError::Empty) => return,
-            Ok(Ok(list)) => ListState::Loaded { list, at: now },
+            Ok(Ok(list)) => {
+                self.pictures.set_list(&list.rows);
+                ListState::Loaded { list, at: now }
+            }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "could not list pull requests");
                 let status = failure_status(&error);
@@ -133,6 +146,22 @@ impl PullRequestsNodeService {
                 rows: list.rows.clone(),
                 truncated: list.truncated,
             },
+        }
+    }
+
+    /// Answers for a pull request of the last list only. The device asks again while the answer is
+    /// [`PullRequestPictureStatus::Loading`].
+    pub(crate) fn handle_picture(&mut self, req: PullRequestPictureRequest, now: Instant) -> PullRequestPictureReply {
+        self.poll(now);
+        let gh_program = self.gh_program.as_deref();
+        match self.pictures.answer(req.repository, req.number, gh_program, now) {
+            Ok(jpeg) => PullRequestPictureReply {
+                node_id: req.node_id,
+                request_id: req.request_id,
+                status: PullRequestPictureStatus::Ok as i32,
+                jpeg,
+            },
+            Err(status) => pull_request_picture_error_reply(req.node_id, req.request_id, status),
         }
     }
 }
@@ -288,6 +317,7 @@ fn row_from_node(node: Node) -> Option<PullRequestRow> {
         updated_ms: unix_ms(&node.updated_at)?,
         finished_ms: node.closed_at.as_deref().map_or(Some(0), unix_ms)?,
         summary: summary_of(&node.body),
+        has_picture: has_picture(&node.body),
     };
     sanitize_pull_request_row(&mut row).ok()?;
     Some(row)

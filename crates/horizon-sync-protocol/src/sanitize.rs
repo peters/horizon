@@ -33,7 +33,10 @@ use crate::network_share::{
 use crate::osc8;
 use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
 use crate::prompt_detail::{sanitize_prompt_detail, sanitize_prompt_tool};
-use crate::pull_requests::{sanitize_pull_request_list_reply, sanitize_pull_request_list_request};
+use crate::pull_requests::{
+    sanitize_pull_request_list_reply, sanitize_pull_request_list_request, sanitize_pull_request_picture_reply,
+    sanitize_pull_request_picture_request,
+};
 use crate::repo_clone::{
     sanitize_repo_clone_cancel, sanitize_repo_clone_event, sanitize_repo_clone_probe_reply,
     sanitize_repo_clone_probe_request, sanitize_repo_clone_start, sanitize_repo_search_reply,
@@ -410,6 +413,12 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         }
         EnvelopePayload::PullRequestListReply(m) => {
             EnvelopePayload::PullRequestListReply(sanitize_pull_request_list_reply(m)?)
+        }
+        EnvelopePayload::PullRequestPictureRequest(m) => {
+            EnvelopePayload::PullRequestPictureRequest(sanitize_pull_request_picture_request(m)?)
+        }
+        EnvelopePayload::PullRequestPictureReply(m) => {
+            EnvelopePayload::PullRequestPictureReply(sanitize_pull_request_picture_reply(m)?)
         }
         EnvelopePayload::RepoCloneProbeRequest(m) => {
             EnvelopePayload::RepoCloneProbeRequest(sanitize_repo_clone_probe_request(m)?)

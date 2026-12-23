@@ -1186,11 +1186,13 @@ loop.
   events per second per clone, 5-minute repository list cache), workspace
   creation on `Done`, and bounded 2-second cancellation on home stop.
 
-## Pull request list on the home (`pull-requests-v1`)
+## Pull request list and pictures on the home (`pull-requests-v1`, `pull-request-pictures-v1`)
 
 `crates/horizon-core/src/sync/pull_requests_node.rs` answers
 `PullRequestListRequest` from one cached `gh api graphql` result, off the UI
-thread and off the publisher loop. No value from the request goes to `gh`.
+thread and off the publisher loop. No value from this request goes to `gh`.
+The child module `pictures` answers `PullRequestPictureRequest` for a row of
+that list only, and downloads from one GitHub host.
 Read `docs/review/trust-boundaries/sync-pull-requests.md` for the guarantees
 and the limits.
 

@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE,
-    MAX_LABEL_CHARS, PanelFileRequest, Ping, PullRequestListRequest, RepoCloneCancel, RepoCloneProbeRequest,
-    RepoCloneStart, RepoSearchRequest, ScreenSnapshot, sanitize_label,
+    MAX_LABEL_CHARS, PanelFileRequest, Ping, RepoCloneCancel, RepoCloneProbeRequest, RepoCloneStart, RepoSearchRequest,
+    ScreenSnapshot, sanitize_label,
 };
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
@@ -236,12 +236,20 @@ pub(super) fn handle_repo_search(ctx: &mut SessionCtx<'_>, req: RepoSearchReques
     send_payload(ctx.ws, EnvelopePayload::RepoSearchReply(reply)).is_ok()
 }
 
-pub(super) fn handle_pull_requests(ctx: &mut SessionCtx<'_>, req: PullRequestListRequest) -> bool {
-    if req.node_id != ctx.cfg.node_id {
-        return true;
-    }
-    let reply = ctx.rt.pull_requests.handle(req, Instant::now());
-    send_payload(ctx.ws, EnvelopePayload::PullRequestListReply(reply)).is_ok()
+/// Answers a request about pull requests, and ignores each other message.
+pub(super) fn handle_pull_requests(ctx: &mut SessionCtx<'_>, payload: EnvelopePayload) -> bool {
+    let node_id = &ctx.cfg.node_id;
+    let service = &mut ctx.rt.pull_requests;
+    let reply = match payload {
+        EnvelopePayload::PullRequestListRequest(req) if req.node_id == *node_id => {
+            EnvelopePayload::PullRequestListReply(service.handle(req, Instant::now()))
+        }
+        EnvelopePayload::PullRequestPictureRequest(req) if req.node_id == *node_id => {
+            EnvelopePayload::PullRequestPictureReply(service.handle_picture(req, Instant::now()))
+        }
+        _ => return true,
+    };
+    send_payload(ctx.ws, reply).is_ok()
 }
 
 pub(super) fn handle_repo_probe(ctx: &mut SessionCtx<'_>, req: RepoCloneProbeRequest) -> bool {

@@ -671,11 +671,12 @@ bounds for `RepoSearchRequest` (field `100`), `RepoSearchReply` (field `101`),
   fields `100` to `106` decodes `WireCodecError::EmptyEnvelope`. See
   `docs/review/trust-boundaries/sync-repo-clone.md`.
 
-## Pull request list (`pull-requests-v1`)
+## Pull request list and pictures (`pull-requests-v1`, `pull-request-pictures-v1`)
 
 `crates/horizon-sync-protocol/src/pull_requests.rs` bounds
-`PullRequestListRequest` (field `119`) and `PullRequestListReply` (field
-`120`). Titles and branch names are untrusted text from GitHub. An older peer
+`PullRequestListRequest` (field `119`), `PullRequestListReply` (field `120`),
+`PullRequestPictureRequest` (field `121`) and `PullRequestPictureReply` (field
+`122`). Titles and branch names are untrusted text from GitHub. An older peer
 decodes `WireCodecError::EmptyEnvelope`. Read
 `docs/review/trust-boundaries/sync-pull-requests.md` for the guarantees and
 the limits.

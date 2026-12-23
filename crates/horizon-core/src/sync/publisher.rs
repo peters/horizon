@@ -583,7 +583,6 @@ impl SessionCtx<'_> {
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
                         Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
                         Some(EnvelopePayload::RepoSearchRequest(req)) => session::handle_repo_search(self, req),
-                        Some(EnvelopePayload::PullRequestListRequest(req)) => session::handle_pull_requests(self, req),
                         Some(EnvelopePayload::RepoCloneProbeRequest(req)) => session::handle_repo_probe(self, req),
                         Some(EnvelopePayload::RepoCloneStart(req)) => session::handle_repo_start(self, req),
                         Some(EnvelopePayload::RepoCloneCancel(req)) => session::handle_repo_cancel(self, &req),
@@ -606,7 +605,8 @@ impl SessionCtx<'_> {
                             }
                             !err.fatal
                         }
-                        _ => true,
+                        Some(payload) => session::handle_pull_requests(self, payload),
+                        None => true,
                     };
                     if !ok {
                         return (false, false);

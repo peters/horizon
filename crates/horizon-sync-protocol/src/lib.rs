@@ -124,6 +124,8 @@ pub const CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1: &str = "panel-file-fetch-video-v
 pub const CAPABILITY_REPO_CLONE_V1: &str = "repo-clone-v1";
 /// A home node lists the pull requests of the person signed in to its own `gh` for a Full access away device.
 pub const CAPABILITY_PULL_REQUESTS_V1: &str = "pull-requests-v1";
+/// A home node sends a small copy of the first picture in the description of a pull request that it listed.
+pub const CAPABILITY_PULL_REQUEST_PICTURES_V1: &str = "pull-request-pictures-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;

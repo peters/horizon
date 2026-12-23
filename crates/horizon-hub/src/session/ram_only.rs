@@ -21,5 +21,6 @@ pub(super) fn is_ram_only_node_payload(payload: &EnvelopePayload) -> bool {
             | EnvelopePayload::RepoCloneProbeReply(_)
             | EnvelopePayload::RepoCloneEvent(_)
             | EnvelopePayload::PullRequestListReply(_)
+            | EnvelopePayload::PullRequestPictureReply(_)
     )
 }
