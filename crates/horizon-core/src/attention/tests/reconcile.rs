@@ -438,7 +438,8 @@ fn a_prompt_from_a_notification_clears_after_its_screen_closes_without_a_hook() 
         ] {
             let (mut board, claude) = notified(notification);
             // A quiet screen alone does not end the wait.
-            assert!(!reconcile_after_fresh_read(&mut board, "claude", &claude, 7_000, 7_010));
+            assert!(!board.reconcile_terminal_state("claude", idle_observation(), 7_000));
+            assert_eq!(board.begin_fresh_ledger_read(), None);
             assert_eq!(board.state("claude"), Attention::NeedsYou);
 
             let mut open = idle_observation();
@@ -455,9 +456,8 @@ fn a_prompt_from_a_notification_clears_after_its_screen_closes_without_a_hook() 
 fn a_notice_that_the_reader_does_not_know_clears_on_the_interrupt_marker_of_its_answer() {
     let (mut board, claude) = notified(WaitNotification::AgentNeedsInput);
     let earlier = interrupted_observation(InterruptMarkerKind::ToolInterrupted, 10);
-    assert!(!reconcile_obs_after_fresh_read(
-        &mut board, "claude", &claude, earlier, 7_000, 7_010
-    ));
+    assert!(!board.reconcile_terminal_state("claude", earlier, 7_000));
+    assert_eq!(board.begin_fresh_ledger_read(), None);
     assert_eq!(board.state("claude"), Attention::NeedsYou);
 
     let answered = interrupted_observation(InterruptMarkerKind::ToolInterrupted, 20);
