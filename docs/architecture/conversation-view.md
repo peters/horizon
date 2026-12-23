@@ -5583,7 +5583,7 @@ recorded message must return to the top without input in these cases.
   check of the restored line number. A larger burst can change the line
   numbers even when the message and its position remain the same.
 - `sync_history_reconnect_keeps_the_warm_tail_after_a_new_reply` checks
-  the first full revision after a network interruption. The document
+  the first delta after a network interruption. The document
   holds every block, with no gap or page loss. The other
   `sync_history_reconnect_` tests include a clear and a closed panel.
 - `sync_history_end_for_an_earlier_tail_does_not_hide_newly_available_lines`
