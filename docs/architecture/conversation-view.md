@@ -3270,9 +3270,9 @@ long command lost its card. A long new file lost its name.
   permission for a tool. It stays an unknown prompt with **Open terminal
   view**.
 
-Limits: Horizon does not register the `Notification` hook of Claude Code. The
-form without numbers and the notice give no `PermissionRequest` hook, so they
-do not set **Needs you**.
+Limits: the form without numbers and the notice give no `PermissionRequest`
+hook. The reader does not set **Needs you**, because the attention state comes
+from hook events.
 
 #### Codex questions that can wait (CONV-127)
 
