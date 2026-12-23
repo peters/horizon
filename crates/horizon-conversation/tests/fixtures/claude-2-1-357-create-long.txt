@@ -1,0 +1,142 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/tide-pool
+
+
+❯ ask longwrite
+
+● Write(notes.md)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Create file
+ notes.md
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+    1 1. Note 1 about the pool
+    2 2. Note 2 about the pool
+    3 3. Note 3 about the pool
+    4 4. Note 4 about the pool
+    5 5. Note 5 about the pool
+    6 6. Note 6 about the pool
+    7 7. Note 7 about the pool
+    8 8. Note 8 about the pool
+    9 9. Note 9 about the pool
+   10 10. Note 10 about the pool
+   11 11. Note 11 about the pool
+   12 12. Note 12 about the pool
+   13 13. Note 13 about the pool
+   14 14. Note 14 about the pool
+   15 15. Note 15 about the pool
+   16 16. Note 16 about the pool
+   17 17. Note 17 about the pool
+   18 18. Note 18 about the pool
+   19 19. Note 19 about the pool
+   20 20. Note 20 about the pool
+   21 21. Note 21 about the pool
+   22 22. Note 22 about the pool
+   23 23. Note 23 about the pool
+   24 24. Note 24 about the pool
+   25 25. Note 25 about the pool
+   26 26. Note 26 about the pool
+   27 27. Note 27 about the pool
+   28 28. Note 28 about the pool
+   29 29. Note 29 about the pool
+   30 30. Note 30 about the pool
+   31 31. Note 31 about the pool
+   32 32. Note 32 about the pool
+   33 33. Note 33 about the pool
+   34 34. Note 34 about the pool
+   35 35. Note 35 about the pool
+   36 36. Note 36 about the pool
+   37 37. Note 37 about the pool
+   38 38. Note 38 about the pool
+   39 39. Note 39 about the pool
+   40 40. Note 40 about the pool
+   41 41. Note 41 about the pool
+   42 42. Note 42 about the pool
+   43 43. Note 43 about the pool
+   44 44. Note 44 about the pool
+   45 45. Note 45 about the pool
+   46 46. Note 46 about the pool
+   47 47. Note 47 about the pool
+   48 48. Note 48 about the pool
+   49 49. Note 49 about the pool
+   50 50. Note 50 about the pool
+   51 51. Note 51 about the pool
+   52 52. Note 52 about the pool
+   53 53. Note 53 about the pool
+   54 54. Note 54 about the pool
+   55 55. Note 55 about the pool
+   56 56. Note 56 about the pool
+   57 57. Note 57 about the pool
+   58 58. Note 58 about the pool
+   59 59. Note 59 about the pool
+   60 60. Note 60 about the pool
+   61 61. Note 61 about the pool
+   62 62. Note 62 about the pool
+   63 63. Note 63 about the pool
+   64 64. Note 64 about the pool
+   65 65. Note 65 about the pool
+   66 66. Note 66 about the pool
+   67 67. Note 67 about the pool
+   68 68. Note 68 about the pool
+   69 69. Note 69 about the pool
+   70 70. Note 70 about the pool
+   71 71. Note 71 about the pool
+   72 72. Note 72 about the pool
+   73 73. Note 73 about the pool
+   74 74. Note 74 about the pool
+   75 75. Note 75 about the pool
+   76 76. Note 76 about the pool
+   77 77. Note 77 about the pool
+   78 78. Note 78 about the pool
+   79 79. Note 79 about the pool
+   80 80. Note 80 about the pool
+   81 81. Note 81 about the pool
+   82 82. Note 82 about the pool
+   83 83. Note 83 about the pool
+   84 84. Note 84 about the pool
+   85 85. Note 85 about the pool
+   86 86. Note 86 about the pool
+   87 87. Note 87 about the pool
+   88 88. Note 88 about the pool
+   89 89. Note 89 about the pool
+   90 90. Note 90 about the pool
+   91 91. Note 91 about the pool
+   92 92. Note 92 about the pool
+   93 93. Note 93 about the pool
+   94 94. Note 94 about the pool
+   95 95. Note 95 about the pool
+   96 96. Note 96 about the pool
+   97 97. Note 97 about the pool
+   98 98. Note 98 about the pool
+   99 99. Note 99 about the pool
+  100 100. Note 100 about the pool
+  101 101. Note 101 about the pool
+  102 102. Note 102 about the pool
+  103 103. Note 103 about the pool
+  104 104. Note 104 about the pool
+  105 105. Note 105 about the pool
+  106 106. Note 106 about the pool
+  107 107. Note 107 about the pool
+  108 108. Note 108 about the pool
+  109 109. Note 109 about the pool
+  110 110. Note 110 about the pool
+  111 111. Note 111 about the pool
+  112 112. Note 112 about the pool
+  113 113. Note 113 about the pool
+  114 114. Note 114 about the pool
+  115 115. Note 115 about the pool
+  116 116. Note 116 about the pool
+  117 117. Note 117 about the pool
+  118 118. Note 118 about the pool
+  119 119. Note 119 about the pool
+  120 120. Note 120 about the pool
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create notes.md?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)
+   3. No
+ ↑ 104 more lines
+ tab to amend · esc to cancel

@@ -8,7 +8,10 @@
 mod agy;
 mod body;
 mod codex_screens;
+mod frame;
+mod plan;
 mod rows;
+mod unnumbered;
 
 use crate::model::{
     AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
@@ -26,7 +29,10 @@ use body::{
     extract_command_target_and_description, extract_edit_target_and_diff, extract_plan_markdown,
     extract_tool_target_description_and_payload, is_dashed_rule, strip_outer_dashed_rules, trim_outer_blank_lines,
 };
+use frame::claude_form_frame;
+use plan::is_claude_plan_prompt;
 use rows::{has_question_frame, join_wrapped_labels, without_command_gutter};
+use unnumbered::{claude_prompt_without_numbers, question_above_unnumbered_options};
 
 pub(crate) use agy::{AgyForm, AgyFormContent, is_full_rule, open_agy_form};
 pub(crate) use body::terminal_question;
@@ -312,14 +318,20 @@ fn is_prompt_key_hint_line(line: &str) -> bool {
 
 /// Earliest line index in `lines[..body_end]` that a future trailing
 /// permission prompt or agent overlay (including Rewind, up to
-/// [`TAIL_SCAN_LIMIT`] = 80 lines plus preceding blank/border lines) could
-/// consume when more lines are appended after `body_end`.
+/// [`TAIL_SCAN_LIMIT`] = 80 lines plus preceding blank/border lines, and the
+/// whole open Claude Code form) could consume when more lines are appended after `body_end`.
 #[must_use]
 pub(crate) fn permission_tail_lookback_start(kind: AgentKind, lines: &[String], body_end: usize) -> usize {
     if body_end == 0 {
         return 0;
     }
-    let mut start = permission_tail_start(kind, lines, body_end - 1);
+    let mut start = bounded_tail_start(kind, lines, body_end - 1);
+    if kind == AgentKind::Claude
+        && let Some(frame) = claude_form_frame(lines, body_end - 1)
+    {
+        // The terminal can still draw this form, so its dashed rules do not count yet.
+        start = start.min(frame.start);
+    }
     while start > 0 && (lines[start - 1].is_empty() || is_border(&lines[start - 1])) {
         start -= 1;
     }
@@ -327,6 +339,16 @@ pub(crate) fn permission_tail_lookback_start(kind: AgentKind, lines: &[String], 
 }
 
 fn permission_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> usize {
+    if kind == AgentKind::Claude
+        && let Some(frame) = claude_form_frame(lines, last_idx)
+        && frame.has_payload
+    {
+        return frame.start;
+    }
+    bounded_tail_start(kind, lines, last_idx)
+}
+
+fn bounded_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> usize {
     let win = last_idx.saturating_sub(TAIL_SCAN_LIMIT);
     (win..=last_idx)
         .rev()
@@ -450,6 +472,9 @@ fn format_overlay_title(raw: &str) -> String {
 }
 
 fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Option<(usize, PermissionPrompt)> {
+    if let Some(question_idx) = question_above_unnumbered_options(tail) {
+        return claude_prompt_without_numbers(tail, term_tail, question_idx);
+    }
     let mut options = collect_numbered_options(tail, &['❯']);
     if options.len() < 2 {
         return None;
@@ -613,52 +638,6 @@ fn classify_claude_prompt(
         extract_tool_target_description_and_payload(&title_lower, &non_border_pairs);
     let code = build_bounded_code(None, &code_lines);
     (PermissionPromptKind::Tool, target, description, fields, code)
-}
-
-/// Match only the structurally proved Claude Code plan-approval forms so body
-/// text inside a Bash command, diff, or tool payload can never reclassify the
-/// card into Plan approval and rewrite the command as Markdown prose.
-fn is_claude_plan_prompt(title_lower: &str, non_border: &[&str], options: &[NumberedOption]) -> bool {
-    if !has_claude_plan_options(options) {
-        return false;
-    }
-    let non_empty: Vec<&str> = non_border.iter().copied().filter(|l| !l.trim().is_empty()).collect();
-
-    // Short plan prompt without an inline plan preview body.
-    if non_empty.is_empty() {
-        return title_lower == "ready to code?";
-    }
-
-    // Recorded full plan approval form:
-    //   Ready to code?
-    //   Here is Claude's plan:
-    //   ╌╌╌...╌╌╌
-    //   <plan markdown>
-    //   ╌╌╌...╌╌╌
-    //   Would you like to proceed?
-    if title_lower != "would you like to proceed?" || non_empty.len() < 4 {
-        return false;
-    }
-    let header_ok = trim_spaces(non_empty[0]).eq_ignore_ascii_case("ready to code?")
-        && trim_spaces(non_empty[1]).eq_ignore_ascii_case("here is claude's plan:");
-    let rules_ok = is_dashed_rule(non_empty[2]) && non_empty.last().is_some_and(|last| is_dashed_rule(last));
-    header_ok && rules_ok
-}
-
-fn has_claude_plan_options(options: &[NumberedOption]) -> bool {
-    if options.len() < 2 {
-        return false;
-    }
-    options.iter().any(|opt| {
-        let lower = trim_spaces(&opt.label).to_lowercase();
-        lower == "yes, and use auto mode"
-            || lower == "yes, manually approve edits"
-            || lower == "yes, auto-accept edits"
-            || lower == "no, keep planning"
-            || lower == "tell claude what to change"
-            || lower.starts_with("yes, clear context")
-            || lower.starts_with("yes, and bypass permissions")
-    })
 }
 
 fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt)> {

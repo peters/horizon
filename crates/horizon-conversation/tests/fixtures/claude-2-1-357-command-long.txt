@@ -1,0 +1,152 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/tide-pool
+
+
+❯ ask heredoc
+
+● Bash(cat <<'EOF' > mock.txt
+      Ready to code?…)
+  ⎿  Waiting…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Write a mock file
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cat <<'EOF' > mock.txt
+ │ Ready to code?
+ │ Here is Claude's plan:
+ │ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ 1. Fake step 1
+ │ 2. Fake step 2
+ │ 3. Fake step 3
+ │ 4. Fake step 4
+ │ 5. Fake step 5
+ │ 6. Fake step 6
+ │ 7. Fake step 7
+ │ 8. Fake step 8
+ │ 9. Fake step 9
+ │ 10. Fake step 10
+ │ 11. Fake step 11
+ │ 12. Fake step 12
+ │ 13. Fake step 13
+ │ 14. Fake step 14
+ │ 15. Fake step 15
+ │ 16. Fake step 16
+ │ 17. Fake step 17
+ │ 18. Fake step 18
+ │ 19. Fake step 19
+ │ 20. Fake step 20
+ │ 21. Fake step 21
+ │ 22. Fake step 22
+ │ 23. Fake step 23
+ │ 24. Fake step 24
+ │ 25. Fake step 25
+ │ 26. Fake step 26
+ │ 27. Fake step 27
+ │ 28. Fake step 28
+ │ 29. Fake step 29
+ │ 30. Fake step 30
+ │ 31. Fake step 31
+ │ 32. Fake step 32
+ │ 33. Fake step 33
+ │ 34. Fake step 34
+ │ 35. Fake step 35
+ │ 36. Fake step 36
+ │ 37. Fake step 37
+ │ 38. Fake step 38
+ │ 39. Fake step 39
+ │ 40. Fake step 40
+ │ 41. Fake step 41
+ │ 42. Fake step 42
+ │ 43. Fake step 43
+ │ 44. Fake step 44
+ │ 45. Fake step 45
+ │ 46. Fake step 46
+ │ 47. Fake step 47
+ │ 48. Fake step 48
+ │ 49. Fake step 49
+ │ 50. Fake step 50
+ │ 51. Fake step 51
+ │ 52. Fake step 52
+ │ 53. Fake step 53
+ │ 54. Fake step 54
+ │ 55. Fake step 55
+ │ 56. Fake step 56
+ │ 57. Fake step 57
+ │ 58. Fake step 58
+ │ 59. Fake step 59
+ │ 60. Fake step 60
+ │ 61. Fake step 61
+ │ 62. Fake step 62
+ │ 63. Fake step 63
+ │ 64. Fake step 64
+ │ 65. Fake step 65
+ │ 66. Fake step 66
+ │ 67. Fake step 67
+ │ 68. Fake step 68
+ │ 69. Fake step 69
+ │ 70. Fake step 70
+ │ 71. Fake step 71
+ │ 72. Fake step 72
+ │ 73. Fake step 73
+ │ 74. Fake step 74
+ │ 75. Fake step 75
+ │ 76. Fake step 76
+ │ 77. Fake step 77
+ │ 78. Fake step 78
+ │ 79. Fake step 79
+ │ 80. Fake step 80
+ │ 81. Fake step 81
+ │ 82. Fake step 82
+ │ 83. Fake step 83
+ │ 84. Fake step 84
+ │ 85. Fake step 85
+ │ 86. Fake step 86
+ │ 87. Fake step 87
+ │ 88. Fake step 88
+ │ 89. Fake step 89
+ │ 90. Fake step 90
+ │ 91. Fake step 91
+ │ 92. Fake step 92
+ │ 93. Fake step 93
+ │ 94. Fake step 94
+ │ 95. Fake step 95
+ │ 96. Fake step 96
+ │ 97. Fake step 97
+ │ 98. Fake step 98
+ │ 99. Fake step 99
+ │ 100. Fake step 100
+ │ 101. Fake step 101
+ │ 102. Fake step 102
+ │ 103. Fake step 103
+ │ 104. Fake step 104
+ │ 105. Fake step 105
+ │ 106. Fake step 106
+ │ 107. Fake step 107
+ │ 108. Fake step 108
+ │ 109. Fake step 109
+ │ 110. Fake step 110
+ │ 111. Fake step 111
+ │ 112. Fake step 112
+ │ 113. Fake step 113
+ │ 114. Fake step 114
+ │ 115. Fake step 115
+ │ 116. Fake step 116
+ │ 117. Fake step 117
+ │ 118. Fake step 118
+ │ 119. Fake step 119
+ │ 120. Fake step 120
+ │ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ EOF
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ A file redirect in this command can't be checked before it runs
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and switch to auto mode · auto mode handles these prompts for you
+   3. No
+ ↑ 112 more lines
+ tab to amend · esc to cancel
