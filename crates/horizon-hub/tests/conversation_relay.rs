@@ -4,13 +4,13 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
-    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1, ConversationBlock, ConversationBlockKind,
-    ConversationDelta, ConversationFallbackReason, ConversationFull, ConversationInline, ConversationNode,
-    ConversationNodeKind, ConversationResync, ConversationSubscribe, ConversationUnsubscribe, DeviceRole,
-    EnvelopePayload, Hello, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION,
-    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Ping,
-    SyncEnvelope, Welcome, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
-    has_conversation_epoch_capabilities,
+    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_RESUME_V1, CAPABILITY_CONVERSATION_V1, ConversationBlock,
+    ConversationBlockKind, ConversationDelta, ConversationFallbackReason, ConversationFull, ConversationInline,
+    ConversationNode, ConversationNodeKind, ConversationResync, ConversationSubscribe, ConversationUnsubscribe,
+    DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW,
+    MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, NodePublish,
+    PROTOCOL_VERSION, PanelKind, PanelSummary, Ping, SyncEnvelope, Welcome, WorkspaceSummary,
+    decode_and_sanitize_envelope, encode_envelope, has_conversation_epoch_capabilities,
 };
 use tempfile::tempdir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -954,6 +954,91 @@ fn hub_stores_and_replays_stream_epoch_with_last_revision_on_home_reconnect() {
     assert_eq!(replayed.panel_id, "panel-1");
     assert_eq!(replayed.stream_epoch, 0x1234_5678_9abc_def0);
     assert_eq!(replayed.last_revision, 40);
+}
+
+/// `conversation-resume-v1` in `Welcome` says that a cursor always gets an answer. A home without the
+/// capability sends nothing for a current cursor, so the hub asks that home for a full.
+#[test]
+fn sync_resume_cursor_reaches_only_a_home_that_answers_each_cursor() {
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", "Away", DeviceRole::ViewAndApprove, "");
+    let mut resume_caps = convo_caps();
+    resume_caps.push(CAPABILITY_CONVERSATION_RESUME_V1.into());
+    let connect_home = |caps| {
+        connect_peer(
+            hub.local_addr(),
+            &tok_home,
+            "dev-home",
+            "node-home",
+            DeviceRole::Full,
+            caps,
+        )
+        .0
+    };
+    let connect_away = || {
+        let (mut ws, welcome) = connect_peer(
+            hub.local_addr(),
+            &tok_away,
+            "dev-away",
+            "",
+            DeviceRole::ViewAndApprove,
+            convo_caps(),
+        );
+        assert!(
+            welcome
+                .capabilities
+                .iter()
+                .any(|cap| cap == CAPABILITY_CONVERSATION_RESUME_V1)
+        );
+        wait_for(&mut ws, EVENT_WAIT_TIMEOUT, |p| match p {
+            EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(()),
+            _ => None,
+        })
+        .expect("board summary");
+        ws
+    };
+    let subscribe = |away: &mut ClientWs| {
+        let request = ConversationSubscribe {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            last_revision: 40,
+            subscriber_id: 0,
+            stream_epoch: 7,
+        };
+        send_env(away, EnvelopePayload::ConversationSubscribe(request));
+    };
+    let cursor_at = |home: &mut ClientWs| {
+        wait_for(home, EVENT_WAIT_TIMEOUT, |p| match p {
+            EnvelopePayload::ConversationSubscribe(s) => Some((s.stream_epoch, s.last_revision)),
+            _ => None,
+        })
+        .expect("home receives the subscribe")
+    };
+
+    let mut old_home = connect_home(convo_caps());
+    publish_agent_panel(&mut old_home, "node-home", "panel-1", 1);
+    let mut away = connect_away();
+    subscribe(&mut away);
+    assert_eq!(cursor_at(&mut old_home), (0, 0));
+    drop(away);
+    drop(old_home);
+
+    let mut new_home = connect_home(resume_caps.clone());
+    publish_agent_panel(&mut new_home, "node-home", "panel-1", 2);
+    let mut away = connect_away();
+    subscribe(&mut away);
+    assert_eq!(cursor_at(&mut new_home), (7, 40));
+    drop(away);
+    drop(new_home);
+
+    // Without a home the hub keeps the cursor for the home that comes back.
+    let mut away = connect_away();
+    subscribe(&mut away);
+    ping_pong_barrier(&mut away, 1, |_| {});
+    let mut returned_home = connect_home(resume_caps);
+    assert_eq!(cursor_at(&mut returned_home), (7, 40));
 }
 
 fn verify_v1_only_home_is_isolated(dir: &std::path::Path) {

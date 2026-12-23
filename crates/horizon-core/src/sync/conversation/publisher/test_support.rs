@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use horizon_conversation::{AgentKind, ConversationDocument};
-use horizon_sync_protocol::{ConversationFallbackReason, EnvelopePayload};
+use horizon_sync_protocol::{ConversationFallbackReason, ConversationSubscribe, EnvelopePayload};
 
 use super::{
     ConversationPublisher, MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL, MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER,
-    PanelConversationState, SubscriberSendState, emit_fallback_to_all, emit_panel_document, fallback_payload,
+    SubscriberSendState, emit_fallback_to_all, emit_panel_document, fallback_payload,
 };
 use crate::panel::conversation::ConversationWorker;
 
@@ -44,6 +44,16 @@ impl ConversationPublisher {
 
     pub(crate) fn panel_stream_epoch(&self, panel_id: &str) -> Option<u64> {
         self.panels.get(panel_id).map(|st| st.stream_epoch)
+    }
+
+    /// Number of held panels and their estimated size in bytes.
+    pub(crate) fn held_panels(&self) -> (usize, usize) {
+        self.held.held_bytes()
+    }
+
+    /// Let `by` pass for the held panels.
+    pub(crate) fn age_held_panels(&mut self, by: Duration) {
+        self.held.age(by);
     }
 
     pub(crate) fn reset_panel_chain_synthetic(&mut self, panel_id: &str) {
@@ -106,6 +116,7 @@ impl ConversationPublisher {
                 SyntheticPanelState::Doc(doc) => {
                     state.alternate_screen = false;
                     state.record_source_document(Arc::clone(doc), None, None);
+                    state.answer_current_cursor(now);
                     if let Some(current) = state.current_doc.clone() {
                         emit_panel_document(
                             node_id,
@@ -177,12 +188,14 @@ impl ConversationPublisher {
             }
         }
         if !self.panels.contains_key(panel_id) {
-            let wid = self.alloc_worker_id();
-            self.panels.insert(
-                panel_id.to_owned(),
-                PanelConversationState::new(wid, AgentKind::Claude, 1),
-            );
-            self.panel_order.push_back(panel_id.to_owned());
+            let sub = ConversationSubscribe {
+                node_id: node_id.to_owned(),
+                panel_id: panel_id.to_owned(),
+                last_revision,
+                subscriber_id,
+                stream_epoch,
+            };
+            self.open_panel(&sub, AgentKind::Claude, 1);
         }
         if !is_existing {
             self.record_sub(subscriber_id);

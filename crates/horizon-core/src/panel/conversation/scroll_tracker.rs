@@ -1,7 +1,7 @@
 //! Bounded absolute logical-line tracking, incremental scrollback row caching,
 //! and off-lock column-resize anchor matching for conversation extraction.
 
-mod reconnect;
+mod retained;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};

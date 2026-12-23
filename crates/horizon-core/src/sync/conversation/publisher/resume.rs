@@ -1,17 +1,36 @@
-//! A brief gap with no subscriber need not renumber an unchanged terminal.
-//! Keep only identifiers and coordinates. The worker, documents, file positions
-//! and all subscriber state still go away with the last subscription.
+//! A client that comes back soon gets only what changed (`conversation-resume-v1`).
+//!
+//! After the last unsubscribe the publisher holds the state of the panel for a short time: the
+//! stream epoch, the published revisions and the row tracker, which gives the same block lines to
+//! the same rows. The worker, the history source and all subscriber state go away.
+//!
+//! Held state is a base for a comparison and never content. After a return the publisher sends no
+//! document before a new build of the live terminal gives one. Thus a change of the source always
+//! wins: another terminal, another agent or a tracker restart starts a new stream epoch.
 
-use std::collections::VecDeque;
+mod size;
+
+use std::collections::{HashSet, VecDeque};
+use std::mem::size_of;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentKind, ConversationDocument};
+use horizon_conversation::AgentKind;
 use horizon_sync_protocol::ConversationSubscribe;
 
-use super::{MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER, PanelConversationState, SentFallback};
-use crate::panel::conversation::GridSnapshot;
+use super::{
+    CONVERSATION_MIN_UPDATE_INTERVAL, ConversationPublisher, PanelConversationState, PanelHistoryState, SentFallback,
+};
+use crate::panel::PanelId;
 
-const RESUME_LIMIT: Duration = Duration::from_secs(90);
+/// Time that the state of a panel stays after its last unsubscribe.
+pub(super) const RESUME_LIMIT: Duration = Duration::from_secs(90);
+
+/// Limit for the held state of all panels together. The oldest state goes first.
+pub(super) const MAX_HELD_BYTES: usize = 16 * 1024 * 1024;
+
+/// Limit for the held state of one panel. Its oldest revisions go first, the last one stays.
+pub(super) const MAX_HELD_PANEL_BYTES: usize = 4 * 1024 * 1024;
 
 /// A new history worker cannot answer an older file or picture request until
 /// it sends that page to this subscriber. Reload such pages normally.
@@ -23,147 +42,171 @@ pub(super) enum ServedPages {
     WithAssets,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct Coordinates {
-    base: u64,
-    first: u64,
-    tail: u64,
-    end: u64,
-}
-
-impl From<&GridSnapshot> for Coordinates {
-    fn from(snapshot: &GridSnapshot) -> Self {
-        Self {
-            base: snapshot.base_line,
-            first: snapshot.min_surviving_hrow,
-            tail: snapshot.tail_hist_start_hrow,
-            end: snapshot.total_hist_rows_pushed,
-        }
-    }
-}
-
-pub(super) struct PreviousStream {
-    node_id: String,
+struct HeldPanel {
     panel_id: String,
-    terminal: u64,
-    generation: u64,
-    kind: AgentKind,
-    coordinates: Coordinates,
-    first_block: u64,
-    epoch: u64,
-    revision: u64,
-    stopped: Instant,
+    state: PanelConversationState,
+    bytes: usize,
+    expires: Instant,
 }
 
+/// The held panels, oldest first.
 #[derive(Default)]
-pub(super) struct RecentStreams(VecDeque<PreviousStream>);
+pub(super) struct HeldPanels(VecDeque<HeldPanel>);
 
-impl RecentStreams {
-    pub(super) fn remember(&mut self, node: &str, panel: &str, subscriber: u64, state: &PanelConversationState) {
-        let Some(last) = state.subscribers.get(&subscriber) else {
+impl HeldPanels {
+    /// Hold the state of a panel that lost its last subscriber.
+    pub(super) fn hold(&mut self, panel_id: &str, mut state: PanelConversationState, now: Instant) {
+        self.forget(panel_id);
+        self.expire(now);
+        let Some(bytes) = state.prepare_to_hold() else {
             return;
         };
-        let (Some(generation), Some(coordinates), Some(doc)) =
-            (state.last_submitted_gen, state.coordinates, state.current_doc.as_ref())
-        else {
-            return;
-        };
-        if state.subscribers.len() != 1
-            || !matches!(state.older_history.served, ServedPages::Text)
-            || state.last_applied_seq != state.next_request_seq
-            || state.alternate_screen
-            || last.last_sent_revision != doc.revision
-            || !state.tail_extent.effective_for_doc(doc).has_more_above
-            || !doc.queued_previews.is_empty()
-        {
-            return;
-        }
-        let Some(first) = doc.blocks.first() else {
-            return;
-        };
-        if self.0.len() == MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER {
+        self.0.push_back(HeldPanel {
+            panel_id: panel_id.to_owned(),
+            state,
+            bytes,
+            expires: now + RESUME_LIMIT,
+        });
+        while self.bytes() > MAX_HELD_BYTES {
             self.0.pop_front();
         }
-        self.0.push_back(PreviousStream {
-            node_id: node.to_owned(),
-            panel_id: panel.to_owned(),
-            terminal: state.term_id,
-            generation,
-            kind: state.agent_kind,
-            coordinates,
-            first_block: first.id.line(),
-            epoch: state.stream_epoch,
-            revision: doc.revision,
-            stopped: Instant::now(),
-        });
     }
 
-    pub(super) fn take(&mut self, sub: &ConversationSubscribe) -> Option<PreviousStream> {
-        let i = self
-            .0
-            .iter()
-            .position(|old| old.panel_id == sub.panel_id && old.node_id == sub.node_id)?;
-        let old = self.0.remove(i)?;
-        (old.epoch == sub.stream_epoch && old.revision == sub.last_revision).then_some(old)
+    /// Give the held state of a panel back, one time. A cursor above the last published revision
+    /// names a document that this stream epoch never had, so that state cannot continue.
+    fn take(&mut self, sub: &ConversationSubscribe, now: Instant) -> Option<PanelConversationState> {
+        self.expire(now);
+        let index = self.0.iter().position(|held| held.panel_id == sub.panel_id)?;
+        let state = self.0.remove(index)?.state;
+        let unknown = sub.stream_epoch == state.stream_epoch && sub.last_revision > state.published_revision;
+        (!unknown).then_some(state)
+    }
+
+    pub(super) fn forget(&mut self, panel_id: &str) {
+        self.0.retain(|held| held.panel_id != panel_id);
+    }
+
+    /// Drop the state of each panel that closed or that nobody came back to in time.
+    pub(super) fn prune(&mut self, live: &HashSet<&str>, now: Instant) {
+        self.expire(now);
+        self.0.retain(|held| live.contains(held.panel_id.as_str()));
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn expire(&mut self, now: Instant) {
+        self.0.retain(|held| now < held.expires);
+    }
+
+    fn bytes(&self) -> usize {
+        self.0.iter().map(|held| held.bytes).sum()
+    }
+
+    #[cfg(test)]
+    pub(super) fn held_bytes(&self) -> (usize, usize) {
+        (self.0.len(), self.bytes())
+    }
+
+    /// Let `by` pass for the held state.
+    #[cfg(test)]
+    pub(super) fn age(&mut self, by: Duration) {
+        for held in &mut self.0 {
+            held.expires -= by;
+        }
+    }
+}
+
+impl ConversationPublisher {
+    /// Make the state of a panel that has no subscriber: continue the held state, or start a new
+    /// stream epoch. The next step compares the terminal and the agent with the held ones.
+    pub(super) fn open_panel(&mut self, sub: &ConversationSubscribe, agent_kind: AgentKind, term_id: u64) {
+        let worker_id = self.alloc_worker_id();
+        let now = Instant::now();
+        let state = if let Some(mut held) = self.held.take(sub, now) {
+            held.continue_as(worker_id, self.pictures.issued_seq(), now);
+            held
+        } else {
+            PanelConversationState::new(worker_id, agent_kind, term_id)
+        };
+        self.panels.insert(sub.panel_id.clone(), state);
+        self.panel_order.push_back(sub.panel_id.clone());
     }
 }
 
 impl PanelConversationState {
-    pub(super) fn extract_tail(&mut self, term: &crate::SyncTerminalHandle, generation: u64) -> GridSnapshot {
-        let mut snapshot = term.extract_conversation_snapshot(&mut self.scroll_tracker);
-        if let Some(old) = &self.previous_stream
-            && self.term_id == old.terminal
-            && self.agent_kind == old.kind
-            && generation == old.generation
-            && old.stopped.elapsed() < RESUME_LIMIT
-            && !snapshot.is_alternate_screen()
-            && snapshot.min_surviving_hrow == old.coordinates.first
-            && snapshot.total_hist_rows_pushed == old.coordinates.end
+    /// Drop what must not outlive the subscription and return the size of the rest. `None` when
+    /// a client that comes back cannot use this state as a base.
+    fn prepare_to_hold(&mut self) -> Option<usize> {
+        let last = self.history.back()?;
+        if self.alternate_screen
+            || SentFallback::for_document(last).is_some()
+            || matches!(self.older_history.served, ServedPages::WithAssets)
         {
-            self.scroll_tracker.extend_reconnected_tail(
-                &mut snapshot,
-                term,
-                generation,
-                old.coordinates.tail,
-                old.coordinates.base,
-            );
+            return None;
         }
-        snapshot
+        // Without a current document the publisher sends nothing until a new build.
+        self.current_doc = None;
+        self.subscribers.clear();
+        let served = std::mem::take(&mut self.older_history.served);
+        self.older_history = PanelHistoryState::default();
+        self.older_history.served = served;
+
+        let sizes: Vec<usize> = self.history.iter().map(|doc| size::document_bytes(doc)).collect();
+        let mut bytes = size_of::<HeldPanel>() + self.scroll_tracker.retained_bytes() + sizes.iter().sum::<usize>();
+        for size in &sizes[..sizes.len() - 1] {
+            if bytes <= MAX_HELD_PANEL_BYTES {
+                break;
+            }
+            self.history.pop_front();
+            bytes -= size;
+        }
+        Some(bytes)
     }
 
-    /// Decide once, after a fresh extraction and before assigning the first
-    /// published revision. An untrusted resume base alone never sets an epoch.
-    pub(super) fn resume_if_unchanged(&mut self, generation: u64, doc: &ConversationDocument) {
-        let Some(old) = self.previous_stream.take() else {
+    /// Continue the stream epoch of held state with a new worker. The first build commits the
+    /// next revision, so a client gets the difference from the revision that it names.
+    fn continue_as(&mut self, worker_id: PanelId, issued_seq: u64, now: Instant) {
+        self.worker_id = worker_id;
+        (self.reply_tx, self.reply_rx) = mpsc::channel();
+        self.next_request_seq = 0;
+        self.last_applied_seq = 0;
+        self.last_submitted_gen = None;
+        self.last_build_submitted_at = None;
+        self.last_source_revision = None;
+        self.stamps_unpublished = false;
+        self.last_stamp_revision_at = None;
+        self.pictures.restart_jobs(issued_seq, now);
+    }
+
+    /// The panel shows no live document after a return, and no build confirmed the held revisions.
+    /// Give them up, so the next live document starts a new stream epoch.
+    pub(super) fn drop_unconfirmed_revisions(&mut self) {
+        if self.current_doc.is_none() && !self.history.is_empty() {
+            self.rotate_epoch();
+        }
+    }
+
+    /// Answer a client whose cursor is the current revision, as when it comes back before the
+    /// home sees that its old session ended. A delta must name a newer revision than its base, so
+    /// commit the same document one time more. A client that waits for its send interval waits
+    /// here too, so repeated subscribes cannot use up the revision history.
+    pub(super) fn answer_current_cursor(&mut self, now: Instant) {
+        let Some(doc) = &self.current_doc else {
             return;
         };
-        if self.subscribers.len() != 1
-            || self
-                .subscribers
-                .values()
-                .any(|sub| sub.resume_base != Some((old.epoch, old.revision)) || sub.force_reply)
-            || self.term_id != old.terminal
-            || self.agent_kind != old.kind
-            || generation != old.generation
-            || self.last_submitted_gen != Some(old.generation)
-            || self.last_applied_seq != self.next_request_seq
-            || self.coordinates != Some(old.coordinates)
-            || old.stopped.elapsed() >= RESUME_LIMIT
-            || !self.tail_extent.effective_for_doc(doc).has_more_above
-            || doc
-                .blocks
-                .first()
-                .is_none_or(|first| first.id.line() != old.first_block)
-            || SentFallback::for_document(doc).is_some()
-            || !doc.queued_previews.is_empty()
-        {
-            return;
+        let cursor = Some((self.stream_epoch, doc.revision));
+        let answer_due = self.subscribers.values().any(|sub| {
+            sub.resume_base == cursor
+                && !sub.force_reply
+                && sub
+                    .last_sent_at
+                    .is_none_or(|at| now >= at + CONVERSATION_MIN_UPDATE_INTERVAL)
+        });
+        if answer_due {
+            let doc = Arc::clone(doc);
+            self.commit_published_document(doc, 0);
         }
-
-        // There is no delta base in a new worker. The normal commit assigns
-        // a strictly newer revision and sends a fresh full document.
-        self.stream_epoch = old.epoch;
-        self.published_revision = old.revision;
-        self.older_history.served = ServedPages::Text;
     }
 }

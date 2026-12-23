@@ -402,6 +402,33 @@ fn result_of_a_bytes_job_does_not_end_the_observation_job_of_the_entry() {
     assert_eq!(published(&stamps, &assets[0]), B);
 }
 
+/// The panel had no subscriber for a time, and the result of its observation job had no owner.
+#[test]
+fn entry_whose_job_lost_its_owner_keeps_its_stamp_and_gets_a_new_job() {
+    let now = Instant::now();
+    let assets = names(2);
+    let (first, second) = (AssetRef::new(&assets[0]), AssetRef::new(&assets[1]));
+    let (mut stamps, seqs) = stamps_with_jobs(&assets, now);
+    assert!(stamps.apply(&first, seqs[0], StampEvent::Picture(A), now));
+
+    stamps.restart_jobs(2, now);
+    assert_eq!(published(&stamps, &assets[0]), A, "the stamp stays");
+    assert!(!stamps.apply(&second, seqs[1], StampEvent::Picture(A), now));
+    assert_eq!(
+        published(&stamps, &assets[1]),
+        [0, 0],
+        "a job of the earlier time is stale"
+    );
+    let mut seq = 2;
+    let _ = stamps.queue_due(now, |_, _| {
+        seq += 1;
+        Some(seq)
+    });
+    assert_eq!(seq, 4, "each picture gets one new job");
+    assert!(stamps.apply(&second, 4, StampEvent::Picture(B), now));
+    assert_eq!(published(&stamps, &assets[1]), B);
+}
+
 #[test]
 fn document_with_more_pictures_than_the_limit_keeps_bounded_state() {
     let now = Instant::now();

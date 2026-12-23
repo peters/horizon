@@ -25,7 +25,8 @@
 //!   picture under the roots of the stamps gives `Picture(original dimensions)`. A bytes job that
 //!   failed, was cancelled, or used other roots gives no result to this module.
 //! - **Owner.** `PanelConversationState` owns the stamps of its panel together with the published
-//!   revisions. When the panel state goes away, the stamps go away with it.
+//!   revisions. When the panel state goes away, the stamps go away with it. The publisher holds
+//!   the panel state for a short time after the last unsubscribe, and the stamps with it.
 //!
 //! # Guarantees
 //!
@@ -54,6 +55,7 @@
 //! | Other allowed roots | [`PanelPictureStamps::sync_roots`] gets different roots | Each entry gets `applied_seq = issued_seq` |
 //! | A picture that left the document and came back | [`PanelPictureStamps::sync_document`] removed the entry | The new entry starts at `applied_seq = issued_seq` |
 //! | A panel that closed, or a terminal that was replaced under the same panel key | The panel state was removed or reset | No entry, or a new entry that starts at `issued_seq` |
+//! | A look before the last unsubscribe of the panel | A client comes back to the held panel state | [`PanelPictureStamps::restart_jobs`] gives each entry `applied_seq = issued_seq` |
 //! | The roots of an older revision (bytes request) | The roots of that revision are not the roots of the stamps | The publisher gives the bytes job no sequence number, so the job gives no result |
 //!
 //! The publisher calls `sync_roots` at the start of each step, before it applies results, and
@@ -236,7 +238,7 @@ struct Entry {
     /// [`PanelPictureStamps::queue_due`] clears it, when the service accepts the job.
     observe_at: Option<Instant>,
     /// Sequence number of the observation job of this entry that is in the queue or runs. Only
-    /// the result of that job clears it.
+    /// the result of that job or [`PanelPictureStamps::restart_jobs`] clears it.
     in_flight: Option<u64>,
     /// Results with a sequence number at or below this value are stale.
     applied_seq: u64,
@@ -292,6 +294,17 @@ impl PanelPictureStamps {
         }
         self.roots = Some(Arc::new(roots));
         for entry in self.entries.values_mut() {
+            entry.applied_seq = issued_seq;
+            entry.observe_from(now);
+        }
+    }
+
+    /// Continue after a time with no subscriber, when the results of the earlier jobs had no
+    /// panel state to go to. Each stamp stays, each earlier job is stale, and each entry is due
+    /// for an observation.
+    pub(crate) fn restart_jobs(&mut self, issued_seq: u64, now: Instant) {
+        for entry in self.entries.values_mut() {
+            entry.in_flight = None;
             entry.applied_seq = issued_seq;
             entry.observe_from(now);
         }

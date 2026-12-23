@@ -1,3 +1,5 @@
+mod resume;
+
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::path::Path;
