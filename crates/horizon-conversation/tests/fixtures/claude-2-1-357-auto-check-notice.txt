@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/tide-pool
+
+
+❯ ask bash
+
+● Downloading the tide table
+  ⎿  $ curl -s http://127.0.0.1:9/tides.json -o tides.json
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Auto mode can't check actions in this session
+
+  Auto mode's safety check runs on the server. Your requests go through 127.0.0.1:8099, and the check isn't getting
+  through.
+
+  You can stay in auto mode and approve each action that needs the check yourself.
+
+  Or you can leave for accept edits mode, which has no safety check, and auto mode stays off. These then run without
+  asking: file edits and commands such as rm and cp in your working folders, some tools, such as subagents and
+  scheduled tasks, and anything allowed by rules that auto mode set aside, such as Bash(*). This turn stops, so its
+  waiting actions don't run, but background tasks go on. Claude goes on at your next message, or sooner.
+
+  To fix this, use a Claude model and have the gateway allow the check:
+  https://code.claude.com/docs/en/llm-gateway-protocol#feature-pass-through
+
+  enter to stay in auto mode · shift+tab to leave for accept edits mode and stop · esc to cancel

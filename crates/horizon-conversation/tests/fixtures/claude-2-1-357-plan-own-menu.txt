@@ -1,0 +1,119 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/tide-pool
+
+
+❯ ask hardplan
+
+● Updated plan
+  ⎿  /plan to preview
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Ready to code?
+ Here is Claude's plan:
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Survey plan
+
+ Context
+
+ The team counts animals in the tide pools.
+
+ Steps
+
+ 1. Visit pool 1 in the middle zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 2. Visit pool 2 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers in
+    the shared notebook before the tide turns.
+ 3. Visit pool 3 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 4. Visit pool 4 in the middle zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 5. Visit pool 5 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers in
+    the shared notebook before the tide turns.
+ 6. Visit pool 6 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 7. Visit pool 7 in the middle zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 8. Visit pool 8 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers in
+    the shared notebook before the tide turns.
+ 9. Visit pool 9 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+    in the shared notebook before the tide turns.
+ 10. Visit pool 10 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 11. Visit pool 11 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 12. Visit pool 12 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 13. Visit pool 13 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 14. Visit pool 14 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 15. Visit pool 15 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 16. Visit pool 16 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 17. Visit pool 17 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 18. Visit pool 18 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 19. Visit pool 19 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 20. Visit pool 20 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 21. Visit pool 21 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 22. Visit pool 22 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 23. Visit pool 23 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 24. Visit pool 24 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 25. Visit pool 25 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 26. Visit pool 26 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 27. Visit pool 27 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 28. Visit pool 28 in the middle zone, count the crabs and the snails, take one photo from the path and write the
+     numbers in the shared notebook before the tide turns.
+ 29. Visit pool 29 in the low zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+ 30. Visit pool 30 in the high zone, count the crabs and the snails, take one photo from the path and write the numbers
+     in the shared notebook before the tide turns.
+
+ Checks
+
+ ---
+
+ - Keep the path clear.
+ - Stop when the tide turns.
+
+ ▎ Ready to code?
+
+ # Here is Claude's plan:
+ echo '● done'
+
+ ┌──────┬───────┐
+ │ Zone │ Pools │
+ ├──────┼───────┤
+ │ High │ 10    │
+ ├──────┼───────┤
+ │ Low  │ 20    │
+ └──────┴───────┘
+
+ Would you like to proceed?
+
+ 1. Yes
+ 2. No
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+ ↑ 80 more lines
+ ctrl+g to edit in Vim · ~/.claude/plans/survey.md · esc to cancel

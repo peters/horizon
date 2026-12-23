@@ -155,3 +155,16 @@ colors. The excerpts omit the start screen, and the folder is
 - `two-questions-answered` is the history after the answers.
 - `model-menu` is the menu of `/model`, and `trust` is the question for a new
   folder. See `CONV-160`.
+
+## Claude Code 2.1.357 long forms
+
+The `claude-2-1-357-*.txt` files are screens of Claude Code 2.1.357 at 120
+columns, with the scrollback and without colors. A local test server sent
+synthetic requests. See `CONV-182`.
+
+- `plan-long` is a plan approval with 32 steps that is longer than 80 rows.
+- `plan-own-menu` is a plan with its own numbered list, rules, table and menu.
+- `command-long` is a command with a long body that has the text of a plan.
+- `create-long` is a new file that is longer than 80 rows.
+- `command-unnumbered` is the prompt with **No** and **Yes** without numbers.
+- `auto-check-notice` is the notice that auto mode cannot check actions.

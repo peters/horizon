@@ -1,0 +1,31 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/tide-pool
+
+
+❯ ask bash
+
+● Bash(curl -s http://127.0.0.1:9/tides.json -o tides.json)
+  ⎿  Waiting…
+
+∷ Auto mode can't check actions in this session. Its safety check runs on the server, and your requests go
+  through 127.0.0.1:8099, which doesn't pass it through. Actions that need the check now ask for your approval.
+  To work without these prompts, use another permission mode (shift+tab to switch). To use auto mode, use a
+  Claude model and ask whoever runs 127.0.0.1:8099 to pass Claude Code's server-side safety check through:
+  https://code.claude.com/docs/en/llm-gateway-protocol#feature-pass-through
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Download the tide table
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ curl -s http://127.0.0.1:9/tides.json -o tides.json
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Auto mode can't check actions in this session, so this one needs your approval
+
+ Do you want to proceed?
+ ❯ No
+   Yes
+
+ tab to amend · esc to cancel
