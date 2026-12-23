@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/browser/handoff.rs,crates/horizon-core/src/browser/mod.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/agent_why.rs,crates/horizon-core/src/agent_work/sync_why.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/browser/handoff.rs,crates/horizon-core/src/browser/mod.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/agent_why.rs,crates/horizon-core/src/agent_work/sync_why.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -1185,6 +1185,14 @@ loop.
   guarantees, bounds (`MAX_ACTIVE_CLONES = 2`, 8 concurrent probes, 4 progress
   events per second per clone, 5-minute repository list cache), workspace
   creation on `Done`, and bounded 2-second cancellation on home stop.
+
+## Pull request list on the home (`pull-requests-v1`)
+
+`crates/horizon-core/src/sync/pull_requests_node.rs` answers
+`PullRequestListRequest` from one cached `gh api graphql` result, off the UI
+thread and off the publisher loop. No value from the request goes to `gh`.
+Read `docs/review/trust-boundaries/sync-pull-requests.md` for the guarantees
+and the limits.
 
 ## Conversation older history serving (`conversation-history-v1`)
 

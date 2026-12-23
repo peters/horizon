@@ -277,9 +277,9 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 84;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 150;
-pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 29;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 83;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 149;
+pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
 /// `(file, site, hits, class, reason)`.
@@ -531,17 +531,10 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
     (
         "crates/horizon-core/src/repo_clone/github.rs",
-        "fn spawn_repo_list",
+        "fn spawn_gh_call",
         1,
         SpawnClass::Ticketed,
-        "GitHub CLI status and repo-list workers (PR 3)",
-    ),
-    (
-        "crates/horizon-core/src/repo_clone/github.rs",
-        "fn spawn_repo_list_with_client",
-        1,
-        SpawnClass::Ticketed,
-        "GitHub CLI status and repo-list workers (PR 3)",
+        "GitHub CLI workers of repo and pull request lists (PR 3)",
     ),
     (
         "crates/horizon-core/src/repo_clone/github.rs",

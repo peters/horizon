@@ -19,7 +19,7 @@ use crate::repo_clone::{
 };
 
 #[cfg(unix)]
-pub(super) fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+pub(in crate::sync) fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
     let path = dir.join(name);
     fs::write(&path, body).expect("write script");

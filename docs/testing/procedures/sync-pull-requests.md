@@ -13,12 +13,13 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that the `pull-requests-v1` wire contract accepts only
-valid messages, and that the hub relays them with its limits.
+valid messages, that the hub relays them with its limits, and that a home
+answers from one `gh` call.
 
 ## 2. Applicability
 
 - Candidate: any build that changes the `pull-requests-v1` messages, their
-  validation or the hub relay.
+  validation, the hub relay, the home service or the shared `gh` runner.
 - Platforms: Linux and macOS, automated checks only.
 - This procedure does not test: a view of the list. Horizon desktop has none.
 
@@ -26,6 +27,7 @@ valid messages, and that the hub relays them with its limits.
 
 This procedure runs automated tests only. It does not change settings, paired
 devices or files outside the build directory. It does not connect to GitHub.
+A stand-in program replaces `gh`.
 
 ## 4. Equipment and preconditions
 
@@ -65,9 +67,29 @@ devices or files outside the build directory. It does not connect to GitHub.
    checks, the replacement of an older request, the time limit, the rate limit,
    and zero writes to the store.
 
+### 6.3 PR-LIST-03: Home service checks
+
+1. Run the home service tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_pull_requests_node
+   ```
+
+   Result: All seven tests pass. They prove the conversion of each state, the
+   order, the 14-day limit, the mark for an incomplete list, one `gh` call for
+   many requests, and the status and the wait after a failure.
+
+2. Run the tests of the repository list, which uses the same `gh` runner:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- repo_clone
+   ```
+
+   Result: All tests pass.
+
 ## 7. Pass criteria
 
-- `PR-LIST-01` and `PR-LIST-02` pass.
+- `PR-LIST-01` through `PR-LIST-03` pass.
 
 ## 8. Cleanup
 

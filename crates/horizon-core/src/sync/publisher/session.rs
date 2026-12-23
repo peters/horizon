@@ -3,14 +3,16 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE,
-    MAX_LABEL_CHARS, PanelFileRequest, Ping, RepoCloneCancel, RepoCloneProbeRequest, RepoCloneStart, RepoSearchRequest,
-    ScreenSnapshot, sanitize_label,
+    MAX_LABEL_CHARS, PanelFileRequest, Ping, PullRequestListRequest, RepoCloneCancel, RepoCloneProbeRequest,
+    RepoCloneStart, RepoSearchRequest, ScreenSnapshot, sanitize_label,
 };
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
+use super::super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
 use super::super::frame_pacing::{publisher_read_poll, read_wait};
 use super::super::output_coalesce::CoalesceDecision;
 use super::super::panel_file::document::PanelDocumentPaths;
+use super::super::pull_requests_node::PullRequestsNodeService;
 use super::super::repo_clone_node::{RepoCloneNodeConfig, RepoCloneNodeService};
 use super::super::ws_poll::WsPoll;
 use super::{PublisherRuntime, SessionCtx, Ws, current_video_capabilities, now_ms, send_payload};
@@ -60,6 +62,7 @@ pub(super) fn run_session(
             ctx.rt.flush_pending_prompt_submits(now, cat.as_ref());
         }
         ctx.rt.panel_files.sweep_expired(now);
+        ctx.rt.pull_requests.poll(now);
         if !ctx.flush_panel_file_opens()
             || !ctx.flush_folder_list_replies()
             || !flush_repo_clone_outputs(&mut ctx)
@@ -193,8 +196,14 @@ pub(super) fn collect_terminal_exports(
     (exports, next_wake)
 }
 
-pub(super) fn init_repo_clones(cfg: &SyncPublisherConfig) -> RepoCloneNodeService {
-    if let Some(repo_cfg) = &cfg.repo_clone_node {
+/// Sets the services that answer folder list, repository clone and pull request list requests.
+pub(super) fn init_home_services(rt: &mut PublisherRuntime, cfg: &SyncPublisherConfig) {
+    if let Some(home_dir) = &cfg.folder_list_home_dir {
+        rt.folder_lists = FolderListNodeService::new(Some(home_dir.clone()), DEFAULT_FOLDER_LIST_NODE_TIMEOUT);
+    }
+    let gh_program = cfg.repo_clone_node.as_ref().and_then(|repo| repo.gh_program.clone());
+    rt.pull_requests = PullRequestsNodeService::new(gh_program);
+    rt.repo_clones = if let Some(repo_cfg) = &cfg.repo_clone_node {
         RepoCloneNodeService::new(repo_cfg.clone())
     } else if let Some(home_dir) = &cfg.folder_list_home_dir {
         RepoCloneNodeService::new(RepoCloneNodeConfig {
@@ -203,10 +212,11 @@ pub(super) fn init_repo_clones(cfg: &SyncPublisherConfig) -> RepoCloneNodeServic
         })
     } else {
         RepoCloneNodeService::default()
-    }
+    };
 }
 
 pub(super) fn poll_offline_repo_clones(rt: &mut PublisherRuntime, slot: &PublisherSlot) {
+    rt.pull_requests.poll(Instant::now());
     for (request_id, ws_id) in slot.clone_workspaces.take_results() {
         let _ = rt.repo_clones.complete_workspace(request_id, ws_id.as_deref());
     }
@@ -224,6 +234,14 @@ pub(super) fn handle_repo_search(ctx: &mut SessionCtx<'_>, req: RepoSearchReques
     }
     let reply = ctx.rt.repo_clones.handle_search(req, Instant::now());
     send_payload(ctx.ws, EnvelopePayload::RepoSearchReply(reply)).is_ok()
+}
+
+pub(super) fn handle_pull_requests(ctx: &mut SessionCtx<'_>, req: PullRequestListRequest) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    let reply = ctx.rt.pull_requests.handle(req, Instant::now());
+    send_payload(ctx.ws, EnvelopePayload::PullRequestListReply(reply)).is_ok()
 }
 
 pub(super) fn handle_repo_probe(ctx: &mut SessionCtx<'_>, req: RepoCloneProbeRequest) -> bool {

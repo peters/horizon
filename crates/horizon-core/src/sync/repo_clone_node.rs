@@ -6,7 +6,7 @@ mod mapping;
 #[cfg(test)]
 mod start_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

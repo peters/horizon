@@ -2075,7 +2075,7 @@ program can change its screen between the check and the write. The fixed key
 cannot answer a question in that case. The desktops keep the divider without
 an action, because they have the terminal.
 
-### 24. Pull request list of a home (`SYNC-173`, `SYNC-174`)
+### 24. Pull request list of a home (`SYNC-173`..`SYNC-175`)
 
 A person on an away device wants to see their open pull requests and the
 pull requests that merged or closed recently. The away device has no GitHub
@@ -2095,6 +2095,14 @@ search:
 - The hub uses the admission checks, the relay IDs, the time limit and the rate
   window of repository clone. A second set of limits would let a device send
   twice as many requests that start `gh` on a home.
+- The home makes one `gh api graphql` call for both parts, on a worker thread. It
+  keeps the result for 60 seconds and makes one call at a time, so that more
+  devices do not make more GitHub requests. The call takes some seconds, so the
+  home answers `LOADING` and the device asks again.
+- The query asks for the pull requests of the signed-in person, and not for a
+  search. A search has its own, lower rate limit on GitHub.
+- The home gets finished rows by update time and shows them by finish time for
+  the last 14 days. GitHub cannot sort them by finish time.
 - Only a **Full access** device can ask, because the rows can include private
   repositories.
 
@@ -2350,17 +2358,21 @@ and [CV-132](../testing/procedures/conversation-view.md).
   block that is not a divider, a count of `0` or above `64`, and a device
   without **Full access**.
 
-### Pull request list of a home (`SYNC-173`, `SYNC-174`)
+### Pull request list of a home (`SYNC-173`..`SYNC-175`)
 
-Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -- pull_requests`
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- pull_requests`
 and [the procedure](../testing/procedures/sync-pull-requests.md).
 
 - Normal case: `sync_pull_requests_hub_relays_per_device_without_store_writes`
   shows that two devices with the same request ID each get their own answer.
   `sync_pull_requests_v1_wire_bytes_are_fixed` fixes the wire format.
+  `sync_pull_requests_node_serves_many_requests_from_one_gh_call` shows that
+  several requests start `gh` one time.
 - Failure and boundary cases:
   `sync_pull_requests_hub_refuses_role_capability_and_absent_home` shows that
   the home gets no request from a device that must not ask.
+  `sync_pull_requests_node_reports_failures_and_waits_before_the_next_call`
+  shows the statuses for a missing, signed-out and failed `gh`.
   `sync_pull_requests_v1_largest_reply_fits_one_frame` encodes 150 rows with
   the longest text.
 

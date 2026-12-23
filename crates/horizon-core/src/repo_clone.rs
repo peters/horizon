@@ -37,9 +37,10 @@ pub use flow::{
 };
 pub use github::{
     DEFAULT_GH_MAX_OUTPUT_BYTES, DEFAULT_GH_MAX_PAGES, DEFAULT_GH_MAX_REPOS, DEFAULT_GH_PAGE_SIZE, DEFAULT_GH_TIMEOUT,
-    GhClient, GhError, GhListResult, GhRepo, GhStatus, RepoList, match_repos, spawn_repo_list,
+    GhCall, GhClient, GhError, GhListResult, GhRepo, GhStatus, RepoList, match_repos, spawn_repo_list,
     spawn_repo_list_with_client,
 };
+pub(crate) use github::{classify_call_failure, spawn_gh_call};
 pub use job::{
     CloneError, CloneEvent, CloneJob, CloneJobOptions, ClonePhase, CloneProgress, DEFAULT_STALL_TIMEOUT,
     parse_progress_line,
