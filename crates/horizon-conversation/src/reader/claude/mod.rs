@@ -927,12 +927,16 @@ fn scan_claude_body_lines(
             parse_claude_background_notice(ctx.plain_slice, terminal_slice, idx, ctx.body_end, in_fence)
         {
             state.push_background_notice(line_no, &notice.label, &notice.result);
+            if notice.next_idx == ctx.body_end {
+                // The next row can still belong to a wrapped outcome.
+                pending_background_notice_idx.get_or_insert(idx);
+            }
             idx = notice.next_idx;
             continue;
         }
         if !in_fence && is_claude_background_notice_pending_at_tail(ctx.plain_slice, terminal_slice, idx, ctx.body_end)
         {
-            pending_background_notice_idx = Some(pending_background_notice_idx.map_or(idx, |cur| cur.min(idx)));
+            pending_background_notice_idx.get_or_insert(idx);
         }
         if ctx.prepass.answered_plans.removed(idx) || state.compacted_path.skips(terminal_line) {
             idx += 1;

@@ -150,6 +150,82 @@ fn real_claude_background_notices_become_tool_events_and_strip_hints() {
     }
 }
 
+/// The rows of one agent text block, and each background notice as its label
+/// and its outcome.
+fn agent_texts_and_notices(input: &TerminalLines) -> (Vec<String>, Vec<(String, String)>) {
+    let doc = build(AgentKind::Claude, input, None);
+    let mut texts = Vec::new();
+    let mut notices = Vec::new();
+    for block in &doc.blocks {
+        match &block.body {
+            BlockBody::Agent(nodes) => texts.push(plain_text_of_nodes(nodes).trim().to_owned()),
+            BlockBody::ToolRun(calls) => notices.extend(
+                calls
+                    .iter()
+                    .filter(|call| is_background_notice_tool_call(call))
+                    .map(|call| (call.argument.clone(), call.preview.join(" "))),
+            ),
+            _ => {}
+        }
+    }
+    (texts, notices)
+}
+
+#[test]
+fn a_long_background_notice_is_one_tool_event() {
+    // The outcome wraps at another place in each of the two widths.
+    for name in [
+        "claude-long-background-notice-48.txt",
+        "claude-long-background-notice-56.txt",
+    ] {
+        let (texts, notices) = agent_texts_and_notices(&load_fixture(name));
+        assert_eq!(texts, ["OK", "DONE"], "{name}");
+        assert_eq!(notices.len(), 1, "{name}");
+        let (label, outcome) = &notices[0];
+        assert!(
+            label.starts_with("cat > /dev/null <<'EOF' first row"),
+            "{name}: {label}"
+        );
+        assert!(label.ends_with("echo the last row"), "{name}: {label}");
+        assert_eq!(outcome, "completed (exit code 0)", "{name}");
+    }
+}
+
+fn synthetic_notice(marker: &str, rows: usize) -> TerminalLines {
+    let mut lines = vec![
+        "\u{1b}[48;2;55;55;55m❯ Check the pool\u{1b}[0m".to_owned(),
+        String::new(),
+        format!("{marker}Background command \"echo row 1"),
+    ];
+    lines.extend((2..rows).map(|row| format!("  echo \"tide\" completed row {row}")));
+    lines.push("  echo last\" failed with exit code 2".to_owned());
+    lines.extend([
+        String::new(),
+        "\u{1b}[38;2;255;255;255m● \u{1b}[39mThe pool is ready.".to_owned(),
+    ]);
+    TerminalLines {
+        base_line: 0,
+        lines: lines.iter().map(|line| TerminalLine::from_raw(line)).collect(),
+    }
+}
+
+#[test]
+fn an_outcome_word_inside_the_command_does_not_end_the_notice() {
+    let (texts, notices) = agent_texts_and_notices(&synthetic_notice("\u{1b}[38;2;78;186;101m● \u{1b}[39m", 40));
+    assert_eq!(texts, ["The pool is ready."]);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].0.ends_with("echo last"), "{}", notices[0].0);
+    assert_eq!(notices[0].1, "failed with exit code 2");
+}
+
+#[test]
+fn a_long_reply_with_the_words_of_a_notice_stays_a_reply() {
+    // The marker of a reply has the color of text, so the row is no notice.
+    let (texts, notices) = agent_texts_and_notices(&synthetic_notice("\u{1b}[38;2;255;255;255m● \u{1b}[39m", 40));
+    assert!(notices.is_empty(), "{notices:?}");
+    assert!(texts.concat().contains("Background command"), "{texts:?}");
+}
+
 #[test]
 fn background_notice_adjacent_to_tool_group_joins_group_count() {
     let lines = vec![
@@ -387,6 +463,8 @@ fn muted_task_notice_after_compact_has_no_inline_code() {
 fn paged_and_incremental_parity_on_all_program_notice_fixtures() {
     let cases = [
         (AgentKind::Claude, "claude-background-commands-and-agent.txt"),
+        (AgentKind::Claude, "claude-long-background-notice-48.txt"),
+        (AgentKind::Claude, "claude-long-background-notice-56.txt"),
         (AgentKind::Claude, "claude-thinking-summaries.txt"),
         (AgentKind::Claude, "claude-task-still-running.txt"),
         (AgentKind::Codex, "codex-background-terminals.txt"),

@@ -4097,6 +4097,17 @@ board for the run before and the run after.
      Result: your message has only your text, and the plan has a tool row with
      the name `Approved Claude's plan`.
 
+- **CV-185** Check the notice of a long background command (`CONV-185`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test program_notices`.
+     Result: all tests pass.
+  2. In an isolated test panel of 50 columns, start Claude Code. Ask it to run
+     a shell command of 15 lines in the background. The command must contain
+     only `echo` lines.
+     Result: the command starts, and Claude Code answers.
+  3. Wait for the command to end. Look at Conversation.
+     Result: the notice is one quiet row or a part of a tool group. No reply of
+     the agent contains the text `Background command`.
+
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
      away mirror, `SYNC-171`) in Conversation view where the agent waits for

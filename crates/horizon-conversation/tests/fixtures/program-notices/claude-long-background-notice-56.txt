@@ -1,0 +1,53 @@
+ \x1b[38;2;215;119;87m▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude Code \x1b[0m\x1b[38;2;168;168;168mv2.1.357\x1b[39m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀  \x1b[38;2;168;168;168mHaiku 5.5 · API Usage\x1b[39m
+ \x1b[38;2;215;119;87m▝▝   ▝▝   \x1b[38;2;168;168;168m/home/demo/tide-pool\x1b[39m
+
+
+\x1b[38;2;168;168;168m\x1b[48;2;50;50;50m❯ \x1b[38;2;255;255;255mRun this exact Bash command with run_in_background \x1b[39m
+  \x1b[38;2;255;255;255mtrue, with no description, and then reply only OK. \x1b[39m
+  \x1b[38;2;255;255;255mWhen it completes, reply only DONE.\x1b[39m
+
+  \x1b[38;2;255;255;255mcat > /dev/null <<'EOF'\x1b[39m
+  \x1b[38;2;255;255;255mfirst row of the note\x1b[39m
+
+  \x1b[38;2;255;255;255m    indented row "quoted words" of the note\x1b[39m
+  \x1b[38;2;255;255;255m- a list row that is long enough to wrap over more \x1b[39m
+  \x1b[38;2;255;255;255mthan one row of the terminal, because it holds many \x1b[39m
+  \x1b[38;2;255;255;255mwords about the tide pool demo project and its \x1b[39m
+  \x1b[38;2;255;255;255msynthetic data\x1b[39m
+  \x1b[38;2;255;255;255m  | a | table |\x1b[39m
+  \x1b[38;2;255;255;255m  EOF\x1b[39m
+  \x1b[38;2;255;255;255m  echo one two three; sleep 2; echo four five six \x1b[39m
+  \x1b[38;2;255;255;255mseven eight nine ten; for name in anemone urchin \x1b[39m
+  \x1b[38;2;255;255;255mlimpet barnacle; do echo "$name lives in the tide \x1b[39m
+  \x1b[38;2;255;255;255mpool"; done\x1b[39m
+  \x1b[38;2;255;255;255m  echo the last row\x1b[39m
+
+\x1b[38;2;78;186;101m\x1b[49m● \x1b[1m\x1b[39mBash\x1b[0m(cat > /dev/null <<'EOF'
+      first row of the note…)
+  \x1b[38;2;168;168;168m⎿  Running in the background (↓ to manage)\x1b[39m
+  \x1b[38;2;168;168;168m⎿  Allowed by auto mode\x1b[39m
+
+\x1b[38;2;255;255;255m● \x1b[39mOK
+
+\x1b[38;2;168;168;168m✻ Baked for 4s · done 4:49 PM\x1b[39m
+
+\x1b[38;2;78;186;101m● \x1b[39mBackground command "cat > /dev/null <<'EOF' first row
+  of the note indented row "quoted words" of the note -
+  a list row that is long enough to wrap over more than
+  one row of the terminal, because it holds many words
+  about the tide pool demo project and its synthetic
+  data | a | table | EOF echo one two three; sleep 2;
+  echo four five six seven eight nine ten; for name in
+  anemone urchin limpet barnacle; do echo "$name lives
+  in the tide pool"; done echo the last row" completed
+  (exit code 0)
+
+\x1b[38;2;255;255;255m● \x1b[39mDONE
+
+\x1b[38;2;168;168;168m✻ Crunched for 0s · done 4:49 PM\x1b[39m
+
+\x1b[38;2;136;136;136m────────────────────────────────────────────────────────
+\x1b[39m❯
+\x1b[38;2;136;136;136m────────────────────────────────────────────────────────
+\x1b[39m  \x1b[38;2;255;193;7m⏵⏵ auto mode on \x1b[38;2;168;168;168m(shift+tab to cycle) · ← 1 agent\x1b[39m
