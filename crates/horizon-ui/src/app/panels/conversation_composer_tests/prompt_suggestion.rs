@@ -228,6 +228,95 @@ fn idle_composer_with_prompt_suggestion_requests_zero_repaints() {
     );
 }
 
+#[test]
+fn suggestion_is_drawn_in_each_frame_when_the_agent_writes_the_same_row_again() {
+    let (_temp, ctx, mut app) = quiet_conversation_app();
+    let (panel_id, _writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        CLAUDE_WITH_SUGGESTION,
+        [40.0, 40.0],
+        [760.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
+    let out = frame(&ctx, &mut app, Vec::new());
+    assert!(find_text_rect(&out, SUGGESTION_TEXT).is_some());
+
+    let mut without = Vec::new();
+    for write in 0..5 {
+        // The footer row again, with no changed cell.
+        app.board
+            .panels
+            .iter()
+            .find(|panel| panel.id == panel_id)
+            .and_then(horizon_core::Panel::terminal)
+            .expect("terminal")
+            .feed_static_bytes(b"\x1b[1A\r\x1b[39m  ? for shortcuts\r\n");
+        let start = std::time::Instant::now();
+        loop {
+            let out = frame(&ctx, &mut app, Vec::new());
+            if find_text_rect(&out, SUGGESTION_TEXT).is_some() {
+                break;
+            }
+            let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            without.push((
+                write,
+                start.elapsed().as_millis(),
+                delay.as_millis(),
+                find_text_rect(&out, "Message the agent").is_some(),
+            ));
+            assert!(without.len() < 50, "the suggestion did not come back: {without:?}");
+            std::thread::sleep(delay.min(Duration::from_secs(1)));
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        let _ = frame(&ctx, &mut app, Vec::new());
+    }
+    assert!(
+        without.is_empty(),
+        "frames without the suggestion (write, ms, next repaint ms, placeholder drawn): {without:?}"
+    );
+}
+
+#[test]
+fn a_key_does_not_accept_a_suggestion_while_a_read_of_the_screen_is_pending() {
+    for (key, typed) in [(Key::Space, " "), (Key::Tab, "\t")] {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let (panel_id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            CLAUDE_WITH_SUGGESTION,
+            [40.0, 40.0],
+            [760.0, 560.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, panel_id);
+        wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
+        let press = || vec![key_press(key, Modifiers::NONE), Event::Text(typed.to_owned())];
+        let draft = |app: &crate::app::HorizonApp| {
+            app.panel_render_caches.conversation_composers[&panel_id]
+                .draft
+                .text
+                .clone()
+        };
+
+        app.board
+            .panels
+            .iter()
+            .find(|panel| panel.id == panel_id)
+            .and_then(horizon_core::Panel::terminal)
+            .expect("terminal")
+            .feed_static_bytes(b"\x1b[1A\r\x1b[39m  ? for shortcuts\r\n");
+        let out = frame(&ctx, &mut app, press());
+        assert_eq!(draft(&app), "", "{key:?} during the read changes nothing");
+        assert!(find_text_rect(&out, SUGGESTION_TEXT).is_some());
+
+        wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
+        let _ = frame(&ctx, &mut app, press());
+        assert_eq!(draft(&app), SUGGESTION_TEXT, "{key:?} after the read");
+        assert!(take_writes(&writes).is_empty());
+    }
+}
+
 struct SyncedSuggestionFixture {
     home_ctx: egui::Context,
     home_app: crate::app::HorizonApp,

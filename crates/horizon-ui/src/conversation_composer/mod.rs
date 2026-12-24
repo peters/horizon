@@ -87,6 +87,7 @@ use self::frame::{
     process_open_model_picker_keys, resolve_show_frame_layout, show_active_card, show_composer_frame,
     show_floating_popups,
 };
+pub use self::input::PromptSuggestion;
 #[cfg(test)]
 pub(crate) use self::input::copy_event_forwards_ctrl_c;
 use self::input::{lock_composer_focus, panel_agent_state, resolve_placeholder};
@@ -654,8 +655,8 @@ pub struct ComposerProps<'a> {
     pub active: bool,
     /// Pending delivery in a full transcript. Use the field hint, or the Send hint while typing.
     pub placeholder: Option<&'a str>,
-    /// Untrusted dim prompt suggestion from the local terminal, accepted on empty `Tab`/`Space`.
-    pub prompt_suggestion: Option<&'a str>,
+    /// Untrusted dim prompt suggestion of the agent, accepted on empty `Tab`/`Space`.
+    pub prompt_suggestion: Option<PromptSuggestion<'a>>,
     /// Optional model and effort chip label (for example `"Opus 5.5 · high"`).
     pub model_label: Option<&'a str>,
     /// Optional structured model chip state from the home-driven catalog.

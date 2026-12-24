@@ -26,6 +26,7 @@ mod process_life;
 mod question_plan;
 mod reading_position;
 mod stop_recovery;
+mod suggestion_redraw;
 mod transitions;
 mod why;
 mod why_long_turn;

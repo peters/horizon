@@ -272,7 +272,8 @@ fn handle_single_key_event(
 
 /// Fill the agent's dim prompt suggestion into the editable local draft on
 /// plain `Tab` or `Space` when the text field is empty and the panel is
-/// waiting for input. Writes zero bytes to the terminal.
+/// waiting for input. Writes zero bytes to the terminal. While a read is
+/// pending, the key does nothing: the drawn text can be out of date.
 fn try_accept_prompt_suggestion(
     ctx: &egui::Context,
     state: &mut ComposerWidgetState,
@@ -303,7 +304,7 @@ fn try_accept_prompt_suggestion(
     } else {
         consume_one_text_event(ctx, '\t');
     }
-    if state.draft.set_text(suggestion.to_owned()).is_ok() {
+    if suggestion.is_current && state.draft.set_text(suggestion.text.to_owned()).is_ok() {
         set_cursor_to_end(ctx, frame_ctx.text_edit_id, &state.draft.text);
         output.user_edited_text = true;
         clear_error_if_valid(state);

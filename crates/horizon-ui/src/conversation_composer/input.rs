@@ -681,10 +681,18 @@ pub(super) const fn send_button_tooltip(
     }
 }
 
+/// Dim prompt suggestion that the empty field draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PromptSuggestion<'a> {
+    pub text: &'a str,
+    /// Whether the text comes from the current screen. Only then can a key accept it.
+    pub is_current: bool,
+}
+
 pub(super) fn active_prompt_suggestion<'a>(
     props: &'a ComposerProps<'a>,
     panel_state: PanelAgentState,
-) -> Option<&'a str> {
+) -> Option<PromptSuggestion<'a>> {
     if props.process_life != horizon_core::AgentProcessLife::Alive
         || panel_state != PanelAgentState::WaitingForInput
         || props.model_change_pending
@@ -692,7 +700,7 @@ pub(super) fn active_prompt_suggestion<'a>(
     {
         return None;
     }
-    props.prompt_suggestion.filter(|text| !text.is_empty())
+    props.prompt_suggestion.filter(|suggestion| !suggestion.text.is_empty())
 }
 
 pub(super) fn resolve_placeholder<'a>(
@@ -705,7 +713,7 @@ pub(super) fn resolve_placeholder<'a>(
     }
     props
         .placeholder
-        .or_else(|| active_prompt_suggestion(props, panel_state))
+        .or_else(|| active_prompt_suggestion(props, panel_state).map(|suggestion| suggestion.text))
         .unwrap_or(default_placeholder)
 }
 

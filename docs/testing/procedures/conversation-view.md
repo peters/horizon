@@ -4723,6 +4723,22 @@ board for the run before and the run after.
      move.
   3. Press `Enter`.
      Result: the view goes to a match.
+- **CV-292** Check that the prompt suggestion does not blink (`CONV-292`).
+  1. Use a terminal program that draws a Claude Code screen that waits for
+     input, with a dim suggestion in its input box and more than 2,000 lines of
+     conversation above it. The program writes the row below the input box
+     again five times each second, with the same text.
+  2. Open Conversation view and record the empty composer for five seconds.
+     Result: the suggestion and `Tab or Space to use suggestion · Enter sends`
+     are in each frame. `Message the agent` is in no frame.
+  3. Scroll up until an older page loads.
+     Result: the suggestion stays while the page loads.
+  4. Stop the writes. Press `Space` in the empty composer.
+     Result: the suggestion becomes an editable draft. The terminal receives no
+     bytes.
+  5. Delete the draft. Make the program remove the suggestion from its input
+     box.
+     Result: the composer shows `Message the agent`.
 - **CV-269** Go to the first message with one press of `Home` (`CONV-269`).
   1. Use a synthetic conversation of more than 5,000 lines. Open the panel in
      Conversation view and put the focus on the messages. Press `Home` one time.

@@ -12,6 +12,7 @@ use horizon_core::{
 
 use crate::conversation_composer::{
     self, AttachmentTileCacheState, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText,
+    PromptSuggestion,
 };
 use crate::conversation_view::{selection::has_selected_text, style::ViewColumns};
 
@@ -109,14 +110,18 @@ fn observed_prompt_suggestion<'a>(
     panel: &'a Panel,
     input: &ComposerShowInput<'a>,
     model_change_pending: bool,
-) -> Option<&'a str> {
+) -> Option<PromptSuggestion<'a>> {
     if input.agent_state != PanelAgentState::WaitingForInput || model_change_pending || input.sending_hint.is_some() {
         return None;
     }
-    input.remote_prompt_suggestion.or_else(|| {
-        panel
-            .terminal()
-            .and_then(|term| panel.conversation().observed_prompt_suggestion(term))
+    if let Some(text) = input.remote_prompt_suggestion {
+        return Some(PromptSuggestion { text, is_current: true });
+    }
+    let terminal = panel.terminal()?;
+    let conversation = panel.conversation();
+    Some(PromptSuggestion {
+        text: conversation.last_prompt_suggestion(terminal)?,
+        is_current: conversation.observed_prompt_suggestion(terminal).is_some(),
     })
 }
 
