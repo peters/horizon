@@ -456,8 +456,10 @@ code candidate on the home listeners is untrusted input.
   discovery probe as a failed attempt with a pairing code.
 - **The `horizon home` control socket and user service files stay private and bounded.**
   In `crates/horizon-ui/src/home_cli/ipc.rs`, `ControlServer::bind` creates
-  `<horizon_root>/home-ctl` at mode `0700` and binds `ctl.sock` at mode `0600`,
-  and both sides refuse symbolic links, foreign owners, and wider modes. Stale
+  `<horizon_root>/home-ctl` at mode `0700`. It binds the socket as `ctl.new`,
+  sets mode `0600` and only then renames it to `ctl.sock`. The file lock
+  `ctl.lock` keeps two homes from doing this at the same time.
+  Both sides refuse symbolic links, foreign owners, and wider modes. Stale
   cleanup checks that no live home answers and rechecks metadata, and shutdown
   removes `ctl.sock` only when `(dev, ino)` matches. Each accepted socket clears
   `O_NONBLOCK`, reads one line up to `MAX_IPC_FRAME_BYTES` (`16_384` bytes)

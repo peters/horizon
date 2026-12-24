@@ -3,6 +3,8 @@
 //! Security boundary:
 //! - Socket lives at `<horizon_root>/home-ctl/ctl.sock` inside a `0700` non-symlink directory
 //!   owned by the current effective UID, with socket mode `0600`.
+//! - The socket gets the name `ctl.sock` only after its mode is `0600`: the server binds it
+//!   under a second name in the same directory and renames it, under a file lock.
 //! - Both server bind (including stale-socket cleanup) and client connect reject symbolic links,
 //!   non-socket files, foreign-user ownership, and group/world permissions.
 //! - Each connection carries one newline-delimited UTF-8 JSON frame bounded to
@@ -11,7 +13,7 @@
 mod codec;
 
 use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
-use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _};
+use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,6 +37,11 @@ use crate::app::headless::HeadlessStopHandle;
 
 pub(crate) const CONTROL_SUBDIR: &str = "home-ctl";
 pub(crate) const CONTROL_SOCKET_NAME: &str = "ctl.sock";
+/// The name of the socket until its mode is right. It is not longer than
+/// [`CONTROL_SOCKET_NAME`], because macOS allows only 103 bytes for a socket path.
+pub(crate) const STAGED_SOCKET_NAME: &str = "ctl.new";
+/// Serializes the starts of the homes of one directory. It is never removed.
+const CONTROL_LOCK_NAME: &str = "ctl.lock";
 pub(crate) const MAX_IPC_FRAME_BYTES: usize = 16 * 1024;
 pub(super) const MAX_TARGET_CHARS: usize = 256;
 
@@ -166,12 +173,7 @@ impl ControlServer {
             .prepare_private_subdir(CONTROL_SUBDIR)
             .map_err(|error| ControlIpcError::UnsafePath(error.to_string()))?;
         let sock_path = ctl_dir.join(CONTROL_SOCKET_NAME);
-        prepare_socket_slot(&sock_path)?;
-
-        let listener = UnixListener::bind(&sock_path).map_err(|error| ControlIpcError::Transport(error.to_string()))?;
-        std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|error| ControlIpcError::Transport(error.to_string()))?;
-        let meta = verify_socket_file(&sock_path)?;
+        let (listener, meta) = publish_socket(&ctl_dir, &sock_path)?;
         let bound_inode = (meta.dev(), meta.ino());
         listener
             .set_nonblocking(true)
@@ -239,6 +241,43 @@ pub(crate) fn send_control_request(
     })?;
     let sock_path = ctl_dir.join(CONTROL_SOCKET_NAME);
     send_request_at(&sock_path, request, IPC_IO_TIMEOUT)
+}
+
+/// Binds the socket under its second name, sets its mode and then gives it its
+/// final name, so that no client sees `ctl.sock` with the mode of the umask.
+///
+/// A rename replaces an existing socket. The lock keeps another home from
+/// publishing its socket between the check of the slot and the rename.
+fn publish_socket(ctl_dir: &Path, sock_path: &Path) -> Result<(UnixListener, std::fs::Metadata), ControlIpcError> {
+    let transport = |error: std::io::Error| ControlIpcError::Transport(error.to_string());
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(ctl_dir.join(CONTROL_LOCK_NAME))
+        .map_err(transport)?;
+    lock.lock().map_err(transport)?;
+    prepare_socket_slot(sock_path)?;
+
+    // A home that ended between its bind and its rename leaves this name.
+    let staged = ctl_dir.join(STAGED_SOCKET_NAME);
+    match std::fs::remove_file(&staged) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(transport(error)),
+        _ => {}
+    }
+    let listener = UnixListener::bind(&staged).map_err(transport)?;
+    let published = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))
+        .map_err(transport)
+        .and_then(|()| verify_socket_file(&staged))
+        .and_then(|meta| {
+            std::fs::rename(&staged, sock_path).map_err(transport)?;
+            Ok(meta)
+        });
+    if published.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    published.map(|meta| (listener, meta))
 }
 
 fn prepare_socket_slot(sock_path: &Path) -> Result<(), ControlIpcError> {

@@ -1,5 +1,6 @@
 mod e2e;
 mod join;
+mod publish;
 mod restart;
 
 use std::io::{BufRead as _, BufReader, Write as _};
