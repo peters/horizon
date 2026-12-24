@@ -198,6 +198,13 @@ input.
   keeps it only on `RawBytes` and clears it on every other payload. It gives
   no authority; the home uses it only to skip the composer message guard for
   Terminal-view input (`SYNC-167`, `SYNC-172`). An older peer ignores or drops it.
+  `ClientInput.submit` (field `14`) asks the home to write the Enter after the
+  text (`SYNC-183`). Sanitizing keeps it only on `RawBytes` and clears it on every
+  other payload. An input with `submit` loses `direct_terminal_input`, because a
+  message always has the guard. An older peer drops the field and reads a text
+  without its Enter, so a sender uses it only with the capability
+  `input-submit-v1`. The outcomes `NotSubmitted` (`7`) and `SubmitUnavailable`
+  (`8`) go only to a device that sent the field.
 - **The cursor row of a question is a hint, not authority.**
   `ConversationQuestion.focus` (field `9`) tells an away device which row of
   the question the home terminal has the cursor on. An unknown or missing

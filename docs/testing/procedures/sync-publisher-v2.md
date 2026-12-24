@@ -10,7 +10,7 @@ overruns, epoch resets on terminal resize, and `ClientInput` (`RawBytes` and
 ```bash
 cargo fmt --all -- --check
 ./scripts/check-maintainability.sh
-RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync -E 'test(publisher_pty::) | test(browser::) | test(device::)'
+RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync -E 'test(publisher_pty::) | test(browser::) | test(device::) | test(input_with_enter::)'
 HORIZON_CI_SHARD=libs bash scripts/ci-cargo-test-shard.sh
 cargo clippy --locked --all-targets --features trace-profiling -- -D warnings
 cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
@@ -49,3 +49,77 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
    unchanged-frame deduplication under `512 KiB`, quality step-down on high-entropy
    frames, and `DeviceAction` coordinate mapping and `RoleDenied` enforcement
    for `view_only` device panels.
+6. **A message and its Enter in one input (`sync::input_with_enter`, `SYNC-183`):**
+   A shell program draws the input field of an agent on a real PTY. The first
+   test cuts the link of the away device after the text arrived. With two
+   inputs, the text stays in the field without its Enter. With one input, the
+   program gets the text and the Enter one time, and the repeat of the input
+   gives the result again. The second test cuts the link of the home between
+   the text and the Enter.
+
+## One Input for a Message and Its Enter
+
+Use synthetic text only. The two tasks belong to `SYNC-183`.
+
+### ONE-INPUT-01 — Automated part
+
+1. Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- submit enter longest_welcome`.
+
+   Result: Each test passes. The tests read recorded screens of Claude Code,
+   Codex and Agy.
+
+### ONE-INPUT-02 — Agents at a home
+
+Equipment:
+
+- A home of this build with one panel for each agent: Claude Code, Codex, Agy
+  and OpenCode. Each agent runs in its own empty folder.
+- An away device that uses the capability `input-submit-v1`.
+
+> **CAUTION:** DO NOT USE A FOLDER WITH REAL WORK. The agents can change files
+> in the folder where they run.
+
+1. Send a message of one line to Claude Code.
+
+   Result: The agent starts to work. The away device shows the message as
+   delivered.
+
+2. Write `draft` in the input field of the agent at the home. Then send a
+   message from the away device.
+
+   Result: The away device gives the text back with a reason. The field shows
+   only `draft`.
+
+3. Delete `draft` at the home.
+
+   Result: The input field is empty.
+
+4. Send a message, and disconnect the network of the away device less than one
+   second later.
+
+   Result: The agent starts to work.
+
+5. Connect the network again.
+
+   Result: The away device shows the message as delivered. The agent got it one
+   time.
+
+6. Ask the agent to make the file `sample.txt`. Wait until the agent asks for a
+   permission. Then send a different message.
+
+   Result: The away device gives the text back with a reason. The question of
+   the agent stays open, and the file `sample.txt` does not exist.
+
+7. Select **No** at the home. Then send a message of 40 lines.
+
+   Result: The agent gets the full message. The away device sent the text and
+   its Enter as two inputs.
+
+8. Do steps 1 to 7 with Codex and Agy.
+
+   Result: The results are the same.
+
+9. Send a message of one line to OpenCode.
+
+   Result: The agent gets the message. The away device sent the text and its
+   Enter as two inputs.

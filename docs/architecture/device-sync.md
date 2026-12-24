@@ -1676,7 +1676,7 @@ which agents have the buttons. For a check with the real programs, do
 [`SYNC-UI-12`](../testing/procedures/sync-ui-v2.md) steps 5 and 6.
 
 **Messages and own answers (`SYNC-172`).** An away device decides from a
-screen that can be old, and a message and its Enter are separate inputs.
+screen that can be old, and a message and its Enter can be separate inputs.
 Before this decision the home accepted each message while a question was open.
 The Enter then chose the option under the cursor. The home also accepted a
 late Enter of a message after a permission prompt or a question opened.
@@ -1690,8 +1690,11 @@ a reply to a hook prompt.
   The number of that row can be in the same write as the paste. It can also
   arrive directly before the text, or the cursor can be on the row. The number
   of a different option before a paste causes a refusal of the full write.
-- The home keeps the message open for its Enter for 30 seconds, for each panel
-  and device. The next other input ends this time. The Enter of an ordinary
+- The home keeps the message open for its Enter for 60 seconds, for each panel
+  and device. An input can wait for 30 seconds on its way, so an Enter can
+  arrive later than 30 seconds after its text. An earlier limit of 30 seconds
+  let such an Enter pass without a look at the terminal. The next other input
+  ends this time. The Enter of an ordinary
   message is refused when a question, a permission prompt or an overlay is
   open. The Enter of an own answer is refused when that question closed or the
   cursor is on an option. The screen can show the row late, so for 1 second
@@ -1718,7 +1721,7 @@ a reply to a hook prompt.
 - After a refused text, its Enter is refused too. A slow network can hold the
   Enter back. The home therefore compares the times of the sender also: an
   Enter that the device made less than 1 second after the text belongs to it,
-  for up to 30 seconds. Otherwise a late Enter would answer the prompt that
+  for up to 60 seconds. Otherwise a late Enter would answer the prompt that
   caused the refusal.
 - Shift+Tab from the conversation goes to the agent only in a state where the
   key table of the composer sends it (`composer_keys.rs`). The home reads the
@@ -2299,6 +2302,89 @@ queue is full. The bytes that the operating system accepted before a revoke can
 still arrive. During the handshake the socket blocks, with the handshake time
 limit. The wire format does not change.
 
+### 30. A message and its Enter in one input (`SYNC-183`)
+
+An away device sends a message as two inputs. The first one is the text as a
+bracketed paste. The second one is the Enter, after a settle time. The link can
+go down between them. The text then stands in the input field of the agent
+without its Enter, and the agent never gets the message.
+
+**Decision.** A device can send the text in one input and let the home write the
+Enter:
+
+- `ClientInput.submit` (field `14`) marks a `raw_bytes` input. The bytes are one
+  complete bracketed paste. The home refuses each other form before it types.
+  Validation clears the mark on a different payload.
+- The home types the text and looks at the live terminal until the input field
+  shows it. Then the home writes the Enter, at the earliest after the settle time
+  of 250 ms (`PROMPT_SUBMIT_ENTER_DELAY`).
+- A wrong Enter can approve an action of the agent. The home writes the Enter
+  only when it knows these four facts directly before the write:
+  1. The input field shows exactly the text of this input. Only white space can
+     be different, because the agent wraps the text.
+  2. No prompt, question or overlay opened after the text.
+  3. The same program runs in the same terminal.
+  4. No other input went to the terminal after the text. The terminal counts the
+     inputs of its own keyboard and of all devices together. The check of the
+     count and the write are one step.
+- When a fact stays unknown for 5 seconds, the home ends the wait without an
+  Enter. It also writes no Enter in the last 2 seconds of the life of the input,
+  because the hub then reports `Expired`.
+- Each input gets exactly one result, after the Enter or after the decision to
+  write none. A repeat of an input that waits types nothing. A repeat after the
+  result gets the same result.
+
+| Result | Meaning |
+|---|---|
+| `Delivered` | The text and the Enter went to the agent. |
+| `NotSubmitted` (`7`) | The text can stand in the input field without its Enter. `detail` gives the reason. |
+| `SubmitUnavailable` (`8`) | The home typed nothing, because it cannot prove the field for this program or this text. The device sends the text and its Enter as two inputs. |
+| `Refused`, `Expired`, `TargetMissing` | Nothing was typed, as for each other input. |
+
+- The Enter of a message and the Enter of a prompt reply wait in one list of at
+  most 64 entries (`panel_input/delayed_enter.rs`). A full list refuses the next
+  text before the home types it. Before this decision, the list dropped its
+  oldest entry without a sign, and a prompt reply was `Delivered` before its
+  Enter. Now a prompt reply also gets its result after its Enter. If its prompt
+  closed first, the result is `PromptStale`, and `detail` tells that the reply
+  stands in the input field.
+- The next inputs of the panel wait behind a text until its Enter is decided.
+  Input from the Terminal view passes. The text then stays without its Enter,
+  because a person types in the same field. Terminal-view input waits only during
+  a model change and behind an earlier input of its own device.
+- `input-submit-v1` is in the `Hello` of a home and in the `Welcome` of the hub.
+  An older home does not know the mark. It would type the text and report it as
+  delivered. The hub gives such a home no marked input, and the device gets
+  `SubmitUnavailable`. A device without the mark keeps its two inputs.
+
+**Programs and texts without a proof.** The home gives `SubmitUnavailable` before
+it types in these cases:
+
+- OpenCode, KiloCode, Pi and Grok. The home cannot read a text in their input
+  field.
+- A paste that the agent can fold into a placeholder. For Codex this is a text of
+  more than 1000 characters. For Claude Code it is more than 800 characters or
+  more than two line breaks. For Agy it is more than 200 characters or one line
+  break.
+- A text with a meaning of its own: a command, a `!` or `#` mode, an open name
+  after `@`, or the path of a picture.
+- A character that the terminal can join with its neighbor or change.
+- A text that needs more than one third of the rows of the terminal.
+- A text with a line break for a program that did not ask for bracketed paste.
+- A hook prompt that waits for an answer.
+
+A placeholder does not prove the text behind it, so the home does not accept it
+as the text.
+
+**Limits.** A prompt can open after the last look of the home and before the agent
+reads the Enter. An agent can end its turn between the text and the Enter. The new
+notice of the idle agent then looks like a new prompt, and the home writes no Enter.
+When the home stops between the text and the Enter, the text stays in the field.
+The repeat of the input finds the text there and gives `NotSubmitted`. When the
+home stops after the Enter and before the result, the repeat types the message a
+second time, as before this decision. The mirror of a desktop still sends two
+inputs.
+
 ### 32. Dead and silent links on command (`SYNC-185`)
 
 A link can stop without a close: no packet arrives, and neither side gets an
@@ -2700,6 +2786,38 @@ real link with gaps, do
   `a_websocket_keeps_a_frame_that_the_socket_did_not_accept` and
   `a_websocket_does_not_keep_a_frame_above_its_buffer_limit` fix the rules of
   the WebSocket library that the writer needs.
+
+### A message and its Enter in one input (`SYNC-183`)
+
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- submit enter longest_welcome`
+and the scenario for one input in
+[the publisher procedure](../testing/procedures/sync-publisher-v2.md).
+
+- Normal case: `sync_link_cut_behind_a_text_costs_the_enter_of_two_inputs_and_not_of_one`
+  cuts the link of a device after its text arrived. With two inputs the agent
+  gets the text without its Enter. With one input the agent gets both, and the
+  repeat after the reconnect gives `Delivered` and types nothing.
+  `sync_submitted_message_gets_its_enter_on_recorded_screens` uses the recorded
+  screens of Claude Code, Codex and Agy.
+- No wrong Enter: `sync_submitted_enter_never_reaches_a_prompt_that_opened_after_the_text`,
+  `sync_submitted_enter_waits_for_no_prompt_that_only_the_hook_knows`,
+  `sync_submitted_enter_stays_out_after_an_input_of_somebody_else`,
+  `sync_submitted_enter_stays_out_after_the_agent_ended` and
+  `sync_submitted_enter_stays_out_while_the_field_shows_another_text` break one
+  fact each. No Enter goes out, and the result is `NotSubmitted`.
+- One result: `sync_full_enter_list_refuses_the_next_text_and_loses_no_result`
+  fills the list with 64 texts.
+  `sync_prompt_reply_reports_delivered_only_after_its_enter` and
+  `pending_prompt_submit_drops_when_prompt_resolves_before_due` cover the prompt
+  reply.
+- No proof: `sync_program_without_a_readable_field_gets_no_submitted_message` and
+  `sync_text_that_the_field_would_not_show_as_it_is_goes_back_before_it_is_typed`
+  show that the home types nothing.
+- Repeats: `sync_repeat_of_a_text_that_waits_for_its_enter_is_not_typed_again` and
+  `sync_submitted_message_is_not_typed_a_second_time_into_a_field_that_shows_it`.
+- Older peers: `sync_hub_sends_a_message_with_its_enter_only_to_a_home_that_submits_it`.
+  `sync_longest_welcome_stays_within_the_capability_limit` shows that a device can
+  still read the longest `Welcome` of the hub.
 
 ### Dead and silent links on command (`SYNC-185`)
 

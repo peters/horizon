@@ -357,6 +357,13 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `authorize_input_for_role` permits the payload only for `DeviceRole::Full`, and
   `sanitize_client_input` refuses a count of `0` or above `64`. The hub does not check the
   queue. The home does that.
+- **A message with its Enter uses the same gate.** A `ClientInput` with `RawBytes` and
+  `submit` needs `CAPABILITY_INPUT_SUBMIT_V1` (`"input-submit-v1"`) on the node session. An
+  older home does not know the mark. It would type the text, write no Enter and report
+  `Delivered`. For such a node, the hub does not forward the input. It records
+  `InputOutcome::SubmitUnavailable` with detail
+  `"home does not take a message and its Enter in one input"`, so the device knows that
+  nothing was typed and sends the text and the Enter as two inputs.
 - **The hub keeps input results until the subscriber confirms receipt.**
   On upgrade, the hub clears the delivery flags that the earlier hub set on enqueue.
   On reconnect, it offers retained results for the authenticated device in sequence order.

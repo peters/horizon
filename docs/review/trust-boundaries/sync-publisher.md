@@ -178,12 +178,17 @@ input.
   When a validated `PromptAction` resolves to non-empty bytes with a trailing
   `\r` (such as a reply), the publisher writes the prefix to
   the PTY at once and queues the trailing `\r` in a bounded
-  `MAX_PENDING_PROMPT_SUBMITS` (`64`) list with a `PROMPT_SUBMIT_ENTER_DELAY`
-  (`250` ms) delay. The list drains during active sessions and offline backoff
-  and clears on a `Welcome.store_id` change; when an entry becomes due, the
-  publisher checks again that the panel is still in the live catalog with the
-  same active `prompt_id` and a live terminal before it writes `\r`, so a
-  resolved or replaced prompt never receives a late Enter.
+  `MAX_DELAYED_ENTERS` (`64`) list (`panel_input/delayed_enter.rs`) with a
+  `PROMPT_SUBMIT_ENTER_DELAY` (`250` ms) delay. The Enter of a message in one
+  input (`SYNC-183`) waits in the same list. The list drains during active
+  sessions and offline backoff and clears on a `Welcome.store_id` change; when
+  an entry becomes due, the publisher checks again that the panel is still in
+  the live catalog with the same active `prompt_id` and a live terminal before
+  it writes `\r`, so a resolved or replaced prompt never receives a late Enter.
+  Each entry gives one `InputStatus` when its wait ends: `Delivered` after the
+  Enter, `PromptStale` when the prompt closed first, and `TargetMissing` when
+  the terminal ended. A full list refuses the next text before it goes to the
+  PTY, so no entry is dropped without a result.
   For an unhooked screen decision (`CONV-130`), the home creates an opaque
   ID and holds its own terminal generation and exact choices. It checks
   the live PTY at publication and again at delivery. The first local or
@@ -835,7 +840,7 @@ home`) only when `features.conversation_view` is enabled.
 - **Messages against the live screen (`SYNC-172`).** The home does not trust the
   away device to know which prompt is open. `panel_input/message_guard.rs`
   reads the live terminal before each part of a message and before its Enter.
-  An ordinary message, or its Enter up to 30 seconds later, never reaches an
+  An ordinary message, or its Enter up to 60 seconds later, never reaches an
   open question, permission prompt or overlay. An own answer reaches only the
   own-answer row of an open question. The Tab and the Enter after an own answer
   of a multi-select question of Claude Code go through only when the terminal
@@ -850,6 +855,29 @@ home`) only when `features.conversation_view` is enabled.
   at most 256 open messages. It gives no protection against a device with
   **Full access** that sends single keys or marks its input as Terminal-view
   input: such a device can operate the terminal.
+- **A message and its Enter in one input (`SYNC-183`).** `ClientInput.submit`
+  asks the home to write the Enter after the text. A wrong Enter can approve an
+  action, so `panel_input/text_submit.rs` writes it only when the live screen
+  shows exactly the text of this input in the input field of the agent, no
+  prompt, question or overlay opened after the text, the terminal is the same
+  live one, and its input counter did not change. The terminal counts each input
+  of its own keyboard and of all devices, and it compares the count and writes
+  the Enter under one lock. When one fact is not true or stays unknown, no Enter
+  goes out and the device gets `NotSubmitted`. The home does not type a text that
+  it cannot compare later: an unreadable input field, a paste that the agent can
+  show as a placeholder, a text with a meaning of its own for the agent, a
+  character that a terminal can change, or a text that is too high for the
+  terminal. The device then gets `SubmitUnavailable`. While a text waits for its
+  Enter, the later inputs of the panel wait in the queue of the model hold, with
+  the same limit and the same check for expiry, and a model change waits for the
+  Enter. Direct terminal input goes to the terminal at once and ends the wait
+  without an Enter. It waits only during a model change and behind an earlier
+  input of its own device. The text of the field comes
+  from the screen, so a program in the terminal can forge it. The Enter then goes
+  to that same program. The home writes no part of the text to the log or into
+  the result. A prompt that opens after the last look and before the agent reads
+  the Enter is the remaining gap. The two inputs of an older device have the
+  same gap.
 - **Composer input at the home.** While a permission prompt is open on a
   home agent panel, `evaluate_panel_input` checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`) via
@@ -859,7 +887,7 @@ home`) only when `features.conversation_view` is enabled.
   (`1 s`, because `ClientInputPayload::RawBytes` carries no wire pairing marker;
   after grace expires a later Enter is treated as a normal bare Enter). For a
   refused paste, the grace also applies to the clock of the sender
-  (`created_at_ms`) for at most `30 s`. A wrong clock can only make the home
+  (`created_at_ms`) for at most `60 s`. A wrong clock can only make the home
   refuse an Enter. The home also refuses
   `PromptDecision::ReplyText` (refused by the total rule for `PermissionOpen`),
   returning `InputOutcome::Refused` with zero PTY bytes. Direct terminal input
