@@ -31,6 +31,7 @@ mod model_picker;
 mod model_picker_focus;
 mod model_switch_gate;
 mod nav_keys;
+mod offline_card;
 mod pasted_image;
 mod permission_card;
 mod prompt_suggestion;

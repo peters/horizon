@@ -2003,18 +2003,20 @@ receiver keeps the extent of the current tail so the view can ask for them.
 The home still decides whether it has older history, including after a
 `/clear`.
 
-**Read a loaded page during a network break (`SYNC-156`).** The subscriber
-keeps complete pages in memory when it closes the connection. The terminal
+**Read the painted document during a network break (`SYNC-156`, `SYNC-198`).** The subscriber
+keeps the live tail and complete pages in memory when it closes the connection. The terminal
 mirror can contain only the latest rows. Reading those rows again can put
 a different reply on screen until the home reconnects.
 
-The view records the live board session and a weak reference to the page
-it painted. Until reconnection, the subscriber may supply that exact page
-for the same role, node and panel. The page must still belong to the subscription.
+The view records the live board session and a weak reference to the document
+it painted. This is the live tail, or the tail with its loaded older pages.
+Until reconnection, the subscriber may supply that exact document
+for the same role, node and panel. It must still belong to the subscription.
 The last board must list the source as online. A board reporting that
 the source went offline ends this display. So does a stop, a refusal,
-an ended panel, a new board session or a different page. A retry cannot restore a rejected session. The view
-does not restore a question, a permission prompt or a download from the page.
+an ended panel, a new board session or a different document. A retry cannot restore a rejected session. The view
+does not restore a permission prompt or a download from the document. An open question
+stays with its card, and the card takes no answer (decision 46).
 The rule changes no capabilities and sends no input. Text selection and
 local code copying remain available. Removing a device ends use of the
 older page. The terminal mirror has its own copy of rows it already
@@ -3431,6 +3433,46 @@ older client nothing.
 - An away desktop shows `remote panel closed` for `TargetMissing`, also when the
   panel is still open.
 
+### 46. The live tail stays during a network break (`SYNC-198`)
+
+A weak link can break many times in a minute. Without this decision, each
+break makes the panel build the conversation again from the terminal mirror.
+That text can differ from the text of the home. When it gives no conversation,
+the terminal replaces it. The live tail now uses the rule
+of a loaded page (`SYNC-156`): the subscriber supplies the exact document that
+the view painted last, read only. The panel shows `Home offline` for the whole
+break, because the kept conversation can look live. In the Conversation view,
+this sign also replaces the reason for a raw terminal, such as an open approval
+or a full-screen program. The sign and the refusal of
+input use the same condition. Thus the sign also shows when the hub stays
+connected and only the home of this panel is offline.
+
+An open question is a part of the kept document, so its card stays at its place
+during the break. Without this rule, the terminal replaced the card for one
+frame. The field below then took the keyboard back from that terminal
+(`CONV-251`), became taller and moved the card. The card takes no answer. The
+Conversation view also sends no Stop and no model choice, and it queues none.
+The agent can show a different screen when the link returns, and an old digit
+would then answer a question that the person did not see. The draft stays.
+The card takes an answer again after the return if the home still shows the
+same question. If the question closed during the break, the card goes.
+Input in the Terminal view keeps its replay after a break.
+
+Limit: the away device needs some time to see a lost link. An answer that the
+person gives before that time is an accepted input. The outbox keeps it and
+sends it after the return. The home refuses it if a different question is
+open at that time. The kept card says **Sending** until this input has a
+result or its lifetime of 30 seconds ends. After that, and after the return,
+the same card takes a new answer.
+
+The panel builds the conversation from the terminal mirror in these cases:
+
+- The subscriber waits for a new full document after a lost change.
+- The last change arrived after the last painted frame.
+- The document showed queued messages. The subscriber then asks for a new
+  full document.
+- A new break comes before the home answers the new subscription.
+
 ### 48. A picture ends after silence, not after a fixed short time (`SYNC-201`)
 
 An away device ended each picture request 20 seconds after it sent the request,
@@ -3500,13 +3542,31 @@ part of a picture does not extend a page.
 
 ## Verification
 
-### An older page during a network break
+### The painted document during a network break
 
 Run `cargo nextest run -p horizon-core -p horizon-ui -- sync_offline_reader_`.
 A loaded page stays visible when the test link drops with the home still
 running. A final board that marks the source offline must block reuse.
 A different panel, a revoked device or an old home cannot reuse it. Check the visible lines in
 [CV-60a](../testing/procedures/conversation-view.md) while the link is down.
+
+For `SYNC-198`, run `cargo nextest run -p horizon-ui -- sync_away_short_break_`.
+The live tail stays at its place with the offline sign and goes on after the
+link returns. `sync_offline_reader_requires_the_same_board_session_and_a_confirmed_document`
+is the failure case: after a lost change the subscriber supplies no document.
+For an open question, run
+`cargo nextest run -p horizon-ui -- sync_offline_card_`. The device sends no
+answer during the break or after the return. A new answer after the return
+reaches the home. The tests use a choice, an answer in the person's own
+words and a late permission answer. They cut the full link or only the home.
+`sync_offline_card_keeps_its_place_and_the_focus_in_each_frame` examines each
+frame: the card does not move, and the field does not take the keyboard.
+`sync_offline_card_goes_when_its_question_closed_during_the_break` is the
+boundary case.
+`sync_returned_card_takes_an_answer_before_the_home_confirms_the_text`
+examines the other boundary: a panel comes back on screen, and the home is
+online but has not answered yet. The panel shows no offline sign, and the card
+takes an answer.
 
 ### Classified mirror input
 

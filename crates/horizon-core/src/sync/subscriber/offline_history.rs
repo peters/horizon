@@ -1,4 +1,4 @@
-//! A disconnected view may read a page from the same subscription it already painted.
+//! A disconnected view may read a document from the same subscription it already painted.
 //! Neither this lookup nor its session number allows input, requests or downloads.
 
 use std::sync::atomic::Ordering;
@@ -40,10 +40,7 @@ impl SubscriberMem {
             return None;
         }
         let snap = self.conversation.snapshot(node, panel)?;
-        if snap.needs_resync
-            || snap.history_document.is_none()
-            || !matches!(snap.status, RemoteConversationStatus::Document(_))
-        {
+        if snap.needs_resync || !matches!(snap.status, RemoteConversationStatus::Document(_)) {
             return None;
         }
         Some(snap)
@@ -67,7 +64,7 @@ impl SyncSubscriber {
     }
 
     /// A read-only candidate for an interrupted frame. The view must match the exact
-    /// composed document it painted on this session before using any of the text.
+    /// document it painted on this session before using any of the text.
     #[must_use]
     pub fn offline_conversation_history(
         &self,

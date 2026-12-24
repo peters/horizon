@@ -1423,7 +1423,11 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   position later. A new stream epoch drops the older pages.
 - **A disconnected reader.** The last board and document are cached input.
   Only the same board session, role, subscriber, panel and previously painted
-  page can supply an older reply while disconnected. A new connection,
+  document can stay on screen while disconnected. The document is the live
+  tail, or the tail with its loaded older pages. It is read only. A document
+  with an open permission prompt does not stay. A document with an open
+  question stays with its card. While the home is offline, a card takes no answer and
+  the composer queues no answer, Stop or model choice. The panel shows that the home is offline. A new connection,
   removal, refusal or stop invalidates this use. The opaque session number
   is local. It grants no access. A refusal clears it before another retry
   can clear the error. No update to the hub or the outbox follows.

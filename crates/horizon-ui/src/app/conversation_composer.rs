@@ -2,6 +2,7 @@
 //! off-UI-thread attachment validation, and the in-app composer file picker.
 
 mod dispatch;
+mod offline;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,31 +39,9 @@ use super::panels::conversation_body::{
     current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
     queued_questions_are_current,
 };
-use super::sync::{PanelKey, SyncController};
 pub(in crate::app) use dispatch::native_paste_pending;
 
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
-
-const OFFLINE_DRAFT_NOTICE: &str = "Draft not queued. Send it when connected.";
-
-impl SyncController {
-    pub(in crate::app) fn offline_draft_notice(
-        &self,
-        panel_id: PanelId,
-        key: Option<&PanelKey>,
-    ) -> Option<&'static str> {
-        let offline = match key {
-            Some((node, _)) => !self.home_node_reachable(node),
-            None => self.is_mirror_panel(panel_id),
-        };
-        offline.then_some(OFFLINE_DRAFT_NOTICE)
-    }
-
-    fn composer_submit_offline(&self, panel_id: PanelId) -> bool {
-        self.offline_draft_notice(panel_id, self.remote_panel_key(panel_id).as_ref())
-            .is_some()
-    }
-}
 
 /// Lightweight in-app file picker modal opened by the composer's `+` button.
 pub(in crate::app) struct ComposerFilePicker {
@@ -314,6 +293,12 @@ impl HorizonApp {
             .get(&panel_id)
             .is_some_and(StopPromptRecovery::is_clearing);
 
+        // The link can drop after the paint of the card, the field or the model picker but before this action.
+        if self.sync.composer_offline(panel_id) {
+            self.drop_offline_composer_action(ctx, panel_id, action, agent_state, now);
+            return;
+        }
+
         if let ComposerAction::SelectModel { model_id, effort } = action {
             self.execute_select_model_action(
                 ctx,
@@ -332,11 +317,6 @@ impl HorizonApp {
 
         let submit = matches!(action, ComposerAction::Submit { .. });
         let submitted_draft = submit.then(|| self.take_submitted_draft(panel_id)).flatten();
-        // The link can drop after the field handles Enter but before we start the paste.
-        if submit && self.sync.composer_submit_offline(panel_id) {
-            self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, OFFLINE_DRAFT_NOTICE);
-            return;
-        }
         let card_waits = self.painted_card_waits(panel_id, action, agent_state);
         if card_waits && !submit {
             return;

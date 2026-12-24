@@ -3,11 +3,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use horizon_sync_protocol::{Attention, BoardSummary, DeviceRole, NodeSummary, PanelSummary, RetentionPolicy};
+use horizon_sync_protocol::{
+    Attention, BoardSummary, ConversationDelta, DeviceRole, NodeSummary, PanelSummary, RetentionPolicy,
+};
 
 use super::super::super::{SharedSub, SubscriberMem, SyncError, SyncSubscriber, connection, record_connect_error};
 use super::{history_ready_state, history_requests, make_older_page};
 use crate::sync::SyncConnectionFailure;
+use crate::sync::conversation::DeltaApplyOutcome;
 
 const NODE: &str = "node-home";
 const PANEL: &str = "pa-1";
@@ -169,7 +172,7 @@ fn sync_offline_reader_rejects_an_ended_panel_and_an_older_home() {
 }
 
 #[test]
-fn sync_offline_reader_requires_the_same_board_session_and_loaded_page() {
+fn sync_offline_reader_requires_the_same_board_session_and_a_confirmed_document() {
     let (sub, session) = with_page();
     {
         let mut state = sub.0.lock();
@@ -181,7 +184,31 @@ fn sync_offline_reader_requires_the_same_board_session_and_loaded_page() {
             .is_none()
     );
     let (sub, session) = with_page();
+    // The live tail alone is a document too. The view checks that it painted it.
     assert!(sub.release_older_conversation_pages(NODE, PANEL));
+    let snap = sub
+        .offline_conversation_history(NODE, PANEL, session, DeviceRole::Full)
+        .expect("live tail");
+    assert!(snap.history_document.is_none());
+    // A lost delta leaves a document that only the home can confirm.
+    let lost = ConversationDelta {
+        node_id: NODE.into(),
+        panel_id: PANEL.into(),
+        stream_epoch: snap.stream_epoch,
+        base_revision: 5,
+        revision: 6,
+        ..Default::default()
+    };
+    let key = (NODE.to_owned(), PANEL.to_owned());
+    let outcome = sub
+        .0
+        .lock()
+        .conversation
+        .states
+        .get_mut(&key)
+        .expect("panel")
+        .apply_delta(lost);
+    assert!(matches!(outcome, Ok(DeltaApplyOutcome::NeedsResync { .. })));
     assert!(
         sub.offline_conversation_history(NODE, PANEL, session, DeviceRole::Full)
             .is_none()

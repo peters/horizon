@@ -227,6 +227,25 @@ fn send_button_keeps_the_next_message_and_image_out_of_the_previous_paste() {
     assert!(composer.submit_error().is_none());
 }
 
+pub(super) const HOME_SIGN: &str = "Home offline. Check the connection.";
+
+/// Draw the panels without a new board summary from the live subscriber. A test can thus set only one home offline.
+pub(super) fn draw_with_the_cached_board(
+    ctx: &egui::Context,
+    app: &mut super::HorizonApp,
+    events: Vec<Event>,
+) -> egui::FullOutput {
+    let mut input = super::raw_input(super::VIEWPORT, None);
+    input.events = events;
+    let mut out = ctx.run_ui(input, |ui| {
+        let events = ui.input(|i| i.events.clone());
+        app.terminal_keyboard_events = app.terminal_events_for_viewport(ui.ctx(), &events);
+        app.render_panels(ui.ctx());
+    });
+    out.textures_delta.clear();
+    out
+}
+
 #[test]
 fn sync_composer_waits_for_its_own_home_through_enter_and_a_held_click() {
     let mut pair = super::background_shell::synced_away_claude_panel();
@@ -248,19 +267,11 @@ fn sync_composer_waits_for_its_own_home_through_enter_and_a_held_click() {
     assert!(app.sync.home_node_reachable("another-home"));
     assert!(!app.sync.home_node_reachable(&node));
 
-    // Draw without pulling a new summary from the live subscriber.
-    let draw = |app: &mut super::HorizonApp, events| {
-        let mut input = super::raw_input(super::VIEWPORT, None);
-        input.events = events;
-        let mut out = ctx.run_ui(input, |ui| {
-            let events = ui.input(|i| i.events.clone());
-            app.terminal_keyboard_events = app.terminal_events_for_viewport(ui.ctx(), &events);
-            app.render_panels(ui.ctx());
-        });
-        out.textures_delta.clear();
-        out
-    };
+    let draw = |app: &mut super::HorizonApp, events| draw_with_the_cached_board(ctx, app, events);
+    // The hub still answers. The sign and the held composer follow the home of this panel.
+    assert!(app.sync.subscriber().expect("connected").hub_supports_conversation());
     let out = draw(app, Vec::new());
+    assert!(find_text_rect(&out, HOME_SIGN).is_some());
     assert!(find_text_rect(&out, "Offline · Not queued").is_some());
     assert!(find_text_rect(&out, "Enter sends").is_none());
     let _ = draw(app, vec![key_press(Key::Enter, Modifiers::NONE)]);
@@ -281,7 +292,7 @@ fn sync_composer_waits_for_its_own_home_through_enter_and_a_held_click() {
     let _ = draw(app, vec![press(true)]);
     app.sync.set_cached_summary_for_test(live);
     assert!(app.sync.home_node_reachable(&node));
-    let _ = draw(app, Vec::new());
+    assert!(find_text_rect(&draw(app, Vec::new()), HOME_SIGN).is_none());
     let _ = draw(app, vec![press(false)]);
     assert_eq!(app.sync.test_input_record_count(), before);
     assert!(!app.delayed_composer_writes.has_pending_for_panel(id));

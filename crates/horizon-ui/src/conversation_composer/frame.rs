@@ -231,6 +231,7 @@ pub(super) fn show_active_card(
         option_keys_disabled,
         notice: card_notice,
     } = input;
+    let enabled = enabled && !state.home_offline();
     let space = layout.card;
     let outer_style = ui.style().clone();
     set_card_scale(ui, layout.field_text, layout.panel_height, layout.wrap_width);
