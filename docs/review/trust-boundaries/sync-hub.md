@@ -389,7 +389,9 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   check for `RawBytes` (`DeviceRole::Full`) stays the same.
 - **The hub keeps input results until the subscriber confirms receipt.**
   On upgrade, the hub clears the delivery flags that the earlier hub set on enqueue.
-  On reconnect, it offers retained results for the authenticated device in sequence order.
+  On reconnect, it offers the results without a receipt for the authenticated device in sequence order.
+  The results that had their receipt before this connection go again after them, one time for each connection,
+  and only while no other result waits (`SYNC-200`).
   It reads at most 64 results per batch when the control queue has space.
   It sends an application `Ping` after the results.
   Only the matching application `Pong` on that connection confirms the exact sequences in the batch.
