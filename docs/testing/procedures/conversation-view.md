@@ -4196,6 +4196,22 @@ board for the run before and the run after.
      `Calling this done: the tests pass.`
      Result: Conversation shows the sentence as a reply and shows no tool call.
 
+- **CV-251** Check the keyboard after a fallback (`CONV-251`).
+  1. Run `cargo nextest run --locked -p horizon-ui -- keys_after_fallback mirrored_question`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code and click the field. Type
+     `/config` and press Enter. When the panel shows the terminal, press
+     `Escape`.
+     Result: Conversation comes back, and the text cursor is in the field.
+  3. Ask for a question with two choices. Press `1` and do not click.
+     Result: the card takes the answer.
+  4. On an away device, open the panel, click the field and stop the network
+     for ten seconds. Start the network again. Ask for a question from the home
+     and press `1` on the away device. Do not click.
+     Result: the card takes the answer.
+  5. Open the **Terminal** tab and press an arrow key.
+     Result: the terminal gets the key.
+
 - **CV-195** Check that a picture path without a file makes no card
   (`CONV-194`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -- guess`.

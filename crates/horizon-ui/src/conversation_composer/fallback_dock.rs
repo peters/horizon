@@ -16,6 +16,8 @@ pub(super) struct FallbackDock {
     /// composer stays hidden until Conversation view returns or the person
     /// opens the composer again.
     hidden: bool,
+    /// A fallback frame was painted since the last frame of Conversation view.
+    painted: bool,
 }
 
 impl FallbackDock {
@@ -23,6 +25,7 @@ impl FallbackDock {
         Self {
             docked: false,
             hidden: false,
+            painted: false,
         }
     }
 }
@@ -44,6 +47,7 @@ impl ComposerWidgetState {
     /// Record whether the composer was docked on this fallback frame.
     pub const fn set_docked_in_fallback(&mut self, docked: bool) {
         self.fallback_dock.docked = docked;
+        self.fallback_dock.painted = true;
     }
 
     /// Hide the docked composer and give up keyboard focus. The draft stays.
@@ -51,6 +55,7 @@ impl ComposerWidgetState {
         self.fallback_dock = FallbackDock {
             docked: false,
             hidden: true,
+            painted: true,
         };
         self.release_focus(ctx);
     }
@@ -65,8 +70,12 @@ impl ComposerWidgetState {
         was_hidden
     }
 
-    /// Forget the fallback state when Conversation view renders again.
-    pub const fn leave_fallback(&mut self) {
+    /// Forget the fallback state when Conversation view renders again. Returns
+    /// `true` on the first such frame when the terminal could take the keyboard
+    /// during the fallback. The person cannot see that terminal any more.
+    pub(crate) const fn leave_fallback(&mut self) -> bool {
+        let returns = self.fallback_dock.painted && !self.wants_terminal_keys();
         self.fallback_dock = FallbackDock::new();
+        returns
     }
 }

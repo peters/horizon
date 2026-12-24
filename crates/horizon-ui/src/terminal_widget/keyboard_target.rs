@@ -25,3 +25,10 @@ pub(super) fn focus_is_outside_panel(ui: &egui::Ui, panel_id: PanelId, own_id: e
     ui.memory(egui::Memory::focused)
         .is_some_and(|focused| focused != own_id && Some(focused) != previous)
 }
+
+/// Returns `true` when the terminal of the panel holds keyboard focus, in the
+/// Terminal view, in a fallback or behind the Conversation view.
+pub(crate) fn terminal_has_focus(ui: &egui::Ui, panel_id: PanelId) -> bool {
+    let recorded = ui.data(|data| data.get_temp::<egui::Id>(target_key(panel_id)));
+    recorded.is_some() && ui.memory(egui::Memory::focused) == recorded
+}

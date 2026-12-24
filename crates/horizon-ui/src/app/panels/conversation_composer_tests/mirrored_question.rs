@@ -23,9 +23,9 @@ macro_rules! screen {
 }
 
 /// A recorded screen with a question, and its first choice.
-type Asked = (&'static str, &'static str);
+pub(super) type Asked = (&'static str, &'static str);
 
-const FIRST_OF_TWO: Asked = (screen!("terminal/q4-two-questions"), "SQLite (Recommended)");
+pub(super) const FIRST_OF_TWO: Asked = (screen!("terminal/q4-two-questions"), "SQLite (Recommended)");
 const SECOND_OF_TWO: Asked = (screen!("claude-2-1-355-tabs-second"), "Red");
 const REVIEW_PAGE: Asked = (screen!("claude-2-1-355-tabs-review"), "Submit answers");
 
@@ -36,24 +36,17 @@ fn open_card(pair: &mut SyncedAway, (screen, choice): Asked) {
     paint_away(pair);
 }
 
-/// Paint the away device until its card has its place and the keyboard. A new connection takes the keyboard from the
-/// field, and a click on the card gives it back.
+/// Paint the away device until its card has its place and the keyboard.
 fn paint_away(pair: &mut SyncedAway) {
     pair.away_app.board.focus(pair.away_panel_id);
-    for _ in 0..3 {
+    for _ in 0..4 {
         let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
-        let composers = &mut pair.away_app.panel_render_caches.conversation_composers;
-        composers
-            .get_mut(&pair.away_panel_id)
-            .expect("composer")
-            .request_focus();
     }
-    let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
 }
 
 /// True when the newest conversation from the home asks the question with the first `choice`. The away device can have
 /// painted an older one.
-fn is_asked(pair: &SyncedAway, choice: &str) -> bool {
+pub(super) fn is_asked(pair: &SyncedAway, choice: &str) -> bool {
     let sync = &pair.away_app.sync;
     let (node, remote) = sync.remote_panel_key(pair.away_panel_id).expect("a mirror");
     let subscriber = sync.subscriber().expect("subscriber");
@@ -69,7 +62,7 @@ fn away_state(pair: &SyncedAway) -> PanelAgentState {
 }
 
 /// Press the key of the first choice on the away device.
-fn press_one(pair: &mut SyncedAway) {
+pub(super) fn press_one(pair: &mut SyncedAway) {
     let press = vec![key_press(Key::Num1, Modifiers::NONE), Event::Text("1".into())];
     for events in [press, vec![key_release(Key::Num1, Modifiers::NONE)]] {
         let _ = frame(&pair.away_ctx, &mut pair.away_app, events);
@@ -77,7 +70,7 @@ fn press_one(pair: &mut SyncedAway) {
 }
 
 /// The outcome of the last input of the away device and the reason of the home.
-fn last_result(pair: &mut SyncedAway) -> (String, String) {
+pub(super) fn last_result(pair: &mut SyncedAway) -> (String, String) {
     let last = |pair: &SyncedAway| pair.away_app.sync.subscriber()?.input_records().pop();
     run_until(pair, "the result of the answer", |pair| {
         last(pair).is_some_and(|record| record.outcome.is_some())
