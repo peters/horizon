@@ -3153,9 +3153,22 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 Use `cargo build --profile profiling --features trace-profiling` and the same
 board for the run before and the run after.
 
-- **CV-50** 12 conversation panels in view, no input, 30 seconds. Result: the
-  conversation spans add less than 0.5 ms for each frame in total, and the
-  window does not repaint when nothing changes.
+- **CV-50** Measure 12 idle conversation panels (`CONV-36`, `CONV-39`). The
+  two results are open targets.
+  1. Use a release build without tracing for the frame time. The spans of a
+     traced build add time.
+  2. Prepare three windows of the same size: no panel, 12 panels in the
+     Terminal view, and the same 12 panels in the Conversation view. Give
+     each panel the same text.
+  3. Record the median time of 300 frames without a change in each window.
+     Record the panel size, the commit and the machine.
+     Result: the Conversation window takes less than 0.5 ms more than the
+     window without panels. Record the difference from the Terminal window
+     also. It does not decide the result.
+  4. Leave the Conversation window without input and output for 30 seconds.
+     Then count its frames for 30 seconds.
+     Result: the regular poll asks for one frame each second, and nothing
+     else asks for a frame. `CV-50a` needs this poll.
 - **CV-50a** Put a local conversation in view, leave another outside
   the viewport and keep the pointer over empty canvas. After 8 seconds
   and again after 33 seconds of silence, let the programs write two
@@ -3205,7 +3218,8 @@ board for the run before and the run after.
 - **CV-52** Load the fixture conversation of 10,000 blocks and scroll through
   it with a script. Result: no frame above the frame budget.
 - **CV-53** Move the pointer over the empty canvas with a script for 20
-  seconds. Result: no conversation span in the trace.
+  seconds. Result: no conversation span in the trace. This result is an open
+  target (`CONV-39`): on 2026-12-24 each frame drew all 12 conversations.
 - **CV-54** Run this measurement separately from other CPU-heavy work.
   1. Run `cargo nextest run --locked --release -p horizon-conversation --test reader_fixtures --success-output immediate -- timing_budget`.
      Record the compiler, processor and the time printed for each fixture.

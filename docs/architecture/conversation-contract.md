@@ -222,10 +222,10 @@ button. The open list keeps the original row and any path. Check
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| CONV-36 | 12 conversation panels in view with no change add less than 0.5 ms for each frame in total. | `CV-50` | Not built |
+| CONV-36 | 12 conversation panels in view with no change add less than 0.5 ms for each frame in total, compared with the same window without panels. The build is a release build without tracing. The last result (0.55 ms and 0.74 ms) is in [the ADR](conversation-view.md#frames-of-an-idle-window-conv-36-conv-39). | `CV-50` | Not built |
 | CONV-37 | One panel that streams an answer adds less than 1 ms for each frame. | `CV-51` | Not built |
 | CONV-38 | A scroll through a conversation of 10,000 blocks has no frame above the frame budget. | `CV-52` | Not built |
-| CONV-39 | A pointer move outside a conversation does no work in the conversation. An idle window does not repaint. | `CV-53` | Not built |
+| CONV-39 | A pointer move outside a conversation does no work in the conversation. In an idle window, a conversation asks for no frame. The regular poll of live panels stays: after 30 seconds without output it asks for one frame each second. | `CV-50`, `CV-53` | Not built |
 
 ### Away devices
 
