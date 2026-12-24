@@ -54,11 +54,16 @@ fn moves_with_a_still_thumb(older: Option<&str>) -> (Vec<String>, usize) {
     // At each stop the pointer is still until no page loads and the text rests.
     while pos.y > bar.top() + 0.3 * bar.height() {
         pos.y -= 5.0;
+        let pages_before = app
+            .board
+            .panel(panel_id)
+            .expect("panel")
+            .conversation()
+            .older_page_count();
         let _ = step_panels_only(&ctx, &mut app, &mut clock, vec![Event::PointerMoved(pos)]);
         let mut frames = Vec::new();
         let mut quiet = 0;
         while quiet < 12 {
-            std::thread::sleep(Duration::from_millis(3));
             let output = step_panels_only(&ctx, &mut app, &mut clock, Vec::new());
             let conversation = app.board.panel(panel_id).expect("panel").conversation();
             quiet = if conversation.is_page_job_in_flight() {
@@ -75,17 +80,23 @@ fn moves_with_a_still_thumb(older: Option<&str>) -> (Vec<String>, usize) {
                 })
                 .map(|shape| (shape.galley.text().to_owned(), shape.pos.y))
                 .collect();
-            frames.push((conversation.older_page_count(), questions));
+            frames.push(questions);
+            // The page can arrive in this pause, so no pause comes before the first still frame.
+            std::thread::sleep(Duration::from_millis(3));
         }
-        let page_arrived = frames.first().map(|frame| frame.0) != frames.last().map(|frame| frame.0);
+        let pages_after = app
+            .board
+            .panel(panel_id)
+            .expect("panel")
+            .conversation()
+            .older_page_count();
+        let page_arrived = pages_after != pages_before;
         arrivals += usize::from(page_arrived);
-        // The first still frame shows the last step of the drag, so it does not count.
-        for pair in frames[1..].windows(2) {
-            let Some((text, y)) = pair[0].1.first() else {
+        for pair in frames.windows(2) {
+            let Some((text, y)) = pair[0].first() else {
                 continue;
             };
             let points = pair[1]
-                .1
                 .iter()
                 .find(|(other, _)| other == text)
                 .map(|(_, next)| next - y);
