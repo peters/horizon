@@ -723,29 +723,34 @@ home`) only when `features.conversation_view` is enabled.
   `CONVERSATION_MAX_LOCK_CELLS` bounds as local conversation views), and runs
   all parsing on one lazily started `ConversationWorker` thread. Unsubscribing
   the last away device cancels the panel and shuts down the worker. The
-  published revisions stay in RAM for a short time, as the next item states.
+  published revisions stay in RAM for a limited time, as the next item states.
 - **Held state after the last unsubscribe (`SYNC-184`).** The publisher holds
   the state of a panel in RAM after its last subscriber leaves
   (`crates/horizon-core/src/sync/conversation/publisher/resume.rs`). The state
   has conversation text of the person: up to `16` published revisions and the
   cached rows of the tracker. It is never on disk or in a log.
-  - **Limits.** The state stays at most 90 seconds (`RESUME_LIMIT`). All held
+  - **Limits.** The state stays at most 30 minutes (`RESUME_LIMIT`), so an away
+    device can come back after its screen was off for some minutes. All held
     panels together use at most 16 MiB (`MAX_HELD_BYTES`), and the oldest panel
     goes first. One panel uses at most 4 MiB (`MAX_HELD_PANEL_BYTES`), and its
-    oldest revisions go first. The size is an estimate of the heap data and not
-    a measured value. An expired panel goes away at the next publisher step, at
-    most about 1 second later. A panel that closes, a new hub session and the end
-    of the home release the state immediately.
+    oldest revisions go first. The last revision stays, also when it alone is
+    larger than 4 MiB. The limit of 16 MiB has no exception. The size is an
+    estimate of the heap data and not a measured value. An expired panel goes
+    away at the next publisher step, at most about 1 second later. A panel that
+    closes, a new hub session and the end of the home release the state
+    immediately.
   - **The cursor is untrusted.** The epoch and the revision in a subscribe can
     only select a base for the comparison. The base must be in the history of
     the publisher, in the same epoch. A cursor above the last published revision
     drops the held state. Zero, another epoch or a revision that left the history
     gives a full document. The answer has only content that a new subscriber
     also gets.
-  - **No old content.** The publisher sends no document before a new build of the
-    live terminal. A replaced terminal, another agent or cleared scrollback
-    starts a new epoch, so text that is gone from the terminal does not come back
-    through held state.
+  - **No old content.** The publisher sends no document before a new build of
+    the live terminal. A replaced terminal, another agent or cleared scrollback
+    starts a new epoch. The publisher also compares the cached rows with the
+    terminal before it continues the epoch, and a difference starts a new
+    epoch. Thus text that is gone from the terminal does not come back through
+    held state.
   - **No rights.** The state has no subscriber, no history position and no file
     right of the earlier subscription. A panel that sent older pages with files
     or pictures is not held. A file or picture request can name a held revision

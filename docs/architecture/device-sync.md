@@ -1474,19 +1474,23 @@ active `stream_epoch`, and a `10` updates per second rate limit on every send
 path including resync replies where the newest state wins). The source builds
 for subscribed panels even when hidden on the home screen, when the home uses
 Terminal view, or when running headless. It stops when no subscriber remains.
-The home then holds the published revisions for a short time, as described next.
+The home then holds the published revisions for a limited time, as described next.
 
-**Brief loss of the last reader (`SYNC-121`, `SYNC-156`, `SYNC-184`).** A
-connection can stop for some seconds and come back. Without held state, the
-home starts a new stream epoch and sends the complete document again, even when
-nothing changed. The person also loses the older pages.
+**The last reader leaves and comes back (`SYNC-121`, `SYNC-156`,
+`SYNC-184`).** A connection can stop for some seconds and come back. More
+frequently, the screen of an away device was off for some minutes, and the
+person comes back to read an answer. Without held state, the home starts a new
+stream epoch and sends the complete document again, even when nothing changed.
+The person also loses the older pages.
 
 The rule: when the last subscriber of a panel leaves, the publisher holds the
-state of the panel for 90 seconds (`RESUME_LIMIT`). The held state has the
-stream epoch, the published revisions and the row tracker. The tracker gives the
-same block lines to the same rows. The worker, the history source, all
-subscriber state and all rights to files and pictures go away. A subscriber that
-comes back names its epoch and revision (its cursor). The answer is:
+state of the panel for 30 minutes (`RESUME_LIMIT`). A held panel has no worker,
+so its cost is only memory, and the memory has its own limit. The time can thus
+cover a usual pause. The held state has the stream epoch, the published
+revisions and the row tracker. The tracker gives the same block lines to the
+same rows. The worker, the history source, all subscriber state and all rights
+to files and pictures go away. A subscriber that comes back names its epoch and
+revision (its cursor). The answer is:
 
 | Cursor | Answer |
 |---|---|
@@ -1502,6 +1506,16 @@ comes back names its epoch and revision (its cursor). The answer is:
   home session starts a new epoch and gives a full document. An alternate screen,
   an ended agent or an open approval at the return gives a fallback, and the next
   document has a new epoch.
+- **The held rows must be the rows of the terminal.** The tracker finds its
+  place again with one row, by address and hash. That is sufficient while
+  snapshots follow each other in less than a second. During a pause, the
+  terminal can write its complete row storage again, and then another blank row
+  can have the same address and hash. At the return, the publisher therefore
+  compares each cached row that the next snapshot uses with the terminal
+  (`matches_terminal`). One lock hold reads no more rows than one snapshot. A
+  difference starts a new epoch and gives a full document. The publisher does
+  not compare when the terminal had no output. The amount of output during the
+  pause causes this risk, not the time.
 - **A delta always names a base that the subscriber has.** The base is the cursor
   of that subscriber, and the publisher must find it in its own history in the
   same epoch. Two subscribers with different cursors get different deltas.
@@ -1514,18 +1528,20 @@ comes back names its epoch and revision (its cursor). The answer is:
   The same rule gives an answer to a subscriber that comes back before the home
   sees the end of its earlier session. The limit of `10` updates per second also
   applies here, so repeated subscribes cannot push the history out.
-- **Limits.** All held panels together use at most 16 MiB (`MAX_HELD_BYTES`), and
-  the oldest panel goes first. One panel uses at most 4 MiB
-  (`MAX_HELD_PANEL_BYTES`). Its oldest revisions go first, and the last revision
-  stays. The size is an estimate of the documents and the cached rows. An expired
-  panel goes away at the next publisher step, at most about 1 second later. A
-  panel that closes, a new hub session and the end of the home session release
-  the held state immediately.
+- **Limits.** All held panels together use at most 16 MiB (`MAX_HELD_BYTES`),
+  and the oldest panel goes first. One panel uses at most 4 MiB
+  (`MAX_HELD_PANEL_BYTES`): its oldest revisions go first. The last revision
+  stays, also when it alone is larger than 4 MiB. Only the limit for all panels
+  removes it. The size is an estimate of the documents and the cached rows. An
+  expired panel goes away at the next publisher step, at most about 1 second
+  later. A panel that closes, a new hub session and the end of the home session
+  release the held state immediately.
 - **What still gives a full document.** The publisher holds no panel that ended
-  on a fallback or that sent older pages with files or pictures. More output than the
-  row limit of one snapshot also starts a new epoch, because the block lines are
-  then unknown. More than `16` new revisions while the earlier session is still
-  connected push the cursor out of the history.
+  on a fallback or that sent older pages with files or pictures. More output
+  during the pause than one snapshot reads (`conversation_lock_row_budget`, 833
+  rows at 120 columns and 500 rows at 200 columns) also starts a new epoch,
+  because the block lines are then unknown. More than `16` new revisions while
+  the earlier session is still connected push the cursor out of the history.
 
 **Capability `conversation-resume-v1` (`SYNC-184`).** It promises that a
 `ConversationSubscribe` with a cursor always gets an answer: a delta, a full
@@ -2415,20 +2431,22 @@ including after a reply extended the warm tail before the disconnect. A
 closed panel, ended agent, replacement terminal, clear, reset, unknown
 revision or older file page cannot resume that history.
 
-### Resume of a conversation after a short loss (`SYNC-121`, `SYNC-184`)
+### Resume of a conversation after a pause (`SYNC-121`, `SYNC-184`)
 
-Run `cargo nextest run -p horizon-core -p horizon-hub -- sync_resume` and
+Run `cargo nextest run -p horizon-core -p horizon-hub -- sync_resume held_rows` and
 [CONVO-SYNC-04](../testing/procedures/sync-conversation.md).
 
 | Rule | Expected result | Regression test |
 |---|---|---|
-| No change | After 3, 30 and 80 seconds, a document of 200 KB gives one delta below 1 KB with no blocks. After 100 seconds it gives a full document in a new epoch. | `sync_resume_costs_less_than_one_kilobyte_for_an_unchanged_document`, `sync_resume_of_an_unchanged_terminal_is_one_empty_delta` |
+| No change | After 3 seconds, 20 minutes and 29 minutes, a document of 200 KB gives one delta below 1 KB with no blocks. After 30 minutes it gives a full document in a new epoch. | `sync_resume_costs_less_than_one_kilobyte_for_an_unchanged_document`, `sync_resume_of_an_unchanged_terminal_is_one_empty_delta` |
 | Changed blocks | The delta has only the changed or new blocks. | `sync_resume_sends_three_changed_blocks_and_no_other`, `sync_resume_sends_only_the_new_blocks_of_a_terminal_that_went_on` |
+| A pause with new turns | The terminal gets five turns, and the subscriber comes back after 20 minutes. One delta has only the new and changed blocks, and there is no full document. | `sync_resume_after_twenty_minutes_sends_only_the_turns_of_that_time` |
 | Through the hub | The last away device loses its connection and comes back. It keeps the epoch and gets no second full document. | `sync_resume_through_the_hub_gives_the_last_client_a_delta_and_no_full` |
 | Two subscribers | Each one gets the difference from its own cursor. | `sync_resume_gives_each_client_the_difference_from_its_own_cursor`, `sync_resume_with_another_epoch_keeps_the_history_for_the_next_client` |
 | Unknown cursor | A revision that left the history gives a full document in the same epoch. A revision that the home never sent gives a new epoch. | `sync_resume_with_a_cursor_that_left_the_history_gets_a_full_in_the_same_epoch`, `sync_resume_with_a_cursor_that_the_home_never_sent_gets_a_new_epoch` |
 | Earlier session still connected | One delta with no blocks. Repeated subscribes keep the history. | `sync_resume_answers_a_current_cursor_on_a_live_panel_one_time`, `sync_resume_repeated_subscribes_keep_the_revision_history` |
 | The source wins | A clear, a replaced terminal, an ended agent or an alternate screen gives no delta from the held state. | `sync_resume_after_a_cleared_conversation_never_uses_the_old_base`, `sync_resume_on_the_alternate_screen_gives_up_the_held_epoch`, `sync_history_reconnect_rejects_a_changed_terminal_or_resume_base` |
+| The held rows | Other text of the same size, or a complete turn of the row storage, gives a new epoch and a full document. | `sync_resume_after_other_text_of_the_same_size_never_uses_the_held_rows`, `held_rows_are_refused_in_each_place_where_a_snapshot_would_show_old_text`, `held_rows_are_refused_when_other_text_has_the_same_size_and_the_window_grows` |
 | Memory limit | 50 panels stay below 16 MiB, and the oldest go first. One large panel keeps its last revision. | `sync_resume_memory_stays_below_its_limit_with_fifty_panels`, `sync_resume_keeps_the_newest_revisions_of_a_large_panel` |
 | Older home | The hub sends the cursor only to a connected home with the capability. Other homes get zero and send a full document. | `sync_resume_cursor_reaches_only_a_home_that_answers_each_cursor` |
 
