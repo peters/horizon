@@ -2981,9 +2981,10 @@ hub. One message can have 512 KiB. At 24 kbit/s, it takes about three minutes, a
 the silence limit is 25 seconds. The client ended a session that worked and
 connected again. The home then answered its cursor (`SYNC-184`) with the same
 change as one message, which started again from its first byte. In the link
-simulator `horizon-netsim` (model 2) at 24 kbit/s, a change of 512 KiB did not
-arrive within 10 minutes in each of 24 runs. With this decision, it arrived in
-each run, after about 185 seconds without an input.
+simulator `horizon-netsim` (model 2, 24 kbit/s, 8 runs for each size), a change of
+96 KiB or more did not arrive within 10 minutes in any run. With this decision and
+without an input, it arrived in each run: 96 KiB after 35 seconds and 512 KiB after
+185 seconds.
 
 **Decision.** For an away device and for a home, each byte from the hub starts the
 25 seconds of the silence limit again, also when its message is not complete.
@@ -3009,7 +3010,8 @@ away device still needs a complete message as the answer to its probe
 (`SYNC-113`). The receipt waits at the hub behind the message that is on its way.
 When the session ends, the hub sends the receipt in the new session before the
 large message starts again. A person thus sees sooner that the input arrived. Two
-wider rules were built and measured on the same link:
+wider rules were built and measured on the same link. The change arrived in 8 of 8
+runs with each rule:
 
 - A byte also answers the probe. With a change of 512 KiB and 12 keys, the median
   time to a receipt became 30 seconds in place of 8 seconds. Of the 96 keys, 28
@@ -3028,9 +3030,27 @@ and [decision 36](#36-small-batches-of-a-catch-up-and-each-line-one-time-sync-18
 stay useful, because urgent messages go out between them. One change of a
 conversation is still one message.
 
-**Limits.** The decision helps with a message that takes longer than 25 seconds,
-which is about 75 KB at 24 kbit/s, while no input waits. With an input that waits,
-the session can still end during such a message, and the message starts again.
+**Limits.** The numbers come from the link simulator with 8 seeds, not from a real
+network. The home was a stand-in. It advertises `conversation-resume-v1` and
+answers a cursor with one message, as the publisher of a home does while it has the
+base revision
+(`sync_resume_gives_each_client_the_difference_from_its_own_cursor`).
+
+The decision helps with a message that takes longer than 25 seconds, which is more
+than about 70 KiB at 24 kbit/s, while no input waits. Without an input, a change of
+64 KiB arrived in 8 of 8 runs before and after. Changes of 72 KiB and 80 KiB arrived
+in 5 of 8 runs before, and in 8 of 8 runs now. A change of 48 KiB has no gain: with
+12 keys it was complete after 78 seconds before, and after 82 seconds now.
+
+With an input that waits, the session can still end during a large message, and the
+message starts again. A change of 512 KiB was complete about 190 seconds after the
+last key. A person who types without a pause thus still stops a large change. With
+one key each second, changes of 128 KiB and 512 KiB arrived in 8 of 8 runs, but only
+because the device refused keys: 64 confirmed keys without a result fill its queue.
+The hub causes that wait. Each new session first offers the results that the device
+already confirmed. In an experiment without these old results, the device refused no
+key, and no change of 48, 128 or 512 KiB arrived within 10 minutes, with or without
+this decision.
 
 All other messages wait behind a large message, because it is one frame. The dead
 link rule watches an input only until the hub confirms it. When the result of the
