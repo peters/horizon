@@ -1,6 +1,6 @@
 //! The digit of a question card, with the name of its question (SYNC-190).
 //!
-//! The screen of the home can change while the digit travels. With the name the home can tell a late digit from an
+//! The screen of the home can change before the digit arrives. With the name the home can tell a late digit from an
 //! answer to the question that it shows then. A home without the field reads the digit as an ordinary key.
 
 use horizon_conversation::Question;
