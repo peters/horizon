@@ -15,6 +15,14 @@ random on a slow machine, although the application is correct.
   it calls its wakeup.
 - A test program writes the input that it receives to a log. Horizon can send a
   report before the program starts to write the log.
+- A home answers each request on its own thread. When a test sends the next
+  request without the reply, the second request can be complete first.
+- A view can continue to change after the value that a test examines. When a
+  picture is smaller than its placeholder, the view removes the free space with
+  one move. A home publishes one more catalog when the summary of a conversation
+  arrives. The line end of a prompt is a separate, later write.
+- A limit of two seconds for a group of frames measures the load of the
+  computer, not a frame that waits for a lock.
 
 ## Decision
 
@@ -27,6 +35,13 @@ a wakeup from another value that the program shows first.
   only the test reads the channel then.
 - For the reports that a program receives, wait until its log has the first
   report. Then examine the later ones.
+- For two requests in a fixed order, send the second one after the reply to the
+  first one, as the application does.
+- For a view that must be quiet, first wait for each result that can still
+  change it. For a movement on the clock of the frames, run frames for longer
+  than the movement.
+- To prove that a frame does not wait for a lock, hold the lock for much longer
+  than all frames can take, and examine that it is still held after them.
 - For the number of wakeups, wait until the worker is idle, then examine the
   exact number. The worker is idle when it has taken each event and asks for the
   next one. For the last wakeup, wait until the worker has ended. Thus a wakeup
@@ -46,3 +61,8 @@ sends a wakeup.
 | Failure case, a wakeup too many: for this check only, call `wake()` two times in `wake_terminal` | The test fails. | the same command |
 | Normal case, focus reports of a panel | All tests pass. | `cargo nextest run -p horizon-ui -- tab_click_in_the_focused_panel_sends_no_focus_report focused_composer_emits_zero_pty_focus_chatter_across_frames` |
 | Boundary case, a program that starts its log late: for this check only, add `sleep 0.3;` before `exec cat` in `spawn_focus_logging_panel` | All tests pass. | the same command |
+| Normal case, probe and clone in a fixed order | The probe finds a free folder and the clone completes. | `cargo nextest run -p horizon-core -- sync_repo_clone_publisher_wire_roundtrip_probe_start_and_done` |
+| Boundary case, a slow probe: for this check only, add a sleep of 300 ms before `check_destination` in `run_probe_worker` | The test passes. | the same command |
+| Normal case, a view that must be quiet, and a prompt with its line end | All tests pass. | `cargo nextest run -p horizon-ui -- twelve_queued_pictures_settle sync_home_mode_contended_lock copy_shortcut_interrupts_after_a_prompt_sent` |
+| Boundary case, a busy computer: run the full group of tests while 350 busy loops run | All tests pass. | `cargo nextest run -p horizon-ui -j 32 -- conversation_composer_tests` |
+| Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |

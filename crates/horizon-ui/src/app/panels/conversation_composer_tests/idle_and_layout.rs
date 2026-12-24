@@ -875,10 +875,10 @@ fn pump_panel_images_until(
             app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)),
             "timed out waiting for conversation image worker to finish wake hooks ({label})"
         );
-        // Drain two trailing frames so any completion-frame `request_repaint()`
-        // (which arms egui's two-pass `outstanding` counter) finishes before
-        // steady-state idle assertions begin.
-        for _ in 0..2 {
+        // Drain two seconds of trailing frames before the idle assertions. A completion-frame
+        // `request_repaint()` finishes, and the view removes the free space below a picture that
+        // is smaller than its placeholder. That is one move of less than one second.
+        for _ in 0..8 {
             let _ = super::focus_height::run_idle_step(ctx, app, clock, false);
         }
         if done(app) && app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)) {
