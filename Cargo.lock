@@ -2575,6 +2575,7 @@ name = "horizon-netsim"
 version = "0.2.7"
 dependencies = [
  "signal-hook",
+ "socket2",
  "thiserror 2.0.21",
 ]
 

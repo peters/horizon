@@ -131,7 +131,8 @@ simulate slow and unstable links repeatably between a home and an away device.
    ```
 
    Result: All unit tests pass, including profile table checks, gap schedule,
-   RTO stall model, token-bucket rate limit, and shell fallback agreement.
+   RTO stall model, token-bucket rate limit, and shell fallback agreement. The
+   tests of a dead path and of back pressure pass too.
 
 2. Run the Sync qualification suite over `blackout`, `long-haul`, `satellite`,
    and `lossy-mobile`:
@@ -199,9 +200,67 @@ simulate slow and unstable links repeatably between a home and an away device.
    Result: The automatic timer cleared both qdiscs, removed the `hzifb-*`
    device, and reports `auto-clear timer: none`.
 
+### 6.5 NETSIM-05: Make a link silent and dead on command
+
+1. Start a TCP echo server and the simulator in one terminal:
+
+   ```bash
+   python3 -c "
+   import socket, threading
+   def echo(c):
+       while data := c.recv(4096):
+           c.sendall(data)
+   s = socket.create_server(('127.0.0.1', 18800))
+   while True:
+       threading.Thread(target=echo, args=(s.accept()[0],), daemon=True).start()
+   " &
+   horizon-netsim --listen 127.0.0.1:18801 --target 127.0.0.1:18800 --profile long-haul --stats-secs 0
+   ```
+
+   Result: The simulator prints its `listening on` line.
+
+2. In a second terminal, connect with `nc 127.0.0.1 18801`. Type `one` and press
+   Enter.
+
+   Result: `one` comes back after about 300 ms.
+
+3. In the simulator terminal, type `freeze` and press Enter. In the second
+   terminal, type `two` and press Enter. Wait 5 seconds.
+
+   Result: The simulator prints `ok freeze`. The text `two` does not come back,
+   and `nc` stays open.
+
+4. Type `unfreeze` in the simulator terminal.
+
+   Result: The simulator prints `ok unfreeze`, and `two` comes back.
+
+5. Type `strand` in the simulator terminal. Then type `three` in the second
+   terminal. Wait 5 seconds.
+
+   Result: `three` does not come back, and `nc` stays open.
+
+6. In a third terminal, connect with `nc 127.0.0.1 18801` and type `four`.
+
+   Result: `four` comes back. The connection in the second terminal stays
+   silent.
+
+7. Type `stats` in the simulator terminal.
+
+   Result: The answer starts with `ok stats` and ends with
+   `live=1 stranded=1 frozen=false`.
+
+8. Type `profile no-such-link` in the simulator terminal.
+
+   Result: The answer starts with `error`, and the third terminal still works.
+
+9. Press `Ctrl+C` in the simulator terminal and stop the echo server with
+   `kill %1`.
+
+   Result: Both `nc` programs stop.
+
 ## 7. Pass criteria
 
-- `NETSIM-01` and `NETSIM-03` pass on Linux and macOS without root.
+- `NETSIM-01`, `NETSIM-03` and `NETSIM-05` pass on Linux and macOS without root.
 - `NETSIM-04` step 1 (`--dry-run`) passes without root.
 - `NETSIM-04` steps 2 to 4 pass on a Linux host with `CAP_NET_ADMIN`.
 - No keystroke is lost or duplicated under any profile.

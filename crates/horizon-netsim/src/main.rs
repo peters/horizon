@@ -3,13 +3,14 @@
 //! CLI entry point for `horizon-netsim`.
 
 use std::env;
+use std::io;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_netsim::{
-    DEFAULT_LISTEN_ADDR, DEFAULT_SEED, Direction, LinkProxy, NetSimError, ProfileName, ProxyConfig,
+    DEFAULT_LISTEN_ADDR, DEFAULT_SEED, Direction, LinkProxy, NetSimError, ProfileName, ProxyConfig, answer_line,
     format_profile_table,
 };
 
@@ -40,7 +41,15 @@ Options:
   --profile <name>       Profile: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout, train, weak-cell, geo-satellite
   --seed <N>             Deterministic PRNG seed (default: 1)
   --stats-secs <N>       Stats reporting interval in seconds, 0 = on exit only (default: 10)
-  -h, --help             Show this help"
+  -h, --help             Show this help
+
+Commands on standard input, one per line, each with one answer line (ok ... or error ...):
+  freeze                 Stop all bytes; no connection closes, and a new one waits
+  unfreeze               Let all held bytes pass, in order
+  strand                 Make the present connections silent for ever; new ones work
+  sever                  Close the connections that are not stranded
+  stats                  Report the counters and the state of the link
+  profile <name>         Use this profile for the data that enters from now on"
 }
 
 fn run(args: &[String]) -> Result<(), NetSimError> {
@@ -162,7 +171,7 @@ fn run_proxy(args: &[String]) -> Result<(), NetSimError> {
         single_connection: false,
         metrics: None,
     };
-    let proxy = LinkProxy::start(config)?;
+    let proxy = Arc::new(LinkProxy::start(config)?);
     let bound = proxy.local_addr();
     if !bound.ip().is_loopback() {
         eprintln!(
@@ -176,6 +185,7 @@ fn run_proxy(args: &[String]) -> Result<(), NetSimError> {
 
     let stop = Arc::new(AtomicBool::new(false));
     register_stop_signals(&stop);
+    answer_commands(&proxy)?;
 
     let mut last_report = Instant::now();
     while !stop.load(Ordering::Acquire) {
@@ -189,6 +199,22 @@ fn run_proxy(args: &[String]) -> Result<(), NetSimError> {
     println!("horizon-netsim: exit {}", proxy.stats());
     proxy.shutdown();
     Ok(())
+}
+
+/// Answers the commands on standard input. Its end does not stop the program.
+fn answer_commands(proxy: &Arc<LinkProxy>) -> Result<(), NetSimError> {
+    let proxy = Arc::clone(proxy);
+    std::thread::Builder::new()
+        .name("horizon-netsim-commands".to_owned())
+        .spawn(move || {
+            for line in io::stdin().lines().map_while(Result::ok) {
+                if let Some(answer) = answer_line(&proxy, &line) {
+                    println!("{answer}");
+                }
+            }
+        })
+        .map(drop)
+        .map_err(NetSimError::CommandThread)
 }
 
 fn next_value<'a>(args: &'a [String], idx: &mut usize, flag: &str) -> Result<&'a str, NetSimError> {

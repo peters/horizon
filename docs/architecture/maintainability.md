@@ -154,8 +154,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   in `scripts/netsim-profiles.sh`). `src/model.rs` holds the deterministic
   SplitMix64 PRNG, `Clock` trait, exact nanosecond-credit `TokenBucket`,
   periodic gap schedule, and FIFO-ordered RTO loss-to-stall `DirectionShaper`.
-  `src/proxy.rs` runs the loopback-by-default TCP proxy with `Condvar`-paced
-  writer threads and zero busy loops. `src/main.rs` exposes `horizon-netsim`
+  `src/proxy.rs` has the public `LinkProxy` and its accept loop. Below it,
+  `proxy/link.rs` holds the state that all connections share, `proxy/connection.rs`
+  the threads of one connection, `proxy/lane.rs` the queue of one direction on
+  virtual time, and `proxy/sockets.rs` the socket buffers. `src/control.rs` reads
+  the commands that change a running link. `src/main.rs` exposes `horizon-netsim`
   proxy mode and `horizon-netsim profiles [--netem <name>]`. `scripts/netsim-shape.sh`
   and `scripts/qualify-sync-netem.sh` apply the same profiles through Linux
   `tc netem` and `ifb`.

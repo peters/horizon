@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 83;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 149;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 86;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 152;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -768,15 +768,36 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         "Device Sync hub HTTP/WebSocket listener and connection threads",
     ),
     (
-        "crates/horizon-netsim/src/proxy.rs",
-        "fn spawn_direction",
-        4,
+        "crates/horizon-netsim/src/main.rs",
+        "fn answer_commands",
+        2,
         SpawnClass::NotWindow,
-        "test network simulator proxy accept and relay threads",
+        "test network simulator command reader thread",
     ),
     (
         "crates/horizon-netsim/src/proxy.rs",
         "impl LinkProxy / fn start",
+        2,
+        SpawnClass::NotWindow,
+        "test network simulator proxy accept and relay threads",
+    ),
+    (
+        "crates/horizon-netsim/src/proxy/connection.rs",
+        "impl Connection / fn run",
+        1,
+        SpawnClass::NotWindow,
+        "test network simulator proxy accept and relay threads",
+    ),
+    (
+        "crates/horizon-netsim/src/proxy/connection.rs",
+        "fn start",
+        2,
+        SpawnClass::NotWindow,
+        "test network simulator proxy accept and relay threads",
+    ),
+    (
+        "crates/horizon-netsim/src/proxy/connection.rs",
+        "fn spawn",
         2,
         SpawnClass::NotWindow,
         "test network simulator proxy accept and relay threads",

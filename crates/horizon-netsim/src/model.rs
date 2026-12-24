@@ -259,6 +259,16 @@ impl DirectionShaper {
         }
     }
 
+    /// Changes the link for the chunks that arrive from now on; their order stays.
+    pub fn set_profile(&mut self, profile: NetworkProfile, direction: Direction, gap: Option<GapSchedule>) {
+        self.profile = profile;
+        self.gap = gap;
+        self.bucket = profile
+            .rate_kbit(direction)
+            .map(|kbit| TokenBucket::new(kbit, DEFAULT_BURST_BYTES));
+        self.last_gap_cycle = None;
+    }
+
     /// Returns the active periodic gap schedule.
     #[must_use]
     pub const fn active_gap(&self) -> Option<GapSchedule> {

@@ -11,6 +11,7 @@ apply the same nine profiles (`clean`, `mid-haul`, `long-haul`, `satellite`,
 `lossy-mobile`, `blackout`, `train`, `weak-cell`, `geo-satellite`) through Linux `tc netem`. The files live in
 `crates/horizon-netsim/src/lib.rs`, `crates/horizon-netsim/src/profile.rs`,
 `crates/horizon-netsim/src/model.rs`, `crates/horizon-netsim/src/proxy.rs`,
+`crates/horizon-netsim/src/proxy/`, `crates/horizon-netsim/src/control.rs`,
 `crates/horizon-netsim/src/main.rs`,
 `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
 `scripts/netsim-profiles.sh`, `scripts/netsim-shape.sh`, and
@@ -31,9 +32,17 @@ untrusted until validated.
   binds `127.0.0.1:0`. If the operator passes a non-loopback `--listen`
   address, the CLI writes a warning to stderr. `LinkProxy` caps concurrent
   connections at `DEFAULT_MAX_CONNECTIONS` (`128`), uses a `5 s` upstream
-  connect timeout, holds at most `256` chunks in flight for each direction
-  (so a fast sender gets back pressure and memory stays bounded), and removes
-  a connection from its tracking map when both directions are closed.
+  connect timeout, and removes a connection from its tracking map when both
+  directions are closed. Each direction holds at most one round trip at its
+  rate plus `64 KiB`, or `4 MiB` without a rate, in at most `256` pieces. A
+  fast sender gets back pressure and memory stays bounded.
+- **The commands on standard input come from the operator who started the
+  program.** `ControlCommand` accepts six fixed words and one profile name.
+  Each other line gets an `error` answer and changes nothing. A command cannot
+  change the listen address or the target, and no network peer can send one.
+- **A stranded connection keeps its two sockets until the proxy stops.** It does
+  not count in the connection limit, its threads stop, and its queues stay
+  bounded. Only the operator or a test can strand a connection.
 - **In-process away subscriber proxies accept one connection and stop on drop.**
   When a developer turns on a simulated link on `SyncSubscriber`
   (`crates/horizon-core/src/sync/subscriber/simulated_link.rs`), `connect_sub_ws`

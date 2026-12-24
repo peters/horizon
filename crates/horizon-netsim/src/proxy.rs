@@ -3,21 +3,21 @@
 //! Forwards opaque TCP byte streams between a local listener and a target address,
 //! applying a [`NetworkProfile`] per direction without requiring root privileges.
 
-use std::collections::HashMap;
+mod connection;
+mod lane;
+mod link;
+mod sockets;
+
 use std::fmt;
-use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::sync_channel;
-use std::sync::{Arc, Condvar, Mutex};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::NetSimError;
-use crate::model::{
-    ChunkDecision, Clock, DirectionShaper, LinkMeasurements, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot,
-    ns_to_duration,
-};
-use crate::profile::{Direction, GapSchedule, NetworkProfile};
+use crate::model::{LinkMeasurements, LinkMetrics};
+use crate::profile::{GapSchedule, NetworkProfile};
+use link::Link;
 
 /// Default loopback listen address for the CLI binary.
 pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:18787";
@@ -26,11 +26,7 @@ pub const DEFAULT_SEED: u64 = 1;
 /// Maximum number of concurrent proxied TCP connections.
 pub const DEFAULT_MAX_CONNECTIONS: usize = 128;
 
-const READ_BUF_BYTES: usize = 16_384;
-/// Chunks a direction may hold in flight. A full queue blocks the reader, so the sender
-/// feels TCP back pressure as on a real link instead of an unbounded buffer.
-const MAX_QUEUED_CHUNKS: usize = 256;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const ACCEPT_RETRY_PAUSE: Duration = Duration::from_millis(10);
 const WAKE_CONNECT_TIMEOUT: Duration = Duration::from_millis(50);
 
 /// Configuration for [`LinkProxy`].
@@ -179,127 +175,13 @@ impl fmt::Display for LinkStats {
     }
 }
 
-struct WakeState {
-    stop: bool,
-    blackout: bool,
-}
-
-struct ProxyCtrl {
-    profile: NetworkProfile,
-    seed: u64,
-    gap: Option<GapSchedule>,
-    max_connections: usize,
-    single_connection: bool,
-    clock: Arc<dyn Clock>,
-    stalls_enabled: AtomicBool,
-    stop: AtomicBool,
-    listener_closed: AtomicBool,
-    blackout: AtomicBool,
-    next_conn_id: AtomicU64,
-    connections: AtomicU64,
-    bytes_up: AtomicU64,
-    bytes_down: AtomicU64,
-    stalls_up: AtomicU64,
-    stalls_down: AtomicU64,
-    gaps: AtomicU64,
-    scheduled_chunks: AtomicU64,
-    metrics: LinkMetricsGuard,
-    wake_mu: Mutex<WakeState>,
-    wake_cv: Condvar,
-    sockets: Mutex<HashMap<u64, (TcpStream, TcpStream)>>,
-}
-
-impl ProxyCtrl {
-    fn new(config: &ProxyConfig) -> Result<Self, NetSimError> {
-        let collector = config.metrics.clone().unwrap_or_else(|| Arc::new(LinkMetrics::new()));
-        let metrics = collector.attach(LinkStateSnapshot {
-            gap: config.gap,
-            manual_blackout: false,
-            awaiting_first_frame: false,
-        })?;
-        let clock = metrics.clock();
-        Ok(Self {
-            profile: config.profile,
-            seed: config.seed,
-            gap: config.gap,
-            max_connections: config.max_connections.max(1),
-            single_connection: config.single_connection,
-            clock,
-            stalls_enabled: AtomicBool::new(true),
-            stop: AtomicBool::new(false),
-            listener_closed: AtomicBool::new(false),
-            blackout: AtomicBool::new(false),
-            next_conn_id: AtomicU64::new(0),
-            connections: AtomicU64::new(0),
-            bytes_up: AtomicU64::new(0),
-            bytes_down: AtomicU64::new(0),
-            stalls_up: AtomicU64::new(0),
-            stalls_down: AtomicU64::new(0),
-            gaps: AtomicU64::new(0),
-            scheduled_chunks: AtomicU64::new(0),
-            metrics,
-            wake_mu: Mutex::new(WakeState {
-                stop: false,
-                blackout: false,
-            }),
-            wake_cv: Condvar::new(),
-            sockets: Mutex::new(HashMap::new()),
-        })
-    }
-
-    fn stats(&self) -> LinkStats {
-        LinkStats {
-            connections: self.connections.load(Ordering::Relaxed),
-            bytes_up: self.bytes_up.load(Ordering::Relaxed),
-            bytes_down: self.bytes_down.load(Ordering::Relaxed),
-            stalls_up: self.stalls_up.load(Ordering::Relaxed),
-            stalls_down: self.stalls_down.load(Ordering::Relaxed),
-            gaps: self.gaps.load(Ordering::Relaxed),
-        }
-    }
-
-    fn sever_all(&self) {
-        let mut guard = self.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (_, (client, upstream)) in guard.drain() {
-            let _ = client.shutdown(Shutdown::Both);
-            let _ = upstream.shutdown(Shutdown::Both);
-        }
-    }
-
-    fn remove_conn(&self, conn_id: u64) {
-        let mut guard = self.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.remove(&conn_id);
-    }
-
-    fn is_closed(&self) -> bool {
-        self.stop.load(Ordering::Acquire) || self.blackout.load(Ordering::Acquire)
-    }
-
-    /// Sleeps until `target_ns` on `self.clock`, waking immediately on stop or blackout.
-    fn wait_until_ns(&self, target_ns: u64) -> bool {
-        loop {
-            let now = self.clock.now_ns();
-            if now >= target_ns {
-                return !self.is_closed();
-            }
-            let remaining = ns_to_duration(target_ns - now);
-            let wait_for = match self.clock.max_wait_slice() {
-                Some(cap) => remaining.min(cap),
-                None => remaining,
-            };
-            let guard = self.wake_mu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.stop || guard.blackout {
-                return false;
-            }
-            let (guard, _) = self
-                .wake_cv
-                .wait_timeout(guard, wait_for)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.stop || guard.blackout {
-                return false;
-            }
-        }
-    }
+/// Connections that the proxy holds now, reported by [`LinkProxy::connection_counts`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConnectionCounts {
+    /// Connections that the link serves, also while it is frozen.
+    pub live: usize,
+    /// Silent connections that a [`LinkProxy::strand`] left open.
+    pub stranded: usize,
 }
 
 /// Running userspace TCP link simulator proxy.
@@ -307,7 +189,8 @@ impl ProxyCtrl {
 /// Dropping the handle stops the listener and severs active proxy connections.
 pub struct LinkProxy {
     addr: SocketAddr,
-    ctrl: Arc<ProxyCtrl>,
+    link: Arc<Link>,
+    listener_closed: Arc<AtomicBool>,
 }
 
 impl LinkProxy {
@@ -330,23 +213,33 @@ impl LinkProxy {
                 source: std::io::Error::new(std::io::ErrorKind::AddrNotAvailable, "no socket address resolved"),
             })?;
 
-        let listener = TcpListener::bind(&config.listen_addr).map_err(|source| NetSimError::BindListener {
-            addr: config.listen_addr.clone(),
-            source,
-        })?;
+        let listener =
+            sockets::listen(&config.listen_addr, config.profile).map_err(|source| NetSimError::BindListener {
+                addr: config.listen_addr.clone(),
+                source,
+            })?;
         let addr = listener.local_addr().map_err(NetSimError::LocalAddr)?;
-        let ctrl = Arc::new(ProxyCtrl::new(&config)?);
-        let bg = Arc::clone(&ctrl);
+        let link = Arc::new(Link::new(&config)?);
+        let listener_closed = Arc::new(AtomicBool::new(false));
 
+        let accept_link = Arc::clone(&link);
+        let closed = Arc::clone(&listener_closed);
         std::thread::Builder::new()
             .name("horizon-netsim-accept".to_owned())
-            .spawn(move || accept_loop(listener, target_addr, &bg))
+            .spawn(move || {
+                accept_loop(listener, target_addr, config.single_connection, &accept_link);
+                closed.store(true, Ordering::Release);
+            })
             .map_err(|source| NetSimError::BindListener {
                 addr: config.listen_addr,
                 source,
             })?;
 
-        Ok(Self { addr, ctrl })
+        Ok(Self {
+            addr,
+            link,
+            listener_closed,
+        })
     }
 
     /// Returns the actual bound local socket address.
@@ -358,76 +251,92 @@ impl LinkProxy {
     /// Returns a snapshot of cumulative traffic, stall, and gap counters.
     #[must_use]
     pub fn stats(&self) -> LinkStats {
-        self.ctrl.stats()
+        self.link.stats()
+    }
+
+    /// Returns how many connections are live and how many are stranded now.
+    #[must_use]
+    pub fn connection_counts(&self) -> ConnectionCounts {
+        self.link.connection_counts()
     }
 
     /// Returns a snapshot of detailed per-direction measurements and delay percentiles.
     #[must_use]
     pub fn measurements(&self) -> LinkMeasurements {
-        self.ctrl.metrics.snapshot()
+        self.link.metrics.snapshot()
     }
 
     /// Returns a shared handle to this proxy's metrics collector.
     #[must_use]
     pub fn metrics(&self) -> Arc<LinkMetrics> {
-        self.ctrl.metrics.collector()
+        self.link.metrics.collector()
     }
 
     /// Returns the number of chunks read and enqueued for scheduled delivery (for deterministic test synchronization).
     #[must_use]
     pub fn scheduled_chunks(&self) -> u64 {
-        self.ctrl.scheduled_chunks.load(Ordering::Acquire)
+        self.link.scheduled_chunks()
+    }
+
+    /// Returns the number of bytes in the chunks of [`Self::scheduled_chunks`].
+    #[must_use]
+    pub fn scheduled_bytes(&self) -> u64 {
+        self.link.scheduled_bytes()
+    }
+
+    /// Stops all bytes in both directions. No connection closes, and a new one waits.
+    ///
+    /// The metrics count no blackout for a freeze: only its owner knows that the link is dead.
+    pub fn freeze(&self) {
+        self.link.set_frozen(true);
+    }
+
+    /// Ends a [`Self::freeze`]: the held bytes leave in order.
+    pub fn unfreeze(&self) {
+        self.link.set_frozen(false);
+    }
+
+    /// Returns whether a [`Self::freeze`] holds the link now.
+    #[must_use]
+    pub fn is_frozen(&self) -> bool {
+        self.link.is_frozen()
+    }
+
+    /// Makes the present connections silent for ever, as after a change of the network path.
+    ///
+    /// Neither side sees a close, and new connections work. The sockets stay open until the
+    /// proxy stops.
+    pub fn strand(&self) {
+        self.link.strand_all();
+    }
+
+    /// Changes the profile and its gap schedule for the data that enters from now on.
+    pub fn set_profile(&self, profile: NetworkProfile) {
+        self.link.set_profile(profile);
     }
 
     /// Enables or disables a manual full blackout (severs active sockets and refuses new ones).
     pub fn set_blackout(&self, down: bool) {
-        if self.ctrl.stop.load(Ordering::Acquire) {
-            return;
-        }
-        self.ctrl.blackout.store(down, Ordering::Release);
-        self.ctrl.metrics.set_manual_blackout(down);
-        {
-            let mut guard = self
-                .ctrl
-                .wake_mu
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.blackout = down;
-            self.ctrl.wake_cv.notify_all();
-        }
-        if down {
-            self.ctrl.sever_all();
-        }
+        self.link.set_blackout(down);
     }
 
-    /// Severs all currently active sockets once without keeping blackout enabled.
+    /// Closes the connections that are not stranded, without keeping blackout enabled.
     pub fn sever_once(&self) {
-        self.ctrl.sever_all();
+        self.link.sever_all();
     }
 
     /// Enables or disables simulated RTO retransmission stalls at runtime.
     pub fn set_stalls_enabled(&self, enabled: bool) {
-        self.ctrl.stalls_enabled.store(enabled, Ordering::Relaxed);
+        self.link.set_stalls_enabled(enabled);
     }
 
-    /// Stops the proxy listener and severs active connections.
+    /// Stops the proxy listener and severs all connections, also the stranded ones.
     pub fn shutdown(&self) {
-        let already_stopped = self.ctrl.stop.swap(true, Ordering::AcqRel);
-        if already_stopped {
+        if !self.link.stop() {
             return;
         }
-        self.ctrl.metrics.detach();
-        {
-            let mut guard = self
-                .ctrl
-                .wake_mu
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.stop = true;
-            self.ctrl.wake_cv.notify_all();
-        }
-        self.ctrl.sever_all();
-        if !self.ctrl.listener_closed.load(Ordering::Acquire) {
+        self.link.metrics.detach();
+        if !self.listener_closed.load(Ordering::Acquire) {
             let wake_addr = if self.addr.ip().is_unspecified() {
                 SocketAddr::from(([127, 0, 0, 1], self.addr.port()))
             } else {
@@ -444,180 +353,33 @@ impl Drop for LinkProxy {
     }
 }
 
-fn accept_loop(listener: TcpListener, target_addr: SocketAddr, ctrl: &Arc<ProxyCtrl>) {
+fn accept_loop(listener: TcpListener, target: SocketAddr, single_connection: bool, link: &Arc<Link>) {
     loop {
-        let Ok((client, _)) = listener.accept() else {
-            if ctrl.stop.load(Ordering::Acquire) {
-                break;
-            }
+        let accepted = listener.accept();
+        if link.is_stopped() {
+            return;
+        }
+        let Ok((client, _)) = accepted else {
+            // A lasting failure, such as no free file descriptor, must not spin the loop.
+            std::thread::sleep(ACCEPT_RETRY_PAUSE);
             continue;
         };
-        if ctrl.stop.load(Ordering::Acquire) {
-            let _ = client.shutdown(Shutdown::Both);
-            break;
-        }
-        if ctrl.single_connection {
+        if single_connection {
             // Stop listening immediately so no second local process can connect.
             drop(listener);
-            ctrl.listener_closed.store(true, Ordering::Release);
-            handle_accepted(client, target_addr, ctrl);
+            connection::start(link, client, target);
             return;
         }
-        handle_accepted(client, target_addr, ctrl);
+        connection::start(link, client, target);
     }
-    ctrl.listener_closed.store(true, Ordering::Release);
-}
-
-fn handle_accepted(client: TcpStream, target_addr: SocketAddr, ctrl: &Arc<ProxyCtrl>) {
-    if ctrl.blackout.load(Ordering::Acquire) {
-        let _ = client.shutdown(Shutdown::Both);
-        return;
-    }
-    {
-        let guard = ctrl.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() >= ctrl.max_connections {
-            let _ = client.shutdown(Shutdown::Both);
-            return;
-        }
-    }
-    let Ok(upstream) = TcpStream::connect_timeout(&target_addr, CONNECT_TIMEOUT) else {
-        let _ = client.shutdown(Shutdown::Both);
-        return;
-    };
-    let _ = client.set_nodelay(true);
-    let _ = upstream.set_nodelay(true);
-
-    let (Ok(client_r), Ok(client_w), Ok(up_r), Ok(up_w)) = (
-        client.try_clone(),
-        client.try_clone(),
-        upstream.try_clone(),
-        upstream.try_clone(),
-    ) else {
-        return;
-    };
-
-    let conn_id = ctrl.next_conn_id.fetch_add(1, Ordering::Relaxed);
-    ctrl.connections.fetch_add(1, Ordering::Relaxed);
-    ctrl.metrics.record_connection();
-    {
-        let mut guard = ctrl.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.insert(conn_id, (client, upstream));
-    }
-
-    let conn_seed = ctrl.seed.wrapping_add(conn_id.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    let conn = Arc::new(ConnState {
-        id: conn_id,
-        seed: conn_seed,
-        open_directions: AtomicU8::new(2),
-    });
-    spawn_direction(client_r, up_w, Direction::Up, Arc::clone(&conn), Arc::clone(ctrl));
-    spawn_direction(up_r, client_w, Direction::Down, conn, Arc::clone(ctrl));
-}
-
-struct ConnState {
-    id: u64,
-    seed: u64,
-    open_directions: AtomicU8,
-}
-
-impl ConnState {
-    /// Marks one direction as finished; the connection leaves the table after both.
-    fn finish_direction(&self, ctrl: &ProxyCtrl) {
-        if self.open_directions.fetch_sub(1, Ordering::AcqRel) == 1 {
-            ctrl.remove_conn(self.id);
-        }
-    }
-}
-
-/// How a reader thread ended, so the writer can pass on the same close to its peer.
-enum ReadEnd {
-    /// The source sent FIN: forward a half-close and keep the other direction open.
-    Eof,
-    /// Read error, stop or blackout: close the peer in both directions.
-    Abort,
-}
-
-fn spawn_direction(
-    mut rx: TcpStream,
-    mut tx: TcpStream,
-    direction: Direction,
-    conn: Arc<ConnState>,
-    ctrl: Arc<ProxyCtrl>,
-) {
-    let (q_tx, q_rx) = sync_channel::<(ChunkDecision, Vec<u8>)>(MAX_QUEUED_CHUNKS);
-    let read_end = Arc::new(Mutex::new(ReadEnd::Abort));
-    let w_ctrl = Arc::clone(&ctrl);
-    let w_conn = Arc::clone(&conn);
-    let w_end = Arc::clone(&read_end);
-
-    let _ = std::thread::Builder::new()
-        .name(format!("horizon-netsim-{}-w", direction.as_str()))
-        .spawn(move || {
-            let mut clean = true;
-            while let Ok((decision, bytes)) = q_rx.recv() {
-                if !w_ctrl.wait_until_ns(decision.depart_ns) || tx.write_all(&bytes).is_err() || tx.flush().is_err() {
-                    clean = false;
-                    break;
-                }
-                let len = bytes.len() as u64;
-                match direction {
-                    Direction::Up => w_ctrl.bytes_up.fetch_add(len, Ordering::Relaxed),
-                    Direction::Down => w_ctrl.bytes_down.fetch_add(len, Ordering::Relaxed),
-                };
-                if decision.stalled {
-                    match direction {
-                        Direction::Up => w_ctrl.stalls_up.fetch_add(1, Ordering::Relaxed),
-                        Direction::Down => w_ctrl.stalls_down.fetch_add(1, Ordering::Relaxed),
-                    };
-                }
-                if decision.entered_new_gap {
-                    w_ctrl.gaps.fetch_add(1, Ordering::Relaxed);
-                }
-                w_ctrl.metrics.record_delivered(direction, len, decision);
-            }
-            let eof = matches!(
-                *w_end.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
-                ReadEnd::Eof
-            );
-            let how = if clean && eof && !w_ctrl.is_closed() {
-                Shutdown::Write
-            } else {
-                Shutdown::Both
-            };
-            let _ = tx.shutdown(how);
-            w_conn.finish_direction(&w_ctrl);
-        });
-
-    let _ = std::thread::Builder::new()
-        .name(format!("horizon-netsim-{}-r", direction.as_str()))
-        .spawn(move || {
-            let mut shaper = DirectionShaper::new(ctrl.profile, direction, conn.seed, ctrl.gap);
-            let mut buf = [0u8; READ_BUF_BYTES];
-            while !ctrl.is_closed() {
-                match rx.read(&mut buf) {
-                    Ok(0) => {
-                        *read_end.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ReadEnd::Eof;
-                        break;
-                    }
-                    Err(_) => break,
-                    Ok(n) => {
-                        let arrival_ns = ctrl.clock.now_ns();
-                        let stalls_on = ctrl.stalls_enabled.load(Ordering::Relaxed);
-                        let decision = shaper.schedule_chunk(arrival_ns, n as u64, stalls_on);
-                        ctrl.scheduled_chunks.fetch_add(1, Ordering::Release);
-                        if q_tx.send((decision, buf[..n].to_vec())).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::profile::ProfileName;
+    use std::io::{Read, Write};
+    use std::net::Shutdown;
     use std::time::Instant;
 
     #[test]
