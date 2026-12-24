@@ -636,6 +636,15 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
     let raw = matches!(input.payload, Some(ClientInputPayload::RawBytes(_)));
     input.submit &= raw;
     input.direct_terminal_input &= raw && !input.submit;
+    input.question_answer = input
+        .question_answer
+        .filter(|_| raw && !input.submit && !input.direct_terminal_input);
+    if let Some(answer) = &input.question_answer {
+        // The limit of the question itself, so that a device can name each row that a home shows.
+        let label = answer.option_label.as_deref().unwrap_or_default();
+        let longest = answer.title.len().max(label.len());
+        check_len(longest, DocumentLimits::MAX_TEXT_BYTES, "question_answer")?;
+    }
     Ok(input)
 }
 

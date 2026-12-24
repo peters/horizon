@@ -924,6 +924,23 @@ message ClientInput {
   // the Enter. A device sets it only for a hub with `input-submit-v1`: an older hub drops the field. Ignored for other
   // payloads. `direct_terminal_input` has no effect together with it.
   bool submit = 14;
+  // Set for raw_bytes that are the digit of one row of a question card: one digit, or ArrowUp and one digit. The home
+  // writes the digit only while the terminal shows this question and the digit chooses this row. Otherwise the outcome
+  // is `INPUT_OUTCOME_PROMPT_STALE` and nothing was typed. A digit without the field is an ordinary key, also at an
+  // older hub or home, which drops the field. Ignored for other bytes and payloads, and together with `submit` or
+  // `direct_terminal_input`.
+  QuestionAnswer question_answer = 15;
+}
+
+// The row of a question card that a digit chooses. The texts are those of `ConversationQuestion`, as the device
+// received them.
+message QuestionAnswer {
+  // `ConversationQuestion.title`.
+  string title = 1;
+  // `ConversationQuestion.active_tab`. Absent when the question has no active tab. The first tab is 0, not absent.
+  optional uint32 active_tab = 2;
+  // `ConversationQuestionOption.label` of the chosen option. Absent for the row that takes an own answer.
+  optional string option_label = 3;
 }
 
 // Ask the home to open the question form of Codex in the terminal of the target panel.

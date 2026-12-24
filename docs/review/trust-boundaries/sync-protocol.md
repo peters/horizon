@@ -214,6 +214,12 @@ input.
   without its Enter, so a sender uses it only with the capability
   `input-submit-v1`. The outcomes `NotSubmitted` (`7`), `SubmitUnavailable` (`8`)
   and `SubmitUnsupported` (`9`) go only to a device that sent the field.
+  `ClientInput.question_answer` (field `15`) names the question that a digit answers
+  (`SYNC-190`). Sanitizing keeps it only on `RawBytes` without `submit` and without
+  `direct_terminal_input`. The title and the label have the limit of the question
+  itself, `MAX_TEXT_BYTES` (256 KiB). A longer one is an error for the frame. The field
+  gives no authority. Because of it, the home can only refuse a digit or write it later.
+  An older peer drops the field and reads an ordinary digit.
 - **The cursor row of a question is a hint, not authority.**
   `ConversationQuestion.focus` (field `9`) tells an away device which row of
   the question the home terminal has the cursor on. An unknown or missing

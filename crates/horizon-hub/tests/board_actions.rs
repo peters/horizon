@@ -7,7 +7,7 @@ use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1, CAPABILITY_INPUT_SUBMIT_V1, CAPABILITY_PANEL_RESTART_V1, ClientInput,
     ClientInputPayload, CreatePanelAction, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus,
     MachineSessionSummary, MachineSummary, NodePublish, OpenMachinePanelAction, OpenWaitingQuestions, PROTOCOL_VERSION,
-    PanelKind, Pong, RestartPanelAction, SetBrowserEngineAction, SyncEnvelope, WorkspaceSummary,
+    PanelKind, Pong, QuestionAnswer, RestartPanelAction, SetBrowserEngineAction, SyncEnvelope, WorkspaceSummary,
     decode_and_sanitize_envelope, encode_envelope,
 };
 use tempfile::TempDir;
@@ -703,4 +703,34 @@ fn sync_hub_sends_a_message_with_its_enter_only_to_a_home_that_submits_it() {
         _ => None,
     });
     assert_eq!((forwarded.input_seq, forwarded.submit), (3, true));
+}
+
+/// The hub knows no screen, so it checks nothing. It gives the name to each home, also from its store.
+#[test]
+fn sync_hub_sends_a_digit_with_the_question_that_it_names() {
+    let (_tmp, hub, node_tok, away_tok) = start_hub_with_home_and_away();
+    let mut ws_away = connect_ws(hub.local_addr(), &away_tok);
+    send_hello(&mut ws_away, "dev-away", "", DeviceRole::Full);
+    let sent = ClientInput {
+        device_id: "dev-away".into(),
+        input_seq: 1,
+        target_node_id: "node-home".into(),
+        target_panel_id: "panel-1".into(),
+        created_at_ms: unix_now_ms(),
+        ttl_ms: 15_000,
+        payload: Some(ClientInputPayload::RawBytes(b"1".to_vec())),
+        question_answer: Some(QuestionAnswer {
+            title: "Which color?".into(),
+            active_tab: Some(0),
+            option_label: Some("Red".into()),
+        }),
+        ..ClientInput::default()
+    };
+    send_payload(&mut ws_away, EnvelopePayload::ClientInput(sent.clone()));
+
+    let mut ws_home = connect_ws(hub.local_addr(), &node_tok);
+    send_hello(&mut ws_home, "dev-home", "node-home", DeviceRole::Full);
+    let forwarded = recv_forwarded_input(&mut ws_home);
+    assert_eq!(forwarded.payload, sent.payload);
+    assert_eq!(forwarded.question_answer, sent.question_answer);
 }
