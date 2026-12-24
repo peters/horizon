@@ -22,6 +22,9 @@ use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
 use crate::reader::common::classify_local_command_echo;
 
 mod attachments;
+mod memory;
+
+pub use memory::{WhyMemory, WhyTail};
 
 /// Maximum number of person messages retained in a [`WhySummary`]
 /// (the newest ask plus at most [`WHY_MAX_EARLIER`] earlier asks).
@@ -147,6 +150,16 @@ pub struct WhyQuestion {
 /// answer) or a `"Conversation cleared"` divider is reached.
 #[must_use]
 pub fn derive_why_summary(doc: &ConversationDocument, agent_active: bool) -> WhySummary {
+    let (asks, asked) = derive_asks(doc, agent_active);
+    if asks.is_empty() {
+        return WhySummary::default();
+    }
+    let lane = derive_lane_summary(doc);
+    WhySummary { asks, asked, lane }
+}
+
+/// The messages of the person in `doc`, newest first, and the open question.
+fn derive_asks(doc: &ConversationDocument, agent_active: bool) -> (Vec<WhyAsk>, Option<WhyQuestion>) {
     let mut asks: Vec<WhyAsk> = Vec::new();
     let mut trailing_candidate: Option<&Block> = None;
     let mut pending_short_answer: Option<usize> = None;
@@ -210,13 +223,8 @@ pub fn derive_why_summary(doc: &ConversationDocument, agent_active: bool) -> Why
         }
     }
 
-    if asks.is_empty() {
-        return WhySummary::default();
-    }
-
     let asked = derive_active_question(doc.permission_prompt.as_ref(), trailing_candidate, agent_active);
-    let lane = derive_lane_summary(doc);
-    WhySummary { asks, asked, lane }
+    (asks, asked)
 }
 
 fn derive_active_question(

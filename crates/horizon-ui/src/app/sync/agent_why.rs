@@ -182,64 +182,59 @@ mod tests {
         assert_eq!(cache.fingerprint("p"), 0);
     }
 
+    /// An app with one agent panel that runs `body` as a shell script.
     #[cfg(unix)]
-    #[test]
-    fn the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel() {
+    fn app_with_mock_agent(body: &str) -> (tempfile::TempDir, HorizonApp, String) {
         use std::os::unix::fs::PermissionsExt as _;
 
-        use horizon_core::agent_work::sync_why::{AgentLaneMark, AgentLaneState, AgentLaneStep};
         use horizon_core::{PanelKind, PanelOptions};
 
-        use crate::app::test_support::test_app;
-
-        let (temp, mut app) = test_app();
+        let (temp, mut app) = crate::app::test_support::test_app();
         let script = temp.path().join("mock-agent.sh");
         let rule = format!("printf '{}\\r\\n'", "\\342\\224\\200".repeat(40));
-        std::fs::write(
-            &script,
-            format!(
-                "#!/bin/sh\n\
-                 printf '\\342\\235\\257 Fix the tide-pool build\\r\\n\\r\\n'\n\
-                 printf '\\342\\227\\217 [lane tide] working | title: Fix the build | plan: read; fix; test | 1 done\\r\\n\\r\\n'\n\
-                 {rule}\n\
-                 printf '\\342\\235\\257\\302\\240\\r\\n'\n\
-                 {rule}\n\
-                 exec sleep 30\n"
-            ),
-        )
-        .expect("write mock agent");
+        let input_field = format!("{rule}\nprintf '\\342\\235\\257\\302\\240\\r\\n'\n{rule}\n");
+        std::fs::write(&script, format!("#!/bin/sh\n{body}{input_field}exec sleep 30\n")).expect("write mock agent");
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         let ws = app.board.create_workspace("Work");
-        let pid = app
-            .board
-            .create_panel(
-                PanelOptions {
-                    name: Some("Agent".into()),
-                    kind: PanelKind::Claude,
-                    command: Some(script.display().to_string()),
-                    ..PanelOptions::default()
-                },
-                ws,
-            )
-            .expect("create panel");
+        let options = PanelOptions {
+            name: Some("Agent".into()),
+            kind: PanelKind::Claude,
+            command: Some(script.display().to_string()),
+            ..PanelOptions::default()
+        };
+        let pid = app.board.create_panel(options, ws).expect("create panel");
         let local_id = app.board.panel(pid).expect("panel").local_id.clone();
+        (temp, app, local_id)
+    }
 
+    /// Refreshes until `ready` accepts the value to publish. Returns the time of the next refresh.
+    #[cfg(unix)]
+    fn refresh_until(app: &mut HorizonApp, local_id: &str, ready: impl Fn(&AgentWhy) -> bool) -> Instant {
         let start = Instant::now();
         let mut now = start;
-        while app
-            .sync
-            .published
-            .agent_why
-            .get(&local_id)
-            .and_then(|why| why.lane.as_ref())
-            .is_none()
-        {
-            assert!(start.elapsed() < Duration::from_secs(10), "no why for the agent panel");
+        while !app.sync.published.agent_why.get(local_id).is_some_and(&ready) {
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "no such why for the agent panel"
+            );
             let _ = app.board.process_output();
             app.refresh_agent_why_for_sync(now);
             now += AGENT_WHY_REFRESH_INTERVAL;
             std::thread::sleep(Duration::from_millis(20));
         }
+        now
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_catalog_of_a_home_carries_the_why_and_plan_of_an_agent_panel() {
+        use horizon_core::agent_work::sync_why::{AgentLaneMark, AgentLaneState, AgentLaneStep};
+
+        let (_temp, mut app, local_id) = app_with_mock_agent(
+            "printf '\\342\\235\\257 Fix the tide-pool build\\r\\n\\r\\n'\n\
+             printf '\\342\\227\\217 [lane tide] working | title: Fix the build | plan: read; fix; test | 1 done\\r\\n\\r\\n'\n",
+        );
+        let now = refresh_until(&mut app, &local_id, |why| why.lane.is_some());
 
         let catalog = app.next_sync_catalog_at(now).expect("catalog");
         let why = catalog
@@ -260,6 +255,41 @@ mod tests {
             app.next_sync_catalog_at(now).is_none(),
             "an unchanged why does not make a new catalog"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_catalog_keeps_the_why_and_plan_while_one_turn_is_longer_than_the_reader_input() {
+        use horizon_core::agent_work::sync_why::{AgentLaneMark, AgentLaneStep};
+
+        let (_temp, mut app, local_id) = app_with_mock_agent(
+            "printf '\\342\\235\\257 Fix the tide-pool build\\r\\n\\r\\n'\n\
+             printf '\\342\\227\\217 [lane tide] working | title: Fix the build | plan: read; fix; test\\r\\n\\r\\n'\n\
+             part=0\n\
+             while [ $part -lt 24 ]; do\n\
+             sleep 0.1\n\
+             call=0\n\
+             while [ $call -lt 25 ]; do\n\
+             printf '\\342\\227\\217 Bash(echo station)\\r\\n  \\342\\216\\277  nominal\\r\\n\\r\\n\\r\\n'\n\
+             call=$((call + 1))\n\
+             done\n\
+             part=$((part + 1))\n\
+             done\n\
+             printf '\\342\\227\\217 [lane tide] working | 1 done\\r\\n\\r\\n'\n",
+        );
+        let marks = |why: &AgentWhy| -> Vec<AgentLaneMark> {
+            let steps = why.lane.iter().flat_map(|lane| &lane.steps);
+            steps.map(AgentLaneStep::mark).collect()
+        };
+        let one_done = [AgentLaneMark::Done, AgentLaneMark::None, AgentLaneMark::None];
+        let now = refresh_until(&mut app, &local_id, |why| marks(why) == one_done);
+
+        let catalog = app.next_sync_catalog_at(now).expect("catalog");
+        let mut panels = catalog.panels.iter();
+        let agent = panels.find(|reg| reg.summary.name == "Agent").expect("agent panel");
+        let why = agent.summary.agent_why.as_ref().expect("agent why in the catalog");
+        assert_eq!((why.newest_ask.as_str(), why.ask_count), ("Fix the tide-pool build", 1));
+        assert_eq!(marks(why), one_done);
     }
 
     #[test]

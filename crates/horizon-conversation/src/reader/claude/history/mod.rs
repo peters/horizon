@@ -30,7 +30,7 @@ pub(crate) use local_commands::{
     ProvedLocalCommandResultKind, is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,
     prove_claude_orphaned_model_result,
 };
-pub(crate) use notices::{CompactedPathNote, claude_banner_preamble_end_after};
+pub(crate) use notices::{CompactedPathNote, claude_banner_preamble_end_after, is_proved_compacted_notice_line};
 pub(crate) use position::{ClaudeLinePosition, ClaudeLinePositions};
 
 pub(super) fn starts_with_col0_claude_marker(plain: &str) -> bool {

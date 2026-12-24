@@ -14,6 +14,10 @@ use crate::model::{Block, BlockBody, BlockId, ConversationDocument, InlineStyle,
 use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
 use crate::why::{extract_person_message_text, sanitize_and_bound};
 
+mod kept;
+
+pub(crate) use kept::KeptLanes;
+
 /// Maximum UTF-8 byte length accepted by [`parse_lane_line`].
 pub const LANE_LINE_MAX_BYTES: usize = 4_096;
 /// Maximum number of blocks walked backward by [`derive_lane_summary`].
@@ -279,11 +283,24 @@ pub fn lane_line_in_block(block: &Block) -> Option<LaneLine> {
 /// [`lane_line_in_block`].
 #[must_use]
 pub fn derive_lane_summary(doc: &ConversationDocument) -> Option<LaneSummary> {
+    derive_lane_after(doc, &KeptLanes::default(), 0, None)
+}
+
+/// [`derive_lane_summary`] for a document whose earlier lane lines are in
+/// `kept`. Reads both from line `session_start` on. `newest_ask_above` is the
+/// newest person message above the document.
+pub(crate) fn derive_lane_after(
+    doc: &ConversationDocument,
+    kept: &KeptLanes,
+    session_start: u64,
+    newest_ask_above: Option<BlockId>,
+) -> Option<LaneSummary> {
     let mut collected: Vec<LaneLine> = Vec::new();
     let mut newest_block: Option<BlockId> = None;
     let mut saw_person_after_newest = false;
 
-    for block in doc.blocks.iter().rev().take(LANE_MAX_SCAN_BLOCKS) {
+    let of_session = doc.blocks.iter().rev().take_while(|block| block.id.0 >= session_start);
+    for block in of_session.take(LANE_MAX_SCAN_BLOCKS) {
         match &block.body {
             BlockBody::Divider(label) => {
                 if label == CONVERSATION_CLEARED_LABEL {
@@ -314,6 +331,19 @@ pub fn derive_lane_summary(doc: &ConversationDocument) -> Option<LaneSummary> {
             }
             BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::QuestionsWaiting(_) => {}
         }
+    }
+
+    let above = match (collected.first(), collected.last()) {
+        (Some(newest), Some(oldest)) if oldest.plan.is_none() => kept.newest(Some(&newest.slug), session_start),
+        (None, _) => kept.newest(None, session_start),
+        _ => None,
+    };
+    if let Some((kept_block, line)) = above {
+        if newest_block.is_none() {
+            newest_block = Some(*kept_block);
+            saw_person_after_newest |= newest_ask_above.is_some_and(|ask| ask.0 > kept_block.0);
+        }
+        collected.push(line.clone());
     }
 
     let block = newest_block?;

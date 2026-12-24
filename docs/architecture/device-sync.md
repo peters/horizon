@@ -2268,7 +2268,7 @@ form of the same value in the catalog.
 **Decision.** `PanelSummary` carries an optional `AgentWhy` in field `39`:
 
 - `newest_ask` is the newest ask of the person that is not a short answer to a
-  question of the agent. `first_ask` is the oldest ask that the document holds.
+  question of the agent. `first_ask` is the oldest ask of the summary.
   It is empty when it is the same as `newest_ask`. `ask_count` is the number of
   asks, at most `9`.
 - `lane` is the newest lane plan that the agent wrote (`[lane <slug>] <state>`).
@@ -2277,8 +2277,10 @@ form of the same value in the catalog.
   after the newest lane line. An away device then shows only the step marks,
   the same as the why strip.
 
-The home makes the value from the `WhySummary` of the conversation document.
-It uses the same derivation as the why strip, so the two cannot disagree. A
+The home makes the value from the `WhySummary` of the conversation worker.
+The why strip of the home shows the same summary, so the two cannot disagree.
+The summary keeps the asks and the plan when one turn is longer than the
+reader input (`CONV-291`). A
 conversation document exists only when a view or the attention reader asked
 for it. So at most once each second, before a catalog plan, the home asks the
 conversation worker for the documents of the visible agent panels. It starts

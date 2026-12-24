@@ -4742,6 +4742,26 @@ board for the run before and the run after.
      Result: the view goes to the top without an animation and then waits in the
      same way.
 
+- **CV-291** Check the why strip during a long turn (`CONV-291`).
+  1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'test(why::memory) + test(why_long_turn) + test(sync::agent_why)'`.
+     Result: all tests pass.
+  2. In an isolated test panel, open a stand-in program as a Claude Code
+     panel. The program prints the start banner, the message
+     `Compare the tide tables`, and the reply
+     `[lane tide] working | title: Tide report | plan: read; compare; report`.
+     Result: the why strip shows the message and `0 of 3`.
+  3. Let the program print 2,400 lines of tool calls in parts of 100 lines,
+     with one second between the parts. Look at the strip during the output.
+     Result: the message and `0 of 3` stay in the strip.
+  4. Let the program print the reply `[lane tide] working | 1 done`.
+     Result: the strip shows `1 of 3`. The open sheet shows the three steps.
+  5. Let the program print the start banner again, and then the message
+     `Draw a map`.
+     Result: the strip shows `Draw a map` and no plan.
+  6. Let the program print 2,400 more lines of tool calls.
+     Result: the strip shows `Draw a map`. The older message and the older plan
+     do not come back, and the open sheet does not show them.
+
 ## 7. Pass criteria
 
 - Each task has the result that it names, for each agent kind that is
