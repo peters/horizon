@@ -3102,6 +3102,11 @@ The conversation view has a text field below the conversation.
   normal submit path. `Shift+Tab` keeps forwarding to the agent, non-empty text
   types spaces normally, and working, card, pending-send, model-switch, exited,
   off-screen, fallback, and offline-cache states withhold the suggestion.
+  The field draws the suggestion of the last completed read, also while a newer
+  read or an older page is pending (`CONV-292`). An agent can write its rows
+  again many times without a change, and a suggestion that waits for each read
+  blinks. The keys that accept it still need the current screen, because the
+  drawn text can be out of date. Until then they do nothing.
   Limit: an older home or hub that predates the additive wire fields omits the
   suggestion, and an older away device ignores it.
 - A model control shows the current model (and effort level where the agent

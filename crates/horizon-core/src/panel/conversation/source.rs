@@ -331,7 +331,8 @@ impl ConversationSource {
     /// box on the current terminal screen, if any.
     ///
     /// No suggestion survives a stale frame, a missing screen, an exited
-    /// process, a fallback view, or a restart.
+    /// process, a fallback view, or a restart. Accept only this value; draw
+    /// [`Self::last_prompt_suggestion`].
     #[must_use]
     pub fn observed_prompt_suggestion(&self, terminal: &Terminal) -> Option<&str> {
         if !self.has_settled_live_screen(terminal) {
@@ -340,13 +341,26 @@ impl ConversationSource {
         self.controls.prompt_suggestion.as_deref()
     }
 
+    /// The prompt suggestion of the last completed read, for display only. It
+    /// stays while a newer read or an older page is pending.
+    #[must_use]
+    pub fn last_prompt_suggestion(&self, terminal: &Terminal) -> Option<&str> {
+        if !self.has_live_screen(terminal) {
+            return None;
+        }
+        self.controls.prompt_suggestion.as_deref()
+    }
+
     fn has_settled_live_screen(&self, terminal: &Terminal) -> bool {
+        self.has_live_screen(terminal) && self.is_settled(terminal)
+    }
+
+    fn has_live_screen(&self, terminal: &Terminal) -> bool {
         self.last_submitted_terminal == Some(terminal.instance_id())
             && self.reply_rx.is_some()
             && self.process_life == AgentProcessLife::Alive
             && AgentProcessLife::from_terminal(terminal) == AgentProcessLife::Alive
             && self.fallback_reason().is_none()
-            && self.is_settled(terminal)
     }
 
     /// Latest built live-tail conversation document when the panel is eligible
