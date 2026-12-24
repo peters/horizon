@@ -16,7 +16,7 @@ fn sent(start: Instant, arrived: Instant) -> InputTime {
     }
 }
 
-fn change_for(panel: &str) -> BoardAction {
+pub(super) fn change_for(panel: &str) -> BoardAction {
     BoardAction {
         action: Some(BoardActionKind::SetAgentModel(SetAgentModelAction {
             panel_id: panel.into(),
@@ -26,7 +26,7 @@ fn change_for(panel: &str) -> BoardAction {
     }
 }
 
-fn input(panel: &str, seq: u64, payload: ClientInputPayload) -> ClientInput {
+pub(super) fn input(panel: &str, seq: u64, payload: ClientInputPayload) -> ClientInput {
     ClientInput {
         device_id: "away-1".into(),
         input_seq: seq,
@@ -37,7 +37,7 @@ fn input(panel: &str, seq: u64, payload: ClientInputPayload) -> ClientInput {
     }
 }
 
-fn text(panel: &str, seq: u64) -> ClientInput {
+pub(super) fn text(panel: &str, seq: u64) -> ClientInput {
     input(
         panel,
         seq,
@@ -49,7 +49,7 @@ fn seqs(held: &[super::HeldInput]) -> Vec<u64> {
     held.iter().map(|h| h.input.input_seq).collect()
 }
 
-fn held(hold: &Hold) -> bool {
+pub(super) fn held(hold: &Hold) -> bool {
     matches!(hold, Hold::Held)
 }
 

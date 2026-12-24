@@ -118,6 +118,7 @@ pub use self::predict::{
     EchoPredictor, MAX_PREDICTIONS_PER_PANEL, PREDICT_EXPIRY_P95_MULTIPLIER, PREDICT_LATENCY_THRESHOLD,
     PREDICT_MIN_EXPIRY, PredictGridState, PredictMode, PredictedChar, prediction_expiry, should_show_predictions,
 };
+pub use self::publisher::{PanelInputHold, PanelInputHoldState};
 pub use self::repo_clone_client::*;
 pub use self::repo_clone_node::{
     DEFAULT_CLONE_SHUTDOWN_WAIT, DEFAULT_REPO_CLONE_PROBE_TIMEOUT, DEFAULT_REPO_LIST_TTL,
@@ -601,6 +602,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) board_actions: Mutex<VecDeque<(SyncInboundBoardAction, u64)>>,
     pub(crate) board_action_results: Mutex<VecDeque<InputStatus>>,
     pub(crate) clone_workspaces: repo_clone_node::CloneWorkspaceQueue,
+    pub(crate) home_input_holds: publisher::HomeInputHolds,
     pub(crate) allow_panel_file_fetch: AtomicBool,
     pub(crate) agent_models: Option<agent_models::AgentModelCache>,
     pub(crate) device_video_library: Arc<device_video::DeviceVideoLibraryManager>,

@@ -26,6 +26,7 @@ use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
 mod delayed_enter;
+pub(super) mod home_hold;
 mod message_guard;
 mod permission_guard;
 mod placeholder;

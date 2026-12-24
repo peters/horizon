@@ -378,7 +378,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   check of a message against the live screen, `text_submit.rs` owns a message that comes with
   its Enter in one input, `placeholder.rs` compares the placeholder of a long paste or of a
   picture with its text, and `delayed_enter.rs` owns the one bounded list of the texts that
-  wait for their Enter. `sync/discover.rs` and `sync/discover/probe.rs` own
+  wait for their Enter, and `home_hold.rs` owns the hold that the home itself starts before it
+  types into a panel. `sync/discover.rs` and `sync/discover/probe.rs` own
   bounded `tailscale status --json` peer parsing, concurrent `/sync/probe`
   checks, and the non-blocking `SyncHomeDiscovery` worker handle.
   `sync/home.rs` and `sync/home/tailnet.rs` own `SyncHomeService`,

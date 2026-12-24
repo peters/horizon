@@ -15,6 +15,8 @@ mod discovery;
 mod echo_latency_profile;
 mod folder_list_client;
 #[cfg(unix)]
+mod home_input_hold;
+#[cfg(unix)]
 mod home_service;
 #[cfg(unix)]
 mod input_latency;
