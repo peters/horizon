@@ -1112,7 +1112,7 @@ mod tests {
 
     fn init_git_repo_on_branch(repo_dir: &Path, branch: &str) -> (git2::Repository, git2::Oid) {
         let mut init_opts = git2::RepositoryInitOptions::new();
-        init_opts.initial_head(branch);
+        init_opts.initial_head(branch).expect("initial head");
         let repo = git2::Repository::init_opts(repo_dir, &init_opts).expect("git init");
         std::fs::write(repo_dir.join("a"), "1\n").expect("write");
         let oid = {
