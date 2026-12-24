@@ -878,7 +878,7 @@ pub(super) fn evaluate_panel_input(
             return PanelInputEvaluation::refused(detail);
         }
         Some(Ok(key)) => Some(key),
-        None => resolve_input_bytes(inp, prompt),
+        None => text_submit::one_paste_for_each_picture(inp, panel).or_else(|| resolve_input_bytes(inp, prompt)),
     };
     let mut delayed_submit = None;
     if oc == InputOutcome::Delivered {

@@ -144,8 +144,8 @@ Equipment:
 
 12. Do steps 1 to 11 with Codex.
 
-    Result: The results are the same, but the message of step 11 can show the
-    paths of the two pictures.
+    Result: The results are the same. In the terminal, the message of step 11 is
+    `[Image #1] [Image #2]`.
 
 13. Do steps 1 to 11 with Agy.
 

@@ -11,8 +11,12 @@
 //!   picture.
 //!
 //! [`stands_for`] decides about the last point. The caller knows the first two.
+//!
+//! Codex takes a paste as a picture only when the whole paste is one path. So a message with nothing but two or more
+//! pictures goes to it as one paste for each path: [`one_paste_each`].
 
 use horizon_conversation::AgentKind;
+use horizon_conversation::composer::{BRACKETED_PASTE_END, BRACKETED_PASTE_START};
 
 /// The ends of the names of the files that an agent can read as a picture.
 pub(super) const PICTURE_ENDINGS: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
@@ -23,6 +27,11 @@ pub(super) fn stands_for(kind: AgentKind, shown: &str, text: &str) -> bool {
     let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
     let is_number = |number: &str| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
     if let Some(pictures) = pictures(kind, text) {
+        if kind == AgentKind::Codex {
+            // Codex counts the pictures of each message from 1. Another number means that another picture is in it.
+            let own: Vec<_> = (1..=pictures).map(|number| format!("[Image #{number}]")).collect();
+            return shown == own.join(" ");
+        }
         return shown
             .strip_prefix("[Image #")
             .and_then(|behind| behind.strip_suffix(']'))
@@ -68,11 +77,24 @@ pub(super) fn pictures(kind: AgentKind, text: &str) -> Option<usize> {
     paths.iter().all(is_picture).then_some(paths.len())
 }
 
+/// The bytes that type the pictures of `text` one by one, for an agent that takes a paste as a picture only when the
+/// whole paste is one path. `None`: the agent gets the text as one paste.
+pub(super) fn one_paste_each(kind: AgentKind, text: &str) -> Option<Vec<u8>> {
+    if kind != AgentKind::Codex || pictures(kind, text)? < 2 {
+        return None;
+    }
+    let pastes: Vec<_> = text
+        .split_inclusive(' ')
+        .flat_map(|path| [BRACKETED_PASTE_START, path.as_bytes(), BRACKETED_PASTE_END])
+        .collect();
+    Some(pastes.concat())
+}
+
 #[cfg(test)]
 mod tests {
     use horizon_conversation::AgentKind;
 
-    use super::{count, pictures, stands_for};
+    use super::{count, one_paste_each, pictures, stands_for};
 
     #[test]
     fn sync_placeholder_stands_only_for_a_text_with_its_count() {
@@ -144,6 +166,8 @@ mod tests {
             (AgentKind::Claude, "[Image #1] [Image #2]", two, true),
             (AgentKind::Claude, "[Image #1]\n[Image #2] ", two, true),
             (AgentKind::Codex, "[Image #1]", one, true),
+            (AgentKind::Codex, "[Image #1] [Image #2]", two, true),
+            (AgentKind::Codex, "[Image #1]\n[Image #2] ", two, true),
             (AgentKind::Claude, "[Image #1] [Image #2]", one, false),
             (AgentKind::Claude, "[Image #1]", two, false),
             (AgentKind::Claude, "[Image #1] [Image #2] [Image #3]", two, false),
@@ -155,6 +179,14 @@ mod tests {
             (AgentKind::Claude, "[Image #1", one, false),
             (AgentKind::Claude, "", one, false),
             (AgentKind::Codex, "[Pasted Content 30 chars]", one, false),
+            // Codex counts the pictures of one message, so another number means another picture in it.
+            (AgentKind::Codex, "[Image #2]", one, false),
+            (AgentKind::Codex, "[Image #1]", two, false),
+            (AgentKind::Codex, "[Image #1] [Image #2] [Image #3]", two, false),
+            (AgentKind::Codex, "[Image #2] [Image #3]", two, false),
+            (AgentKind::Codex, "[Image #2] [Image #1]", two, false),
+            (AgentKind::Codex, "[Image #1] [Image #1]", two, false),
+            (AgentKind::Codex, "[Image #1] and [Image #2]", two, false),
             (AgentKind::Agy, "[Image #1]", one, false),
         ] {
             assert_eq!(stands_for(kind, shown, text), expected, "{kind:?} {shown:?} {text:?}");
@@ -189,5 +221,37 @@ mod tests {
             }
         }
         assert_eq!(pictures(AgentKind::Agy, one), None);
+    }
+
+    #[test]
+    fn sync_codex_gets_one_paste_for_each_picture_of_a_message_without_words() {
+        let one = "'/home/sample/inbox/first.png'";
+        let two = "'/home/sample/inbox/second.JPG'";
+        let three = "'/home/sample/inbox/third.webp'";
+        for (text, pastes) in [
+            (
+                format!("{one} {two}"),
+                format!("\x1b[200~{one} \x1b[201~\x1b[200~{two}\x1b[201~"),
+            ),
+            (
+                format!("{one} {two} {three}"),
+                format!("\x1b[200~{one} \x1b[201~\x1b[200~{two} \x1b[201~\x1b[200~{three}\x1b[201~"),
+            ),
+        ] {
+            let typed = one_paste_each(AgentKind::Codex, &text).map(|bytes| String::from_utf8(bytes).expect("a text"));
+            assert_eq!(typed, Some(pastes));
+            for kind in [AgentKind::Claude, AgentKind::Agy] {
+                assert_eq!(one_paste_each(kind, &text), None, "{kind:?} {text:?}");
+            }
+        }
+        for text in [
+            one.to_owned(),
+            format!("{one} {two} Compare the pictures"),
+            format!("{one} '/home/sample/inbox/list.pdf'"),
+            format!("{one}\n{two}"),
+            "Check the parcel".to_owned(),
+        ] {
+            assert_eq!(one_paste_each(AgentKind::Codex, &text), None, "{text:?}");
+        }
     }
 }
