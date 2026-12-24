@@ -4011,8 +4011,9 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
 ### Back pressure in a session of the hub (`SYNC-179`)
 
 Run `cargo nextest run -p horizon-hub -E 'test(back_pressure::) + test(session::writer::) + test(session::connection::) + test(home_settings::)'`.
-The tests in `back_pressure` use a proxy that stops or delays the bytes. For a
-real link with gaps, do
+The tests in `back_pressure` use a proxy that stops or delays the bytes. The
+tests with a slow frame send its pieces directly to the hub. For a real link
+with gaps, do
 [CONVO-LINK-05](../testing/procedures/sync-conversation-poor-link.md#55-convo-link-05-keep-one-session-through-short-gaps).
 
 - Normal case: `a_stalled_link_keeps_the_session_and_each_frame` stops the link
