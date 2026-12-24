@@ -578,6 +578,7 @@ pub(super) fn apply_conversation_history_page(ctx: &mut SubRun<'_>, msg: Convers
 #[cfg(test)]
 mod tests {
     mod offline;
+    mod slow_history;
 
     use horizon_sync_protocol::{CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1};
 
@@ -1331,7 +1332,8 @@ mod tests {
         full.loaded_history_rows = 200;
         st.apply_full(full, t0);
 
-        // 1. New request while a page is pending: rejected before timeout; after timeout req2 supersedes req1.
+        // 1. New request while a page is pending: always rejected; after the timeout and the first
+        //    backoff the subscriber itself sends req2, which supersedes req1.
         assert!(st.request_older_page("node-home", "pa-1", t0));
         let out1 = st.take_outbound(t0);
         let EnvelopePayload::ConversationHistoryRequest(req1) = &out1[0] else {
@@ -1340,8 +1342,10 @@ mod tests {
         let req1_id = req1.request_id;
         assert!(!st.request_older_page("node-home", "pa-1", t0 + Duration::from_secs(1)));
 
-        let t_timeout = t0 + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS + 1);
-        assert!(st.request_older_page("node-home", "pa-1", t_timeout));
+        let t_timeout = t0
+            + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS)
+            + CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF;
+        assert!(!st.request_older_page("node-home", "pa-1", t_timeout));
         let out2 = st.take_outbound(t_timeout);
         let EnvelopePayload::ConversationHistoryRequest(req2) = &out2[0] else {
             panic!("expected req2");
@@ -1528,8 +1532,10 @@ mod tests {
         }
         assert_eq!(
             st.next_resync_wait(now),
-            Some(Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS)),
-            "a sent request has only its answer timeout"
+            Some(
+                Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS) + CONVERSATION_HISTORY_RETRY_MAX_BACKOFF
+            ),
+            "a sent request has its answer timeout and the backoff after it"
         );
     }
 
@@ -1591,11 +1597,12 @@ mod tests {
         assert!(st.request_older_page("node-home", "pa-1", t0));
         let req4 = history_requests(&st.take_outbound(t0)).pop().expect("req4");
 
-        // 4. A request without an answer is sent again by the subscriber after the timeout.
-        let before_timeout = t0
-            + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS).saturating_sub(Duration::from_millis(1));
-        assert!(!st.has_pending_outbound(before_timeout));
-        let t_timeout = t0 + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS);
+        // 4. A request without an answer is sent again by the subscriber after the timeout and
+        //    the backoff.
+        let t_timeout = t0
+            + Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS)
+            + CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF;
+        assert!(!st.has_pending_outbound(t_timeout.checked_sub(Duration::from_millis(1)).expect("time")));
         assert!(st.has_pending_outbound(t_timeout));
         let req5 = history_requests(&st.take_outbound(t_timeout)).pop().expect("req5");
         assert_ne!(req5.request_id, req4.request_id);
