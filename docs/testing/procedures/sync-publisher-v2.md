@@ -64,7 +64,8 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
 
 ## One Input for a Message and Its Enter
 
-Use synthetic text only. The two tasks belong to `SYNC-183`.
+Use synthetic text only. The first two tasks belong to `SYNC-183`. The third task
+belongs to `SYNC-204`.
 
 ### ONE-INPUT-01: Automated part
 
@@ -156,3 +157,50 @@ Equipment:
 
     Result: The agent gets the message. The away device sent the text and its
     Enter as two inputs.
+
+### ONE-INPUT-03: Messages from an away desktop
+
+Equipment:
+
+- A home of this build with one panel of Claude Code and one panel of OpenCode.
+  Each agent runs in its own empty folder.
+- An away desktop of this build with **Full access** and the Conversation view.
+- An away desktop of this build that uses an older hub without `input-submit-v1`.
+
+1. Run `cargo nextest run -p horizon-core -p horizon-ui -- sync_ mirrored_panel`.
+
+   Result: Each test passes.
+
+2. Send a message of one line to Claude Code from the composer.
+
+   Result: The composer shows **Sent to terminal**. The agent starts to work. The
+   agent got the message one time.
+
+3. Write `draft` in the input field of the agent at the home. Then send a message
+   from the composer.
+
+   Result: The message comes back into the composer with a reason. The field shows
+   only `draft`.
+
+4. Delete `draft` at the home. Then send a message, and disconnect the network of
+   the away desktop less than one second later. Connect it again after 10 seconds.
+
+   Result: The agent got the message one time and started to work.
+
+5. Send a message to OpenCode.
+
+   Result: The agent gets the message one time. The away desktop shows no banner
+   about an input that was not delivered.
+
+6. Send a second message to OpenCode.
+
+   Result: The agent gets the message one time.
+
+7. Send a message to Claude Code, and select a different panel immediately. Wait
+   10 seconds. Then select the panel of Claude Code.
+
+   Result: The agent got the message one time. The composer is empty.
+
+8. Do step 2 on the away desktop that uses the older hub.
+
+   Result: The agent gets the message one time.

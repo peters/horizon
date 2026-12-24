@@ -1158,6 +1158,16 @@ enabled.
   role check and the limits of the outbox are the same as for each raw input. The
   name gives no right. A person with **Full access** can send the same key without a
   name in the Terminal view.
+- **The result of a message with its Enter (SYNC-204).** The result and its `detail`
+  are untrusted text of the home. The desktop shows `detail` as plain text and
+  starts nothing from it. Only `Refused`, `TargetMissing`, `SubmitUnavailable` and
+  `SubmitUnsupported` are a claim that nothing was typed. A result can make the
+  desktop send a message again one time at most: the two last ones start the way
+  with two inputs, and a message on that way asks for no `submit`. Each other
+  result, a lost result and a changed store never send it again. A home that lies
+  can thus get the same text two times, but not more, and it already controls the
+  terminal that gets it. The role, the online state and the limits of the outbox
+  are the same as for each raw input.
 - **Count of waiting questions (SYNC-170).** `ConversationBlock.waiting_questions`
   is untrusted. Validation keeps it only on a divider block and at most `64`.
   The desktop draws the divider for it and offers no action. A Device Sync
