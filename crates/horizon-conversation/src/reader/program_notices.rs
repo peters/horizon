@@ -124,7 +124,7 @@ fn max_background_notice_lines(first_term: &TerminalLine) -> usize {
 }
 
 /// Return the text of a 2-space-indented continuation row of a notice.
-fn background_notice_continuation(plain: &str) -> Option<&str> {
+pub(crate) fn background_notice_continuation(plain: &str) -> Option<&str> {
     let cont = plain.strip_prefix("  ")?;
     let ends_notice = trim_spaces(cont).is_empty()
         || cont.starts_with(' ')
@@ -400,7 +400,7 @@ fn is_hint_span_style(fg: TerminalColor, attrs: CellAttributes) -> bool {
     is_muted_fg(fg, attrs) || matches!(fg, TerminalColor::Ansi(7))
 }
 
-fn strip_claude_bullet(plain: &str) -> Option<&str> {
+pub(crate) fn strip_claude_bullet(plain: &str) -> Option<&str> {
     plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ "))
 }
 
@@ -408,7 +408,7 @@ fn has_background_prefix(rest: &str) -> bool {
     BACKGROUND_PREFIXES.iter().any(|prefix| rest.starts_with(prefix))
 }
 
-fn has_chromatic_bullet_glyph(line: &TerminalLine) -> bool {
+pub(crate) fn has_chromatic_bullet_glyph(line: &TerminalLine) -> bool {
     let Some(run) = run_at_byte(line, 0) else {
         return false;
     };

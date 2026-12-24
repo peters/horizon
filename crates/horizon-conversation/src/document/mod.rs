@@ -4,6 +4,7 @@
 //! Runs on a worker thread with no UI or I/O:
 //! `TerminalLines -> reader::read -> Horizon Markdown -> typed Blocks`.
 
+mod agent_report;
 mod incremental;
 mod paged;
 mod prose;
@@ -12,6 +13,7 @@ mod reply_memory;
 mod table;
 mod wrapped_tools;
 
+pub use agent_report::{agent_report_from_tool_calls, agent_report_tool_call};
 pub use incremental::IncrementalDocumentBuilder;
 pub use paged::{
     CONVERSATION_HISTORY_PAGE_LINES, HistoryPage, LineRange, MAX_HISTORY_PAGE_LINES, MAX_LOADED_HISTORY_PAGES,
@@ -241,7 +243,10 @@ fn convert_blocks_with_sent_files(
                 paragraphs,
                 is_monospace,
             } => {
-                let agent = prose::agent_nodes(paragraphs, *is_monospace, &mut out.remaining_doc_embeds);
+                let mut agent = prose::agent_nodes(paragraphs, *is_monospace, &mut out.remaining_doc_embeds);
+                if paragraphs.first().is_some_and(|first| first.is_agent_report) {
+                    agent_report::mark(&mut agent.nodes);
+                }
                 if !agent.nodes.is_empty()
                     && let Some(block_id) = out.push_block(raw_block.id, BlockBody::Agent(agent.nodes))
                 {

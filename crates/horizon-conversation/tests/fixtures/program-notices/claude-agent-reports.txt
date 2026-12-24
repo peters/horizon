@@ -1,0 +1,30 @@
+\x1b[38;2;168;168;168m\x1b[48;2;50;50;50m❯ \x1b[38;2;255;255;255mCheck the harbour with four agents.\x1b[39m\x1b[49m
+
+\x1b[38;2;255;255;255m●\x1b[39m Four agents work. I wait for them.
+
+\x1b[38;2;78;186;101m●\x1b[39m Teammate \x1b[1m\x1b[38;2;87;105;247m@buoy-reader\x1b[0m finished
+  \x1b[38;2;168;168;168mThe buoy table is complete. All twelve buoys answer, and\x1b[39m
+  \x1b[38;2;168;168;168mthe slowest answer takes two seconds…\x1b[39m
+
+\x1b[38;2;78;186;101m●\x1b[39m Teammate \x1b[1m\x1b[38;2;215;119;87m@tide-clock\x1b[0m finished
+  \x1b[38;2;168;168;168m[lane tide] done | title: Tables…\x1b[39m
+
+\x1b[38;2;78;186;101m●\x1b[39m Teammate \x1b[1m\x1b[38;2;87;105;247m@harbour-light-and-signal-survey-of-the-tide-po\x1b[0m
+  \x1b[1m\x1b[38;2;87;105;247mol-project\x1b[0m finished
+  \x1b[38;2;168;168;168mThe lights are in order.\x1b[39m
+
+\x1b[38;2;78;186;101m●\x1b[39m Teammate \x1b[1m\x1b[38;2;87;105;247m@chart-keeper\x1b[0m finished
+
+\x1b[38;2;255;255;255m●\x1b[39m Three reports are here. One agent is left.
+
+\x1b[38;2;255;107;128m●\x1b[39m Teammate \x1b[1m\x1b[38;2;87;105;247m@dredge-plan\x1b[0m failed\x1b[38;2;168;168;168m: the plan has no depth for the north basin\x1b[39m
+  \x1b[38;2;168;168;168mThe south basin is ready.\x1b[39m
+
+\x1b[38;2;255;193;7m●\x1b[39m Teammate \x1b[1m\x1b[38;2;215;119;87m@night-watch\x1b[0m was interrupted
+
+\x1b[38;2;255;255;255m●\x1b[39m The dredge plan needs a depth from you.
+
+\x1b[38;2;136;136;136m────────────────────────────────────────────────────────────
+\x1b[39m❯ 
+\x1b[38;2;136;136;136m────────────────────────────────────────────────────────────
+\x1b[39m  \x1b[38;2;255;193;7m⏵⏵ auto mode on\x1b[39m

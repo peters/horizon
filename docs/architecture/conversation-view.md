@@ -2563,6 +2563,41 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   they keep the failed card. The limit: an older history page has no guesses.
   The home gave no picture bytes for such a picture before this rule, so its
   card always failed there.
+- **The report of a finished agent is an event on the wire
+  (`reader/claude/agent_report.rs`, `document/agent_report.rs`, `CONV-195`).**
+  When a teammate agent of Claude Code ends, the program writes the row
+  `Teammate @name finished` and the start of the report below it. A client
+  could not separate these rows from a reply without a rule for English words.
+  The home now sends each report as one tool event: `name = "Agent report"`,
+  the agent as `argument` and the text of the report in `preview`. The preview
+  is empty when the program shows no text. The wire format does not change.
+  The desktop does not change. In the document, the report stays the agent text
+  of before, outside the tool folds, and find, copy and the summary read it.
+  Its first span has a mark without a visible effect. The sync protocol crate
+  changes a marked block to the event, and an away desktop makes the same agent
+  text of the event again. The mark itself is not on the wire.
+  The colors are the proof that the program wrote the rows. The bullet has an
+  accent color, the name is bold with its own color, all other words have the
+  default style, and each row of the text is muted. A row can also be wrapped
+  in the middle of a long name. If one part is different, there is no mark.
+  An agent that failed or was interrupted gets no mark, so that a client cannot
+  fold it away.
+  The limits: the program shows only the start of a report, at most about 200
+  characters, and the event holds no more than that. A report with a second
+  paragraph, a list or a picture in its block stays text. An away desktop
+  shows the rows of a report as one paragraph, because the event has no row
+  breaks. An older client shows the event as a tool call. The words are the
+  English text of Claude Code 2.1.358, and the light theme was not recorded.
+- **Text below a lane line starts its own row (`reader/wrap.rs`, `CONV-196`).**
+  Without a prompt band, the width of the terminal is not known, and the reader
+  joins a short row to the row above with a space. Below a lane line, the text
+  for the person then became a part of the status line, and a client that hides
+  the status line hid the text too. For a row below a lane line, the widest row
+  of the window is now sufficient proof that the terminal did not wrap it. The
+  rule is only for a lane line, because a wrong break in other text divides a
+  sentence. A row that starts with `|` stays in the lane line. The limit: when
+  the lane line is the widest row or ends near the edge, the rows are joined as
+  before.
 - **The row before a dialog is status (`reader/claude/waiting_row.rs`,
   `CONV-149`).** Before a dialog opens, a muted row such as
   `Waiting for permission…` replaces the live status row for some frames. The
@@ -4905,6 +4940,32 @@ there after the file appears. The boundary case is a sent picture without a
 file, which stays in the document. The tests of
 `picture_placeholder_tests/guessed_picture.rs` compare the position of the text
 below the picture in the desktop view with and without the guess.
+
+For `CONV-195`, run
+`cargo nextest run -p horizon-conversation --test agent_reports --test program_notices`
+and `cargo nextest run -p horizon-sync-protocol --test conversation_agent_report`.
+`a_client_gets_the_name_and_the_text_of_each_finished_agent` reads a synthetic
+screen with the colors of Claude Code 2.1.358 and checks four reports: wrapped
+text, one row, a wrapped name and no text.
+`a_document_holds_a_report_as_the_same_agent_text_as_a_reply` compares the
+blocks and the summary of one report and of more reports in a row with the
+blocks of a reply that has the same words.
+`a_report_is_an_event_on_the_wire_and_comes_back_as_the_same_text` checks the wire and
+the away desktop. The boundary cases are
+`failed_and_interrupted_agents_are_not_reports`,
+`a_reply_with_the_same_words_stays_a_reply` (plain text, a quote, a list and a
+code block), `a_row_with_one_wrong_part_stays_a_reply` and
+`calls_of_another_form_stay_a_tool_run`.
+`a_report_that_arrives_in_parts_ends_the_same` and
+`paged_and_incremental_parity_on_all_program_notice_fixtures` compare the
+incremental read and the paged read with the full read.
+
+For `CONV-196`, run
+`cargo nextest run -p horizon-conversation --test wrapped_continuation`.
+`a_row_below_a_lane_line_is_not_joined_to_it_when_the_width_is_unknown` checks a
+short lane line, a wrapped lane line, a row that starts with `|`, and other
+text, which keeps the rule of before. It compares the paged read and the
+incremental read with the full read.
 
 For `CONV-149`, run
 `cargo nextest run -p horizon-conversation --test claude_marker_paint`. The

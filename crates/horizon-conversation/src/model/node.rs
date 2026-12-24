@@ -72,6 +72,10 @@ impl InlineStyle {
     /// Strikethrough text.
     pub const STRIKETHROUGH: Self = Self(1 << 3);
 
+    /// First span of a proved agent report. It paints nothing, and
+    /// [`Self::from_bits_truncate`] does not accept it from another device.
+    pub(crate) const AGENT_REPORT: Self = Self(1 << 7);
+
     const ALL_MASK: u8 = Self::BOLD.0 | Self::ITALIC.0 | Self::CODE.0 | Self::STRIKETHROUGH.0;
 
     /// Construct a style mask from raw bits, ignoring unknown bits.

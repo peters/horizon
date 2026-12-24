@@ -713,3 +713,50 @@ fn a_short_row_keeps_the_line_break_of_its_author() {
         assert!(!text(&doc.blocks[1].body).contains("opens\n"));
     }
 }
+
+/// Without a band, the widest row of the window is the proof below a lane line.
+/// A client can then hide the lane line and keep the text of the person.
+#[test]
+fn a_row_below_a_lane_line_is_not_joined_to_it_when_the_width_is_unknown() {
+    let wide = "The table has the height of the water for each hour of the day and the names.";
+    let last_text = |kind: AgentKind, bullet: &str, rows: &[&str]| {
+        let mut lines = vec![
+            "❯ Check the harbour.".to_owned(),
+            String::new(),
+            format!("{bullet} {wide}"),
+            String::new(),
+            format!("{bullet} {}", rows[0]),
+        ];
+        lines.extend(rows[1..].iter().map(|row| format!("  {row}")));
+        let input = TerminalLines::from_raw_lines(0, &lines);
+        let doc = build(kind, &input, None);
+        assert_paged_and_incremental_parity(kind, &input, &doc, rows[0]);
+        let Some(BlockBody::Agent(nodes)) = doc.blocks.last().map(|block| &block.body) else {
+            panic!("no reply: {doc:#?}");
+        };
+        let Some(Node::Paragraph(inlines)) = nodes.last() else {
+            panic!("no paragraph: {nodes:#?}");
+        };
+        inlines_text(inlines)
+    };
+    let lane = "[lane tide] working | title: Tables";
+    let long_lane = "[lane tide] working | title: Tables | plan: read the buoys; write the tables;";
+    for (kind, bullet) in [(AgentKind::Claude, "●"), (AgentKind::Codex, "•")] {
+        let text = last_text(kind, bullet, &[lane, "The harbour opens at noon"]);
+        assert_eq!(text, format!("{lane}\nThe harbour opens at noon"), "{kind:?}");
+
+        // The rows of one lane line stay together, and the text below them does not join.
+        let text = last_text(kind, bullet, &[long_lane, "test them", "The harbour opens at noon"]);
+        assert_eq!(
+            text,
+            format!("{long_lane} test them\nThe harbour opens at noon"),
+            "{kind:?}"
+        );
+        let text = last_text(kind, bullet, &[lane, "| next: test them"]);
+        assert_eq!(text, format!("{lane} | next: test them"), "{kind:?}");
+
+        // Other text keeps the rule of today.
+        let text = last_text(kind, bullet, &["The tables are", "in the harbour office"]);
+        assert_eq!(text, "The tables are in the harbour office", "{kind:?}");
+    }
+}

@@ -1,6 +1,7 @@
 //! Claude Code terminal conversation reader.
 
 mod activity_row;
+mod agent_report;
 mod answered_plan;
 mod blank_marker;
 mod collapsed_row;
@@ -959,7 +960,14 @@ fn scan_claude_body_lines(
             idx = end;
             continue;
         }
+        let is_agent_report = !in_fence && agent_report::starts_at(ctx.plain_slice, terminal_slice, idx, ctx.body_end);
         state.process_body_line(idx, line_no, terminal_line, blank_marker_idx, ctx, on_answer);
+        if is_agent_report
+            && state.active_start_line == line_no
+            && let Some(active) = state.active.as_mut()
+        {
+            agent_report::mark(active);
+        }
         idx += 1;
     }
     pending_background_notice_idx

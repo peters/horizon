@@ -127,7 +127,8 @@ pub(crate) enum RowFlow {
     /// The first word fits on the row above, in the width that the prompt band
     /// of the turn proves. Thus the author started this row.
     Authored,
-    /// No prompt band proves the width, or the first word almost fits.
+    /// No prompt band proves the width, or the first word almost fits. Below a
+    /// lane line, the widest row of the window is also a proof (`Authored`).
     #[default]
     Unproved,
 }
@@ -456,6 +457,7 @@ pub(crate) fn compute_wrap_info_with_min_width(
     let mut in_fence: Option<(char, usize)> = None;
     let mut fence_band: Option<TerminalColor> = None;
     let mut in_result = false;
+    let mut in_lane_line = false;
 
     for i in 0..end {
         let is_claude_person = plain_slice[i].starts_with("❯ ") || plain_slice[i].starts_with("❯\u{00A0}");
@@ -492,15 +494,14 @@ pub(crate) fn compute_wrap_info_with_min_width(
         let wrapped = is_wrapped_continuation(&check, &mut min_soft_wrap_threshold);
         flow[i] = if wrapped {
             RowFlow::Wrapped
-        } else if cur_band.is_even && starts_below_a_short_row(plain_slice, i, wrap_cols) {
-            RowFlow::Authored
         } else {
-            RowFlow::Unproved
+            unwrapped_row_flow(&check, cur_band.is_even, in_lane_line, &mut min_soft_wrap_threshold)
         };
 
         if !wrapped {
             let trimmed = trim_spaces(&plain_slice[i]);
             let col0_after = strip_col0_conversation_marker(&plain_slice[i], allow_col0_prose);
+            in_lane_line = col0_after.map_or(trimmed, trim_spaces).starts_with("[lane ");
             if col0_after.is_some() {
                 in_result = false;
             } else if trimmed.starts_with("⎿  ") || trimmed.starts_with("⎿ \u{00A0}") || trimmed.starts_with("└ ")
@@ -534,6 +535,28 @@ pub(crate) fn compute_wrap_info_with_min_width(
 /// The program keeps some columns free at the right edge, and more in a nested
 /// block. A row that ends this near to the edge does not prove a line break.
 const WRAP_MARGIN_COLS: usize = 8;
+
+/// Return the relation of a row that is not a wrap to the row above it.
+fn unwrapped_row_flow(
+    check: &WrapCheck<'_>,
+    is_even_band: bool,
+    in_lane_line: bool,
+    min_soft_wrap_threshold: &mut Option<usize>,
+) -> RowFlow {
+    let (plain, idx) = (check.plain_slice, check.idx);
+    // Joined text would become part of the lane line, so there the widest row is sufficient proof.
+    let below_lane_line = in_lane_line && !trim_spaces(&plain[idx]).starts_with('|');
+    if (is_even_band || below_lane_line) && starts_below_a_short_row(plain, idx, check.wrap_cols) {
+        return RowFlow::Authored;
+    }
+    if below_lane_line && check.uses_window_width {
+        // A wider row that arrives later can prove the break.
+        let first_word = first_word_display_width(trim_spaces(&plain[idx]));
+        let fits_from = str_display_width(&plain[idx - 1]) + 1 + first_word + WRAP_MARGIN_COLS;
+        *min_soft_wrap_threshold = Some(min_soft_wrap_threshold.map_or(fits_from, |min| min.min(fits_from)));
+    }
+    RowFlow::Unproved
+}
 
 /// Return `true` when the first word of row `idx` fits on the row above it.
 fn starts_below_a_short_row(plain: &[String], idx: usize, wrap_cols: usize) -> bool {
