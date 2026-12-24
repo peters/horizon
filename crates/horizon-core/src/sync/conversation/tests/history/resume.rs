@@ -18,6 +18,11 @@ use crate::sync::{SyncPanelKind, SyncPanelRegistration};
 
 const PANEL: &str = "reading-bay";
 
+/// Times that a reader can be away and still continue.
+const SHORT_LOSS: Duration = Duration::from_secs(3);
+const SCREEN_OFF: Duration = Duration::from_mins(20);
+const ALMOST_TOO_LONG: Duration = ConversationPublisher::RESUME_LIMIT.saturating_sub(Duration::from_mins(1));
+
 /// One away session: what it holds, and what the last answer cost.
 #[derive(Default)]
 struct Reader {
@@ -179,13 +184,13 @@ fn sync_resume_of_an_unchanged_terminal_is_one_empty_delta() {
     let (reg, mut home, mut reader) = left_reader(&term);
     let before = reader.document();
     let epoch = reader.state.stream_epoch();
-    for (subscriber_id, seconds) in [(43, 3), (44, 30), (45, 80)] {
-        home.age_held_panels(Duration::from_secs(seconds));
+    for (subscriber_id, pause) in [(43, SHORT_LOSS), (44, SCREEN_OFF), (45, ALMOST_TOO_LONG)] {
+        home.age_held_panels(pause);
         assert!(!home.worker_is_running() && !home.has_active_subscriptions());
         connect(&mut home, &reg, subscriber_id, reader.cursor());
         settle(&mut home, &reg, &mut reader);
         assert_eq!((reader.fulls, reader.deltas, reader.changed_blocks), (0, 1, 0));
-        assert!(reader.bytes < 1024, "{} bytes after {seconds} s", reader.bytes);
+        assert!(reader.bytes < 1024, "{} bytes after {pause:?}", reader.bytes);
         assert_eq!(reader.state.stream_epoch(), epoch);
         assert!(!reader.state.needs_resync());
         assert_same_content(&reader.document(), &before);
@@ -194,7 +199,7 @@ fn sync_resume_of_an_unchanged_terminal_is_one_empty_delta() {
         reader.start_count();
     }
 
-    home.age_held_panels(Duration::from_secs(100));
+    home.age_held_panels(ConversationPublisher::RESUME_LIMIT);
     connect(&mut home, &reg, 46, reader.cursor());
     settle(&mut home, &reg, &mut reader);
     assert_eq!((reader.fulls, reader.deltas), (1, 0));
@@ -220,6 +225,46 @@ fn sync_resume_sends_only_the_new_blocks_of_a_terminal_that_went_on() {
     let resumed = reader.document();
     disconnect(&mut home, 43);
     assert_same_content(&resumed, &fresh_document(&mut home, &reg));
+    assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
+}
+
+/// The screen of the away device was off while the agent did some more turns.
+#[test]
+fn sync_resume_after_twenty_minutes_sends_only_the_turns_of_that_time() {
+    let dir = tempfile::tempdir().expect("directory");
+    let mut term = spawn_claude_terminal(dir.path(), 600);
+    let (reg, mut home, mut reader) = left_reader(&term);
+    let before = reader.document();
+    let epoch = reader.state.stream_epoch();
+    write_and_wait(&mut term, &claude_turns(601..=605));
+    home.age_held_panels(SCREEN_OFF);
+
+    connect(&mut home, &reg, 43, reader.cursor());
+    settle(&mut home, &reg, &mut reader);
+    assert_eq!((reader.fulls, reader.deltas), (0, 1));
+    assert_eq!(reader.state.stream_epoch(), epoch);
+    let resumed = reader.document();
+    let new_or_changed = resumed.blocks.iter().filter(|block| !before.blocks.contains(block));
+    let left_the_window = before
+        .blocks
+        .iter()
+        .filter(|old| resumed.blocks.iter().all(|block| block.id != old.id));
+    assert_eq!(reader.changed_blocks, new_or_changed.count() + left_the_window.count());
+    disconnect(&mut home, 43);
+
+    let mut fresh = Reader::default();
+    connect(&mut home, &reg, 44, (0, 0));
+    settle(&mut home, &reg, &mut fresh);
+    assert_eq!((fresh.fulls, fresh.deltas), (1, 0));
+    assert_same_content(&resumed, &fresh.document());
+    println!(
+        "five new turns: {} bytes, {} blocks; complete document: {} bytes, {} blocks",
+        reader.bytes,
+        reader.changed_blocks,
+        fresh.bytes,
+        resumed.blocks.len()
+    );
+    assert!(reader.bytes * 10 < fresh.bytes);
     assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
 }
 
@@ -260,6 +305,32 @@ fn sync_resume_after_a_cleared_conversation_never_uses_the_old_base() {
     assert_ne!(reader.state.stream_epoch(), epoch);
     let resumed = reader.document();
     assert!(!format!("{:?}", resumed.blocks).contains("turn 0600"));
+    disconnect(&mut home, 43);
+    assert_same_content(&resumed, &fresh_document(&mut home, &reg));
+    assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
+}
+
+/// The history has the old size again, but each row in it is another one. The taller window takes
+/// rows back from the history, which is the one step where a snapshot looks at no history row.
+#[test]
+fn sync_resume_after_other_text_of_the_same_size_never_uses_the_held_rows() {
+    let dir = tempfile::tempdir().expect("directory");
+    let mut term = spawn_claude_terminal(dir.path(), 600);
+    let (reg, mut home, mut reader) = left_reader(&term);
+    let epoch = reader.state.stream_epoch();
+    write_and_wait(
+        &mut term,
+        &format!("\x1b[2J\x1b[3J\x1b[H{}", claude_turns(9_001..=9_600)),
+    );
+    term.resize_immediately(45, 120, 8, 16);
+    home.age_held_panels(SCREEN_OFF);
+
+    connect(&mut home, &reg, 43, reader.cursor());
+    settle(&mut home, &reg, &mut reader);
+    assert_eq!((reader.fulls, reader.deltas), (1, 0));
+    assert_ne!(reader.state.stream_epoch(), epoch);
+    let resumed = reader.document();
+    assert!(!format!("{:?}", resumed.blocks).contains("turn 0"));
     disconnect(&mut home, 43);
     assert_same_content(&resumed, &fresh_document(&mut home, &reg));
     assert!(term.shutdown_with_timeout(Duration::from_secs(2)));

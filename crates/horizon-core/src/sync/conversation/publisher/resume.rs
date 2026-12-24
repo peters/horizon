@@ -1,14 +1,15 @@
-//! A client that comes back soon gets only what changed (`conversation-resume-v1`).
+//! A client that comes back gets only what changed (`conversation-resume-v1`).
 //!
-//! After the last unsubscribe the publisher holds the state of the panel for a short time: the
+//! After the last unsubscribe the publisher holds the state of the panel for [`RESUME_LIMIT`]: the
 //! stream epoch, the published revisions and the row tracker, which gives the same block lines to
 //! the same rows. The worker, the history source and all subscriber state go away.
 //!
 //! Held state is a base for a comparison and never a document to send. After a return the
 //! publisher sends no document before a new build of the live terminal gives one. Thus a change of
 //! the source always wins: another terminal, another agent or a tracker restart starts a new
-//! stream epoch. A request for a file or picture can name a held revision. It gets the access
-//! checks of that moment, as in a live panel.
+//! stream epoch. The held rows must also be equal to the rows of the terminal, because no
+//! snapshot followed the output in the meantime. A request for a file or picture can name a held
+//! revision. It gets the access checks of that moment, as in a live panel.
 
 mod size;
 
@@ -24,14 +25,18 @@ use super::{
     CONVERSATION_MIN_UPDATE_INTERVAL, ConversationPublisher, PanelConversationState, PanelHistoryState, SentFallback,
 };
 use crate::panel::PanelId;
+use crate::terminal::SyncTerminalHandle;
 
-/// Time that the state of a panel stays after its last unsubscribe.
-pub(super) const RESUME_LIMIT: Duration = Duration::from_secs(90);
+/// Time that the state of a panel stays after its last unsubscribe. A person starts work, lets the
+/// screen of the away device go off and comes back some minutes later for the answer. A held panel
+/// has no worker, so its cost is only the memory, which [`MAX_HELD_BYTES`] limits.
+pub(super) const RESUME_LIMIT: Duration = Duration::from_mins(30);
 
 /// Limit for the held state of all panels together. The oldest state goes first.
 pub(super) const MAX_HELD_BYTES: usize = 16 * 1024 * 1024;
 
-/// Limit for the held state of one panel. Its oldest revisions go first, the last one stays.
+/// Limit for the held state of one panel. Its oldest revisions go first. The last one stays, also
+/// when it alone is larger than this limit.
 pub(super) const MAX_HELD_PANEL_BYTES: usize = 4 * 1024 * 1024;
 
 /// A new history worker cannot answer an older file or picture request until
@@ -122,11 +127,19 @@ impl HeldPanels {
 
 impl ConversationPublisher {
     /// Make the state of a panel that has no subscriber: continue the held state, or start a new
-    /// stream epoch. The next step compares the terminal and the agent with the held ones.
-    pub(super) fn open_panel(&mut self, sub: &ConversationSubscribe, agent_kind: AgentKind, term_id: u64) {
+    /// stream epoch. `can_continue` compares the held state with the rows of the terminal. The next
+    /// step compares the terminal and the agent.
+    pub(super) fn open_panel(
+        &mut self,
+        sub: &ConversationSubscribe,
+        agent_kind: AgentKind,
+        term_id: u64,
+        can_continue: impl FnOnce(&PanelConversationState) -> bool,
+    ) {
         let worker_id = self.alloc_worker_id();
         let now = Instant::now();
-        let state = if let Some(mut held) = self.held.take(sub, now) {
+        let held = self.held.take(sub, now).filter(can_continue);
+        let state = if let Some(mut held) = held {
             held.continue_as(worker_id, self.pictures.issued_seq(), now);
             held
         } else {
@@ -165,6 +178,13 @@ impl PanelConversationState {
             bytes -= size;
         }
         Some(bytes)
+    }
+
+    /// Whether the terminal still has the rows that the next snapshot takes from this state.
+    /// Without output since the last snapshot there is nothing to compare.
+    pub(super) fn rows_match(&self, term: &SyncTerminalHandle) -> bool {
+        self.last_submitted_gen == Some(term.output_wake.generation())
+            || term.matches_conversation_rows(&self.scroll_tracker)
     }
 
     /// Continue the stream epoch of held state with a new worker. The first build commits the

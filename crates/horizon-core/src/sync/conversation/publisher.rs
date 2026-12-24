@@ -486,7 +486,7 @@ impl ConversationPublisher {
 
         let term_id = term.output_wake.instance_id();
         if !self.panels.contains_key(&sub.panel_id) {
-            self.open_panel(sub, agent_kind, term_id);
+            self.open_panel(sub, agent_kind, term_id, |held| held.rows_match(term));
         }
         if !is_existing {
             self.record_sub(sub.subscriber_id);

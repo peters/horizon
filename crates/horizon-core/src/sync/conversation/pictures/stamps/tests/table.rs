@@ -429,6 +429,21 @@ fn entry_whose_job_lost_its_owner_keeps_its_stamp_and_gets_a_new_job() {
     assert_eq!(published(&stamps, &assets[1]), B);
 }
 
+/// The agent writes the file some time after a client came back, long after the first retries.
+#[test]
+fn missing_picture_gets_its_retry_times_again_after_a_time_with_no_subscriber() {
+    let made = Instant::now();
+    let assets = names(1);
+    let asset = AssetRef::new(&assets[0]);
+    let (mut stamps, _) = stamps_with_jobs(&assets, made);
+    let back = made + Duration::from_mins(20);
+    stamps.restart_jobs(1, back);
+    let _ = stamps.queue_due(back, |_, _| Some(2));
+    assert!(!stamps.apply(&asset, 2, StampEvent::NoPicture { queued_at: back }, back));
+    let next = stamps.queue_due(back, |_, _| panic!("no picture is due before its retry time"));
+    assert_eq!(next, Some(back + UNSTAMPED_RETRY_OFFSETS[0]));
+}
+
 #[test]
 fn document_with_more_pictures_than_the_limit_keeps_bounded_state() {
     let now = Instant::now();

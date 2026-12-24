@@ -4,12 +4,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use horizon_conversation::{Block, ConversationDocument};
 use horizon_sync_protocol::{ConversationUnsubscribe, EnvelopePayload};
 
-use super::{NODE_ID, Reader};
+use super::{ALMOST_TOO_LONG, NODE_ID, Reader, SCREEN_OFF, SHORT_LOSS};
 use crate::sync::conversation::publisher::SyntheticPanelState;
 use crate::sync::conversation::tests::{doc_with, text_block};
 use crate::sync::conversation::{
@@ -123,21 +123,21 @@ fn sync_resume_costs_less_than_one_kilobyte_for_an_unchanged_document() {
     let epoch = reader.state.stream_epoch();
     home.disconnect(1);
 
-    for (subscriber_id, seconds) in [(2, 3), (3, 30), (4, 80)] {
+    for (subscriber_id, pause) in [(2, SHORT_LOSS), (3, SCREEN_OFF), (4, ALMOST_TOO_LONG)] {
         let revision = reader.state.last_revision();
-        home.publisher.age_held_panels(Duration::from_secs(seconds));
+        home.publisher.age_held_panels(pause);
         home.come_back(subscriber_id, &mut reader);
         assert_eq!((reader.fulls, reader.deltas, reader.changed_blocks), (0, 1, 0));
-        assert!(reader.bytes < 1024, "{} bytes after {seconds} s", reader.bytes);
+        assert!(reader.bytes < 1024, "{} bytes after {pause:?}", reader.bytes);
         assert_eq!(reader.cursor(), (epoch, revision + 1));
         assert_eq!(reader.document().blocks, doc.blocks);
         home.disconnect(subscriber_id);
     }
 
-    home.publisher.age_held_panels(Duration::from_secs(100));
+    home.publisher.age_held_panels(ConversationPublisher::RESUME_LIMIT);
     home.come_back(5, &mut reader);
     assert_eq!((reader.fulls, reader.deltas), (1, 0));
-    assert!(reader.bytes > 200_000, "{} bytes after 100 s", reader.bytes);
+    assert!(reader.bytes > 200_000, "only {} bytes", reader.bytes);
     assert_ne!(reader.state.stream_epoch(), epoch);
 }
 
@@ -354,7 +354,11 @@ fn sync_resume_forgets_a_closed_panel_an_ended_session_and_an_old_state() {
     assert_eq!(home.publisher.held_panels(), (0, 0));
 
     home.left_reader(3);
-    home.publisher.age_held_panels(Duration::from_secs(90));
+    home.publisher.age_held_panels(ALMOST_TOO_LONG);
+    let _ = home.publisher.prune_missing(NODE_ID, &HashSet::from([PANEL]));
+    assert_eq!(home.publisher.held_panels().0, 1);
+    home.publisher
+        .age_held_panels(ConversationPublisher::RESUME_LIMIT.saturating_sub(ALMOST_TOO_LONG));
     let _ = home.publisher.prune_missing(NODE_ID, &HashSet::from([PANEL]));
     assert_eq!(home.publisher.held_panels(), (0, 0));
 }

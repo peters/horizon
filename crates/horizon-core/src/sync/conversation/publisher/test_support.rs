@@ -19,6 +19,9 @@ pub(crate) enum SyntheticPanelState {
 }
 
 impl ConversationPublisher {
+    /// Time that the state of a panel stays after its last unsubscribe.
+    pub(crate) const RESUME_LIMIT: Duration = super::resume::RESUME_LIMIT;
+
     pub(crate) fn worker_is_running(&self) -> bool {
         self.worker.as_ref().is_some_and(ConversationWorker::is_running)
     }
@@ -195,7 +198,7 @@ impl ConversationPublisher {
                 subscriber_id,
                 stream_epoch,
             };
-            self.open_panel(&sub, AgentKind::Claude, 1);
+            self.open_panel(&sub, AgentKind::Claude, 1, |_| true);
         }
         if !is_existing {
             self.record_sub(subscriber_id);

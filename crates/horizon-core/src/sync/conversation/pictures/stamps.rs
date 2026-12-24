@@ -26,7 +26,7 @@
 //!   failed, was cancelled, or used other roots gives no result to this module.
 //! - **Owner.** `PanelConversationState` owns the stamps of its panel together with the published
 //!   revisions. When the panel state goes away, the stamps go away with it. The publisher holds
-//!   the panel state for a short time after the last unsubscribe, and the stamps with it.
+//!   the panel state for a limited time after the last unsubscribe, and the stamps with it.
 //!
 //! # Guarantees
 //!
@@ -90,6 +90,8 @@
 //!
 //! - When the entry is made.
 //! - When the allowed roots change.
+//! - When a client comes back to the held panel state. The retry times of an entry without a
+//!   stamp start again.
 //! - On each new worker document, if the entry is one of the [`MAX_RECHECKS_PER_DOCUMENT`]
 //!   entries without an observation job whose last accepted result is the oldest. An entry that
 //!   stays in the document is thus due again in not more than
@@ -166,7 +168,8 @@ pub(crate) const UNSTAMPED_RETRY_OFFSETS: [Duration; 5] = [
 /// Stamp state of one picture of one panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StampState {
-    /// No stamp. `since` is the publisher time when the entry was made or lost its stamp.
+    /// No stamp. `since` is the publisher time when the entry was made or lost its stamp, or when
+    /// a client came back to the held panel state.
     Unstamped { since: Instant },
     /// The last accepted result gave these dimensions.
     Stamped { dims: [u32; 2] },
@@ -301,9 +304,12 @@ impl PanelPictureStamps {
 
     /// Continue after a time with no subscriber, when the results of the earlier jobs had no
     /// panel state to go to. Each stamp stays, each earlier job is stale, and each entry is due
-    /// for an observation.
+    /// for an observation. The retry times of an entry without a stamp start again.
     pub(crate) fn restart_jobs(&mut self, issued_seq: u64, now: Instant) {
         for entry in self.entries.values_mut() {
+            if matches!(entry.state, StampState::Unstamped { .. }) {
+                entry.state = StampState::Unstamped { since: now };
+            }
             entry.in_flight = None;
             entry.applied_seq = issued_seq;
             entry.observe_from(now);
