@@ -372,7 +372,9 @@ pub(super) fn show_conversation_body(
             );
             primary_press_inside(ui, band)
         });
-    let remote_history_supported = remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation_history());
+    // A kept page comes only from a connection that supported history.
+    let remote_history_supported =
+        offline_page || remote_sync.is_some_and(|(sub, _, _)| sub.hub_supports_conversation_history());
     let history_paging_supported = super::conversation_paging::history_paging_supported_for_panel(
         is_remote,
         remote_history_supported,

@@ -5,6 +5,7 @@ mod late;
 mod off_screen;
 mod offline;
 mod offline_tail;
+mod silent_link;
 mod tail_edge;
 
 use std::time::{Duration, Instant};

@@ -14,7 +14,7 @@ use crate::conversation_view::ConversationView;
 
 const SIGN: &str = "Home offline. Check the connection.";
 
-fn away_on_a_link() -> (AwayMirrorFixture, LinkProxy) {
+pub(super) fn away_on_a_link() -> (AwayMirrorFixture, LinkProxy) {
     let mut link = None;
     let mut fx = setup_away_via(build_synthetic_claude_history("harbour", 1, TURNS), |home| {
         let url = home.loopback_ws_url();
@@ -34,7 +34,7 @@ fn away_on_a_link() -> (AwayMirrorFixture, LinkProxy) {
     (fx, link.expect("test link"))
 }
 
-fn is_conversation(fx: &AwayMirrorFixture) -> bool {
+pub(super) fn is_conversation(fx: &AwayMirrorFixture) -> bool {
     let sub = fx.app.sync.subscriber().expect("subscriber");
     ConversationView::remote_display(Some(view(fx)), sub, "home-paging", "p-mirror-1").is_some()
 }
@@ -46,7 +46,7 @@ fn shows_sign(fx: &mut AwayMirrorFixture) -> bool {
 }
 
 /// The list rectangle and the scroll offset: a change of either one moves the text.
-fn place(fx: &AwayMirrorFixture) -> (egui::Rect, f32) {
+pub(super) fn place(fx: &AwayMirrorFixture) -> (egui::Rect, f32) {
     (view(fx).last_scroll_rect(), view(fx).scroll_offset_y())
 }
 

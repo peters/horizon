@@ -2014,7 +2014,8 @@ Until reconnection, the subscriber may supply that exact document
 for the same role, node and panel. It must still belong to the subscription.
 The last board must list the source as online. A board reporting that
 the source went offline ends this display. So does a stop, a refusal,
-an ended panel, a new board session or a different document. A retry cannot restore a rejected session. The view
+an ended panel, a new board session or a different document. A retry that gets
+no answer is not a refusal and does not end it (`CONV-302`). A retry cannot restore a rejected session. The view
 does not restore a permission prompt or a download from the document. An open question
 stays with its card, and the card takes no answer (decision 46).
 The rule changes no capabilities and sends no input. Text selection and
@@ -3484,6 +3485,30 @@ The card takes an answer again after the return if the home still shows the
 same question. If the question closed during the break, the card goes.
 Input in the Terminal view keeps its replay after a break.
 
+A retry during the break can connect and then get no answer (`CONV-302`). A
+dead link does this when a part of the path still accepts connections. The
+device waits for the answer for the time limit of the handshake (5 seconds). It
+then reports `websocket handshake timed out`, which has the same meaning as a
+refused connection: the device cannot reach the home. The kept document stays.
+An answer that is not a handshake ends the kept document: `401`, `403`, each
+other HTTP status and text of a different protocol. The reason is that an
+answer comes from a server, and that server can be a different one or can have
+removed this device.
+
+The error has the same meaning in the first pairing: the device shows that it
+cannot reach the home, and the subscriber keeps its code. The Device Sync
+window and `horizon home join` end the attempt after its first failure, as for a
+refused connection. The person then enters the same code again. Limit: when the
+home got the request and only its answer was lost, the home has used the code.
+The person then needs a new code.
+
+A failed try changes nothing in the kept document and starts no time limit
+again. The document on screen has no time limit. It stays until the link
+returns, and it keeps the limit for the number of loaded pages. The limit of 30
+minutes (`SYNC-197`) is for a panel off the screen on a live connection. The
+break ends that state at once. A panel that leaves the screen during the break
+keeps no document.
+
 Limit: the away device needs some time to see a lost link. An answer that the
 person gives before that time is an accepted input. The outbox keeps it and
 sends it after the return. The home refuses it if a different question is
@@ -3580,6 +3605,13 @@ For `SYNC-198`, run `cargo nextest run -p horizon-ui -- sync_away_short_break_`.
 The live tail stays at its place with the offline sign and goes on after the
 link returns. `sync_offline_reader_requires_the_same_board_session_and_a_confirmed_document`
 is the failure case: after a lost change the subscriber supplies no document.
+For a retry without an answer, `sync_offline_reader_survives_a_retry_that_gets_no_answer`
+makes three tries against a home that accepts the connection and is silent. The
+document stays the same one, and nothing is held for a panel that then leaves
+the screen. `sync_offline_reader_ends_when_the_home_answers_with_an_error` is the
+failure case, with `401`, `403`, `500` and text of a different protocol. For the first
+pairing, run
+`cargo nextest run -p horizon-core -- sync_first_pairing_without_an_answer`.
 For an open question, run
 `cargo nextest run -p horizon-ui -- sync_offline_card_`. The device sends no
 answer during the break or after the return. A new answer after the return
