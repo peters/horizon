@@ -54,13 +54,18 @@ impl ComposerWidgetState {
     pub fn restore_draft_if_empty(&mut self, draft: ComposerDraft) {
         if self.draft.is_empty() && !draft.is_empty() {
             self.draft = draft;
-            self.caret_to_end = true;
+            self.draft_replaced = true;
         }
     }
 
-    /// The next typed character must follow the text that came back.
+    /// The next typed character must follow the text that came back, and Undo
+    /// must not bring the draft before it into the field.
     pub(super) fn place_caret_after_restored_text(&mut self, ctx: &egui::Context, text_edit_id: Id) {
-        if std::mem::take(&mut self.caret_to_end) {
+        let replaced = std::mem::take(&mut self.draft_replaced);
+        if replaced {
+            forget_undo(ctx, text_edit_id);
+        }
+        if std::mem::take(&mut self.caret_to_end) || replaced {
             set_cursor_to_end(ctx, text_edit_id, &self.draft.text);
         }
     }

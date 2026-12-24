@@ -2903,6 +2903,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      before the banner **Stopped prompt kept aside** shows. Click
      **Swap into draft** and type `x`.
      Result: the `x` is at the end of the stopped prompt.
+  4. Do step 3 again, but press `Ctrl+Z` (macOS: `Cmd+Z`) in place of `x`.
+     Result: the field shows the stopped prompt, and `ab` stays in the banner.
 - **CV-274** Check the arrow keys in the command list and the model list
   (`CONV-275`).
   1. Put the pointer above the composer, where the command list opens. Do not

@@ -132,6 +132,8 @@ pub struct ComposerWidgetState {
     last_panel_state: Option<PanelAgentState>,
     /// The app put a draft back. The editor has the caret of the empty field.
     caret_to_end: bool,
+    /// Another draft came into the field, so the undo steps are not its own.
+    draft_replaced: bool,
     /// Clear stale send refusals when a model switch ends.
     last_model_change_pending: bool,
     /// Text and attachments to restore if a submit aborts before all writes finish.
@@ -215,6 +217,7 @@ impl ComposerWidgetState {
             submit_error: None,
             last_panel_state: None,
             caret_to_end: false,
+            draft_replaced: false,
             last_model_change_pending: false,
             last_submitted_draft: None,
             deliveries: delivery::Deliveries::new(),
@@ -429,13 +432,12 @@ impl ComposerWidgetState {
     }
 
     fn apply_recovery_event(&mut self, event: RecoveryEvent) {
-        // A swap can leave the caret of the other draft in the middle of this one.
-        let place_caret = self.draft.is_empty() || matches!(event, RecoveryEvent::Swap);
+        let replaces = self.draft.is_empty() || matches!(event, RecoveryEvent::Swap);
         let draft = std::mem::take(&mut self.draft);
         let stash = std::mem::take(&mut self.recovery_stash);
         let outcome = transition_recovery(RecoveryState { draft, stash }, event);
-        self.caret_to_end |= place_caret;
         self.draft = outcome.state.draft;
+        self.draft_replaced |= replaces && !self.draft.is_empty();
         self.recovery_stash = outcome.state.stash;
         for entry in outcome.push_history {
             self.history.push(entry);
