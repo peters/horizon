@@ -24,14 +24,14 @@ use crate::reader::live_status::is_live_status_line;
 use crate::reader::permission::is_prompt_option_line_in_list;
 use crate::reader::wrap::compute_wrap_info;
 
-use super::codex_status_rows::wrapped_status_start;
+use super::codex_status_rows::{rows_below_ruled_box, wrapped_status_start};
 use super::tail::{is_agent_empty_prompt, is_agent_footer_hint};
 use super::{full_row_band_bg, is_dim_placeholder};
 
 /// Maximum number of lines walked upward when locating a Codex composer box or
 /// popup above the footer.
 const MAX_CODEX_COMPOSER_SCAN_LINES: usize = 64;
-const MAX_CODEX_FOOTER_ROWS: usize = 6;
+pub(super) const MAX_CODEX_FOOTER_ROWS: usize = 6;
 const MAX_CODEX_POPUP_SCAN_LINES: usize = 28;
 const MAX_CODEX_QUEUED_SCAN_LINES: usize = 16;
 
@@ -377,6 +377,9 @@ fn is_codex_welcome_command_row(trimmed: &str) -> bool {
 }
 
 fn strip_codex_footer_rows(terminal_slice: &[TerminalLine], plain_slice: &[String], tail: usize) -> (usize, bool) {
+    if let Some(start) = rows_below_ruled_box(terminal_slice, plain_slice, tail) {
+        return (start, true);
+    }
     let mut cut = tail;
     let mut dropped = false;
     let mut seen_non_empty = 0usize;
@@ -503,7 +506,7 @@ fn locate_banded_composer(
 }
 
 /// Detector B: Codex v0.174 paired `───` horizontal-rule composer box.
-fn locate_bordered_composer(
+pub(super) fn locate_bordered_composer(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
     end: usize,

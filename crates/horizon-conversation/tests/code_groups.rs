@@ -148,6 +148,32 @@ fn a_code_comment_with_a_rule_stays_in_its_block() {
     );
 }
 
+/// A known limit: Claude Code draws the same rows for one block with an empty row in its code.
+#[test]
+fn two_code_blocks_with_only_a_blank_row_between_them_are_one_block() {
+    let define = "  \x1b[0;38;5;12mdef\x1b[0m \x1b[0;38;5;3mwater\x1b[0m():";
+    let pass = "      \x1b[0;38;5;12mpass\x1b[0m";
+    let water = "  \x1b[0;38;5;12mreturn\x1b[0m water()";
+    let intro = "\x1b[0;38;2;255;255;255m●\x1b[0m Use these two parts:";
+    assert_eq!(
+        outline(&document(&screen(&[intro, "", define, pass, "", water]))),
+        [
+            "text:Use these two parts:",
+            "code:def water():\n    pass\n\nreturn water()"
+        ]
+    );
+    let sentence = "  The second part goes at the end of the file:";
+    assert_eq!(
+        outline(&document(&screen(&[intro, "", define, pass, "", sentence, "", water]))),
+        [
+            "text:Use these two parts:",
+            "code:def water():\n    pass",
+            "text:The second part goes at the end of the file:",
+            "code:return water()"
+        ]
+    );
+}
+
 #[test]
 fn colored_sentences_and_lists_are_not_code() {
     let reply = "\x1b[0;38;2;255;255;255m●\x1b[0m The colors of the theme mark names in the text:\n\
