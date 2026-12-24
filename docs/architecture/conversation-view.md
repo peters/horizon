@@ -3638,6 +3638,14 @@ The conversation view has a text field below the conversation.
     the id of an end message has other text, the selection stays only while its
     range still has the selected text. In all other cases the selection ends.
     Then no other text shows it, and `Ctrl+C` is an interrupt again.
+  - The view does this search only when a new document comes and there is a
+    selection. A frame with the same document does not start it. For streamed
+    output, the search reads the two end messages and the message before each
+    of them. When an end message is not at its id with its text, the search
+    reads each loaded message one time for that document. The release of a page
+    with an end message is such a case. The next document is then cheap again.
+    With 16 older pages (2,901 messages), an optimized build needs less than
+    1 microsecond for a streamed update and 0.3 milliseconds for such a release.
 
   Limits: new output that replaces all loaded messages at once ends the
   selection. A new document that has a message equal to an old one can keep the
@@ -5534,8 +5542,12 @@ Only a click on a link character can send the target to the application.
 Run `cargo nextest run -p horizon-ui -p horizon-core -- selection copy_text`
 and [CV-257 to CV-259 and CV-262](../testing/procedures/conversation-view.md).
 `conversation_view::selection::tests::each_painted_word_copies_as_itself` has a
-block of each kind. It fails when the view paints a label that the walk
-of the document does not know, or the opposite. Boundary case: a selection
+block of each kind. `each_painted_label_is_a_run_of_its_block` compares all
+labels with the walk of the document, with open and with closed tool calls. It
+fails when the view paints a label that the walk does not know, or the
+opposite. An open run with one background notice is one of its blocks.
+`streamed_text_does_not_search_the_document_for_the_selection` has 3,000 loaded
+messages and gives the limits of the search. Boundary case: a selection
 whose two ends are out of view still copies its full text, and the agent gets no
 byte. Failure case: with no selection, the same shortcut in an empty field gives
 the agent one interrupt. The same result applies when a clear or a new start of

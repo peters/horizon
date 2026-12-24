@@ -107,6 +107,13 @@ pub(super) fn finish_view(ui: &Ui, text_of: impl Fn(Range<TextPoint>) -> String)
     let mut settled = None;
     with_window(ui.ctx(), |window| {
         let Some(pass) = window.pass.take() else { return };
+        #[cfg(test)]
+        {
+            let labels = pass.labels.iter();
+            window.painted = labels
+                .map(|label| (label.start, label.galley.text().to_owned()))
+                .collect();
+        }
         let Some(chosen) = window.chosen.as_mut().filter(|chosen| chosen.view == pass.view) else {
             return;
         };
@@ -213,6 +220,9 @@ struct Window {
     owner_painted: bool,
     on_screen: bool,
     copy: Option<String>,
+    /// Place and text of each label of the last pass.
+    #[cfg(test)]
+    painted: Vec<(TextPoint, String)>,
 }
 
 struct Chosen {

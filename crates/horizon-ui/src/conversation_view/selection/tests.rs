@@ -10,9 +10,10 @@ use horizon_conversation::{
     QuestionFocus, QuestionReviewAnswer, ToolCall,
 };
 
+use super::super::cache::{content_hash_count, reset_content_hash_count};
 use super::super::tests::{plain, test_ctx};
 use super::super::{ConversationView, ConversationViewOptions};
-use super::has_selected_text;
+use super::{has_selected_text, with_window};
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
@@ -227,6 +228,8 @@ fn every_kind_of_block() -> Vec<BlockBody> {
             // The row shows the first line also while the run is closed.
             preview: vec!["ended".to_owned(), "windlass".to_owned()],
         }]),
+        BlockBody::Divider("Conversation cleared".to_owned()),
+        BlockBody::QuestionsWaiting(2),
         BlockBody::Question(Question {
             title: "tidal".to_owned(),
             prompt: Some("upwind".to_owned()),
@@ -437,6 +440,86 @@ fn a_selection_ends_when_one_of_its_messages_moved_and_the_other_is_gone() {
     scene.select("Evening tide", "Night tide");
     scene.show_history(&[message(40, "Evening tide"), message(44, "Harbour rules")], 1);
     assert_eq!(scene.copy(), None);
+}
+
+/// The painter and the walk of the document agree on the text of each block, open and closed.
+#[test]
+fn each_painted_label_is_a_run_of_its_block() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    for (open, lane_rows) in [(true, true), (true, false), (false, true), (false, false)] {
+        let options = ConversationViewOptions {
+            expand_tool_runs_by_default: open,
+            lane_rows,
+            ..ConversationViewOptions::default()
+        };
+        let mut scene = Scene::new(every_kind_of_block(), options);
+        let anchor = scene.rect_of("anchor").center();
+        scene.click(anchor, Modifiers::NONE);
+        let painted = with_window(&scene.ctx, |window| std::mem::take(&mut window.painted));
+        for block in &scene.doc.blocks {
+            let runs = horizon_core::block_text_runs(block, lane_rows, open);
+            let labels: Vec<_> = painted.iter().filter(|(place, _)| place.block == block.id).collect();
+            let state = format!("open {open}, lane rows {lane_rows}: {:?}", block.body);
+            for (place, text) in &labels {
+                let run = runs
+                    .get(place.run)
+                    .unwrap_or_else(|| panic!("no run for {text:?}, {state}"));
+                let from_place: String = run.text.chars().skip(place.offset).collect();
+                assert!(
+                    from_place.starts_with(text.as_str()),
+                    "{text:?} is not in {from_place:?}, {state}"
+                );
+            }
+            for (index, run) in runs.iter().enumerate() {
+                let is_painted = labels.iter().any(|(place, _)| place.run == index);
+                assert!(is_painted, "{:?} is not painted, {state}", run.text);
+            }
+        }
+    }
+}
+
+/// A full history of 16 pages, a selection and streamed text at the end.
+#[test]
+fn streamed_text_does_not_search_the_document_for_the_selection() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut blocks: Vec<Block> = (0..3_000)
+        .map(|n| message(n, &format!("Watch {n} is quiet. {}", "The tide is low. ".repeat(20))))
+        .collect();
+    let mut scene = Scene::new(Vec::new(), ConversationViewOptions::default());
+    scene.show_history(&blocks, 1);
+    scene.select("Watch 2998", "Watch 2998");
+    reset_content_hash_count();
+    scene.frame(Vec::new());
+    assert_eq!(content_hash_count(), 0, "a frame without a new document");
+
+    let hashes_of = |scene: &mut Scene, ends: [u64; 2], blocks: &[Block]| {
+        let doc = ConversationDocument::from_parts(true, blocks.to_vec(), None, 99, Vec::new());
+        reset_content_hash_count();
+        let ends = ends.map(BlockId::new);
+        let found = scene.view.virtual_list.selection_successors(ends, &doc, || false);
+        assert_eq!(found, Some(ends));
+        content_hash_count()
+    };
+    blocks[2_999] = message(2_999, "Watch 2999 is quiet. The tide is low. Then");
+    assert_eq!(hashes_of(&mut scene, [0, 2_998], &blocks), 2, "one for each end");
+    assert_eq!(
+        hashes_of(&mut scene, [2_998, 2_999], &blocks),
+        3,
+        "and the message before the one that grows"
+    );
+    let all = hashes_of(&mut scene, [5, 2_998], &blocks[200..]);
+    assert!(
+        (2_800..2_810).contains(&all),
+        "{all}: one search on the update that releases an end"
+    );
+
+    scene.show_history(&blocks[200..], 2);
+    blocks[2_999] = message(2_999, "Watch 2999 is quiet. The tide is low. Then it comes");
+    assert!(hashes_of(&mut scene, [5, 2_998], &blocks[200..]) <= 4, "a released end");
+    assert!(
+        hashes_of(&mut scene, [5, 2_998], &blocks[400..]) <= 4,
+        "the next released page"
+    );
 }
 
 /// The view releases old pages at the end of the transcript and loads them again one by one.

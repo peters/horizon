@@ -307,8 +307,9 @@ impl VirtualListState {
         let stays = if ends.iter().zip(&found).any(has_other_message) {
             holds_text()
         } else {
-            // The document can release a message and still be the same one.
-            (0..self.slots.len()).any(|old| successors.find(old).is_some())
+            // The document can release a message and still be the same one. A page goes from the
+            // old end, so the newest message answers this without a search through all the text.
+            (0..self.slots.len()).rev().any(|old| successors.find(old).is_some())
         };
         stays.then_some(ends)
     }
