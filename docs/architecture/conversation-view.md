@@ -2601,6 +2601,16 @@ the single S3 scroll-anchor path (`CONV-69`):
   from the live end on each update could prevent the view from reaching
   older messages.
 
+  While the agent prints its transcript again, the live tail can start or
+  end exactly at the saved message. A saved neighbour is then not loaded,
+  and the view cannot tell the message from a copy. Do not record that
+  line as searched. If you do, a gap that opens there looks searched, and
+  the view goes past the message to the start of the history. The next
+  contiguous part holds the neighbours and decides the line. A line that
+  a complete search decided stays decided, also when a later tail starts
+  there. Thus a streaming home does not start the search again on each
+  update, and the search for a message that is gone ends (`CONV-304`).
+
   A match in the live tail clears this range. New output can move that
   message into the gap before an older page holds it. If the gap can
   contain the message, the view releases the pages and searches the gap

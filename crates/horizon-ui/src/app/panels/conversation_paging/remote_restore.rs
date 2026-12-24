@@ -8,6 +8,10 @@
 //! in an older page that the view keeps. A scroll or a jump by the person also ends it, and so
 //! does `RESTORE_LIMIT`, for a new transcript that never gets the message.
 //!
+//! The search for a message that is gone ends by itself: a contiguous part decides each match in
+//! it, a decided line is not searched again, and the view asks for no page above the first line
+//! of the history.
+//!
 //! Frames that do not show the mirrored document, such as the terminal mirror of a lost
 //! connection, move the view without the person. The first frame with the mirrored document
 //! starts the same restore from the last reading position.
@@ -116,7 +120,7 @@ pub(super) fn drive(
                 view.follow_new_tail();
                 ui.ctx().request_repaint();
             }
-            searched_lines(restore.searched_lines, snap, render_doc)
+            searched_lines(restore.searched_lines, &restore.position, snap, render_doc)
         };
     }
     view.paging_state_mut().remote_restore = Some(restore);
@@ -201,26 +205,47 @@ fn restore_to_start(
 /// last search is still in the tail. A tail that jumped past that block can have skipped lines,
 /// so the searched lines then start again at the tail. The loaded older pages add to the
 /// searched lines when no unsearched line is between them.
+///
+/// A match with a saved neighbour outside its loaded part is not searched yet: the live tail can
+/// start or end exactly at the message. The range leaves that line out, so a gap that opens there
+/// is searched once more. The next contiguous part holds the neighbours and decides the match.
 fn searched_lines(
     last: Option<(u64, u64)>,
+    position: &ReadingPosition,
     snap: &RemoteConversationSnapshot,
     render_doc: &ConversationDocument,
 ) -> Option<(u64, u64)> {
     let (Some(first), Some(newest)) = (render_doc.blocks.first(), render_doc.blocks.last()) else {
         return last;
     };
-    let (first, newest) = (first.id.line(), newest.id.line());
+    let (first, mut newest) = (first.id.line(), newest.id.line());
     // Without a hole, the document is one part from its first line to the live end.
-    let (older_end, tail_first) = snap
-        .history_hole_line()
-        .zip(snap.tail_first_line())
-        .unwrap_or((first, first));
+    let hole = snap.history_hole_line().zip(snap.tail_first_line());
+    let (older_end, tail_first) = hole.unwrap_or((first, first));
     let mut from = match last {
         Some((from, last_newest)) if tail_first <= last_newest => from.min(tail_first),
         _ => tail_first,
     };
     if older_end >= from {
         from = from.min(first);
+    }
+    // The divider that marks a hole is in neither part.
+    let blocks = &render_doc.blocks;
+    let older = &blocks[..blocks.partition_point(|block| hole.is_some() && block.id.line() < older_end)];
+    let tail = &blocks[blocks.partition_point(|block| block.id.line() < tail_first)..];
+    for (part, end) in [(older, tail_first), (tail, u64::MAX)] {
+        for index in position.undecided_matches(part) {
+            let line = part[index].id.line();
+            // An earlier search with all neighbours already ruled this line out.
+            if last.is_some_and(|(from, newest)| (from..=newest).contains(&line)) {
+                continue;
+            }
+            match part.get(index + 1) {
+                Some(next) => from = from.max(next.id.line()),
+                None if end == u64::MAX => newest = line.saturating_sub(1),
+                None => from = from.max(end),
+            }
+        }
     }
     Some((from, newest))
 }
@@ -373,5 +398,74 @@ mod tests {
         assert!(!lost_older_page(live, &snap, &tail));
         output.is_at_bottom = true;
         assert!(record(Some(live), &tail, &snap, &output).is_none());
+    }
+
+    fn block(line: u64) -> Block {
+        Block {
+            id: BlockId::new(line),
+            body: BlockBody::Divider(format!("Section {line}")),
+        }
+    }
+
+    /// Snapshot and document of the live tail `tail` with the older lines `older` and the start
+    /// of the gap between them.
+    fn loaded(
+        older: &[u64],
+        gap: Option<u64>,
+        tail: &[u64],
+    ) -> (RemoteConversationSnapshot, Arc<ConversationDocument>) {
+        let doc = |blocks: Vec<Block>| Arc::new(ConversationDocument::from_parts(true, blocks, None, 7, vec![]));
+        let mut snap = RemoteConversationState::new().snapshot();
+        snap.has_more_above = true;
+        snap.history_gap_start = gap;
+        snap.status = RemoteConversationStatus::Document(doc(tail.iter().copied().map(block).collect()));
+        let hole = gap.map(|line| Block {
+            id: BlockId::new(line),
+            body: BlockBody::Divider("Gap".into()),
+        });
+        let blocks = older.iter().copied().map(block);
+        let render_doc = doc(blocks.chain(hole).chain(tail.iter().copied().map(block)).collect());
+        (snap, render_doc)
+    }
+
+    #[test]
+    fn sync_away_view_searches_a_gap_again_when_the_tail_started_at_the_message() {
+        let whole = loaded(&[], None, &[1, 2, 3, 4, 5, 6]).1;
+        let search = |last, line, (snap, doc): (RemoteConversationSnapshot, Arc<ConversationDocument>)| {
+            let position = ReadingPosition::capture(&whole, BlockId::new(line), 0.5).expect("message");
+            assert!(position.resolve_loaded(&doc, true).is_none());
+            let lines = searched_lines(last, &position, &snap, &doc);
+            (lines, hole_needs_search(&snap, lines))
+        };
+
+        // The tail starts at the message, or directly above it. The gap then opens there.
+        for edge in [3, 4] {
+            let (lines, _) = search(None, 4, loaded(&[], None, &(edge..=8).collect::<Vec<_>>()));
+            assert_eq!(lines, Some((5, 8)), "tail from line {edge}");
+            let (_, again) = search(lines, 4, loaded(&(1..edge).collect::<Vec<_>>(), Some(edge), &[7, 8, 9]));
+            assert!(again, "tail from line {edge}");
+        }
+        // The tail ends at the message, and the next tail starts there.
+        let (lines, _) = search(None, 4, loaded(&[], None, &[1, 2, 3, 4]));
+        assert_eq!(lines, Some((1, 3)));
+        assert_eq!(search(lines, 4, loaded(&[], None, &[4, 5])).0, Some((5, 5)));
+        // An older page ends at the message, below a gap that an earlier search ruled out.
+        assert!(search(Some((5, 8)), 4, loaded(&[1, 2, 3, 4], Some(5), &[7, 8])).1);
+    }
+
+    #[test]
+    fn sync_away_view_keeps_a_gap_that_a_search_with_all_neighbours_ruled_out() {
+        // The recorded message has the text of section 4, but a different message above it.
+        let mut position =
+            ReadingPosition::capture(&loaded(&[], None, &[1, 2, 3, 4, 5, 6]).1, BlockId::new(4), 0.5).expect("message");
+        position.before ^= 1;
+        let (snap, doc) = loaded(&[], None, &[1, 2, 3, 4, 5, 6]);
+        let lines = searched_lines(None, &position, &snap, &doc);
+        assert_eq!(lines, Some((1, 6)));
+        // The tail now starts at the copy. The earlier search decided it, so nothing starts again.
+        let (snap, doc) = loaded(&[0, 1], Some(2), &[4, 5, 6, 7]);
+        let lines = searched_lines(lines, &position, &snap, &doc);
+        assert_eq!(lines, Some((0, 7)));
+        assert!(!hole_needs_search(&snap, lines));
     }
 }

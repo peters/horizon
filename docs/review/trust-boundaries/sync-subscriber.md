@@ -1441,7 +1441,10 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   for an earlier start of the tail preserves the newer extent. A reply
   for a line that the view did not request leaves the original timeout
   in force and cannot trigger an immediate retry. The limit of one open
-  request per panel still applies. The view keeps the fingerprints of the message
+  request per panel still applies. A match at the edge of the live tail
+  is undecided and can cause one more search of the gap (`CONV-304`). A
+  home that moves its tail from copy to copy can repeat this only until
+  the 90 seconds end. The view keeps the fingerprints of the message
   and its predecessor in memory, including on the frame that completes a
   restore. It never sends them to the home or writes them to a file.
   A fallback between frames can remove the page that held the message.
