@@ -14,6 +14,7 @@ use super::super::test_support::{
 mod answer_once;
 mod attachment_thumbnails;
 mod background_shell;
+mod card_click;
 mod codex_queue;
 mod composer_column;
 mod copy_selection;

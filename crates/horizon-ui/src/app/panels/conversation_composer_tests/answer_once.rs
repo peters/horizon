@@ -152,10 +152,7 @@ fn a_question_without_choices_gets_no_answer_until_its_choices_are_painted() {
     let _ = wait_for_conversation(&ctx, &mut app, id, "the choices", |conv| {
         active_question(conv.current().as_deref()).is_some_and(|question| !question.options.is_empty())
     });
-    // The field has the number keys of the card, and the click on the title took them away.
-    let out = frame(&ctx, &mut app, Vec::new());
-    let field = find_text_rect(&out, "Or write your own answer").expect("the field is painted");
-    let _ = click_at(&ctx, &mut app, field.center());
+    let _ = frame(&ctx, &mut app, Vec::new());
     press(&ctx, &mut app, Key::Num1);
     assert_eq!(
         take_writes(&writes),

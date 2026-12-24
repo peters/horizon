@@ -161,6 +161,27 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   `a_key_for_the_terminal_does_not_answer_the_card_that_replaces_it`,
   `the_terminal_view_keeps_the_keyboard_that_the_person_gave_to_it` and step
   CV-251 of the procedure.
+- **A click on a card leaves the keyboard in its field (`CONV-253`).** Decision:
+  when the field has keyboard focus, a click on a question card, a permission
+  card or a docked draft does not take the focus from the field. This includes
+  a click on the title, the text and the empty space. Reason: `egui` takes the
+  focus from a field when a click ends beside that field. The press of the click
+  gave the focus to the field, and the end of the same click took it away. No
+  field and no program got the next key, so a digit did not answer the card,
+  and the person had to click the field. The rule is in one place,
+  `click_claims_field`, and it reads the frame in which the click ends. It does
+  not ask for the focus in each frame. Limits: a click on the transcript, on the
+  **Terminal** tab, on a popup or on another text field moves the focus as
+  before. A click on **Send**, **Stop** or the model name does not give the focus to
+  a field that did not have it. The checks are
+  `a_digit_answers_the_question_after_a_click_on_its_text`,
+  `a_digit_answers_the_permission_after_a_click_on_its_text`,
+  `sync_a_digit_answers_the_mirrored_question_after_a_click_on_its_text`,
+  `a_docked_draft_keeps_the_keyboard_after_a_click_beside_its_text`,
+  `a_click_outside_the_card_takes_the_keyboard_from_the_field`,
+  `a_text_selection_that_ends_on_the_card_stays`,
+  `the_field_does_not_take_the_keyboard_after_ctrl_escape_or_from_find` and step
+  CV-253 of the procedure.
 - One exception applies on an away device. The home sends no document while a
   permission prompt or a question form is open. The panel then shows the
   terminal with that prompt, and one letter can choose an option. If the field

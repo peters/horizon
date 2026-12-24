@@ -24,7 +24,7 @@ use super::composer::{
     composer_inner_horizontal_bounds, show_conversation_composer,
 };
 use super::images::{PanelComposerAttachmentImageCache, resolve_composer_attachment_thumbs};
-use super::input::{order_field_keys, primary_press_inside};
+use super::input::{click_claims_field, order_field_keys, primary_press_inside};
 use super::live_state::{inactive_mirror_state, panel_process_life_and_alt_screen};
 use crate::conversation_composer::enter_order::OpenCard;
 use crate::conversation_composer::{self, ComposerFrameLayout, ComposerLayoutInput, ComposerWidgetState, FieldText};
@@ -264,8 +264,8 @@ fn show_docked_composer(
         composer.hide_in_fallback(ui.ctx());
         return FallbackComposer::Plain;
     }
-    let clicked_composer =
-        composer_active && input.pointer_interactive && primary_press_inside(ui, plan.composer_outer_rect);
+    let click_claims = click_claims_field(ui, plan.composer_outer_rect, composer.has_focus(ui.ctx()));
+    let clicked_composer = composer_active && input.pointer_interactive && click_claims;
     if clicked_composer && !composer.wants_focus() && !composer.has_focus(ui.ctx()) {
         composer.request_focus();
     }
