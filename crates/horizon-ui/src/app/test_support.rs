@@ -148,9 +148,19 @@ pub(in crate::app) fn settle_startup_background_work(
     conversation_panels: &[PanelId],
     mut step_frame: impl FnMut(&mut HorizonApp),
 ) {
+    // Horizon looks for new requests at a fixed interval for as long as it runs. With slow frames, a look is
+    // in progress after almost each frame, so complete it before the check.
+    let mut step_frame = |app: &mut HorizonApp| {
+        step_frame(app);
+        app.settle_browser_host_io();
+    };
     let deadline = Instant::now() + SETTLE_LIMIT;
     let mut gate_checked_at_settings_req: Option<u64> = None;
     loop {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for startup background work to settle"
+        );
         step_frame(app);
         if conversation_panels_settled(app, conversation_panels) && startup_background_work_settled(app) {
             assert!(
@@ -217,10 +227,6 @@ pub(in crate::app) fn settle_startup_background_work(
             enter_idle_rest(app);
             return;
         }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for startup background work to settle"
-        );
         std::thread::yield_now();
     }
 }

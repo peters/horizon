@@ -30,6 +30,15 @@ random on a slow machine, although the application is correct.
 - The frames that wait for a worker move the time of egui by 1/60 second each.
   On a slow computer they pass the synthetic time of the test. The next quiet
   frame then set the time back, and an animation did not end.
+- Horizon looks for new requests some times each second on the real clock, for
+  as long as it runs. When a frame takes 100 ms, the wait for the end of the
+  start finds such a look in progress again and again, and does not end.
+- The Enter that follows the text of a prompt goes out 250 real milliseconds
+  later. When a test examines the text after some slow frames, it reads the
+  correct Enter too.
+- A test holds the news of a home back with a simulated slow link, and does some
+  steps before the news arrives. With a delay of 300 ms, one frame on a busy
+  computer can be longer than the delay.
 
 ## Decision
 
@@ -50,8 +59,14 @@ a wakeup from another value that the program shows first.
 - Do not mix two clocks. Hold the real clock of a retry when the frames have a
   synthetic time, and never set the time of egui back. The retry rule has its own
   tests with its own clock.
-- A limit for the start of the application only stops a test that hangs. Make it
-  much longer than the start takes on a busy computer.
+- Hold the clock of the delayed Enter (`TestClock`) when a test examines only the
+  text of a prompt.
+- Work that comes back at a fixed interval is not a part of the start. Complete
+  it after each frame, before the test examines that the start has ended.
+- When a test must act before news arrives, make the delay of the news much
+  longer than the steps of the test: `slow_link` uses 1 second.
+- A limit for the start of the application only stops a test that hangs. It is
+  not a repair for a wait that does not end.
 - To prove that a frame does not wait for a lock, hold the lock for much longer
   than all frames can take, and examine that it is still held after them.
 - For the number of wakeups, wait until the worker is idle, then examine the
@@ -79,5 +94,6 @@ sends a wakeup.
 | Normal case, a missing picture and a narrower panel | All tests pass. | `cargo nextest run -p horizon-ui -- picture_placeholder_settles scroll_anchor_transitions_settle` |
 | Boundary case, quiet frames that take 9 seconds: for this check only, add a sleep of 300 ms at the start of `run_idle_step` | All tests pass. | the same command |
 | Boundary case, a long wait for a worker: for this check only, run 120 more frames at the end of `wait_for_panels_settled` | All tests pass. | the same command |
+| Boundary case, slow frames: for this check only, add a sleep of 150 ms at the start of `run_app_frame_with_input` in `app/test_support.rs` | All tests pass. | `cargo nextest run -p horizon-ui -j 100 -- conversation_composer_tests` |
 | Boundary case, a busy computer: run the full group of tests while 350 busy loops run | All tests pass. | `cargo nextest run -p horizon-ui -j 32 -- conversation_composer_tests` |
 | Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |

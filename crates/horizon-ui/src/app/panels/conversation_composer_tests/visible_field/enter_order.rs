@@ -78,6 +78,7 @@ fn an_empty_preedit_does_not_hold_enter_back() {
     for events in [vec![enter()], vec![preedit(), enter()], vec![enter(), preedit()]] {
         let shown = format!("{events:?}");
         let (_temp, ctx, mut app) = app_with_flag(true);
+        let _clock = TestClock::new(&ctx);
         let (id, writes) = add_capturing_panel(
             &mut app,
             PanelKind::Claude,
@@ -189,6 +190,7 @@ fn an_answer_and_enter_of_one_frame_do_not_choose_an_option() {
     let question = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
     for (start, rest) in [("", "fig"), ("fi", "g")] {
         let (_temp, ctx, mut app) = app_with_flag(true);
+        let _clock = TestClock::new(&ctx);
         let (id, writes) = add_capturing_panel(
             &mut app,
             PanelKind::Claude,
