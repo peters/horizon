@@ -122,7 +122,6 @@ pub(crate) struct Sender {
     /// Until this segment is acknowledged, further losses belong to the same event.
     recovery_end: u64,
     is_setup: bool,
-    was_cut_in_setup: bool,
 
     last_gap: Option<GapWindow>,
     delivered: VecDeque<Parcel>,
@@ -151,7 +150,6 @@ impl Sender {
             round_trip_ns: 0,
             recovery_end: 0,
             is_setup: false,
-            was_cut_in_setup: false,
             last_gap: None,
             delivered: VecDeque::new(),
         }
@@ -176,7 +174,6 @@ impl Sender {
         self.advance(now_ns);
         self.path.change(conditions);
         if conditions.frozen {
-            self.was_cut_in_setup |= self.is_setup;
             self.packets.clear();
             self.acknowledgements.clear();
         }
@@ -196,20 +193,9 @@ impl Sender {
         self.send(false);
     }
 
-    /// Returns whether the end of the stream is the last item and is not delivered.
-    pub(crate) fn holds_end(&self) -> bool {
-        matches!(
-            self.segments.back(),
-            Some(Segment {
-                payload: Some(Payload::End(_)),
-                ..
-            })
-        )
-    }
-
-    /// Returns whether an outage took a packet of the connection setup.
-    pub(crate) const fn was_cut_in_setup(&self) -> bool {
-        self.was_cut_in_setup
+    /// Returns whether the sender has no answer yet to its connection setup.
+    pub(crate) const fn is_in_setup(&self) -> bool {
+        self.is_setup
     }
 
     /// Takes the next payload that the receiver has at `now_ns`.
@@ -351,7 +337,6 @@ impl Sender {
                 }
             }
             Err(Loss::Outage(gap)) => {
-                self.was_cut_in_setup |= self.is_setup;
                 if let Some(segment) = self.segment_mut(index) {
                     segment.gap = gap.or(segment.gap);
                 }

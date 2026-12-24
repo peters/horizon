@@ -178,7 +178,7 @@ impl Connection {
     /// Connects to the target when the setup of the client arrives there.
     fn open_upstream(&self, link: &Link, target: SocketAddr) -> Option<&TcpStream> {
         let arrived = self.wait_for(link, Direction::Up, |lane, now_ns| {
-            // No packet of a client that gave up in an outage ever reaches the target.
+            // No packet of a client that gave up before its connection was open reaches the target.
             if lane.is_given_up() {
                 return Step::Ready(false);
             }

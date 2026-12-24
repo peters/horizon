@@ -63,6 +63,11 @@ impl Path {
         if conditions.frozen || conditions.profile != self.conditions.profile {
             self.line_free_ns = 0;
         }
+        // A freeze takes the packets on their way, so later ones have nothing to overtake.
+        if conditions.frozen {
+            self.last_arrival_ns = 0;
+            self.last_answer_ns = 0;
+        }
         self.conditions = conditions;
     }
 
@@ -187,5 +192,25 @@ mod tests {
         assert_eq!(path.carry(1_500 * MS, 10), Ok(1_600 * MS));
         assert_eq!(path.answer(950 * MS), None);
         assert_eq!(path.answer(1_500 * MS), Some(1_600 * MS));
+    }
+
+    #[test]
+    fn a_packet_after_a_freeze_does_not_wait_for_packets_that_the_freeze_took() {
+        let profile = NetworkProfile {
+            delay_ms: 100,
+            rate_down_kbit: Some(200),
+            ..ProfileName::Clean.profile()
+        };
+        let mut path = path(profile);
+        let link = *path.conditions();
+        for _ in 0..20 {
+            path.carry(0, 1_448).expect("no loss");
+        }
+        assert_eq!(path.answer(1_000 * MS), Some(1_100 * MS));
+        path.change(Conditions { frozen: true, ..link });
+        path.change(link);
+        // 1514 bytes take 60.56 ms at 200 kbit/s.
+        assert_eq!(path.carry(10 * MS, 1_448), Ok(170_560_000));
+        assert_eq!(path.answer(10 * MS), Some(110 * MS));
     }
 }

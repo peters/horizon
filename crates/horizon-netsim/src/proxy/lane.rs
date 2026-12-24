@@ -33,6 +33,7 @@ pub(super) struct Lane {
     piece_bytes: usize,
     byte_limit: usize,
     held_bytes: usize,
+    given_up: bool,
     closed: bool,
 }
 
@@ -49,6 +50,7 @@ impl Lane {
             piece_bytes: piece_bytes(conditions.profile, direction),
             byte_limit: byte_limit(conditions.profile, direction),
             held_bytes: 0,
+            given_up: false,
             closed: false,
         }
     }
@@ -79,13 +81,18 @@ impl Lane {
     }
 
     /// Sends the end of the stream after the last byte.
+    ///
+    /// A client that ends only its own direction still wants its data at the target, and the
+    /// setup tries again after an outage. The client is gone when it ends in a freeze, or when
+    /// it resets a connection that is not open: then no packet of it follows.
     pub(super) fn push_end(&mut self, now_ns: u64, how: Shutdown) {
         self.sender.push(now_ns, Payload::End(how));
+        self.given_up |= self.sender.is_in_setup() && (self.is_frozen() || how == Shutdown::Both);
     }
 
-    /// Returns whether the client left before a packet of its connection setup arrived.
-    pub(super) fn is_given_up(&self) -> bool {
-        self.sender.was_cut_in_setup() && self.sender.holds_end()
+    /// Returns whether the client left before its connection was open.
+    pub(super) const fn is_given_up(&self) -> bool {
+        self.given_up
     }
 
     /// Takes the next item that the receiver has now.
@@ -133,7 +140,7 @@ fn byte_limit(profile: NetworkProfile, direction: Direction) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::ProfileName;
+    use crate::profile::{GapSchedule, ProfileName};
 
     const MS: u64 = 1_000_000;
 
@@ -228,8 +235,26 @@ mod tests {
         assert_eq!(lane.room(), Step::Ready(MAX_PIECE_BYTES));
     }
 
+    /// Takes all items up to the end of the stream and returns their times in milliseconds.
+    fn all_until_end(lane: &mut Lane, mut now_ns: u64) -> Vec<(u64, Payload)> {
+        let mut seen = Vec::new();
+        while !matches!(seen.last(), Some((_, Payload::End(_)))) {
+            let payload = next(lane, &mut now_ns);
+            seen.push((now_ns / MS, payload));
+        }
+        seen
+    }
+
+    fn request_at(at_ms: u64) -> Vec<(u64, Payload)> {
+        vec![
+            (at_ms, Payload::Open),
+            (at_ms, Payload::Data(b"request".to_vec())),
+            (at_ms, Payload::End(Shutdown::Write)),
+        ]
+    }
+
     #[test]
-    fn a_client_that_leaves_in_an_outage_never_opened_its_connection() {
+    fn a_client_that_leaves_in_a_freeze_never_opened_its_connection() {
         let link = on(slow(120));
         let mut lane = Lane::new(Conditions { frozen: true, ..link }, Direction::Up, 1, 0);
         assert!(!lane.is_given_up());
@@ -237,11 +262,62 @@ mod tests {
         assert!(lane.is_given_up());
 
         let mut lane = Lane::new(link, Direction::Up, 1, 0);
+        lane.push_data(0, b"request".to_vec());
         lane.push_end(MS, Shutdown::Write);
         assert!(!lane.is_given_up());
-        let mut now_ns = MS;
-        assert_eq!(next(&mut lane, &mut now_ns), Payload::Open);
-        assert_eq!(next(&mut lane, &mut now_ns), Payload::End(Shutdown::Write));
-        assert_eq!(now_ns, 300 * MS);
+        assert_eq!(all_until_end(&mut lane, MS), request_at(300));
+    }
+
+    #[test]
+    fn a_half_close_in_a_planned_gap_reaches_the_target_after_the_gap() {
+        let link = Conditions {
+            gap: Some(GapSchedule::new(10_000, 500)),
+            ..on(slow(120))
+        };
+        // The gap from 10000 to 10500 ms takes the first setup packet. The next one leaves at 10950 ms.
+        let mut lane = Lane::new(link, Direction::Up, 1, 9_950 * MS);
+        lane.push_data(10_100 * MS, b"request".to_vec());
+        lane.push_end(10_100 * MS, Shutdown::Write);
+        assert!(!lane.is_given_up());
+        assert_eq!(all_until_end(&mut lane, 10_100 * MS), request_at(11_250));
+    }
+
+    #[test]
+    fn a_half_close_outside_a_freeze_reaches_the_target_after_the_freeze() {
+        let link = on(slow(120));
+        // The setup starts again at 1000 ms.
+        for end_ms in [10, 600] {
+            let mut lane = Lane::new(link, Direction::Up, 1, 0);
+            if end_ms == 10 {
+                lane.push_data(10 * MS, b"request".to_vec());
+                lane.push_end(10 * MS, Shutdown::Write);
+            }
+            lane.change(50 * MS, Conditions { frozen: true, ..link });
+            lane.change(500 * MS, link);
+            if end_ms == 600 {
+                lane.push_data(600 * MS, b"request".to_vec());
+                lane.push_end(600 * MS, Shutdown::Write);
+            }
+            assert!(!lane.is_given_up(), "end at {end_ms} ms");
+            assert_eq!(all_until_end(&mut lane, 600 * MS), request_at(1_300));
+        }
+    }
+
+    #[test]
+    fn a_reset_before_the_connection_is_open_never_reaches_the_target() {
+        let link = Conditions {
+            gap: Some(GapSchedule::new(10_000, 500)),
+            ..on(slow(120))
+        };
+        for reset_ms in [9_960, 10_100, 10_700] {
+            let mut lane = Lane::new(link, Direction::Up, 1, 9_950 * MS);
+            lane.push_end(reset_ms * MS, Shutdown::Both);
+            assert!(lane.is_given_up(), "reset at {reset_ms} ms");
+        }
+
+        // The setup packet has its answer at 200 ms, so the client has an open connection.
+        let mut lane = Lane::new(on(slow(120)), Direction::Up, 1, 0);
+        lane.push_end(200 * MS, Shutdown::Both);
+        assert!(!lane.is_given_up());
     }
 }

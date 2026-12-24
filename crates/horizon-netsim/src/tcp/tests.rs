@@ -223,7 +223,6 @@ fn the_receiver_gets_each_byte_in_order_and_then_the_end() {
         bench.push(0, piece);
     }
     bench.sender.push(0, Payload::End(Shutdown::Write));
-    assert!(bench.sender.holds_end());
 
     let mut arrivals = bench.arrivals();
     assert!(arrivals.is_sorted_by_key(|parcel| parcel.decision.depart_ns));
@@ -238,7 +237,6 @@ fn the_receiver_gets_each_byte_in_order_and_then_the_end() {
         })
         .collect();
     assert_eq!(received, sent);
-    assert!(!bench.sender.holds_end());
 }
 
 #[test]
@@ -249,14 +247,14 @@ fn a_connection_setup_takes_one_round_trip_before_the_data() {
     assert_eq!(arrivals[0].payload, Payload::Open);
     assert_eq!(arrivals[0].decision.depart_ns, 300 * MS);
     assert_eq!(arrivals[1].decision.depart_ns, 300 * MS);
-    assert!(!bench.sender.was_cut_in_setup());
+    assert!(!bench.sender.is_in_setup());
 }
 
 #[test]
 fn a_connection_setup_in_an_outage_tries_again_after_one_second() {
     let mut bench = Bench::build(quiet(100), 1, Sender::connect);
     bench.freeze(50, true);
-    assert!(bench.sender.was_cut_in_setup());
+    assert!(bench.sender.is_in_setup());
     bench.push(60, b"a");
     bench.freeze(1_500, false);
     // The setup starts at 0, 1000 and 2000 ms.

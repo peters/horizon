@@ -1,7 +1,7 @@
 //! Behavior of a link that a caller makes dead, silent or different while it runs.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -159,6 +159,38 @@ fn a_client_that_gave_up_in_a_freeze_never_reaches_the_target() {
     let (client, server) = open_pair(&proxy, &target);
     assert_carries(&client, &server, b"second");
     assert_eq!(proxy.stats().connections, 1);
+}
+
+#[test]
+fn a_request_with_a_half_close_after_a_freeze_reaches_the_target() {
+    let (proxy, target) = start_proxy(ProfileName::Clean.profile());
+    proxy.freeze();
+    let mut client = TcpStream::connect(proxy.local_addr()).expect("connect");
+    wait_until("the connection", || proxy.connection_counts().live == 1);
+    proxy.unfreeze();
+    client.write_all(b"request").expect("send");
+    client.shutdown(Shutdown::Write).expect("half-close");
+
+    client.set_read_timeout(Some(SOON)).expect("read timeout");
+    let answer = std::thread::spawn(move || {
+        let mut answer = Vec::new();
+        client.read_to_end(&mut answer).map(|_| answer)
+    });
+    target.set_nonblocking(true).expect("nonblocking");
+    let mut accepted = None;
+    wait_until("the target", || {
+        accepted = target.accept().ok();
+        accepted.is_some()
+    });
+    let (mut server, _) = accepted.expect("accepted");
+    server.set_nonblocking(false).expect("blocking");
+    server.set_read_timeout(Some(SOON)).expect("read timeout");
+    let mut request = Vec::new();
+    server.read_to_end(&mut request).expect("receive");
+    assert_eq!(request, b"request");
+    server.write_all(b"answer").expect("send");
+    drop(server);
+    assert_eq!(answer.join().expect("client").expect("receive"), b"answer");
 }
 
 #[test]
