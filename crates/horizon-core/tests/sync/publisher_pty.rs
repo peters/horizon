@@ -20,17 +20,17 @@ use horizon_sync_protocol::{
 use tungstenite::client::client_with_config;
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
-type Ws = WebSocket<TcpStream>;
+pub(crate) type Ws = WebSocket<TcpStream>;
 type ViewPair = (Ws, PanelMirrorState);
 
-const fn ms(val: u64) -> Duration {
+pub(crate) const fn ms(val: u64) -> Duration {
     Duration::from_millis(val)
 }
 
-struct FaultProxy(SocketAddr, Arc<(AtomicBool, Mutex<Vec<TcpStream>>)>);
+pub(crate) struct FaultProxy(pub(crate) SocketAddr, Arc<(AtomicBool, Mutex<Vec<TcpStream>>)>);
 
 impl FaultProxy {
-    fn start(target: SocketAddr) -> Self {
+    pub(crate) fn start(target: SocketAddr) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind proxy");
         let addr = listener.local_addr().expect("proxy addr");
         let inner = Arc::new((AtomicBool::new(false), Mutex::new(Vec::new())));
@@ -55,7 +55,7 @@ impl FaultProxy {
         Self(addr, inner)
     }
 
-    fn set_down(&self, down: bool) {
+    pub(crate) fn set_down(&self, down: bool) {
         self.1.0.store(down, Ordering::Release);
         if down {
             for s in self.1.1.lock().expect("lock").drain(..) {
@@ -65,12 +65,12 @@ impl FaultProxy {
     }
 }
 
-fn issue(hub: &HubHandle, id: &str, role: DeviceRole, node: &str) -> String {
+pub(crate) fn issue(hub: &HubHandle, id: &str, role: DeviceRole, node: &str) -> String {
     let res = hub.with_store(|s| s.issue_device(id, id, role, node, unix_now_ms()));
     res.expect("issue").bearer_token.to_string()
 }
 
-fn connect_client(addr: SocketAddr, token: &str, id: &str, role: DeviceRole) -> Ws {
+pub(crate) fn connect_client(addr: SocketAddr, token: &str, id: &str, role: DeviceRole) -> Ws {
     let stream = TcpStream::connect(addr).expect("tcp");
     let _ = (stream.set_nodelay(true), stream.set_read_timeout(Some(ms(35))));
     let req = build_bearer_ws_request(&format!("ws://{addr}/sync"), token).expect("req");
@@ -83,12 +83,16 @@ fn connect_client(addr: SocketAddr, token: &str, id: &str, role: DeviceRole) -> 
     ws
 }
 
-fn send_env(ws: &mut Ws, payload: EnvelopePayload) {
+pub(crate) fn send_env(ws: &mut Ws, payload: EnvelopePayload) {
     let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
     ws.send(Message::Binary(bytes.into())).expect("send");
 }
 
-fn recv_until(ws: &mut Ws, to: Duration, mut pred: impl FnMut(&EnvelopePayload) -> bool) -> Option<EnvelopePayload> {
+pub(crate) fn recv_until(
+    ws: &mut Ws,
+    to: Duration,
+    mut pred: impl FnMut(&EnvelopePayload) -> bool,
+) -> Option<EnvelopePayload> {
     let deadline = Instant::now() + to;
     while Instant::now() < deadline {
         match ws.read() {
@@ -130,7 +134,7 @@ fn spawn_shell(boot: &str) -> Terminal {
     .expect("spawn pty")
 }
 
-fn start_pub(proxy_addr: SocketAddr, tok_node: &str) -> SyncPublisher {
+pub(crate) fn start_pub(proxy_addr: SocketAddr, tok_node: &str) -> SyncPublisher {
     let url = format!("ws://{proxy_addr}/sync");
     let mut cfg = SyncPublisherConfig::new(&url, tok_node, "dev-node", "node-a", "Node A");
     (cfg.ping_interval, cfg.silence_timeout, cfg.poll_interval) = (ms(250), ms(5_000), ms(15));
