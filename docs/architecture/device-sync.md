@@ -2665,7 +2665,8 @@ Enter:
 - A wrong Enter can approve an action of the agent. The home writes the Enter
   only when it knows these four facts directly before the write:
   1. The input field shows exactly the text of this input, or the one placeholder
-     that stands for it. Only the white space of a text can be different, because
+     that stands for it. A message with nothing but pictures has one placeholder
+     for each picture. Only the white space of a text can be different, because
      the agent wraps it.
   2. No prompt, question or overlay opened after the text.
   3. The same program runs in the same terminal.
@@ -2730,14 +2731,28 @@ shows that the agent got the full text. When the home cannot know the first
 condition, or when the placeholder has no number, the home does not type the text.
 
 **Pictures without words.** An away device writes a message with files as the
-quoted paths of the files. For a message with nothing but pictures, Claude Code
-shows `[Image #1] [Image #2]`, one placeholder for each path. Codex shows the
-placeholder for one path, and the text for more than one path. The home accepts
+quoted paths of the files. For a message with nothing but pictures, an agent shows
+one placeholder for each path, for example `[Image #1] [Image #2]`. The home accepts
 the exact text, or as many placeholders as the message has paths and nothing else.
-The number in the placeholder is a counter of the agent, so it shows nothing about
-the picture. An agent also reads a picture before it shows it. So the terminal must
-get no other input in the 10 seconds before this paste, and the home waits up to 10
-seconds for the placeholders.
+An agent reads a picture before it shows it. So the terminal must get no other input
+in the 10 seconds before this paste. The home then waits up to 10 seconds for the
+placeholders. The two programs with this function read the paths in different ways:
+
+- Claude Code makes a picture of each path in one paste. The number in its
+  placeholder counts the pictures of the session. It shows nothing about the
+  picture, so the home accepts each number.
+- Codex makes a picture of a paste only when the full paste is one path. It keeps a
+  paste with two paths as text, and the model then gets no picture. So the home gives
+  Codex one paste for each path, all in one write (`placeholder::one_paste_each`).
+  The size limits of a text apply to each path and not to the message.
+- Codex counts the pictures of each message from 1. Its field must show `[Image #1]`
+  to `[Image #n]` in this order. A different number means that the message has a
+  picture of somebody else.
+- When Codex makes a picture of only some of the paths, the home writes no Enter and
+  gives `NotSubmitted`. It does not paste a path again.
+- The home also divides such a message for Codex when it has no `submit`. The device
+  sends the Enter as the next input, and that Enter keeps its rule. The home does not
+  change a paste of the Terminal view or a message with words.
 
 **Programs and texts without a proof.** The home answers before it types. The
 device waits for each such answer. So the home tells the device when the
@@ -2765,7 +2780,8 @@ answer is the same for each message of a panel.
   without words.
 - A shorter text with a character that the terminal can join with its neighbor or
   change.
-- A shorter text that needs more than one third of the rows of the terminal.
+- A shorter text that needs more than one third of the rows of the terminal. For
+  pictures without words in Codex, the home measures each path alone.
 - A text with a line break for a program that did not ask for bracketed paste.
 - A hook prompt that waits for an answer.
 - An input field that the home cannot read at this moment.
@@ -2832,6 +2848,16 @@ from the home. If that paste has the same count as the long text of the device, 
 home can take one placeholder for the other. The Enter then sends the two texts.
 The same is possible for a picture that the agent reads for more than 10 seconds.
 The mirror of a desktop still sends two inputs.
+
+Codex shows a sent message with pictures without the paths of the pictures. So the
+conversation has `[Image #1] [Image #2]` and no picture cards for a message of only
+pictures. This is the same for one picture. An older reader also made such a message a
+part of the reply above it, for one picture too. The reader now gives it to the person
+(`CONV-73`).
+
+With a model that takes no pictures, Codex keeps the paths as text in its input field.
+This is the exact text, so the message goes out with its Enter. The model then gets the
+paths and no picture.
 
 The home knows the question of a named digit only from the screen. When the agent asks
 the same question again, the new form takes the digit. A review has the same title for
@@ -4045,6 +4071,17 @@ and the scenario for one input in
   use the recorded placeholders of the same two programs.
   `sync_pictures_without_words_wait_after_the_start_of_the_terminal` shows that the
   start of the home counts as an input.
+- Two or more pictures in Codex:
+  `sync_codex_gets_one_paste_for_each_picture_of_a_message_without_words` compares
+  the bytes. `sync_ten_pictures_of_codex_get_their_enter_in_a_low_terminal` and
+  `sync_pictures_of_codex_are_provable_in_any_number_when_each_path_is` show that the
+  size limits apply to each path.
+  `sync_pictures_of_codex_stay_without_their_enter_behind_other_placeholders` shows no
+  Enter when a picture is absent, when a path stayed text or when a number is
+  different. `sync_pictures_of_codex_with_an_enter_of_its_own_are_one_paste_each_too`
+  covers the message as two inputs.
+  `sync_other_pastes_with_pictures_go_to_codex_as_they_are` covers the pastes that the
+  home does not change. `codex_sent_pictures` has the sent messages in the conversation.
 - No wrong Enter: `sync_submitted_enter_never_reaches_a_prompt_that_opened_after_the_text`,
   `sync_submitted_enter_waits_for_no_prompt_that_only_the_hook_knows`,
   `sync_submitted_enter_stays_out_after_an_input_of_somebody_else`,

@@ -207,7 +207,8 @@ fn start(
     if shown != Shown::Text && !was_empty {
         return Err(Untyped::unavailable(NO_PROOF_TEXT));
     }
-    let Some(typed) = terminal.write_input_if_untouched(count, bytes) else {
+    let one_by_one = placeholder::one_paste_each(kind, text);
+    let Some(typed) = terminal.write_input_if_untouched(count, one_by_one.as_deref().unwrap_or(bytes)) else {
         return Err(if terminal.is_live() {
             Untyped::refused(SAME_MOMENT)
         } else {
@@ -326,6 +327,16 @@ fn pasted_text(input: &ClientInput) -> Option<(&[u8], &str)> {
     (!text.trim().is_empty() && !text.contains('\x1b')).then_some((bytes, text))
 }
 
+/// The bytes of a message without its Enter that has nothing but pictures, for an agent that needs one paste for each.
+/// The Terminal view types what the person pasted, so nothing changes there.
+pub(super) fn one_paste_for_each_picture(
+    input: &ClientInput,
+    panel: Option<&SyncPanelRegistration>,
+) -> Option<Vec<u8>> {
+    let (_, text) = pasted_text(input).filter(|_| !input.direct_terminal_input)?;
+    placeholder::one_paste_each(agent_kind_from_sync_panel(panel?.summary.kind)?, text)
+}
+
 pub(super) fn time_left(input: &ClientInput, now_ms: u64) -> Duration {
     let life = u64::from(effective_client_input_ttl_ms(input));
     Duration::from_millis(input.created_at_ms.saturating_add(life).saturating_sub(now_ms))
@@ -414,6 +425,11 @@ fn expected_form(
     unfolded: UnfoldedPaste,
     (rows, columns): (usize, usize),
 ) -> Option<Shown> {
+    if placeholder::one_paste_each(kind, text).is_some() {
+        // The limits are those of one paste, so each path must keep them, and their sum has none.
+        let is_picture = |path| expected_form(kind, path, unfolded, (rows, columns)) == Some(Shown::Pictures);
+        return text.split(' ').all(is_picture).then_some(Shown::Pictures);
+    }
     let message = text.trim();
     let has_only_pictures = placeholder::pictures(kind, text).is_some();
     let words = if unfolded.keeps_paths_before_words {
@@ -598,7 +614,6 @@ mod tests {
             assert!(!is_provable_in(AgentKind::Agy, &text, SIZE), "{text:?}");
         }
         for text in [
-            [one; 40].join(" "),
             format!("{one} "),
             format!("{one} '/home/sample/inbox/list.pdf'"),
             format!("{one}\nCheck the picture"),
@@ -612,6 +627,26 @@ mod tests {
         ] {
             assert!(!is_provable_in(AgentKind::Claude, &text, SIZE), "{text:?}");
             assert!(!is_provable_in(AgentKind::Codex, &text, SIZE), "{text:?}");
+        }
+    }
+
+    /// Codex gets each path as a paste of its own and shows a short placeholder for it. So the limits of one paste are
+    /// for each path, and not for their sum.
+    #[test]
+    fn sync_pictures_of_codex_are_provable_in_any_number_when_each_path_is() {
+        let low = (24, 80);
+        let path = |name: &str| format!("'/home/sample/{}/{name}.png'", "a".repeat(170));
+        let ten = (0..10).map(|n| path(&n.to_string())).collect::<Vec<_>>().join(" ");
+        assert_eq!(ten.len(), 1919, "each path has 191 characters");
+        assert_eq!(form_in(AgentKind::Codex, &ten, low), Some(Shown::Pictures));
+        assert_eq!(form_in(AgentKind::Claude, &ten, low), None);
+        assert_eq!(form_in(AgentKind::Claude, &ten, SIZE), None);
+
+        for one in [path(&"b".repeat(300)), path("\u{e000}")] {
+            for text in [format!("{one} {ten}"), format!("{ten} {one}")] {
+                assert_eq!(form_in(AgentKind::Codex, &one, low), None, "{one:?}");
+                assert_eq!(form_in(AgentKind::Codex, &text, low), None, "with {one:?}");
+            }
         }
     }
 

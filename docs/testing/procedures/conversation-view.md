@@ -370,6 +370,14 @@ that names the design.
   10. Send one short prompt and wait for the reply.
       Result: the panel changes to Conversation view. The first item is the
       prompt. The line `Model changed to` is not in Conversation view.
+  11. Run `cargo nextest run --locked -p horizon-conversation --test codex_sent_pictures`.
+      Result: all tests pass.
+  12. In Terminal view of the same panel, paste the path of one picture into the
+      input field and press `Enter`. Wait for the reply. Then send a message with
+      two pictures, with one paste for each path. Then send one picture with words
+      after it.
+      Result: Conversation view shows three messages of the person. They start
+      with `[Image #1]`, and each reply is separate from them.
 - **CV-78** Check that hard-newlined wrapped continuation rows stay in their
   parent block whatever leading markers land first, while real Markdown tables,
   lists, quotes, and headings keep their blocks (`CONV-74`):

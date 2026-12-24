@@ -7,6 +7,8 @@
 //!   `BOLD | DIM` (`\x1b[1;2m`) and default foreground on a neutral or default
 //!   background. In a neutral RGB band the marker and text can share an
 //!   explicit neutral foreground, with both attributes reset after the space.
+//!   There, a picture at the start of the text is `[Image #n]` in the accent
+//!   color of the theme.
 //! - Live input boxes render `"›"` alone with `BOLD` only (never `DIM`),
 //!   either inside a neutral shaded band (v0.176+), between paired horizontal
 //!   rules (v0.174), or directly above a Codex footer.
@@ -24,6 +26,7 @@ use crate::reader::live_status::is_live_status_line;
 use crate::reader::permission::is_prompt_option_line_in_list;
 use crate::reader::wrap::compute_wrap_info;
 
+use super::codex_sent_text::has_submitted_text;
 use super::codex_status_rows::{rows_below_ruled_box, wrapped_status_start};
 use super::tail::{is_agent_empty_prompt, is_agent_footer_hint};
 use super::{full_row_band_bg, is_dim_placeholder};
@@ -65,6 +68,18 @@ pub(crate) struct CodexTailTrim {
 /// ambiguous half-drawn frame.
 #[must_use]
 pub(crate) fn is_proved_codex_person_line(plain: &str, terminal_line: &TerminalLine) -> bool {
+    is_proved_codex_person_start(plain, terminal_line, None)
+}
+
+/// The same proof with `next`, the row below. A row that ends inside
+/// `[Image #n]` needs it. A rule that looks at the marker does not, because
+/// the marker of such a row is `BOLD | DIM` in any case.
+#[must_use]
+pub(crate) fn is_proved_codex_person_start(
+    plain: &str,
+    terminal_line: &TerminalLine,
+    next: Option<&TerminalLine>,
+) -> bool {
     let Some(prefix_len) = codex_prompt_prefix_len(plain) else {
         return false;
     };
@@ -86,18 +101,21 @@ pub(crate) fn is_proved_codex_person_line(plain: &str, terminal_line: &TerminalL
         && !is_chromatic_color(chevron_run.bg)
         && !is_chromatic_color(space_run.bg)
         && (chevron_run.fg == TerminalColor::DefaultForeground
-            || is_submitted_rgb_band(terminal_line, chevron_run, prefix_len))
+            || is_submitted_rgb_band(terminal_line, next, chevron_run, prefix_len))
 }
 
-fn is_submitted_rgb_band(line: &TerminalLine, marker: &StyleRun, prefix_len: usize) -> bool {
+fn is_submitted_rgb_band(
+    line: &TerminalLine,
+    next: Option<&TerminalLine>,
+    marker: &StyleRun,
+    prefix_len: usize,
+) -> bool {
     marker.end == prefix_len
         && matches!(marker.fg, TerminalColor::Rgb(..))
         && matches!(marker.bg, TerminalColor::Rgb(..))
         && !is_chromatic_color(marker.fg)
-        && run_at_byte(line, prefix_len).is_some_and(|body| {
-            body.fg == marker.fg && !body.attributes.intersects(CellAttributes::BOLD | CellAttributes::DIM)
-        })
         && full_row_band_bg(line) == Some(marker.bg)
+        && has_submitted_text(line, next, marker)
 }
 
 /// Return `true` when `plain` + `terminal_line` match Codex's live composer
@@ -529,8 +547,10 @@ pub(super) fn locate_bordered_composer(
             return None;
         }
         let prompt_idx = inner[0];
-        let first = trim_spaces(&plain_slice[prompt_idx]);
-        if !first.starts_with('›') || is_proved_codex_person_line(&plain_slice[prompt_idx], &terminal_slice[prompt_idx])
+        let first = &plain_slice[prompt_idx];
+        let next = terminal_slice.get(prompt_idx + 1);
+        if !trim_spaces(first).starts_with('›')
+            || is_proved_codex_person_start(first, &terminal_slice[prompt_idx], next)
         {
             return None;
         }
@@ -858,7 +878,7 @@ fn trim_blanks_ignoring_band(plain_slice: &[String], end: usize) -> usize {
         .map_or(0, |i| i + 1)
 }
 
-fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
+pub(super) fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
     line.runs
         .iter()
         .find(|run| byte_offset >= run.start && byte_offset < run.end)

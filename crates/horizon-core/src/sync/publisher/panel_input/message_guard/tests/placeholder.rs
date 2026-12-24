@@ -27,8 +27,21 @@ impl Folded {
         home.terminal.feed_test_bytes(PASTE_MODE);
         home.wait(LONG_AFTER_START);
         assert_eq!(home.submit(&message(&self.text)), None, "{}", self.placeholder);
-        assert_eq!(home.writes(), paste(&self.text), "{}", self.placeholder);
+        assert_eq!(home.writes(), self.pastes(), "{}", self.placeholder);
         home
+    }
+
+    /// What the agent gets: one paste, or one for each picture in Codex.
+    fn pastes(&self) -> Vec<u8> {
+        if self.kind == PanelKind::Codex && self.placeholder.starts_with("[Image") {
+            one_paste_each(&self.text)
+        } else {
+            paste(&self.text)
+        }
+    }
+
+    fn pastes_and_enter(&self) -> Vec<u8> {
+        [self.pastes(), b"\r".to_vec()].concat()
     }
 
     /// The screen after the paste with `shown` in the input field.
@@ -73,16 +86,30 @@ fn folded() -> [Folded; 4] {
     ]
 }
 
+/// One paste for each path. The blank behind a path stands in the paste of this path.
+fn one_paste_each(paths: &str) -> Vec<u8> {
+    paths.split_inclusive(' ').flat_map(paste).collect()
+}
+
 /// Messages with nothing but pictures.
-fn pictures() -> [Folded; 2] {
+fn pictures() -> [Folded; 3] {
     let one = "'/home/sample/inbox/first.png'";
+    let two = format!("{one} '/home/sample/inbox/second.JPG'");
     [
         Folded {
             kind: PanelKind::Claude,
             before: CLAUDE_EMPTY,
             after: screen!("claude-2-1-357-field-two-pictures"),
             placeholder: "[Image #1] [Image #2]",
-            text: format!("{one} '/home/sample/inbox/second.JPG'"),
+            text: two.clone(),
+        },
+        Folded {
+            kind: PanelKind::Codex,
+            before: CODEX_EMPTY,
+            after: screen!("codex-0-180-0-field-two-pictures"),
+            // The blank between the placeholders has another color.
+            placeholder: "[Image #1]\x1b[0;38;2;224;230;241;48;2;43;47;55m \x1b[0;38;5;6;48;2;43;47;55m[Image #2]",
+            text: two,
         },
         Folded {
             kind: PanelKind::Codex,
@@ -255,7 +282,7 @@ fn sync_long_message_loses_its_enter_to_a_change_after_the_text() {
             assert!(home.pass(SETTLE_TIME / 2).is_empty(), "{}", long.placeholder);
             change(&mut home, long.kind);
             assert_eq!(home.pass(SETTLE_TIME), [not_submitted(detail)], "{}", long.placeholder);
-            assert_eq!(home.writes(), paste(&long.text), "{}", long.placeholder);
+            assert_eq!(home.writes(), long.pastes(), "{}", long.placeholder);
         }
     }
 }
@@ -270,7 +297,7 @@ fn sync_pictures_without_words_get_their_enter_behind_one_placeholder_each() {
             home.show(&sent.showing(shown));
             assert_eq!(home.pass(SETTLE_TIME), [delivered()], "{shown}");
             assert!(home.pass(LONG_AFTER).is_empty(), "{shown} gives one result");
-            assert_eq!(home.writes(), paste_and_enter(&sent.text), "{shown}");
+            assert_eq!(home.writes(), sent.pastes_and_enter(), "{shown}");
         }
     }
 }
@@ -294,8 +321,87 @@ fn sync_pictures_without_words_stay_without_their_enter_behind_another_field() {
                 [not_submitted(NOT_SHOWN)],
                 "{own} is not {shown:?}"
             );
-            assert_eq!(home.writes(), paste(&sent.text), "{own} is not {shown:?}");
+            assert_eq!(home.writes(), sent.pastes(), "{own} is not {shown:?}");
         }
+    }
+}
+
+/// Codex can take only some of the pictures. It also counts the pictures of one message, so another number means that
+/// another picture is in it.
+#[test]
+fn sync_pictures_of_codex_stay_without_their_enter_behind_other_placeholders() {
+    let [_, two, one] = pictures();
+    for (sent, shown) in [
+        (&two, "[Image #1]"),
+        (&two, "[Image #1] '/home/sample/inbox/second.JPG'"),
+        (&two, "'/home/sample/inbox/first.png' [Image #1]"),
+        (&two, "[Image #2] [Image #1]"),
+        (&two, "[Image #2] [Image #3]"),
+        (&two, "[Image #1] [Image #1]"),
+        (&one, "[Image #2]"),
+    ] {
+        let mut home = sent.typed();
+        home.show(&sent.showing(shown));
+        assert_eq!(home.pass(LONG_AFTER), [not_submitted(NOT_SHOWN)], "{shown}");
+        assert_eq!(home.writes(), sent.pastes(), "{shown}");
+    }
+}
+
+/// The paths of ten saved pictures need more rows than a low terminal has. Their placeholders need two.
+#[test]
+fn sync_ten_pictures_of_codex_get_their_enter_in_a_low_terminal() {
+    let folder = "a".repeat(170);
+    let paths = (1..=10)
+        .map(|number| format!("'/home/sample/{folder}/{number}.png'"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut home = Home::new(PanelKind::Codex, &field(PanelKind::Codex, ""));
+    home.terminal.resize_immediately(24, 80, 8, 16);
+    home.terminal.feed_test_bytes(PASTE_MODE);
+    home.wait(LONG_AFTER_START);
+    assert_eq!(home.submit(&message(&paths)), None);
+
+    let placeholders = concat!(
+        "[Image #1] [Image #2] [Image #3] [Image #4] [Image #5] [Image #6] [Image #7]\n",
+        "  [Image #8] [Image #9] [Image #10]"
+    );
+    home.show(&field(PanelKind::Codex, placeholders));
+    assert_eq!(home.pass(SETTLE_TIME), [delivered()]);
+    assert_eq!(home.writes(), [one_paste_each(&paths), b"\r".to_vec()].concat());
+}
+
+/// A device without the field for the Enter sends the pictures and their Enter as two inputs.
+#[test]
+fn sync_pictures_of_codex_with_an_enter_of_its_own_are_one_paste_each_too() {
+    for sent in pictures() {
+        let mut home = Home::new(sent.kind, sent.before);
+        assert_eq!(home.send(&paste(&sent.text)), Ok(()), "{}", sent.placeholder);
+        assert_eq!(home.writes(), sent.pastes(), "{}", sent.placeholder);
+        assert_eq!(home.send(b"\r"), Ok(()), "{}", sent.placeholder);
+        assert_eq!(home.writes(), sent.pastes_and_enter(), "{}", sent.placeholder);
+    }
+}
+
+#[test]
+fn sync_other_pastes_with_pictures_go_to_codex_as_they_are() {
+    let [_, two, _] = pictures();
+    let whole = paste(&two.text);
+    let (start, rest) = whole.split_at(whole.len() - 20);
+    let with_words = paste(&format!("{} Compare the pictures", two.text));
+    for (name, inputs) in [
+        ("a paste of the Terminal view", vec![raw(&whole, true)]),
+        ("a paste in two parts", vec![raw(start, false), raw(rest, false)]),
+        ("pictures with words", vec![raw(&with_words, false)]),
+    ] {
+        let mut home = Home::new(two.kind, two.before);
+        let mut sent = Vec::new();
+        for input in &inputs {
+            assert_eq!(home.input(input), Ok(()), "{name}");
+            if let Some(ClientInputPayload::RawBytes(bytes)) = &input.payload {
+                sent.extend_from_slice(bytes);
+            }
+        }
+        assert_eq!(home.writes(), sent, "{name}");
     }
 }
 

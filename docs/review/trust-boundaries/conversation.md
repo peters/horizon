@@ -402,7 +402,12 @@ workstation. The receiver examines the block again.
   `BOLD | DIM` on a neutral or default background). The marker has the
   default foreground or the same neutral RGB foreground as the start of the
   prompt text. For the RGB form, require a neutral RGB band and a reset of
-  both attributes at the start of the text. A link alone cannot start a turn.
+  both attributes at the start of the text. Whole `[Image #n]` pictures at the
+  start of the text can have another color. The first other text after them must
+  have the color of the marker. If the row cuts the last picture, require its
+  rest at the start of the next row, in the same band and style. A reply can have
+  the same characters, so the characters alone never start a turn. A link alone
+  cannot start a turn.
   Keep numbered `1. ` submitted prompts. Reject `BOLD`-only live drafts and
   chromatic popup highlights. The live RGB exception is confined to the
   shaded tail of a full row with neutral RGB background. Require a bold-only

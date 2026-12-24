@@ -457,8 +457,18 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   Without this form, a submitted prompt can appear as code and lose its link.
   Accept it only on a neutral RGB band. The marker and the start of the text
   must have the same neutral RGB foreground. Both attributes must stop at
-  the start of the text. A live input box with only `BOLD` and a chromatic
-  popup row cannot start a turn. The link itself gives no evidence of submission. After
+  the start of the text. Codex paints a picture as `[Image #n]` in the accent
+  color of its theme. Without a rule for this color, a message that starts with
+  a picture becomes a part of the reply above it. So whole pictures, with `n`
+  from 1, can stand in another color at the start of the text. The first other
+  text after them must have the color of the marker. Codex can break a row at the
+  blank in `[Image #n]`. The row then ends with `[Image`, and at least one
+  whole picture must stand before it. The next row must start with the rest `#n]`
+  in the same band and style. The reader does not compare the accent color with
+  a fixed value, because the theme can change it. The same proof keeps a sent
+  message between two drawn rules apart from the input box of `CONV-303`. A live
+  input box with only `BOLD` and a chromatic popup row cannot start a turn. The
+  link itself gives no evidence of submission. After
   that first row, the submitted turn runs in every color mode until the next row
   that starts something else (an agent marker row, a tool row, a chrome row, or
   the live input box); a blank row never ends a submitted person turn by itself,
@@ -6177,6 +6187,18 @@ Compare incremental reads with a full read after each change.
    with truecolor enabled. Keep the submitted turn, live draft, status and
    repeated queued entries separate. A colored selection, linked row or
    ordinary quote must never identify the live RGB field.
+   `codex_sent_pictures` has the messages with pictures.
+   `a_sent_message_with_pictures_is_one_message_of_the_person` reads two
+   recorded screens of Codex 0.180.0: pictures alone, before words and between
+   words. `the_color_of_a_picture_comes_from_the_theme` changes the band and the
+   accent color. `a_picture_text_without_the_style_of_a_sent_message_is_not_of_the_person`
+   checks the limits, for example a reply with the same characters.
+   `a_picture_that_the_row_cuts_needs_its_rest_in_the_next_row` checks the
+   row that ends with `[Image`.
+   `a_sent_message_with_pictures_is_never_the_input_field` keeps a sent
+   message and the live field apart.
+   `a_sent_message_between_two_rules_is_not_the_input_box` does the same for
+   an input box with a drawn rule above and below it.
    Codex changes the marker of the live field. It shows `»` for the ultra
    effort and `!` for a shell command. Accept these two markers only on
    the neutral RGB band, in bold, with a plain space after them. The shell
