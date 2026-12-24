@@ -99,6 +99,7 @@ fn model_change() -> SyncBoardAction {
             panel_id: PANEL.into(),
             model_id: "claude-opus-5-5".into(),
             effort: "high".into(),
+            ..Default::default()
         })),
     }
 }

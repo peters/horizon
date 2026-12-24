@@ -62,6 +62,7 @@ fn model_change() -> SyncInboundBoardAction {
                 panel_id: "p1".into(),
                 model_id: "model-a".into(),
                 effort: "high".into(),
+                ..Default::default()
             })),
         },
     }

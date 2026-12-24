@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use crate::sanitize::{check_owner, ensure};
 use crate::{
-    AgentEffortOption, AgentModelCatalog, AgentModelOption, MAX_AGENT_BADGE_CHARS, MAX_AGENT_EFFORT_BYTES,
-    MAX_AGENT_MODEL_CATALOGS, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODEL_ID_BYTES, MAX_AGENT_MODELS,
-    MAX_AGENT_NOTICE_CHARS, MAX_LABEL_CHARS, PanelKind, ProtocolValidationError, SetAgentModelAction, sanitize_label,
-    validate_sync_id,
+    AgentEffortOption, AgentModelCatalog, AgentModelOption, AgentModelWait, AgentModelWaitState, MAX_AGENT_BADGE_CHARS,
+    MAX_AGENT_EFFORT_BYTES, MAX_AGENT_MODEL_CATALOGS, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODEL_ID_BYTES,
+    MAX_AGENT_MODELS, MAX_AGENT_NOTICE_CHARS, MAX_LABEL_CHARS, PanelKind, ProtocolValidationError, SetAgentModelAction,
+    SetAgentModelWait, sanitize_label, validate_sync_id,
 };
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -131,8 +131,37 @@ fn sanitize_badge(badge: &mut String, warning: &mut bool) {
     *warning &= !badge.is_empty();
 }
 
+/// The model change that a panel reports, or `None` when a device could not show it: an unknown state, or a model that
+/// the home could not type.
+#[must_use]
+pub fn sanitize_agent_model_wait(wait: Option<AgentModelWait>) -> Option<AgentModelWait> {
+    let mut wait = wait?;
+    let state = AgentModelWaitState::try_from(wait.state).ok()?;
+    if state == AgentModelWaitState::Unspecified || !is_valid_agent_model_id(&wait.model_id) {
+        return None;
+    }
+    if !is_valid_agent_effort(&wait.effort) {
+        wait.effort.clear();
+    }
+    wait.detail = if state == AgentModelWaitState::Failed {
+        sanitize_label(&wait.detail, MAX_AGENT_NOTICE_CHARS)
+    } else {
+        String::new()
+    };
+    Some(wait)
+}
+
 pub(crate) fn validate_set_agent_model(a: SetAgentModelAction) -> VResult<SetAgentModelAction> {
     validate_sync_id(&a.panel_id, "board_action.set_agent_model.panel_id")?;
+    let wait = SetAgentModelWait::try_from(a.wait)
+        .map_err(|_| VErr::InvalidPayload("board_action.set_agent_model.wait"))?;
+    if wait == SetAgentModelWait::KeepCurrent {
+        ensure(
+            a.model_id.is_empty() && a.effort.is_empty(),
+            VErr::InvalidPayload("board_action.set_agent_model.wait"),
+        )?;
+        return Ok(a);
+    }
     ensure(
         is_valid_agent_model_id(&a.model_id),
         VErr::InvalidId("board_action.set_agent_model.model_id"),

@@ -275,6 +275,7 @@ fn sample_board_actions() -> Vec<BoardActionKind> {
             panel_id: "p-1".into(),
             model_id: "gpt-6.2-sol".into(),
             effort: "high".into(),
+            ..Default::default()
         }),
         BoardActionKind::SetBrowserEngine(SetBrowserEngineAction {
             panel_id: "br-1".into(),

@@ -188,6 +188,7 @@ fn set_model_input(panel_id: &str, model_id: &str, effort: &str) -> horizon_sync
                 panel_id: panel_id.into(),
                 model_id: model_id.into(),
                 effort: effort.into(),
+                ..Default::default()
             })),
         })),
         ..ClientInput::default()
@@ -334,4 +335,93 @@ fn panel_summary_keeps_a_valid_model_in_use_and_clears_an_unsafe_one() {
         shown,
         [("claude-opus-5-5", "high"), ("", ""), ("gpt-6.2-astra", ""), ("", "")]
     );
+}
+
+#[test]
+fn set_agent_model_action_can_wait_for_the_agent_or_keep_the_model_in_use() {
+    use horizon_sync_protocol::{BoardActionKind, ClientInputPayload, SetAgentModelAction, SetAgentModelWait};
+    let sent = |model: &str, effort: &str, wait: i32| {
+        let mut input = set_model_input("p-1", model, effort);
+        let Some(ClientInputPayload::BoardAction(board)) = &mut input.payload else {
+            panic!("expected a board action");
+        };
+        board.action = Some(BoardActionKind::SetAgentModel(SetAgentModelAction {
+            panel_id: "p-1".into(),
+            model_id: model.into(),
+            effort: effort.into(),
+            wait,
+        }));
+        input
+    };
+    for (model, effort, wait) in [
+        ("sonnet", "medium", SetAgentModelWait::Now),
+        ("sonnet", "medium", SetAgentModelWait::WhenDone),
+        ("", "", SetAgentModelWait::KeepCurrent),
+    ] {
+        let input = sent(model, effort, wait as i32);
+        let clean = roundtrip(EnvelopePayload::ClientInput(input.clone())).expect("valid action");
+        assert_eq!(clean, EnvelopePayload::ClientInput(input), "{wait:?}");
+    }
+    assert_eq!(horizon_sync_protocol::InputOutcome::Waiting as i32, 10);
+    let wait = ProtocolValidationError::InvalidPayload("board_action.set_agent_model.wait");
+    let model = ProtocolValidationError::InvalidId("board_action.set_agent_model.model_id");
+    for (input, expected) in [
+        (sent("sonnet", "", SetAgentModelWait::KeepCurrent as i32), &wait),
+        (sent("", "high", SetAgentModelWait::KeepCurrent as i32), &wait),
+        (sent("sonnet", "", 3), &wait),
+        (sent("", "", SetAgentModelWait::WhenDone as i32), &model),
+    ] {
+        let err = roundtrip(EnvelopePayload::ClientInput(input)).expect_err("refused");
+        assert_eq!(&validation(err), expected);
+    }
+}
+
+#[test]
+fn panel_summary_keeps_a_model_change_that_a_device_can_show() {
+    use horizon_sync_protocol::{AgentModelWait, AgentModelWaitState, MAX_AGENT_NOTICE_CHARS};
+    let shown = |wait: AgentModelWait| {
+        let EnvelopePayload::NodePublish(mut clean) = roundtrip(EnvelopePayload::NodePublish(NodePublish {
+            node_id: "home-node".into(),
+            catalog_rev: 1,
+            panels: vec![PanelSummary {
+                node_id: "home-node".into(),
+                panel_id: "p-1".into(),
+                workspace_id: "ws-1".into(),
+                name: "Agent".into(),
+                kind: PanelKind::Claude as i32,
+                agent_model_wait: Some(wait),
+                ..PanelSummary::default()
+            }],
+            ..NodePublish::default()
+        }))
+        .expect("publish") else {
+            panic!("expected NodePublish");
+        };
+        clean.panels.remove(0).agent_model_wait
+    };
+    let wait = |model: &str, effort: &str, state: i32, detail: &str| AgentModelWait {
+        model_id: model.into(),
+        effort: effort.into(),
+        state,
+        detail: detail.into(),
+        change_id: 1_766_000_000_000,
+    };
+    let (waiting, failed) = (AgentModelWaitState::Waiting as i32, AgentModelWaitState::Failed as i32);
+
+    let valid = wait("sonnet", "medium", waiting, "");
+    assert_eq!(shown(valid.clone()), Some(valid));
+    let with_reason = wait("sonnet", "", failed, "The agent ended.");
+    assert_eq!(shown(with_reason.clone()), Some(with_reason));
+
+    assert_eq!(
+        shown(wait("sonnet", "Very High", waiting, "not a failure")),
+        Some(wait("sonnet", "", waiting, "")),
+        "an unsafe level and a reason without a failure go away"
+    );
+    let long = shown(wait("sonnet", "", failed, &"x\u{1b}".repeat(1_000))).expect("failure");
+    assert!(long.detail.chars().count() <= MAX_AGENT_NOTICE_CHARS && !long.detail.contains('\u{1b}'));
+
+    assert_eq!(shown(wait("--model x", "", waiting, "")), None);
+    assert_eq!(shown(wait("sonnet", "", AgentModelWaitState::Unspecified as i32, "")), None);
+    assert_eq!(shown(wait("sonnet", "", 6, "")), None, "a state from a newer home");
 }

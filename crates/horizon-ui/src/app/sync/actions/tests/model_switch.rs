@@ -28,6 +28,7 @@ pub(super) fn action(panel_id: &str, model_id: &str, effort: &str) -> SyncSetAge
         panel_id: panel_id.into(),
         model_id: model_id.into(),
         effort: effort.into(),
+        ..Default::default()
     }
 }
 
