@@ -2299,6 +2299,60 @@ queue is full. The bytes that the operating system accepted before a revoke can
 still arrive. During the handshake the socket blocks, with the handshake time
 limit. The wire format does not change.
 
+### 32. Dead and silent links on command (`SYNC-185`)
+
+A link can stop without a close: no packet arrives, and neither side gets an
+error. After a change of the network path, the old connection stays silent, but
+a new connection works. The simulator could only close a connection. It also
+accepted some megabytes from a sender before that sender had to wait, so a slow
+link looked fast to the sender.
+
+**Decision.** `horizon-netsim` can change a running link. The library and the
+standard input of the program have the same commands: `freeze`, `unfreeze`,
+`strand`, `sever`, `stats` and `profile`.
+
+- A freeze passes no byte and closes nothing. A new connection waits. The end of
+  the freeze passes all held bytes in order.
+- A strand makes the present connections silent until the proxy stops. The proxy
+  never passes data on them again, because a stream with a hole is worse than a
+  silent one. New connections work.
+- The proxy does not read from the sender of a silent connection. Thus the
+  buffers of that sender become full, as on a real dead path. A proxy that reads
+  and discards the bytes would hide a blocked write.
+- Each direction holds at most the bytes of one round trip at its rate and
+  64 KiB more. Without a rate, the limit is 4 MiB. The limit of 256 pieces stays.
+- The proxy sets the socket buffers, because the kernel would hold megabytes on
+  loopback. A link with a rate has small buffers, and thus the sender gets room
+  in small steps. A link without a rate has larger buffers for its throughput.
+- On a link with a rate, the receive buffer on macOS is 32 KiB and not 4 KiB. One
+  segment on loopback has about 16 KiB there. With less room than one segment, the
+  sender waits for a timer of 5 seconds, and the link carries only a small part of
+  its rate.
+- The connect to the target runs in the thread of the connection. A failure of
+  the accept call makes a pause of 10 ms. Neither can stop the other connections.
+- The end of standard input does not stop the program, because a service starts
+  without an input.
+
+**Limits.**
+
+- The held bytes leave at the end of a freeze, and not at the next TCP retry.
+- The kernel of the proxy acknowledges bytes until the buffers are full. It also
+  answers keepalive probes. A program that reads the TCP state sees a live link.
+- The connect to the proxy always succeeds. A target gets no connection from a
+  client that closed during a freeze.
+- `sever` sends a normal close, and not a reset.
+- One piece that is on its way to the socket can still arrive after a freeze or
+  a strand.
+- The metrics do not count a freeze as a blackout.
+- On macOS a sender puts more bytes into buffers than on Linux at the same
+  profile. macOS announces a receive window of 326,640 bytes on loopback before
+  the proxy can size the socket. When that window is full, the sender gets almost
+  no room until the receiver has read most of it. At 120 kbit/s that is more than
+  8 seconds. The send buffer of the sender comes in addition, usually 146,988 bytes. Thus a home on macOS shows a longer delay than a home
+  on Linux. Use Linux to measure back pressure.
+- Small socket buffers limit a peer that has a long delay to the proxy. Put the
+  proxy near its two peers.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -2646,6 +2700,30 @@ real link with gaps, do
   `a_websocket_keeps_a_frame_that_the_socket_did_not_accept` and
   `a_websocket_does_not_keep_a_frame_above_its_buffer_limit` fix the rules of
   the WebSocket library that the writer needs.
+
+### Dead and silent links on command (`SYNC-185`)
+
+Run `cargo nextest run -p horizon-netsim` and `NETSIM-05` of
+[the procedure](../testing/procedures/sync-link-simulator.md).
+
+- Normal case: `a_freeze_of_five_seconds_keeps_all_bytes_in_order` compares all
+  bytes after a freeze. `a_strand_silences_the_old_connection_and_serves_a_new_one`
+  shows silence on the old connection and data on a new one.
+  `each_command_has_one_answer_and_the_end_of_input_stops_nothing` sends each command to the
+  program and closes its input.
+- Back pressure: `a_sender_on_a_dead_path_blocks_at_the_byte_limit` offers 8 MiB.
+  `a_sender_on_a_slow_link_gets_room_in_small_steps` measures the bytes before
+  the first wait and the longest pause between two accepted writes. On macOS
+  the limit for the bytes is 512 KiB and not 256 KiB, and no test limits the
+  pause. The limits of decision 32 give the reason.
+  `small_buffers_do_not_make_a_link_slower_than_its_rate` sends 1 MB in each
+  direction and compares the time with the rate.
+- Failure and boundary cases: `a_client_that_gave_up_in_a_freeze_never_reaches_the_target`,
+  `a_sever_closes_a_connection_whose_receiver_does_not_read` and
+  `a_target_that_does_not_answer_holds_no_other_client`.
+- `sync_dead_link_probe_reconnects_on_blackhole_without_losing_or_repeating_input`
+  uses a strand below a real hub, home and away device.
+- No test makes a failure of the accept call that lasts.
 
 ### Browser scroll overlay and CSS viewport input mapping
 

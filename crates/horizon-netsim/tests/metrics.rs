@@ -903,7 +903,7 @@ fn run_rate_limited_phase3_script(step2_profile: NetworkProfile, clock: &Stepped
     wait_until("c4 accepted", || metrics.snapshot().reconnects_seen == 1);
 
     c4.write_all(&vec![6u8; batch_len]).expect("c4 batch 1");
-    wait_until("batch 1 up queued", || proxy3.scheduled_chunks() >= 1);
+    wait_until("batch 1 up queued", || proxy3.scheduled_bytes() == batch_len_u64);
     clock.set_ms(39_250);
     wait_until("batch 1 up delivered", || {
         metrics.snapshot().up.bytes_forwarded == 64 + batch_len_u64
@@ -919,9 +919,11 @@ fn run_rate_limited_phase3_script(step2_profile: NetworkProfile, clock: &Stepped
     });
 
     // Batch 2 at t = 39_500 ms (12,800 B): lands inside gap [46_000, 48_000) -> 48,000 ms.
-    let scheduled_before_b2 = proxy3.scheduled_chunks();
+    let scheduled_before_b2 = proxy3.scheduled_bytes();
     c4.write_all(&vec![7u8; batch_len]).expect("c4 batch 2");
-    wait_until("batch 2 up queued", || proxy3.scheduled_chunks() > scheduled_before_b2);
+    wait_until("batch 2 up queued", || {
+        proxy3.scheduled_bytes() == scheduled_before_b2 + batch_len_u64
+    });
 
     let at_39_5s = proxy3.measurements();
     assert_eq!(at_39_5s.blackout_count, 1);

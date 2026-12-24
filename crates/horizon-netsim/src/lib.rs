@@ -11,7 +11,9 @@
 //!   limits, and periodic radio-style gaps.
 //! - A userspace TCP proxy ([`LinkProxy`]) that requires no root privileges and binds
 //!   to loopback by default.
+//! - Commands ([`ControlCommand`]) that make a running link dead, silent or different.
 
+pub mod control;
 pub mod metrics;
 pub mod model;
 pub mod profile;
@@ -21,6 +23,7 @@ use std::io;
 
 use thiserror::Error;
 
+pub use control::{ControlCommand, answer_line};
 pub use metrics::{
     DelayHistogram, DirectionMeasurement, LinkMeasurements, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot,
 };
@@ -33,7 +36,7 @@ pub use profile::{
     MIN_BLACKOUT_EVERY_SECS, MIN_BLACKOUT_FOR_SECS, MIN_CUSTOM_RATE_KBIT, NetworkProfile, ProfileName,
     format_profile_table,
 };
-pub use proxy::{DEFAULT_LISTEN_ADDR, DEFAULT_SEED, LinkProxy, LinkStats, ProxyConfig};
+pub use proxy::{ConnectionCounts, DEFAULT_LISTEN_ADDR, DEFAULT_SEED, LinkProxy, LinkStats, ProxyConfig};
 
 /// Typed errors returned by `horizon-netsim` operations.
 #[derive(Debug, Error)]
@@ -46,6 +49,12 @@ pub enum NetSimError {
     /// The caller passed an invalid direction name.
     #[error("unknown direction '{0}' (expected 'up' or 'down')")]
     UnknownDirection(String),
+    /// A control line is not one of the commands.
+    #[error("unknown command '{0}' (expected one of: freeze, unfreeze, strand, sever, stats, profile <name>)")]
+    UnknownCommand(String),
+    /// The program could not start the thread that reads the commands.
+    #[error("failed to start the command thread: {0}")]
+    CommandThread(#[source] io::Error),
     /// The proxy could not bind its local listener socket.
     #[error("failed to bind listener on {addr}: {source}")]
     BindListener {
