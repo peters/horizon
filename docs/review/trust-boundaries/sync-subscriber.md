@@ -1160,8 +1160,10 @@ enabled.
   name in the Terminal view.
 - **The result of a message with its Enter (SYNC-204).** The result and its `detail`
   are untrusted text of the home. The desktop shows `detail` as plain text and
-  starts nothing from it. Only `Refused`, `TargetMissing`, `SubmitUnavailable` and
-  `SubmitUnsupported` are a claim that nothing was typed. A result can make the
+  starts nothing from it. Only `Refused`, `TargetMissing`, `RoleDenied`,
+  `SubmitUnavailable` and `SubmitUnsupported` are a claim that nothing was typed. The
+  hub makes the claim `RoleDenied` before a relay, and it keeps no result of a home for
+  that input. A result can make the
   desktop send a message again one time at most: the two last ones start the way
   with two inputs, and a message on that way asks for no `submit`. Each other
   result, a lost result and a changed store never send it again. A home that lies

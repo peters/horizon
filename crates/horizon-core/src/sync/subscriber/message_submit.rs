@@ -107,14 +107,15 @@ impl SyncSubscriber {
             Some(InputOutcome::TargetMissing) => {
                 SyncSubmitResult::NotTyped("The panel is closed on the other device.".to_owned())
             }
+            // The hub gives this result in place of a relay, so the home never got the input.
+            Some(InputOutcome::RoleDenied) => {
+                SyncSubmitResult::NotTyped("This device can view and approve only.".to_owned())
+            }
             Some(InputOutcome::SubmitUnavailable | InputOutcome::SubmitUnsupported) => SyncSubmitResult::TwoInputs,
             Some(InputOutcome::NotSubmitted) => SyncSubmitResult::NotSubmitted(detail()),
-            Some(
-                InputOutcome::Expired
-                | InputOutcome::PromptStale
-                | InputOutcome::RoleDenied
-                | InputOutcome::Unspecified,
-            ) => SyncSubmitResult::Unknown,
+            Some(InputOutcome::Expired | InputOutcome::PromptStale | InputOutcome::Unspecified) => {
+                SyncSubmitResult::Unknown
+            }
         }
     }
 
@@ -268,12 +269,16 @@ mod tests {
                 "",
                 NotTyped("The panel is closed on the other device.".into()),
             ),
+            (
+                InputOutcome::RoleDenied,
+                "",
+                NotTyped("This device can view and approve only.".into()),
+            ),
             (InputOutcome::NotSubmitted, "typed", NotSubmitted("typed".into())),
             (InputOutcome::SubmitUnavailable, "nothing", TwoInputs),
             (InputOutcome::SubmitUnsupported, "nothing", TwoInputs),
             (InputOutcome::Expired, "", Unknown),
             (InputOutcome::PromptStale, "", Unknown),
-            (InputOutcome::RoleDenied, "", Unknown),
             (InputOutcome::Unspecified, "", Unknown),
             (InputOutcome::Waiting, "", Unknown),
         ] {
