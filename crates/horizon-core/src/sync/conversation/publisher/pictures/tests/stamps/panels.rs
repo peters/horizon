@@ -122,9 +122,9 @@ fn picture_request_for_a_held_revision_uses_the_access_rules_of_that_moment() {
         home.wait_for_jobs();
         let out = home.step();
         let chunks = picture_chunks(&out);
-        assert!(!chunks.is_empty());
-        assert_eq!(chunks[0].outcome, expected as i32);
-        assert_eq!(chunks[0].data.is_empty(), !still_allowed);
+        let first = chunks.first().expect("the request gets an answer");
+        assert_eq!(first.outcome, expected as i32);
+        assert_eq!(first.data.is_empty(), !still_allowed);
     }
 }
 
