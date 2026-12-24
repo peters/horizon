@@ -383,6 +383,10 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `InputOutcome::SubmitUnsupported` with detail
   `"home does not take a message and its Enter in one input"`, so the device knows that
   nothing was typed. It then sends each text and its Enter as two inputs.
+- **The question of a digit has no gate.** The hub stores and forwards
+  `ClientInput.question_answer` with its input and does not examine it (`SYNC-190`). An
+  older home drops the name and reads an ordinary digit, as from an older device. The role
+  check for `RawBytes` (`DeviceRole::Full`) stays the same.
 - **The hub keeps input results until the subscriber confirms receipt.**
   On upgrade, the hub clears the delivery flags that the earlier hub set on enqueue.
   On reconnect, it offers retained results for the authenticated device in sequence order.

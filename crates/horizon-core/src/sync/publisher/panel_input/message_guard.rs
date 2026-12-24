@@ -134,7 +134,21 @@ impl OpenMessages {
         self.keep(key, message, now);
     }
 
-    /// Forget the message of `device_id` in `panel_id`, because its Enter went out.
+    /// Read the next input of this device as the own answer to `question`, because its key opened the row.
+    pub(super) fn expect_own_answer(&mut self, key: SenderKey, question: QuestionCardForm, now: Instant) {
+        let message = OpenMessage {
+            stage: Stage::OwnAnswerKey,
+            answer: Some(OwnAnswer {
+                question,
+                started_at: now,
+            }),
+            expires_at: now + MESSAGE_ENTER_WINDOW,
+            tail: Vec::new(),
+        };
+        self.keep(key, message, now);
+    }
+
+    /// Forget the message of `device_id` in `panel_id`, because its Enter or another answer went out.
     pub(super) fn close(&mut self, panel_id: &str, device_id: &str) {
         self.open.remove(&(panel_id.to_owned(), device_id.to_owned()));
     }
@@ -406,7 +420,7 @@ fn verdict(
 
 /// Whether the cursor is on an own-answer row that takes text. The row of Agy is only a button. Its number opens
 /// the text field, and before that text is keys of the form.
-fn row_takes_text(kind: AgentKind, question: QuestionCardForm) -> bool {
+pub(super) fn row_takes_text(kind: AgentKind, question: QuestionCardForm) -> bool {
     question.focus() == QuestionFocus::OwnAnswer && kind != AgentKind::Agy
 }
 

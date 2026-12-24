@@ -9,9 +9,9 @@ const REPLY_LEFT_AFTER_A_KEY: &str =
     "somebody typed in this terminal before the Enter; the reply can still stand in the input field";
 const REPLY_LEFT_BY_THE_SCREEN: &str =
     "the agent changed its screen before the Enter; the reply can still stand in the input field";
-const CLAUDE_QUESTION: &str = screen!("terminal/q1-single-two-options");
-const CLAUDE_TWO_QUESTIONS: &str = screen!("terminal/q4-two-questions");
-const CODEX_FIRST_OF_TWO: &str = screen!("codex-0-179-0-form-first-of-two");
+pub(super) const CLAUDE_QUESTION: &str = screen!("terminal/q1-single-two-options");
+pub(super) const CLAUDE_TWO_QUESTIONS: &str = screen!("terminal/q4-two-questions");
+pub(super) const CODEX_FIRST_OF_TWO: &str = screen!("codex-0-179-0-form-first-of-two");
 const CODEX_OTHER_EMPTY: &str = screen!("codex-0-179-0-form-other-empty");
 const CODEX_OTHER_LINES: &str = screen!("codex-0-179-0-form-other-two-lines");
 /// The question form of a Codex plan. No recording has it, so these rows have the styles of the program.
@@ -251,7 +251,7 @@ fn sync_reply_keeps_its_enter_when_its_text_looks_like_a_prompt() {
 }
 
 /// Each recorded screen of `agent`, with its file.
-fn recorded_screens(agent: &str) -> Vec<(PathBuf, String)> {
+pub(super) fn recorded_screens(agent: &str) -> Vec<(PathBuf, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../horizon-conversation/tests/fixtures");
     let read = |path: &Path| std::fs::read_to_string(path).expect("a recorded file");
     // Only this list tells the agent of a screen in `terminal`.

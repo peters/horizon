@@ -23,6 +23,7 @@ macro_rules! screen {
 mod enter_list;
 mod permission;
 mod placeholder;
+mod question_digit;
 mod reply;
 mod submit;
 

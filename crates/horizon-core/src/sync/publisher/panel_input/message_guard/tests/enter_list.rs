@@ -10,7 +10,7 @@ use horizon_sync_protocol::{BoardAction, BoardActionKind, SetAgentModelAction};
 const ENTER_TIME: Duration = Duration::from_millis(250);
 const JUST_BEFORE: Duration = Duration::from_millis(249);
 const MOMENT: Duration = Duration::from_millis(1);
-const LIST_FULL: &str = "too many messages wait for their Enter; send again in a moment";
+pub(super) const LIST_FULL: &str = "too many messages wait for their Enter; send again in a moment";
 const REPLY_LEFT: &str = "the prompt closed before the Enter; the reply stands in the input field";
 
 fn open_prompt() -> SyncActivePrompt {
@@ -34,7 +34,7 @@ fn reply(input_seq: u64) -> ClientInput {
     }
 }
 
-fn numbered(input_seq: u64, input: ClientInput) -> ClientInput {
+pub(super) fn numbered(input_seq: u64, input: ClientInput) -> ClientInput {
     ClientInput { input_seq, ..input }
 }
 
@@ -45,7 +45,7 @@ pub(super) fn from_device(device_id: &str, input: ClientInput) -> ClientInput {
     }
 }
 
-fn is_held(hold: &Hold) -> bool {
+pub(super) fn is_held(hold: &Hold) -> bool {
     matches!(hold, Hold::Held)
 }
 
@@ -75,7 +75,7 @@ impl Home {
     }
 
     /// Fill the list with replies on other panels.
-    fn fill_the_list(&mut self) {
+    pub(super) fn fill_the_list(&mut self) {
         for input_seq in 1..=MAX_DELAYED_ENTERS as u64 {
             let input = ClientInput {
                 target_panel_id: format!("other-{input_seq}"),

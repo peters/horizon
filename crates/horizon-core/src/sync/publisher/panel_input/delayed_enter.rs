@@ -1,9 +1,11 @@
-//! The Enter that the home writes after a text (SYNC-28, SYNC-183).
+//! The Enter that the home writes after a text (SYNC-28, SYNC-183), and the digit that waits for a drawn screen
+//! (SYNC-190).
 //!
 //! The reply to a prompt and a message with its Enter put their text into the input field first. The Enter follows
 //! after a settle time, because an agent reads an Enter directly behind a paste as a line break. Between the two, the
 //! agent, the person at this computer or another device can change what the Enter does. So each waiting Enter has a
-//! rule that looks at the panel directly before the write, and each one ends with one result for its sender.
+//! rule that looks at the panel directly before the write, and each one ends with one result for its sender. The digit
+//! of a question card that names its question waits in the same list.
 
 use std::time::Instant;
 
@@ -11,6 +13,7 @@ use horizon_conversation::composer::PROMPT_SUBMIT_ENTER_DELAY;
 use horizon_sync_protocol::{ClientInput, InputOutcome, InputStatus};
 
 use super::message_guard::ReplyText;
+use super::question_digit::QuestionDigit;
 use super::text_submit::{LOOK_INTERVAL, TypedMessage};
 use super::{HOLD_FULL_DETAIL, HeldPanelInputs};
 use crate::SyncTerminalHandle;
@@ -25,7 +28,7 @@ const SOMEBODY_TYPED: &str =
 const SCREEN_CHANGED: &str =
     "the agent changed its screen before the Enter; the reply can still stand in the input field";
 
-/// What must be true for the Enter to go out.
+/// What must be true for the Enter or the digit to go out.
 enum EnterRule {
     /// The reply to a prompt: the same prompt is still open, nobody typed after the reply, and in an agent the Enter
     /// still submits the text.
@@ -40,6 +43,8 @@ enum EnterRule {
     },
     /// A message: the input field shows exactly its text.
     Message(TypedMessage),
+    /// A digit without an Enter: the drawn screen shows the question that it names.
+    Digit(QuestionDigit),
 }
 
 /// What one look at the panel decided.
@@ -48,7 +53,7 @@ pub(super) enum Look {
     End(InputOutcome, &'static str),
 }
 
-/// A text that stands in an input field and waits for its Enter.
+/// A text that stands in an input field and waits for its Enter, or a digit that waits for a drawn screen.
 pub(in crate::sync::publisher) struct DelayedEnter {
     device_id: String,
     input_seq: u64,
@@ -81,6 +86,10 @@ impl DelayedEnter {
         Self::new(input, now + LOOK_INTERVAL, EnterRule::Message(message))
     }
 
+    pub(super) fn for_digit(input: &ClientInput, digit: QuestionDigit, next_look: Instant) -> Self {
+        Self::new(input, next_look, EnterRule::Digit(digit))
+    }
+
     fn new(input: &ClientInput, next_look: Instant, rule: EnterRule) -> Self {
         Self {
             device_id: input.device_id.clone(),
@@ -95,9 +104,10 @@ impl DelayedEnter {
         self.input_seq == input.input_seq && self.device_id == input.device_id
     }
 
-    fn look(&mut self, panel: Option<&SyncPanelRegistration>, now: Instant) -> Look {
+    fn look(&mut self, panel: Option<&SyncPanelRegistration>, held: &mut HeldPanelInputs, now: Instant) -> Look {
         match &mut self.rule {
             EnterRule::Message(message) => message.look(panel, now),
+            EnterRule::Digit(digit) => digit.look(panel, held, now),
             EnterRule::Reply {
                 prompt_id,
                 terminal,
@@ -194,7 +204,7 @@ impl HeldPanelInputs {
         }
     }
 
-    /// Write or withhold each Enter that is due, and return one result for each text whose wait ended.
+    /// Write or withhold each Enter and each digit that is due, and return one result for each one whose wait ended.
     pub(in crate::sync::publisher) fn finish_due_enters(
         &mut self,
         now: Instant,
@@ -211,13 +221,14 @@ impl HeldPanelInputs {
                 let mut panels = catalog.panels.iter();
                 panels.find(|panel| panel.summary.panel_id == entry.panel_id)
             });
-            match entry.look(panel, now) {
+            match entry.look(panel, self, now) {
                 Look::Again(at) => {
                     entry.next_look = at;
                     self.delayed_enters.push(entry);
                 }
                 Look::End(outcome, detail) => {
-                    if outcome == InputOutcome::Delivered {
+                    // A digit has no Enter, so the input field keeps its text.
+                    if outcome == InputOutcome::Delivered && !matches!(entry.rule, EnterRule::Digit(_)) {
                         self.messages.note_enter(&entry.panel_id, now);
                         if matches!(entry.rule, EnterRule::Message(_)) {
                             self.messages.close(&entry.panel_id, &entry.device_id);

@@ -37,7 +37,7 @@ use crate::{PanelAgentState, SYNC_PROMPT_LABEL_INPUT, SyncTerminalHandle, field_
 /// Time between two looks at a field that does not show the text yet.
 pub(super) const LOOK_INTERVAL: Duration = Duration::from_millis(50);
 /// An agent shows an input within this time. Until then its field can look empty with a text of somebody in it.
-const DRAW_TIME: Duration = Duration::from_secs(1);
+pub(super) const DRAW_TIME: Duration = Duration::from_secs(1);
 /// An agent reads a picture before it shows it, so this takes longer.
 const PICTURE_LOAD_TIME: Duration = Duration::from_secs(10);
 /// A field that does not show a paste after this time shows something else.
@@ -49,7 +49,7 @@ const EXPIRY_MARGIN: Duration = Duration::from_secs(2);
 const SHORTEST_WAIT: Duration = Duration::from_millis(500);
 
 const NOT_ONE_PASTE: &str = "a message with its Enter must be one complete paste";
-const OTHER_TEXT: &str = "another text is on its way to this input field; send again in a moment";
+pub(super) const OTHER_TEXT: &str = "another text is on its way to this input field; send again in a moment";
 const SAME_MOMENT: &str = "somebody typed in this terminal at the same moment; send again";
 const LAST_MESSAGE_SHOWN: &str = "the input field still shows the last message; send again in a moment";
 
@@ -234,7 +234,7 @@ fn start(
 impl TypedMessage {
     /// Write the Enter when every condition holds, and end without it when one of them cannot hold any more.
     pub(super) fn look(&mut self, panel: Option<&SyncPanelRegistration>, now: Instant) -> Look {
-        let Some(panel) = panel.filter(|panel| self.is_same_terminal(panel)) else {
+        let Some(panel) = panel.filter(|panel| has_terminal(panel, &self.terminal)) else {
             return without_enter(AGENT_ENDED);
         };
         if self.terminal.input_count() != self.typed {
@@ -278,14 +278,6 @@ impl TypedMessage {
         }
     }
 
-    fn is_same_terminal(&self, panel: &SyncPanelRegistration) -> bool {
-        let same = panel
-            .terminal
-            .as_ref()
-            .is_some_and(|terminal| terminal.output_wake.instance_id() == self.terminal.output_wake.instance_id());
-        same && self.terminal.is_live()
-    }
-
     fn stands_in(&self, field: &AgentInputField) -> bool {
         let is_folded_text = |shown: &str| placeholder::stands_for(self.kind, shown, &self.text);
         shows(field, &self.text) || (self.was_empty && field.text().is_some_and(is_folded_text))
@@ -312,6 +304,12 @@ impl TypedMessage {
     }
 }
 
+/// Whether `terminal` runs and is still the terminal of `panel`.
+pub(super) fn has_terminal(panel: &SyncPanelRegistration, terminal: &SyncTerminalHandle) -> bool {
+    let is_same = |own: &SyncTerminalHandle| own.output_wake.instance_id() == terminal.output_wake.instance_id();
+    panel.terminal.as_ref().is_some_and(is_same) && terminal.is_live()
+}
+
 const fn without_enter(detail: &'static str) -> Look {
     Look::End(InputOutcome::NotSubmitted, detail)
 }
@@ -328,7 +326,7 @@ fn pasted_text(input: &ClientInput) -> Option<(&[u8], &str)> {
     (!text.trim().is_empty() && !text.contains('\x1b')).then_some((bytes, text))
 }
 
-fn time_left(input: &ClientInput, now_ms: u64) -> Duration {
+pub(super) fn time_left(input: &ClientInput, now_ms: u64) -> Duration {
     let life = u64::from(effective_client_input_ttl_ms(input));
     Duration::from_millis(input.created_at_ms.saturating_add(life).saturating_sub(now_ms))
 }

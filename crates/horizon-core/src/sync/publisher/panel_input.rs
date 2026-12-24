@@ -29,6 +29,7 @@ mod delayed_enter;
 mod message_guard;
 mod permission_guard;
 mod placeholder;
+mod question_digit;
 mod text_submit;
 mod waiting_questions;
 
@@ -158,8 +159,9 @@ pub(super) struct HeldPanelInputs {
     deferred_board_actions: Vec<DeferredBoardAction>,
     /// Composer messages whose next part must still match the live screen.
     messages: message_guard::OpenMessages,
-    /// Texts that stand in an input field and wait for their Enter.
+    /// Texts that stand in an input field and wait for their Enter, and digits that wait for a drawn screen.
     delayed_enters: Vec<DelayedEnter>,
+    last_digit: Option<question_digit::SentDigit>,
 }
 
 impl HeldPanelInputs {
@@ -776,7 +778,7 @@ fn is_paste_followed_by_enter(prev: &ClientInput, next: &ClientInput) -> bool {
 pub(super) struct PanelInputEvaluation {
     pub(super) outcome: InputOutcome,
     pub(super) detail: Option<String>,
-    /// The text went out and waits for its Enter. The result of the input follows after that.
+    /// The text went out and waits for its Enter, or the digit waits. The result of the input follows after that.
     pub(super) delayed_submit: Option<DelayedEnter>,
 }
 
@@ -848,6 +850,9 @@ pub(super) fn evaluate_panel_input(
     }
     if oc == InputOutcome::Delivered && inp.submit {
         return text_submit::type_message(inp, panel, now_ms, held_inputs, now);
+    }
+    if let Some(evaluation) = question_digit::evaluate(inp, oc, panel, now_ms, held_inputs, now) {
+        return evaluation;
     }
     if oc == InputOutcome::Delivered
         && let Some(detail) = message_guard::refusal(inp, panel, term, held_inputs, now)
