@@ -400,15 +400,18 @@ fn a_plan_change_is_written_in_the_terminal_that_its_option_opens() {
     assert_eq!((view, writes), (PanelView::Terminal, vec![b"3".to_vec()]));
 }
 
-/// A digit is text for the field while the cursor is in it.
+/// A digit is text for the field while the cursor is in it, also when the text of the person hides its name.
 #[test]
 fn a_choice_with_the_cursor_in_the_plan_field_opens_the_terminal_without_a_key() {
     let in_field = CLAUDE_PLAN
         .replace("❯ 1. Yes", "  1. Yes")
         .replace("  3. Tell", "❯ 3. Tell");
-    for option in [Key::Num2, Key::Num3] {
-        let (view, writes) = view_after(&in_field, |ctx, app| send_key(ctx, app, option, Modifiers::NONE));
-        assert_eq!((view, writes), (PanelView::Terminal, Vec::new()));
+    let with_text = in_field.replace("Tell Claude what to change", "use fewer steps");
+    for screen in [in_field, with_text] {
+        for option in [Key::Num2, Key::Num3] {
+            let (view, writes) = view_after(&screen, |ctx, app| send_key(ctx, app, option, Modifiers::NONE));
+            assert_eq!((view, writes), (PanelView::Terminal, Vec::new()), "{screen}");
+        }
     }
 }
 

@@ -114,7 +114,7 @@ impl PermissionPrompt {
     }
 
     /// The label of the plan option that is a text field in Claude Code.
-    pub(crate) const PLAN_CHANGE_LABEL: &str = "tell claude what to change";
+    pub(crate) const PLAN_CHANGE_LABEL: &str = "Tell Claude what to change";
 
     /// Whether the choice of `option` needs the terminal. The last option of a
     /// Claude Code plan does not answer: it moves the cursor to a text field.

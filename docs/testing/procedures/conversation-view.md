@@ -4561,7 +4561,8 @@ board for the run before and the run after.
      Result: the receiver gets one `Ctrl+C` byte.
 
 - **CV-252** Check the option that changes a plan (`CONV-252`).
-  1. Run `cargo nextest run --locked -p horizon-ui -- plan`.
+  1. Run `cargo nextest run --locked -p horizon-ui -- plan` and
+     `cargo nextest run --locked -p horizon-conversation --test prompt_rows`.
      Result: all tests pass.
   2. In an isolated test panel, start Claude Code in an empty test folder. Go
      to plan mode and ask for a plan with two steps.
@@ -4575,7 +4576,12 @@ board for the run before and the run after.
      back to **Conversation** without text and click **Yes, manually approve
      edits**.
      Result: the panel shows the Terminal view again. The field has no digit.
-  6. In the terminal, go to that option with the arrow keys and press `Enter`.
+  6. Write `keep it short` in the field and do not press `Enter`. Go back to
+     **Conversation** and press `2`.
+     Result: the option still has the name **Tell Claude what to change**. The
+     panel shows the Terminal view. The field has only `keep it short`.
+  7. In the terminal, press `Ctrl+U` to remove the text. Go to **Yes, manually
+     approve edits** with the arrow keys and press `Enter`.
      Result: Claude Code starts the work.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).

@@ -5,6 +5,21 @@ use super::body::is_dashed_rule;
 use crate::model::PermissionPrompt;
 use crate::reader::common::trim_spaces;
 
+/// The hint that Claude Code draws below the text field of a plan.
+const CHANGE_FIELD_HINT: &str = "shift+tab to approve with";
+
+/// Gives the text field of a plan its name back. Claude Code draws the text of
+/// the person in the place of the name, so only the hint below it is constant.
+pub(super) fn name_change_field(options: &mut [NumberedOption], tail: &[String]) {
+    if let Some(field) = options.last_mut()
+        && tail[field.line_idx + 1..]
+            .iter()
+            .any(|row| trim_spaces(row).starts_with(CHANGE_FIELD_HINT))
+    {
+        PermissionPrompt::PLAN_CHANGE_LABEL.clone_into(&mut field.label);
+    }
+}
+
 /// Match only the structurally proved Claude Code plan-approval forms so body
 /// text inside a Bash command, diff, or tool payload can never reclassify the
 /// card into Plan approval and rewrite the command as Markdown prose.
@@ -45,7 +60,7 @@ fn has_claude_plan_options(options: &[NumberedOption]) -> bool {
             || lower == "yes, manually approve edits"
             || lower == "yes, auto-accept edits"
             || lower == "no, keep planning"
-            || lower == PermissionPrompt::PLAN_CHANGE_LABEL
+            || lower.eq_ignore_ascii_case(PermissionPrompt::PLAN_CHANGE_LABEL)
             || lower.starts_with("yes, clear context")
             || lower.starts_with("yes, and bypass permissions")
     })

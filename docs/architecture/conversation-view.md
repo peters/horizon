@@ -4140,7 +4140,10 @@ the Terminal view with the keyboard in it. The person writes the change there.
 While the cursor is in that field, a digit is text. Therefore each option of
 that card then shows the Terminal view and writes nothing. The rule needs a
 plan that the reader proves from its frame (`PermissionPromptKind::Plan`) and
-the exact label. The same words in the options of another prompt do not change
+the exact label. Claude Code draws the text of the person in the place of that
+label. Therefore the reader gives the last option of a plan its label back when
+the row `shift+tab to approve with this feedback` is below it. The card does not
+show the text. The same words in the options of another prompt do not change
 the view. The view stays Terminal until the person changes it. A field for the
 change in the Conversation is a possible later step.
 
@@ -5278,7 +5281,9 @@ ticks without a wait, `Escape`, and an away device with a slow link. Then do
 For `CONV-252`, run `cargo nextest run -p horizon-ui -- plan`. The tests choose
 the option with a key and with a click and expect the text of the person in the
 terminal. The boundary cases are a cursor that is in the field already, another
-option of the plan, and the same words in the options of a command. Then do
+option of the plan, and the same words in the options of a command. Run
+`cargo nextest run -p horizon-conversation --test prompt_rows` for the field
+with text, also on two rows, and for a plan without a field. Then do
 `CV-252` in the test procedure.
 
 For `CONV-194`, run

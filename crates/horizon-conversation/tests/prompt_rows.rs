@@ -228,3 +228,62 @@ fn a_space_in_the_code_colour_stays_outside_the_code_of_a_plan() {
         Some("Add a `hello.sh` script and run `sh hello.sh` once.\n`ls` first")
     );
 }
+
+/// The plan form of Claude Code 2.1.358. `rows` are its options and all rows below them.
+fn claude_plan(rows: &str) -> String {
+    let (border, rule) = ("─".repeat(60), "╌".repeat(60));
+    format!(
+        "❯ Plan the pools.\n\n● Updated plan\n  ⎿  /plan to preview\n\n{border}\n Ready to code?\n \
+         Here is Claude's plan:\n\n{rule}\n 1. Visit pool 1.\n 2. Visit pool 2.\n{rule}\n\n{border}\n \
+         Would you like to proceed?\n\n{rows}\n\n ctrl+g to edit in Vim · esc to cancel"
+    )
+}
+
+/// Claude Code shows the text of the person in the place of the name of the option.
+#[test]
+fn the_text_field_of_a_plan_keeps_its_name_when_it_has_text() {
+    const FIRST: &str = "   \x1b[38;5;248m1. \x1b[39mYes, and use auto mode\n";
+    const CURSOR: &str = "\x1b[38;5;153m❯\x1b[39m";
+    const HINT: &str = "\n      \x1b[38;5;248mshift+tab to approve with this feedback\x1b[39m";
+    let second = "   \x1b[38;5;248m2. \x1b[39mYes, manually approve edits\n";
+    let wrapped = "use fewer steps, and give the reason for each\n      of the steps that stay in the plan";
+    for (rows, in_field) in [
+        (
+            format!("{FIRST}{second} {CURSOR} 3. Tell Claude what to change{HINT}"),
+            true,
+        ),
+        (format!("{FIRST}{second} {CURSOR} 3. use fewer steps{HINT}"), true),
+        (format!("{FIRST}{second} {CURSOR} 3. 2{HINT}"), true),
+        (format!("{FIRST}{second} {CURSOR} 3. {wrapped}{HINT}"), true),
+        (
+            format!("{FIRST} {CURSOR} 2. Yes, manually approve edits\n   3. use fewer steps{HINT}"),
+            false,
+        ),
+    ] {
+        let doc = read(AgentKind::Claude, &claude_plan(&rows));
+        let plan = prompt(&doc);
+        assert_eq!(plan.kind, PermissionPromptKind::Plan, "{rows}");
+        let labels: Vec<&str> = plan.options.iter().map(|option| option.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Yes, and use auto mode",
+                "Yes, manually approve edits",
+                "Tell Claude what to change"
+            ]
+        );
+        assert_eq!(plan.cursor_is_in_plan_change(), in_field, "{rows}");
+        assert!(plan.choice_needs_terminal(2), "{rows}");
+        assert_eq!(plan.choice_needs_terminal(1), in_field, "{rows}");
+    }
+}
+
+#[test]
+fn a_last_option_without_the_text_field_keeps_its_own_label() {
+    let rows = "   1. Yes, and use auto mode\n   2. Yes, manually approve edits\n ❯ 3. No, keep planning";
+    let doc = read(AgentKind::Claude, &claude_plan(rows));
+    let plan = prompt(&doc);
+    assert_eq!(plan.kind, PermissionPromptKind::Plan);
+    assert_eq!(plan.options[2].label, "No, keep planning");
+    assert!(!plan.choice_needs_terminal(2));
+}

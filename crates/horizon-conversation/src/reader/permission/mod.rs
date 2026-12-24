@@ -31,7 +31,7 @@ use body::{
     extract_tool_target_description_and_payload, strip_outer_dashed_rules, trim_outer_blank_lines,
 };
 use frame::claude_form_frame;
-use plan::is_claude_plan_prompt;
+use plan::{is_claude_plan_prompt, name_change_field};
 use rows::{has_question_frame, join_wrapped_labels, without_command_gutter};
 use unnumbered::{claude_prompt_without_numbers, question_above_unnumbered_options};
 
@@ -556,6 +556,9 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
     let (kind, target, description, fields, code) =
         classify_claude_prompt(title_text, body_before_title, term_before_title, &options);
     join_wrapped_labels(&mut options, tail, term_tail);
+    if kind == PermissionPromptKind::Plan {
+        name_change_field(&mut options, tail);
+    }
     let (prompt_options, default_option) = build_numbered_prompt_options(&options);
 
     Some((
