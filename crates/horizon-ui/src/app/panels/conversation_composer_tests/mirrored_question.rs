@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers};
-use horizon_conversation::ComposerAction;
+use horizon_conversation::{ComposerAction, Question, QuestionCardForm};
 use horizon_core::sync::RemoteConversationStatus;
 use horizon_core::{PanelAgentState, active_question};
 
@@ -51,16 +51,23 @@ fn paint_away(pair: &mut SyncedAway) {
     let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
 }
 
-/// True when the newest conversation from the home asks the question with the first `choice`. The away device can have
-/// painted an older one.
-fn is_asked(pair: &SyncedAway, choice: &str) -> bool {
+/// The open question in the newest conversation from the home. The away device can have painted an older one.
+fn newest_question(pair: &SyncedAway) -> Option<Question> {
     let sync = &pair.away_app.sync;
     let (node, remote) = sync.remote_panel_key(pair.away_panel_id).expect("a mirror");
-    let subscriber = sync.subscriber().expect("subscriber");
-    subscriber.remote_conversation(&node, &remote).is_some_and(|newest| {
-        matches!(newest.status, RemoteConversationStatus::Document(ref document)
-            if active_question(Some(document)).is_some_and(|question| question.options[0].label == choice))
-    })
+    let newest = sync.subscriber()?.remote_conversation(&node, &remote)?;
+    match newest.status {
+        RemoteConversationStatus::Document(ref document) => active_question(Some(document)).cloned(),
+        _ => None,
+    }
+}
+
+/// True when the newest question has the first `choice`. A question has no options while its last row is missing on
+/// the screen of the home.
+fn is_asked(pair: &SyncedAway, choice: &str) -> bool {
+    newest_question(pair)
+        .and_then(|question| question.options.into_iter().next())
+        .is_some_and(|first| first.label == choice)
 }
 
 fn away_state(pair: &SyncedAway) -> PanelAgentState {
@@ -99,6 +106,29 @@ fn sync_answer_of_each_open_card_of_an_away_device_is_delivered() {
             "{}",
             asked.1
         );
+    }
+}
+
+/// The home can read its terminal between two parts of a screen that the agent writes. The review page without its last
+/// row is not a question.
+#[test]
+fn sync_card_of_a_question_without_its_last_row_has_no_answer_until_the_screen_is_complete() {
+    let mut pair = synced_away_claude_panel();
+    for (screen, choice) in [FIRST_OF_TWO, SECOND_OF_TWO] {
+        let (rows, _keys) = screen.trim_end().rsplit_once('\n').expect("a row with the keys");
+        pair.show_at_home(&whole_screen(rows), choice);
+        run_until(&mut pair, "the question without its last row", |pair| {
+            newest_question(pair).is_some_and(|question| question.options.is_empty())
+        });
+        paint_away(&mut pair);
+        assert_eq!(
+            away_state(&pair),
+            PanelAgentState::QuestionOpen(QuestionCardForm::Fallback)
+        );
+        press_one(&mut pair);
+        assert_eq!(sent_inputs(&pair), 0, "{choice}");
+
+        open_card(&mut pair, (screen, choice));
     }
 }
 

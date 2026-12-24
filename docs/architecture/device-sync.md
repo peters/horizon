@@ -2699,6 +2699,10 @@ purpose. So the digit of a card names its question:
   The desktop sends the digit only when the card that it painted last shows the newest
   question from the home. Another question can arrive between the paint and the key. The
   desktop then sends nothing, because the person did not see that question.
+- The home can read its terminal while an agent still writes a question. The row with
+  the keys comes last. Without that row, the home sends a question without options, or
+  no question. The away desktop then sends no digit as an answer. The next update has
+  the options.
 - An older hub or an older home drops the name. The digit is then an ordinary key, as
   before. So the field has no capability.
 
@@ -3760,6 +3764,10 @@ screens of Claude Code, Codex and Agy.
   uses a link with a delay. The home types nothing, and the away device gets the reason.
   `sync_answer_of_an_away_card_is_not_sent_for_a_question_that_the_card_does_not_show`
   changes the question between the paint and the key.
+- An incomplete screen:
+  `sync_card_of_a_question_without_its_last_row_has_no_answer_until_the_screen_is_complete`
+  writes two questions, each first without the row with the keys. The key `1` sends
+  nothing. The complete screen gives the options.
 - Queue of an away desktop:
   `sync_answer_keeps_its_name_in_the_cache_and_when_it_is_sent_again` reads the name
   from the cache and from a repeat after a new connection.
