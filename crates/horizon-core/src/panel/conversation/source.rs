@@ -11,6 +11,7 @@ use horizon_conversation::{
 };
 
 use super::super::{PanelId, PanelKind};
+use super::grid_copy::passed_rows_near_budget;
 use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
 use super::reading_position::ReadingState;
 use super::retention::HistoryRetention;
@@ -921,6 +922,15 @@ impl ConversationSource {
             && self.last_applied_seq == self.next_request_seq
             && self.last_submitted_generation == Some(terminal.content_generation())
             && !self.paging.is_page_job_in_flight()
+    }
+
+    /// Whether so many rows passed since the last read that a later read can miss some. Never waits for the
+    /// terminal lock: a busy lock also gives `true`, because output runs at this moment and one skipped check can lose
+    /// the rows.
+    pub(super) fn read_falls_behind(&self, terminal: &Terminal) -> bool {
+        terminal
+            .try_with_term_lock(|term| passed_rows_near_budget(term, &self.scroll_tracker))
+            .unwrap_or(true)
     }
 
     /// Reset conversation state for a restarted terminal on this panel.

@@ -16,13 +16,15 @@ use horizon_core::{BackgroundWork, PeriodicGate};
 
 use crate::app::HorizonApp;
 
-/// The shortest time between two document requests for one panel. The why and the plan change only when the
-/// person writes or the agent writes a lane line, so a slow refresh is enough.
+/// The time between two document requests for one panel. The why and the plan change only when the person writes or
+/// the agent writes a lane line, so a slow refresh is enough. Only a panel whose rows pass so fast that this refresh
+/// can miss some gets its next request sooner, after [`AGENT_WHY_EARLY_INTERVAL`].
 pub(super) const AGENT_WHY_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
-/// The shortest time between two passes over the agent panels. A home plans its catalog on each frame.
-pub(super) const AGENT_WHY_PASS_INTERVAL: Duration = Duration::from_secs(1);
-/// The most document requests that one catalog plan starts.
-pub(super) const MAX_AGENT_WHY_REQUESTS_PER_PLAN: usize = 2;
+/// The shortest time between two document requests for one panel.
+const AGENT_WHY_EARLY_INTERVAL: Duration = Duration::from_secs(1);
+/// The shortest time between two passes over the agent panels. A home plans its catalog on each frame. One pass
+/// starts at most one request, because a request copies rows of the terminal on the thread that paints.
+pub(super) const AGENT_WHY_PASS_INTERVAL: Duration = Duration::from_millis(250);
 
 /// The wire value of the why and plan of each agent panel, by panel local id.
 #[derive(Default)]
@@ -51,10 +53,14 @@ impl AgentWhyCache {
         self.entries.get(local_id).map_or(0, |entry| entry.fingerprint)
     }
 
-    fn request_due(&self, local_id: &str, now: Instant) -> bool {
+    fn request_due(&self, local_id: &str, now: Instant, every: Duration) -> bool {
         self.entries
             .get(local_id)
-            .is_none_or(|entry| entry.request_gate.is_due(&self.work, now, AGENT_WHY_REFRESH_INTERVAL))
+            .is_none_or(|entry| entry.request_gate.is_due(&self.work, now, every))
+    }
+
+    fn last_request(&self, local_id: &str) -> Option<Instant> {
+        self.entries.get(local_id).and_then(|entry| entry.request_gate.last())
     }
 
     fn mark_requested(&mut self, local_id: &str, now: Instant) {
@@ -112,14 +118,15 @@ fn agent_why_fingerprint(why: &AgentWhy) -> u64 {
 
 impl HorizonApp {
     /// At most once in [`AGENT_WHY_PASS_INTERVAL`]: applies finished conversation documents of the agent panels,
-    /// asks for at most [`MAX_AGENT_WHY_REQUESTS_PER_PLAN`] new ones, and updates the cache of wire values.
+    /// updates the cache of wire values, and asks for at most one new document. The panel with the oldest request goes
+    /// first, so panels with much output do not keep the others waiting.
     pub(super) fn refresh_agent_why_for_sync(&mut self, now: Instant) {
         let cache = &mut self.sync.published.agent_why;
         if !cache.pass_gate.due(&cache.work, now, AGENT_WHY_PASS_INTERVAL) {
             return;
         }
-        let mut requests = 0usize;
-        for panel in &mut self.board.panels {
+        let mut oldest = None;
+        for (index, panel) in self.board.panels.iter_mut().enumerate() {
             if panel.transient
                 || !panel.visible
                 || panel.kind.conversation_agent_kind().is_none()
@@ -129,16 +136,21 @@ impl HorizonApp {
             }
             let cache = &mut self.sync.published.agent_why;
             let _ = panel.conversation_mut().poll();
-            if !panel.child_exited()
-                && requests < MAX_AGENT_WHY_REQUESTS_PER_PLAN
-                && cache.request_due(&panel.local_id, now)
-                && !panel.conversation_is_settled()
-            {
-                panel.update_conversation_at(&self.conversation_worker, true, true, now);
-                cache.mark_requested(&panel.local_id, now);
-                requests += 1;
-            }
             cache.observe(&panel.local_id, panel.conversation().why_summary());
+            if !panel.child_exited()
+                && !panel.conversation_is_settled()
+                && (cache.request_due(&panel.local_id, now, AGENT_WHY_REFRESH_INTERVAL)
+                    || (cache.request_due(&panel.local_id, now, AGENT_WHY_EARLY_INTERVAL)
+                        && panel.conversation_read_falls_behind()))
+            {
+                let request = (cache.last_request(&panel.local_id), index);
+                oldest = Some(oldest.map_or(request, |other| request.min(other)));
+            }
+        }
+        if let Some((_, index)) = oldest {
+            let panel = &mut self.board.panels[index];
+            panel.update_conversation_at(&self.conversation_worker, true, true, now);
+            self.sync.published.agent_why.mark_requested(&panel.local_id, now);
         }
         let panels = &self.board.panels;
         self.sync
@@ -297,13 +309,181 @@ mod tests {
         assert_eq!(marks(why), one_done);
     }
 
+    /// Prints 15 finished tool calls of 4 rows for each line of input, and then the number of the part.
+    #[cfg(unix)]
+    const PACED_TURN: &str = "stty -echo\n\
+         printf '\\342\\235\\257 Fix the tide-pool build\\r\\n\\r\\n'\n\
+         printf '\\342\\227\\217 [lane tide] working | title: Fix the build | plan: read; fix; test\\r\\n\\r\\n'\n\
+         part=0\n\
+         while read -r _; do\n\
+         call=0\n\
+         while [ $call -lt 15 ]; do\n\
+         printf '\\342\\227\\217 Bash(echo station)\\r\\n  \\342\\216\\277  nominal\\r\\n\\r\\n\\r\\n'\n\
+         call=$((call + 1))\n\
+         done\n\
+         part=$((part + 1))\n\
+         printf \"part $part.\\r\\n\\r\\n\"\n\
+         done\n";
+
+    #[cfg(unix)]
+    fn wait_for_screen(app: &mut HorizonApp, local_id: &str, text: &str) {
+        let start = Instant::now();
+        loop {
+            let _ = app.board.process_output();
+            let panel = app.board.panels.iter().find(|panel| panel.local_id == local_id);
+            let terminal = panel.and_then(horizon_core::Panel::terminal).expect("terminal");
+            if terminal.last_lines_text(4).contains(text) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(15), "no {text:?} on the screen");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// One pass for each second of the clock, and 60 rows in each of these seconds.
+    #[cfg(unix)]
+    #[test]
+    fn the_catalog_keeps_the_why_of_a_wide_panel_when_60_rows_pass_in_each_second() {
+        let (_temp, mut app, local_id) = app_with_mock_agent(PACED_TURN);
+        app.board.panels[0].resize_immediately(40, 500, 8, 16);
+        wait_for_screen(&mut app, &local_id, "test");
+        let mut now = refresh_until(&mut app, &local_id, |why| why.lane.is_some());
+        for part in 1..=30 {
+            app.board.panels[0].write_input(b"\n");
+            wait_for_screen(&mut app, &local_id, &format!("part {part}."));
+            now += Duration::from_secs(1);
+            app.refresh_agent_why_for_sync(now);
+        }
+
+        let start = Instant::now();
+        while !app.board.panels[0].conversation_is_settled() {
+            assert!(start.elapsed() < Duration::from_secs(15), "the last read ends");
+            now += AGENT_WHY_REFRESH_INTERVAL;
+            app.refresh_agent_why_for_sync(now);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.refresh_agent_why_for_sync(now + AGENT_WHY_PASS_INTERVAL);
+        let why = app
+            .sync
+            .published
+            .agent_why
+            .get(&local_id)
+            .expect("the why of the turn");
+        assert_eq!((why.newest_ask.as_str(), why.ask_count), ("Fix the tide-pool build", 1));
+        assert_eq!(why.lane.as_ref().map(|lane| lane.title.as_str()), Some("Fix the build"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn panels_with_much_output_share_the_requests_of_a_home_and_an_idle_panel_keeps_its_turn() {
+        use horizon_core::{PanelKind, PanelOptions};
+
+        let (_temp, mut app, first) = app_with_mock_agent(PACED_TURN);
+        let command = app.board.panels[0].launch_command.clone();
+        let workspace = app.board.panels[0].workspace_id;
+        for _ in 0..8 {
+            let options = PanelOptions {
+                name: Some("Agent".into()),
+                kind: PanelKind::Claude,
+                command: command.clone(),
+                ..PanelOptions::default()
+            };
+            app.board.create_panel(options, workspace).expect("create panel");
+        }
+        let ids: Vec<String> = app.board.panels.iter().map(|panel| panel.local_id.clone()).collect();
+        assert_eq!(ids[0], first);
+        for (index, id) in ids.iter().enumerate() {
+            app.board.panels[index].resize_immediately(40, 500, 8, 16);
+            wait_for_screen(&mut app, id, "test");
+        }
+
+        let requested = |app: &HorizonApp, at: Instant| -> Vec<usize> {
+            let cache = &app.sync.published.agent_why;
+            (0..ids.len())
+                .filter(|&index| cache.last_request(&ids[index]) == Some(at))
+                .collect()
+        };
+        let quiet = ids.len() - 1;
+        let mut now = Instant::now();
+        let mut reads = vec![0usize; ids.len()];
+        for second in 0..10 {
+            for _ in 0..4 {
+                app.refresh_agent_why_for_sync(now);
+                let read = requested(&app, now);
+                assert!(read.len() <= 1, "one read in one frame: {read:?}");
+                for index in read {
+                    reads[index] += 1;
+                }
+                now += AGENT_WHY_PASS_INTERVAL;
+            }
+            for (index, id) in ids.iter().enumerate().take(quiet) {
+                app.board.panels[index].write_input(b"\n");
+                wait_for_screen(&mut app, id, &format!("part {}.", second + 1));
+            }
+        }
+        assert_eq!(reads[quiet], 1, "a panel without output is read one time: {reads:?}");
+        let busy = &reads[..quiet];
+        let (least, most) = (busy.iter().min().copied(), busy.iter().max().copied());
+        assert!(
+            least >= Some(4) && most <= Some(5),
+            "each busy panel gets its share: {reads:?}"
+        );
+    }
+
+    /// Counts the reads in 8 seconds after `event`. The agent draws its footer again in each second.
+    #[cfg(unix)]
+    fn early_reads_after(event: impl Fn(&mut HorizonApp), line: &[u8]) -> usize {
+        let (_temp, mut app, local_id) = app_with_mock_agent(
+            "stty -echo\n\
+             row=0\n\
+             while [ $row -lt 200 ]; do row=$((row + 1)); printf \"row $row\\r\\n\"; done\n\
+             part=0\n\
+             printf 'ready'\n\
+             while read -r what; do\n\
+             case $what in\n\
+             clear) printf '\\033[3J';;\n\
+             alternate) printf '\\033[?1049h\\033[H';;\n\
+             esac\n\
+             part=$((part + 1))\n\
+             printf \"\\033[2A\\033[2K\\r\\nWorking\\033[K\\r\\n\\033[2Kpart $part.\"\n\
+             done\n",
+        );
+        app.board.panels[0].resize_immediately(40, 500, 8, 16);
+        wait_for_screen(&mut app, &local_id, "ready");
+        let mut now = Instant::now();
+        app.refresh_agent_why_for_sync(now);
+        assert_eq!(app.sync.published.agent_why.last_request(&local_id), Some(now));
+        event(&mut app);
+        let mut reads = 0;
+        for part in 1..=8 {
+            app.board.panels[0].write_input(if part == 1 { line } else { b"\n" });
+            wait_for_screen(&mut app, &local_id, &format!("part {part}."));
+            now += AGENT_WHY_EARLY_INTERVAL;
+            app.refresh_agent_why_for_sync(now);
+            reads += usize::from(app.sync.published.agent_why.last_request(&local_id) == Some(now));
+        }
+        reads
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_redrawn_footer_and_the_alternate_screen_start_no_early_read_and_a_clear_or_a_resize_starts_one() {
+        assert_eq!(early_reads_after(|_| {}, b"\n"), 0, "footer");
+        assert_eq!(early_reads_after(|_| {}, b"alternate\n"), 0, "alternate screen");
+        assert_eq!(early_reads_after(|_| {}, b"clear\n"), 1, "clear");
+        let narrower = |app: &mut HorizonApp| {
+            app.board.panels[0].resize_immediately(40, 300, 8, 16);
+        };
+        assert_eq!(early_reads_after(narrower, b"\n"), 1, "resize");
+    }
+
     #[test]
     fn a_request_is_due_again_only_after_the_interval() {
         let mut cache = AgentWhyCache::default();
         let now = Instant::now();
-        assert!(cache.request_due("p", now));
+        assert!(cache.request_due("p", now, AGENT_WHY_REFRESH_INTERVAL));
         cache.mark_requested("p", now);
-        assert!(!cache.request_due("p", now + AGENT_WHY_REFRESH_INTERVAL / 2));
-        assert!(cache.request_due("p", now + AGENT_WHY_REFRESH_INTERVAL));
+        assert!(!cache.request_due("p", now + AGENT_WHY_REFRESH_INTERVAL / 2, AGENT_WHY_REFRESH_INTERVAL));
+        assert!(cache.request_due("p", now + AGENT_WHY_REFRESH_INTERVAL, AGENT_WHY_REFRESH_INTERVAL));
     }
 }

@@ -2779,6 +2779,81 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     calls, a new session, `/clear`, `/resume`, a terminal restart and a
     compaction) and
     `CV-291`.
+- **A home without a window keeps the summary while an agent writes much
+  (`grid_copy.rs`, `app/sync/agent_why.rs`, `CONV-306`).** One read copies at
+  most 100,000 cells below the terminal lock, so a wide panel gives few rows
+  for each read. A window reads a visible panel many times each second. A home
+  without a window read each panel one time in 10 seconds (`SYNC-169`). When
+  more rows went past than one read can copy, the next read had a gap, and the
+  rule of `CONV-291` started an empty memory. The value then left the catalog
+  for the rest of the turn.
+  - **Rule.** The home examines an agent panel each 250 ms when its last read is
+    at least one second old. It reads the panel before the 10 seconds are over
+    when the rows since its last read fill a third of the history rows of one
+    read.
+  - The check copies nothing and adds no counter. It looks for the newest
+    history row of the last read among the newest rows of the terminal. No
+    existing counter gives the number of rows: the length of the history stops
+    at its limit, and the content generation counts events.
+  - A row is the same row only when its storage address and its text are the
+    same. This is also the rule of the read. A full history gives the storage of
+    its oldest row to the newest row, so the address alone is no proof. The same
+    storage with the same text is possible only after as many rows as the
+    history and the screen hold, at least 24,000 for an agent panel. The check
+    then sees no output, and the read after 10 seconds corrects that. That read
+    has the same limit: it can take the new row for the old one and not see the
+    gap.
+  - A new width, a shorter history and a clear hide the last row. Each asks for
+    one read, because that read takes the new width, length and row. A redrawn
+    footer and the alternate screen add no history rows, so they ask for none.
+  - **Lock.** The check never waits for the terminal lock, because it runs on
+    the thread that paints in a home with a window. A busy lock counts as due:
+    output runs at this moment, and one skipped check can lose the value at
+    5120 px. Only a read waits for the lock.
+  - Why a third: a rate just below the limit has at most two thirds at the next
+    check, so a late check still finds the last read. With half, the next check
+    can come when all rows are full. One test with half lost the value of a
+    panel of 5120 px at 60 rows each second.
+  - One second is the shortest time between two reads of one panel. A home
+    starts at most one read each 250 ms, thus at most 4 each second. One frame
+    has at most one read, because a read copies the rows on the thread that
+    paints: about 1 ms for each read, and four reads in one frame took up to
+    6 ms with 20 panels of 5120 px. The longest measured read took 2.7 ms, with
+    20 panels of 1000 px at 400 rows each second. The panel with the oldest
+    read goes first. Thus panels with much output share the reads, and a quiet
+    panel gets its turn. The check of the panels each 250 ms never wakes the
+    home: it is part of a catalog plan.
+  - A panel with less output, and an idle panel, keep the 10 seconds. The cell
+    limit of one read and the rule for a gap do not change.
+  - **Limit.** The history rows of one read are 100,000 divided by the columns
+    (at most 2,048 rows), minus the rows of the screen, minus 2. More rows than
+    that between two reads are too fast, also in one burst. In a panel of 30
+    rows, that is 121 rows at 651 columns (5120 px), and 781 at 123 columns
+    (1000 px). The time between two reads can be up to about 1.2 seconds, so the
+    safe rate is lower. Measured with one panel and 60 seconds of steady output:
+
+    | Panel | Kept in each run | Not in each run | Lost in each run |
+    |---|---|---|---|
+    | 5120 px, 651 columns | 90 rows/s | 110 rows/s | 130 rows/s |
+    | 1000 px, 123 columns | 600 rows/s | 700 rows/s | 850 rows/s |
+    | 420 px, 49 columns | 1,700 rows/s | | 2,200 rows/s |
+
+    While the conversation view is on, a panel of 420 px can have a terminal of
+    120 columns. Then its limit is the limit of a panel of 1000 px. A higher
+    panel has a lower limit. With more than 4 panels that need a read each
+    second, each panel waits longer. Eight panels of 5120 px keep the value at
+    40 rows each second and lose it at 60. After a loss, the value comes back
+    with the next message or `plan:` line.
+  - Verification: `rows_near_the_budget_of_one_read_are_seen_at_every_width_and_at_the_scrollback_limit`,
+    `a_redrawn_screen_and_the_alternate_screen_are_not_passed_rows`,
+    `a_reused_row_address_with_other_text_is_not_the_row_of_the_last_read`,
+    `a_reused_row_address_with_the_same_text_looks_like_the_row_of_the_last_read`,
+    `a_resize_and_a_clear_ask_for_one_read`,
+    `a_busy_terminal_lock_asks_for_a_read_at_once`,
+    `a_redrawn_footer_and_the_alternate_screen_start_no_early_read_and_a_clear_or_a_resize_starts_one`,
+    `the_catalog_keeps_the_why_of_a_wide_panel_when_60_rows_pass_in_each_second`,
+    `panels_with_much_output_share_the_requests_of_a_home_and_an_idle_panel_keeps_its_turn`
+    and `CV-306`.
 - **Attached file paths are not part of an ask (`why/attachments.rs`,
   `CONV-145`).** A person often attaches a picture before the question. The
   composer puts the upload path before the message, and the path can fill the

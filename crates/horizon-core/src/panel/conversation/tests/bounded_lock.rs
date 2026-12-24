@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::grid::Dimensions as _;
@@ -6,13 +7,13 @@ use alacritty_terminal::term::{self, Term};
 use alacritty_terminal::vte::ansi;
 use horizon_conversation::{AgentKind, BlockBody, document};
 
-use super::super::grid_copy::copy_bounded_grid_from_term;
+use super::super::grid_copy::{copy_bounded_grid_from_term, passed_rows_near_budget};
 use super::super::{
-    CONVERSATION_MAX_SNAPSHOT_ROWS, CONVERSATION_PARSE_WINDOW, ConversationScrollTracker, conversation_lock_row_budget,
-    extract_grid_snapshot_from_term,
+    CONVERSATION_MAX_SNAPSHOT_ROWS, CONVERSATION_PARSE_WINDOW, ConversationScrollTracker, ConversationSource,
+    TrackerTransition, conversation_lock_row_budget, extract_grid_snapshot_from_term,
 };
 use super::SimpleDims;
-use crate::panel::PANEL_SCROLLBACK_LIMIT;
+use crate::panel::{PANEL_SCROLLBACK_LIMIT, PanelId, PanelKind};
 
 fn make_max_history_wrapped_term() -> (Term<alacritty_terminal::event::VoidListener>, ansi::Processor, usize) {
     let mut term = Term::new(
@@ -302,4 +303,142 @@ fn column_resize_with_anchor_outside_bound_restarts_monotonically_with_valid_doc
         }),
         "rebuilt document must contain the post-reflow agent message"
     );
+}
+
+/// A terminal of 50 rows whose lines do not wrap, and one conversation read of it.
+fn read_term(
+    cols: usize,
+    history: usize,
+) -> (
+    Term<alacritty_terminal::event::VoidListener>,
+    ansi::Processor,
+    ConversationScrollTracker,
+) {
+    let config = term::Config {
+        scrolling_history: history,
+        ..term::Config::default()
+    };
+    let dims = SimpleDims { rows: 50, cols };
+    let mut term = Term::new(config, &dims, alacritty_terminal::event::VoidListener);
+    let mut parser = ansi::Processor::default();
+    let mut tracker = ConversationScrollTracker::default();
+    print_rows(&mut term, &mut parser, history.min(3_000) + 100);
+    let _ = extract_grid_snapshot_from_term(&term, &mut tracker);
+    (term, parser, tracker)
+}
+
+fn print_rows(term: &mut Term<alacritty_terminal::event::VoidListener>, parser: &mut ansi::Processor, rows: usize) {
+    parser.advance(term, "same text\r\n".repeat(rows).as_bytes());
+}
+
+#[test]
+fn rows_near_the_budget_of_one_read_are_seen_at_every_width_and_at_the_scrollback_limit() {
+    for (cols, history) in [(80, PANEL_SCROLLBACK_LIMIT), (640, PANEL_SCROLLBACK_LIMIT), (200, 600)] {
+        let (mut term, mut parser, mut tracker) = read_term(cols, history);
+        let near = (conversation_lock_row_budget(cols) - 52) / 3;
+        assert!(!passed_rows_near_budget(&term, &tracker), "{cols}: nothing passed");
+        print_rows(&mut term, &mut parser, near - 1);
+        assert!(!passed_rows_near_budget(&term, &tracker), "{cols}: less than a third");
+        print_rows(&mut term, &mut parser, 1);
+        assert!(passed_rows_near_budget(&term, &tracker), "{cols}: a third");
+
+        let _ = extract_grid_snapshot_from_term(&term, &mut tracker);
+        assert_eq!(tracker.last_transition(), TrackerTransition::Continuous, "{cols}");
+        assert!(!passed_rows_near_budget(&term, &tracker), "{cols}: read again");
+    }
+}
+
+#[test]
+fn a_redrawn_screen_and_the_alternate_screen_are_not_passed_rows() {
+    let (mut term, mut parser, tracker) = read_term(640, PANEL_SCROLLBACK_LIMIT);
+    for _ in 0..500 {
+        parser.advance(&mut term, b"\x1b[HWorking\x1b[50;1H");
+    }
+    assert!(!passed_rows_near_budget(&term, &tracker));
+    parser.advance(&mut term, b"\x1b[?1049h");
+    print_rows(&mut term, &mut parser, 500);
+    assert!(!passed_rows_near_budget(&term, &tracker));
+}
+
+/// A history of this length with the 50 rows of [`read_term`] has no spare storage: after 1,050 rows, each row has
+/// the storage of the row 1,050 rows before it.
+const REUSED_HISTORY: usize = 1_000;
+const REUSE_ROWS: usize = REUSED_HISTORY + 50;
+
+#[test]
+fn a_reused_row_address_with_other_text_is_not_the_row_of_the_last_read() {
+    let around = [REUSE_ROWS, 2 * REUSE_ROWS]
+        .into_iter()
+        .flat_map(|rows| [rows - 1, rows, rows + 1, rows + 100]);
+    for passed in (REUSED_HISTORY..3 * REUSE_ROWS).step_by(97).chain(around) {
+        let (mut term, mut parser, mut tracker) = read_term(200, REUSED_HISTORY);
+        for row in 0..passed {
+            parser.advance(&mut term, format!("row {row}\r\n").as_bytes());
+        }
+        assert!(passed_rows_near_budget(&term, &tracker), "{passed} rows");
+        let _ = extract_grid_snapshot_from_term(&term, &mut tracker);
+        assert_eq!(
+            tracker.last_transition(),
+            TrackerTransition::MonotonicRestart,
+            "{passed} rows"
+        );
+        assert!(!passed_rows_near_budget(&term, &tracker), "{passed} rows: read again");
+    }
+}
+
+/// The limit of the rule: the same storage with the same text. The read itself has the same limit.
+#[test]
+fn a_reused_row_address_with_the_same_text_looks_like_the_row_of_the_last_read() {
+    let (mut term, mut parser, mut tracker) = read_term(200, REUSED_HISTORY);
+    print_rows(&mut term, &mut parser, REUSE_ROWS - 1);
+    assert!(passed_rows_near_budget(&term, &tracker), "one row before the reuse");
+    print_rows(&mut term, &mut parser, 1);
+    assert!(!passed_rows_near_budget(&term, &tracker));
+    let _ = extract_grid_snapshot_from_term(&term, &mut tracker);
+    assert_eq!(tracker.last_transition(), TrackerTransition::Continuous);
+}
+
+#[test]
+fn a_resize_and_a_clear_ask_for_one_read() {
+    let (mut term, mut parser, mut tracker) = read_term(640, PANEL_SCROLLBACK_LIMIT);
+    let mut one_read = |term: &Term<alacritty_terminal::event::VoidListener>, event: &str| {
+        assert!(passed_rows_near_budget(term, &tracker), "{event}");
+        let _ = extract_grid_snapshot_from_term(term, &mut tracker);
+        assert!(!passed_rows_near_budget(term, &tracker), "{event}: read again");
+    };
+    term.resize(SimpleDims { rows: 50, cols: 500 });
+    one_read(&term, "narrower");
+    term.resize(SimpleDims { rows: 60, cols: 500 });
+    one_read(&term, "higher");
+    parser.advance(&mut term, b"\x1b[3J");
+    one_read(&term, "clear");
+    print_rows(&mut term, &mut parser, 5);
+    assert!(
+        !passed_rows_near_budget(&term, &tracker),
+        "the first rows after the clear"
+    );
+}
+
+#[test]
+fn a_busy_terminal_lock_asks_for_a_read_at_once() {
+    let terminal = super::make_mirror_terminal(50, 640, PANEL_SCROLLBACK_LIMIT);
+    let source = ConversationSource::new(PanelId(1), PanelKind::Claude);
+    assert!(!source.read_falls_behind(&terminal), "no read yet");
+
+    let handle = terminal.sync_handle();
+    let (locked, is_locked) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _term = handle.lock_for_test();
+        locked.send(()).expect("tell the test");
+        let _ = released.recv_timeout(Duration::from_secs(5));
+    });
+    is_locked.recv().expect("the other thread has the lock");
+    let start = Instant::now();
+    let behind = source.read_falls_behind(&terminal);
+    let waited = start.elapsed();
+    let _ = release.send(());
+    holder.join().expect("the other thread ends");
+    assert!(waited < Duration::from_secs(1), "the check waited {waited:?}");
+    assert!(behind, "a busy lock means output");
 }
