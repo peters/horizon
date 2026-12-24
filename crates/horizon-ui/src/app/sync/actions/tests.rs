@@ -28,6 +28,7 @@ mod mirror_engine;
 mod model_switch;
 mod model_switch_answers;
 mod model_switch_guards;
+mod model_switch_live_line;
 mod panel_restart;
 mod panel_width;
 mod repo_clone_workspace;

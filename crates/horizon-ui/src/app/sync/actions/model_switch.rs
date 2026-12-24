@@ -2,12 +2,15 @@
 //! agent's confirmation line, then puts the agent's saved default back. Every wait is a deadline that the frame loop
 //! checks, and every file read or write runs on a worker thread, so the UI thread never blocks.
 
+mod live_line;
+mod settings;
+
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use horizon_conversation::{AgentKind, ComposerAction, ConversationDocument};
+use horizon_conversation::{AgentInputField, AgentKind, ComposerAction, ConversationDocument};
 use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::sync::{
     Confirmation, ModelSwitchPlan, SavedSettings, ScreenTally, SwitchStep, SyncAgentModelCatalog, SyncBoardActionKind,
@@ -23,6 +26,9 @@ use crate::app::HorizonApp;
 use crate::app::conversation_composer::ComposerPtyWrite;
 use crate::app::sync::SyncController;
 use crate::terminal_widget::stop_guard_now;
+
+use live_line::LineRead;
+use settings::{fail_after_keys, poll_capture, poll_restore, start_restore};
 
 /// An in-flight `SetAgentModelAction` sent from this away device to a home.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,6 +134,8 @@ pub(in crate::app::sync) struct ModelSwitchJob {
     effort: String,
     /// Present for local desktop picker switches; `None` for remote sync actions.
     is_local: bool,
+    /// The live input line must still be read before the first key.
+    reads_line: bool,
     /// The settings file that the job puts back; one job at a time may hold it.
     settings_path: Option<PathBuf>,
     steps: std::vec::IntoIter<SwitchStep>,
@@ -139,6 +147,8 @@ pub(in crate::app::sync) struct ModelSwitchJob {
 enum JobState {
     Capturing(Receiver<std::io::Result<SavedSettings>>, Instant),
     Ready(Option<SavedSettings>),
+    /// Nothing is typed yet: the live input line of the agent is being read.
+    ReadingLine(LineRead),
     Pausing(Instant, Option<SavedSettings>),
     Confirming(PendingConfirm),
     /// Putting the saved settings back, then ending with `Delivered`, or with the failure that came before.
@@ -199,6 +209,7 @@ impl ModelSwitchJob {
             model_id: "sonnet".into(),
             effort: String::new(),
             is_local: false,
+            reads_line: false,
             settings_path: None,
             steps: steps.into_iter(),
             baseline: None,
@@ -521,6 +532,7 @@ impl HorizonApp {
                     }
                 }
                 JobState::Capturing(..)
+                | JobState::ReadingLine(_)
                 | JobState::Pausing(_, None)
                 | JobState::Ready(None)
                 | JobState::Confirming(PendingConfirm { saved: None, .. }) => {
@@ -551,17 +563,14 @@ impl HorizonApp {
         let Some(mut state) = self.live_panel_agent_state(panel_id, now) else {
             return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));
         };
-        let Some((panel_kind, kind, current_doc, input_field, detected_working)) =
-            self.board.panel(panel_id).map(|panel| {
-                (
-                    panel.kind,
-                    panel.kind.conversation_agent_kind(),
-                    panel.conversation().current(),
-                    panel.conversation().input_field().clone(),
-                    panel.detect_agent_status() == AgentStatus::Working,
-                )
-            })
-        else {
+        let Some((panel_kind, kind, current_doc, detected_working)) = self.board.panel(panel_id).map(|panel| {
+            (
+                panel.kind,
+                panel.kind.conversation_agent_kind(),
+                panel.conversation().current(),
+                panel.detect_agent_status() == AgentStatus::Working,
+            )
+        }) else {
             return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));
         };
         if state == PanelAgentState::WaitingForInput && detected_working {
@@ -593,7 +602,8 @@ impl HorizonApp {
                 current_model_id: None,
                 current_effort: None,
                 switch_in_flight: self.sync.has_active_model_switch(panel_id),
-                input_field: &input_field,
+                // The job reads the live line before its first key: this home may have read the line long ago.
+                input_field: &AgentInputField::Unavailable,
                 clearing_stopped_prompt: clearing_stopped,
             },
         });
@@ -671,6 +681,7 @@ impl HorizonApp {
             model_id: model_id.to_owned(),
             effort: effort.to_owned(),
             is_local,
+            reads_line: !is_local,
             settings_path,
             steps: plan.steps.into_iter(),
             baseline: None,
@@ -764,6 +775,10 @@ impl HorizonApp {
                 JobState::Pausing(_, saved) => Flow::Next(JobState::Ready(saved)),
                 JobState::Confirming(pending) => self.poll_confirm(ctx, job, pending, now),
                 JobState::Restoring(rx, deadline, failure) => poll_restore(rx, deadline, failure, now),
+                JobState::Ready(saved) if job.reads_line => {
+                    Flow::Next(JobState::ReadingLine(LineRead::new(saved, now)))
+                }
+                JobState::ReadingLine(read) => self.poll_line(ctx, job, read, now),
                 JobState::Ready(saved) if job.baseline.is_none() => self.take_baseline(job, saved, now),
                 JobState::Ready(saved) => self.run_next_step(ctx, job, saved, now),
             };
@@ -936,56 +951,6 @@ impl HorizonApp {
             Some(text) => Screen::Text(text),
             None => Screen::Busy,
         }
-    }
-}
-
-fn poll_capture(rx: Receiver<std::io::Result<SavedSettings>>, deadline: Instant, now: Instant) -> Flow {
-    match rx.try_recv() {
-        Ok(Ok(saved)) => Flow::Next(JobState::Ready(Some(saved))),
-        Ok(Err(_)) | Err(TryRecvError::Disconnected) => refused("the home could not read the agent settings"),
-        Err(TryRecvError::Empty) if now < deadline => Flow::Wait(JobState::Capturing(rx, deadline)),
-        Err(TryRecvError::Empty) => refused("the agent settings did not answer in time"),
-    }
-}
-
-/// After a key went to the agent, a failure still puts the saved settings back before the job ends, so that a
-/// half-done change never becomes the default for new sessions.
-fn fail_after_keys(saved: Option<SavedSettings>, failure: Failure, now: Instant) -> Flow {
-    match saved {
-        Some(saved) => start_restore(saved, Some(failure), now),
-        None => Flow::Done(failure.0, failure.1),
-    }
-}
-
-fn start_restore(saved: SavedSettings, failure: Option<Failure>, now: Instant) -> Flow {
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let spawned = std::thread::Builder::new()
-        .name("agent-settings-restore".into())
-        .spawn(move || {
-            let _ = tx.send(saved.restore());
-        });
-    match spawned {
-        Ok(_) => Flow::Next(JobState::Restoring(rx, now + SETTINGS_TIMEOUT, failure)),
-        Err(_) => restore_failed(failure),
-    }
-}
-
-fn poll_restore(rx: Receiver<std::io::Result<()>>, deadline: Instant, failure: Option<Failure>, now: Instant) -> Flow {
-    match rx.try_recv() {
-        Ok(Ok(())) => match failure {
-            Some((outcome, detail)) => Flow::Done(outcome, detail),
-            None => Flow::Done(SyncInputOutcome::Delivered, String::new()),
-        },
-        Err(TryRecvError::Empty) if now < deadline => Flow::Wait(JobState::Restoring(rx, deadline, failure)),
-        Ok(Err(_)) | Err(_) => restore_failed(failure),
-    }
-}
-
-fn restore_failed(failure: Option<Failure>) -> Flow {
-    const NOT_PUT_BACK: &str = "the agent default could not be put back";
-    match failure {
-        Some((outcome, detail)) => Flow::Done(outcome, format!("{detail}; {NOT_PUT_BACK}")),
-        None => refused(&format!("the model changed, but {NOT_PUT_BACK}")),
     }
 }
 

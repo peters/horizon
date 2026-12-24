@@ -16,7 +16,7 @@ use super::model_switch::{action, claude_sonnet_confirmation, codex_catalog};
 use crate::app::HorizonApp;
 use crate::app::test_support::test_app;
 
-type CapturedWrites = Arc<Mutex<Vec<Vec<u8>>>>;
+pub(super) type CapturedWrites = Arc<Mutex<Vec<Vec<u8>>>>;
 
 pub(super) const IDLE_CLAUDE_SCREEN: &[u8] = concat!(
     "\x1b[?2004h\x1b[3J\x1b[2J\x1b[H\x1b[39m● Previous reply\r\n\r\n",
@@ -61,25 +61,16 @@ const UNKNOWN_PROMPT_SCREEN: &[u8] = concat!(
 )
 .as_bytes();
 
-const FOREIGN_INPUT_CLAUDE_SCREEN: &[u8] = concat!(
-    "\x1b[?2004h\x1b[3J\x1b[2J\x1b[H\x1b[39m● Previous reply\r\n\r\n",
-    "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────\r\n",
-    "\x1b[39m❯\u{00A0}typed directly in terminal\r\n",
-    "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────\r\n",
-    "\x1b[39m  ⏸ plan mode on (shift+tab to cycle)\r\n"
-)
-.as_bytes();
-
 const CLAUDE_OVERLAY_FIXTURE: &str =
     include_str!("../../../../../../horizon-conversation/tests/fixtures/terminal/claude-status-overlay.txt");
 const CLAUDE_QUESTION_FIXTURE: &str =
     include_str!("../../../../../../horizon-conversation/tests/fixtures/terminal/q4-two-questions.txt");
-const CODEX_IDLE_FIXTURE: &str =
+pub(super) const CODEX_IDLE_FIXTURE: &str =
     include_str!("../../../../../../horizon-conversation/tests/fixtures/terminal/c18-codex.txt");
 const CODEX_OVERLAY_FIXTURE: &str =
     include_str!("../../../../../../horizon-conversation/tests/fixtures/terminal/codex-model-picker-open.txt");
 
-fn decode_fixture(raw: &str) -> Vec<u8> {
+pub(super) fn decode_fixture(raw: &str) -> Vec<u8> {
     let mut bytes = b"\x1b[?2004h\x1b[3J\x1b[2J\x1b[H".to_vec();
     bytes.extend_from_slice(
         raw.replace("\\x1b", "\x1b")
@@ -90,7 +81,7 @@ fn decode_fixture(raw: &str) -> Vec<u8> {
     bytes
 }
 
-fn decode_codex_idle() -> Vec<u8> {
+pub(super) fn decode_codex_idle() -> Vec<u8> {
     let idle = CODEX_IDLE_FIXTURE.replace("• Working (4s • esc to interrupt)\n", "");
     decode_fixture(&idle)
 }
@@ -140,14 +131,14 @@ pub(super) fn add_capturing_home_panel(
     (panel_id, local_id, writes, handle)
 }
 
-fn take_writes(writes: &CapturedWrites) -> Vec<u8> {
+pub(super) fn take_writes(writes: &CapturedWrites) -> Vec<u8> {
     std::mem::take(&mut *writes.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
         .into_iter()
         .flatten()
         .collect()
 }
 
-fn wait_for_panel_conversation(
+pub(super) fn wait_for_panel_conversation(
     app: &mut HorizonApp,
     panel_id: PanelId,
     label: &str,
@@ -170,7 +161,7 @@ fn wait_for_panel_conversation(
     }
 }
 
-fn feed_and_wait(
+pub(super) fn feed_and_wait(
     app: &mut HorizonApp,
     panel_id: PanelId,
     bytes: &[u8],
@@ -315,25 +306,8 @@ fn assert_claude_input_and_terminal_refusals(
     writes: &CapturedWrites,
     handle: &SyncMirrorHandle,
 ) {
-    feed_and_wait(
-        app,
-        claude_id,
-        FOREIGN_INPUT_CLAUDE_SCREEN,
-        "non-empty terminal input field",
-        |c| c.current().is_some() && c.input_field().is_non_empty(),
-    );
-    assert_remote_refusal_zero_bytes(
-        app,
-        claude_local,
-        "sonnet",
-        "high",
-        writes,
-        ModelSwitchRefusal::TerminalInputNotEmpty,
-        "terminal input field not empty",
-    );
-
     feed_and_wait(app, claude_id, IDLE_CLAUDE_SCREEN, "idle before stop clear", |c| {
-        c.current().is_some() && !c.input_field().is_non_empty()
+        c.current().is_some() && *c.input_field() == AgentInputField::Empty
     });
     let mut recovery = StopPromptRecovery::new();
     let now = Instant::now();
@@ -451,14 +425,39 @@ fn sync_remote_model_switch_refuses_every_blocked_state_with_zero_pty_bytes() {
     assert!(app.sync.model_switches.is_empty());
 }
 
-fn start_codex_remote_switch_to_pause(app: &mut HorizonApp, local_id: &str, writes: &CapturedWrites, t0: Instant) {
+/// Step the change from `from` until it types, as the live line is read on a worker. Gives the bytes and that time.
+pub(super) fn step_until_typed(app: &mut HorizonApp, writes: &CapturedWrites, from: Instant) -> (Vec<u8>, Instant) {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(10) {
+        let now = from + started.elapsed();
+        assert_eq!(
+            app.step_model_switches(now),
+            Vec::new(),
+            "the change ended before it typed"
+        );
+        let typed = take_writes(writes);
+        if !typed.is_empty() {
+            return (typed, now);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the change did not type");
+}
+
+fn start_codex_remote_switch_to_pause(
+    app: &mut HorizonApp,
+    local_id: &str,
+    writes: &CapturedWrites,
+    from: Instant,
+) -> Instant {
     assert!(
         app.start_model_switch("away-1", 21, &action(local_id, "gpt-test", "high"))
             .is_none(),
         "idle codex panel must accept remote SetAgentModel"
     );
-    assert!(app.step_model_switches(t0).is_empty());
-    assert_eq!(take_writes(writes), b"\x15/model gpt-test --reasoning=high");
+    let (typed, typed_at) = step_until_typed(app, writes, from);
+    assert_eq!(typed, b"\x15/model gpt-test --reasoning=high");
+    typed_at
 }
 
 fn assert_mid_step_refusal(
@@ -492,10 +491,9 @@ fn sync_remote_model_switch_stops_between_steps_on_state_change_with_zero_furthe
     let codex_idle = decode_codex_idle();
     let (codex_id, codex_local, writes, handle) = add_capturing_home_panel(&mut app, PanelKind::Codex, &codex_idle);
     wait_for_panel_conversation(&mut app, codex_id, "idle codex", |c| c.current().is_some());
-    let t0 = Instant::now();
 
     // 1. Working during pause before Enter (also checks SwitchInFlight refusal with zero extra bytes).
-    start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, t0);
+    let t0 = start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, Instant::now());
     assert_remote_refusal_zero_bytes(
         &mut app,
         &codex_local,
@@ -522,8 +520,7 @@ fn sync_remote_model_switch_stops_between_steps_on_state_change_with_zero_furthe
         .set_agent_status(AgentStatus::Idle);
 
     // 2. Agent overlay opens during pause before Enter.
-    let t1 = t0 + Duration::from_secs(5);
-    start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, t1);
+    let t1 = start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, t0 + Duration::from_secs(5));
     let codex_overlay = decode_fixture(CODEX_OVERLAY_FIXTURE);
     feed_and_wait(&mut app, codex_id, &codex_overlay, "codex overlay", |c| {
         c.current().is_some_and(|d| {
@@ -544,8 +541,7 @@ fn sync_remote_model_switch_stops_between_steps_on_state_change_with_zero_furthe
     });
 
     // 3. Alternate screen starts during pause before Enter.
-    let t2 = t1 + Duration::from_secs(5);
-    start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, t2);
+    let t2 = start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, t1 + Duration::from_secs(5));
     app.board
         .panel(codex_id)
         .expect("panel")
@@ -567,8 +563,7 @@ fn sync_remote_model_switch_stops_between_steps_on_state_change_with_zero_furthe
         .feed_static_bytes(b"\x1b[?1049l");
 
     // 4. Stop cancels an in-flight remote switch before Enter with zero further bytes.
-    let t3 = t2 + Duration::from_secs(5);
-    start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, t3);
+    let t3 = start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, t2 + Duration::from_secs(5));
     app.cancel_model_switch_for_panel(codex_id, t3);
     assert!(app.sync.model_switches.is_empty());
     assert!(app.step_model_switches(t3 + Duration::from_millis(1_100)).is_empty());
@@ -578,8 +573,7 @@ fn sync_remote_model_switch_stops_between_steps_on_state_change_with_zero_furthe
     );
 
     // 5. Agent exits during pause before Enter.
-    let t4 = t3 + Duration::from_secs(5);
-    start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, t4);
+    let t4 = start_codex_remote_switch_to_pause(&mut app, &codex_local, &writes, t3 + Duration::from_secs(5));
     handle.set_exited(true);
     let _ = app.board.process_output();
     assert_mid_step_refusal(
@@ -650,13 +644,12 @@ fn sync_remote_model_switch_allowed_idle_panel_switches_and_confirms() {
     let (codex_id, codex_local, writes, _) = add_capturing_home_panel(&mut app, PanelKind::Codex, &codex_idle);
     wait_for_panel_conversation(&mut app, codex_id, "idle codex", |c| c.current().is_some());
 
-    let t0 = Instant::now();
     assert!(
         app.start_model_switch("away-1", 42, &action(&codex_local, "gpt-test", "high"))
             .is_none()
     );
-    assert!(app.step_model_switches(t0).is_empty());
-    assert_eq!(take_writes(&writes), b"\x15/model gpt-test --reasoning=high");
+    let (typed, t0) = step_until_typed(&mut app, &writes, Instant::now());
+    assert_eq!(typed, b"\x15/model gpt-test --reasoning=high");
 
     assert!(app.step_model_switches(t0 + Duration::from_millis(1_100)).is_empty());
     assert_eq!(take_writes(&writes), b"\r");
@@ -745,9 +738,8 @@ fn sync_remote_model_switch_succeeds_while_home_service_lock_is_contended() {
     );
     assert!(take_writes(&claude_writes).is_empty());
 
-    let t0 = Instant::now();
-    assert!(app.step_model_switches(t0).is_empty());
-    assert_eq!(take_writes(&writes), b"\x15/model gpt-test --reasoning=high");
+    let (typed, t0) = step_until_typed(&mut app, &writes, Instant::now());
+    assert_eq!(typed, b"\x15/model gpt-test --reasoning=high");
 
     assert!(app.step_model_switches(t0 + Duration::from_millis(1_100)).is_empty());
     assert_eq!(take_writes(&writes), b"\r");

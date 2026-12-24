@@ -934,10 +934,12 @@ and the panel ID are untrusted.
   read extra text as a prompt or an option.
 - **The keys are fixed and never wipe observed unsent text.** The home sends
   Ctrl-U, the agent's own model command, Escape where the agent opens a
-  completion list, and Enter. When the reader observes unsent text in the agent
-  terminal input field, `decide_model_switch` refuses with zero bytes instead
-  of sending Ctrl-U; when the field is empty or unobserved, Ctrl-U guards the
-  start of the command line.
+  completion list, and Enter. For an action of an away device, the home reads the
+  live terminal directly before Ctrl-U (`SYNC-195`). While the line has unsent
+  text, the home sends zero bytes, and after 1 second it refuses. When the field
+  is empty, or when the reader does not find it, Ctrl-U guards the start of the
+  command line. A key that the agent did not show within 250 milliseconds is not
+  seen.
 - **Live state is checked before every delayed step.** Before each delayed
   write step, `model_switch_step_state_allowed` examines the live panel state.
   Command steps require `WaitingForInput`, and Claude Code's `Switch model?`

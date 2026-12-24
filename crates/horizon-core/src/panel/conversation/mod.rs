@@ -15,6 +15,7 @@ mod extract;
 mod find;
 mod find_worker;
 mod grid_copy;
+mod live_line;
 pub mod model_picker;
 mod model_switch_gate;
 pub(crate) mod paging;
@@ -343,6 +344,7 @@ pub use find::{
     count_matches, text_matches,
 };
 pub use find_worker::{ConversationFindWorker, FindOutcome, FindRequest};
+pub use live_line::{LiveInputLine, LiveLineVerdict};
 pub use model_picker::{
     EffortChoice, MAX_CATALOG_LABEL_CHARS, MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CATALOG_UNAVAILABLE_REASON,
     MODEL_CHANGE_FAILURE_WINDOW, MODEL_CHANGE_SETTLE_WINDOW, MODEL_READ_ONLY_REASON, MODEL_UNSUPPORTED_REASON,

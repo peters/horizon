@@ -20,6 +20,7 @@ change the model of a home agent.
 
 - Candidate: a Horizon build that has `SYNC-69`. MODEL-04 needs `SYNC-123`.
   MODEL-05 needs the end of the process group of a model-list command.
+  MODEL-06 needs `SYNC-195`.
 - Platforms: Linux and macOS.
 - This procedure does not test: the model list on an away device screen.
 
@@ -104,10 +105,9 @@ account.
 
 ### 6.2 MODEL-02 — An away device changes the model of a home agent
 
-> **CAUTION:** USE A NEW TEST PANEL FOR EACH AGENT. When the reader observes
-> unsent text in the agent terminal input field, the home refuses with zero
-> bytes; when the field is unobserved, the home still types Ctrl-U before the
-> command.
+> **CAUTION:** USE A NEW TEST PANEL FOR EACH AGENT. When the home does not find
+> the input line of the agent, it still types Ctrl-U before the command, which
+> removes unsent text.
 
 1. On the home, back up the agent settings files:
 
@@ -213,9 +213,9 @@ the home of MODEL-02.
 
 This task needs the home and the away client of MODEL-02.
 
-> **CAUTION:** USE A NEW TEST PANEL. When the reader observes unsent text in
-> the agent terminal input field, the home refuses with zero bytes; when the
-> field is unobserved, the home still types Ctrl-U before the command.
+> **CAUTION:** USE A NEW TEST PANEL. When the home does not find the input line
+> of the agent, it still types Ctrl-U before the command, which removes unsent
+> text.
 
 1. On the home, open a new Claude Code panel. Wait until it shows its input
    line.
@@ -286,6 +286,47 @@ client.
    Result: the highest count is `2` or less. Each read starts at most 2
    helpers, and no helper of the first read stays.
 
+### 6.6 MODEL-06: The live input line decides a model change
+
+This task needs the home and the away client of MODEL-02. Close the Conversation
+view of the panel on the home, and do not select the panel there.
+
+> **CAUTION:** USE A NEW TEST PANEL. The test puts a draft in the input line of
+> the agent, and a fault of the home removes it.
+
+1. On the home, open a new Claude Code panel. From the away client, send a short
+   prompt and wait for the answer.
+
+2. Send `SetAgentModelAction` for the panel with an effort that differs from the
+   current one. Wait 8 seconds after the result. Do this 48 times, with a short
+   prompt before each fourth change.
+
+   Result: all 48 actions complete with `Delivered`. No action completes with a
+   detail about unsent text.
+
+3. Wait 12 seconds. From the away client, type `unsent sample draft` in the
+   terminal of the panel without Enter. After 1 second, send
+   `SetAgentModelAction`. Then remove the draft with Ctrl-U. Do this step 10
+   times.
+
+   Result: each action completes with `Refused` and a detail about unsent text.
+   The draft is in the input line after each action, and no model command is
+   there.
+
+4. Send two `SetAgentModelAction` for the panel directly after each other, with
+   different efforts.
+
+   Result: the first action completes with `Delivered` and the second one with
+   `Refused`. The panel shows one model command.
+
+5. Run the automatic checks:
+
+   ```sh
+   cargo nextest run -p horizon-core -p horizon-ui -- live_line
+   ```
+
+   Result: all tests pass.
+
 ## 7. Pass criteria
 
 - MODEL-01 step 1 gives the three kinds.
@@ -299,6 +340,8 @@ client.
   `Delivered` for the text after the outcome of the model change.
 - MODEL-05 gives `2` while the command runs and `0` after its timeout, and no
   helper stays after the second read.
+- MODEL-06 gives `Delivered` for each change on an empty input line, and `Refused`
+  with an unchanged draft for each change on a line with text.
 
 ## 8. Cleanup
 

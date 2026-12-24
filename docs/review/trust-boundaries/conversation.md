@@ -1492,7 +1492,9 @@ until validated.
   total function `decide_model_switch` in
   `crates/horizon-core/src/panel/conversation/model_picker.rs`, which refuses
   any non-idle state, open card, in-flight switch, active Stop-restore clear,
-  or foreign terminal input text with zero PTY bytes. Every byte emitted by a
+  or foreign terminal input text with zero PTY bytes. For a remote action, the
+  input text comes from a read of the live terminal directly before the first
+  key (`SYNC-195`), not from the stored read. Every byte emitted by a
   switch plan (`plan_model_switch` or `plan_claude_effort_switch` in
   `crates/horizon-core/src/sync/agent_model_switch.rs`) flows through the
   single guarded composer write path (`HorizonApp::write_composer_pty_bytes`)

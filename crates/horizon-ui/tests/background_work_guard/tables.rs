@@ -174,7 +174,7 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
         "Device Sync controller thread (sync subsystem; PR 3)",
     ),
     (
-        "crates/horizon-ui/src/app/sync/actions/model_switch.rs",
+        "crates/horizon-ui/src/app/sync/actions/model_switch/settings.rs",
         "fn start_restore",
         2,
         "Device Sync remote model switch action workers (sync subsystem; PR 3)",
@@ -888,8 +888,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 209;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 350;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 211;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 353;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1826,13 +1826,13 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "away Fit-to-This-Device lease renewal interval (PR 3)",
     ),
     (
-        "crates/horizon-ui/src/app/sync/actions/model_switch.rs",
+        "crates/horizon-ui/src/app/sync/actions/model_switch/settings.rs",
         "fn poll_capture",
         1,
         "single remote model-switch capture timeout",
     ),
     (
-        "crates/horizon-ui/src/app/sync/actions/model_switch.rs",
+        "crates/horizon-ui/src/app/sync/actions/model_switch/settings.rs",
         "fn poll_restore",
         1,
         "single remote model-switch restore timeout",
@@ -1848,6 +1848,18 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl HorizonApp / fn poll_confirm",
         1,
         "single remote model-switch confirmation timeout",
+    ),
+    (
+        "crates/horizon-ui/src/app/sync/actions/model_switch/live_line.rs",
+        "impl LineRead / fn lets_command_out",
+        1,
+        "single remote model-switch limit for a line that is not found",
+    ),
+    (
+        "crates/horizon-ui/src/app/sync/actions/model_switch/live_line.rs",
+        "impl HorizonApp / fn poll_line",
+        2,
+        "single remote model-switch limit and pause between two reads of the live line",
     ),
     (
         "crates/horizon-ui/src/app/sync/away_ctrl.rs",
