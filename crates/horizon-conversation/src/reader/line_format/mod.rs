@@ -17,7 +17,7 @@ use agy_rows::{
 use crate::model::AgentKind;
 use crate::reader::agent_common::codex::{
     drop_codex_tail_with_info, is_codex_live_composer_prompt, is_codex_model_change_notice,
-    is_proved_codex_person_line, row_belongs_to_band_bg, skip_codex_model_change_notices, skip_codex_welcome_commands,
+    is_proved_codex_person_start, row_belongs_to_band_bg, skip_codex_model_change_notices, skip_codex_welcome_commands,
     strip_unproved_plain_codex_tail,
 };
 use crate::reader::agent_common::{
@@ -350,7 +350,8 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             self.tool_has_rail = false;
             return;
         }
-        if let Some(body) = parse_line_person(plain, terminal_line, plain_slice, idx, body_end, self.kind) {
+        let next = terminal_slice.get(idx + 1);
+        if let Some(body) = parse_line_person(plain, terminal_line, next, plain_slice, idx, body_end, self.kind) {
             self.person_band_bg = if matches!(self.kind, AgentKind::Grok | AgentKind::Codex) {
                 full_row_band_bg(terminal_line)
             } else {
@@ -569,6 +570,7 @@ fn find_line_format_body_start(
                 parse_line_person(
                     &plain_slice[idx],
                     &terminal_slice[idx],
+                    terminal_slice.get(idx + 1),
                     plain_slice,
                     idx,
                     body_end,
@@ -613,6 +615,7 @@ fn has_line_format_marker(
         parse_line_person(
             &plain_slice[idx],
             &terminal_slice[idx],
+            terminal_slice.get(idx + 1),
             plain_slice,
             idx,
             body_end,
@@ -826,6 +829,7 @@ fn is_all_dim(line: &TerminalLine) -> bool {
 fn parse_line_person(
     plain: &str,
     terminal_line: &TerminalLine,
+    next: Option<&TerminalLine>,
     plain_slice: &[String],
     idx: usize,
     body_end: usize,
@@ -834,7 +838,7 @@ fn parse_line_person(
     if kind == AgentKind::Codex {
         let rest = plain.strip_prefix("› ").or_else(|| plain.strip_prefix("›\u{00A0}"))?;
         let body = trim_spaces(rest);
-        if body.is_empty() || !is_proved_codex_person_line(plain, terminal_line) {
+        if body.is_empty() || !is_proved_codex_person_start(plain, terminal_line, next) {
             return None;
         }
         if !terminal_line.has_ansi() && is_prompt_option_line_in_list(plain_slice, idx, body_end, &['›', '❯']) {

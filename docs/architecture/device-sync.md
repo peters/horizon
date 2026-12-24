@@ -2838,7 +2838,9 @@ The mirror of a desktop still sends two inputs.
 
 Codex shows a sent message with pictures without the paths of the pictures. So the
 conversation has `[Image #1] [Image #2]` and no picture cards for a message of only
-pictures. This is the same for one picture.
+pictures. This is the same for one picture. An older reader also made such a message a
+part of the reply above it, for one picture too. The reader now gives it to the person
+(`CONV-73`).
 
 With a model that takes no pictures, Codex keeps the paths as text in its input field.
 This is the exact text, so the message goes out with its Enter. The model then gets the
@@ -4007,7 +4009,7 @@ and the scenario for one input in
   different. `sync_pictures_of_codex_with_an_enter_of_its_own_are_one_paste_each_too`
   covers the message as two inputs.
   `sync_other_pastes_with_pictures_go_to_codex_as_they_are` covers the pastes that the
-  home does not change.
+  home does not change. `codex_sent_pictures` has the sent messages in the conversation.
 - No wrong Enter: `sync_submitted_enter_never_reaches_a_prompt_that_opened_after_the_text`,
   `sync_submitted_enter_waits_for_no_prompt_that_only_the_hook_knows`,
   `sync_submitted_enter_stays_out_after_an_input_of_somebody_else`,

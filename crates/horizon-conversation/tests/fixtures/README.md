@@ -205,6 +205,19 @@ not sent, and the status line below it has two rows. The folder names are
 synthetic and have the length of the recorded names. The window with 45 columns
 also shows the context in its status line. See `CONV-192`.
 
+## Codex 0.180.0 sent pictures
+
+The `codex-0-180-0-sent-pictures*.txt` files are screens of Codex 0.180.0 with
+colors, in a window of 120 columns. Codex drew the messages and the replies of a
+local test server. The input field at the end is empty. The folder names are
+synthetic and have the length of the recorded names. See `CONV-73`.
+
+- `sent-pictures` has messages with one, two and three pictures. Some have words
+  before, between or after the pictures.
+- `sent-pictures-wrapped` starts with eleven pictures. Its first row ends inside
+  `[Image #11]`. The other two messages have no blank between their pictures, as
+  after a paste from the clipboard.
+
 ## Claude Code 2.1.358 questions in plan mode
 
 The `claude-2-1-358-plan-*.txt` files are screens of Claude Code 2.1.358 with
