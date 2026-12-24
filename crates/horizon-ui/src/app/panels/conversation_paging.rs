@@ -341,6 +341,7 @@ fn observe_history_generation_change(panel: &Panel, view: &mut ConversationView)
         HistoryGenerationChangeReason::WidthReflow => {
             if change.coordinates_preserved {
                 if !view.is_following_tail()
+                    && !view.is_scroll_animating()
                     && let Some(anchor) = view.paging_state().last_reading_anchor
                 {
                     view.paging_state_mut().reflow_restore = Some(ReflowRestoreState {

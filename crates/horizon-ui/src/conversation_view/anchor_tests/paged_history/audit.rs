@@ -494,7 +494,7 @@ fn assert_deep_reserve_animation_monotonic(ctx: &egui::Context, clock: &mut Step
         if to_bottom {
             view.animate_to_latest();
         } else {
-            assert_eq!(view.animate_to_loaded_top(), ScrollToBlock::Scheduled);
+            assert_eq!(view.animate_to_history_top(), ScrollToBlock::Scheduled);
         }
 
         let _ = capture_default(ctx, clock, size, &mut view, &short_tail, deep_opts);

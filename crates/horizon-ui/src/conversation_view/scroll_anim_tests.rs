@@ -23,12 +23,12 @@ use super::{BlockAlign, ConversationView, ConversationViewOptions, ConversationV
 
 const FRAME_DT: f64 = 1.0 / 60.0;
 
-struct SteppedFrame {
-    output: ConversationViewOutput,
-    repaint_delay: Duration,
+pub(super) struct SteppedFrame {
+    pub(super) output: ConversationViewOutput,
+    pub(super) repaint_delay: Duration,
 }
 
-fn make_long_doc(block_count: u64, revision: u64) -> ConversationDocument {
+pub(super) fn make_long_doc(block_count: u64, revision: u64) -> ConversationDocument {
     let mut builder = ConversationDocumentBuilder::new(revision).has_conversation_form(true);
     for i in 1..=block_count {
         let body = if i % 2 == 1 {
@@ -51,7 +51,7 @@ fn make_long_doc(block_count: u64, revision: u64) -> ConversationDocument {
     builder.build()
 }
 
-fn step_frame(
+pub(super) fn step_frame(
     ctx: &Context,
     clock: &mut f64,
     size: Vec2,
@@ -445,7 +445,7 @@ fn downward_wheel_cancels_loaded_top_animation_within_one_frame() {
     for _ in 0..3 {
         let _ = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
     }
-    assert_eq!(view.animate_to_loaded_top(), ScrollToBlock::Scheduled);
+    assert_eq!(view.animate_to_history_top(), ScrollToBlock::Scheduled);
     for _ in 0..3 {
         let _ = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
     }
@@ -470,7 +470,7 @@ fn downward_wheel_cancels_loaded_top_animation_within_one_frame() {
     );
     assert!(
         !view.is_scroll_animating(),
-        "downward wheel must cancel LoadedTop animation in 1 frame"
+        "downward wheel must cancel HistoryTop animation in 1 frame"
     );
     assert_settled_zero_repaints(
         &ctx,
@@ -674,7 +674,7 @@ fn reduced_motion_jumps_immediately_for_bottom_loaded_top_and_block() {
     }
 
     // Home under reduced motion lands at 0.0 on the very first frame.
-    assert_eq!(view.animate_to_loaded_top(), ScrollToBlock::Scheduled);
+    assert_eq!(view.animate_to_history_top(), ScrollToBlock::Scheduled);
     let f_top = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
     assert!(!view.is_scroll_animating());
     assert!(!f_top.output.is_at_bottom);
@@ -749,7 +749,7 @@ fn home_animation_and_viewport_resize_during_animation_converge_cleanly() {
     }
 
     // Animate Home from bottom -> snaps to <= 1.5 viewports, lands at 0.0 within 220 ms.
-    assert_eq!(view.animate_to_loaded_top(), ScrollToBlock::Scheduled);
+    assert_eq!(view.animate_to_history_top(), ScrollToBlock::Scheduled);
     let start_clock = clock;
     let _ = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
     assert!(view.is_scroll_animating());

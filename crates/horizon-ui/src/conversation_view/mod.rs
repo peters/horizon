@@ -70,6 +70,8 @@ mod fitted_history_tests;
 #[cfg(test)]
 mod frame_cost_tests;
 #[cfg(test)]
+mod history_top_tests;
+#[cfg(test)]
 mod hit_test_tests;
 #[cfg(test)]
 mod idle_hash_tests;
@@ -628,10 +630,9 @@ impl ConversationView {
         self.virtual_list.scroll_to_loaded_top()
     }
 
-    /// Smoothly animate to the first loaded block at the top of the viewport
-    /// (or jump immediately under reduced motion).
-    pub fn animate_to_loaded_top(&mut self) -> ScrollToBlock {
-        self.virtual_list.animate_to_loaded_top()
+    /// Animate to the first message of the whole history. Wait there while older pages load.
+    pub fn animate_to_history_top(&mut self) -> ScrollToBlock {
+        self.virtual_list.animate_to_history_top()
     }
 
     /// Whether a scroll animation is currently pending or running.

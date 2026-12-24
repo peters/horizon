@@ -1951,15 +1951,14 @@ variants in Conversation view:
 - **Anchor-only scrolling.** `dispatch_conversation_nav_actions` applies every
   move strictly through the unified scroll anchor (`scroll_by_page_anchor` for
   instant `PageUp` and `PageDown` by one viewport minus one body line of
-  context via `page_scroll_step`, and `animate_to_loaded_top` /
+  context via `page_scroll_step`, and `animate_to_history_top` /
   `animate_to_latest` via `scroll_anim.rs` for `Home`, `Ctrl+Home`, `End`, and
   `Ctrl+End`), with zero direct offset writes and zero steady-frame
   allocations.
 - **Hook for paged history.** `Home` and `Ctrl+Home` call the single exposed
   function `crate::conversation_view::jump_to_history_top`, which starts the
-  loaded-top scroll animation (right below any unloaded top reserve) and calls
-  `Panel::request_older_conversation_page` on local panels, where
-  `conversation_paging` continues prefetching older pages above.
+  scroll animation to the first message of the history. It requests no page.
+  The scroll position is the only trigger for a page (`CONV-92`).
 - **Stated limit.** Plain `Home` and `End` belong to the composer whenever the
   composer holds keyboard focus.
 
@@ -1990,6 +1989,39 @@ Long jumps in Conversation view use one bounded state machine in
   growing bottom and enables tail-follow when it lands. While animating toward
   the bottom, the **Jump to live** strip hides so viewport height does not jump
   at landing, and returns at once if the animation is cancelled.
+- **Home goes to the first message.** `Home` and `Ctrl+Home` go to the first
+  message of the whole history with one press (`CONV-269`), because a person who
+  presses `Home` does not know which part is loaded. The animation is one state
+  of the view, "going to the top" (`ScrollAnimTarget::HistoryTop`). It lands at
+  the top of the reserved space. When older history is not loaded, the view
+  waits there (`ScrollAnimState::WaitingForHistory`) and shows only the loading
+  row. The scroll position asks for the next page, as for all other input. The
+  last page ends the wait at the first message.
+  - **What ends it.** A wheel movement, the scroll bar, a navigation key,
+    **Jump to live** or a press on the messages ends the state at once. After a
+    press on the messages the view shows the oldest loaded message, because the
+    space above it is empty.
+  - **Why each page loads.** The first page alone is not sufficient. A `/clear`
+    in the history sets where the conversation starts, and a wrapped row can
+    continue over a page boundary. The reader finds both only when it reads the
+    pages in order, 512 lines at a time.
+  - **Cost.** The reader works on its own thread and keeps a maximum of 16 older
+    pages. In a release build, a history of 10,000 rows took 0.10 seconds and
+    100,000 rows took 1.06 seconds. The longest frame was 1.6 ms for both, in
+    a test without a display. The wait asks for no repaints of its own. A page
+    that arrives paints one frame.
+  - **Limits.** A mirror needs one round trip for each page. When a page fails,
+    the view waits until the next input. A view that cannot load older pages
+    goes to the first loaded message.
+  - **`PageUp` is different.** It moves one page and has no wait. On a mirror a
+    quick series of presses can reach the top of the loaded text before the next
+    page arrives, and those presses have no effect. In a test of 100 presses
+    with a delay of 25, 50 and 150 ms in each direction, 1, 4 and 16 presses had
+    no effect. A local panel lost none.
+  - **Verification.** `conversation_view::history_top_tests` covers the wait, its
+    end and each input that ends it. `conversation_paging_matrix_tests::home_to_top`
+    covers a local panel, a mirror and `End` during the wait.
+    `measure_home_in_long_histories` there prints the cost.
 - **Immediate cancellation.** Any scrolling user input cancels an active
   animation within 1 frame: mouse wheel up or down, touchpad scroll, scrollbar
   thumb drag, scrollbar track click, or a navigation key. Upward wheel and

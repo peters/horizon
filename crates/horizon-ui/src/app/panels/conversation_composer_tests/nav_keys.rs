@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{Event, Key, Modifiers, TextEdit};
@@ -20,8 +20,8 @@ use super::{
     key_release, take_writes, wait_for_conversation, wait_for_doc,
 };
 use crate::conversation_composer::composer_text_edit_id;
+use crate::conversation_view::ConversationView;
 use crate::conversation_view::style::ConversationMetrics;
-use crate::conversation_view::{ConversationView, jump_to_history_top};
 use crate::search_overlay::SearchOverlay;
 use crate::theme::ResolvedTheme;
 
@@ -574,7 +574,7 @@ fn top_pad(app: &HorizonApp, panel_id: PanelId) -> f32 {
 }
 
 #[test]
-fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
+fn home_goes_to_the_first_message_and_loads_the_older_pages() {
     // Generate > 2,400 logical lines so ConversationSource has unloaded older scrollback.
     let replay = scrollable_transcript(700);
     let (_temp, ctx, mut app) = quiet_conversation_app();
@@ -591,25 +591,23 @@ fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
         assert_eq!(panel.conversation().older_page_count(), 0);
     }
 
-    // Press Ctrl+Home while composer is focused: scrolls to the top of loaded
-    // history (right below any unloaded top reserve), writes 0 PTY bytes, and
-    // asks ConversationSource for the page above via jump_to_history_top -> request_older_page.
+    // Press Ctrl+Home while composer is focused: loads the older pages, ends at the
+    // first message and writes 0 PTY bytes.
     let before = scroll_y(&app, panel_id);
     assert!(before > 500.0);
     press_and_release_key(&ctx, &mut app, Key::Home, Modifiers::CTRL);
     assert!(take_writes(&writes).is_empty(), "Ctrl+Home must write 0 PTY bytes");
-    settle_scroll_animation(&ctx, &mut app, panel_id);
-    let loaded_top = app.panel_render_caches.conversation_views[&panel_id].top_reserve_height();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while app.panel_render_caches.conversation_views[&panel_id].is_scroll_animating() {
+        assert!(Instant::now() < deadline, "Ctrl+Home must reach the first message");
+        std::thread::sleep(Duration::from_millis(2));
+        let _ = frame(&ctx, &mut app, Vec::new());
+    }
     let after_home = scroll_y(&app, panel_id);
     assert!(
-        after_home < before && (after_home - loaded_top).abs() <= top_pad(&app, panel_id),
-        "Ctrl+Home must animate to top of loaded history (loaded_top={loaded_top}, before={before}, got={after_home})"
+        after_home <= top_pad(&app, panel_id),
+        "Ctrl+Home must end at the first message (before={before}, got={after_home})"
     );
-    assert!(
-        app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
-        "worker must finish older-page job"
-    );
-    let _ = frame(&ctx, &mut app, Vec::new());
     let loaded_after_home = app
         .board
         .panel(panel_id)
@@ -618,47 +616,7 @@ fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
         .older_page_count();
     assert!(
         loaded_after_home >= 1,
-        "Home/Ctrl+Home must request at least one older page through jump_to_history_top (got {loaded_after_home})"
-    );
-
-    // Away/remote call to the exposed hook animates to loaded top without scheduling local paging.
-    app.panel_render_caches
-        .conversation_views
-        .get_mut(&panel_id)
-        .expect("view")
-        .jump_to_latest();
-    let _ = frame(&ctx, &mut app, Vec::new());
-    assert!(
-        app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
-        "worker must finish releasing older pages at live bottom"
-    );
-    let _ = frame(&ctx, &mut app, Vec::new());
-    let (remote_status, remote_scheduled_job) = {
-        let view = app
-            .panel_render_caches
-            .conversation_views
-            .get_mut(&panel_id)
-            .expect("view");
-        let panel = app.board.panel_mut(panel_id).expect("panel");
-        assert!(!panel.conversation().is_page_job_in_flight());
-        let status = jump_to_history_top(view, panel, &app.conversation_worker, true);
-        (status, panel.conversation().is_page_job_in_flight())
-    };
-    assert_eq!(
-        remote_status, None,
-        "remote jump_to_history_top must not schedule local paging"
-    );
-    assert!(
-        !remote_scheduled_job,
-        "remote jump_to_history_top must leave page worker idle"
-    );
-    let _ = frame(&ctx, &mut app, Vec::new());
-    settle_scroll_animation(&ctx, &mut app, panel_id);
-    let remote_loaded_top = app.panel_render_caches.conversation_views[&panel_id].top_reserve_height();
-    let after_remote_home = scroll_y(&app, panel_id);
-    assert!(
-        (after_remote_home - remote_loaded_top).abs() <= top_pad(&app, panel_id),
-        "remote jump_to_history_top must animate to loaded top (loaded_top={remote_loaded_top}, got={after_remote_home})"
+        "Ctrl+Home must load the older pages (got {loaded_after_home})"
     );
 }
 

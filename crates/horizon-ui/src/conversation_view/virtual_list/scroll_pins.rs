@@ -145,18 +145,19 @@ impl VirtualListState {
         self.user_scrolled_up_this_frame = false;
     }
 
-    /// Arm a short ease-out animation to the first loaded block at the top of
-    /// the viewport (falling back to an instant jump under reduced motion).
-    pub fn animate_to_loaded_top(&mut self) -> ScrollToBlock {
+    /// Arm a short ease-out animation to the first message of the whole history
+    /// (falling back to an instant jump under reduced motion). When older history is
+    /// not loaded, the view then waits for it at the top of the reserved space.
+    pub fn animate_to_history_top(&mut self) -> ScrollToBlock {
         if self.first_loaded_block_id().is_none() {
             return ScrollToBlock::NotLoaded;
         }
-        if self.scroll_anim.is_running() && self.scroll_anim.target() == Some(ScrollAnimTarget::LoadedTop) {
+        if self.is_going_to_top() && !self.scroll_anim.is_pending() {
             return ScrollToBlock::Scheduled;
         }
         self.follow_tail = false;
         self.release_reading_row();
-        self.scroll_anim.request(ScrollAnimTarget::LoadedTop);
+        self.scroll_anim.request(ScrollAnimTarget::HistoryTop);
         self.pending_scroll_to_bottom = false;
         self.pending_explicit_jump = true;
         self.pending_scroll_offset = None;
@@ -209,6 +210,10 @@ impl VirtualListState {
         let Some(target) = self.scroll_anim.target() else {
             return;
         };
+        if self.scroll_anim.is_waiting_for_history() {
+            self.land_scroll_animation(target);
+            return;
+        }
         let max_scroll = (self.total_height() + content_pad_y - viewport_height).max(0.0);
         if self.slots.is_empty() || !now_secs.is_finite() {
             self.cancel_scroll_animation();
@@ -288,7 +293,7 @@ impl VirtualListState {
         let max_scroll = (self.total_height() + content_pad_y - viewport_height).max(0.0);
         match target {
             ScrollAnimTarget::Bottom => Some(max_scroll),
-            ScrollAnimTarget::LoadedTop => {
+            ScrollAnimTarget::HistoryTop => {
                 let first_id = self.first_loaded_block_id()?;
                 Some(
                     self.resolve_block_align(first_id, BlockAlign::Top, viewport_height, scroll_pad_top)
@@ -367,7 +372,16 @@ impl VirtualListState {
     fn land_scroll_animation(&mut self, target: ScrollAnimTarget) {
         match target {
             ScrollAnimTarget::Bottom => self.apply_jump_to_latest(false),
-            ScrollAnimTarget::LoadedTop => {
+            ScrollAnimTarget::HistoryTop if self.history_paging_supported && self.synced_history.has_more_above => {
+                // At offset 0 the older pages load one after the other.
+                self.scroll_anim.wait_for_history();
+                self.follow_tail = false;
+                self.pending_scroll_to_bottom = false;
+                self.active_pin = None;
+                self.set_pending_scroll_offset(0.0);
+            }
+            ScrollAnimTarget::HistoryTop => {
+                self.scroll_anim.cancel();
                 let _ = self.scroll_to_loaded_top();
             }
             ScrollAnimTarget::Block { block_id, align } => {

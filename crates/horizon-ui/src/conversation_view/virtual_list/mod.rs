@@ -41,7 +41,7 @@ pub(super) use tail_slack::{REDRAW_SECONDS, SpaceMotion};
 use horizon_conversation::BlockId;
 
 use super::cache::LayoutInputs;
-use super::scroll_anim::ScrollAnimation;
+use super::scroll_anim::{ScrollAnimTarget, ScrollAnimation};
 use super::scrollbar_estimate::{HistoryExtentInput, HistoryScrollbarEstimate};
 
 /// Distance from the top of loaded content (in multiples of viewport height) at
@@ -167,6 +167,7 @@ pub struct VirtualListState {
     offsets_dirty: bool,
     active_pin: Option<ScrollPin>,
     scroll_anim: ScrollAnimation,
+    history_paging_supported: bool,
     ignoring_stale_wheel_coast: bool,
 }
 
@@ -202,6 +203,7 @@ impl Default for VirtualListState {
             offsets_dirty: false,
             active_pin: None,
             scroll_anim: ScrollAnimation::default(),
+            history_paging_supported: false,
             ignoring_stale_wheel_coast: false,
         }
     }
@@ -211,6 +213,12 @@ impl VirtualListState {
     /// Stage paged-history metadata for the current frame before `sync_document`.
     pub fn stage_history_inputs(&mut self, history: HistoryExtentInput) {
         self.staged_history = history;
+    }
+
+    /// Record whether older history can load in this view. Without it a jump to the
+    /// top ends at the first loaded message.
+    pub fn note_history_paging_supported(&mut self, supported: bool) {
+        self.history_paging_supported = supported;
     }
 
     #[must_use]
@@ -223,12 +231,25 @@ impl VirtualListState {
         self.pending_scroll_to_bottom
             || self.pending_scroll_offset.is_some()
             || self.active_pin.is_some()
-            || self.scroll_anim.is_pending_or_active()
+            || self.is_animating() && !self.scroll_anim.is_waiting_for_history()
     }
 
+    /// Whether a jump is not at its destination yet, also while it waits for older pages.
     #[must_use]
     pub const fn is_animating(&self) -> bool {
         self.scroll_anim.is_pending_or_active()
+    }
+
+    /// Whether a jump to the top waits for older pages.
+    #[must_use]
+    pub const fn is_waiting_for_history(&self) -> bool {
+        self.scroll_anim.is_waiting_for_history()
+    }
+
+    /// Whether a jump goes to the first message of the whole history.
+    #[must_use]
+    pub fn is_going_to_top(&self) -> bool {
+        self.scroll_anim.target() == Some(ScrollAnimTarget::HistoryTop)
     }
 
     #[must_use]

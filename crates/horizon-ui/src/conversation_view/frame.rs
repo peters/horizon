@@ -75,6 +75,28 @@ impl ConversationView {
         self.virtual_list.scroll_offset_y() > 0.5 || self.virtual_list.is_animating()
     }
 
+    /// End a jump when the person takes the scroll bar. A press on the transcript ends
+    /// only a jump to the top, and then shows the oldest loaded message, because the
+    /// view can rest above the loaded text.
+    fn end_jump_on_press(&mut self, ui: &Ui, scroll_rect: Rect) {
+        if self
+            .last_scroll_area_id
+            .is_some_and(|scroll_id| vertical_scrollbar_drag_active(ui, scroll_id))
+        {
+            self.virtual_list.cancel_scroll_animation();
+        } else if self.virtual_list.is_going_to_top()
+            && ui.input(|input| {
+                input.pointer.primary_pressed()
+                    && input
+                        .pointer
+                        .interact_pos()
+                        .is_some_and(|pos| scroll_rect.contains(pos))
+            })
+        {
+            let _ = self.virtual_list.scroll_to_loaded_top();
+        }
+    }
+
     /// Record what the caller gave for this frame before the layout uses it.
     pub(super) fn stage_frame_inputs(
         &mut self,
@@ -92,6 +114,8 @@ impl ConversationView {
         self.virtual_list.note_list_top(options.list_top);
         self.virtual_list.note_list_end(options.list_end);
         self.virtual_list.stage_history_inputs(options.history);
+        self.virtual_list
+            .note_history_paging_supported(options.history_paging_supported);
         self.keep_toggled_tool_runs(doc);
     }
 
@@ -150,13 +174,8 @@ impl ConversationView {
             | TranscriptScrollIntent::HorizontalDominant
             | TranscriptScrollIntent::DownwardVertical => {}
         }
-        if options.pointer_interactive
-            && self.virtual_list.is_animating()
-            && self
-                .last_scroll_area_id
-                .is_some_and(|scroll_id| vertical_scrollbar_drag_active(ui, scroll_id))
-        {
-            self.virtual_list.cancel_scroll_animation();
+        if options.pointer_interactive && self.virtual_list.is_animating() {
+            self.end_jump_on_press(ui, base_scroll_rect);
         }
         let column_width = metrics.column_width;
         let viewport_inputs = block_layout_cache_key(

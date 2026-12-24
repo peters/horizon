@@ -3,6 +3,7 @@
 mod compact;
 mod divider;
 mod find;
+mod home_to_top;
 
 use std::time::{Duration, Instant};
 
@@ -326,7 +327,9 @@ fn verify_local_scroll_case(streaming: bool, input_kind: ScrollInputKind) {
             .expect("panel")
             .conversation()
             .is_page_job_in_flight();
-        if loaded.is_some_and(|line| line < init_first_block) && !in_flight {
+        // Home goes on to the first message.
+        let is_moving = app.panel_render_caches.conversation_views[&panel_id].is_scroll_animating();
+        if loaded.is_some_and(|line| line < init_first_block) && !in_flight && !is_moving {
             break;
         }
         assert!(
@@ -583,7 +586,8 @@ fn verify_away_scroll_case(streaming: bool, input_kind: ScrollInputKind) {
             .history_document
             .as_ref()
             .and_then(|d| d.blocks.first().map(|b| b.id.line()));
-        if first_now.is_some_and(|line| line < init_first_block) && !snap.loading_older {
+        let is_moving = fx.app.panel_render_caches.conversation_views[&fx.mirror_id].is_scroll_animating();
+        if first_now.is_some_and(|line| line < init_first_block) && !snap.loading_older && !is_moving {
             break;
         }
         assert!(

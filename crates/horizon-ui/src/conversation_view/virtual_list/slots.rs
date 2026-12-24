@@ -16,7 +16,7 @@ const MEASURED_HEIGHT_EPSILON: f32 = 0.01;
 impl VirtualListState {
     /// The pin that keeps the reading position across the next synchronization.
     fn pin_before_sync(&mut self, geometry_changed: bool, scroll_pad_top: f32) -> Option<ScrollPin> {
-        if self.follow_tail || self.slots.is_empty() || self.scroll_anim.is_running() {
+        if self.follow_tail || self.slots.is_empty() || self.scroll_anim.places_view() {
             return None;
         }
         let pin = match self.active_pin {
