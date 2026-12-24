@@ -168,6 +168,19 @@ colors. The excerpts omit the start screen, and the folder is
 - `model-menu` is the menu of `/model`, and `trust` is the question for a new
   folder. See `CONV-160`.
 
+## Claude Code 2.1.357 and Codex 0.180.0 pastes in the input field
+
+The `claude-2-1-357-field-*.txt` and `codex-0-180-0-field-*.txt` files are
+screens with colors, in a window of 60 rows and 120 columns. A synthetic text
+was pasted into an empty input field and not sent. The folder names are
+synthetic and have the length of the recorded names. See `SYNC-183`.
+
+- `field-empty` is the screen before the paste.
+- `field-paste-7-lines`, `field-paste-4-lines` and `field-paste-1-line` have the
+  placeholder of Claude Code with the number of line breaks.
+- `field-paste-1100-chars` has the placeholder of Codex with the number of
+  characters.
+
 ## Claude Code 2.1.357 long forms
 
 The `claude-2-1-357-*.txt` files are screens of Claude Code 2.1.357 at 120

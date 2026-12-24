@@ -6,20 +6,22 @@ use crate::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION};
 /// The agents whose input field the home can read.
 const READABLE: [PanelKind; 3] = [PanelKind::Claude, PanelKind::Codex, PanelKind::Agy];
 const TEXT: &str = "Check the sample parcel";
-const SETTLE_TIME: Duration = Duration::from_millis(250);
+pub(super) const SETTLE_TIME: Duration = Duration::from_millis(250);
 const JUST_BEFORE: Duration = Duration::from_millis(249);
-const LONG_AFTER: Duration = Duration::from_secs(60);
+pub(super) const LONG_AFTER: Duration = Duration::from_secs(60);
 
 const CLAUDE_STATUS: &str = screen!("terminal/claude-status-overlay");
-const CODEX_COMMAND: &str = screen!("terminal/codex-perm-command-open");
+pub(super) const CODEX_COMMAND: &str = screen!("terminal/codex-perm-command-open");
 
 const NO_FIELD: &str = "the home cannot read a message in the input field of this program; nothing was typed";
 const NO_PROOF_SCREEN: &str = "the home cannot read the input field of this program now; nothing was typed";
-const NO_PROOF_TEXT: &str = "the home cannot compare this text with the input field; nothing was typed";
-const AGENT_ENDED: &str = "the agent ended before the Enter";
-const SOMEBODY_TYPED: &str = "somebody typed in this terminal before the Enter; the text stands in the input field";
-const PROMPT_OPENED: &str = "a prompt opened before the Enter; the text stands in the input field";
-const NOT_SHOWN: &str = "the input field did not show exactly this text in time; it stands there without its Enter";
+pub(super) const NO_PROOF_TEXT: &str = "the home cannot compare this text with the input field; nothing was typed";
+pub(super) const AGENT_ENDED: &str = "the agent ended before the Enter";
+pub(super) const SOMEBODY_TYPED: &str =
+    "somebody typed in this terminal before the Enter; the text stands in the input field";
+pub(super) const PROMPT_OPENED: &str = "a prompt opened before the Enter; the text stands in the input field";
+pub(super) const NOT_SHOWN: &str =
+    "the input field did not show exactly this text in time; it stands there without its Enter";
 
 pub(super) type Ended = (InputOutcome, String);
 type Change = fn(&mut Home);
@@ -28,11 +30,11 @@ pub(super) fn ended(outcome: InputOutcome, detail: &str) -> Ended {
     (outcome, detail.to_owned())
 }
 
-fn delivered() -> Ended {
+pub(super) fn delivered() -> Ended {
     ended(InputOutcome::Delivered, "")
 }
 
-fn not_submitted(detail: &str) -> Ended {
+pub(super) fn not_submitted(detail: &str) -> Ended {
     ended(InputOutcome::NotSubmitted, detail)
 }
 
@@ -40,7 +42,7 @@ pub(super) fn paste(text: &str) -> Vec<u8> {
     format!("\x1b[200~{text}\x1b[201~").into_bytes()
 }
 
-fn paste_and_enter(text: &str) -> Vec<u8> {
+pub(super) fn paste_and_enter(text: &str) -> Vec<u8> {
     [paste(text), b"\r".to_vec()].concat()
 }
 
@@ -273,7 +275,7 @@ fn sync_submitted_enter_stays_out_while_the_field_shows_another_text() {
             "Now Check the sample parcel",
             "Check the sample parcels",
             "[Pasted text #1 +3 lines]",
-            "[Pasted Content 23 chars]",
+            "[Pasted Content 24 chars]",
         ] {
             let mut home = Home::typed(kind);
             home.show(&field(kind, shown));
@@ -407,8 +409,6 @@ fn sync_text_that_the_field_would_not_show_as_it_is_goes_back_before_it_is_typed
     let long = |characters: usize| "parcel ".repeat(characters / 7 + 1)[..characters].trim_end().to_owned() + "s";
     for (kind, text) in [
         (PanelKind::Claude, long(801)),
-        (PanelKind::Claude, "one\ntwo\nthree\nfour".into()),
-        (PanelKind::Codex, long(1001)),
         (PanelKind::Agy, long(201)),
         (PanelKind::Agy, "one\ntwo".into()),
         (PanelKind::Claude, "/clear".into()),

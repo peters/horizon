@@ -27,6 +27,7 @@ use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistratio
 mod delayed_enter;
 mod message_guard;
 mod permission_guard;
+mod placeholder;
 mod text_submit;
 mod waiting_questions;
 

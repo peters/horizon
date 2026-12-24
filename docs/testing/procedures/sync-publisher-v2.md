@@ -63,7 +63,7 @@ Use synthetic text only. The two tasks belong to `SYNC-183`.
 
 ### ONE-INPUT-01: Automated part
 
-1. Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- submit enter longest_welcome`.
+1. Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- submit enter placeholder longest_welcome`.
 
    Result: Each test passes. The tests read recorded screens of Claude Code,
    Codex and Agy.
@@ -110,20 +110,37 @@ Equipment:
    Result: The away device gives the text back with a reason. The question of
    the agent stays open, and the file `sample.txt` does not exist.
 
-7. Select **No** at the home. Then send a message of 40 lines.
+7. Select **No** at the home. Then send a message of 40 lines. Use 30 characters
+   or more in each line.
 
-   Result: The agent gets the full message. The away device sent the text and
-   its Enter as two inputs.
+   Result: The agent gets the full message. The away device sent it as one input.
 
-8. Send a message with one picture and one line of words.
+8. Paste a text of 40 lines into the input field at the home. Then send the
+   message of step 7 again.
 
-   Result: The agent starts to work. Its input field is empty.
+   Result: The away device gives the text back with a reason. The field shows
+   only the placeholder of the paste at the home.
 
-9. Do steps 1 to 8 with Codex and Agy.
+9. Delete the text at the home. Then send a message of one line with 2000
+   characters.
 
-   Result: The results are the same.
+   Result: The agent gets the full message. For Claude Code, the away device sent
+   the text and its Enter as two inputs. For Codex, it sent one input.
 
-10. Send a message of one line to OpenCode.
+10. Send a message with one picture and one line of words.
+
+    Result: The agent starts to work. Its input field is empty.
+
+11. Do steps 1 to 10 with Codex.
+
+    Result: The results are the same.
+
+12. Do steps 1 to 10 with Agy.
+
+    Result: The results are the same, but the away device sends the two long
+    messages as two inputs.
+
+13. Send a message of one line to OpenCode.
 
     Result: The agent gets the message. The away device sent the text and its
     Enter as two inputs.

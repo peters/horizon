@@ -858,28 +858,33 @@ home`) only when `features.conversation_view` is enabled.
 - **A message and its Enter in one input (`SYNC-183`).** `ClientInput.submit`
   asks the home to write the Enter after the text. A wrong Enter can approve an
   action, so `panel_input/text_submit.rs` writes it only when the live screen
-  shows exactly the text of this input in the input field of the agent, no
-  prompt, question or overlay opened after the text, the terminal is the same
-  live one, and its input counter did not change. The terminal counts each input
-  of its own keyboard and of all devices, and it compares the count and writes
-  the Enter under one lock. When one fact is not true or stays unknown, no Enter
-  goes out and the device gets `NotSubmitted`. The home does not type a text that
-  it cannot compare later: an input field that it cannot read now, a paste that
-  the agent can show as a placeholder, a text with a meaning of its own for the
-  agent, a character that a terminal can change, or a text that is too high for
-  the terminal. The device then gets `SubmitUnavailable`. For a panel whose input
-  field the home can never read, the device gets `SubmitUnsupported`. The kind of
-  the panel alone decides this result. While a text waits for its
-  Enter, the later inputs of the panel wait in the queue of the model hold, with
-  the same limit and the same check for expiry, and a model change waits for the
-  Enter. Direct terminal input goes to the terminal at once and ends the wait
-  without an Enter. It waits only during a model change and behind an earlier
-  input of its own device. The text of the field comes
-  from the screen, so a program in the terminal can forge it. The Enter then goes
-  to that same program. The home writes no part of the text to the log or into
-  the result. A prompt that opens after the last look and before the agent reads
-  the Enter is the remaining gap. The two inputs of an older device have the
-  same gap.
+  shows exactly the text of this input in the input field of the agent, or the
+  one placeholder that stands for it, no prompt, question or overlay opened
+  after the text, the terminal is the same live one, and its input counter did
+  not change. The terminal counts each input of its own keyboard and of all
+  devices, and it compares the count and writes the Enter under one lock. When
+  one fact is not true or stays unknown, no Enter goes out and the device gets
+  `NotSubmitted`. The placeholder of a long paste does not show the text
+  (`panel_input/placeholder.rs`). The input counter gives the proof: the field
+  was empty before the paste, the terminal got no other input in the second
+  before it, and none after it. The number in the placeholder must also be the
+  count of the text. A placeholder that stood in the field before the paste is
+  no proof, because a person can have pasted it. The home does not type a text
+  that it cannot compare later: an input field that it cannot read now, a long
+  paste without such a number, a text with a meaning of its own for the agent, a
+  character that a terminal can change, or a text that is too high for the
+  terminal. The device then gets `SubmitUnavailable`. For a panel whose input
+  field the home can never read, the device gets `SubmitUnsupported`. The kind
+  of the panel alone decides this result. While a text waits for its Enter, the
+  later inputs of the panel wait in the queue of the model hold, with the same
+  limit and the same check for expiry, and a model change waits for the Enter.
+  Direct terminal input goes to the terminal at once and ends the wait without
+  an Enter. It waits only during a model change and behind an earlier input of
+  its own device. The text of the field comes from the screen, so a program in
+  the terminal can forge it. The Enter then goes to that same program. The home
+  writes no part of the text to the log or into the result. A prompt that opens
+  after the last look and before the agent reads the Enter is the remaining gap.
+  The two inputs of an older device have the same gap.
 - **Composer input at the home.** While a permission prompt is open on a
   home agent panel, `evaluate_panel_input` checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`) via

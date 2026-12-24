@@ -176,6 +176,11 @@ impl SyncTerminalHandle {
         self.output_wake.input_count()
     }
 
+    /// When the last of these inputs went out.
+    pub(crate) fn last_input_at(&self) -> Option<Instant> {
+        self.output_wake.last_input_at()
+    }
+
     fn send_input(&self, expected: Option<u64>, bytes: &[u8]) -> Option<u64> {
         if bytes.is_empty() || !self.is_live() {
             return None;
