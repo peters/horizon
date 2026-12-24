@@ -1,0 +1,99 @@
+# ADR: Wait for a result in a test, not for a wakeup that another thread can take
+
+- **Status:** Accepted
+- **Date:** 2026-12-24
+
+## Context
+
+A thread shows its result and calls its wakeup in two steps. A test can run
+between them, and another reader can take the wakeup. Such a test fails at
+random on a slow machine, although the application is correct.
+
+- The spawn of a terminal reads the event channel once before it returns. It
+  can take the wakeup of a program that prints its first text quickly.
+- The worker that saves a sent file shows an event or a progress value before
+  it calls its wakeup.
+- A test program writes the input that it receives to a log. Horizon can send a
+  report before the program starts to write the log.
+- A home answers each request on its own thread. When a test sends the next
+  request without the reply, the second request can be complete first.
+- A view can continue to change after the value that a test examines. When a
+  picture is smaller than its placeholder, the view removes the free space with
+  one move. A home publishes one more catalog when the summary of a conversation
+  arrives. The line end of a prompt is a separate, later write.
+- A limit of two seconds for a group of frames measures the load of the
+  computer, not a frame that waits for a lock.
+- A test of a quiet view gives each frame a synthetic time, 0.25 seconds after
+  the last one. Other parts of the application use the real clock. A missing
+  picture is probed again after 2, 4, 8 and 16 real seconds. On a slow computer
+  the 30 quiet frames take longer than that, and the probe wakes the view.
+- The frames that wait for a worker move the time of egui by 1/60 second each.
+  On a slow computer they pass the synthetic time of the test. The next quiet
+  frame then set the time back, and an animation did not end.
+- Horizon looks for new requests some times each second on the real clock, for
+  as long as it runs. When a frame takes 100 ms, the wait for the end of the
+  start finds such a look in progress again and again, and does not end.
+- The Enter that follows the text of a prompt goes out 250 real milliseconds
+  later. When a test examines the text after some slow frames, it reads the
+  correct Enter too.
+- A test holds the news of a home back with a simulated slow link, and does some
+  steps before the news arrives. With a delay of 300 ms, one frame on a busy
+  computer can be longer than the delay.
+
+## Decision
+
+A test waits for the result that it needs. It does not make a conclusion about
+a wakeup from another value that the program shows first.
+
+- For the first text of a terminal program, wait until the screen shows the
+  text. No text is lost: the first frame builds the grid from the terminal.
+- For later text, a test can also require a poll that found output, because
+  only the test reads the channel then.
+- For the reports that a program receives, wait until its log has the first
+  report. Then examine the later ones.
+- For two requests in a fixed order, send the second one after the reply to the
+  first one, as the application does.
+- For a view that must be quiet, first wait for each result that can still
+  change it. For a movement on the clock of the frames, run frames for longer
+  than the movement.
+- Do not mix two clocks. Hold the real clock of a retry when the frames have a
+  synthetic time, and never set the time of egui back. The retry rule has its own
+  tests with its own clock.
+- Hold the clock of the delayed Enter (`TestClock`) when a test examines only the
+  text of a prompt.
+- Work that comes back at a fixed interval is not a part of the start. Complete
+  it after each frame, before the test examines that the start has ended.
+- When a test must act before news arrives, make the delay of the news much
+  longer than the steps of the test: `slow_link` uses 1 second.
+- A limit for the start of the application only stops a test that hangs. It is
+  not a repair for a wait that does not end.
+- To prove that a frame does not wait for a lock, hold the lock for much longer
+  than all frames can take, and examine that it is still held after them.
+- For the number of wakeups, wait until the worker is idle, then examine the
+  exact number. The worker is idle when it has taken each event and asks for the
+  next one. For the last wakeup, wait until the worker has ended. Thus a wakeup
+  too many also fails.
+
+Limits: this rule is for tests only. It does not change when the application
+sends a wakeup.
+
+## Verification
+
+| Case | Expected result | Command |
+|---|---|---|
+| Normal case, first text of a program | All tests pass. | `cargo nextest run -p horizon-ui -- terminal_widget::cache_tests` |
+| Boundary case, the spawn takes the wakeup: for this check only, add a sleep of 300 ms before the last `process_events` call in `Terminal::on_pty` | All tests pass. | the same command |
+| Normal case, number of wakeups | The test finds exactly 3 wakeups. | `cargo nextest run -p horizon-core -- conversation_file_save_worker_rate_limits_progress_wakes_and_always_wakes_on_last_event` |
+| Boundary case, a late wakeup: for this check only, add a sleep of 60 ms before each `wake()` call in `conversation_file_save/worker.rs` | The test passes. | the same command |
+| Failure case, a wakeup too many: for this check only, call `wake()` two times in `wake_terminal` | The test fails. | the same command |
+| Normal case, focus reports of a panel | All tests pass. | `cargo nextest run -p horizon-ui -- tab_click_in_the_focused_panel_sends_no_focus_report focused_composer_emits_zero_pty_focus_chatter_across_frames` |
+| Boundary case, a program that starts its log late: for this check only, add `sleep 0.3;` before `exec cat` in `spawn_focus_logging_panel` | All tests pass. | the same command |
+| Normal case, probe and clone in a fixed order | The probe finds a free folder and the clone completes. | `cargo nextest run -p horizon-core -- sync_repo_clone_publisher_wire_roundtrip_probe_start_and_done` |
+| Boundary case, a slow probe: for this check only, add a sleep of 300 ms before `check_destination` in `run_probe_worker` | The test passes. | the same command |
+| Normal case, a view that must be quiet, and a prompt with its line end | All tests pass. | `cargo nextest run -p horizon-ui -- twelve_queued_pictures_settle sync_home_mode_contended_lock copy_shortcut_interrupts_after_a_prompt_sent` |
+| Normal case, a missing picture and a narrower panel | All tests pass. | `cargo nextest run -p horizon-ui -- picture_placeholder_settles scroll_anchor_transitions_settle` |
+| Boundary case, quiet frames that take 9 seconds: for this check only, add a sleep of 300 ms at the start of `run_idle_step` | All tests pass. | the same command |
+| Boundary case, a long wait for a worker: for this check only, run 120 more frames at the end of `wait_for_panels_settled` | All tests pass. | the same command |
+| Boundary case, slow frames: for this check only, add a sleep of 150 ms at the start of `run_app_frame_with_input` in `app/test_support.rs` | All tests pass. | `cargo nextest run -p horizon-ui -j 100 -- conversation_composer_tests` |
+| Boundary case, a busy computer: run the full group of tests while 350 busy loops run | All tests pass. | `cargo nextest run -p horizon-ui -j 32 -- conversation_composer_tests` |
+| Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |

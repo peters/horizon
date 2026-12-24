@@ -774,8 +774,7 @@ fn focused_composer_emits_zero_pty_focus_chatter_across_frames() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    std::thread::sleep(Duration::from_millis(30));
-    let baseline = std::fs::read(&log_path).unwrap_or_default();
+    let baseline = super::view_tab_focus::wait_for_first_focus_in(&log_path);
     for _ in 0..20 {
         let _ = frame(&ctx, &mut app, Vec::new());
     }
@@ -876,10 +875,10 @@ fn pump_panel_images_until(
             app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)),
             "timed out waiting for conversation image worker to finish wake hooks ({label})"
         );
-        // Drain two trailing frames so any completion-frame `request_repaint()`
-        // (which arms egui's two-pass `outstanding` counter) finishes before
-        // steady-state idle assertions begin.
-        for _ in 0..2 {
+        // Drain two seconds of trailing frames before the idle assertions. A completion-frame
+        // `request_repaint()` finishes, and the view removes the free space below a picture that
+        // is smaller than its placeholder. That is one move of less than one second.
+        for _ in 0..8 {
             let _ = super::focus_height::run_idle_step(ctx, app, clock, false);
         }
         if done(app) && app.conversation_image_worker.wait_until_idle(Duration::from_secs(5)) {
@@ -892,7 +891,7 @@ fn pump_panel_images_until(
 #[test]
 fn picture_placeholder_settles_to_zero_idle_repaints_through_shared_settle_helpers() {
     use super::focus_height::{
-        assert_idle_steps_quiet, quiet_conversation_app, run_idle_step, wait_for_panels_settled,
+        assert_idle_steps_quiet, hold_image_clock, quiet_conversation_app, run_idle_step, wait_for_panels_settled,
     };
     use horizon_conversation::AssetRef;
 
@@ -906,6 +905,7 @@ fn picture_placeholder_settles_to_zero_idle_repaints_through_shared_settle_helpe
         [760.0, 640.0],
     );
     wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
+    hold_image_clock(&mut app, panel_id);
 
     let doc = app
         .board

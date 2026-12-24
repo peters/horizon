@@ -497,8 +497,13 @@ fn setup_home_mode_model_picker_app() -> HomePickerHarness {
         .expect("valid draft");
 
     let refresh_deadline = Instant::now() + Duration::from_secs(5);
-    while !app.sync.has_home_snapshot() {
-        assert!(Instant::now() < refresh_deadline, "home snapshot never arrived");
+    // The summary of the conversation arrives later than the document and publishes one more
+    // catalog. That frame is active, so it must come before the idle steps.
+    while !app.sync.has_home_snapshot() || !app.sync.has_published_agent_why() {
+        assert!(
+            Instant::now() < refresh_deadline,
+            "home snapshot or conversation summary never arrived"
+        );
         let _ = frame(&ctx, &mut app, Vec::new());
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -550,6 +555,9 @@ fn assert_home_picker_uncontended_idle(harness: &mut HomePickerHarness) {
     }
 }
 
+/// A frame that waits for the home lock waits this long. It is much longer than all frames on a busy machine.
+const HOME_LOCK_HOLD: Duration = Duration::from_secs(60);
+
 fn assert_home_picker_contended_frames_and_select(harness: &mut HomePickerHarness) {
     let (acquired_tx, acquired_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
@@ -557,7 +565,7 @@ fn assert_home_picker_contended_frames_and_select(harness: &mut HomePickerHarnes
     let holder = std::thread::spawn(move || {
         let _guard = holder_home.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let _ = acquired_tx.send(());
-        let _ = release_rx.recv_timeout(Duration::from_secs(10));
+        let _ = release_rx.recv_timeout(HOME_LOCK_HOLD);
     });
     acquired_rx
         .recv_timeout(Duration::from_secs(5))
@@ -614,7 +622,7 @@ fn assert_home_picker_contended_frames_and_select(harness: &mut HomePickerHarnes
         "home service lock must still be held after Enter"
     );
     assert!(
-        contended_elapsed < Duration::from_secs(2),
+        contended_elapsed < HOME_LOCK_HOLD / 2,
         "UI frames under home-lock contention must never block ({contended_elapsed:?})"
     );
     for ((step, delay, open, has_resolved_label, change_state), causes) in frame_results.into_iter().zip(step_causes) {

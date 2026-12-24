@@ -65,6 +65,11 @@ impl AgentWhyCache {
             .record(&self.work, now);
     }
 
+    #[cfg(test)]
+    pub(super) fn has_any(&self) -> bool {
+        self.entries.values().any(|entry| entry.why.is_some())
+    }
+
     /// Converts the summary of the panel again only when the document worker gave a new one.
     fn observe(&mut self, local_id: &str, summary: Option<Arc<WhySummary>>) {
         if let Some(entry) = self.entries.get_mut(local_id) {

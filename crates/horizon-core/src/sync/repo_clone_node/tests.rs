@@ -893,13 +893,16 @@ fn run_mock_repo_clone_hub(
     ws.send(tungstenite::Message::Binary(welcome.into()))
         .expect("send welcome");
 
-    for payload in [
-        EnvelopePayload::RepoCloneProbeRequest(probe_req(101, "acme/parking-web", "")),
-        EnvelopePayload::RepoCloneStart(start_req(102, "acme/parking-web", dest_for_hub, "Parking Web", 3)),
-    ] {
-        let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
-        ws.send(tungstenite::Message::Binary(bytes.into())).expect("send");
-    }
+    let encode_request = |payload| {
+        tungstenite::Message::Binary(
+            encode_envelope(&SyncEnvelope { payload: Some(payload) })
+                .expect("encode")
+                .into(),
+        )
+    };
+    let probe = probe_req(101, "acme/parking-web", "");
+    ws.send(encode_request(EnvelopePayload::RepoCloneProbeRequest(probe)))
+        .expect("send probe");
 
     let (mut saw_probe_ok, mut saw_started, mut done_event) = (false, false, None);
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -914,6 +917,11 @@ fn run_mock_repo_clone_hub(
                 assert_eq!(reply.destination, dest_for_hub);
                 assert_eq!(reply.destination_state, RepoCloneDestinationState::Free as i32);
                 saw_probe_ok = true;
+                // The home answers each request on its own thread, so the start waits for the
+                // probe reply, as in the clone dialog. Otherwise the probe can see the new folder.
+                let start = start_req(102, "acme/parking-web", dest_for_hub, "Parking Web", 3);
+                ws.send(encode_request(EnvelopePayload::RepoCloneStart(start)))
+                    .expect("send start");
             }
             Some(EnvelopePayload::RepoCloneEvent(ev)) if ev.request_id == 102 => {
                 if ev.state == RepoCloneState::Started as i32 {

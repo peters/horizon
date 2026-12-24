@@ -4,6 +4,7 @@
 //! text, and it does not become an interrupt for the agent.
 
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 use egui::{
     Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase, Vec2, ViewportId,
@@ -154,6 +155,19 @@ impl Stage {
     fn tap(&mut self, key: Key) {
         let _ = self.frame(vec![key_press(key, Modifiers::NONE)]);
         let _ = self.frame(vec![key_release(key, Modifiers::NONE)]);
+    }
+
+    /// Enter sends the prompt. Its line end follows later, in a write of its own.
+    fn send_prompt(&mut self) {
+        self.tap(Key::Enter);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut written = take_writes(&self.writes);
+        while written.last().is_none_or(|bytes| bytes != b"\r") {
+            assert!(Instant::now() < deadline, "the prompt goes to the agent: {written:?}");
+            std::thread::sleep(Duration::from_millis(5));
+            let _ = self.frame(Vec::new());
+            written.extend(take_writes(&self.writes));
+        }
     }
 
     fn at_the_top(&mut self) -> egui::FullOutput {
@@ -379,8 +393,7 @@ fn copy_shortcut_interrupts_after_a_prompt_sent_beside_the_selected_text() {
     stage.select(&output, 1);
     let _ = stage.frame(vec![Event::Text("next".into())]);
     stage.assert_copies(&paragraph(1), "the selected text is in view");
-    stage.tap(Key::Enter);
-    assert!(!take_writes(&stage.writes).is_empty(), "the prompt goes to the agent");
+    stage.send_prompt();
     stage.jump_away();
     stage.assert_interrupts("the old selection is out of sight");
 }

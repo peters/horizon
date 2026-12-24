@@ -55,9 +55,10 @@ fn send_north(pair: &mut SyncedAway) {
     assert_eq!(sent_inputs(pair), 1);
 }
 
-/// Hold all news from the home back for longer than the delay of the Enter.
+/// Hold all news from the home back for longer than the steps of a test that act before the news arrives. One frame can
+/// take more than 300 ms on a busy computer.
 pub(super) fn slow_link(pair: &mut SyncedAway) {
-    let slow = CustomLinkParams::validated(300, 0, 0.0, None, None, None, None).expect("valid link");
+    let slow = CustomLinkParams::validated(1_000, 0, 0.0, None, None, None, None).expect("valid link");
     let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
     subscriber.set_simulated_link(Some(SimulatedLinkRequest::custom(slow)));
     // The link changes with a new connection. That connection needs more than one slow round trip.
@@ -72,9 +73,9 @@ fn finish_enter(pair: &mut SyncedAway) {
     pair.away_app.poll_delayed_composer_writes_at(&pair.away_ctx, at);
 }
 
-/// Run both computers until `done`.
+/// Run both computers until `done`. The limit only stops a test that hangs.
 pub(super) fn run_until(pair: &mut SyncedAway, what: &str, done: impl Fn(&SyncedAway) -> bool) {
-    let until = Instant::now() + Duration::from_secs(8);
+    let until = Instant::now() + Duration::from_secs(60);
     while !done(pair) {
         assert!(Instant::now() < until, "waiting for {what}");
         let _ = frame(&pair.home_ctx, &mut pair.home_app, Vec::new());
@@ -107,32 +108,39 @@ fn sync_message_refused_before_its_enter_comes_back_with_the_reason_of_the_home(
 
 #[test]
 fn sync_message_refused_after_its_enter_comes_back_once_with_the_reason_of_the_home() {
-    for next in ["", "East"] {
-        let mut pair = synced_away_claude_panel();
-        slow_link(&mut pair);
-        send_north(&mut pair);
-        finish_enter(&mut pair);
-        let sent = sent_inputs(&pair);
-        if !next.is_empty() {
-            typed(&mut pair, next);
-        }
-        run_until(&mut pair, "the message to come back", |pair| {
-            composer(pair).submit_error().is_some()
-        });
-        let state = composer(&pair);
-        assert_eq!(state.submit_error(), Some(permission_reason().as_str()));
-        assert_eq!(state.draft.text, if next.is_empty() { "North" } else { next });
-        assert_eq!(state.has_unsent_drafts(), !next.is_empty(), "keep the later draft");
-        assert_eq!(sent_inputs(&pair), sent, "the message is not sent again by itself");
+    message_refused_after_its_enter("");
+}
 
-        pair.show_at_home(empty_claude_screen(), "plan mode on");
-        for _ in 0..5 {
-            let _ = frame(&pair.home_ctx, &mut pair.home_app, Vec::new());
-            let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
-        }
-        assert_eq!(composer(&pair).draft.text, if next.is_empty() { "North" } else { next });
-        assert_eq!(sent_inputs(&pair), sent);
+#[test]
+fn sync_message_refused_after_its_enter_keeps_the_text_that_the_person_typed_later() {
+    message_refused_after_its_enter("East");
+}
+
+fn message_refused_after_its_enter(next: &str) {
+    let mut pair = synced_away_claude_panel();
+    slow_link(&mut pair);
+    send_north(&mut pair);
+    finish_enter(&mut pair);
+    let sent = sent_inputs(&pair);
+    if !next.is_empty() {
+        typed(&mut pair, next);
     }
+    run_until(&mut pair, "the message to come back", |pair| {
+        composer(pair).submit_error().is_some()
+    });
+    let state = composer(&pair);
+    assert_eq!(state.submit_error(), Some(permission_reason().as_str()));
+    assert_eq!(state.draft.text, if next.is_empty() { "North" } else { next });
+    assert_eq!(state.has_unsent_drafts(), !next.is_empty(), "keep the later draft");
+    assert_eq!(sent_inputs(&pair), sent, "the message is not sent again by itself");
+
+    pair.show_at_home(empty_claude_screen(), "plan mode on");
+    for _ in 0..5 {
+        let _ = frame(&pair.home_ctx, &mut pair.home_app, Vec::new());
+        let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
+    }
+    assert_eq!(composer(&pair).draft.text, if next.is_empty() { "North" } else { next });
+    assert_eq!(sent_inputs(&pair), sent);
 }
 
 #[test]

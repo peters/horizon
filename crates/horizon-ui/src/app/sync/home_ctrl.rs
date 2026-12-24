@@ -66,6 +66,12 @@ impl SyncController {
     }
 
     #[cfg(test)]
+    #[must_use]
+    pub(in crate::app) fn has_published_agent_why(&self) -> bool {
+        self.published.agent_why.has_any()
+    }
+
+    #[cfg(test)]
     pub(in crate::app) fn disable_home_tailscale_probe_for_test(&mut self) {
         self.home.start_overrides.port = 0;
         self.home.start_overrides.tailnet_ips = Some(Vec::new());

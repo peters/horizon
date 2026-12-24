@@ -252,6 +252,11 @@ impl PanelConversationImageCache {
     }
 
     #[cfg(test)]
+    pub(crate) fn hold_clock(&mut self) {
+        self.cache.hold_clock();
+    }
+
+    #[cfg(test)]
     pub(crate) fn total_repaint_requests(&self) -> u64 {
         self.cache
             .stats()

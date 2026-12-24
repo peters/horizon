@@ -318,6 +318,14 @@ impl ConversationImageCache {
         )
     }
 
+    /// Hold the clock of the retry waits. A test that counts frames with a synthetic time must
+    /// not meet the end of a real wait, for example the next probe of a missing picture.
+    #[cfg(test)]
+    pub(crate) fn hold_clock(&mut self) {
+        let now = (self.clock)();
+        self.clock = Box::new(move || now);
+    }
+
     /// Create a cache with an injected decode backend and monotonic clock.
     #[must_use]
     pub fn with_backend_and_clock(

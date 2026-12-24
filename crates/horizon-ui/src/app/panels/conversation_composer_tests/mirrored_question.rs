@@ -127,12 +127,15 @@ fn sync_card_of_a_question_without_its_last_row_has_no_answer_until_the_screen_i
 
 #[test]
 fn sync_late_answer_of_an_away_card_answers_neither_the_next_question_nor_a_permission() {
-    for (next, text) in [
+    let mut pair = synced_away_claude_panel();
+    slow_link(&mut pair);
+    for (sent, (next, text)) in [
         (whole_screen(SECOND_OF_TWO.0), SECOND_OF_TWO.1),
         (permission_claude_screen().to_vec(), "Do you want to proceed?"),
-    ] {
-        let mut pair = synced_away_claude_panel();
-        slow_link(&mut pair);
+    ]
+    .into_iter()
+    .enumerate()
+    {
         open_card(&mut pair, FIRST_OF_TWO);
 
         pair.show_at_home(&next, text);
@@ -141,7 +144,7 @@ fn sync_late_answer_of_an_away_card_answers_neither_the_next_question_nor_a_perm
             "the away device still shows the first question"
         );
         press_one(&mut pair);
-        assert_eq!(sent_inputs(&pair), 1, "{text}");
+        assert_eq!(sent_inputs(&pair), sent + 1, "{text}");
         let changed = "this question changed or closed; nothing was typed";
         assert_eq!(last_result(&mut pair), ("PromptStale".into(), changed.into()), "{text}");
     }
