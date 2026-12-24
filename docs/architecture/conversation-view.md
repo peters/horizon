@@ -2271,6 +2271,36 @@ Long jumps in Conversation view use one bounded state machine in
   `ctx.request_repaint()`; once it lands or is cancelled the next frames
   request zero repaints.
 
+#### Frames of an idle window (`CONV-36`, `CONV-39`)
+
+- **Decision.** The regular poll of live panels can draw a frame in an idle
+  window. It asks for a frame after 100 ms while output is recent. The time
+  grows to one second after 30 seconds without output. The poll also finds
+  work that has no wake of its own. A conversation at rest must not ask for
+  more frames.
+- **Comparison.** The limit of 0.5 ms applies to the time that 12 conversations
+  add to the same window without panels. A comparison with the Terminal view
+  gives a smaller number, because it leaves out the cost of the panels. Record
+  it, but do not use it for the limit.
+- **State on 2026-12-24.** Both rows stay `Not built`. The app draws the full
+  window for each frame, so each frame draws each conversation in view, also
+  after a pointer move over empty canvas.
+
+**Verification.** `CV-50` and `CV-53`. The table gives the median of 300 frames
+on commit `6667035d3`, in milliseconds. The build was a release build without
+link-time optimization and without tracing, on a rented Linux machine with 16
+virtual processors. The time covers the full app frame without tessellation
+and raster.
+
+| 12 panels of | No panel | Terminal view | Conversation view | More than no panel | More than Terminal |
+|---|---|---|---|---|---|
+| 390 by 220 points | 0.04 | 0.37 | 0.59 | 0.55 | 0.22 |
+| 620 by 430 points | 0.04 | 0.37 | 0.77 | 0.74 | 0.40 |
+
+Both sizes miss the limit. In 60 pointer frames the app drew 720 conversation
+bodies, where the target is 0. A pointer frame took 0.01 ms more than an idle
+frame. At rest the regular poll was the only cause of a frame.
+
 #### Reading position through a restart (`reading_position`)
 
 A person who scrolls up to read keeps that place when Horizon starts again and
