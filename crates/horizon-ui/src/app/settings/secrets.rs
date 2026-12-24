@@ -384,11 +384,7 @@ fn render_add(
         added = widgets::primary_button(ui, "Store", ready).clicked();
     }
 
-    if added || (enter_submitted && ready) {
-        add_secret(config, workbench, inputs)
-    } else {
-        false
-    }
+    (added || (enter_submitted && ready)) && add_secret(config, workbench, inputs)
 }
 
 fn add_secret(config: &mut Config, workbench: &mut NamedSecretWorkbench, inputs: &mut SecretInputs) -> bool {

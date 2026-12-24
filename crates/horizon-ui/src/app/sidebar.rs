@@ -675,8 +675,8 @@ impl HorizonApp {
         let by_pointer = ui.input(|input| input.pointer.any_click());
         let close_clicked = close.clicked() && (armed || close.has_focus() || !by_pointer);
         let blind_tap = close.clicked() && !close_clicked;
-        let title_elided = if row_visible {
-            panel_rows::paint_panel_row(
+        let title_elided = row_visible
+            && panel_rows::paint_panel_row(
                 ui,
                 row_rect,
                 workspace,
@@ -687,10 +687,7 @@ impl HorizonApp {
                     close: close_shows.then(|| close.hovered() || close.has_focus()),
                     last,
                 },
-            )
-        } else {
-            false
-        };
+            );
 
         let row_click_rect = Rect::from_min_max(row_rect.min, Pos2::new(close_rect.min.x, row_rect.max.y));
         let row_response = ui.interact(row_click_rect, row_id, Sense::click());
@@ -882,16 +879,13 @@ impl HorizonApp {
 
     fn apply_sidebar_workspace_drop(&mut self, drop: SidebarWorkspaceDropAction) -> WorkspaceId {
         let workspace_collision_ids = self.workspace_collision_scope(None);
-        let moved = if sidebar_workspace_drop_should_dock(self.workspace_is_detached(drop.target_workspace_id)) {
-            self.board.move_workspace_beside_in_scope(
+        let moved = sidebar_workspace_drop_should_dock(self.workspace_is_detached(drop.target_workspace_id))
+            && self.board.move_workspace_beside_in_scope(
                 drop.dragged_workspace_id,
                 drop.target_workspace_id,
                 sidebar_workspace_insert_dock_side(drop.insert),
                 &workspace_collision_ids,
-            )
-        } else {
-            false
-        };
+            );
         let reordered = match drop.insert {
             SidebarWorkspaceInsert::Before => self
                 .board
