@@ -286,7 +286,7 @@ client.
    Result: the highest count is `2` or less. Each read starts at most 2
    helpers, and no helper of the first read stays.
 
-### 6.6 MODEL-06 — The live input line decides a model change
+### 6.6 MODEL-06: The live input line decides a model change
 
 This task needs the home and the away client of MODEL-02. Close the Conversation
 view of the panel on the home, and do not select the panel there.

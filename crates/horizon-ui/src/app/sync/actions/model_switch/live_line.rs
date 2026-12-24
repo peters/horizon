@@ -82,9 +82,9 @@ impl LineRead {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let ctx = ctx.cloned();
         let spawned = self.work.spawn(WorkSource::Sync, "agent-live-line", move |ticket| {
-            let line = LiveInputLine::read(kind, life, &terminal);
+            let answer = LiveInputLine::read(kind, life, &terminal);
             ticket.finish(
-                || tx.send(line).is_ok(),
+                || tx.send(answer).is_ok(),
                 || {
                     if let Some(ctx) = ctx {
                         ctx.request_repaint();
