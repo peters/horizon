@@ -1,7 +1,7 @@
 //! Who gets the copy shortcut: the selected transcript text or the agent.
 
 use egui::text_selection::LabelSelectionState;
-use egui::{Event, ImeEvent, InputState, Key, PointerButton, Ui};
+use egui::{Event, ImeEvent, InputState, Key, Modifiers, PointerButton, Ui};
 
 /// Whether a transcript selection owns the copy shortcut. egui keeps one label
 /// selection per window, so this is also `true` for a selection in another
@@ -29,6 +29,13 @@ impl egui::Plugin for ChosenText {
         "ConversationChosenText"
     }
 
+    /// The composer consumes the keys that it handles, so read them before it does.
+    fn on_begin_pass(&mut self, ui: &mut Ui) {
+        if ui.input(|input| input.events.iter().any(starts_other_work)) {
+            self.chosen = false;
+        }
+    }
+
     /// Runs after the pass of [`LabelSelectionState`], which egui registers first.
     fn on_end_pass(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx();
@@ -36,9 +43,7 @@ impl egui::Plugin for ChosenText {
         let (selects, ends) = ctx.input(|input| {
             (
                 selected && selects_text(input),
-                input.pointer.primary_pressed()
-                    || input.key_pressed(Key::Escape)
-                    || (!selected && (input.pointer.any_pressed() || input.events.iter().any(starts_other_work))),
+                input.pointer.primary_pressed() || (!selected && input.pointer.any_pressed()),
             )
         });
         self.chosen = selects || (self.chosen && !ends);
@@ -55,7 +60,8 @@ fn selects_text(input: &InputState) -> bool {
         || (pointer.primary_clicked() && input.modifiers.shift)
 }
 
-/// Keys that scroll the transcript do not count.
+/// Keys that scroll the transcript do not count. While the selected text stays
+/// in view, egui still has the selection and the shortcut still copies it.
 fn starts_other_work(event: &Event) -> bool {
     matches!(
         event,
@@ -65,6 +71,12 @@ fn starts_other_work(event: &Event) -> bool {
             | Event::Key {
                 key: Key::Enter,
                 pressed: true,
+                ..
+            }
+            | Event::Key {
+                key: Key::Escape,
+                pressed: true,
+                modifiers: Modifiers::NONE,
                 ..
             }
     )

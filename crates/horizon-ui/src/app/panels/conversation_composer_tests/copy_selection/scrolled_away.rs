@@ -15,6 +15,7 @@ use super::super::{
 use super::{
     copy_event_forwards_ctrl_c, find_clipped_text, has_transcript_selection, platform_copy_events, pointer_button,
 };
+use crate::conversation_composer::copy_owner::owns_copy_shortcut;
 use crate::input::FrameKeyEvent;
 
 const STATUS_ROW: &str = "\u{273d} Checking the buoys\u{2026} (esc to interrupt)\r\n";
@@ -135,6 +136,11 @@ impl Stage {
         stage.select(&output, 1);
         stage.scroll_away(&output);
         stage
+    }
+
+    fn tap(&mut self, key: Key) {
+        let _ = self.frame(vec![key_press(key, Modifiers::NONE)]);
+        let _ = self.frame(vec![key_release(key, Modifiers::NONE)]);
     }
 
     fn at_the_top(&mut self) -> egui::FullOutput {
@@ -311,8 +317,32 @@ fn copy_shortcut_interrupts_after_the_person_ended_the_lost_selection() {
 
     let mut stage = Stage::with_selection_out_of_sight();
     let _ = stage.frame(vec![Event::Text("a".into())]);
-    let _ = stage.frame(vec![key_press(Key::Backspace, Modifiers::NONE)]);
-    let _ = stage.frame(vec![key_release(Key::Backspace, Modifiers::NONE)]);
+    stage.tap(Key::Backspace);
     let _ = take_writes(&stage.writes);
     stage.assert_interrupts("typed text that is gone again");
+
+    let mut stage = Stage::with_selection_out_of_sight();
+    assert!(owns_copy_shortcut(&stage.ctx));
+    stage.tap(Key::Escape);
+    assert_eq!(
+        take_writes(&stage.writes),
+        [b"\x1b".to_vec()],
+        "Escape goes to the agent"
+    );
+    assert!(!owns_copy_shortcut(&stage.ctx), "Escape");
+}
+
+#[test]
+fn copy_shortcut_interrupts_after_a_prompt_sent_beside_the_selected_text() {
+    let mut stage = Stage::new(60);
+    let output = stage.at_the_top();
+    stage.select(&output, 1);
+    let _ = stage.frame(vec![Event::Text("next".into())]);
+    stage.tap(Key::Enter);
+    assert!(!take_writes(&stage.writes).is_empty(), "the prompt goes to the agent");
+    stage.view().set_scroll_offset_y(2000.0);
+    for _ in 0..3 {
+        let _ = stage.frame(Vec::new());
+    }
+    stage.assert_interrupts("the old selection is out of sight");
 }
