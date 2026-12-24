@@ -36,12 +36,19 @@ fn open_card(pair: &mut SyncedAway, (screen, choice): Asked) {
     paint_away(pair);
 }
 
-/// Paint the away device until its card has its place.
+/// Paint the away device until its card has its place and the keyboard. A new connection takes the keyboard from the
+/// field, and a click on the card gives it back.
 fn paint_away(pair: &mut SyncedAway) {
     pair.away_app.board.focus(pair.away_panel_id);
     for _ in 0..3 {
         let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
+        let composers = &mut pair.away_app.panel_render_caches.conversation_composers;
+        composers
+            .get_mut(&pair.away_panel_id)
+            .expect("composer")
+            .request_focus();
     }
+    let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
 }
 
 /// True when the newest conversation from the home asks the question with the first `choice`. The away device can have
