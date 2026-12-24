@@ -18,7 +18,7 @@ fn fast_hub_config(db_path: std::path::PathBuf) -> HubConfig {
     let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), db_path);
     cfg.ping_interval = Duration::from_millis(250);
     cfg.silence_timeout = Duration::from_secs(5);
-    cfg.hello_timeout = Duration::from_millis(1_000);
+    cfg.hello_timeout = Duration::from_secs(5);
     cfg.flush_interval = Duration::from_millis(25);
     cfg.retention = RetentionPolicy::new(25, 16_384);
     cfg

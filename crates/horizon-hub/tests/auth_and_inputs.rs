@@ -20,8 +20,8 @@ use tungstenite::{HandshakeError, Message, WebSocket};
 fn fast_hub_config(db_path: std::path::PathBuf) -> HubConfig {
     let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), db_path);
     cfg.ping_interval = Duration::from_millis(250);
-    cfg.silence_timeout = Duration::from_secs(5);
-    cfg.hello_timeout = Duration::from_millis(1_000);
+    cfg.silence_timeout = Duration::from_secs(25);
+    cfg.hello_timeout = Duration::from_secs(5);
     cfg.flush_interval = Duration::from_millis(30);
     cfg.retention = RetentionPolicy::new(25, 16_384);
     cfg
@@ -67,6 +67,23 @@ fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) {
 
 fn assert_recv(ws: &mut WebSocket<TcpStream>, pred: impl FnMut(&EnvelopePayload) -> bool) {
     assert!(recv_until(ws, Duration::from_secs(10), pred).is_some());
+}
+
+/// Fails when the hub does not close the session. Call it after the action that ends the session.
+///
+/// It answers no ping: pings that came before the close can wait in the socket, and the second answer
+/// to a closed session fails with a broken pipe. The wait is shorter than the silence limit of the
+/// hub, so a session that only stays silent does not count as closed.
+fn assert_hub_closes(ws: &mut WebSocket<TcpStream>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        match ws.read() {
+            Err(tungstenite::Error::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Ok(Message::Close(_)) | Err(_) => return,
+            Ok(_) => {}
+        }
+    }
+    panic!("the hub did not close the session");
 }
 
 fn recv_until(
@@ -174,19 +191,7 @@ fn pairing_code_redemption_hashing_rate_limit_and_live_revocation() {
     })
     .expect("encode");
     let _ = ws_apr.send(Message::Binary(sub_bytes.into()));
-    let close_deadline = Instant::now() + Duration::from_secs(10);
-    let mut closed = false;
-    while Instant::now() < close_deadline {
-        match ws_apr.read() {
-            Err(tungstenite::Error::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Ok(Message::Close(_)) | Err(_) => {
-                closed = true;
-                break;
-            }
-            Ok(_) => {}
-        }
-    }
-    assert!(closed, "revoked session did not close");
+    assert_hub_closes(&mut ws_apr);
 
     let rev_req = build_bearer_ws_request(&url, &issued_tok).expect("revoked req");
     assert_eq!(http_rejection_code(hub.local_addr(), rev_req), Some(401));
@@ -711,9 +716,8 @@ fn verify_pairing_node_id_conflicts_and_revocation(
 
     // Revoking dev-dual disconnects both its publisher and subscriber sessions.
     assert!(hub.revoke_device("dev-dual").expect("revoke"));
-    std::thread::sleep(Duration::from_millis(60));
-    assert!(recv_until(publisher_ws, Duration::from_millis(250), |_| false).is_none());
-    assert!(recv_until(reconnected_sub, Duration::from_millis(250), |_| false).is_none());
+    assert_hub_closes(publisher_ws);
+    assert_hub_closes(reconnected_sub);
 }
 
 #[test]
@@ -833,8 +837,8 @@ fn multi_address_binding_device_presence_and_atomic_pairing_code_cancellation() 
         db_path,
     );
     cfg.ping_interval = Duration::from_millis(80);
-    cfg.silence_timeout = Duration::from_secs(5);
-    cfg.hello_timeout = Duration::from_millis(1_000);
+    cfg.silence_timeout = Duration::from_secs(25);
+    cfg.hello_timeout = Duration::from_secs(5);
     cfg.flush_interval = Duration::from_millis(25);
 
     let hub = start_hub(&cfg).expect("start multi-bind hub");
@@ -915,7 +919,7 @@ fn multi_address_binding_device_presence_and_atomic_pairing_code_cancellation() 
     assert!(hub.devices().expect("reconnected")[0].online);
     assert!(hub.revoke_device("dev-away").expect("revoke"));
     assert!(hub.devices().expect("after revoke").is_empty());
-    assert!(recv_until(&mut ws_reconn, Duration::from_millis(250), |_| false).is_none());
+    assert_hub_closes(&mut ws_reconn);
 }
 
 #[test]
