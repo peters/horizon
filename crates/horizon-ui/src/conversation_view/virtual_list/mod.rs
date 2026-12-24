@@ -168,7 +168,6 @@ pub struct VirtualListState {
     active_pin: Option<ScrollPin>,
     scroll_anim: ScrollAnimation,
     history_paging_supported: bool,
-    ignoring_stale_wheel_coast: bool,
 }
 
 impl Default for VirtualListState {
@@ -204,7 +203,6 @@ impl Default for VirtualListState {
             active_pin: None,
             scroll_anim: ScrollAnimation::default(),
             history_paging_supported: false,
-            ignoring_stale_wheel_coast: false,
         }
     }
 }
@@ -266,15 +264,6 @@ impl VirtualListState {
     #[must_use]
     pub const fn applied_scroll_to_bottom_this_frame(&self) -> bool {
         self.applied_scroll_to_bottom_this_frame
-    }
-
-    #[must_use]
-    pub const fn ignoring_stale_wheel_coast(&self) -> bool {
-        self.ignoring_stale_wheel_coast
-    }
-
-    pub fn set_ignoring_stale_wheel_coast(&mut self, value: bool) {
-        self.ignoring_stale_wheel_coast = value;
     }
 
     #[must_use]

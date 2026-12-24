@@ -4377,6 +4377,41 @@ board for the run before and the run after.
      or while the agent is working.
      Result: the composer keeps its normal placeholder and does not fill on
      `Tab` or `Space`.
+- **CV-265** Turn the wheel over a short turn outline (`CONV-265`).
+  1. Use an isolated panel with a width of at least 1,458 points and a synthetic
+     conversation of 3 to 10 long turns. All rows of the outline must fit.
+  2. Put the pointer on the outline and turn the wheel up.
+     Result: the transcript scrolls.
+  3. Use a conversation with more turns than the outline can show. Turn the
+     wheel over the outline.
+     Result: the outline scrolls. The transcript does not move.
+- **CV-266** Press `End` during the momentum of a trackpad (`CONV-266`). This
+  task needs a Mac with a trackpad.
+  1. Scroll up in a long conversation. Make a fast flick with two fingers, lift
+     the fingers, and press `End` while the text still moves.
+     Result: the view goes to the newest message and stays there.
+  2. Do step 1 again with `Home` and with **Jump to live**.
+     Result: the view stops at the target of the command.
+  3. Make a new movement with two fingers.
+     Result: the view scrolls at once.
+- **CV-267** Hold the scroll bar while older messages load (`CONV-267`).
+  1. Use a synthetic conversation of more than 5,000 lines. Drag the scroll bar
+     up until the view loads older messages. Keep the button down and hold the
+     pointer still for 3 seconds.
+     Result: the text does not move while the pages arrive.
+  2. Release the button without a movement of the pointer.
+     Result: the text does not move.
+  3. Drag the scroll bar again. Then click on the track above the thumb.
+     Result: each action scrolls the view.
+- **CV-268** Get the first match of a search from new output (`CONV-268`).
+  1. Open Find in a panel where the agent will write more text. Search for a
+     word that is not in the conversation.
+     Result: Find shows `No matches`.
+  2. Scroll up and read. Let the agent write the word.
+     Result: Find shows the count of matches. The text that you read does not
+     move.
+  3. Press `Enter`.
+     Result: the view goes to a match.
 - **CV-269** Go to the first message with one press of `Home` (`CONV-269`).
   1. Use a synthetic conversation of more than 5,000 lines. Open the panel in
      Conversation view and put the focus on the messages. Press `Home` one time.

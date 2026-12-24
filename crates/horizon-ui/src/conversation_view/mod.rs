@@ -367,6 +367,7 @@ pub struct ConversationView {
     last_embed_check_key: Option<(u64, u64)>,
     last_doc_has_embeds: bool,
     last_scroll_area_id: Option<egui::Id>,
+    ignoring_wheel_coast: bool,
     #[cfg(test)]
     last_frame_shaped_galleys: usize,
     #[cfg(test)]
@@ -428,6 +429,7 @@ impl ConversationView {
             last_embed_check_key: None,
             last_doc_has_embeds: false,
             last_scroll_area_id: None,
+            ignoring_wheel_coast: false,
             #[cfg(test)]
             last_frame_shaped_galleys: 0,
             #[cfg(test)]
@@ -779,7 +781,7 @@ impl ConversationView {
         let mut actions = Vec::new();
         let viewport_height = viewport::scroll_viewport_height(rects.scroll_rect);
         self.prepare_scroll_animation_for_frame(ui, viewport_height, content_pad_y, &metrics);
-        let pass_out = self.run_scroll_viewport_pass(
+        let mut pass_out = self.run_scroll_viewport_pass(
             ui,
             &rects,
             viewport_height,
@@ -796,6 +798,7 @@ impl ConversationView {
             find_marks,
         );
         embed_painter.end_frame();
+        let thumb_still = self.keep_offset_of_still_thumb(ui, &mut pass_out);
 
         self.virtual_list.flush_offsets(metrics.block_gap);
         let user_scroll_delta = pass_out.actual_scroll_y - pass_out.painted_y;
@@ -839,12 +842,7 @@ impl ConversationView {
             jumping_to_latest,
         );
         if options.pointer_interactive {
-            self.apply_pointer_tool_run_toggles(
-                &output.actions,
-                doc,
-                options.expand_tool_runs_by_default,
-                metrics.scroll_pad_top,
-            );
+            self.apply_pointer_tool_run_toggles(&output.actions, doc, options.expand_tool_runs_by_default, pad_top);
         }
         let strip_closed = rects.jump_strip_rect.is_some() && self.virtual_list.is_following_tail();
         if (needs_same_frame_discard || strip_closed) && pass_index == 0 {
@@ -852,6 +850,7 @@ impl ConversationView {
         } else if self.virtual_list.has_pending_scroll() {
             ui.ctx().request_repaint();
         }
+        self.virtual_list.hold_offset(thumb_still);
         #[cfg(test)]
         self.record_test_layout(
             full_rect,

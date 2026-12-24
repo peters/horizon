@@ -14,7 +14,6 @@ impl VirtualListState {
             return ScrollToBlock::NotLoaded;
         }
         self.scroll_anim.cancel();
-        self.ignoring_stale_wheel_coast = false;
         self.follow_tail = false;
         self.pending_scroll_to_bottom = false;
         self.pending_explicit_jump = false;
@@ -39,7 +38,6 @@ impl VirtualListState {
         };
         let within_fraction = (within_px / slot.height.max(1.0)).clamp(0.0, 1.0);
         self.scroll_anim.cancel();
-        self.ignoring_stale_wheel_coast = false;
         self.follow_tail = false;
         self.pending_scroll_to_bottom = false;
         self.pending_explicit_jump = false;
@@ -97,7 +95,6 @@ impl VirtualListState {
     /// of the loaded content.
     pub fn pin_block_fraction(&mut self, block_id: BlockId, fraction: f32) {
         self.scroll_anim.cancel();
-        self.ignoring_stale_wheel_coast = false;
         self.follow_tail = false;
         self.pending_scroll_to_bottom = false;
         self.pending_explicit_jump = false;
@@ -192,7 +189,6 @@ impl VirtualListState {
     /// Cancel any pending or active scroll animation immediately.
     pub fn cancel_scroll_animation(&mut self) {
         self.scroll_anim.cancel();
-        self.ignoring_stale_wheel_coast = false;
     }
 
     /// Advance or start any pending/active scroll animation for the current
@@ -256,7 +252,6 @@ impl VirtualListState {
                 self.scroll_anim.set_start_anchor(start_anchor);
                 self.pin_offset_via_anchor(start_y, viewport_height, scroll_pad_top);
             } else {
-                self.ignoring_stale_wheel_coast = false;
                 self.land_scroll_animation(target);
             }
             return;
@@ -276,7 +271,6 @@ impl VirtualListState {
             return;
         };
         if step.finished {
-            self.ignoring_stale_wheel_coast = false;
             self.land_scroll_animation(step.target);
         } else {
             self.pin_offset_via_anchor(step.offset_y, viewport_height, scroll_pad_top);

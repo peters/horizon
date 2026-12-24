@@ -425,3 +425,44 @@ fn at_the_end_the_person_can_scroll_the_outline() {
     stage.frames(3, vec![]);
     assert!((stage.view.outline_state().scroll_offset_y() - read).abs() < f32::EPSILON);
 }
+
+#[test]
+fn the_wheel_over_an_outline_that_fits_scrolls_the_transcript() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut stage = Stage::new(451, 3, vec2(1680.0, 900.0));
+    let reply = "All 14 tide-pool gauge checks passed at 200, 120 and 60 columns. ".repeat(80);
+    for block in &mut stage.doc.blocks {
+        if matches!(block.body, BlockBody::Agent(_)) {
+            *block = text_block(block.id.line(), false, &reply);
+        }
+    }
+    stage.doc.revision = 2;
+    stage.frames(3, vec![]);
+    let outline = stage.view.outline_state().last_outline_rect().expect("outline rect");
+    let rows = stage.view.outline_state().last_row_rects();
+    assert_eq!(rows.len(), 3);
+    assert!(
+        rows.iter().all(|(_, _, rect)| outline.contains_rect(*rect)),
+        "the outline fits"
+    );
+
+    let mut wheel_at = |pos: Pos2| {
+        let before = stage.view.scroll_offset_y();
+        let wheel = Event::MouseWheel {
+            source: egui::MouseWheelSource::Trackpad,
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, 120.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        };
+        stage.frames(1, vec![Event::PointerMoved(pos)]);
+        stage.frames(5, vec![wheel]);
+        stage.view.scroll_offset_y() - before
+    };
+    let over_text = wheel_at(pos2(outline.max.x + 300.0, outline.center().y));
+    let over_outline = wheel_at(outline.center());
+    assert!(
+        over_text < -100.0 && over_outline < -100.0,
+        "wheel over the text moves {over_text}, over the outline {over_outline}"
+    );
+}
