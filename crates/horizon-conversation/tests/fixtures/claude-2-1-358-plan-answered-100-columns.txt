@@ -1,0 +1,12 @@
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mAsk me one question with the AskUserQuestion tool: badge color, Green or Blue or Red or Yellow. [39m
+[48;2;50;50;50m  [38;2;255;255;255mAfter my answer, reply only with the word Thanks. Write no plan and read no files.[39m
+
+[48;2;50;50;50m[49m────────────────────────────────────────────────────────────────────────────────────────────────────
+  [38;2;168;168;168mPlanning: ]8;id=plan01;file:///home/garden/.claude/plans/ask-me-one-question-humble-fern-of-00000000-1111-4222-8333-444444444444.md\/home/garden/.claude/plans/ask-me-one-question-humble-fern-of-00000000-1111-4222-8333-[39m]8;;\
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mAsk me one question with the AskUserQuestion tool: badge color, Green or Blue or Red or Yellow. [39m
+[48;2;50;50;50m  [38;2;255;255;255mAfter my answer, reply only with the word Thanks. Write no plan and read no files.[39m
+
+[48;2;50;50;50m[38;2;168;168;168m[49m● [39mAnswered Claude's questions:
+  [38;2;168;168;168m⎿  · Which color should the badge be? → Green[39m
+
+[38;2;255;255;255m● [39mThanks

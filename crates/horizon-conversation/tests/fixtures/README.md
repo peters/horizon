@@ -203,3 +203,19 @@ in windows of 80, 60 and 45 columns. The input box holds synthetic text that was
 not sent, and the status line below it has two rows. The folder names are
 synthetic and have the length of the recorded names. The window with 45 columns
 also shows the context in its status line. See `CONV-192`.
+
+## Claude Code 2.1.358 questions in plan mode
+
+The `claude-2-1-358-plan-*.txt` files are screens of Claude Code 2.1.358 with
+colors and with the scrollback. The start screen is not in the files. The name
+of the home folder and the identifier in the path are synthetic and have the
+length of the recorded text. See `CONV-193`.
+
+- `plan-question` is an open question at 150 columns.
+- `plan-question-60-columns` and `plan-question-40-columns` have the path on more
+  than one row.
+- `plan-question-tabs` has two questions below a reply, at 100 columns.
+- `plan-answered-60-columns`, `plan-answered-100-columns` and
+  `plan-answered-redraw` are histories after the answer. The panel had 10 or 12
+  rows, so the label and the start of the path stay in the scrollback. In
+  `plan-answered-redraw` the end of the message is there two times.
