@@ -2438,7 +2438,8 @@ standard input of the program have the same commands: `freeze`, `unfreeze`,
 - The kernel of the proxy acknowledges bytes until the buffers are full. It also
   answers keepalive probes. A program that reads the TCP state sees a live link.
 - The connect to the proxy always succeeds. A target gets no connection from a
-  client that closed during a freeze.
+  client that ended during a freeze before its connection was open. Decision 33
+  has the full rule.
 - `sever` sends a normal close, and not a reset.
 - One piece that is on its way to the socket can still arrive after a freeze or
   a strand.
@@ -2473,7 +2474,8 @@ model, because an option would make two results with one profile name.
   the larger of 200 ms and four times the jitter. It doubles after each timeout,
   to a maximum of 120 s.
 - An outage takes each packet that is on its way. After a gap or a freeze, the
-  data leaves at the next try of the sender.
+  data leaves at the next try of the sender. A packet after a freeze does not
+  wait for the packets that the freeze took.
 - A new connection starts with ten segments, and its window doubles in each
   round trip. A loss makes the window 0.7 times as large. Growth after a loss is
   linear. A timeout starts again from one segment. An idle connection goes back
@@ -2481,6 +2483,13 @@ model, because an option would make two results with one profile name.
 - The setup of a connection takes one and a half round trips before the proxy
   connects to the target. A lost setup packet costs 1 s.
 - The end of a stream goes through the same path as its data.
+- A client is gone in two cases only, and then the target never gets its
+  connection. It ends while the link is frozen on command, or it resets the
+  connection. In both cases, the connection is not open yet: its setup has no
+  answer.
+- Each other half-close waits for the next try of the setup. The target gets the
+  connection, the data and then the end. A client that sends a request and then a
+  half-close is a normal client, and a planned gap must not lose its request.
 - The seed and the number of a connection start its random sequence. Thus one
   connection does not change the losses of another one.
 - To compare two versions of a program on a profile with random loss, use at least
@@ -2500,7 +2509,11 @@ model, because an option would make two results with one profile name.
 - a probe for a lost last segment, a cubic window, a receive window and a second
   stream.
 - the round trips of TLS or of a VPN.
-- a sender that stops after too many tries, and a reset.
+- a sender that stops after too many tries.
+- a reset after the setup. The proxy sends it as a close behind the data.
+- a difference between a complete close and a half-close of a client. The proxy
+  reads the same end of the stream for both. Thus a client that calls `close()`
+  in a planned gap can give the target one short, late connection after the gap.
 
 The segments and their timers also have a cost for tests. A gap that comes often
 can meet each try of a sender, as on a real link. In a test with a short cycle,
@@ -2980,6 +2993,21 @@ Run `cargo nextest run -p horizon-netsim` and `NETSIM-06` of
 - Outage: `data_waits_after_an_outage_for_the_next_retry`,
   `an_outage_takes_the_data_that_is_on_its_way` and
   `a_connection_setup_in_an_outage_tries_again_after_one_second`.
+  `a_packet_after_a_freeze_does_not_wait_for_packets_that_the_freeze_took` fills
+  the link, freezes it and compares the next arrival with that of an empty link.
+- End of a client, normal case:
+  `a_half_close_in_a_planned_gap_reaches_the_target_after_the_gap` and
+  `a_half_close_outside_a_freeze_reaches_the_target_after_the_freeze` get the
+  connection, the request and the end at the calculated time of the next try. The
+  second test ends the client before the freeze and after it.
+  `a_request_with_a_half_close_after_a_freeze_reaches_the_target` uses sockets.
+  The target reads the full request and its end, and the client gets the answer.
+- End of a client, boundary cases:
+  `a_client_that_leaves_in_a_freeze_never_opened_its_connection` shows that the
+  client is gone. Without the freeze, its request arrives.
+  `a_reset_before_the_connection_is_open_never_reaches_the_target` resets before,
+  in and after a planned gap, and the client is gone each time. After the answer
+  to the setup, a reset does not make the client gone.
 - Boundary cases: `the_receiver_gets_each_byte_in_order_and_then_the_end` uses
   random sizes, losses and gaps. `the_seed_decides_the_arrivals` compares two runs.
 - `pty_typing_converges_over_long_haul_satellite_and_lossy_mobile_profiles` sends

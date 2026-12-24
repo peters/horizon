@@ -30,6 +30,8 @@ untrusted until validated.
   each accepted client socket and its configured target socket while applying
   delay, jitter, loss, rate limits, and periodic gaps. A loss is a time in the
   model of a TCP sender. The proxy never discards a byte of a live connection.
+  A client that ends during a freeze, or that resets, before its connection is
+  open is gone, and the target gets nothing from it.
 - **The listener binds to loopback by default and caps connections.**
   `DEFAULT_LISTEN_ADDR` is `127.0.0.1:18787`, and `ProxyConfig::for_target`
   binds `127.0.0.1:0`. If the operator passes a non-loopback `--listen`
