@@ -433,7 +433,7 @@ impl Terminal {
             owner.note_input(bytes);
         }
         self.note_line_mark_input(bytes);
-        self.write_protocol(bytes);
+        let _ = self.output_wake.count_input(None, || self.write_protocol(bytes));
         SyncInputDispatch::Untracked
     }
 
@@ -442,14 +442,18 @@ impl Terminal {
         self.write_protocol(bytes);
     }
 
-    pub(super) fn write_protocol(&self, bytes: &[u8]) {
+    /// Send bytes to the process and return whether its event loop took them.
+    pub(super) fn write_protocol(&self, bytes: &[u8]) -> bool {
         if bytes.is_empty() {
-            return;
+            return false;
         }
-        let Some(sender) = &self.event_sender else { return };
-        let _ = sender
+        let Some(sender) = &self.event_sender else {
+            return false;
+        };
+        sender
             .send(Msg::Input(Cow::Owned(bytes.to_vec())))
-            .map_err(|error| tracing::debug!("failed to forward terminal input: {error}"));
+            .inspect_err(|error| tracing::debug!("failed to forward terminal input: {error}"))
+            .is_ok()
     }
 
     pub fn request_shutdown(&mut self) {
