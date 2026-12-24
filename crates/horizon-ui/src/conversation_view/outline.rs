@@ -191,10 +191,10 @@ impl TurnOutlineState {
     }
 
     /// Rect in which the outline takes the wheel. `None` below the wide step and
-    /// while the outline has no rows, so the transcript keeps the wheel there.
+    /// while the outline has nothing to scroll, so the transcript keeps the wheel there.
     #[must_use]
     pub(super) fn wheel_rect(&self, scroll_rect: Rect, metrics: &ConversationMetrics) -> Option<Rect> {
-        if self.rows.is_empty() {
+        if self.rows.is_empty() || self.last_content_height <= self.last_viewport_height {
             return None;
         }
         outline_rect_for_scroll_rect(scroll_rect, metrics)

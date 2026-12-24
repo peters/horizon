@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use egui::{Rect, Ui, pos2};
+use egui::{MouseWheelSource, Rect, Ui, pos2};
 use horizon_conversation::{BlockId, ConversationDocument};
 
 use super::chrome::{
@@ -8,7 +8,7 @@ use super::chrome::{
     paint_jump_to_live_strip, paint_status_line,
 };
 use super::style::ConversationMetrics;
-use super::viewport::{block_layout_cache_key, scroll_viewport_height};
+use super::viewport::{ScrollViewportPassOutput, block_layout_cache_key, scroll_viewport_height};
 use super::{ConversationView, ConversationViewOptions, EmbedPainter};
 
 pub(super) struct FrameRects {
@@ -66,6 +66,28 @@ impl ConversationView {
             }
             TranscriptScrollIntent::None | TranscriptScrollIntent::DownwardVertical => {}
         }
+    }
+
+    /// Keep the painted offset when egui moved it although the person holds the scroll
+    /// bar still over loaded text. Returns whether it did.
+    ///
+    /// egui maps the pointer to an offset again in each frame of a drag, so a new
+    /// total height alone moves its offset. Only a moved or pressed pointer scrolls.
+    pub(super) fn keep_offset_of_still_thumb(&self, ui: &Ui, pass: &mut ScrollViewportPassOutput) -> bool {
+        if pass.visible_block_count == 0 || (pass.actual_scroll_y - pass.painted_y).abs() <= 0.5 {
+            return false;
+        }
+        let pointer_acts = ui.input(|input| input.pointer.delta() != egui::Vec2::ZERO || input.pointer.any_pressed());
+        let still = !pointer_acts
+            && self.last_scroll_area_id.is_some_and(|scroll_id| {
+                ui.ctx()
+                    .read_response(scroll_id.with(1usize))
+                    .is_some_and(|bar| bar.interact_pointer_pos().is_some())
+            });
+        if still {
+            pass.actual_scroll_y = pass.painted_y;
+        }
+        still
     }
 
     fn can_scroll_or_page_up(&self, max_scroll: f32, options: &ConversationViewOptions) -> bool {
@@ -138,22 +160,12 @@ impl ConversationView {
         let (base_scroll_rect, _, _) = split_view_rects(full_rect, 0.0, status_height);
         let was_following_tail = self.virtual_list.is_following_tail();
         let executing_explicit_jump = self.virtual_list.take_pending_explicit_jump();
-        let smooth_delta_y = ui.input(egui::InputState::smooth_scroll_delta).y;
         if executing_explicit_jump {
-            self.virtual_list
-                .set_ignoring_stale_wheel_coast(smooth_delta_y.abs() > 0.0);
-        } else if self.virtual_list.ignoring_stale_wheel_coast() {
-            let has_new_wheel_event = ui.input(|input| {
-                input
-                    .events
-                    .iter()
-                    .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
-            });
-            if has_new_wheel_event || smooth_delta_y == 0.0 || !self.virtual_list.is_animating() {
-                self.virtual_list.set_ignoring_stale_wheel_coast(false);
-            }
+            self.ignoring_wheel_coast = true;
+        } else if self.ignoring_wheel_coast && has_new_wheel_event(ui) {
+            self.ignoring_wheel_coast = false;
         }
-        let suppress_wheel_y = executing_explicit_jump || self.virtual_list.ignoring_stale_wheel_coast();
+        let suppress_wheel_y = self.ignoring_wheel_coast;
         let base_viewport_height = scroll_viewport_height(base_scroll_rect);
         let current_max_scroll = (self.virtual_list.total_height() + content_pad_y - base_viewport_height).max(0.0);
         let can_scroll_up = self.can_scroll_or_page_up(current_max_scroll, &options);
@@ -304,6 +316,16 @@ fn split_view_rects(full_rect: Rect, jump_strip_height: f32, status_height: f32)
         .then(|| Rect::from_min_max(pos2(full_rect.min.x, scroll_bottom), pos2(full_rect.max.x, status_top)));
     let status_rect = Rect::from_min_max(pos2(full_rect.min.x, status_top), full_rect.max);
     (scroll_rect, jump_strip_rect, status_rect)
+}
+
+/// Whether this frame has a wheel event that the person made. The momentum that
+/// macOS sends after the fingers left the trackpad is not one.
+fn has_new_wheel_event(ui: &Ui) -> bool {
+    ui.input(|input| {
+        input.events.iter().any(
+            |event| matches!(event, egui::Event::MouseWheel { source, .. } if *source != MouseWheelSource::Momentum),
+        )
+    })
 }
 
 /// Return `true` when the vertical scrollbar (`d == 1`) is actively pressed or

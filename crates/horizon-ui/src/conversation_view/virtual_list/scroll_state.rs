@@ -263,6 +263,15 @@ impl VirtualListState {
         self.pending_scroll_offset = Some(clamped);
     }
 
+    /// Paint the next frame at the offset of this frame when `hold` is set, the view
+    /// does not follow the tail and no other movement is pending. egui can have
+    /// stored a different offset.
+    pub fn hold_offset(&mut self, hold: bool) {
+        if hold && !self.follow_tail && !self.has_pending_scroll() {
+            self.pending_scroll_offset = Some(self.scroll_offset_y);
+        }
+    }
+
     /// Clear any pending scroll offset override once an active pin has already
     /// converged to egui's current `ScrollArea` offset.
     pub fn clear_pending_scroll_offset(&mut self, settled_offset: f32) {
@@ -277,7 +286,6 @@ impl VirtualListState {
 
     pub(in crate::conversation_view) fn apply_jump_to_latest(&mut self, mark_explicit_jump: bool) {
         self.scroll_anim.cancel();
-        self.ignoring_stale_wheel_coast = false;
         if mark_explicit_jump && !self.follow_tail {
             self.clear_tail_slack();
         }

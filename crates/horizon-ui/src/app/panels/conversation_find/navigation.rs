@@ -25,10 +25,14 @@ pub(in super::super) fn drain_worker_outcomes(state: &mut ConversationFindState)
     let Some(outcome) = latest else {
         return;
     };
-    state.counts = Some(outcome.counts);
+    let had_answer = state.counts.replace(outcome.counts).is_some();
     state.tool_badges.sync_counts(state.counts.as_deref());
     if state.current.is_none() {
         pick_initial_current(state);
+        if had_answer {
+            // New output gave the first match. The person did not ask to go there.
+            state.reveal = None;
+        }
     } else {
         reconcile_current_after_document_update(state);
     }

@@ -3,6 +3,7 @@
 mod compact;
 mod divider;
 mod find;
+mod held_thumb;
 mod home_to_top;
 
 use std::time::{Duration, Instant};

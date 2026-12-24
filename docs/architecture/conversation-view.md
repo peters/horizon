@@ -1652,6 +1652,10 @@ the full document in each frame and has no block model.
   that the view stops at the end marks the newest turn. Verify with
   `at_the_end_the_outline_shows_and_marks_the_newest_turn` and
   `at_the_end_the_person_can_scroll_the_outline`.
+  The outline takes the wheel only when it has rows out of view (`CONV-265`).
+  While all rows fit, the wheel over it scrolls the transcript, because a wheel
+  step that does nothing looks like a fault. Verify with
+  `the_wheel_over_an_outline_that_fits_scrolls_the_transcript`.
   `ViewColumns::placed` puts the left edge of the outline and of the column
   of a wide view on whole physical pixels. An outline click and the jump
   from the why sheet use `BlockAlign::TopInset`: the top of the message
@@ -1969,6 +1973,12 @@ variants in Conversation view:
   release its focus and discard edits meant for the disappearing field.
   The user can reopen Find after enlarging the panel. This introduces
   no minimum panel height and changes no terminal dimensions.
+- **New output while Find is open (`CONV-268`).** A new search goes to its first
+  match. When a search has no match and later output has the word, Find marks
+  the match and shows the count, but the view does not move. The person can have
+  scrolled to other text, and only `Enter`, `Down` or a new search asks to go to
+  a match. Verify with
+  `new_output_with_the_first_match_keeps_the_reading_position`.
 - **Find when a panel changes size (CONV-88).** A resize can wrap
   earlier messages or move the filters to a second row. The count can
   stay the same even when the highlighted words leave the visible area.
@@ -2076,8 +2086,17 @@ Long jumps in Conversation view use one bounded state machine in
   animation within 1 frame: mouse wheel up or down, touchpad scroll, scrollbar
   thumb drag, scrollbar track click, or a navigation key. Upward wheel and
   touchpad input keep the follow-tail release rule (`CONV-19`). Non-scrolling
-  inputs (`Shift+wheel`, `Ctrl+wheel`, horizontal swipe, and pre-jump wheel
-  deceleration coast with no new wheel event) do not cancel the animation.
+  inputs (`Shift+wheel`, `Ctrl+wheel`, horizontal swipe, and the coast of a
+  wheel movement from before the jump) do not cancel the animation.
+- **Coast of an earlier wheel movement (`CONV-266`).** After `End`, `Home`,
+  **Jump to live** or a page key, the view ignores the wheel until the person
+  makes a new wheel movement. macOS continues to send wheel events after the
+  fingers leave the trackpad, and winit marks these events as momentum
+  (`MouseWheelSource::Momentum`). They are not a new movement. Without this
+  rule, a flick followed by `End` stops the animation. Limits: Linux does not
+  mark momentum, so such an event there is a new movement. An automated test
+  sends the marked events; a trackpad test needs a Mac. Verify with
+  `momentum_of_a_flick_does_not_cancel_end`.
 - **First output after a quiet interval.** A reply can arrive just
   after the last poll and stay out of view for up to a second. When
   the next poll is at least 250 ms away, ask for a frame on the first
@@ -2254,7 +2273,18 @@ the single S3 scroll-anchor path (`CONV-69`):
 
   Wheel input over the top reserve
   stays inside the conversation panel and never chains to the canvas, and
-  scrollbar track clicks and thumb drags keep egui's standard behavior.
+  scrollbar track clicks and thumb drags keep egui's standard behavior,
+  with one exception (`CONV-267`). While the person holds the scroll bar and
+  does not move the pointer, the text does not move. egui calculates the offset
+  from the pointer and the total height in each frame of a drag, so a page that
+  arrives or a new height estimate moved the text under a still pointer. The view
+  keeps the offset that it painted and ignores the offset of egui for that
+  frame. Above the loaded messages there is no text to keep, so there the thumb
+  stays below the pointer. A press on the track and a movement of the pointer
+  scroll as before. Limit: the first movement after the total height changed
+  uses the new height, so that step can be larger than the movement of the
+  pointer. Verify with the tests in
+  `conversation_paging_matrix_tests/held_thumb.rs`.
 - **Wheel input when a conversation fills the window.** Keep the wheel
   motion with the panel that received it. A wheel step can still move the
   view for several frames after a person presses **F11**. Use the same

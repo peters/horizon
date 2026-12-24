@@ -533,6 +533,8 @@ fn scrollbar_track_click_cancels_within_one_frame() {
         &doc,
         options,
     );
+    // The view measured new heights, so it paints one more frame at the released offset.
+    let _ = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
     assert_settled_zero_repaints(&ctx, &mut clock, size, &mut view, &doc, options, "after track click");
 }
 
@@ -591,6 +593,8 @@ fn scrollbar_thumb_drag_cancels_within_one_frame() {
         &doc,
         options,
     );
+    // The view measured new heights, so it paints one more frame at the released offset.
+    let _ = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
     assert_settled_zero_repaints(&ctx, &mut clock, size, &mut view, &doc, options, "after thumb drag");
 }
 
@@ -871,5 +875,60 @@ fn stale_wheel_coast_does_not_self_cancel_but_fresh_wheel_cancels_in_one_frame()
         &doc,
         options,
         "after fresh wheel cancel",
+    );
+}
+
+/// Whether the view follows the end, and its offset, after End during a flick with this coast.
+fn end_during_a_flick(coast: Option<MouseWheelSource>) -> (bool, f32) {
+    let ctx = test_ctx();
+    let mut clock = 1.0_f64;
+    let size = Vec2::new(760.0, 420.0);
+    let doc = make_long_doc(260, 1);
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(6101);
+    for _ in 0..3 {
+        let _ = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
+    }
+    view.set_scroll_offset_y(view.scroll_offset_y() * 0.5);
+    let center = view.last_layout().scroll_rect.center();
+    let _ = step_frame(
+        &ctx,
+        &mut clock,
+        size,
+        vec![Event::PointerMoved(center)],
+        &mut view,
+        &doc,
+        options,
+    );
+    for step in 0..35_u8 {
+        if step == 5 {
+            view.animate_to_latest();
+        }
+        let source = if step < 5 {
+            Some(MouseWheelSource::Trackpad)
+        } else {
+            coast
+        };
+        let events = source
+            .map(|source| wheel_event(MouseWheelUnit::Point, Vec2::new(0.0, 20.0), source, Modifiers::NONE))
+            .into_iter()
+            .collect();
+        let _ = step_frame(&ctx, &mut clock, size, events, &mut view, &doc, options);
+    }
+    for _ in 0..30 {
+        let _ = step_frame(&ctx, &mut clock, size, Vec::new(), &mut view, &doc, options);
+    }
+    (view.is_following_tail(), view.scroll_offset_y())
+}
+
+#[test]
+fn momentum_of_a_flick_does_not_cancel_end() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let quiet = end_during_a_flick(None);
+    assert!(quiet.0, "control: End without a coast reaches the end, {quiet:?}");
+    let coast = end_during_a_flick(Some(MouseWheelSource::Momentum));
+    assert!(
+        coast.0 && (coast.1 - quiet.1).abs() < 1.0,
+        "(follows the end, offset) after End in a macOS momentum coast: {coast:?}, without a coast: {quiet:?}"
     );
 }
