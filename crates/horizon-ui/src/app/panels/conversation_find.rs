@@ -170,6 +170,12 @@ impl Default for ConversationFindState {
 }
 
 impl ConversationFindState {
+    /// Whether the person asked for a match that the list has not shown yet.
+    #[must_use]
+    pub const fn goes_to_match(&self) -> bool {
+        matches!(&self.reveal, Some(reveal) if !reveal.after_resize)
+    }
+
     /// Whether the find bar is currently open for this panel.
     #[must_use]
     pub const fn is_open(&self) -> bool {

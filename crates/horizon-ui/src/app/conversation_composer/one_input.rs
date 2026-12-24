@@ -30,6 +30,8 @@ impl HorizonApp {
             return None;
         }
         let terminal = self.board.panel(write.panel_id)?.terminal()?.instance_id();
+        let views = &self.panel_render_caches.conversation_views;
+        let to_end = views.get(&write.panel_id).is_some_and(|view| !view.is_following_tail());
         let composer = self
             .panel_render_caches
             .conversation_composers
@@ -49,6 +51,7 @@ impl HorizonApp {
                         kind: message.kind,
                         draft: message.draft.clone(),
                         since: write.now,
+                        to_end,
                     };
                     composer.deliveries.begin_one_input(terminal, message);
                     Dispatched::WithEnter
@@ -98,6 +101,7 @@ impl HorizonApp {
         now: Instant,
     ) {
         match result {
+            SyncSubmitResult::Delivered if message.to_end => self.show_sent_message(panel_id),
             SyncSubmitResult::Pending | SyncSubmitResult::Delivered => {}
             SyncSubmitResult::NotTyped(reason) => {
                 self.give_back(ctx, panel_id, message.draft, &refusal_text(reason));
@@ -134,6 +138,9 @@ impl HorizonApp {
             self.give_back(ctx, panel_id, message.draft, NOT_SENT);
             return;
         }
+        if message.to_end {
+            self.show_sent_message(panel_id);
+        }
         let action = ComposerAction::Submit {
             text: message.draft.text.clone(),
             attachments: Vec::new(),
@@ -143,6 +150,14 @@ impl HorizonApp {
             .schedule_steps(panel_id, now, steps, Some(message.draft));
         if let Some(delay) = self.delayed_composer_writes.next_due_delay(now) {
             ctx.request_repaint_after(delay);
+        }
+    }
+
+    pub(super) fn show_sent_message(&mut self, panel_id: PanelId) {
+        if let Some(view) = self.panel_render_caches.conversation_views.get_mut(&panel_id)
+            && !view.is_following_tail()
+        {
+            view.animate_to_latest();
         }
     }
 

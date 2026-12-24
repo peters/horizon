@@ -18,6 +18,7 @@ use horizon_core::{ConversationFallback, Panel, PanelAgentState, PanelId, PanelV
 
 use super::super::HorizonApp;
 use super::layout::{panel_head_band_rect, panel_head_band_top};
+use crate::conversation_composer::delivery::Deliveries;
 use crate::conversation_view::{BlockAlign, ConversationView, ScrollToBlock, why_strip};
 
 /// The board needs the fallback before it paints the tabs. The body
@@ -259,7 +260,12 @@ impl WhyStripFrame {
     /// Paint the open overlay sheet on top of the list, apply any scheduled
     /// jump link through [`ConversationView::scroll_to_block`], and report
     /// whether the why strip or sheet currently claims panel keyboard input.
-    pub(super) fn show_sheet_and_apply_jump(&self, ui: &mut Ui, conversation_view: &mut ConversationView) -> bool {
+    pub(super) fn show_sheet_and_apply_jump(
+        &self,
+        ui: &mut Ui,
+        conversation_view: &mut ConversationView,
+        deliveries: &mut Deliveries,
+    ) -> bool {
         let sheet_outcome = if let Some(active) = &self.active {
             let input = why_strip::WhyStripInput {
                 id_salt: active.panel_id,
@@ -283,6 +289,7 @@ impl WhyStripFrame {
         if let Some(target_block) = sheet_outcome.jump_to_block
             && conversation_view.scroll_to_block(target_block, BlockAlign::TopInset) == ScrollToBlock::Scheduled
         {
+            deliveries.keep_view();
             conversation_view.why_strip_mut().close();
             ui.ctx().request_repaint();
         }

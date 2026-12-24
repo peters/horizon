@@ -19,6 +19,8 @@ pub(crate) struct OneInputMessage {
     pub kind: AgentKind,
     pub draft: ComposerDraft,
     pub since: Instant,
+    /// The view goes to the end when the home delivered this message (CONV-299).
+    pub to_end: bool,
 }
 
 impl OneInputMessage {
@@ -37,7 +39,14 @@ impl Deliveries {
         self.one_input.push_back(message);
     }
 
-    /// Take each message that has its result and needs an action. A delivered message needs none.
+    /// The person moved the view after the Send, so no result moves it again.
+    pub(crate) fn keep_view(&mut self) {
+        for message in &mut self.one_input {
+            message.to_end = false;
+        }
+    }
+
+    /// Take each message that has its result.
     pub(crate) fn settle_one_input(
         &mut self,
         now: Instant,
@@ -45,11 +54,15 @@ impl Deliveries {
     ) -> Vec<(OneInputMessage, SyncSubmitResult)> {
         let mut settled = Vec::new();
         for message in std::mem::take(&mut self.one_input) {
-            match result(&message) {
-                SyncSubmitResult::Pending => self.one_input.push_back(message),
-                SyncSubmitResult::Delivered => self.confirmed_until = Some(now + CONFIRM_FOR),
-                other => settled.push((message, other)),
+            let result = result(&message);
+            if result == SyncSubmitResult::Pending {
+                self.one_input.push_back(message);
+                continue;
             }
+            if result == SyncSubmitResult::Delivered {
+                self.confirmed_until = Some(now + CONFIRM_FOR);
+            }
+            settled.push((message, result));
         }
         settled
     }

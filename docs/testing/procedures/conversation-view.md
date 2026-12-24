@@ -1123,7 +1123,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      message and then the reply come into view. **Jump to live** is away.
   2. Do step 1 again while the agent works, with a draft of 12 lines, and
      in a mirror on an away device.
-     Result: The same.
+     Result: The same. In the mirror, the view moves when the composer shows
+     **Sent to terminal**.
   3. Scroll up. Type text in the input field in **Terminal**, return to
      **Conversation** and send a different message.
      Result: Horizon refuses the message, and the view does not move.
@@ -1134,6 +1135,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      message and hold it. Press `Enter`. Release the button after the reply.
      Result: The view moves to the end. The reply does not move the text
      while the button is down. After the release, the reply is in view.
+  6. Use a mirror on an away device with a slow link. Scroll up and send a
+     message. Scroll up again before the composer shows **Sent to terminal**.
+     Result: The view stays at the place of the second scroll.
+  7. Do step 6 without the second scroll while the agent at the home shows a
+     permission card that the away device does not show yet.
+     Result: The message comes back into the composer with a reason. The view
+     does not move.
 - **CV-25a** From the bottom of a long streaming session, scroll up with one
   mouse-wheel notch and with small touchpad pixel deltas (under 16 points per
   step) while new lines arrive and the 2,000-line parse window slides forward.

@@ -5,13 +5,15 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, TouchPhase, Vec2};
 use horizon_conversation::{ComposerAction, PROMPT_SUBMIT_ENTER_DELAY};
+use horizon_core::sync::SyncSubmitResult;
 use horizon_core::{ModelChangeState, PanelAgentState, PanelId, PanelKind};
 
 use super::background_shell::{SyncedAway, synced_away_claude_panel};
 use super::codex_queue::{CARD_WITHOUT_PROOF, QUEUED};
 use super::model_switch_gate::claude_catalog;
 use super::nav_keys::CLAUDE_PERMISSION_SUFFIX;
-use super::refused_delivery::sent_inputs;
+use super::one_input::{end, take_message};
+use super::refused_delivery::{composer, run_until, sent_inputs, slow_link};
 use super::stop_recovery::{TestClock, feed_screen};
 use super::{
     CapturedWrites, HorizonApp, QUESTION_SINGLE_FIXTURE, add_capturing_panel, app_with_flag, frame, key_press,
@@ -23,6 +25,14 @@ const MESSAGE: &str = "Please check pier 7";
 const REPLY: &str = "Pier 7 is clear";
 const INPUT_FIELD: &str = "────────────────────\r\n❯\u{a0}\r\n────────────────────\r\n";
 const STATUS_ROW: &str = "✽ Checking the buoys… (esc to interrupt)\r\n\r\n";
+
+fn long_message() -> String {
+    let mut message = String::from("Please check these piers");
+    for pier in 1..=12 {
+        let _ = write!(message, "\nPier {pier}");
+    }
+    message
+}
 
 /// A screen of `turns` answered prompts above `tail`.
 fn screen(turns: usize, tail: &str) -> String {
@@ -258,10 +268,7 @@ fn the_view_moves_once_and_smoothly_when_the_reply_comes_during_or_after_the_mov
 
 #[test]
 fn a_long_draft_brings_the_view_to_the_end_when_the_field_shrinks() {
-    let mut message = String::from("Please check these piers");
-    for pier in 1..=12 {
-        let _ = write!(message, "\nPier {pier}");
-    }
+    let message = long_message();
     let mut stage = Stage::claude(INPUT_FIELD);
     let ctx = stage.ctx.clone();
     let mut clock = TestClock::new(&ctx);
@@ -486,8 +493,8 @@ fn run_until_in_view(pair: &mut SyncedAway, needle: &str) {
     }
 }
 
-#[test]
-fn sync_a_message_from_a_scrolled_up_away_device_brings_its_view_to_the_end() {
+/// An away device that shows a conversation, scrolled up with the wheel.
+fn scrolled_up_away_device() -> SyncedAway {
     let mut pair = synced_away_claude_panel();
     let id = pair.away_panel_id;
     pair.away_app.minimap_visible = false;
@@ -496,15 +503,109 @@ fn sync_a_message_from_a_scrolled_up_away_device_brings_its_view_to_the_end() {
     run_until_in_view(&mut pair, "Station 40 is nominal");
     pair.away_app.board.focus(id);
     scroll_up(&ctx, &mut pair.away_app, id);
+    pair
+}
 
-    let _ = frame(&ctx, &mut pair.away_app, vec![Event::Text(MESSAGE.to_owned())]);
+/// Send [`MESSAGE`] as one input with its Enter. The home gives no result until its agent shows the text.
+fn send_from_away(pair: &mut SyncedAway) {
+    let (ctx, id) = (pair.away_ctx.clone(), pair.away_panel_id);
+    let _ = frame(&ctx, &mut pair.away_app, vec![Event::Paste(MESSAGE.to_owned())]);
+    let _ = frame(&ctx, &mut pair.away_app, Vec::new());
+    let before = view(&pair.away_app, id).scroll_offset_y();
     press(&ctx, &mut pair.away_app, Key::Enter, Modifiers::NONE);
-    assert_eq!(sent_inputs(&pair), 1);
-    assert!(view(&pair.away_app, id).is_scroll_animating());
+    settle(&ctx, &mut pair.away_app);
+    assert_eq!(sent_inputs(pair), 1);
+    assert!(composer(pair).deliveries.oldest_one_input().is_some());
+    let after = view(&pair.away_app, id).scroll_offset_y();
+    assert!(!view(&pair.away_app, id).is_following_tail(), "no result, no move");
+    assert!((after - before).abs() < 0.5, "{before} to {after}");
+}
+
+/// A message with its Enter in one input is sent when the home delivered it, not when it left this device.
+#[test]
+fn sync_a_message_from_a_scrolled_up_away_device_brings_its_view_to_the_end() {
+    let mut pair = scrolled_up_away_device();
+    let (ctx, id) = (pair.away_ctx.clone(), pair.away_panel_id);
+    send_from_away(&mut pair);
+
+    let field = INPUT_FIELD.replace("❯\u{a0}", &format!("❯\u{a0}{MESSAGE}"));
+    pair.show_at_home(format!("\x1b[3A\x1b[J{field}").as_bytes(), MESSAGE);
+    run_until(&mut pair, "the result", |pair| {
+        composer(pair).deliveries.oldest_one_input().is_none()
+    });
+    assert_eq!(composer(&pair).submit_error(), None);
     let more = format!("\x1b[3A\x1b[J❯ {MESSAGE}\r\n\r\n⏺ {REPLY}.\r\n\r\n{INPUT_FIELD}");
     pair.show_at_home(more.as_bytes(), REPLY);
     run_until_in_view(&mut pair, REPLY);
     settle(&ctx, &mut pair.away_app);
     assert!(view(&pair.away_app, id).is_following_tail());
     assert!(is_in_view(&ctx, &mut pair.away_app, MESSAGE));
+    assert_eq!(sent_inputs(&pair), 1);
+}
+
+#[test]
+fn sync_only_a_message_that_went_out_moves_the_view_of_a_scrolled_up_away_device() {
+    for (result, moves) in [
+        (SyncSubmitResult::Delivered, true),
+        (SyncSubmitResult::TwoInputs, true),
+        (SyncSubmitResult::NotTyped("busy".into()), false),
+        (SyncSubmitResult::NotSubmitted("busy".into()), false),
+        (SyncSubmitResult::Unknown, false),
+    ] {
+        let mut pair = scrolled_up_away_device();
+        let (ctx, id) = (pair.away_ctx.clone(), pair.away_panel_id);
+        send_from_away(&mut pair);
+        let before = view(&pair.away_app, id).scroll_offset_y();
+        let sent = take_message(&mut pair);
+        end(&mut pair, sent, &result);
+        assert_eq!(view(&pair.away_app, id).is_scroll_animating(), moves, "{result:?}");
+        settle(&ctx, &mut pair.away_app);
+        assert_eq!(view(&pair.away_app, id).is_following_tail(), moves, "{result:?}");
+        if !moves {
+            let after = view(&pair.away_app, id).scroll_offset_y();
+            assert!((after - before).abs() < 0.5, "{result:?}: {before} to {after}");
+        }
+    }
+}
+
+/// The field of a long draft shrinks at the Send. The person did not move the view, so the result still moves it.
+#[test]
+fn sync_a_long_draft_of_an_away_device_brings_the_view_to_the_end_with_its_result() {
+    let mut pair = scrolled_up_away_device();
+    let (ctx, id) = (pair.away_ctx.clone(), pair.away_panel_id);
+    slow_link(&mut pair);
+    let _ = frame(&ctx, &mut pair.away_app, vec![Event::Paste(long_message())]);
+    settle(&ctx, &mut pair.away_app);
+    assert!(!view(&pair.away_app, id).is_following_tail());
+    press(&ctx, &mut pair.away_app, Key::Enter, Modifiers::NONE);
+    settle(&ctx, &mut pair.away_app);
+    assert_eq!(sent_inputs(&pair), 1);
+    assert!(!view(&pair.away_app, id).is_following_tail(), "no result, no move");
+    let sent = take_message(&mut pair);
+    end(&mut pair, sent, &SyncSubmitResult::Delivered);
+    settle(&ctx, &mut pair.away_app);
+    assert!(view(&pair.away_app, id).is_following_tail());
+}
+
+/// The result can come seconds after the Send. The place that the person chose in that time wins.
+#[test]
+fn sync_a_late_result_does_not_move_a_view_that_the_person_moved_after_the_send() {
+    for wheel in [true, false] {
+        for result in [SyncSubmitResult::Delivered, SyncSubmitResult::TwoInputs] {
+            let mut pair = scrolled_up_away_device();
+            let (ctx, id) = (pair.away_ctx.clone(), pair.away_panel_id);
+            send_from_away(&mut pair);
+            if wheel {
+                let _ = frame(&ctx, &mut pair.away_app, vec![wheel_up()]);
+            } else {
+                press(&ctx, &mut pair.away_app, Key::Home, Modifiers::CTRL);
+            }
+            settle(&ctx, &mut pair.away_app);
+            let sent = take_message(&mut pair);
+            end(&mut pair, sent, &result);
+            assert!(!view(&pair.away_app, id).is_scroll_animating(), "{wheel} {result:?}");
+            settle(&ctx, &mut pair.away_app);
+            assert!(!view(&pair.away_app, id).is_following_tail(), "{wheel} {result:?}");
+        }
+    }
 }

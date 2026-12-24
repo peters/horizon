@@ -595,6 +595,7 @@ pub(super) fn show_conversation_body(
         &find_pre,
     );
     let nav_actions = take_conversation_nav_actions(ui.ctx(), nav_ctx);
+    let person_goes_to_block = !nav_actions.is_empty() || find_state.goes_to_match();
     if !nav_actions.is_empty() {
         dispatch_conversation_nav_actions(
             nav_actions,
@@ -643,6 +644,9 @@ pub(super) fn show_conversation_body(
             },
         )
         .inner;
+    if person_goes_to_block || conv_output.user_scrolled_this_frame || conversation_view.is_scroll_animating() {
+        composer.deliveries.keep_view();
+    }
     let find_summary = find_paint
         .as_ref()
         .map(|paint| FindPaintSummary::from_paint(paint, panel.layout.size));
@@ -773,7 +777,7 @@ pub(super) fn show_conversation_body(
         ui.ctx().request_repaint();
     }
 
-    let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
+    let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view, &mut composer.deliveries);
     // Return focus after key dispatch so the key that closes the sheet cannot submit the draft, and a key for the
     // terminal of a fallback cannot answer a card that is new in this frame.
     let restore_composer_focus = (sheet_was_open || takes_keys_back)

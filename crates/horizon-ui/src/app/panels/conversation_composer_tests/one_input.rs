@@ -56,7 +56,7 @@ fn sent_message(pair: &mut SyncedAway, text: &str) -> OneInputMessage {
     take_message(pair)
 }
 
-fn take_message(pair: &mut SyncedAway) -> OneInputMessage {
+pub(super) fn take_message(pair: &mut SyncedAway) -> OneInputMessage {
     let composers = &mut pair.away_app.panel_render_caches.conversation_composers;
     let composer = composers.get_mut(&pair.away_panel_id).expect("composer");
     let mut ended = composer
@@ -67,7 +67,7 @@ fn take_message(pair: &mut SyncedAway) -> OneInputMessage {
     message
 }
 
-fn end(pair: &mut SyncedAway, message: OneInputMessage, result: &SyncSubmitResult) {
+pub(super) fn end(pair: &mut SyncedAway, message: OneInputMessage, result: &SyncSubmitResult) {
     let (ctx, panel) = (pair.away_ctx.clone(), pair.away_panel_id);
     pair.away_app
         .end_one_input_message(&ctx, panel, message, result, pair.t0);

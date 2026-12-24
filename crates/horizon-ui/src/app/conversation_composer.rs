@@ -452,11 +452,8 @@ impl HorizonApp {
         {
             composer.note_card_answer(now);
             ctx.request_repaint();
-        } else if matches!(action, ComposerAction::Submit { .. })
-            && let Some(view) = self.panel_render_caches.conversation_views.get_mut(&panel_id)
-            && !view.is_following_tail()
-        {
-            view.animate_to_latest();
+        } else if matches!(action, ComposerAction::Submit { .. }) && sent != Dispatched::WithEnter {
+            self.show_sent_message(panel_id);
         }
         if matches!(action, ComposerAction::Submit { .. }) && agent_state.can_send_to(Some(kind)) {
             let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
