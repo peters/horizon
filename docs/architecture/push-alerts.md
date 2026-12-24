@@ -20,10 +20,14 @@ persistence, `push-target-v1` hub routing, background home runtime
 - **Balance constants (Unix seconds):**
   - `ALERT_DELAY_SECS = 20`: wait 20 seconds after eligibility before sending;
     answering or resolving within that window cancels the alert.
-  - `LOCAL_PRESENCE_SECS = 120`: suppress alerts while the device is in the
-    foreground and connected, or the home recorded local keyboard/pointer input
-    within the last 2 minutes. Held prompts stay in the unhandled queue and
-    become eligible for the 20-second delay once the owner is no longer active.
+  - `LOCAL_PRESENCE_SECS = 120`: hold alerts while the device that owns the
+    push target is present, or while the home recorded local keyboard or pointer
+    input within the last 2 minutes. Held prompts stay in the unhandled queue.
+  - `PRESENCE_SETTLE_SECS = 10`: when that presence ends, a held prompt becomes
+    eligible at the later of 20 seconds after it opened and 10 seconds after
+    the presence ended. The usual reconnect of a device takes less than 10
+    seconds, so a short drop gives no alert. The prompt already waited, so it
+    does not wait the full 20 seconds again.
   - `SOUND_WINDOW_SECS = 300`: send sound on the first alert in a 5-minute
     window; subsequent alerts inside that window set `sound = false`.
   - `ALERTS_PER_HOUR = 12` (window `3600 s`): alert pushes above 12/hour are
@@ -43,6 +47,31 @@ persistence, `push-target-v1` hub routing, background home runtime
     targeting `digest:home` (and also clears `panel:<id>` when that prompt was
     the last individually notified prompt on its panel). Any new alert or
     digest drops a stale queued clear for that same collapse key.
+- **Presence belongs to the owner of the push target:** an alert goes to one
+  device, so only a person at that device makes the alert unnecessary. Another
+  connected away device does not hold it.
+  - The hub gives the home the device ID of the authenticated session with each
+    `push-target-v1` call (`PushTargetCall::device_id`). The home stores the ID
+    of the session that registered the target as
+    `PushTarget::owner_device_id`. `PushTargetRegister` has no field for it, so
+    a client cannot name another device.
+  - A session with `push-target-v1` as its only capability refreshes push state
+    and does not show a person. `HubHandle::away_device_present` does not count
+    it. A session without capabilities counts, because an earlier client can
+    send none. The number of online devices on the desktop counts each session,
+    as before.
+  - A registration that changes only the owner or the quiet hours keeps the
+    pending deliveries. A different relay, relay device, sealing key or home ID
+    drops them.
+  - `owner_device_id` is optional in `push-alerts.json`. A target that an
+    earlier version stored has no owner, and each away device that is present
+    holds its alerts, as before. The next `PushTargetRegister` sets the owner.
+    An earlier version ignores the field, uses its own rule, and removes the
+    field at its next save.
+  - Limits: a person who reads the question on another away device also gets the
+    alert. After a restart of the home, a held prompt becomes eligible 10
+    seconds after the start, so a device that connects later than that can get
+    one alert.
 - **Snooze across times and scopes:** `SnoozeScope::{Prompt, Panel, Home}`
   accepts any future timestamp (bounded by `MAX_SNOOZE_SECS = 30 days`), with
   preset durations for 15 min, 30 min, 1 h, and 4 h (plus caller-supplied local
@@ -164,8 +193,16 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
 
 - Delay cancellation when answered inside 20 seconds, and single send after 20
   seconds.
-- Presence suppression for both foreground connected clients and recent home
+- Presence suppression for both a connected owner device and recent home
   input, followed by deferred release once inactive.
+- `push_alerts::runtime::tests::presence`, one engine step for each second of a
+  simulated clock: a second away device does not hold the alert (sent after 20
+  seconds), and the owner device holds it. A session of the owner that ends 27
+  seconds after the question gives the alert at 37 seconds. A drop of 5 or 9
+  seconds gives no alert, and one question gives one alert only. A target
+  without an owner keeps the earlier rule. A changed owner keeps the pending
+  deliveries. Stores load in both directions between versions with the same
+  signing identity.
 - Sound suppression inside 5 minutes and sound restored after 5 minutes.
 - 12/hour alert cap deferring open prompts and emitting one summary digest
   (with `panel_unhandled_count` scoped to the named panel) when the window
@@ -210,6 +247,13 @@ Run `cargo nextest run -p horizon-core push_alerts`. Tests cover:
   full (and stopping retries on a closed channel) in
   `horizon-hub::push_target`. Run
   `cargo nextest run -p horizon-hub push_target`.
+- Presence over real sessions in `crates/horizon-hub/tests/push_presence.rs`: a
+  session with only `push-target-v1` is online but not present, a session
+  without capabilities is present, the call has the device of the authenticated
+  session, and the count of online devices does not change. Run
+  `cargo nextest run -p horizon-hub --test push_presence`. The live test in
+  `horizon-core::push_alerts::runtime` proves that the store gets that device as
+  the owner.
 - Home runtime worker startup `0600` key persistence, `Snapshot` / `Register` /
   `Clear` / idempotent `Command` round-trips, handled-while-open suppression and
   cleanup on resolve, foreground and local-input presence suppression and

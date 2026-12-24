@@ -33,6 +33,20 @@ pub struct PushTarget {
     pub relay_device_id: String,
     pub sealing_public_key: [u8; 32],
     pub home_id: String,
+    /// Paired device that registered the target, from its authenticated session.
+    /// `None` in a store of an earlier version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_device_id: Option<String>,
+}
+
+impl PushTarget {
+    /// Whether both targets reach the same device with the same sealing key. The owner has no part in it.
+    pub(super) fn same_destination(&self, other: &Self) -> bool {
+        self.relay_url == other.relay_url
+            && self.relay_device_id == other.relay_device_id
+            && self.sealing_public_key == other.sealing_public_key
+            && self.home_id == other.home_id
+    }
 }
 
 /// Sensitive display metadata encrypted with the device's sealing public key.
@@ -445,6 +459,7 @@ mod tests {
             relay_device_id: "-device_1".into(),
             sealing_public_key: recipient_pub,
             home_id: "home-1".into(),
+            owner_device_id: None,
         };
         let body = build_push_json(&sample_push(false), &target, 3, DEFAULT_TTL_SECS).expect("json");
         let parsed: serde_json::Value = serde_json::from_slice(&body).expect("parse");
@@ -549,6 +564,7 @@ mod tests {
             relay_device_id: "d1".into(),
             sealing_public_key: [0; 32],
             home_id: "h1".into(),
+            owner_device_id: None,
         };
         assert_eq!(
             client.send_signed(&target, &[1; 32], &[2; 16], b"{}", 100),
@@ -612,6 +628,7 @@ mod tests {
             relay_device_id: "d1".into(),
             sealing_public_key: [0; 32],
             home_id: "h1".into(),
+            owner_device_id: None,
         };
         // Path-prefixed relay URL signs the exact full path sent on the wire.
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind prefix");
@@ -655,6 +672,7 @@ mod tests {
             relay_device_id: "d1".into(),
             sealing_public_key: [0; 32],
             home_id: "h1".into(),
+            owner_device_id: None,
         };
 
         for (status, extra_hdr, expected) in [

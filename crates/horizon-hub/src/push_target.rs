@@ -42,6 +42,7 @@ impl PushTargetRequest {
 
 /// Bounded call delivered to the embedded home over `HubConfig::push_target`.
 pub struct PushTargetCall {
+    device_id: String,
     request: PushTargetRequest,
     reply: SyncSender<(u64, PushAlertState)>,
     disconnected: Arc<AtomicBool>,
@@ -51,6 +52,12 @@ pub struct PushTargetCall {
 }
 
 impl PushTargetCall {
+    /// Device of the authenticated session that made the call, never an id from the request.
+    #[must_use]
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
+
     #[must_use]
     pub const fn request(&self) -> &PushTargetRequest {
         &self.request
@@ -215,6 +222,25 @@ pub(crate) fn allowed(slot: &SessionSlot) -> bool {
         && slot.capabilities.contains(CAP)
 }
 
+/// Away devices with a session of a person. A session with only this capability refreshes push state,
+/// so it does not show that a person is present.
+pub(crate) fn present_device_ids(st: &HubState) -> Vec<String> {
+    let mut ids: Vec<String> = st
+        .sessions
+        .values()
+        .filter(|slot| shows_presence(slot))
+        .map(|slot| slot.device_id.clone())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+fn shows_presence(slot: &SessionSlot) -> bool {
+    let only_push_state = slot.capabilities.len() == 1 && slot.capabilities.contains(CAP);
+    !slot.disconnect.load(Ordering::Acquire) && !is_internal_home_publisher(&slot.device_id) && !only_push_state
+}
+
 pub(crate) fn negotiate(slot: &mut SessionSlot, caps: &mut Vec<String>, embedded: bool) {
     if embedded && allowed(slot) {
         caps.push(CAP.into());
@@ -260,6 +286,7 @@ fn request_snapshot_slot(slot: &mut SessionSlot, local_node: &str, tx: &mpsc::Sy
     let (reply, rx) = mpsc::sync_channel(1);
     let started = Instant::now();
     let call = PushTargetCall {
+        device_id: slot.device_id.clone(),
         request: PushTargetRequest::Snapshot {
             node_id: local_node.to_owned(),
         },
@@ -303,6 +330,7 @@ fn pump_queued_calls(slot: &mut SessionSlot, tx: &mpsc::SyncSender<PushTargetCal
         let (reply, rx) = mpsc::sync_channel(1);
         let started = Instant::now();
         let call = PushTargetCall {
+            device_id: slot.device_id.clone(),
             request,
             reply,
             disconnected: Arc::clone(&slot.disconnect),
@@ -449,6 +477,7 @@ mod tests {
         let mut slot = test_slot(DeviceRole::ViewAndApprove, "away-1");
         let (tx, rx) = mpsc::sync_channel(1);
         let call = PushTargetCall {
+            device_id: slot.device_id.clone(),
             request: PushTargetRequest::Snapshot { node_id: "home".into() },
             reply: tx,
             disconnected: Arc::clone(&slot.disconnect),
@@ -623,6 +652,7 @@ mod tests {
         let mut slot = test_slot(DeviceRole::ViewAndApprove, "away-2");
         let (filler_tx, _filler_rx) = mpsc::sync_channel(1);
         tx.try_send(PushTargetCall {
+            device_id: "away-1".into(),
             request: PushTargetRequest::Snapshot { node_id: "home".into() },
             reply: filler_tx,
             disconnected: Arc::new(AtomicBool::new(false)),

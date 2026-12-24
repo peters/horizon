@@ -51,7 +51,9 @@ restart persistence, and relay error handling.
    Result: All tests pass. Invalid URLs, oversized lists, and non-canonical
    signing keys fail validation. Both away roles negotiate `push-target-v1`,
    publishers do not, pipelined calls complete in FIFO order, and stale
-   broadcasts do not overwrite newer replies.
+   broadcasts do not overwrite newer replies. A session with `push-target-v1`
+   as its only capability is online but not present, and each call has the
+   device of its authenticated session.
 
 ### 5.2 PA-02 — Check scheduler, quiet hours, sealing, and `0600` persistence
 
@@ -72,9 +74,16 @@ restart persistence, and relay error handling.
    - `Snooze`, `Wake`, and `MarkHandled` execute once per `request_id`, report
      the `request_id` in `acked_request_ids`, record open handled prompts in
      `handled_open_prompt_ids` until resolved, and send silent clear updates.
-   - An online away device or recent local keyboard/pointer input defers alerts
-     without dropping them, and releases them after inactivity plus the
-     20-second settle delay.
+   - The away device that registered the target, or recent local keyboard or
+     pointer input, holds alerts without dropping them. A held alert goes out 10
+     seconds after the presence ends, and not before 20 seconds after the
+     question.
+   - Another connected away device does not hold the alert: it goes out 20
+     seconds after the question.
+   - A drop of 5 seconds of the owner device gives no alert. One question gives
+     one alert only.
+   - A stored target without an owner loads with the same signing identity, and
+     each present away device holds its alerts until the next registration.
    - Quiet hours defer alerts across overnight, same-day, and DST windows and
      bundle waiting prompts into one digest when quiet hours end.
    - `RetryLater` applies bounded backoff, `TokenGone` clears the target and

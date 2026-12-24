@@ -19,6 +19,8 @@ transport seals and signs them.
 - **Incoming snooze and handling commands from an away device.** Times can be
   far in the future, in the past, or overflow integer arithmetic; prompt IDs
   can be oversized or unknown.
+- **What a client says about its own identity.** A registration can hold any
+  relay device ID. It does not tell the home which away device sent it.
 
 ## What the code guarantees
 
@@ -35,9 +37,10 @@ transport seals and signs them.
    logs all enforce fixed upper bounds (`MAX_UNHANDLED = 256`,
    `MAX_SNOOZES = 256`, `MAX_PENDING_CLEARS = 256`) and saturating timestamp
    arithmetic.
-4. **Never silently drops open prompts.** Delay, local/foreground presence,
-   snooze, and the 12/hour alert cap defer delivery and keep the prompt in the
-   unhandled queue. Once presence ends, a snooze expires, or a rate-limit
+4. **Never silently drops open prompts.** Delay, input at the home, presence of
+   the device that owns the push target, snooze, and the 12/hour alert cap defer
+   delivery and keep the prompt in the unhandled queue. Another paired device
+   cannot hold the alerts of a target with an owner. Once presence ends, a snooze expires, or a rate-limit
    window opens, unhandled prompts resume or bundle into a summary digest. Only
    answering/resolving the prompt or explicitly marking it handled removes it.
 5. **Clear updates have their own ceiling.** Outbound `badge` and
@@ -73,7 +76,10 @@ transport seals and signs them.
    `ViewAndApprove` without a node grant), buffers pipelined client calls in a
    bounded per-session FIFO queue (`16`), sequences call replies and broadcasts
    monotonically so stale broadcasts never overwrite newer replies, and drops
-   replies if the requesting session disconnects.
+   replies if the requesting session disconnects. Each call has the device ID
+   of the authenticated session, and the home stores that ID as the owner of a
+   registered target. No ID from the request is used for it. A session with
+   `push-target-v1` as its only capability does not count as present.
 10. **Non-blocking home runtime isolation.** `PushAlertRuntime` (`runtime.rs`),
     started by `SyncHomeService` (`sync/home.rs`) and fed by `HorizonApp`
     (`home_ctrl.rs`), keeps all disk persistence (`0600`) and relay HTTP I/O on
@@ -92,5 +98,18 @@ transport seals and signs them.
   and cleared list reconcile on the next connected session.
 - **Truthfulness of agent-set titles.** An agent may set a misleading title up
   to `60` characters.
+- **Silence for a person at another device.** Only the owner device and
+  input at the home hold an alert. A person who reads the question on another
+  away device also gets the alert.
+- **An owner for each stored target.** A target from an earlier version has no
+  owner until the next registration. Each away device that is present holds its
+  alerts until then.
+- **Removal of a target with its device.** When the owner device is revoked, the
+  target stays until a new registration, a clear, or a token-gone answer from
+  the relay. A revoked device is never present, so nothing at that device holds
+  the alerts.
+- **Honest capabilities.** A paired device chooses the capabilities that it
+  sends, so it can decide if its own sessions count as present. This changes
+  only the alerts of its own target and of a target without an owner.
 - **Relay availability.** While the relay is unreachable, the queue persists
   locally and retries once eligible.
