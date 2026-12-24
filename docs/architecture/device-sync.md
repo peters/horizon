@@ -1747,7 +1747,8 @@ a reply to a hook prompt.
   sees the prompt there.
 - A refusal writes no byte and gives the reason. The text that arrived before
   a refused Enter stays in the terminal, and the reason tells the person to
-  look there.
+  look there. A refused Enter ends its message. The next key of the device is
+  not a part of that message, so the home does not refuse the key with it.
 
 Limits: after **Stop**, an agent can put the stopped message back in its
 field. Then the next message from an away device is refused until a person
@@ -1767,7 +1768,9 @@ Verification: the tests in `panel_input/message_guard/tests.rs` use the
 recorded screens of the three agents. For example,
 `sync_ordinary_message_never_reaches_an_open_question` and
 `sync_enter_of_an_earlier_message_never_answers_a_new_prompt` show the
-refusals. `sync_own_answer_in_separate_inputs_keeps_its_enter` shows the
+refusals. `sync_refused_enter_does_not_refuse_the_next_key` sends a digit, an
+arrow or a second Enter directly after a refused Enter, and the key passes.
+`sync_own_answer_in_separate_inputs_keeps_its_enter` shows the
 normal case. `sync_shift_tab_from_the_conversation_never_approves_an_edit` and
 `sync_shift_tab_without_a_prompt_changes_the_mode` show the rule for Shift+Tab.
 `sync_multi_select_without_its_own_answer_is_never_submitted`
@@ -2610,6 +2613,10 @@ purpose. So the digit of a card names its question:
 - A device sends the text and the last key of an own answer directly after the digit.
   When the home did not write the digit, it refuses these parts too. Without their row
   the agent would read the text as a message.
+- The card of an away desktop names its question (`SyncSubscriber::answer_question`).
+  The desktop sends the digit only when the card that it painted last shows the newest
+  question from the home. Another question can arrive between the paint and the key. The
+  desktop then sends nothing, because the person did not see that question.
 - An older hub or an older home drops the name. The digit is then an ordinary key, as
   before. So the field has no capability.
 
@@ -2637,7 +2644,10 @@ one. After an own-answer digit that was not typed, the home refuses the next tex
 this device for this panel for 1 second. That text can be a message that is not a part
 of the answer. The hub can report `Expired` for a digit that went out in the last moment
 of its life. A digit without a name, a digit with a text in the same input, and Tab,
-Enter and Escape have the rules of `SYNC-172`. The mirror of a desktop sends no name yet.
+Enter and Escape have the rules of `SYNC-172`. An away desktop sends an own answer as a
+digit with its text in one input, so an own answer has these rules too. The conversation
+stream carries no permission prompt. An away desktop can show the card of such a prompt
+only with an older hub, and the digit of that card has no name.
 
 ### 32. Dead and silent links on command (`SYNC-185`)
 
@@ -3454,10 +3464,10 @@ and the scenario for one input in
   still read the longest `Welcome` of the hub.
 
 The digit of a question card (`SYNC-190`): run
-`cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- question`
-and step 13 of [CONVO-SYNC-10](../testing/procedures/sync-conversation.md). The tests
-of the home are in `message_guard/tests/question_digit.rs` and use the recorded screens
-of Claude Code, Codex and Agy.
+`cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- question`
+and steps 13 and 14 of [CONVO-SYNC-10](../testing/procedures/sync-conversation.md). The
+tests of the home are in `message_guard/tests/question_digit.rs` and use the recorded
+screens of Claude Code, Codex and Agy.
 
 - Normal case: `sync_named_digit_answers_its_question_at_once_when_nobody_typed`.
   `sync_named_digit_answers_each_recorded_question_and_no_other` taps each row of each
@@ -3475,6 +3485,19 @@ of Claude Code, Codex and Agy.
 - Limits: `sync_digit_without_a_name_stays_an_ordinary_key`,
   `sync_named_digit_leaves_the_other_checks_as_they_are` and
   `sync_named_digit_answers_the_same_question_in_a_new_form`.
+- Away desktop: `sync_card_answer_names_its_question_and_its_option` reads the name from
+  the recorded screens of the three agents.
+  `sync_answer_of_each_open_card_of_an_away_device_is_delivered` answers two questions
+  and their review page from the cards of an away window. The home takes each digit.
+- A late answer of an away desktop:
+  `sync_late_answer_of_an_away_card_answers_neither_the_next_question_nor_a_permission`
+  uses a link with a delay. The home types nothing, and the away device gets the reason.
+  `sync_answer_of_an_away_card_is_not_sent_for_a_question_that_the_card_does_not_show`
+  changes the question between the paint and the key.
+- Queue of an away desktop:
+  `sync_answer_keeps_its_name_in_the_cache_and_when_it_is_sent_again` reads the name
+  from the cache and from a repeat after a new connection.
+  `sync_card_answer_is_not_queued_without_a_name_or_a_right_to_write` is the limit.
 - Older peers: `sync_digit_stays_an_ordinary_key_at_an_older_peer`.
   `sync_hub_sends_a_digit_with_the_question_that_it_names` shows that the hub keeps the
   name.

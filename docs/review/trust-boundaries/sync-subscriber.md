@@ -33,6 +33,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/subscriber/dead_link.rs`,
 `crates/horizon-core/src/sync/subscriber/folder_list.rs`,
 `crates/horizon-core/src/sync/subscriber/panel_files.rs`,
+`crates/horizon-core/src/sync/subscriber/question_answer.rs`,
 `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
 `crates/horizon-core/src/sync/device_video/decoder.rs`, and
 `crates/horizon-core/src/sync/ws_poll.rs`),
@@ -1100,6 +1101,14 @@ enabled.
   payload, even across a fast reconnect. The home checks its own proof
   and consumes it once. A change at the home can invalidate the click
   before delivery. A user must inspect the request in the live terminal.
+- **The digit of a question card (SYNC-190).** The title, the tab and the labels of
+  a card are untrusted text of the home. The desktop sends them back only as the name
+  of a digit (`SyncSubscriber::answer_question`). It opens and starts nothing from
+  them. It sends the digit only when the card that it painted last shows the newest
+  question. A home that changes the question gets no answer from an old card. The
+  role check and the limits of the outbox are the same as for each raw input. The
+  name gives no right. A person with **Full access** can send the same key without a
+  name in the Terminal view.
 - **Count of waiting questions (SYNC-170).** `ConversationBlock.waiting_questions`
   is untrusted. Validation keeps it only on a divider block and at most `64`.
   The desktop draws the divider for it and offers no action. A Device Sync

@@ -321,7 +321,8 @@ All tests must pass. Check these results.
 ### CONVO-SYNC-10: Messages and own answers against the live home screen (`SYNC-172`, `SYNC-190`)
 
 ```bash
-cargo nextest run -p horizon-core -- message_guard
+cargo nextest run -p horizon-core -- message_guard question_answer
+cargo nextest run -p horizon-ui -- mirrored_question
 ```
 
 All tests must pass. Then do this check with a home, an away desktop with
@@ -383,15 +384,24 @@ All tests must pass. Then do this check with a home, an away desktop with
     until `Escape` comes before the Enter.
     Result: `Fig` does not go to the agent as a message. The away desktop shows
     that somebody typed in this terminal before the Enter.
-13. Use an away device that sends the question together with its digit. On the
-    home, ask Claude Code for one question with three options. Answer it in the
-    terminal of the home. Less than one second later, select an option on the old
-    card of the away device.
-    Result: the away device shows that the question changed or closed. The input
-    field of the agent is empty. The next message of the away device goes to the
+13. On the away desktop, call `sync_simulated_link` with
+    `{"operation": "start", "custom": {"delay_ms": 2000}, "duration_secs": 900}`.
+    On the home, ask Claude Code for one question with three options. Wait until
+    the away desktop shows the card. Answer the question in the terminal of the
+    home. Less than one second later, click an option on the old card of the away
+    desktop.
+    Result: the away desktop shows that the question changed or closed. The input
+    field of the agent is empty. The next message of the away desktop goes to the
     agent.
     Do this step again with two questions in one request. Answer only the first
     question at the home.
     Result: the second question stays open. It gets no answer from the away
-    device.
-    If no away device sends the question, record this step as not run.
+    desktop.
+    Call `sync_simulated_link` with `{"operation": "stop"}`.
+14. On the home, ask Claude Code for two questions in one request. Each question
+    has three options. On the away desktop, select the second option on the card
+    of the first question. Wait for the next card, and select the third option on
+    it. If a review page opens, submit the answers there.
+    Result: the agent gets the second option for the first question and the third
+    option for the second question. The away desktop shows no reason for a refusal.
+    Do this step again with Codex and with Agy.
