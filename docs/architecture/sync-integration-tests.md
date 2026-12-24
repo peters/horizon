@@ -40,6 +40,11 @@ Rules and conventions:
   `crates/horizon-core/tests/sync/main.rs` (including nested submodule trees
   `home_service/` and `subscriber_e2e/`). No top-level `sync_*.rs` binaries
   remain in `crates/horizon-core/tests/`.
+- This rule is for integration tests. The unit tests of a hub module stay with
+  the module. When a file with its inline tests has more than about 600 lines,
+  the tests move to `<module>/tests.rs`, as in
+  `crates/horizon-hub/src/conversation/outbound/tests.rs`. The test names do not
+  change, because the module path is the same.
 
 Limits and consequences:
 
@@ -61,3 +66,4 @@ Run the following checks on Linux or macOS.
 | SIT-3 | Boundary case (Unix-only gating and Clippy strictness): All `#[cfg(unix)]` modules (`conversation`, `conversation_qualification`, `dead_link_probe`, `echo_latency_profile`, `home_service`, `input_latency`, `model_switch_input_hold`, `netem_qualification`, `publisher_pty`, `simulated_link`, and `subscriber_e2e`) compile cleanly under blocking Clippy with `trace-profiling` enabled and zero warnings. | `cargo clippy -p horizon-core --test sync --features trace-profiling -- -D warnings` |
 | SIT-4 | Normal case (module-scoped execution and nested submodules): Individual consolidated suites and nested submodule trees (`home_service::settings::*`, `subscriber_e2e::input_status::*`) run via nextest module filter without compiling separate binaries. | `RUSTFLAGS="-D warnings" cargo nextest run -p horizon-core --test sync -E 'test(home_service::settings::) \| test(subscriber_e2e::input_status::) \| test(panel_file::)'` |
 | SIT-5 | Normal case (netem qualification script): `scripts/qualify-sync-netem.sh --dry-run` emits `--test sync netem_qualification::external_hub_netem_qualification_harness` rather than a retired `--test sync_netem_qualification` target. | `bash scripts/qualify-sync-netem.sh --dry-run \| grep -F -- '--test sync netem_qualification::external_hub_netem_qualification_harness'` |
+| SIT-6 | Boundary case (unit tests in a file of their own): The tests of the hub's conversation queue run under the same names as before the move. | `cargo nextest run -p horizon-hub -E 'test(conversation::outbound::tests::)'` |
