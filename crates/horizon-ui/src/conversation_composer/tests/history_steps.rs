@@ -5,15 +5,9 @@ use horizon_conversation::ComposerAction;
 
 use super::{ComposerOutput, ComposerProps, ComposerWidgetState, key_event, key_release, run_frame, sample_attachment};
 use crate::conversation_composer::composer_text_edit_id;
+use crate::conversation_composer::input::set_cursor;
 
 const PANEL: &str = "history_steps";
-const CTRL: Modifiers = Modifiers {
-    alt: false,
-    ctrl: true,
-    shift: false,
-    mac_cmd: false,
-    command: true,
-};
 
 struct Field {
     ctx: egui::Context,
@@ -56,6 +50,12 @@ impl Field {
         let _ = self.send(vec![Event::Text(text.to_owned())]);
     }
 
+    /// The keys for the start and the end of a text differ between systems.
+    fn place_caret(&mut self, char_idx: usize) {
+        set_cursor(&self.ctx, composer_text_edit_id(PANEL), char_idx);
+        assert_eq!(self.caret(), char_idx);
+    }
+
     fn text(&self) -> &str {
         &self.state.draft.text
     }
@@ -76,16 +76,15 @@ fn up_and_down_move_the_caret_inside_a_draft_that_wraps() {
     for width in [300.0, 720.0] {
         let mut field = Field::new(width, &["first"]);
         field.type_text(&paragraph);
-        let _ = field.press(Key::Home, CTRL);
+        field.place_caret(0);
         let _ = field.press(Key::ArrowDown, Modifiers::NONE);
         let second_row = field.caret();
         assert!(
             second_row > 0 && second_row < paragraph.len() / 2,
             "the draft must have three rows"
         );
-        let _ = field.press(Key::End, CTRL);
-        let end = field.caret();
-        assert_eq!(end, paragraph.len());
+        let end = paragraph.len();
+        field.place_caret(end);
 
         let up = field.press(Key::ArrowUp, Modifiers::NONE);
         assert_eq!(field.text(), paragraph, "Up must stay in the draft");
@@ -109,8 +108,7 @@ fn down_moves_the_caret_inside_a_recalled_message_that_wraps() {
     let _ = field.press(Key::ArrowUp, Modifiers::NONE);
     let _ = field.send(vec![]);
     assert_eq!(field.text(), paragraph);
-    let _ = field.press(Key::Home, CTRL);
-    assert_eq!(field.caret(), 0);
+    field.place_caret(0);
     let _ = field.press(Key::ArrowDown, Modifiers::NONE);
     assert_eq!(field.text(), paragraph, "Down must stay in the message");
     assert!(field.caret() > 0);
@@ -122,10 +120,7 @@ fn down_gives_the_wrapped_draft_back_with_its_caret_and_files() {
     let mut field = Field::new(300.0, &["first"]);
     field.type_text(&paragraph);
     field.state.draft.attachments.push(sample_attachment("chart.png"));
-    let _ = field.press(Key::Home, CTRL);
-    for _ in 0..5 {
-        let _ = field.press(Key::ArrowRight, Modifiers::NONE);
-    }
+    field.place_caret(5);
     let _ = field.press(Key::ArrowUp, Modifiers::NONE);
     assert_eq!(field.text(), "first", "Up on the first row opens the history");
     let out = field.press(Key::ArrowDown, Modifiers::NONE);
