@@ -679,11 +679,17 @@ messages in RAM only with zero SQLite writes.
     evicted by overflow from any panel.
   - A new `ConversationFull` (`chunk_index == 0`) replaces older full chunks,
     deltas, fallbacks, or resync markers for that panel.
-  - Deltas or full chunks are dropped only for the overflowing panel itself
-    (at `MAX_CONVERSATION_DELTAS_PER_PANEL = 8` deltas per panel,
+  - At `MAX_CONVERSATION_DELTAS_PER_PANEL = 8` deltas per panel,
     `MAX_CONVERSATION_OUTBOUND_FRAMES_PER_SESSION = 512` data frames per
     session, or `MAX_CONVERSATION_OUTBOUND_BYTES_PER_SESSION = 8 MiB` per
-    session), transitioning that panel to `NeedsResync` so the hub sends
+    session, the hub joins a delta with the last waiting delta of the same
+    panel (`SYNC-192`). It joins only two valid deltas of one subscription and
+    one stream epoch, where the second one starts at the revision of the first.
+    The joined delta obeys the limits of a received delta (512 KiB, 4,096
+    blocks, 4,096 removed blocks), and it holds only blocks of these two deltas.
+  - Deltas or full chunks are dropped only for the panel itself, when a delta
+    does not follow the last one, the joined delta is too large, or the session
+    has no room. This transitions that panel to `NeedsResync` so the hub sends
     exactly one `ConversationResync` (`last_revision = 0`) to the home per
     overflow episode as soon as there is room. When a complete document of that
     panel began to go out, its other chunks go out first, and the request

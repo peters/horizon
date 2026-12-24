@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -456,25 +457,30 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
 
     let total_sent = (MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION * 2) as u64;
     for rev in 1..=total_sent {
-        send_env(
-            &mut home_ws,
-            EnvelopePayload::ConversationDelta(ConversationDelta {
-                node_id: "node-home".into(),
-                panel_id: "panel-1".into(),
-                subscriber_id: sub.subscriber_id,
-                base_revision: rev,
-                revision: rev + 1,
-                stream_epoch: 1,
-                ..Default::default()
-            }),
-        );
+        send_delta(&mut home_ws, "node-home", "panel-1", sub.subscriber_id, rev, rev + 1);
     }
+
+    ping_pong_barrier(&mut home_ws, 1, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationResync(_)),
+            "the hub joins changes that wait"
+        );
+    });
+    // The home lost one change, so the next one does not continue what waits.
+    send_delta(
+        &mut home_ws,
+        "node-home",
+        "panel-1",
+        sub.subscriber_id,
+        total_sent + 2,
+        total_sent + 3,
+    );
 
     let resync = wait_for(&mut home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationResync(r) => Some(r),
         _ => None,
     })
-    .expect("home receives resync when paused away queue overflows");
+    .expect("home receives resync for a change that does not follow");
     assert_eq!(resync.panel_id, "panel-1");
     assert_eq!(resync.subscriber_id, sub.subscriber_id);
     assert_eq!(resync.last_revision, 0);
@@ -495,7 +501,7 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
             ..Default::default()
         }),
     );
-    ping_pong_barrier(&mut home_ws, 1, |_| {});
+    ping_pong_barrier(&mut home_ws, 2, |_| {});
 
     assert_eq!(hub.set_device_outbound_paused("dev-away", false), 1);
 
@@ -628,9 +634,9 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
     // Send one delta for panel-idle (must survive noisy overflow).
     send_delta(&mut home_ws, "node-home", "panel-idle", sub_id, 1, 2);
 
-    // Flood panel-noisy with far more than the per-panel delta cap and session cap.
+    // Flood panel-noisy with far more than the per-panel delta cap. One change in the middle is lost.
     let total_noisy = (MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION * 2) as u64;
-    for rev in 1..=total_noisy {
+    for rev in (1..=total_noisy).filter(|rev| *rev != total_noisy / 2) {
         send_delta(&mut home_ws, "node-home", "panel-noisy", sub_id, rev, rev + 1);
     }
 
@@ -639,7 +645,7 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
         EnvelopePayload::ConversationResync(r) => Some(r),
         _ => None,
     })
-    .expect("home receives resync for overflowing noisy panel");
+    .expect("home receives resync for the noisy panel");
     assert_eq!(first_resync.panel_id, "panel-noisy");
     assert_eq!(first_resync.subscriber_id, sub_id);
     assert_eq!(first_resync.last_revision, 0);
@@ -648,7 +654,7 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
     ping_pong_barrier(&mut home_ws, 1, |p| {
         assert!(
             !matches!(p, EnvelopePayload::ConversationResync(_)),
-            "overflowing panel must yield exactly one resync signal"
+            "a panel with a lost change must yield exactly one resync signal"
         );
     });
 
@@ -683,6 +689,158 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
         saw_noisy_post_resync_delta,
         "noisy panel must resume continuous deltas after resync"
     );
+}
+
+/// What an away device shows: the document and each change that it applied.
+#[derive(Default)]
+struct Shown {
+    stream_epoch: u64,
+    revision: u64,
+    blocks: BTreeMap<u64, ConversationBlock>,
+    deltas: usize,
+}
+
+impl Shown {
+    /// Reads until the device shows `revision` of `stream_epoch`. Each change must follow.
+    fn read_until(&mut self, away_ws: &mut ClientWs, stream_epoch: u64, revision: u64) {
+        self.deltas = 0;
+        wait_for(away_ws, EVENT_WAIT_TIMEOUT, |payload| {
+            match payload {
+                EnvelopePayload::ConversationFull(chunk) => {
+                    if chunk.chunk_index == 0 {
+                        self.blocks.clear();
+                    }
+                    (self.stream_epoch, self.revision) = (chunk.stream_epoch, chunk.revision);
+                    self.blocks
+                        .extend(chunk.blocks.into_iter().map(|block| (block.id, block)));
+                }
+                EnvelopePayload::ConversationDelta(delta) => {
+                    let base = (delta.stream_epoch, delta.base_revision);
+                    assert_eq!(base, (self.stream_epoch, self.revision), "a change is missing");
+                    self.revision = delta.revision;
+                    self.deltas += 1;
+                    self.blocks.retain(|id, _| !delta.removed_block_ids.contains(id));
+                    self.blocks
+                        .extend(delta.upsert_blocks.into_iter().map(|block| (block.id, block)));
+                }
+                _ => {}
+            }
+            ((self.stream_epoch, self.revision) == (stream_epoch, revision)).then_some(())
+        })
+        .expect("the device shows the newest document");
+    }
+}
+
+/// A home with one document. It keeps what a device must show.
+struct Writer {
+    ws: ClientWs,
+    subscriber_id: u64,
+    stream_epoch: u64,
+    revision: u64,
+    blocks: BTreeMap<u64, ConversationBlock>,
+}
+
+impl Writer {
+    fn block(id: u64, text: String) -> ConversationBlock {
+        let mut block = sample_full("node-home", "panel-1", 0, 1).blocks.remove(0);
+        block.id = id;
+        block.nodes[0].inlines[0].text = text;
+        block
+    }
+
+    /// Sends a new document of about 300 KB in 10 chunks.
+    fn send_document(&mut self, stream_epoch: u64) {
+        (self.stream_epoch, self.revision) = (stream_epoch, 1);
+        self.blocks.clear();
+        for chunk_index in 0..10 {
+            let id = 100 + u64::from(chunk_index);
+            let block = Self::block(id, format!("{stream_epoch}").repeat(30 * 1_024));
+            self.blocks.insert(id, block.clone());
+            let chunk = ConversationFull {
+                stream_epoch,
+                chunk_index,
+                chunk_count: 10,
+                blocks: vec![block],
+                ..sample_full("node-home", "panel-1", self.subscriber_id, 1)
+            };
+            send_env(&mut self.ws, EnvelopePayload::ConversationFull(chunk));
+        }
+    }
+
+    /// Sends 12 changes: an answer that grows, and a line of progress that comes and goes.
+    fn send_changes(&mut self) {
+        for step in 0..12 {
+            let base_revision = self.revision;
+            self.revision += 1;
+            let answer = Self::block(200, format!("answer {}", "word ".repeat(step + 1)));
+            let mut upsert_blocks = vec![answer];
+            let mut removed_block_ids = Vec::new();
+            if step % 2 == 0 {
+                upsert_blocks.push(Self::block(201, format!("step {step}")));
+            } else {
+                removed_block_ids.push(201);
+            }
+            self.blocks.retain(|id, _| !removed_block_ids.contains(id));
+            self.blocks
+                .extend(upsert_blocks.iter().map(|block| (block.id, block.clone())));
+            let change = ConversationDelta {
+                node_id: "node-home".into(),
+                panel_id: "panel-1".into(),
+                subscriber_id: self.subscriber_id,
+                stream_epoch: self.stream_epoch,
+                base_revision,
+                revision: self.revision,
+                removed_block_ids,
+                upsert_blocks,
+                ..Default::default()
+            };
+            send_env(&mut self.ws, EnvelopePayload::ConversationDelta(change));
+        }
+    }
+
+    /// The hub received each message before this and did not ask for a document.
+    fn assert_no_question(&mut self, seq: u64) {
+        ping_pong_barrier(&mut self.ws, seq, |payload| {
+            assert!(!matches!(payload, EnvelopePayload::ConversationResync(_)));
+        });
+    }
+}
+
+#[test]
+fn a_slow_receiver_gets_joined_changes_and_no_new_document() {
+    let (_dir, hub, ws, mut away_ws, subscriber_id) = setup_history_relay_pair();
+    let mut home = Writer {
+        ws,
+        subscriber_id,
+        stream_epoch: 0,
+        revision: 0,
+        blocks: BTreeMap::new(),
+    };
+    let mut shown = Shown::default();
+
+    // The changes come while the device waits for the document, and again two times after it.
+    for (round, document) in [(1, true), (2, false), (3, false)] {
+        assert_eq!(hub.set_device_outbound_paused("dev-away", true), 1);
+        if document {
+            home.send_document(1);
+        }
+        home.send_changes();
+        home.assert_no_question(round);
+        assert_eq!(hub.set_device_outbound_paused("dev-away", false), 1);
+        shown.read_until(&mut away_ws, 1, home.revision);
+        assert_eq!(shown.blocks, home.blocks);
+        assert_eq!(shown.deltas, 8, "12 changes in the 8 messages that can wait");
+    }
+
+    // The home starts again while changes wait. Nothing of the earlier document remains.
+    assert_eq!(hub.set_device_outbound_paused("dev-away", true), 1);
+    home.send_changes();
+    home.send_document(2);
+    home.send_changes();
+    home.assert_no_question(4);
+    assert_eq!(hub.set_device_outbound_paused("dev-away", false), 1);
+    shown.read_until(&mut away_ws, 2, home.revision);
+    assert_eq!(shown.blocks, home.blocks);
 }
 
 fn wait_for_unsubscribes(home_ws: &mut ClientWs, expected: usize, filter_sub_id: Option<u64>) -> usize {

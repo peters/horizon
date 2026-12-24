@@ -6,6 +6,7 @@ use horizon_conversation::{AssetRef, ConversationDocument, StatusLine};
 use horizon_sync_protocol::{
     ConversationFallbackReason, ConversationResync, ConversationUnsubscribe, EnvelopePayload,
     MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_UPDATES_PER_SEC,
+    join_conversation_deltas,
 };
 
 use super::{NODE_ID, doc_with, payload_panel_and_sub, text_block};
@@ -16,7 +17,7 @@ use crate::sync::conversation::publisher::{
 use crate::sync::conversation::receiver::{DeltaApplyOutcome, RemoteConversationState};
 
 /// Deterministic xorshift64* PRNG for reproducible property testing.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 impl Rng {
     fn next_u64(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
@@ -24,14 +25,16 @@ impl Rng {
         self.0 ^= self.0 >> 27;
         self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
-    fn gen_range(&mut self, upper: usize) -> usize {
+    pub(super) fn gen_range(&mut self, upper: usize) -> usize {
         usize::try_from(self.next_u64() % (upper as u64)).unwrap_or(0)
     }
 }
 
 /// Simulated per-receiver bounded hub queue mirroring `horizon-hub::conversation::outbound`:
 /// - fallbacks replace prior panel state and are never dropped;
-/// - overflow drops only that panel's data and schedules one `ConversationResync(last_revision = 0)`;
+/// - a full queue joins the new delta with the last waiting one;
+/// - a delta that cannot join drops only that panel's data and schedules one
+///   `ConversationResync(last_revision = 0)`;
 /// - revoked receivers receive zero frames.
 struct SimReceiver {
     subscriber_id: u64,
@@ -47,6 +50,8 @@ struct SimReceiver {
     hub_last_delivered: HashMap<String, (u64, u64)>,
     delivered_after_revoke: usize,
     cross_epoch_deltas_applied: usize,
+    joined_deltas: usize,
+    dropped_queues: usize,
 }
 
 impl SimReceiver {
@@ -64,6 +69,8 @@ impl SimReceiver {
             hub_last_delivered: HashMap::new(),
             delivered_after_revoke: 0,
             cross_epoch_deltas_applied: 0,
+            joined_deltas: 0,
+            dropped_queues: 0,
         }
     }
 
@@ -106,9 +113,18 @@ impl SimReceiver {
         if self.hub_needs_resync.contains(&pid) {
             return;
         }
-        let cap = if self.slow { 2 } else { 8 };
+        let cap = if self.slow { 1 } else { 8 };
         let q = self.hub_queues.entry(pid.clone()).or_default();
         if q.len() >= cap {
+            if let EnvelopePayload::ConversationDelta(newer) = payload
+                && let Some(EnvelopePayload::ConversationDelta(older)) = q.pop_back()
+                && let Some(joined) = join_conversation_deltas(older, newer)
+            {
+                self.joined_deltas += 1;
+                q.push_back(EnvelopePayload::ConversationDelta(joined));
+                return;
+            }
+            self.dropped_queues += 1;
             q.clear();
             self.hub_needs_resync.insert(pid.clone());
             self.hub_last_delivered.insert(pid.clone(), (0, 0));
@@ -342,6 +358,13 @@ impl PropertyHarness {
             }
         }
 
+        self.publish_step();
+        self.receivers[0].drain_one_step(8, &mut self.pending_resyncs);
+        self.receivers[1].drain_one_step(1, &mut self.pending_resyncs);
+        self.assert_bounds();
+    }
+
+    fn publish_step(&mut self) {
         for resync in self.pending_resyncs.drain(..) {
             self.pub_state.handle_resync(NODE_ID, &resync);
         }
@@ -353,8 +376,20 @@ impl PropertyHarness {
             &mut self.pending_resyncs,
             &mut self.send_times,
         );
-        self.receivers[0].drain_one_step(8, &mut self.pending_resyncs);
-        self.receivers[1].drain_one_step(1, &mut self.pending_resyncs);
+    }
+
+    /// One panel writes all the time, and the slow receiver takes frames only in the middle. First
+    /// a delta comes while a document waits, and later more deltas come than can wait.
+    fn stop_the_slow_receiver_while_a_panel_writes(&mut self) {
+        self.subscribe_receiver(1, 0, PROPERTY_PANELS[0]);
+        for update in 0..12 {
+            self.now += Duration::from_millis(110);
+            if (4..6).contains(&update) {
+                self.receivers[1].drain_one_step(8, &mut self.pending_resyncs);
+            }
+            self.emit_terminal_output(0, PROPERTY_PANELS[0]);
+            self.publish_step();
+        }
         self.assert_bounds();
     }
 
@@ -749,17 +784,7 @@ impl PropertyHarness {
 
         for _ in 0..10 {
             self.now += CONVERSATION_MIN_UPDATE_INTERVAL;
-            for resync in self.pending_resyncs.drain(..) {
-                self.pub_state.handle_resync(NODE_ID, &resync);
-            }
-            let (out, _) = self.pub_state.step_synthetic(NODE_ID, &self.live, self.now);
-            route_outputs(
-                out,
-                self.now,
-                &mut self.receivers,
-                &mut self.pending_resyncs,
-                &mut self.send_times,
-            );
+            self.publish_step();
             self.receivers[0].drain_one_step(64, &mut self.pending_resyncs);
             self.receivers[1].drain_one_step(64, &mut self.pending_resyncs);
         }
@@ -799,9 +824,12 @@ impl PropertyHarness {
                             "seed {} panel {spid}: still needs_resync",
                             self.seed
                         );
+                        // The home gives the same document a new revision to answer a client that has it.
+                        let mut published = ConversationDocument::clone(home_doc);
+                        published.revision = self.pub_state.panel_published_revision(spid).unwrap_or(0);
                         assert_eq!(
                             st.document().as_deref(),
-                            Some(home_doc.as_ref()),
+                            Some(&published),
                             "seed {} panel {spid}: receiver document must equal home document",
                             self.seed
                         );
@@ -820,11 +848,19 @@ impl PropertyHarness {
 
 #[test]
 fn property_random_interleavings_home_hub_two_receivers() {
+    let (mut joined_deltas, mut dropped_queues) = (0, 0);
     for seed in 1..=32u64 {
         let mut harness = PropertyHarness::new(seed);
+        harness.stop_the_slow_receiver_while_a_panel_writes();
         for step in 0..180 {
             harness.step_random(step);
         }
         harness.quiesce_and_assert_convergence();
+        joined_deltas += harness.receivers[1].joined_deltas;
+        dropped_queues += harness.receivers[1].dropped_queues;
     }
+    assert!(
+        joined_deltas > 0 && dropped_queues > 0,
+        "the slow receiver must reach both: {joined_deltas} joined deltas, {dropped_queues} dropped queues"
+    );
 }

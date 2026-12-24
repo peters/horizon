@@ -1455,11 +1455,13 @@ Each away session keeps per-panel outbound state (`8` deltas per panel, `512` da
 frames, `8 MiB`, and `128` tracked panels per session): terminal
 `ConversationFallback` states (including `PanelClosed`) replace prior panel
 state and are never evicted, newer full documents replace older fulls and
-deltas, overflow drops only the overflowing panel's data and sends one
-`ConversationResync` (`stream_epoch = 0, last_revision = 0`) to the home as soon
-as there is room, and round-robin draining keeps one noisy panel from starving
-or evicting another panel. The hub sends `ConversationUnsubscribe` on disconnect
-or immediate revocation.
+deltas, a delta without room is joined with the last waiting delta of its panel
+([decision 38](#38-changes-that-wait-are-joined-sync-192)), a change that cannot
+be joined drops only the data of its own panel and sends one `ConversationResync`
+(`stream_epoch = 0, last_revision = 0`) to the home as soon as there is room, and
+round-robin draining keeps one noisy panel from starving or evicting another
+panel. The hub sends `ConversationUnsubscribe` on disconnect or immediate
+revocation.
 
 On the home workstation (shared by the desktop application and headless
 `horizon home`), when `features.conversation_view` is enabled, `SyncPublisher`
@@ -2777,9 +2779,10 @@ it started to send:
 - The chunks of a document go out in order and before each later change of the
   same panel.
 - A document that began goes out to its end. Changes can be lost in the meantime,
-  because at most 8 of them wait for one panel. The hub then asks the home for a
-  new document after the last chunk. Before this decision, it dropped the rest of
-  the document and asked at once. With small chunks, a busy panel could then lose
+  because at most 8 of them wait for one panel and not each one can be joined
+  ([decision 38](#38-changes-that-wait-are-joined-sync-192)). The hub then asks the
+  home for a new document after the last chunk. Before this decision, it dropped
+  the rest of the document and asked at once. With small chunks, a busy panel could then lose
   each document before its end.
 - A document that did not begin gives way to a new one at once, as before. A
   newer document, a fallback and the end of a subscription also replace a
@@ -2867,6 +2870,54 @@ last lines, as before. The client then asks for the lines, and it gets them.
 The rule for a request depends on the client. A client that drops the lines of a
 panel that stays on its board must send a new subscription, or ask two times from
 the same position. The clients of Horizon do not drop lines in this way.
+
+### 38. Changes that wait are joined (`SYNC-192`)
+
+A home sends at most 10 changes per second for a panel. At most 8 of them wait at
+the hub for one receiver. When a link stood still for about one second, or was
+slower than the agent wrote, the next change did not fit. The hub dropped the
+waiting changes and asked the home for a complete document. For a long
+conversation, that is some hundred kilobytes in place of a few. On a slow link,
+the next changes then waited behind the document, and the hub asked again.
+
+**Decision.** When a change has no room, the hub joins it with the last change
+that waits for the same panel (`join_conversation_deltas` in
+`crates/horizon-sync-protocol/src/conversation/join.rs`):
+
+- The joined change goes from the base of the older change to the revision of the
+  newer one. The receiver gets the same document as from the two changes.
+- A receiver removes blocks first and stores blocks after that. Thus the newest
+  statement about a block counts: a block that the newer change stores or removes
+  replaces what the older change said. No block is in both lists.
+- The status, the queued previews, the prompt suggestion and the history extent
+  are complete in each change, so they come from the newer one. The list of sent
+  files comes from the older change when the newer one has none.
+- The hub takes only complete messages from the queue. A change that waits did not
+  begin to go out, so it is safe to replace it.
+- The first 7 changes that wait stay as they are. When the link moves again, the
+  receiver gets them, and then one change with all the others.
+
+The hub still asks for a new document when a change does not follow the last one,
+when the joined change is larger than one message can be (512 KiB), when it
+removes more than 4,096 blocks, or when the session has no room for it (512 frames
+and 8 MiB). A new stream epoch starts with a document, as before.
+
+The alternative was a larger queue. It only moves the limit: 10 changes per second
+fill each queue when the link stands still for long enough, and the receiver then
+gets each state of a block that grew.
+
+**Limits.** A receiver does not see the states between two joined changes. That is
+not new: the home already joins the changes that occur in the time between two
+messages.
+
+A joined change is one message, and a document goes out in chunks of 32 KiB. At 24
+kbit/s, a message of more than about 75 KB takes longer than 25 seconds, and an
+away device ends its session after 25 seconds without a complete message. A joined
+change is that large only when the agent wrote that much new text while the link
+stood still.
+
+Changes are joined only when there is no room for one more. A link that is always
+slower than the home still gets up to 7 changes that a newer one replaces in part.
 
 ## Consequences
 
@@ -3436,8 +3487,9 @@ Run `cargo nextest run -p horizon-sync-protocol --test conversation_v1` and
   `a_delta_goes_after_the_last_chunk_when_it_comes_between_two_chunks` sends two
   changes while the document is on its way.
 - Lost changes: `a_document_that_began_is_complete_before_the_panel_asks_for_a_new_one`
-  sends 12 changes after the second of 16 chunks. All chunks go out in order, no
-  change goes out, and the hub then asks one time for a new document.
+  sends 12 changes after the second of 16 chunks, and one of them is missing. All
+  chunks go out in order, no change goes out, and the hub then asks one time for a
+  new document.
 - Failure and boundary cases:
   `a_document_that_did_not_begin_gives_way_to_a_new_one_at_once`,
   `full_restart_never_delivers_old_assembly_chunk_after_new_chunk_zero`,
@@ -3473,6 +3525,39 @@ Run `cargo nextest run -p horizon-hub -E 'test(session::outbound::) + test(queue
   `a_panel_that_comes_back_to_the_board_gets_its_lines_again`,
   `lines_of_an_old_epoch_never_follow_a_screen_of_a_newer_one` and
   `a_line_above_the_batch_limit_is_a_batch_of_its_own` cover the other limits.
+
+### Changes that wait are joined (`SYNC-192`)
+
+Run `cargo nextest run -p horizon-sync-protocol -E 'test(join::)'`,
+`cargo nextest run -p horizon-core -E 'test(joined_changes)'` and
+`cargo nextest run -p horizon-hub -E 'test(conversation::outbound::) + binary(conversation_relay)'`.
+
+- Same result: `sync_conversation_joined_changes_give_the_state_of_each_change_alone`
+  makes random chains of changes with a fixed seed. One receiver gets each change,
+  and another one gets one joined change. The two documents must be equal, with the
+  code of an away device. The test counts its cases: a block in the middle, a block
+  that is removed and comes back, a block that comes and is removed again, a change
+  of the status alone, and chains of three and more changes.
+  `the_newest_statement_about_a_block_counts` and
+  `a_field_that_a_change_replaces_as_a_whole_is_the_newer_one` show each rule with
+  fixed values.
+- At the hub: `a_delta_without_room_is_joined_with_the_last_waiting_one` and
+  `a_full_session_joins_the_delta_of_a_panel_that_waits` examine the queue and its
+  totals. `each_change_goes_out_after_a_document_that_takes_a_long_time` sends the
+  changes while a document goes out.
+- In a real hub: `a_slow_receiver_gets_joined_changes_and_no_new_document` stops a
+  receiver with a document of 300 KB two times while the agent writes. The receiver
+  gets 8 changes each time and the text of the home, and the home gets no request
+  for a document. A new stream epoch then replaces the changes that wait.
+- Failure and boundary cases:
+  `a_change_that_does_not_follow_the_older_one_is_not_joined`,
+  `a_joined_change_fits_in_one_message` and
+  `a_joined_delta_that_is_too_large_for_a_message_asks_for_a_document`.
+  `noisy_panel_overflow_preserves_idle_panel_delta_and_panel_closed` and
+  `hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync` lose a
+  change and expect one request.
+- For a link that stands still while an agent writes, do
+  [CONVO-LINK-08](../testing/procedures/sync-conversation-poor-link.md#58-convo-link-08-stop-the-link-while-an-agent-writes).
 
 ### Browser scroll overlay and CSS viewport input mapping
 

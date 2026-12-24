@@ -7,6 +7,7 @@ mod chunks;
 mod convert;
 mod files;
 mod history;
+mod join;
 mod pictures;
 mod validate;
 
@@ -31,6 +32,7 @@ pub use self::history::{
     conversation_history_usable_on_connection, has_conversation_history_capabilities,
     sanitize_conversation_history_page, sanitize_conversation_history_request,
 };
+pub use self::join::join_conversation_deltas;
 pub use self::pictures::{
     CONVERSATION_PICTURE_CACHE_MAX_BYTES, CONVERSATION_PICTURE_CACHE_MAX_ENTRIES, CONVERSATION_PICTURE_CHUNK_BYTES,
     CONVERSATION_PICTURE_MAX_BYTES, CONVERSATION_PICTURE_MAX_BYTES_PER_SEC_PER_DEVICE, CONVERSATION_PICTURE_MAX_CHUNKS,

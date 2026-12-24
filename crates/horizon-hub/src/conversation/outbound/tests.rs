@@ -57,6 +57,16 @@ fn mk_delta(panel: &str, base: u64, rev: u64) -> ConversationDelta {
     }
 }
 
+/// A delta that stores one block. The size of the text is the size of the delta, nearly.
+fn mk_block_delta(panel: &str, base: u64, rev: u64, block: u64, text: &str) -> ConversationDelta {
+    let mut upsert_blocks = mk_full(panel, rev, text).blocks;
+    upsert_blocks[0].id = block;
+    ConversationDelta {
+        upsert_blocks,
+        ..mk_delta(panel, base, rev)
+    }
+}
+
 fn mk_fallback(panel: &str, reason: ConversationFallbackReason) -> ConversationFallback {
     ConversationFallback {
         node_id: "node-1".into(),
@@ -82,8 +92,13 @@ fn noisy_panel_overflow_preserves_idle_panel_delta_and_panel_closed() {
     );
     assert!(!q.enqueue_delta(&key_c, mk_delta("panel-c", 1, 2)));
 
-    let mut resync_triggers = 0usize;
     for rev in 1..=60u64 {
+        assert!(!q.enqueue_delta(&key_b, mk_delta("panel-b", rev, rev + 1)));
+    }
+    assert_eq!(q.total_frames(), 1 + MAX_CONVERSATION_DELTAS_PER_PANEL);
+    // Changes 62 to 70 are lost, so the next ones do not follow.
+    let mut resync_triggers = 0usize;
+    for rev in 70..=130u64 {
         if q.enqueue_delta(&key_b, mk_delta("panel-b", rev, rev + 1)) {
             resync_triggers += 1;
             q.mark_resync_sent(&key_b);
@@ -207,13 +222,16 @@ enum ReceiverModel {
     GapDetected,
 }
 
-fn apply_drained_frames(out: Vec<SyncEnvelope>, receiver: &mut HashMap<PanelKey, ReceiverModel>) {
+/// Returns how many of the frames were joined from two deltas or more.
+fn apply_drained_frames(out: Vec<SyncEnvelope>, receiver: &mut HashMap<PanelKey, ReceiverModel>) -> usize {
+    let mut joined = 0;
     for env in out {
         match env.payload {
             Some(EnvelopePayload::ConversationFull(f)) => {
                 receiver.insert((f.node_id, f.panel_id), ReceiverModel::Doc(f.revision));
             }
             Some(EnvelopePayload::ConversationDelta(d)) => {
+                joined += usize::from(d.revision > d.base_revision + 1);
                 let k = (d.node_id, d.panel_id);
                 let next = match receiver.get(&k).copied() {
                     Some(ReceiverModel::Doc(r)) if r == d.base_revision => ReceiverModel::Doc(d.revision),
@@ -233,6 +251,17 @@ fn apply_drained_frames(out: Vec<SyncEnvelope>, receiver: &mut HashMap<PanelKey,
             _ => {}
         }
     }
+    joined
+}
+
+/// The totals of the session are the sum of what each panel holds.
+fn assert_totals(q: &ConversationOutboundQueue) {
+    let (frames, bytes) = q
+        .panels
+        .values()
+        .map(PanelOutbound::usage)
+        .fold((0, 0), |sum, panel| (sum.0 + panel.0, sum.1 + panel.1));
+    assert_eq!((q.total_frames(), q.total_bytes()), (frames, bytes));
 }
 
 fn flush_resyncs_to_home(
@@ -298,7 +327,7 @@ fn assert_final_invariant(
     }
 }
 
-fn run_property_seed(seed: u64) {
+fn run_property_seed(seed: u64) -> usize {
     const MAX_DELTAS: usize = 4;
     const MAX_FRAMES: usize = 10;
     const MAX_BYTES: usize = 2_048;
@@ -313,6 +342,7 @@ fn run_property_seed(seed: u64) {
     let mut subscribed: HashSet<PanelKey> = HashSet::new();
     let mut home_pending_resyncs: Vec<PanelKey> = Vec::new();
     let mut next_rev: HashMap<PanelKey, u64> = HashMap::new();
+    let mut joined = 0;
 
     for name in &panel_names {
         let k = mk_key(name);
@@ -324,6 +354,7 @@ fn run_property_seed(seed: u64) {
     }
 
     for _step in 0..200 {
+        assert_totals(&q);
         assert!(q.total_frames() <= MAX_FRAMES, "seed {seed}: frame bound exceeded");
         assert!(q.total_bytes() <= MAX_BYTES, "seed {seed}: byte bound exceeded");
         assert!(q.panel_count() <= MAX_PANELS, "seed {seed}: panel bound exceeded");
@@ -365,7 +396,7 @@ fn run_property_seed(seed: u64) {
             8 => {
                 let mut out = Vec::new();
                 q.drain_outbound(1 + rng.gen_range(4), &mut out);
-                apply_drained_frames(out, &mut receiver);
+                joined += apply_drained_frames(out, &mut receiver);
                 flush_resyncs_to_home(&mut q, &subscribed, &mut home_pending_resyncs);
             }
             _ => {
@@ -379,7 +410,7 @@ fn run_property_seed(seed: u64) {
     for _round in 0..32 {
         let mut out = Vec::new();
         q.drain_outbound(64, &mut out);
-        apply_drained_frames(out, &mut receiver);
+        joined += apply_drained_frames(out, &mut receiver);
         flush_resyncs_to_home(&mut q, &subscribed, &mut home_pending_resyncs);
         let to_answer = std::mem::take(&mut home_pending_resyncs);
         if to_answer.is_empty() && !q.has_outbound() {
@@ -394,13 +425,13 @@ fn run_property_seed(seed: u64) {
     assert!(q.total_bytes() <= MAX_BYTES);
     assert!(q.panel_count() <= MAX_PANELS);
     assert_final_invariant(seed, &q, &panel_names, &home, &receiver);
+    joined
 }
 
 #[test]
 fn property_random_interleavings_never_lose_state_silently_and_respect_bounds() {
-    for seed in 1..=24u64 {
-        run_property_seed(seed);
-    }
+    let joined: usize = (1..=24).map(run_property_seed).sum();
+    assert!(joined > 0, "the receivers must get joined deltas");
 }
 
 fn mk_chunk(panel: &str, epoch: u64, rev: u64, idx: u32, count: u32, text: &str) -> ConversationFull {
@@ -520,6 +551,84 @@ fn a_delta_goes_after_the_last_chunk_when_it_comes_between_two_chunks() {
 }
 
 #[test]
+fn a_delta_without_room_is_joined_with_the_last_waiting_one() {
+    let key = mk_key("panel-1");
+    let mut q = ConversationOutboundQueue::default();
+    for revision in 5..=64 {
+        let delta = mk_block_delta(
+            "panel-1",
+            revision - 1,
+            revision,
+            revision % 20,
+            &format!("text {revision}"),
+        );
+        assert!(!q.enqueue_delta(&key, delta));
+        assert_totals(&q);
+    }
+    assert_eq!(q.total_frames(), MAX_CONVERSATION_DELTAS_PER_PANEL);
+
+    let mut out = Vec::new();
+    q.drain_outbound(64, &mut out);
+    let (mut revision, mut blocks) = (4, HashMap::new());
+    for envelope in out {
+        let Some(EnvelopePayload::ConversationDelta(delta)) = envelope.payload else {
+            panic!("only deltas wait");
+        };
+        assert_eq!(delta.base_revision, revision, "the receiver has the base of each delta");
+        revision = delta.revision;
+        blocks.extend(delta.upsert_blocks.into_iter().map(|block| (block.id, block)));
+    }
+    assert_eq!(revision, 64);
+    assert_eq!(blocks.len(), 20);
+    for last in 45..=64 {
+        let expected = mk_block_delta("panel-1", last - 1, last, last % 20, &format!("text {last}"));
+        assert_eq!(blocks[&(last % 20)], expected.upsert_blocks[0]);
+    }
+    assert_eq!((q.total_frames(), q.total_bytes()), (0, 0));
+}
+
+#[test]
+fn a_full_session_joins_the_delta_of_a_panel_that_waits() {
+    let (waits, new) = (mk_key("panel-1"), mk_key("panel-2"));
+    let mut q = ConversationOutboundQueue::with_limits(8, 2, usize::MAX, 16);
+    for revision in 5..=9 {
+        assert!(!q.enqueue_delta(&waits, mk_delta("panel-1", revision - 1, revision)));
+    }
+    assert_eq!(q.total_frames(), 2);
+    assert!(q.enqueue_delta(&new, mk_delta("panel-2", 4, 5)), "no frame is left");
+    assert_eq!(drain_in_client_order(&mut q, 0), ["delta 5", "delta 9"]);
+
+    // The same for the bytes. A block that grows takes the room of its earlier text.
+    let text = "x".repeat(400);
+    let mut q = ConversationOutboundQueue::with_limits(8, 64, 1_024, 16);
+    for revision in 5..=9 {
+        assert!(!q.enqueue_delta(&waits, mk_block_delta("panel-1", revision - 1, revision, 1, &text)));
+        assert_totals(&q);
+    }
+    assert_eq!(q.total_frames(), 2);
+    let two_blocks = mk_block_delta("panel-1", 9, 10, 2, &text);
+    assert!(q.enqueue_delta(&waits, two_blocks), "no room for another block");
+    assert!(q.is_needs_resync(&waits));
+    assert_eq!((q.total_frames(), q.total_bytes()), (0, 0));
+}
+
+#[test]
+fn a_joined_delta_that_is_too_large_for_a_message_asks_for_a_document() {
+    let key = mk_key("panel-1");
+    let mut q = ConversationOutboundQueue::default();
+    for revision in 5..=11 {
+        assert!(!q.enqueue_delta(&key, mk_delta("panel-1", revision - 1, revision)));
+    }
+    let text = "x".repeat(200 * 1_024);
+    assert!(!q.enqueue_delta(&key, mk_block_delta("panel-1", 11, 12, 1, &text)));
+    assert!(!q.enqueue_delta(&key, mk_block_delta("panel-1", 12, 13, 2, &text)));
+    assert!(!q.is_needs_resync(&key));
+    assert!(q.enqueue_delta(&key, mk_block_delta("panel-1", 13, 14, 3, &text)));
+    assert!(q.is_needs_resync(&key));
+    assert_eq!((q.total_frames(), q.total_bytes()), (0, 0));
+}
+
+#[test]
 fn a_document_that_began_is_complete_before_the_panel_asks_for_a_new_one() {
     let key = mk_key("panel-1");
     let mut q = ConversationOutboundQueue::default();
@@ -528,11 +637,11 @@ fn a_document_that_began_is_complete_before_the_panel_asks_for_a_new_one() {
     }
     let mut out = Vec::new();
     q.drain_outbound(2, &mut out);
-    for revision in 5..=16 {
-        assert!(!q.enqueue_delta(&key, mk_delta("panel-1", revision - 1, revision)));
-    }
+    assert!(!q.enqueue_delta(&key, mk_delta("panel-1", 4, 5)));
+    assert!(!q.enqueue_delta(&key, mk_delta("panel-1", 6, 7)), "revision 6 is lost");
     assert!(!q.is_needs_resync(&key), "the client still waits for chunks");
     assert_eq!(q.total_frames(), 14, "the dropped deltas leave the queue");
+    assert!(!q.enqueue_delta(&key, mk_delta("panel-1", 7, 8)));
 
     let rest: Vec<_> = (2..16).map(|index| format!("chunk {index}")).collect();
     assert_eq!(drain_in_client_order(&mut q, 16), rest);
@@ -544,13 +653,32 @@ fn a_document_that_began_is_complete_before_the_panel_asks_for_a_new_one() {
 }
 
 #[test]
+fn each_change_goes_out_after_a_document_that_takes_a_long_time() {
+    let key = mk_key("panel-1");
+    let mut q = ConversationOutboundQueue::default();
+    for index in 0..16 {
+        assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 1, 4, index, 16, "text")));
+    }
+    let mut out = Vec::new();
+    q.drain_outbound(2, &mut out);
+    for revision in 5..=16 {
+        assert!(!q.enqueue_delta(&key, mk_delta("panel-1", revision - 1, revision)));
+        assert_totals(&q);
+    }
+    let mut expected: Vec<_> = (2..16).map(|index| format!("chunk {index}")).collect();
+    expected.extend((5..=11).chain([16]).map(|revision| format!("delta {revision}")));
+    assert_eq!(drain_in_client_order(&mut q, 16), expected);
+    assert!(!q.is_needs_resync(&key));
+}
+
+#[test]
 fn a_document_that_did_not_begin_gives_way_to_a_new_one_at_once() {
     let key = mk_key("panel-1");
     let mut q = ConversationOutboundQueue::default();
     for index in 0..16 {
         assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 1, 4, index, 16, "text")));
     }
-    let asks = (5..=16).any(|revision| q.enqueue_delta(&key, mk_delta("panel-1", revision - 1, revision)));
-    assert!(asks);
+    assert!(!q.enqueue_delta(&key, mk_delta("panel-1", 4, 5)));
+    assert!(q.enqueue_delta(&key, mk_delta("panel-1", 6, 7)), "revision 6 is lost");
     assert_eq!(drain_in_client_order(&mut q, 16), [""; 0]);
 }
