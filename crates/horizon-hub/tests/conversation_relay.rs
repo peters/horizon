@@ -1181,6 +1181,9 @@ fn sync_resume_cursor_reaches_only_a_home_that_answers_each_cursor() {
     subscribe(&mut away);
     assert_eq!(cursor_at(&mut old_home), (0, 0));
     drop(away);
+    // The hub keeps the subscription, with its cursor of zero, until it has removed the closed session.
+    // A home that connects before that gets this subscription again.
+    assert_eq!(wait_for_unsubscribes(&mut old_home, 1, None), 1);
     drop(old_home);
 
     let mut new_home = connect_home(resume_caps.clone());
