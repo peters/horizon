@@ -21,6 +21,7 @@ macro_rules! screen {
 }
 
 mod enter_list;
+mod one_character;
 mod permission;
 mod placeholder;
 mod question_digit;
@@ -463,7 +464,7 @@ fn sync_multi_select_with_an_own_answer_of_one_letter_is_never_submitted_without
 
 #[test]
 fn sync_multi_select_with_its_own_answer_is_submitted() {
-    for text in [b"Fig".as_slice(), b"F", b"\x1b[200~Fig\x1b[201~"] {
+    for text in [b"Fig".as_slice(), b"F", b"7", b"\x1b[200~Fig\x1b[201~"] {
         for (after_tab, delay) in [
             (CLAUDE_MULTI_SUBMIT, Duration::from_secs(5)),
             // The screen can still show the text row when the Enter arrives.
