@@ -27,6 +27,7 @@ pub mod image_budget;
 pub mod image_cache;
 mod inline;
 mod lane_row;
+mod line_parts;
 mod nav_keys;
 mod offline_history;
 mod outline;
@@ -66,6 +67,8 @@ mod embed_download_tests;
 mod embed_open_tests;
 #[cfg(test)]
 mod fitted_history_tests;
+#[cfg(test)]
+mod frame_cost_tests;
 #[cfg(test)]
 mod hit_test_tests;
 #[cfg(test)]

@@ -3029,6 +3029,21 @@ board for the run before and the run after.
   the count at or above 1 ms. Each frame must take less than 1 ms in
   both runs. Check that the view follows the last line, that the visible
   numbers agree and that the terminal received no input.
+- **CV-280** One panel streams a long code block. Use the inert terminal, the
+  measurement and the limits of CV-51.
+  1. Print a reply with a Rust code block of 300 lines, one new line every
+     100 ms, with syntax colors.
+     Result: each frame takes less than 1 ms. The colors of a comment over 40
+     lines stay correct.
+  2. Drag over 40 lines of the code block and copy them. Search for a word
+     that is on lines 4, 5, 10 and 40.
+     Result: the copy has the 40 lines with their line breaks. Each match has
+     its mark.
+  3. Print a table of 40 rows and 6 columns, one row every 100 ms, and then
+     text below it.
+     Result: each frame with new text below the table takes less than 1 ms.
+  4. Paste a draft of 500 lines in the message field and type 10 letters.
+     Result: each letter shows in the next frame, and the field does not move.
 - **CV-52** Load the fixture conversation of 10,000 blocks and scroll through
   it with a script. Result: no frame above the frame budget.
 - **CV-53** Move the pointer over the empty canvas with a script for 20

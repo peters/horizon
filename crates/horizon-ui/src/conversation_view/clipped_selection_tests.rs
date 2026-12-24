@@ -66,6 +66,7 @@ impl Scene {
                         }),
                         inputs: None,
                         chunk_count: 1,
+                        parts: None,
                     };
                     let (response, link) = paint_selectable_galley(&mut label, &cached);
                     clicked.extend(link);

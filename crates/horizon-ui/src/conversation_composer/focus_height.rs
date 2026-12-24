@@ -353,6 +353,7 @@ pub(super) struct ComposerHeightState {
     press_locked_focus: Option<bool>,
     picker_locked_focus: Option<bool>,
     cached_lines: Option<CachedDraftLines>,
+    text_color: Color32,
     consecutive_reservation_repaints: u8,
     consecutive_field_settle_repaints: u8,
     last_field_settle_target: Option<f32>,
@@ -394,6 +395,7 @@ impl ComposerHeightState {
             press_locked_focus: None,
             picker_locked_focus: None,
             cached_lines: None,
+            text_color: Color32::TRANSPARENT,
             consecutive_reservation_repaints: 0,
             consecutive_field_settle_repaints: 0,
             last_field_settle_target: None,
@@ -599,7 +601,7 @@ impl ComposerHeightState {
         }
 
         let font_id = FontId::proportional(field_text.size);
-        let job = draft_layout_job(text, &font_id, field_text.line_height, Color32::TRANSPARENT, wrap_width);
+        let job = draft_layout_job(text, &font_id, field_text.line_height, self.text_color, wrap_width);
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
         let lines = galley.rows.len().max(1);
         self.cached_lines = Some(CachedDraftLines {
@@ -706,6 +708,7 @@ impl ComposerWidgetState {
             pressed_in_action_row,
             true,
         );
+        self.height.text_color = FieldText::color(input.enabled);
         let (field_want, draft_lines) =
             self.evaluate_field_layout(ui, height_focused, wrap_width, input.panel_height, input.field_text);
         self.height.planned_field_want = field_want.height;
@@ -847,7 +850,7 @@ pub(super) fn show_multiline_field(
                 state.last_caret_activity = None;
             }
 
-            let text_color = if enabled { theme::FG() } else { theme::FG_DIM() };
+            let text_color = FieldText::color(enabled);
             let layouter_font = font_id.clone();
             let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
                 let job = draft_layout_job(

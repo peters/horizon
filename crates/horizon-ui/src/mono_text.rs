@@ -15,7 +15,7 @@ use egui::{Color32, CornerRadius, Galley, Pos2, Rect, Ui, pos2};
 
 /// Reinforce any sub-pixel-tall glyph quads in `galley` painted at `origin` on
 /// `painter` so thin horizontal glyphs (`'-'`, `'_'`) never disappear under
-/// canvas zoom.
+/// canvas zoom. Rows out of the clip area of `painter` get no bars.
 ///
 /// Returns the number of reinforced glyph quads painted.
 pub fn reinforce_thin_mono_glyphs_on_painter(
@@ -40,8 +40,18 @@ pub fn reinforce_thin_mono_glyphs_on_painter(
     let mut chars = text.char_indices().peekable();
     let mut section_idx = 0usize;
 
+    let clip = painter.clip_rect();
     for row in &galley.rows {
         let row_origin = origin + row.pos.to_vec2();
+        // A row out of view only moves the text position. The margin of one row
+        // height keeps a bar that reaches over the edge of its row.
+        if row_origin.y > clip.max.y + row.size.y || row_origin.y + row.size.y * 2.0 < clip.min.y {
+            let skipped = row.glyphs.len() + usize::from(row.ends_with_newline);
+            if let Some(last) = skipped.checked_sub(1) {
+                let _ = chars.nth(last);
+            }
+            continue;
+        }
         for glyph in &row.glyphs {
             let (byte_offset, ch) = chars.next().unwrap_or((text.len(), '\0'));
             while let Some(sec) = galley.job.sections.get(section_idx) {
@@ -166,5 +176,72 @@ mod tests {
                 "expected reinforced quads for '_' in 'snake_case_name' at zoom {zoom}, got {snake_quads}"
             );
         }
+    }
+
+    /// The bars of `galley` that reach into `area`, and the number of all bars.
+    fn bars(clip: Option<Rect>, area: Rect) -> (Vec<(Rect, Color32)>, usize) {
+        let ctx = egui::Context::default();
+        let (mut found, mut painted) = (Vec::new(), 0);
+        for _ in 0..2 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 200.0))),
+                ..Default::default()
+            };
+            let mut full = ctx.run_ui(input, |ui| {
+                ui.ctx()
+                    .set_transform_layer(ui.layer_id(), egui::emath::TSTransform::from_scaling(0.8));
+                let mut job = egui::text::LayoutJob::default();
+                job.wrap.max_width = 120.0;
+                for line in 0_u8..240 {
+                    let format = egui::TextFormat::simple(FontId::monospace(11.5), Color32::from_rgb(line, 9, 9));
+                    let text = match line % 3 {
+                        0 => "a_b-c wraps over_two-rows or_more\n",
+                        1 => "\n",
+                        _ => "\u{e5}_-",
+                    };
+                    job.append(text, 0.0, format);
+                }
+                let galley = ui.painter().layout_job(job);
+                let mut clipped = ui.painter().clone();
+                clipped.set_clip_rect(clip.unwrap_or(Rect::EVERYTHING));
+                painted = reinforce_thin_mono_glyphs_on_painter(
+                    ui.ctx(),
+                    ui.layer_id(),
+                    &clipped,
+                    pos2(10.0, -300.0),
+                    &galley,
+                    Color32::WHITE,
+                );
+            });
+            full.textures_delta.clear();
+            // The shapes are in the coordinates of the screen.
+            let area = area * 0.8;
+            found = full
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(bar) if bar.rect.intersects(area) => Some((bar.rect, bar.fill)),
+                    _ => None,
+                })
+                .collect();
+        }
+        (found, painted)
+    }
+
+    #[test]
+    fn rows_out_of_view_get_no_bars_and_rows_in_view_keep_theirs() {
+        let view = Rect::from_min_max(pos2(0.0, 40.0), pos2(400.0, 160.0));
+        let (expected, all) = bars(None, view);
+        let (in_view, painted) = bars(Some(view), view);
+        assert!(expected.len() > 4, "{} bars in view", expected.len());
+        assert_eq!(
+            in_view, expected,
+            "same place and colour after the rows that are skipped"
+        );
+        assert!(
+            painted < all / 2 && painted < expected.len() * 2,
+            "{painted} bars painted, {} in view, {all} in the galley",
+            expected.len()
+        );
     }
 }
