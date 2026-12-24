@@ -14,9 +14,9 @@ use crate::panel::conversation::permission_decision::LiveAgentScreen;
 use crate::sync::conversation::agent_kind_from_sync_panel;
 use crate::sync::publisher::panel_input::text_submit::DRAW_TIME;
 
-const CODEX_LAST_OF_TWO: &str = screen!("codex-0-179-0-form-last-of-two");
-const CLAUDE_TABS: &str = screen!("claude-2-1-355-tabs-open");
-const CLAUDE_SECOND_TAB: &str = screen!("claude-2-1-355-tabs-second");
+pub(super) const CODEX_LAST_OF_TWO: &str = screen!("codex-0-179-0-form-last-of-two");
+pub(super) const CLAUDE_TABS: &str = screen!("claude-2-1-355-tabs-open");
+pub(super) const CLAUDE_SECOND_TAB: &str = screen!("claude-2-1-355-tabs-second");
 const MOMENT: Duration = Duration::from_millis(30);
 const ALMOST: Duration = Duration::from_millis(969);
 /// The own-answer row of [`CLAUDE_QUESTION`].
@@ -161,6 +161,19 @@ fn sync_digit_without_a_name_stays_an_ordinary_key() {
         home.press(b"\x1b[B");
         assert_eq!(home.submit(&raw(b"1", false)), Some(delivered()), "{screen}");
         assert_eq!(home.writes(), b"1", "{screen}");
+    }
+}
+
+/// The digit names its question, so the Enter behind it is an ordinary key.
+#[test]
+fn sync_enter_behind_a_named_digit_is_an_ordinary_key() {
+    for (kind, question) in QUESTIONS {
+        let mut home = Home::new(kind, &recorded(question));
+        let tap = tap(&home.card(), b'1');
+        home.wait(LONG_AFTER);
+        assert_eq!(home.submit(&tap), Some(delivered()), "{kind:?}");
+        assert_eq!(home.send(b"\r"), Ok(()), "{kind:?}");
+        assert_eq!(home.writes(), b"1\r");
     }
 }
 

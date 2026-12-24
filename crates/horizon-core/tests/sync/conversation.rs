@@ -1874,8 +1874,8 @@ fn assert_passing_direct_terminal_inputs(sub: &SyncSubscriber, write_log: &Write
             ClientInputPayload::RawBytes(b"2".to_vec()),
             b"2",
         ),
-        ("bare Enter alone", ClientInputPayload::RawBytes(b"\r".to_vec()), b"\r"),
         ("Escape key", ClientInputPayload::RawBytes(b"\x1b".to_vec()), b"\x1b"),
+        ("bare Enter alone", ClientInputPayload::RawBytes(b"\r".to_vec()), b"\r"),
         ("arrow up", ClientInputPayload::RawBytes(b"\x1b[A".to_vec()), b"\x1b[A"),
         (
             "arrow down",
@@ -1909,6 +1909,33 @@ fn assert_passing_direct_terminal_inputs(sub: &SyncSubscriber, write_log: &Write
     for (label, payload, expected) in cases {
         send_and_assert_delivered_bytes(sub, write_log, label, payload, expected);
     }
+}
+
+/// The Enter directly behind one character could approve the request, so the home refuses it one time.
+fn assert_enter_behind_one_character_is_refused_one_time(sub: &SyncSubscriber, write_log: &WriteLog) {
+    let enter = || ClientInputPayload::RawBytes(SUBMIT_ENTER_BYTES.to_vec());
+    send_and_assert_delivered_bytes(
+        sub,
+        write_log,
+        "one character",
+        ClientInputPayload::RawBytes(b"0".to_vec()),
+        b"0",
+    );
+    let seq = sub
+        .enqueue_input("node-home", "pa-1", enter(), DEFAULT_INPUT_TTL_MS)
+        .expect("enqueue Enter");
+    let refused = wait_input_outcome(sub, seq);
+    assert_eq!(refused.outcome, Some(SyncInputOutcome::Refused));
+    assert_eq!(
+        refused.detail,
+        "a permission prompt was open; Enter was not sent, press Enter again to send it"
+    );
+    assert_eq!(
+        write_log.lock().expect("write log").len(),
+        1,
+        "zero PTY bytes for the refused Enter"
+    );
+    send_and_assert_delivered_bytes(sub, write_log, "second Enter", enter(), SUBMIT_ENTER_BYTES);
 }
 
 fn assert_enter_passes_after_grace_expiry(sub: &SyncSubscriber, write_log: &WriteLog, paste: Vec<u8>) {
@@ -2007,7 +2034,9 @@ fn sync_conversation_permission_prompt_falls_back_and_refuses_only_composer_subm
     assert_refused_composer_submits(&sub, &write_log, &single_paste);
 
     // 3. Direct terminal input (digits, bare Enter, Escape, arrows, typed chars) and PromptAction::Approve pass.
+    //    Only the Enter directly behind one character is refused one time.
     assert_passing_direct_terminal_inputs(&sub, &write_log);
+    assert_enter_behind_one_character_is_refused_one_time(&sub, &write_log);
 
     // 4. After PASTE_ENTER_GRACE (1 s) expires following a refused paste, a later Enter is treated as a normal Enter.
     assert_enter_passes_after_grace_expiry(&sub, &write_log, single_paste);
@@ -2088,15 +2117,15 @@ fn sync_permission_prompt_device_without_conversation_capability_matches_main_fo
             .then_some(())
     });
 
-    // Every non-paste input arrives unchanged while the permission prompt is open. Allow and Deny get their key
-    // from the live screen, so the stored refusal byte does not reach the agent.
+    // Each key arrives unchanged while the permission prompt is open. Allow and Deny get their key from the live
+    // screen, so the stored refusal byte does not reach the agent.
     let cases: [(&str, ClientInputPayload, &[u8]); 11] = [
         ("option digit 1", ClientInputPayload::RawBytes(b"1".to_vec()), b"1"),
         ("option digit 3", ClientInputPayload::RawBytes(b"3".to_vec()), b"3"),
         ("non-option digit", ClientInputPayload::RawBytes(b"9".to_vec()), b"9"),
+        ("Escape", ClientInputPayload::RawBytes(b"\x1b".to_vec()), b"\x1b"),
         ("bare CR", ClientInputPayload::RawBytes(b"\r".to_vec()), b"\r"),
         ("bare LF", ClientInputPayload::RawBytes(b"\n".to_vec()), b"\n"),
-        ("Escape", ClientInputPayload::RawBytes(b"\x1b".to_vec()), b"\x1b"),
         ("arrow up", ClientInputPayload::RawBytes(b"\x1b[A".to_vec()), b"\x1b[A"),
         (
             "arrow down",
@@ -2127,6 +2156,8 @@ fn sync_permission_prompt_device_without_conversation_capability_matches_main_fo
     for (label, payload, expected) in cases {
         send_and_assert_delivered_bytes(&old_sub, &write_log, label, payload, expected);
     }
+    // The Enter directly behind one character is the exception (SYNC-172).
+    assert_enter_behind_one_character_is_refused_one_time(&old_sub, &write_log);
 
     assert!(old_sub.shutdown(ms(1_500)));
     assert!(publisher.shutdown(ms(1_500)));

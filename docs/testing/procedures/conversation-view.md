@@ -2892,7 +2892,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   pastes, paired follow-up Enters within `PASTE_ENTER_GRACE`, and
   `PromptDecision::ReplyText`) with zero PTY bytes, and passes direct terminal
   input (option digits, bare Enter, Escape, arrow keys, typed characters)
-  unchanged. Text of two or more characters without the
+  unchanged. The home refuses one time an Enter that comes directly after one
+  character without a name (SYNC-172). Text of two or more characters without the
   `direct_terminal_input` flag is a message, also from a device without the
   conversation capability, and the home checks it (SYNC-172).
 - **CV-70** Open an agent panel in Conversation view with a code block or table

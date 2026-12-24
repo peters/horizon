@@ -5,7 +5,8 @@
 //! open question, permission prompt or overlay, where its Enter chooses the option under the cursor. An own
 //! answer must not reach another option, another prompt or the message field. A new message must not reach a
 //! field that already holds text, because the agent would read both as one message. Shift+Tab must not reach an
-//! open permission prompt, because Claude Code reads it as a yes to the file and to all later edits.
+//! open permission prompt, because Claude Code reads it as a yes to the file and to all later edits. One character
+//! alone can be a key of a prompt, so it always passes, and the Enter behind it gets what a message would get.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -31,6 +32,8 @@ const MAX_OPEN_MESSAGES: usize = 256;
 /// The key that goes from the own-answer row of a multi-select question to its Submit row.
 pub(super) const SUBMIT_ROW_KEY: &[u8] = b"\t";
 
+mod one_character;
+
 type SenderKey = (String, String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +47,14 @@ enum Stage {
     LetterOnOption,
     /// The Submit-row key arrived after the own answer to a multi-select question. The Enter submits the answers.
     AwaitingSubmit,
+    /// One character arrived that can be a key or a message. `ticked` is the multi-select question in which it
+    /// changed the tick of an option.
+    OneCharacter {
+        ticked: Option<QuestionCardForm>,
+    },
+    /// Another key followed the text of this device. The next Enter is a key again, and the next character joins
+    /// the text.
+    OwnText,
 }
 
 /// The question that an own answer belongs to.
@@ -57,9 +68,37 @@ struct OwnAnswer {
 struct OpenMessage {
     stage: Stage,
     answer: Option<OwnAnswer>,
+    /// Why the Enter directly after one character must not go out.
+    enter_refusal: Option<&'static str>,
     expires_at: Instant,
     /// The last bytes of an open paste. A chunk can end inside the end mark.
     tail: Vec<u8>,
+}
+
+impl OpenMessage {
+    fn new(stage: Stage, answer: Option<OwnAnswer>, now: Instant) -> Self {
+        Self {
+            stage,
+            answer,
+            enter_refusal: None,
+            expires_at: now + MESSAGE_ENTER_WINDOW,
+            tail: Vec::new(),
+        }
+    }
+
+    fn is_one_character(&self) -> bool {
+        self.enter_refusal.is_some() || matches!(self.stage, Stage::OneCharacter { .. })
+    }
+
+    /// Whether the input field holds only text of this device.
+    fn is_line(&self) -> bool {
+        self.answer.is_none()
+            && self.enter_refusal.is_none()
+            && matches!(
+                self.stage,
+                Stage::AwaitingEnter | Stage::OneCharacter { .. } | Stage::OwnText
+            )
+    }
 }
 
 /// The messages that wait for their next part, by panel and device.
@@ -80,13 +119,11 @@ enum Part {
     PasteRest,
     /// Text without paste marks. A device can send a message of one line in this form.
     PlainText,
-    /// One letter outside an open message: a key of a prompt, or an own answer of one letter.
-    Letter,
+    /// One character outside an open own answer: a key of a prompt, or a message of one character.
+    OneCharacter(char),
     /// The key to the Submit row, after the own answer to a multi-select question.
     SubmitRowKey,
     Enter,
-    /// One digit alone: an option, or the key of the own-answer row.
-    Digit(u8),
 }
 
 impl OpenMessages {
@@ -97,16 +134,27 @@ impl OpenMessages {
             .as_ref()
             .and_then(|open| open.answer)
             .is_some_and(|answer| matches!(answer.question, QuestionCardForm::MultiSelect { .. }));
+        let is_enter = bytes == SUBMIT_ENTER_BYTES;
         let part = match open.as_ref().map(|open| open.stage) {
-            Some(Stage::InPaste) => Part::PasteRest,
-            Some(Stage::AwaitingEnter | Stage::AwaitingSubmit) if bytes == SUBMIT_ENTER_BYTES => Part::Enter,
+            Some(Stage::InPaste) => Some(Part::PasteRest),
+            Some(Stage::AwaitingEnter | Stage::AwaitingSubmit) if is_enter => Some(Part::Enter),
+            Some(_) if is_enter && open.as_ref().is_some_and(OpenMessage::is_one_character) => Some(Part::Enter),
             Some(Stage::AwaitingEnter | Stage::LetterOnOption) if in_multi_select && bytes == SUBMIT_ROW_KEY => {
-                Part::SubmitRowKey
+                Some(Part::SubmitRowKey)
             }
-            Some(Stage::LetterOnOption | Stage::AwaitingSubmit) => new_message(bytes, false)?,
-            _ => new_message(bytes, open.as_ref().is_some_and(|open| open.answer.is_some()))?,
+            Some(Stage::LetterOnOption | Stage::AwaitingSubmit) => new_message(bytes, false),
+            _ => new_message(bytes, open.as_ref().is_some_and(|open| open.answer.is_some())),
         };
-        Some((part, open))
+        if part.is_none() && open.as_ref().is_some_and(OpenMessage::is_line) {
+            if is_enter {
+                // This Enter is a key, but it sends the text too. The field can still show the text for a moment.
+                self.note_enter(&key.0, now);
+            } else {
+                // Another key ends the pair of text and Enter. The text stays in the field.
+                self.keep(key.clone(), OpenMessage::new(Stage::OwnText, None, now), now);
+            }
+        }
+        part.map(|part| (part, open))
     }
 
     fn keep(&mut self, key: SenderKey, message: OpenMessage, now: Instant) {
@@ -125,27 +173,16 @@ impl OpenMessages {
 
     /// Check the next Enter of this device: a message whose Enter did not go out stands in the input field.
     pub(super) fn expect_enter(&mut self, key: SenderKey, now: Instant) {
-        let message = OpenMessage {
-            stage: Stage::AwaitingEnter,
-            answer: None,
-            expires_at: now + MESSAGE_ENTER_WINDOW,
-            tail: Vec::new(),
-        };
-        self.keep(key, message, now);
+        self.keep(key, OpenMessage::new(Stage::AwaitingEnter, None, now), now);
     }
 
     /// Read the next input of this device as the own answer to `question`, because its key opened the row.
     pub(super) fn expect_own_answer(&mut self, key: SenderKey, question: QuestionCardForm, now: Instant) {
-        let message = OpenMessage {
-            stage: Stage::OwnAnswerKey,
-            answer: Some(OwnAnswer {
-                question,
-                started_at: now,
-            }),
-            expires_at: now + MESSAGE_ENTER_WINDOW,
-            tail: Vec::new(),
-        };
-        self.keep(key, message, now);
+        let answer = Some(OwnAnswer {
+            question,
+            started_at: now,
+        });
+        self.keep(key, OpenMessage::new(Stage::OwnAnswerKey, answer, now), now);
     }
 
     /// Forget the message of `device_id` in `panel_id`, because its Enter or another answer went out.
@@ -162,22 +199,23 @@ impl OpenMessages {
 
 fn new_message(bytes: &[u8], in_answer: bool) -> Option<Part> {
     let (key, text) = match bytes {
-        [digit @ b'1'..=b'9'] if !in_answer => return Some(Part::Digit(*digit)),
         [digit @ b'1'..=b'9', rest @ ..] if rest.starts_with(BRACKETED_PASTE_START) => (Some(*digit), rest),
         _ => (None, bytes),
     };
     if text.starts_with(BRACKETED_PASTE_START) {
         return Some(Part::PasteStart { key });
     }
-    // One character alone can be a key of a prompt. An own answer can have one character.
     let text = std::str::from_utf8(text).ok()?;
     if text.is_empty() || text.chars().any(char::is_control) {
         return None;
     }
-    if in_answer || text.chars().nth(1).is_some() {
-        return Some(Part::PlainText);
+    let mut characters = text.chars();
+    match (characters.next(), characters.next()) {
+        // One character alone can be a key of a prompt. An own answer can have one character. A message is never
+        // one space.
+        (Some(character), None) if !in_answer => (!character.is_whitespace()).then_some(Part::OneCharacter(character)),
+        _ => Some(Part::PlainText),
     }
-    text.chars().all(char::is_alphabetic).then_some(Part::Letter)
 }
 
 /// Return the reason when the home must not write `input` to `panel` now.
@@ -221,42 +259,38 @@ pub(super) fn refusal(
     let starts_message = match part {
         Part::PasteStart { .. } => true,
         // A device can send one line in more than one input. Its own text is then in the field.
-        Part::PlainText => open.is_none(),
-        Part::PasteRest | Part::Letter | Part::SubmitRowKey | Part::Enter | Part::Digit(_) => false,
+        Part::PlainText => open
+            .as_ref()
+            .is_none_or(|open| matches!(open.stage, Stage::OneCharacter { .. } | Stage::OwnText)),
+        Part::OneCharacter(_) => open.as_ref().is_none_or(|open| !open.is_line()),
+        Part::PasteRest | Part::SubmitRowKey | Part::Enter => false,
     };
     let field = if starts_message && !held.messages.field_can_be_old(&key.0, now) {
         field
     } else {
         AgentInputField::Unavailable
     };
-    let waits_for = open.as_ref().map(|open| open.stage);
-    let (answer, tail) = open.map_or((None, Vec::new()), |open| (open.answer, open.tail));
-    let checked = match (part, waits_for, answer) {
-        (Part::Letter, ..) => Ok(letter_in_multi_select(kind, state, now)),
-        (Part::SubmitRowKey, Some(Stage::LetterOnOption), _) => Err(ComposerError::QuestionRequiresChoice),
-        (Part::SubmitRowKey, _, Some(answer)) => submit_row_key(state, answer, now),
-        (Part::Enter, Some(Stage::AwaitingSubmit), Some(answer)) => submit_enter(state, answer, now),
-        _ => verdict(part, (kind, state), &field, answer, now),
-    };
-    match checked {
+    if let Part::OneCharacter(character) = part {
+        let message = one_character::message(character, (kind, state), &field, now);
+        held.messages.keep(key, message, now);
+        return None;
+    }
+    match check(part, open.as_ref(), (kind, state), &field, now) {
         Ok(answer) => {
             if part == Part::Enter {
                 held.messages.note_enter(&key.0, now);
             }
-            if let Some((stage, tail)) = next_stage(part, bytes, tail, answer) {
-                let expires_at = now + MESSAGE_ENTER_WINDOW;
+            let tail = open.map_or_else(Vec::new, |open| open.tail);
+            if let Some((stage, tail)) = next_stage(part, bytes, tail) {
                 let message = OpenMessage {
-                    stage,
-                    answer,
-                    expires_at,
                     tail,
+                    ..OpenMessage::new(stage, answer, now)
                 };
                 held.messages.keep(key, message, now);
             }
             None
         }
-        Err(error) => {
-            let detail = error.to_string();
+        Err(detail) => {
             match part {
                 // The Enter after a refused text or Submit-row key would submit or tick what the cursor is on.
                 Part::PlainText | Part::SubmitRowKey => held.refuse_enter_of_plain_text(key, detail.clone(), time),
@@ -267,22 +301,41 @@ pub(super) fn refusal(
                 Part::Enter => held
                     .active_pastes
                     .retain(|panel, paste| *panel != key.0 || paste.device_id != key.1),
-                Part::Digit(_) | Part::Letter => {}
+                Part::OneCharacter(_) => {}
             }
             Some(detail)
         }
     }
 }
 
+/// Whether `part`, the next part of `open`, may go to an agent of `kind` in `state`, or the reason when it must not.
+/// Returns the own answer that it belongs to.
+fn check(
+    part: Part,
+    open: Option<&OpenMessage>,
+    (kind, state): (AgentKind, PanelAgentState),
+    field: &AgentInputField,
+    now: Instant,
+) -> Result<Option<OwnAnswer>, String> {
+    if part == Part::Enter
+        && let Some(open) = open.filter(|open| open.is_one_character())
+    {
+        let passes = one_character::enter(open, (kind, state), now);
+        return passes.map(|()| None).map_err(str::to_owned);
+    }
+    let checked = match (part, open.map(|open| open.stage), open.and_then(|open| open.answer)) {
+        (Part::SubmitRowKey, Some(Stage::LetterOnOption), _) => Err(ComposerError::QuestionRequiresChoice),
+        (Part::SubmitRowKey, _, Some(answer)) => submit_row_key(state, answer, now),
+        (Part::Enter, Some(Stage::AwaitingSubmit), Some(answer)) => submit_enter(state, answer, now),
+        (.., answer) => verdict(part, (kind, state), field, answer, now),
+    };
+    checked.map_err(|error| error.to_string())
+}
+
 /// What the message waits for after `part` went to the terminal, with the last bytes of an open paste.
-fn next_stage(part: Part, bytes: &[u8], mut tail: Vec<u8>, answer: Option<OwnAnswer>) -> Option<(Stage, Vec<u8>)> {
+fn next_stage(part: Part, bytes: &[u8], mut tail: Vec<u8>) -> Option<(Stage, Vec<u8>)> {
     match part {
-        Part::Digit(_) => answer.map(|_| (Stage::OwnAnswerKey, Vec::new())),
         Part::PlainText => Some((Stage::AwaitingEnter, Vec::new())),
-        Part::Letter => answer.map(|answer| match answer.question.focus() {
-            QuestionFocus::OwnAnswer => (Stage::AwaitingEnter, Vec::new()),
-            _ => (Stage::LetterOnOption, Vec::new()),
-        }),
         Part::SubmitRowKey => Some((Stage::AwaitingSubmit, Vec::new())),
         Part::PasteStart { .. } | Part::PasteRest => match classify_paste_chunk_end(&tail, bytes) {
             PasteEndKind::EndsWithEnd => Some((Stage::AwaitingEnter, Vec::new())),
@@ -292,7 +345,7 @@ fn next_stage(part: Part, bytes: &[u8], mut tail: Vec<u8>, answer: Option<OwnAns
                 Some((Stage::InPaste, tail))
             }
         },
-        Part::Enter => None,
+        Part::Enter | Part::OneCharacter(_) => None,
     }
 }
 
@@ -384,15 +437,6 @@ fn verdict(
     answer: Option<OwnAnswer>,
     now: Instant,
 ) -> Result<Option<OwnAnswer>, ComposerError> {
-    if let Part::Digit(digit) = part {
-        return Ok(match state {
-            PanelAgentState::QuestionOpen(question) if question.free_text_digit() == Some(digit) => Some(OwnAnswer {
-                question,
-                started_at: now,
-            }),
-            _ => None,
-        });
-    }
     let submit = crate::RemoteTerminalInputKind::ComposerSubmit;
     crate::validate_remote_raw_bytes_with_input_field(state, submit, field, false)?;
     let question = match state {
@@ -436,19 +480,6 @@ fn shift_tab_refusal(state: PanelAgentState) -> Option<ComposerError> {
         ComposerKeyWrite::Refuse | ComposerKeyWrite::NoWrite => {
             Some(state.send_blocked_error().unwrap_or(ComposerError::SubmitStateChanged))
         }
-    }
-}
-
-/// The multi-select question of Claude Code that one letter goes to. The letter itself passes, because a prompt can have letter keys.
-fn letter_in_multi_select(kind: AgentKind, state: PanelAgentState, now: Instant) -> Option<OwnAnswer> {
-    match state {
-        PanelAgentState::QuestionOpen(question @ QuestionCardForm::MultiSelect { .. }) if kind == AgentKind::Claude => {
-            Some(OwnAnswer {
-                question,
-                started_at: now,
-            })
-        }
-        _ => None,
     }
 }
 
