@@ -324,6 +324,9 @@ pub(super) fn show_conversation_body(
         generation.unwrap_or(0),
     );
     composer.refresh_opening_questions(ui.ctx(), now);
+    composer.refresh_card_answer(ui.ctx(), now, || {
+        remote_sync.is_some_and(|(sub, node, remote)| sub.input_on_its_way(node, remote))
+    });
     let permission_prompt = (!switch_gate.block_composer_writes)
         .then(|| active_permission(Some(&doc)).cloned())
         .flatten();

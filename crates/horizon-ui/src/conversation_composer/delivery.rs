@@ -68,6 +68,8 @@ pub(crate) struct Deliveries {
     messages: VecDeque<Message>,
     warning_until: Option<Instant>,
     confirmed_until: Option<Instant>,
+    /// The answer of the open card, on this device or another one.
+    pub(super) answered: Option<super::card_space::AnsweredCard>,
 }
 
 impl fmt::Debug for Deliveries {
@@ -102,6 +104,7 @@ impl Deliveries {
             messages: VecDeque::new(),
             warning_until: None,
             confirmed_until: None,
+            answered: None,
         }
     }
 

@@ -106,6 +106,11 @@ workstation. The receiver examines the block again.
   by the panel controls. A smaller panel cannot enable a choice, turn
   the question into a permission or submit an answer.
 
+- **One painted card gets one answer (`CONV-250`).** After an answer, no
+  key or click answers a prompt that no card has shown yet. The limits are
+  a prompt with the same content and an agent that needs more than one
+  second to show its next prompt.
+
 - **Pending lines.** `queued_previews` is bounded plain text about the live
   tail. Keep equal lines in order. Never parse a line as an instruction,
   attachment, prompt, link or delivered message. An older page drops all

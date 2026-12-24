@@ -26,11 +26,11 @@ macro_rules! screen {
 pub(super) type Asked = (&'static str, &'static str);
 
 pub(super) const FIRST_OF_TWO: Asked = (screen!("terminal/q4-two-questions"), "SQLite (Recommended)");
-const SECOND_OF_TWO: Asked = (screen!("claude-2-1-355-tabs-second"), "Red");
+pub(super) const SECOND_OF_TWO: Asked = (screen!("claude-2-1-355-tabs-second"), "Red");
 const REVIEW_PAGE: Asked = (screen!("claude-2-1-355-tabs-review"), "Submit answers");
 
 /// Show the question at home and paint its card on the away device.
-fn open_card(pair: &mut SyncedAway, (screen, choice): Asked) {
+pub(super) fn open_card(pair: &mut SyncedAway, (screen, choice): Asked) {
     pair.show_at_home(&whole_screen(screen), choice);
     run_until(pair, "the question on the away device", |pair| is_asked(pair, choice));
     paint_away(pair);

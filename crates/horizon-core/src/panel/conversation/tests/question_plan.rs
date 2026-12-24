@@ -4,14 +4,15 @@
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{
-    AgentKind, ComposerAction, ComposerError, ForwardedKey, PROMPT_SUBMIT_ENTER_DELAY, QuestionCardForm, QuestionFocus,
+    AgentKind, ComposerAction, ComposerError, ForwardedKey, PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm,
+    QuestionCardForm, QuestionFocus,
 };
 
 use super::composer_replay::state_from_screen;
 use crate::panel::PanelId;
 use crate::panel::conversation::composer::{
-    ComposerWriteOutcome, DelayedTerminalWrites, PanelAgentState, StepAdvanceOutcome, answers_question,
-    follow_up_steps, plan_composer_action,
+    ComposerWriteOutcome, DelayedTerminalWrites, PanelAgentState, StepAdvanceOutcome, answers_card, answers_question,
+    completes_card, follow_up_steps, plan_composer_action,
 };
 
 macro_rules! screen {
@@ -331,4 +332,64 @@ fn an_answer_waits_for_the_keys_of_the_answer_before_it() {
     }
     let escape = ComposerAction::ForwardKey(ForwardedKey::Esc);
     assert!(!answers_question(&escape, open), "Escape must always work");
+}
+
+/// A form keeps its card for a tick, an arrow and another tab. These actions
+/// must stay quick. Every other answer waits for the next painted card.
+#[test]
+fn only_an_answer_that_leaves_the_card_completes_it() {
+    let multi = claude(MULTI_OPEN);
+    let single = PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
+        option_count: 2,
+        free_text_option: Some(3),
+        tab_count: 2,
+        active_tab: Some(0),
+        has_cursor: true,
+        focus: QuestionFocus::Choice,
+    });
+    let permission = PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed {
+        option_count: 3,
+        has_default: true,
+    });
+    let answer = ComposerAction::AnswerQuestion { option: 0 };
+    let allow = ComposerAction::AnswerPermission { option: 0 };
+    let submit = ComposerAction::Submit {
+        text: "own words".to_owned(),
+        attachments: Vec::new(),
+    };
+    let key = ComposerAction::ForwardKey;
+    for (action, state, completes) in [
+        (&answer, multi, false),
+        (&key(ForwardedKey::Space), multi, false),
+        (&key(ForwardedKey::Enter), multi, true),
+        (&ComposerAction::SubmitQuestion, multi, true),
+        (&ComposerAction::SkipQuestion, multi, true),
+        (&submit, multi, true),
+        (&answer, single, true),
+        (&submit, single, true),
+        (&key(ForwardedKey::Enter), single, true),
+        (&key(ForwardedKey::ArrowDown), single, false),
+        (&ComposerAction::SwitchQuestionTab { tab: 1 }, single, false),
+        (&allow, permission, true),
+        (&key(ForwardedKey::Enter), permission, true),
+        (&key(ForwardedKey::ArrowDown), permission, false),
+    ] {
+        assert!(answers_card(action, state), "{action:?} {state:?}");
+        assert_eq!(completes_card(action, state), completes, "{action:?} {state:?}");
+    }
+    for state in [single, permission] {
+        for action in [
+            key(ForwardedKey::Esc),
+            key(ForwardedKey::CtrlC),
+            ComposerAction::Interrupt,
+        ] {
+            assert!(!answers_card(&action, state), "{action:?} must always work");
+        }
+    }
+    for state in [
+        PanelAgentState::WaitingForInput,
+        PanelAgentState::QuestionOpen(QuestionCardForm::Queued),
+    ] {
+        assert!(!answers_card(&submit, state), "a message is not an answer in {state:?}");
+    }
 }

@@ -137,6 +137,18 @@ impl SyncSubscriber {
         status
     }
 
+    /// True while an input for this panel has no result and can still reach its terminal.
+    #[must_use]
+    pub fn input_on_its_way(&self, node: &str, panel: &str) -> bool {
+        let now = now_ms();
+        self.0.lock().outbox.2.iter().any(|record| {
+            record.outcome.is_none()
+                && record.target_node_id == node
+                && record.target_panel_id == panel
+                && !is_input_expired(record.created_at_ms, record.ttl_ms, now)
+        })
+    }
+
     /// The reason of the home when it refused every chunk of this write. A refused chunk never reaches the
     /// terminal, so the caller can give the text back. A partial or unknown result gives `None`.
     #[must_use]

@@ -57,6 +57,9 @@ fn submit_of_a_multi_select_card_sends_enter_only_on_the_submit_row() {
     let _ = click_at(&ctx, &mut app, skip.center());
     assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
 
+    // The card stays open, so another answer waits (CONV-250).
+    let _ = clock.advance(Duration::from_millis(1_100));
+    let _ = frame(&ctx, &mut app, Vec::new());
     let submit = find_text_rect(&out, "Submit").expect("Submit button");
     let _ = click_at(&ctx, &mut app, submit.center());
     assert_eq!(

@@ -6,7 +6,7 @@ use super::{
     wait_for_conversation, wait_for_doc,
 };
 
-const CLAUDE_CMD_PERMISSION: &[u8] = concat!(
+pub(super) const CLAUDE_CMD_PERMISSION: &[u8] = concat!(
     "\x1b[?2004h",
     "\u{276f} Clean build_dir.\r\n\r\n",
     "\u{25cf} Checking.\r\n\r\n",

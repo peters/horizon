@@ -1,7 +1,7 @@
 //! Frame assembly, action-row click handling, and floating popup orchestration
 //! for the conversation composer widget.
 
-use egui::{Id, Rect, Ui};
+use egui::{Id, Rect, Ui, vec2};
 use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerError, ComposerLimits, ImageAttachmentData, QuestionCardForm,
 };
@@ -257,6 +257,8 @@ pub(super) fn show_active_card(
     // A measure of other card content does not apply to this card.
     let before = state.card_measure.take();
     let had_card = before.is_some();
+    state.settle_card_answer(before.as_ref().map(|measure| measure.key));
+    let card_top = ui.cursor().min;
     let previous = before.filter(|measure| measure.key == key);
     if !queued || previous.is_none() {
         state.last_queued_write = None;
@@ -307,6 +309,10 @@ pub(super) fn show_active_card(
         measure.key = key;
         measure.settle_fixed_heights(ui, with_composer, alone);
         state.card_measure = Some(measure);
+    }
+    if let Some(measure) = &state.card_measure {
+        let card = Rect::from_min_size(card_top, vec2(ui.available_width(), measure.height));
+        state.paint_card_answer(ui, card, key);
     }
     // The keys of this frame came before the card and can be refused here, so
     // the card's own actions are kept apart from them.
