@@ -2483,6 +2483,9 @@ model, because an option would make two results with one profile name.
 - The end of a stream goes through the same path as its data.
 - The seed and the number of a connection start its random sequence. Thus one
   connection does not change the losses of another one.
+- To compare two versions of a program on a profile with random loss, use at least
+  8 seeds, and the same seeds for each version. The median of 3 seeds can be
+  wrong by a factor of 2.
 - `MODEL_VERSION` changes when the same profile and seed give other times. The
   first line of the program and each `stats` answer have `model=<version>`. Do not
   compare results of two versions.
