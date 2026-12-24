@@ -215,7 +215,7 @@ mod tests {
         let again = cache
             .collect_unacked_replay(input.created_at_ms, &[])
             .expect("read the message");
-        assert_eq!(again, [input.clone()]);
+        assert_eq!(again, std::slice::from_ref(input));
     }
 
     #[test]
