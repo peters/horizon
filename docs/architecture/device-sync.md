@@ -3392,8 +3392,10 @@ real link with gaps, do
   `stop_ends_a_session_whose_write_waits` and
   `a_refused_frame_ends_a_session_whose_write_waits` show the short end.
   `a_full_control_queue_drops_a_reply_and_keeps_the_session` fills the queue
-  during a blocked write. The session stays, and a new query gets its reply after
-  the peer reads again. `sync_home_settings_busy_reply_never_ends_the_session`
+  during a blocked write. The writer holds all pages first, because an empty writer
+  takes messages out of the queue. The session stays, and the reply to the first
+  query does not arrive. A query for a different input gets its reply after the peer
+  reads again. `sync_home_settings_busy_reply_never_ends_the_session`
   shows the same for the busy reply to a settings request, and that a late reply
   keeps the ID of its own request.
   `a_session_with_a_blocked_write_waits_in_the_poll` counts the turns of the
