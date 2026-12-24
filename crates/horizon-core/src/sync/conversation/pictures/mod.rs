@@ -12,6 +12,7 @@
 //! Observation jobs have their own queue limit, so they do not make a picture request `Busy`.
 
 mod encode;
+mod guesses;
 mod observe;
 mod stamps;
 mod worker;
@@ -29,6 +30,7 @@ use horizon_sync_protocol::{
     conversation_picture_error_chunk, split_conversation_picture_chunks,
 };
 
+pub(crate) use self::guesses::{without_guesses, without_unfound_guesses};
 #[cfg(test)]
 pub(crate) use self::stamps::{PICTURE_SETTLE_WINDOW, UNSTAMPED_RETRY_OFFSETS};
 pub(crate) use self::stamps::{PanelPictureStamps, StampEvent};

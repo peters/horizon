@@ -18,6 +18,7 @@ use super::blocks::{
 use super::cache::CachedBlockLayout;
 use super::inline::GalleyPool;
 use super::style::ConversationMetrics;
+use super::unfound_guess::only_unfound_guesses;
 use super::viewport::block_layout_cache_key;
 use super::virtual_list::{AnchorRestoreMode, ScrollAnchor, SpaceMotion, VirtualListState};
 use super::{ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
@@ -62,7 +63,10 @@ impl EmbedPainter for SizingEmbedPainter<'_> {
         };
         if let Some(height) = height {
             self.embed_height_sum += height;
-            ui.allocate_exact_size(Vec2::new(max_width, height), Sense::hover());
+            // An empty allocation would still add the gap between two nodes.
+            if height > 0.0 {
+                ui.allocate_exact_size(Vec2::new(max_width, height), Sense::hover());
+            }
         } else {
             self.any_unmeasurable = true;
         }
@@ -397,7 +401,7 @@ impl ConversationView {
         let Some(block) = doc.blocks.get(idx) else {
             return (false, false);
         };
-        if slot.measured && slot.height <= 0.0 {
+        if slot.measured && slot.height <= 0.0 && !slot.has_embed {
             return (false, false);
         }
         if slot.measured {
@@ -483,6 +487,9 @@ impl ConversationView {
             self.last_frame_offscreen_premeasures = self.last_frame_offscreen_premeasures.saturating_add(1);
         }
 
+        if only_unfound_guesses(&block.body, &|asset| embed_painter.known_image_size(asset)).is_some() {
+            return Some((0.0, 0.0));
+        }
         let pixels_per_point = ui.ctx().pixels_per_point();
         let expanded = self.is_tool_run_drawn_expanded(block.id, options.expand_tool_runs_by_default);
         let cache_key = block_layout_cache_key(

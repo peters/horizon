@@ -2464,6 +2464,24 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   the first column. The limits: text without cell styles gives no proof. A page
   or a scrollback that starts below the rule gives no proof. In these cases the
   rows stay text. The label is the English text of Claude Code 2.1.358.
+- **A picture from a tool call shows only when its file is found
+  (`embeds.rs`, `CONV-194`).** Horizon finds a picture path in the text of a
+  command. The command can run on another computer
+  (`ssh host 'ls /out/pad.png'`) or name a file that is not there. The card
+  then said that the picture is not available, and the person could do nothing
+  about it. More rules for the text of commands cannot remove this fault,
+  because only the file answers the question. `AssetRef` now carries the mark
+  that the path is a guess (`is_guess`). The home publishes a guess only when
+  the picture worker found the file and gave its dimensions, so the away
+  devices need no change. The publisher keeps the worker document with all
+  guesses (`source_doc`), and the picture comes with the next stamp revision
+  after the file appears. The desktop view gives a guess no space until the
+  header of the file gave its size, and it asks for the file as before. The
+  publisher thread still reads no file. A picture in the text of a message, an
+  attached file and a sent file are a statement of the person or the agent, so
+  they keep the failed card. The limit: an older history page has no guesses.
+  The home gave no picture bytes for such a picture before this rule, so its
+  card always failed there.
 - **The row before a dialog is status (`reader/claude/waiting_row.rs`,
   `CONV-149`).** Before a dialog opens, a muted row such as
   `Waiting for permission…` replaces the live status row for some frames. The
@@ -3940,8 +3958,8 @@ text.
    after `cd <folder>` in the command gets that folder until `popd` or the end
    of the subshell (`( ... )`) goes back, and a bare file name
    in a result line (for example from `ls`) makes an embed only after a known
-   output prefix such as `Wrote `. A card that names a pattern or a file in an
-   unknown folder can only fail with "not found" on every client.
+   output prefix such as `Wrote `. A path in a tool call is a guess. Its card
+   shows only when the file is found (`CONV-194`).
 2. The block reserves its space from the size before the content is there.
 3. A surface gets the content only when the block is in view, through the
    panel file path. `PanelConversationAssetSource::from_panel*` populates
@@ -4761,6 +4779,18 @@ the same message without a form. The boundary cases are
 `only_the_rows_of_the_path_are_removed`.
 `incremental_and_paged_reads_agree_after_each_row` compares the incremental
 read and the paged read with the full read.
+
+For `CONV-194`, run
+`cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- guess`.
+`picture_path_in_a_command_for_another_computer_is_only_a_guess` checks the
+mark, and the tests of `guessed_asset` check that the mark is not a part of the
+identity or of the serialized form. The tests of
+`publisher/pictures/tests/stamps/guesses.rs` step a real publisher and picture
+worker: a guess without a file is not in the published document, and it is
+there after the file appears. The boundary case is a sent picture without a
+file, which stays in the document. The tests of
+`picture_placeholder_tests/guessed_picture.rs` compare the position of the text
+below the picture in the desktop view with and without the guess.
 
 For `CONV-149`, run
 `cargo nextest run -p horizon-conversation --test claude_marker_paint`. The

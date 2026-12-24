@@ -7,6 +7,7 @@ use super::super::blocks::{
 };
 use super::super::embed::image_embed_total_height;
 use super::super::style::{ConversationMetrics, PROSE_CHAR_EM};
+use super::super::unfound_guess::{is_unfound_guess_node, only_unfound_guesses};
 use super::BlockSlot;
 
 /// Fast, zero-allocation height heuristic for blocks not yet scrolled into view.
@@ -29,6 +30,9 @@ pub(super) fn estimate_block_height(
                 .max(44.0 * metrics.zoom)
         }
         BlockBody::Agent(nodes) => {
+            if only_unfound_guesses(body, known_image_size).is_some() {
+                return 0.0;
+            }
             let wrap_width = block_node_root(body, column_width, metrics).map_or(column_width, |(_, w)| w);
             estimate_nodes_height(nodes, wrap_width, 0, metrics.node_gap, metrics, known_image_size)
                 .max(metrics.body_line_height)
@@ -71,7 +75,10 @@ fn estimate_nodes_height(
         return 0.0;
     }
     let mut total = 0.0_f32;
-    for (idx, node) in nodes.iter().enumerate() {
+    let shown = nodes
+        .iter()
+        .filter(|node| !is_unfound_guess_node(node, known_image_size));
+    for (idx, node) in shown.enumerate() {
         if idx > 0 {
             total += item_gap;
         }

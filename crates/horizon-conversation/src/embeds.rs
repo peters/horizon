@@ -249,6 +249,9 @@ pub fn find_embeds_in_attached_markers(_agent: AgentKind, person_text: &str, max
 /// - In a result line, a bare file name (for example a line of `ls`) makes an embed only
 ///   after a known output prefix such as `Wrote `; other tokens need a folder part.
 ///
+/// Each asset is a [guess](AssetRef::is_guess): the text can name a file that is not on this
+/// computer.
+///
 /// The returned list is deduplicated and bounded by `max_embeds.min(DocumentLimits::MAX_EMBEDS_PER_BLOCK)`.
 #[must_use]
 pub fn find_embeds_in_tool_call(call: &ToolCall, max_embeds: usize) -> Vec<Embed> {
@@ -279,6 +282,9 @@ pub fn find_embeds_in_tool_call(call: &ToolCall, max_embeds: usize) -> Vec<Embed
         scan_tool_preview_line(line, &dir, &mut out, &mut seen, limit);
     }
 
+    for embed in &mut out {
+        embed.asset = std::mem::take(&mut embed.asset).into_guess();
+    }
     out
 }
 

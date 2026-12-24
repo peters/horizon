@@ -36,6 +36,7 @@ pub(crate) use super::embed::{
     loading_placeholder_caption, sanitize_embed_display_text,
 };
 mod entry;
+mod guesses;
 mod retry;
 mod schedule;
 mod standard_box;
@@ -886,6 +887,7 @@ impl EmbedPainter for ConversationImageCache {
     ) -> Option<f32> {
         let height = match &embed.kind {
             EmbedKind::Other(kind_name) => measure_unknown_embed_height(ui, embed, kind_name, max_width, metrics),
+            EmbedKind::Image if self.is_unfound_guess(embed) => 0.0,
             EmbedKind::Image => {
                 let paint_state = self.paint_state_for(&embed.asset, embed);
                 measure_image_embed_height(ui, embed, max_width, metrics, paint_state)
@@ -905,6 +907,10 @@ impl EmbedPainter for ConversationImageCache {
         match &embed.kind {
             EmbedKind::Other(kind_name) => {
                 paint_unknown_embed_with_policy(ui, block_id, embed, kind_name, max_width, metrics, self.open_policy)
+            }
+            EmbedKind::Image if self.is_unfound_guess(embed) => {
+                self.request_unfound_guess(embed);
+                None
             }
             EmbedKind::Image => {
                 let inner_width = embed_inner_width(max_width);

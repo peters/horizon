@@ -31,7 +31,7 @@ use self::pictures::PictureStampInput;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
 use super::files::{ConversationFilePolicy, ConversationFileService};
-use super::pictures::{ConversationPictureService, PanelPictureStamps};
+use super::pictures::{ConversationPictureService, PanelPictureStamps, without_unfound_guesses};
 use crate::conversation_assets::PanelConversationAssetSource;
 use crate::panel::PanelId;
 use crate::panel::conversation::{
@@ -120,6 +120,9 @@ struct PanelConversationState {
     last_applied_seq: u64,
     alternate_screen: bool,
     current_doc: Option<Arc<ConversationDocument>>,
+    /// Newest worker document with its stamps and all guessed pictures. `current_doc` has only
+    /// the guesses that were found.
+    source_doc: Option<Arc<ConversationDocument>>,
     prompt_suggestion: Option<String>,
     history: VecDeque<Arc<ConversationDocument>>,
     reply_tx: Sender<BuildOutcome>,
@@ -149,6 +152,7 @@ impl PanelConversationState {
             last_applied_seq: 0,
             alternate_screen: false,
             current_doc: None,
+            source_doc: None,
             prompt_suggestion: None,
             history: VecDeque::new(),
             reply_tx,
@@ -197,6 +201,7 @@ impl PanelConversationState {
     /// a new stream epoch, so no line of the old space is valid in a later request.
     fn restart_line_space(&mut self) {
         self.current_doc = None;
+        self.source_doc = None;
         (self.reply_tx, self.reply_rx) = mpsc::channel();
         self.rotate_epoch();
     }
@@ -227,6 +232,7 @@ impl PanelConversationState {
     ///
     /// With `pictures`, the picture stamps are first made equal to the pictures of `doc` and
     /// written into it, so the published document carries each stamp that is known at this time.
+    /// A picture that is only a guess is published when it has a stamp.
     pub(super) fn record_source_document(
         &mut self,
         mut doc: Arc<ConversationDocument>,
@@ -257,19 +263,22 @@ impl PanelConversationState {
         }
         self.prompt_suggestion = prompt_suggestion;
         self.last_source_revision = Some(source_revision);
-        self.commit_published_document(doc, source_revision);
+        let published = without_unfound_guesses(&doc);
+        self.source_doc = Some(doc);
+        self.commit_published_document(published, source_revision);
     }
 
     /// Publish the current picture stamps as the next revision if they differ from the current
     /// document. Returns `true` if a revision was published.
     fn publish_picture_stamps(&mut self) -> bool {
-        let Some(mut doc) = self.current_doc.clone() else {
+        let (Some(_), Some(source)) = (&self.current_doc, &mut self.source_doc) else {
             return false;
         };
-        if !self.pictures.stamp_document(&mut doc) {
+        if !self.pictures.stamp_document(source) {
             return false;
         }
-        self.commit_published_document(doc, 0);
+        let published = without_unfound_guesses(source);
+        self.commit_published_document(published, 0);
         true
     }
 

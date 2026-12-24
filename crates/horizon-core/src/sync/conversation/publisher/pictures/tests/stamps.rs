@@ -5,6 +5,7 @@
 //! here run the exact schedules of the defects that the model replaces.
 
 mod files;
+mod guesses;
 mod panels;
 mod requests;
 mod revisions;

@@ -1,6 +1,6 @@
 use egui::scroll_area::ScrollSource;
 use egui::{Align, FontId, Layout, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2};
-use horizon_conversation::{BlockId, ConversationDocument};
+use horizon_conversation::{BlockId, ConversationDocument, Node};
 
 use crate::theme;
 use crate::typeface::Weight;
@@ -16,6 +16,7 @@ use super::frame;
 use super::inline::GalleyPool;
 use super::style::{ConversationMetrics, muted_text};
 use super::top_status::{TopStatus, TopStatusInput, top_status};
+use super::unfound_guess::only_unfound_guesses;
 use super::virtual_list::ScrollAnchor;
 use super::{CachedStatusGalley, ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
 
@@ -323,7 +324,7 @@ impl ConversationView {
             let height_changed = self.virtual_list.record_slot_height(idx, measured_h);
             any_height_changed |= height_changed;
             if height_changed {
-                rendered_height_delta += f64::from(measured_h.max(1.0)) - f64::from(slot.height);
+                rendered_height_delta += f64::from(self.virtual_list.slots()[idx].height) - f64::from(slot.height);
             }
             rendered_any = true;
         }
@@ -407,6 +408,14 @@ impl ConversationView {
         actions: &mut Vec<ConversationAction>,
         mut find_paint: Option<&mut FindPaint<'_>>,
     ) -> (Option<Rect>, f32) {
+        if let Some(guesses) = only_unfound_guesses(&block.body, &|asset| embed_painter.known_image_size(asset)) {
+            for node in guesses {
+                if let Node::Embed(embed) = node {
+                    embed_painter.paint_embed(ui, block.id, embed, column_width, metrics);
+                }
+            }
+            return (None, 0.0);
+        }
         let expanded = self.is_tool_run_drawn_expanded(block.id, options.expand_tool_runs_by_default);
         let cache_key = block_layout_cache_key(
             block.id,

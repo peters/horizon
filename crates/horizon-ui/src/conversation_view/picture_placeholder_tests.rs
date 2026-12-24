@@ -5,6 +5,7 @@
 //! gating; stepped-clock 120 ms / 250 ms anti-flash gate; dual-theme rendering;
 //! and WCAG AA contrast.
 
+mod guessed_picture;
 mod queued_and_audit;
 mod reserved_box;
 

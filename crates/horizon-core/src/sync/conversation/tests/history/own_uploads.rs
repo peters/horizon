@@ -12,7 +12,7 @@ use horizon_sync_protocol::{
 };
 
 use super::super::super::ConversationPublisher;
-use super::{NODE_ID, spawn_transcript, subscribe, wait_for_full_document};
+use super::{NODE_ID, spawn_transcript, subscribe, wait_for_full_document, wait_for_guess};
 use crate::conversation_assets::{PanelConversationAssetSource, PanelUploadScope};
 use crate::sync::panel_upload::{node_folder, panel_folder, upload_root};
 use crate::sync::{PanelFilePolicy, SyncPanelKind, SyncPanelRegistration};
@@ -115,7 +115,8 @@ fn sync_own_uploads_in_wrapped_claude_rows_are_served_and_other_uploads_stay_clo
     let wake: crate::RepaintHook = Arc::new(|| {});
     let mut now = Instant::now();
     subscribe(&mut publisher, &reg, PANEL, READER);
-    let (doc, header) = wait_for_full_document(&mut publisher, &reg, &wake, &mut now, READER);
+    let (_, header) = wait_for_full_document(&mut publisher, &reg, &wake, &mut now, READER);
+    let doc = wait_for_guess(&mut publisher, &reg, &wake, &mut now, &own_from_home);
 
     let mut outcomes = Vec::new();
     for block in &doc.blocks {

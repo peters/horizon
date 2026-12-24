@@ -141,9 +141,18 @@ work as specified.
    cargo nextest run -p horizon-conversation --test claude_tool_pictures
    ```
 
-   Expected result: All four tests pass. A path below a tool group that still
+   Expected result: All tests pass. A path below a tool group that still
    works makes no picture. A picture of an earlier call keeps its place while
-   more calls come.
+   more calls come. A path in a command for another computer is only a guess.
+
+5. Run the checks of a guess (`CONV-194`):
+
+   ```bash
+   cargo nextest run --locked -p horizon-core --lib -- guess
+   ```
+
+   Expected result: All tests pass. The home does not publish a guess before
+   its file is found. A sent picture without a file stays in the document.
 
 ### 6.3 CONVO-PIC-03: Hub relay and limit checks
 
