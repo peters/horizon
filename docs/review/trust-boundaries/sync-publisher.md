@@ -1233,7 +1233,11 @@ stop-and-wait chunking. `horizon-hub` relays these messages between capable
 - **Stop-and-wait streaming, size-change guard, and bounded lifecycle.** Chunk
   `seq = 0` is read on the open worker; later chunks (at most `256 KiB` each)
   are read on `horizon-sync-pub` only after the matching
-  `ConversationFileChunkAck` (`seq`). Unknown requests, mismatched panel IDs,
+  `ConversationFileChunkAck` (`seq`). The time to the acknowledgement selects
+  the size of the next chunk (`PartSize`), only between `32 KiB` and `256 KiB`
+  and never so small that the file needs more than `1_024` chunks. An away
+  device that is slow on purpose thus changes only the size of its own chunks.
+  Unknown requests, mismatched panel IDs,
   and out-of-order `seq` acks are ignored (matching `PanelFileNodeService`).
   Each read checks the opened handle's `fstat` size before and after reading; a
   file that shrinks or grows between chunks ends immediately with `Refused` and

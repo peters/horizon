@@ -289,7 +289,7 @@ fn assert_happy_transfers(subscriber: &SyncSubscriber, idx: &SentFileIndices, sm
         Some(ConversationFileEvent::Finished)
     );
 
-    // Multi-chunk file (600 KiB = 3 chunks).
+    // Multi-chunk file (600 KiB in parts that grow from 64 KiB).
     let h = subscriber
         .request_conversation_file(idx.req(idx.bundle, MAX_CONVERSATION_FILE_BYTES))
         .expect("request multi");
