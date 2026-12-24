@@ -33,7 +33,7 @@ fn composer(pair: &SyncedAway) -> &ComposerWidgetState {
     &pair.away_app.panel_render_caches.conversation_composers[&pair.away_panel_id]
 }
 
-fn sent_inputs(pair: &SyncedAway) -> usize {
+pub(super) fn sent_inputs(pair: &SyncedAway) -> usize {
     let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
     subscriber.input_records().len()
 }
@@ -56,7 +56,7 @@ fn send_north(pair: &mut SyncedAway) {
 }
 
 /// Hold all news from the home back for longer than the delay of the Enter.
-fn slow_link(pair: &mut SyncedAway) {
+pub(super) fn slow_link(pair: &mut SyncedAway) {
     let slow = CustomLinkParams::validated(300, 0, 0.0, None, None, None, None).expect("valid link");
     let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
     subscriber.set_simulated_link(Some(SimulatedLinkRequest::custom(slow)));
@@ -73,7 +73,7 @@ fn finish_enter(pair: &mut SyncedAway) {
 }
 
 /// Run both computers until `done`.
-fn run_until(pair: &mut SyncedAway, what: &str, done: impl Fn(&SyncedAway) -> bool) {
+pub(super) fn run_until(pair: &mut SyncedAway, what: &str, done: impl Fn(&SyncedAway) -> bool) {
     let until = Instant::now() + Duration::from_secs(8);
     while !done(pair) {
         assert!(Instant::now() < until, "waiting for {what}");
@@ -192,9 +192,13 @@ macro_rules! multi_select_screen {
     };
 }
 
+/// The bytes that paint a recorded `screen` over the whole terminal.
+pub(super) fn whole_screen(screen: &str) -> Vec<u8> {
+    format!("\x1b[H\x1b[J{}", screen.replace('\n', "\r\n")).into_bytes()
+}
+
 fn show_question(pair: &mut SyncedAway, screen: &str, text: &str, focus: QuestionFocus) {
-    let ansi = format!("\x1b[H\x1b[J{}", screen.replace('\n', "\r\n"));
-    pair.show_at_home(ansi.as_bytes(), text);
+    pair.show_at_home(&whole_screen(screen), text);
     run_until(pair, "the question on the away device", |pair| {
         matches!(
             pair.away_app.live_panel_agent_state(pair.away_panel_id, pair.t0),

@@ -6,7 +6,10 @@ use egui::Context;
 use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, SUBMIT_ENTER_BYTES};
 use horizon_core::PanelId;
 use horizon_core::sync::SyncInputDispatch;
-use horizon_core::{InterruptDecision, OutgoingPanelAction, active_status_text, classify_interrupt_like_action};
+use horizon_core::{
+    InterruptDecision, OutgoingPanelAction, PanelAgentState, active_question, active_status_text,
+    classify_interrupt_like_action,
+};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -69,6 +72,9 @@ impl HorizonApp {
                 _ => false,
             };
         }
+        if let Some(sent) = self.answer_mirrored_question(write) {
+            return sent;
+        }
         // The files of a Send on a mirrored panel are paths on the home. They name no file of this device, so
         // they must not join the files that this device can read for the panel.
         let files_are_local = !self.sync.is_mirror_panel(write.panel_id);
@@ -85,6 +91,26 @@ impl HorizonApp {
         }
         panel.write_input(write.bytes);
         true
+    }
+
+    /// Send the answer of a question card on a mirrored panel with the name of its question. The home can then refuse
+    /// an answer that arrives late. `None`: `write` is another write.
+    fn answer_mirrored_question(&self, write: &ComposerPtyWrite<'_>) -> Option<bool> {
+        let ComposerAction::AnswerQuestion { option } = write.action else {
+            return None;
+        };
+        if !matches!(write.agent_state, PanelAgentState::QuestionOpen(_)) {
+            return None;
+        }
+        let (node, remote) = self.sync.remote_panel_key(write.panel_id)?;
+        let subscriber = self.sync.subscriber()?;
+        let composer = self.panel_render_caches.conversation_composers.get(&write.panel_id);
+        // The home can publish another question between the paint of the card and this write.
+        let question = active_question(write.current_doc)
+            .filter(|question| composer.is_some_and(|composer| composer.last_card_shows(question)));
+        Some(
+            question.is_some_and(|question| subscriber.answer_question(&node, &remote, question, *option, write.bytes)),
+        )
     }
 
     fn send_mirrored_paste(&mut self, write: &ComposerPtyWrite<'_>, draft: &ComposerDraft) -> bool {
