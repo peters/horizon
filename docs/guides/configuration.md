@@ -10,12 +10,16 @@ build, the program is `target/release/horizon` in the repository folder.
 
 ## Change a setting
 
-1. Press **Ctrl+Shift+Comma**, or **Cmd+Shift+Comma** on macOS. As an alternative,
+1. Push **Ctrl+Shift+Comma**, or **Cmd+Shift+Comma** on macOS. As an alternative,
    select **Menu** and then **Settings**.
+
    Result: The Settings window opens.
+
 2. Select a page.
 3. Change the setting.
+
    Result: The window shows **Unsaved changes, previewing live**.
+
 4. Select **Save**, or select **Revert** to go back to the saved settings.
 
 | Page | Contents |
@@ -245,6 +249,7 @@ automatic mode. The preset must name a different mode:
 2. Find the preset of the agent below `presets`.
 3. Replace the mode in `args`.
 4. Select **Save**.
+
    Result: New panels from this preset start in the mode that you set.
 
 ```yaml

@@ -5,7 +5,7 @@ describes Horizon as it is on `main`. Some functions work on Linux only. Read
 [the platform support](platform-support.md) before you start.
 
 The latest release is v0.2.7 from 2 August 2026. The `main` branch is more
-than 800 commits newer. The release does not have browser panels, Device
+than 2,000 commits newer. The release does not have browser panels, Device
 panels, or Device Sync. Some steps in this guide can also be
 different in the release. To do all procedures in this guide, build from source.
 
@@ -21,11 +21,11 @@ These functions are available:
 | Function | What it does | Platforms | In v0.2.7 |
 |---|---|---|---|
 | Shell panels | A terminal in the workspace directory. | Linux and macOS | Yes |
-| Agent panels | Claude Code, Codex, Grok and other coding agents in a panel. On `main`, agent panels open in Conversation view by default with a **Terminal** tab in the title bar. | Linux and macOS | Yes |
+| Agent panels | Claude Code, Codex, Grok and other coding agents in a panel. On `main`, agent panels open in Conversation view by default with a **Terminal** tab in the title bar. | Linux and macOS | Yes, but not Grok or Agy |
 | Browser panels | Chromium, Firefox or Safari on the board. You and an agent use the same page. | Linux and macOS. Safari on macOS only | No |
 | Device panels | A VNC view of a desktop on this computer or on an SSH host. | Linux and macOS | No |
 | Device Sync | One home runs your work, and away devices show its board over Tailscale. | Linux and macOS | No |
-| Remote Hosts | SSH and VNC panels for your hosts and Tailscale devices. | Linux and macOS | Yes |
+| Remote Hosts | SSH and VNC panels for your hosts and Tailscale devices. | Linux and macOS | SSH only |
 
 ## Select an install route
 
@@ -188,7 +188,7 @@ If the build stops with a missing font, do step 6 again. On Linux, a
 
 On macOS, use Cmd instead of Ctrl in each step of this procedure. A shell
 panel uses the shell in the `SHELL` variable. If `SHELL` is not set, Horizon
-starts `/bin/bash`. See [the platform support](platform-support.md).
+starts `/bin/bash` on Linux and `/bin/zsh` on macOS.
 
 1. Hold Ctrl and double-click an empty area of the board.
 
@@ -220,8 +220,8 @@ starts `/bin/bash`. See [the platform support](platform-support.md).
 
    Result: The board, the layout and the terminal history are the same.
 
-The README lists all keyboard and mouse shortcuts. A shortcut with Ctrl uses
-Cmd on macOS.
+For all shortcuts and mouse actions, see
+[Keyboard and mouse](guides/keyboard-and-mouse.md).
 
 ## Start a project on a home
 
@@ -286,24 +286,32 @@ Keeping access never starts a test or approves an app upload.
 ## Open an agent panel
 
 1. Install the CLI of the agent, for example Claude Code or Codex.
-2. Hold Ctrl and double-click an empty area of the board.
+2. Hold Ctrl (Cmd on macOS) and double-click an empty area of the board.
 3. Select the preset of the agent.
 
    Result: The agent starts in a new panel.
+
+Horizon starts Claude Code, Codex, Grok and Agy in automatic mode if the
+installed version has that mode. In automatic mode, an agent does not ask you
+before each step. To change the mode, see
+[Automatic mode of the agents](guides/configuration.md#automatic-mode-of-the-agents).
 
 ## Open a browser panel
 
 Browser panels need a source build from `main`. The **Browser** preset uses a
 Chromium browser. A usual macOS installation has only Safari.
 
-1. Install Google Chrome, Chromium or Microsoft Edge.
-2. Hold Ctrl and double-click an empty area of the board.
+1. Install Google Chrome, Chromium, Brave or Microsoft Edge.
+2. Hold Ctrl (Cmd on macOS) and double-click an empty area of the board.
 3. Select **Browser**.
 
    Result: A browser panel opens.
 
 Horizon gives the `horizon-browser` MCP tools automatically to Claude Code,
-Codex and Grok panels. On a Linux host or headless `horizon home`, see
+Codex, Agy and Grok panels. For the engines, the sign-ins and the work with an
+agent, see [Browser panels](guides/browser-panels.md).
+
+On a Linux host or headless `horizon home`, see
 [Linux browser WebGL on a private X11 display](guides/linux-browser-webgl.md)
 to enable WebGL 1 and WebGL 2 for local Firefox and Chromium panels.
 
@@ -357,6 +365,10 @@ separate hub without a tailnet, read
 
 ## Get help
 
+- [Keyboard and mouse](guides/keyboard-and-mouse.md)
+- [Configuration](guides/configuration.md)
+- [Browser panels](guides/browser-panels.md)
+- [Remote hosts, machines and Device panels](guides/remote-hosts-and-device-panels.md)
 - [Device Sync](guides/device-sync.md)
 - [Platform support](platform-support.md)
-- [README](../README.md)
+- [Report a problem or ask a question](https://github.com/peters/horizon/issues)

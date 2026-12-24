@@ -11,12 +11,12 @@ have browser panels. To use them, build Horizon from source. See
 2. Hold Ctrl (Cmd on macOS) and double-click an empty area of the board.
 3. Click **Browser**.
 
-   Result: a browser panel opens.
+   Result: A browser panel opens.
 
 4. Type an address in the address bar.
-5. Press Enter.
+5. Push Enter.
 
-You can also press Ctrl+Shift+K (Cmd+Shift+K on macOS) and type `web`. To open a
+You can also push Ctrl+Shift+K (Cmd+Shift+K on macOS) and type `web`. To open a
 page in each new session, add a panel to the `terminals` list of a workspace in
 the settings. The entry needs a `name`, `kind: browser` and the address in
 `command`.
@@ -108,7 +108,7 @@ click **New isolated browser**. To open the same page with the same profile, cli
 2. Tell an agent to use `browser_profile` with the operation `clear` and the
    profile `default`.
 
-   Result: the profile is empty. If a panel still uses it, the tool returns
+   Result: The profile is empty. If a panel still uses it, the tool returns
    `profile_in_use`.
 
 ## Downloads and uploads
@@ -168,7 +168,7 @@ be the proxy.
 5. Click **Save**.
 6. In the route picker of a browser panel, select `build-box (socks5)`.
 
-   Result: the browser starts again at the same address with its own profile.
+   Result: The browser starts again at the same address with its own profile.
    The picker shows `via build-box`.
 
 - A proxy address starts with `socks5://`, `http://` or `https://`. Only Chromium
@@ -197,7 +197,7 @@ connection uses SSH, and `ssh` must connect without a prompt.
    ssh -o BatchMode=yes dev@build-box command -v horizon-browser
    ```
 
-   Result: the command shows the path of the program.
+   Result: The command shows the path of the program.
 
 5. On the remote host, write a host file with the profile `mail`:
 
@@ -226,7 +226,7 @@ connection uses SSH, and `ssh` must connect without a prompt.
 8. Start Horizon again.
 9. Open a browser panel from the **Browser** preset.
 
-   Result: the toolbar shows the SSH target in place of the engine picker.
+   Result: The toolbar shows the SSH target in place of the engine picker.
 
 A panel keeps the host that it started with. **New isolated browser** still opens a
 browser on your computer. **Upload** sends a local file to the page. You can have a
@@ -276,7 +276,7 @@ Linux, you also need a Secret Service, for example `gnome-keyring-daemon`.
 4. Type the access key at `browserstack-key` and click **Save to OS store**.
 5. In **WEB AND APP TESTS**, click **Check access**.
 
-   Result: the card shows **Slots free**. No device starts.
+   Result: The card shows **Slots free**. No device starts.
 
 > **CAUTION:** MAKE SURE THAT YOUR BROWSERSTACK PLAN PERMITS THE SESSION. The next step starts a session that uses the time and the slots of your account.
 
@@ -334,7 +334,7 @@ panel shows **Agent paused** and the reason.
 1. Do the work in the page.
 2. Click the **Done** button ("hand back to agent").
 
-   Result: the agent continues.
+   Result: The agent continues.
 
 The agent waits 15 minutes. It can ask for 1 second to 60 minutes, and it can
 continue a wait that ended.

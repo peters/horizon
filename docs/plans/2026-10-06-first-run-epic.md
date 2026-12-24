@@ -164,9 +164,9 @@ A cloud gives each agent its own disposable machine. The value is as follows:
 - [ ] **2.2 Function cards.** Add a **What can Horizon do?** view. Show one short
       video for each function: browser control, VNC, iOS Simulator, cloud,
       casting and dictation.
-- [ ] **2.3 Shorter README.** Start with the functions and a 60-second video.
-      Move the reference text to STE documents in `docs/`. Write the README in
-      plain, friendly language. The README is not in STE.
+- [x] **2.3 Shorter README.** Start with the functions and an animated GIF.
+      Move the reference text to STE documents in `docs/guides/`. Write the
+      README in plain, friendly language. The README is not in STE.
 
 ### Phase 3: The first cloud in ten minutes
 
