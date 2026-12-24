@@ -1115,6 +1115,25 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   ellipsis. If a complete line cannot fit, no part of it covers the draft.
 - **CV-25** Scroll up during a turn. Result: the view stays. **Jump to live**
   is in view and returns to the end.
+- **CV-299** Check the view after a sent message (`CONV-299`). Use a
+  conversation of several screens.
+  1. Scroll up until **Jump to live** shows. Type a message and press
+     `Enter`.
+     Result: The view moves to the end one time, without a flash. The
+     message and then the reply come into view. **Jump to live** is away.
+  2. Do step 1 again while the agent works, with a draft of 12 lines, and
+     in a mirror on an away device.
+     Result: The same.
+  3. Scroll up. Type text in the input field in **Terminal**, return to
+     **Conversation** and send a different message.
+     Result: Horizon refuses the message, and the view does not move.
+  4. Scroll up. Press `Escape` during a turn. Change the model. Answer a
+     permission card. Answer a question card with typed text.
+     Result: The view does not move because of these actions.
+  5. Scroll up. Type a message. Press the primary button on the text of a
+     message and hold it. Press `Enter`. Release the button after the reply.
+     Result: The view moves to the end. The reply does not move the text
+     while the button is down. After the release, the reply is in view.
 - **CV-25a** From the bottom of a long streaming session, scroll up with one
   mouse-wheel notch and with small touchpad pixel deltas (under 16 points per
   step) while new lines arrive and the 2,000-line parse window slides forward.
@@ -3348,8 +3367,8 @@ board for the run before and the run after.
      Press Enter. The draft stays, with no input at the recipient during
      the break or on reconnection.
   4. Click **Send** once after reconnection. Expect one message and one
-     Enter at the recipient. The panel must stay on the same paragraph.
-     Click **Jump to live**. The new message and its reply each appear once.
+     Enter at the recipient. The view must go to the end (`CONV-299`). The
+     new message and its reply each appear once.
      Repeat at the bottom, where the view should follow the reply.
   5. Ask the recipient to show and withdraw an approval prompt without
      pressing a key. The prompt must be visible in Terminal. The panel
