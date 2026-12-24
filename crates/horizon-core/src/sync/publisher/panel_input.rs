@@ -20,6 +20,7 @@ use horizon_sync_protocol::{
 };
 
 use self::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL};
+use self::message_guard::Reply;
 use super::{SessionCtx, send_payload};
 use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
@@ -853,8 +854,18 @@ pub(super) fn evaluate_panel_input(
     {
         return PanelInputEvaluation::refused(detail);
     }
+    let mut reply_text = None;
     let decision = (oc == InputOutcome::Delivered).then(|| {
-        permission_guard::key(inp, panel, term).or_else(|| message_guard::reply_key(inp, panel, term, held_inputs, now))
+        permission_guard::key(inp, panel, term).or_else(|| {
+            match message_guard::reply(inp, panel, term, held_inputs, now)? {
+                Ok(Reply::OptionKey(key)) => Some(Ok(vec![key])),
+                Ok(Reply::Text(text)) => {
+                    reply_text = Some(text);
+                    None
+                }
+                Err(detail) => Some(Err(detail)),
+            }
+        })
     });
     let bytes = match decision.flatten() {
         Some(Err(detail)) => {
@@ -874,7 +885,9 @@ pub(super) fn evaluate_panel_input(
                 }
                 if let Some(typed) = t.write_counted_input(head) {
                     if let (Some(tail), Some(prompt_id)) = (tail, pid) {
-                        delayed_submit = Some(DelayedEnter::for_reply(inp, prompt_id, t.clone(), typed, tail, now));
+                        let terminal = t.clone();
+                        let enter = DelayedEnter::for_reply(inp, prompt_id, terminal, typed, reply_text, tail, now);
+                        delayed_submit = Some(enter);
                     }
                 } else {
                     oc = InputOutcome::TargetMissing;

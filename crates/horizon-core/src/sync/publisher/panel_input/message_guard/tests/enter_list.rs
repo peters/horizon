@@ -83,7 +83,7 @@ impl Home {
             };
             let handle = self.terminal.sync_handle();
             let typed = handle.input_count();
-            let entry = DelayedEnter::for_reply(&input, "prompt:other:1", handle, typed, b"\r", self.now);
+            let entry = DelayedEnter::for_reply(&input, "prompt:other:1", handle, typed, None, b"\r", self.now);
             self.held.wait_for_enter(entry);
         }
     }

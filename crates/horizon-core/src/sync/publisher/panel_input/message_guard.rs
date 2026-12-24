@@ -289,16 +289,45 @@ pub(super) fn message_refusal(
     Some(refused.to_string())
 }
 
-/// How the reply to a hook prompt goes to the agent. `Ok` has the key of the option that the reply names, and no
-/// Enter follows it. `Err` is the reason when the reply must not go out now. `None`: the home types the text of
-/// the reply and an Enter.
-pub(super) fn reply_key(
+/// How the reply to a hook prompt goes to an agent.
+pub(super) enum Reply {
+    /// The key of the option that the reply names. No Enter follows it.
+    OptionKey(u8),
+    /// The text of the reply and an Enter.
+    Text(ReplyText),
+}
+
+/// The text of a reply that waits for its Enter in a panel with an agent.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ReplyText {
+    /// The question whose own-answer row took the text. Without it, the agent reads the text as a message.
+    answer: Option<OwnAnswer>,
+}
+
+impl ReplyText {
+    /// Whether the Enter still submits this text on the live screen, by the rule for the Enter of a message.
+    pub(super) fn takes_enter(
+        self,
+        panel: &SyncPanelRegistration,
+        terminal: &crate::SyncTerminalHandle,
+        now: Instant,
+    ) -> bool {
+        live_screen(panel, terminal).is_some_and(|(kind, state, _)| {
+            let field = &AgentInputField::Unavailable;
+            verdict(Part::Enter, (kind, state), field, self.answer, now).is_ok()
+        })
+    }
+}
+
+/// How the text reply `input` goes to the agent, or the reason when it must not go out now. `None`: the input is
+/// no text reply, or the panel has no agent.
+pub(super) fn reply(
     input: &ClientInput,
     panel: Option<&SyncPanelRegistration>,
     terminal: Option<&crate::SyncTerminalHandle>,
     held: &HeldPanelInputs,
     now: Instant,
-) -> Option<Result<Vec<u8>, String>> {
+) -> Option<Result<Reply, String>> {
     let Some(ClientInputPayload::PromptAction(action)) = &input.payload else {
         return None;
     };
@@ -311,9 +340,13 @@ pub(super) fn reply_key(
     {
         // There a number is text too.
         if row_takes_text(kind, question) {
-            return None;
+            let answer = Some(OwnAnswer {
+                question,
+                started_at: now,
+            });
+            return Some(Ok(Reply::Text(ReplyText { answer })));
         }
-        let key = option_key(&action.reply_text, question).map(|key| vec![key]);
+        let key = option_key(&action.reply_text, question).map(Reply::OptionKey);
         return Some(key.ok_or_else(|| ComposerError::QuestionRequiresChoice.to_string()));
     }
     let field = if held.messages.field_can_be_old(&input.target_panel_id, now) {
@@ -321,7 +354,8 @@ pub(super) fn reply_key(
     } else {
         field
     };
-    message_refusal((kind, state), &field, now).map(Err)
+    let refusal = message_refusal((kind, state), &field, now);
+    Some(refusal.map_or(Ok(Reply::Text(ReplyText { answer: None })), Err))
 }
 
 /// Whether `part` may go to an agent of `kind` in `state`. Returns the own answer that it belongs to.
