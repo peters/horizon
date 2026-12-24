@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     BoardAction, BoardActionKind, BrowserEngine, BrowserWatchDemand, CAPABILITY_BROWSER_ENGINE_V1,
-    CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1, CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload,
-    DeviceRole, DeviceWatchDemand, EnvelopePayload, InputOutcome, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS,
-    MAX_SYNC_TOTAL_PANELS, PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
+    CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1, CAPABILITY_INPUT_SUBMIT_V1, CAPABILITY_PANEL_RESTART_V1, ClientInput,
+    ClientInputPayload, DeviceRole, DeviceWatchDemand, EnvelopePayload, InputOutcome, InputStatus, LineLogBatch,
+    MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS, PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
 };
 
 use crate::auth::AuthRateLimiter;
@@ -49,6 +49,7 @@ const WAKE_TOKEN: mio::Token = mio::Token(usize::MAX);
 const UNSUPPORTED_BROWSER_ENGINE_DETAIL: &str = "home does not support browser engine choice";
 const UNSUPPORTED_PANEL_RESTART_DETAIL: &str = "home does not support panel restart";
 const UNSUPPORTED_WAITING_QUESTIONS_DETAIL: &str = "home does not open waiting questions";
+const UNSUPPORTED_INPUT_SUBMIT_DETAIL: &str = "home does not take a message and its Enter in one input";
 
 pub(crate) struct HubState {
     pub(crate) store: HubStore,
@@ -869,27 +870,52 @@ fn upsert_bounded_cursors(
     }
 }
 
-/// The capability that a home node must advertise before the hub forwards `inp`
-/// to it, with the detail of the refusal that the device gets otherwise.
-fn required_node_capability(inp: &ClientInput) -> Option<(&'static str, &'static str)> {
+/// The capability that a home node must advertise before the hub forwards an
+/// input to it, and the result that the device gets otherwise.
+struct NodeRequirement {
+    capability: &'static str,
+    outcome: InputOutcome,
+    detail: &'static str,
+}
+
+impl NodeRequirement {
+    const fn or_refused(capability: &'static str, detail: &'static str) -> Self {
+        Self {
+            capability,
+            outcome: InputOutcome::Refused,
+            detail,
+        }
+    }
+}
+
+fn required_node_capability(inp: &ClientInput) -> Option<NodeRequirement> {
     let action = match inp.payload.as_ref() {
         Some(ClientInputPayload::BoardAction(BoardAction { action: Some(action) })) => action,
         Some(ClientInputPayload::OpenWaitingQuestions(_)) => {
-            return Some((
+            return Some(NodeRequirement::or_refused(
                 CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1,
                 UNSUPPORTED_WAITING_QUESTIONS_DETAIL,
             ));
         }
+        // An older home does not know the mark. It would type the text and report it as delivered without the Enter.
+        Some(ClientInputPayload::RawBytes(_)) if inp.submit => {
+            return Some(NodeRequirement {
+                capability: CAPABILITY_INPUT_SUBMIT_V1,
+                outcome: InputOutcome::SubmitUnavailable,
+                detail: UNSUPPORTED_INPUT_SUBMIT_DETAIL,
+            });
+        }
         _ => return None,
     };
-    match action {
+    let (capability, detail) = match action {
         BoardActionKind::CreatePanel(action) if action.browser_engine != BrowserEngine::Unspecified as i32 => {
-            Some((CAPABILITY_BROWSER_ENGINE_V1, UNSUPPORTED_BROWSER_ENGINE_DETAIL))
+            (CAPABILITY_BROWSER_ENGINE_V1, UNSUPPORTED_BROWSER_ENGINE_DETAIL)
         }
-        BoardActionKind::SetBrowserEngine(_) => Some((CAPABILITY_BROWSER_ENGINE_V1, UNSUPPORTED_BROWSER_ENGINE_DETAIL)),
-        BoardActionKind::RestartPanel(_) => Some((CAPABILITY_PANEL_RESTART_V1, UNSUPPORTED_PANEL_RESTART_DETAIL)),
-        _ => None,
-    }
+        BoardActionKind::SetBrowserEngine(_) => (CAPABILITY_BROWSER_ENGINE_V1, UNSUPPORTED_BROWSER_ENGINE_DETAIL),
+        BoardActionKind::RestartPanel(_) => (CAPABILITY_PANEL_RESTART_V1, UNSUPPORTED_PANEL_RESTART_DETAIL),
+        _ => return None,
+    };
+    Some(NodeRequirement::or_refused(capability, detail))
 }
 
 pub(crate) fn dispatch_pending_inputs_to_node(st: &mut HubState, node_id: &str, now_ms: u64) {
@@ -904,17 +930,17 @@ pub(crate) fn dispatch_pending_inputs_to_node(st: &mut HubState, node_id: &str, 
         return;
     };
     for inp in pending {
-        let unsupported = required_node_capability(&inp).filter(|(capability, _)| {
+        let unsupported = required_node_capability(&inp).filter(|required| {
             st.sessions
                 .get(&cid)
-                .is_none_or(|slot| !slot.capabilities.contains(*capability))
+                .is_none_or(|slot| !slot.capabilities.contains(required.capability))
         });
-        if let Some((_, detail)) = unsupported {
+        if let Some(required) = unsupported {
             let status = InputStatus {
                 device_id: inp.device_id,
                 input_seq: inp.input_seq,
-                outcome: InputOutcome::Refused as i32,
-                detail: detail.into(),
+                outcome: required.outcome as i32,
+                detail: required.detail.into(),
             };
             if let Ok(Some(recorded)) = st.store.record_input_status(node_id, &status) {
                 offer_status_to_device(st, &recorded);
