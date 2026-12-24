@@ -4,6 +4,10 @@
 //! subscriber that redeems the code with [`start_away_pair`], wait until
 //! [`away_pair_progress`] reports a redeemed token, and then record the home with
 //! [`apply_away_pair`]. The caller persists the settings and the token.
+//!
+//! The name of the home does not delay the pairing. When the home does not answer
+//! the name probe in time, its address is the name, and [`late_home_name`] takes
+//! the name from the first board of the home.
 
 use std::net::{SocketAddr, ToSocketAddrs as _};
 use std::path::Path;
@@ -12,8 +16,8 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 use super::{
-    MAX_LABEL_CHARS, SavedHome, SyncDeviceRole, SyncRole, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
-    normalize_home_ws_url, probe_home_endpoint, sanitize_label,
+    MAX_LABEL_CHARS, SavedHome, SyncBoardSummary, SyncDeviceRole, SyncRole, SyncSubscriber, SyncSubscriberAuth,
+    SyncSubscriberConfig, normalize_home_ws_url, probe_home_endpoint, sanitize_label,
 };
 use crate::config::DeviceMirrorConfig;
 use crate::{Config, SyncConfig};
@@ -76,7 +80,7 @@ impl AwayPairRequest {
             cleaned_dev
         };
         let (initial_name, fallback_addr) = target.discovered.map_or_else(
-            || (host_display_label(target.address), None),
+            || (host_display_label(&ws_url), None),
             |(name, addr)| (name.to_string(), Some(addr)),
         );
         Ok(Self {
@@ -97,6 +101,8 @@ pub struct AwayPairEndpoint {
     pub home_id: String,
     pub ws_url: String,
     pub resolved_name: String,
+    /// `false` when `resolved_name` is only the label of the address.
+    pub name_from_home: bool,
 }
 
 /// Poll and reconnect intervals of an away subscriber.
@@ -129,11 +135,11 @@ pub fn start_away_pair(
     timing: AwaySubscriberTiming,
 ) -> (Option<SyncSubscriber>, AwayPairEndpoint, Option<String>) {
     let (ws_url, home_id) = resolve_pair_endpoint(&req.ws_url, &req.home_id, req.fallback_addr);
-    let resolved_name = if req.name_from_discovery {
-        req.initial_name.clone()
-    } else {
-        probe_ws_home_name(&ws_url).unwrap_or_else(|| req.initial_name.clone())
-    };
+    let probed_name = (!req.name_from_discovery)
+        .then(|| probe_ws_home_name(&ws_url))
+        .flatten();
+    let name_from_home = req.name_from_discovery || probed_name.is_some();
+    let resolved_name = probed_name.unwrap_or_else(|| req.initial_name.clone());
     let (_, did, _) = cfg.sync.effective_identity();
     let auth = SyncSubscriberAuth::pairing_code(req.code.trim_ascii());
     let id = (did.as_str(), home_id.as_str(), req.device_name.as_str());
@@ -144,6 +150,7 @@ pub fn start_away_pair(
         home_id,
         ws_url,
         resolved_name,
+        name_from_home,
     };
     match started {
         Ok(sub) => (Some(sub), endpoint, None),
@@ -187,6 +194,7 @@ pub fn away_pair_progress(sub: &SyncSubscriber) -> AwayPairProgress {
 
 /// Record a redeemed pairing in `sync`: save the home, select it, take the
 /// granted role, enable sync as an away device, and fix the node and device IDs.
+/// An address never replaces the name that a saved home already has.
 ///
 /// # Errors
 ///
@@ -201,9 +209,13 @@ pub fn apply_away_pair(
     now_ms: u64,
 ) -> crate::Result<()> {
     let home_id = endpoint.home_id.clone();
+    let known_name = sync
+        .find_home(&home_id)
+        .filter(|_| !endpoint.name_from_home)
+        .map(|home| home.name.clone());
     let saved = SavedHome {
         id: endpoint.home_id,
-        name: endpoint.resolved_name,
+        name: known_name.unwrap_or(endpoint.resolved_name),
         address: endpoint.ws_url,
         role: SyncRole::from_device_role(granted),
         paired_at_ms: now_ms,
@@ -222,6 +234,22 @@ pub fn apply_away_pair(
     let _ = sync.select_active_home(&home_id, now_ms);
     sync.set_device_role(granted);
     Ok(())
+}
+
+/// The name that the board of a home gives, when `home` still has the label of its
+/// address as its name. `None` when `home` has another name, or when the board does
+/// not name exactly one node other than `local_node_id`.
+#[must_use]
+pub fn late_home_name(home: &SavedHome, local_node_id: &str, board: &SyncBoardSummary) -> Option<String> {
+    if home.name != host_display_label(&home.address) {
+        return None;
+    }
+    let mut remote_nodes = board.nodes.iter().filter(|node| node.node_id != local_node_id);
+    let (Some(node), None) = (remote_nodes.next(), remote_nodes.next()) else {
+        return None;
+    };
+    let name = sanitize_label(&node.display_name, MAX_LABEL_CHARS);
+    (!name.is_empty() && name != home.name).then_some(name)
 }
 
 /// A message for a person from a raw away connection error.
@@ -298,6 +326,7 @@ pub fn host_display_label(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::SyncNodeSummary;
     use super::*;
     use crate::config::DeviceMirrorVideoCodec;
 
@@ -376,6 +405,7 @@ mod tests {
             home_id: SavedHome::id_for_address(&ws_url).expect("id"),
             ws_url,
             resolved_name: "studio".into(),
+            name_from_home: true,
         };
         let home_id = endpoint.home_id.clone();
         apply_away_pair(
@@ -394,6 +424,85 @@ mod tests {
         assert_eq!((home.name.as_str(), home.paired_at_ms), ("studio", 1_000));
         assert_eq!(home.role, SyncRole::from_device_role(SyncDeviceRole::ViewAndApprove));
         assert_eq!(sync.role, SyncRole::from_device_role(SyncDeviceRole::ViewAndApprove));
+    }
+
+    fn board(names: &[(&str, &str)]) -> SyncBoardSummary {
+        let nodes = names.iter().map(|(node_id, name)| SyncNodeSummary {
+            node_id: (*node_id).into(),
+            display_name: (*name).into(),
+            ..Default::default()
+        });
+        SyncBoardSummary {
+            nodes: nodes.collect(),
+            ..Default::default()
+        }
+    }
+
+    fn saved_home(name: &str) -> SavedHome {
+        SavedHome {
+            id: "home".into(),
+            name: name.into(),
+            address: "ws://studio.example.ts.net:7443/sync".into(),
+            role: SyncRole::Full,
+            paired_at_ms: 1,
+            last_used_ms: 1,
+        }
+    }
+
+    #[test]
+    fn late_home_name_replaces_only_the_label_of_the_address() {
+        let named = board(&[("away", "Laptop"), ("home", "Studio Mac")]);
+        assert_eq!(
+            late_home_name(&saved_home("studio"), "away", &named).as_deref(),
+            Some("Studio Mac")
+        );
+        assert_eq!(late_home_name(&saved_home("My desk"), "away", &named), None);
+    }
+
+    #[test]
+    fn late_home_name_needs_one_home_with_a_usable_name() {
+        for nodes in [
+            &[][..],
+            &[("away", "Laptop")],
+            &[("home", " \u{7}\n")],
+            &[("home", "studio")],
+            &[("home", "Studio Mac"), ("other", "Garden")],
+        ] {
+            assert_eq!(
+                late_home_name(&saved_home("studio"), "away", &board(nodes)),
+                None,
+                "{nodes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn late_home_name_is_short_plain_text() {
+        let raw = format!("\u{1b}[31mStudio\u{7}\n{}", "x".repeat(MAX_LABEL_CHARS * 2));
+        let name = late_home_name(&saved_home("studio"), "away", &board(&[("home", &raw)])).expect("name");
+        assert_eq!(name, sanitize_label(&raw, MAX_LABEL_CHARS));
+        assert!(name.chars().count() <= MAX_LABEL_CHARS);
+        assert!(!name.contains(char::is_control), "{name:?}");
+    }
+
+    #[test]
+    fn a_second_pairing_never_replaces_a_name_with_the_address() {
+        let ws_url = normalize_home_ws_url("studio.example.ts.net:7443").expect("url");
+        let pair = |sync: &mut SyncConfig, name: &str, name_from_home| {
+            let endpoint = AwayPairEndpoint {
+                home_id: SavedHome::id_for_address(&ws_url).expect("id"),
+                ws_url: ws_url.clone(),
+                resolved_name: name.into(),
+                name_from_home,
+            };
+            apply_away_pair(sync, endpoint, "laptop".into(), SyncDeviceRole::Full, 1_000).expect("apply");
+            sync.active_home().expect("active home").name.clone()
+        };
+        let mut sync = SyncConfig::default();
+        assert_eq!(pair(&mut sync, "studio", false), "studio");
+        assert_eq!(pair(&mut sync, "Studio Mac", true), "Studio Mac");
+        assert_eq!(pair(&mut sync, "studio", false), "Studio Mac");
+        assert_eq!(pair(&mut sync, "studio", true), "studio");
     }
 
     #[test]

@@ -7,13 +7,12 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 pub(in crate::app) use horizon_core::sync::AwayPairRequest;
-pub(in crate::app::sync) use horizon_core::sync::host_display_label;
 use horizon_core::sync::{
     AwayPairEndpoint, AwayPairProgress, AwayPairTarget, AwaySubscriberTiming, DEFAULT_PROBE_TIMEOUT,
-    DEFAULT_SYNC_DISCOVERY_PORT, DiscoveredHome, MAX_LABEL_CHARS, MAX_SAVED_HOMES, PairingLink, ParsedPairingInput,
-    SavedHome, SyncBoardSummary, SyncHomeDiscovery, SyncMode, SyncSubscriber, SyncSubscriberAuth, apply_away_pair,
-    away_pair_progress, away_subscriber_config, friendly_away_error, normalize_home_ws_url, parse_pairing_input,
-    probe_ws_home_name, sanitize_label,
+    DEFAULT_SYNC_DISCOVERY_PORT, DiscoveredHome, MAX_SAVED_HOMES, PairingLink, ParsedPairingInput, SavedHome,
+    SyncBoardSummary, SyncHomeDiscovery, SyncMode, SyncSubscriber, SyncSubscriberAuth, apply_away_pair,
+    away_pair_progress, away_subscriber_config, friendly_away_error, late_home_name, normalize_home_ws_url,
+    parse_pairing_input, probe_ws_home_name,
 };
 use horizon_core::{Config, current_unix_millis};
 use zeroize::Zeroizing;
@@ -350,6 +349,7 @@ impl HorizonApp {
                 home_id: req.home_id.clone(),
                 ws_url: req.ws_url.clone(),
                 resolved_name: req.initial_name.clone(),
+                name_from_home: req.name_from_discovery,
             },
             device_name: req.device_name.clone(),
         });
@@ -494,20 +494,13 @@ impl HorizonApp {
         if self.template_config.sync.mode != SyncMode::Away {
             return;
         }
-        let mut remote_nodes = sum.nodes.iter().filter(|n| n.node_id != local_nid);
-        let (Some(node), None) = (remote_nodes.next(), remote_nodes.next()) else {
+        let home = self.template_config.sync.active_home();
+        let Some(name) = home.and_then(|home| late_home_name(home, local_nid, sum)) else {
             return;
         };
-        let remote_label = sanitize_label(&node.display_name, MAX_LABEL_CHARS);
-        let Some(home) = self.template_config.sync.active_home() else {
-            return;
-        };
-        if remote_label.is_empty() || home.name == remote_label || home.name != host_display_label(&home.address) {
-            return;
-        }
         let mut next = self.template_config.clone();
         if let Some(active) = next.sync.active_home_mut() {
-            active.name = remote_label;
+            active.name = name;
         }
         (self.sync.cfg_gen.1, self.template_config) = (Some(next.sync.fingerprint()), next.clone());
         self.settings_io.save_config(self.config_path.clone(), next);

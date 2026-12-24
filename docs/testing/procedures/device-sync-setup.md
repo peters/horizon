@@ -258,6 +258,15 @@ separate-hub upgrade continuity (`SYNC-53`), and `horizon home join` (`SYNC-47`)
    home board, as after **Pair & Connect** (`SYNC-47`). Do this step on Linux
    and on macOS.
 
+7. Do steps 1 and 2 again with a third private away `HORIZON_HOME` and a link
+   where an answer takes more than 300 ms. To make the link on one computer, run `cargo nextest run -p horizon-ui -- weak_link join_keeps_the_address`
+   instead.
+
+   Result: The command prints `Paired ssh-laptop with <address> (Full access).`
+   It then prints `The name of the home is <name>.` in less than five seconds.
+   The settings contain the name. When the home gives no name, the command
+   succeeds and the address stays as the name.
+
 ### 6.8 SETUP-09 — Pair a device again that the home holds (`SYNC-68`)
 
 > **CAUTION:** THIS TASK REVOKES A DEVICE AND READS A TOKEN FILE. Use only the

@@ -55,7 +55,7 @@ pub use self::agent_models::{AgentModelCache, AgentModelReader, MODEL_SWITCH_KIN
 pub use self::away_pair::{
     AwayPairEndpoint, AwayPairError, AwayPairProgress, AwayPairRequest, AwayPairTarget, AwaySubscriberTiming,
     apply_away_pair, away_pair_progress, away_subscriber_config, friendly_away_error, host_display_label,
-    probe_ws_home_name, start_away_pair,
+    late_home_name, probe_ws_home_name, start_away_pair,
 };
 pub use self::browser::{
     AwayBrowserPicture, AwayJpegReason, BrowserPictureFormat, HomeBrowserPicture, HomeJpegReason, HomePanelPicture,

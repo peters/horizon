@@ -590,6 +590,11 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
   home.
 - The command waits at most 30 seconds for the home to accept the code. It
   never prints the code or the token.
+- On a slow link, the command first shows the address as the name of the home.
+  The pairing is then saved. The command waits at most five more seconds for the
+  name and prints `The name of the home is <name>.` If no name comes, the
+  pairing is still complete, and Horizon sets the name later. Do not pair again
+  for the name.
 - When the device is already paired with that home address, the command
   stops. Add `--replace` to pair the device again with a new code, for
   example after a revoke or when the home was set up again. The home then

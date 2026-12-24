@@ -504,8 +504,12 @@ code candidate on the home listeners is untrusted input.
   same settings, when the settings make this computer a home, when the device is
   already paired with that home, or when the saved homes are full. It waits at
   most 30 seconds, prints no token or code, and writes the token before the
-  settings. When the settings write fails, it deletes the token again. It does
-  not protect the link or code in the shell history or the process list; the
+  settings. When the settings write fails, it deletes the token again. When the
+  home did not give its name in time, the command waits at most five more seconds
+  for the board. It then changes only the name in the settings, and only if no
+  window uses them. The name is untrusted text: `late_home_name` removes the
+  control characters and limits it to 128 characters, as for each other label.
+  The command does not protect the link or code in the shell history or the process list; the
   code stays single-use and stops after 10 minutes.
 - **`horizon home stop` leaves no kept agent program.** When
   `features.keep_agents_through_restart` is on, the holders of the agent panels

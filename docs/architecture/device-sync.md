@@ -338,6 +338,17 @@ and writes the same settings and home token (`SYNC-47`). It stops when a window
 or a home uses the same `HORIZON_HOME`, because the window would write over the
 settings.
 
+A pairing asks the home for its name one time and waits at most 300 ms, so that
+a slow link does not delay it. When no answer comes in that time, the address is
+the name. The board of the home then gives the name, because each away device
+gets the board after the connection. `late_home_name` is the one rule for the
+window and for `horizon home join`. It replaces only the label of the address,
+and only when the board names one other computer. The command first saves the
+pairing. Then it waits at most five seconds for the board. If no name comes, the
+address stays and the pairing is complete. A second pairing without an answer
+keeps the saved name. A second pairing with an answer takes the name that the
+home gives, because the settings do not record who chose the old name.
+
 ### 7. Opt-in panel file fetch with home-side checks
 
 An away device with the **Full access** role can fetch a PNG, JPEG, GIF, WebP,
@@ -3600,6 +3611,7 @@ on an isolated Linux or macOS desktop with two test homes. Run
 |---|---|---|
 | Confirm the destination (`SYNC-47`) | A local or mirrored link shows the address without the code. The home sees no device until confirmation. Escape cancels the invitation. | `terminal_click_confirms_before_pairing_from_idle_or_a_mirror`, `paste_replaces_partial_input_and_escape_discards_the_invitation` |
 | Keep the address (`SYNC-47`) | A discovery refresh cannot change the home in a pasted link. An invalid link makes no request. | `pasted_link_keeps_its_endpoint_when_discovery_refreshes`, `invalid_paste_consumes_neither_the_old_code_nor_a_new_one` |
+| Name of the home (`SYNC-47`) | On a link where an answer takes 400 ms, the name of the home replaces the address after the pairing. The address stays if the home gives no name or if the board names two other computers. A chosen name stays. The name is plain text of at most 128 characters. | `join_over_a_weak_link_saves_the_name_that_the_home_board_gives`, `join_keeps_the_address_when_the_home_never_gives_a_name`, `a_late_name_changes_neither_a_chosen_name_nor_the_settings_of_an_open_window`, `pairing_over_a_weak_link_replaces_the_address_with_the_name_of_the_home`, `late_home_name` and `a_second_pairing_never_replaces_a_name_with_the_address` in `horizon-core` |
 | Select the live board (`SYNC-49`) | The new board opens even if it has no workspaces. A refused code leaves the previous home available. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, [AWAY-LINK](../testing/procedures/sync-away-screens.md#68-away-link--confirm-a-link-and-open-the-correct-board) |
 | Report success (`SYNC-50`) | The green message names the connected home for five seconds. It clears on a switch. It does not appear if the token write fails. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, `pairing_again_uses_the_new_role_once_and_leaving_the_board_clears_the_message`, `no_green_confirmation_when_the_home_token_cannot_be_saved` |
 | Keep feedback visible (`SYNC-50`) | A previous notice cannot hide the new message. A name of 128 characters and **Dismiss** fit next to the sidebar at 800 × 600. | `pasted_link_selects_its_live_empty_board_and_hides_local_work`, `pairing_feedback_fits_beside_the_sidebar_with_a_long_home_name` |
