@@ -12,7 +12,7 @@ use horizon_hub::{HubConfig, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
     CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
     DeviceRole, EnvelopePayload, Hello, PROTOCOL_VERSION, PanelFileChunk, PanelFileDiscard, PanelFileDiscardOutcome,
-    PanelFileOutcome, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope, upload_reply,
+    PanelFileOutcome, Ping, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope, upload_reply,
 };
 use tempfile::TempDir;
 use tungstenite::Message;
@@ -679,95 +679,87 @@ fn sync_discard_final_chunk_disconnect_deletes_saved_file() {
     assert_eq!(fs::read_dir(&upload_dir).expect("dir").count(), 0);
 }
 
-#[test]
-fn sync_discard_final_chunk_timeout_and_node_offline() {
-    let tmp = TempDir::new().expect("tmp");
-    let mut cfg = HubConfig::new(
-        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-        tmp.path().join("hub.sqlite"),
-    );
-    cfg.panel_file_timeout = Duration::from_millis(250);
-    cfg.flush_interval = Duration::from_millis(40);
-    cfg.panel_file_max_requests_per_window = 32;
-    let hub = start_hub(&cfg).expect("hub");
-    let url = format!("ws://{}/sync", hub.local_addr());
+/// A hub, an away device and a home. The home holds the complete upload 80 without an answer, and
+/// the away device discards that upload with request 81.
+struct UnansweredDiscard {
+    away: TransferSocket,
+    node: TransferSocket,
+    _hub: horizon_hub::HubHandle,
+    _tmp: TempDir,
+}
 
-    let (mut away, _) = connect_ws_with_caps(
-        &hub,
-        &url,
-        "dev-to-away",
-        "",
-        DeviceRole::Full,
-        &[CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1],
-    );
-    let (mut node, _) = connect_ws_with_caps(
-        &hub,
-        &url,
-        "dev-to-node",
-        "node-to",
-        DeviceRole::Full,
-        &[CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1],
-    );
+impl UnansweredDiscard {
+    /// `limit` is the time after which the hub ends an unanswered request.
+    fn start(limit: Duration) -> Self {
+        let tmp = TempDir::new().expect("tmp");
+        let mut cfg = HubConfig::new(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            tmp.path().join("hub.sqlite"),
+        );
+        cfg.panel_file_timeout = limit;
+        cfg.flush_interval = Duration::from_millis(40);
+        let hub = start_hub(&cfg).expect("hub");
+        let url = format!("ws://{}/sync", hub.local_addr());
+        let caps = [CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1];
+        let (mut away, _) = connect_ws_with_caps(&hub, &url, "dev-to-away", "", DeviceRole::Full, &caps);
+        let (mut node, _) = connect_ws_with_caps(&hub, &url, "dev-to-node", "node-to", DeviceRole::Full, &caps);
 
-    // 1. Timeout while waiting for final upload reply in cancel-pending state.
-    let bytes = b"\x89PNG\r\n\x1a\ntimeout-body";
-    send_frame(
-        &mut away,
-        EnvelopePayload::PanelFileUpload(png_chunk("node-to", 80, bytes, bytes.len() as u64, true)),
-    );
-    let _ = read_matching(&mut node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)));
-    send_frame(
-        &mut away,
-        EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
-            node_id: "node-to".into(),
-            panel_id: "panel-1".into(),
-            request_id: 81,
-            saved_path: String::new(),
-            upload_request_id: 80,
-        }),
-    );
-    let EnvelopePayload::PanelFileDiscardReply(to_reply) = read_matching(&mut away, |p| {
+        let bytes = b"\x89PNG\r\n\x1a\nfinal-body";
+        send_frame(
+            &mut away,
+            EnvelopePayload::PanelFileUpload(png_chunk("node-to", 80, bytes, bytes.len() as u64, true)),
+        );
+        let _ = read_matching(&mut node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)));
+        send_frame(
+            &mut away,
+            EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
+                node_id: "node-to".into(),
+                panel_id: "panel-1".into(),
+                request_id: 81,
+                saved_path: String::new(),
+                upload_request_id: 80,
+            }),
+        );
+        Self {
+            away,
+            node,
+            _hub: hub,
+            _tmp: tmp,
+        }
+    }
+}
+
+/// Checks that the away device gets `outcome` for discard 81 and no answer for the upload.
+fn assert_discard_outcome(away: &mut TransferSocket, outcome: PanelFileDiscardOutcome) {
+    let EnvelopePayload::PanelFileDiscardReply(reply) = read_matching(away, |p| {
         assert!(!matches!(p, EnvelopePayload::PanelFileUploadReply(_)));
         matches!(p, EnvelopePayload::PanelFileDiscardReply(_))
     }) else {
         unreachable!();
     };
-    assert_eq!(
-        (to_reply.request_id, to_reply.outcome),
-        (81, PanelFileDiscardOutcome::TimedOut as i32)
-    );
+    assert_eq!((reply.request_id, reply.outcome), (81, outcome as i32));
+}
 
-    // 2. Home goes offline while waiting for final upload reply in cancel-pending state.
-    send_frame(
-        &mut away,
-        EnvelopePayload::PanelFileUpload(png_chunk("node-to", 82, bytes, bytes.len() as u64, true)),
-    );
-    let _ = read_matching(&mut node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)));
-    send_frame(
-        &mut away,
-        EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
-            node_id: "node-to".into(),
-            panel_id: "panel-1".into(),
-            request_id: 83,
-            saved_path: String::new(),
-            upload_request_id: 82,
-        }),
-    );
-    assert_no_matching_within(&mut node, Duration::from_millis(60), |p| {
+#[test]
+fn sync_discard_final_chunk_timeout() {
+    // The discard must reach the hub before this limit, or the upload ends first.
+    let mut discard = UnansweredDiscard::start(Duration::from_secs(1));
+    assert_discard_outcome(&mut discard.away, PanelFileDiscardOutcome::TimedOut);
+}
+
+#[test]
+fn sync_discard_final_chunk_node_offline() {
+    // The limit is longer than the read timeout of the sockets, so it cannot give the outcome.
+    let mut discard = UnansweredDiscard::start(Duration::from_secs(30));
+    // The hub reads a connection in order, so its answer to a ping shows that it has the discard.
+    send_frame(&mut discard.away, EnvelopePayload::Ping(Ping { seq: 1, sent_at_ms: 1 }));
+    let _ = read_matching(&mut discard.away, |p| matches!(p, EnvelopePayload::Pong(_)));
+    assert_no_matching_within(&mut discard.node, Duration::from_millis(60), |p| {
         matches!(p, EnvelopePayload::PanelFileDiscard(_))
     });
-    let _ = node.close(None);
-    drop(node);
-    let EnvelopePayload::PanelFileDiscardReply(off_reply) = read_matching(&mut away, |p| {
-        assert!(!matches!(p, EnvelopePayload::PanelFileUploadReply(_)));
-        matches!(p, EnvelopePayload::PanelFileDiscardReply(_))
-    }) else {
-        unreachable!();
-    };
-    assert_eq!(
-        (off_reply.request_id, off_reply.outcome),
-        (83, PanelFileDiscardOutcome::Unavailable as i32)
-    );
+    let _ = discard.node.close(None);
+    drop(discard.node);
+    assert_discard_outcome(&mut discard.away, PanelFileDiscardOutcome::Unavailable);
 }
 
 #[test]
