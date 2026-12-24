@@ -3435,6 +3435,24 @@ board for the run before and the run after.
      link.
      Result: the panel shows `Home offline. Check the connection.` in place of
      `Full-screen app`. Connect the link again: `Full-screen app` returns.
+- **CV-302** Keep the place while the link gives no answer. Use an isolated
+  home with a conversation of 600 numbered turns and an isolated away window.
+  Connect them through the test link of `horizon-netsim`.
+  1. Scroll up until turn 421 is at the top of the view. Stop the process of
+     the test link with `kill -STOP` and wait 45 seconds.
+     Result: the sign `Home offline. Check the connection.` shows. Turn 421
+     stays at its position. The terminal and the last turn do not show.
+  2. Continue the process with `kill -CONT`.
+     Result: the sign goes. Turn 421 does not move.
+  3. Click **Jump to live**. Scroll up quickly until
+     **Loading earlier messages…** shows. Stop the process of the test link
+     immediately and wait 45 seconds.
+     Result: a status row about earlier messages stays in the view. The view
+     does not go to the last turn.
+  4. Continue the process. Do not use the mouse or the keyboard.
+     Result: the older messages show without input.
+  5. Run `cargo nextest run -p horizon-core -p horizon-ui -- sync_silent_link_ sync_offline_reader_`.
+     Result: all tests pass.
 - **CV-61** Send a message at the home workstation. Result: the away device
   shows the new blocks. The trace of the away device shows only changed
   blocks.

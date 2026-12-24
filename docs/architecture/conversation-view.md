@@ -2550,6 +2550,14 @@ the single S3 scroll-anchor path (`CONV-69`):
   connection or a change to the document ends this use. The normal restore
   then applies. See [the sync decision](device-sync.md).
 
+  A dead link can accept the connection of a retry and then give no answer
+  (`CONV-302`). This retry is part of the same break, so the kept document
+  stays. Without this rule, the panel went to the end of the conversation
+  after the first retry. When the view is above the loaded text, the row
+  `"Scroll up for earlier messages"` stays there, because an empty panel
+  looks like a lost conversation. The view asks for the older page after the
+  return, without input. Limit: the row cannot load a page during the break.
+
   The kept conversation can look live. Thus the panel shows the sign
   `Home offline. Check the connection.` for the whole break. A narrow
   panel shows a shorter form. The sign is in the title area and does not
@@ -6642,6 +6650,11 @@ Focus reports at a change of view (`CONV-03`):
   `tab_click_in_the_focused_panel_sends_no_focus_report`.
 - Real window: `CV-02` in
   [the conversation view procedure](../testing/procedures/conversation-view.md).
+
+For `CONV-302`, run `cargo nextest run -p horizon-core -p horizon-ui -- sync_silent_link_ sync_offline_reader_`
+and [CV-302](../testing/procedures/conversation-view.md). The test link accepts a
+retry and does not answer. The place must hold, and the older page must load
+after the return. As the boundary case, a refusal must end the kept document.
 
 For `CONV-111`, run `sync_offline_reader_keeps_the_painted_older_page_until_unsubscribed`.
 The same earlier reply lines stay on screen during the interruption and leave

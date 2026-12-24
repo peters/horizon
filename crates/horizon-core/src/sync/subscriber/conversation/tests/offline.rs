@@ -1,5 +1,6 @@
 //! Retained text belongs to the last live subscription, never to the next handshake.
 
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -7,10 +8,12 @@ use horizon_sync_protocol::{
     Attention, BoardSummary, ConversationDelta, DeviceRole, NodeSummary, PanelSummary, RetentionPolicy,
 };
 
-use super::super::super::{SharedSub, SubscriberMem, SyncError, SyncSubscriber, connection, record_connect_error};
+use super::super::super::{
+    SharedSub, SubConnectOpts, SubscriberMem, SyncError, SyncSubscriber, connection, record_connect_error,
+};
 use super::{history_ready_state, history_requests, make_older_page};
-use crate::sync::SyncConnectionFailure;
 use crate::sync::conversation::DeltaApplyOutcome;
+use crate::sync::{SyncConnectionFailure, SyncSubscriberAuth, SyncSubscriberConfig, connect_sub_ws};
 
 const NODE: &str = "node-home";
 const PANEL: &str = "pa-1";
@@ -124,6 +127,39 @@ fn sync_offline_reader_stays_closed_after_refusal_and_retry() {
     assert!(
         sub.offline_conversation_history(NODE, PANEL, session, DeviceRole::Full)
             .is_none()
+    );
+}
+
+/// A dead link can still accept the TCP connection of a retry. Nothing answers the handshake.
+#[test]
+fn sync_offline_reader_survives_a_retry_that_gets_no_answer() {
+    let (sub, session) = with_page();
+    let silent = TcpListener::bind("127.0.0.1:0").expect("silent home");
+    let folder = tempfile::tempdir().expect("cache folder");
+    let mut cfg = SyncSubscriberConfig::new(
+        &format!("ws://{}/sync", silent.local_addr().expect("address")),
+        SyncSubscriberAuth::bearer("synthetic"),
+        folder.path().join("away.db"),
+        "dev-away",
+        "Away",
+        DeviceRole::Full,
+    );
+    cfg.hello_timeout = Duration::from_millis(100);
+    let opts = SubConnectOpts {
+        known: "",
+        browser_video: false,
+        simulated_link: None,
+        client_instance: Default::default(),
+        connect_number: 1,
+    };
+    let Err(err) = connect_sub_ws(&mut cfg, opts, &mut None) else {
+        panic!("a silent home cannot complete the handshake");
+    };
+    assert!(!record_connect_error(&sub.0, &err, false));
+    assert_eq!(sub.last_failure(), Some(SyncConnectionFailure::Unreachable), "{err}");
+    assert!(
+        sub.offline_conversation_history(NODE, PANEL, session, DeviceRole::Full)
+            .is_some()
     );
 }
 

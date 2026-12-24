@@ -2014,7 +2014,8 @@ Until reconnection, the subscriber may supply that exact document
 for the same role, node and panel. It must still belong to the subscription.
 The last board must list the source as online. A board reporting that
 the source went offline ends this display. So does a stop, a refusal,
-an ended panel, a new board session or a different document. A retry cannot restore a rejected session. The view
+an ended panel, a new board session or a different document. A retry that gets
+no answer is not a refusal and does not end it (`CONV-302`). A retry cannot restore a rejected session. The view
 does not restore a permission prompt or a download from the document. An open question
 stays with its card, and the card takes no answer (decision 46).
 The rule changes no capabilities and sends no input. Text selection and

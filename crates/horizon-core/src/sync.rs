@@ -938,8 +938,9 @@ fn map_ws_handshake_error(
         },
         tungstenite::HandshakeError::Failure(WsErr::Io(io)) => SyncPublisherError::Io(io),
         tungstenite::HandshakeError::Failure(other) => SyncPublisherError::WebSocket(Box::new(other)),
+        // The socket blocks, so only its time limit interrupts the handshake.
         tungstenite::HandshakeError::Interrupted(_) => {
-            SyncPublisherError::Handshake("websocket handshake interrupted".into())
+            SyncPublisherError::Handshake("timed out waiting for the websocket handshake".into())
         }
     }
 }
