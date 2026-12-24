@@ -4201,8 +4201,8 @@ board for the run before and the run after.
      available.
   6. Delete the folder `/tmp/not-here`.
 
-- **CV-196** Check the report of a finished agent (`CONV-195`).
-  1. Run `cargo nextest run --locked -p horizon-conversation --test agent_reports --test program_notices`.
+- **CV-196** Check the report of a finished agent (`CONV-195`, `CONV-196`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test agent_reports --test program_notices --test wrapped_continuation`.
      Result: all tests pass.
   2. Run `cargo nextest run --locked -p horizon-sync-protocol --test conversation_agent_report`.
      Result: all tests pass.

@@ -2559,6 +2559,16 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   shows the rows of a report as one paragraph, because the event has no row
   breaks. An older client shows the event as a tool call. The words are the
   English text of Claude Code 2.1.358, and the light theme was not recorded.
+- **Text below a lane line starts its own row (`reader/wrap.rs`, `CONV-196`).**
+  Without a prompt band, the width of the terminal is not known, and the reader
+  joins a short row to the row above with a space. Below a lane line, the text
+  for the person then became a part of the status line, and a client that hides
+  the status line hid the text too. For a row below a lane line, the widest row
+  of the window is now sufficient proof that the terminal did not wrap it. The
+  rule is only for a lane line, because a wrong break in other text divides a
+  sentence. A row that starts with `|` stays in the lane line. The limit: when
+  the lane line is the widest row or ends near the edge, the rows are joined as
+  before.
 - **The row before a dialog is status (`reader/claude/waiting_row.rs`,
   `CONV-149`).** Before a dialog opens, a muted row such as
   `Waiting for permission…` replaces the live status row for some frames. The
@@ -4904,6 +4914,13 @@ code block), `a_row_with_one_wrong_part_stays_a_reply` and
 `a_report_that_arrives_in_parts_ends_the_same` and
 `paged_and_incremental_parity_on_all_program_notice_fixtures` compare the
 incremental read and the paged read with the full read.
+
+For `CONV-196`, run
+`cargo nextest run -p horizon-conversation --test wrapped_continuation`.
+`a_row_below_a_lane_line_is_not_joined_to_it_when_the_width_is_unknown` checks a
+short lane line, a wrapped lane line, a row that starts with `|`, and other
+text, which keeps the rule of before. It compares the paged read and the
+incremental read with the full read.
 
 For `CONV-149`, run
 `cargo nextest run -p horizon-conversation --test claude_marker_paint`. The
