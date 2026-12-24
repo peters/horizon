@@ -102,6 +102,13 @@ impl Config {
                     out = Some(format!("Sync input to {} has an unknown outcome", r.target_node_id));
                     continue;
                 }
+                // Nothing was typed. The sender sends this message in two inputs, which have their own results.
+                if matches!(
+                    oc,
+                    SyncInputOutcome::SubmitUnavailable | SyncInputOutcome::SubmitUnsupported
+                ) {
+                    continue;
+                }
                 let why = if r.detail.trim().is_empty() {
                     match oc {
                         SyncInputOutcome::Expired => "expired before node reconnected",

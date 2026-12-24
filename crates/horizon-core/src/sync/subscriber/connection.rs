@@ -164,6 +164,7 @@ pub(super) fn run_connected(
                 m.live_board_session = None;
                 (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                 m.hub_panel_restart = caps.iter().any(|c| c == CAPABILITY_PANEL_RESTART_V1);
+                m.message_submit.connected(caps);
                 m.panel_files.connected(caps);
                 let simulated = m.simulated_link.snapshot().0.is_some();
                 m.settings
@@ -233,6 +234,7 @@ pub(super) fn on_session_disconnected(shared: &SharedSub) {
         }
         m.input_latency.disconnected(Instant::now());
         (m.core.0, m.hub_device_frames, m.hub_panel_restart) = (false, false, false);
+        m.message_submit = super::message_submit::MessageSubmitState::default();
         m.panel_files.disconnected();
         m.settings = super::home_settings::Client::default();
         let fl_wakes = m.folder_list.disconnected();
@@ -704,6 +706,7 @@ pub(super) fn apply_status(ctx: &mut SubRun<'_>, status: &InputStatus) -> bool {
         ctx.1.apply_status(status)
     };
     let ok = result.is_ok() && sync_view(ctx.1, ctx.2);
+    super::message_submit::note_status(ctx.2, status);
     let log_snap = ctx
         .2
         .lock()
