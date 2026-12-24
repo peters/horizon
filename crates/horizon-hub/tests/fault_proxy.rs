@@ -21,6 +21,8 @@ mod back_pressure;
 mod board_delivery;
 #[path = "fault_proxy/new_epoch.rs"]
 mod new_epoch;
+#[path = "fault_proxy/urgent_first.rs"]
+mod urgent_first;
 
 /// Small, so that a stalled link fills after few bytes on each platform.
 const PROXY_RECEIVE_BUFFER: usize = 64 * 1024;
@@ -30,6 +32,8 @@ struct ProxyControl {
     stall_upstream: AtomicBool,
     stall_downstream: AtomicBool,
     delay_ms: AtomicU64,
+    /// Speed toward the client in kbit/s. 0 = no limit.
+    downstream_kbit: AtomicU64,
     stop: AtomicBool,
     hub_closed: AtomicBool,
     held_sockets: Mutex<Vec<Arc<TcpStream>>>,
@@ -42,6 +46,10 @@ struct FaultProxy {
 
 impl FaultProxy {
     fn start(target: SocketAddr) -> Self {
+        Self::with_receive_buffer(target, PROXY_RECEIVE_BUFFER)
+    }
+
+    fn with_receive_buffer(target: SocketAddr, receive_buffer: usize) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind fault proxy");
         let listen_addr = listener.local_addr().expect("proxy local_addr");
         let ctrl = Arc::new(ProxyControl::default());
@@ -51,7 +59,7 @@ impl FaultProxy {
                 if bg.stop.load(Ordering::Acquire) {
                     break;
                 }
-                let (Ok(c), Ok(u)) = (incoming, connect_with_small_buffer(target)) else {
+                let (Ok(c), Ok(u)) = (incoming, connect_with_small_buffer(target, receive_buffer)) else {
                     continue;
                 };
                 // Shared and not cloned: a process on macOS can have only 256 open files.
@@ -88,9 +96,9 @@ impl Drop for FaultProxy {
     }
 }
 
-fn connect_with_small_buffer(target: SocketAddr) -> std::io::Result<TcpStream> {
+fn connect_with_small_buffer(target: SocketAddr, receive_buffer: usize) -> std::io::Result<TcpStream> {
     let socket = Socket::new(Domain::for_address(target), Type::STREAM, None)?;
-    socket.set_recv_buffer_size(PROXY_RECEIVE_BUFFER)?;
+    socket.set_recv_buffer_size(receive_buffer)?;
     socket.connect(&target.into())?;
     Ok(socket.into())
 }
@@ -124,6 +132,10 @@ fn spawn_pipe(rx: Arc<TcpStream>, tx: Arc<TcpStream>, ctrl: Arc<ProxyControl>, u
                     let d = ctrl.delay_ms.load(Ordering::Relaxed);
                     if d > 0 {
                         std::thread::sleep(Duration::from_millis(d));
+                    }
+                    let kbit = ctrl.downstream_kbit.load(Ordering::Relaxed);
+                    if !upstream && kbit > 0 {
+                        std::thread::sleep(Duration::from_micros(n as u64 * 8_000 / kbit));
                     }
                     if tx.write_all(&buf[..n]).is_err() || tx.flush().is_err() {
                         if upstream {
@@ -159,6 +171,17 @@ fn connect_peer(
     role: DeviceRole,
     node_id: &str,
 ) -> (WebSocket<TcpStream>, String) {
+    connect_capable_peer(addr, token, id, role, node_id, &[])
+}
+
+fn connect_capable_peer(
+    addr: SocketAddr,
+    token: &str,
+    id: &str,
+    role: DeviceRole,
+    node_id: &str,
+    capabilities: &[&str],
+) -> (WebSocket<TcpStream>, String) {
     let stream = TcpStream::connect(addr).expect("connect tcp");
     stream.set_nodelay(true).expect("nodelay");
     stream
@@ -175,6 +198,7 @@ fn connect_peer(
         display_name: id.into(),
         role: role as i32,
         node_id: node_id.into(),
+        capabilities: capabilities.iter().map(ToString::to_string).collect(),
         ..Default::default()
     };
     send_payload(&mut ws, EnvelopePayload::Hello(hello));

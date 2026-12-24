@@ -1,5 +1,6 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
@@ -13,7 +14,8 @@ use tungstenite::{Message, WebSocket};
 use crate::{HubConfig, HubHandle, build_pairing_ws_request, start_hub, ws_transport_config};
 
 use super::{
-    EndShareSignal, MAX_NETWORK_CONTROL_QUEUE, NetworkStream, end_active_share, push_network_control_or_overflow,
+    ActiveShare, EndShareSignal, MAX_NETWORK_CONTROL_QUEUE, MAX_NETWORK_STREAM_DATA_BYTES, NetworkStream, StreamEntry,
+    StreamPhase, StreamRx, StreamTx, collect_network_share_turn, end_active_share, push_network_control_or_overflow,
 };
 
 fn start_test_hub(tmp: &tempfile::TempDir) -> HubHandle {
@@ -289,4 +291,67 @@ fn sync_network_share_end_active_share_on_full_control_queue_still_closes_all_lo
             .any(|d| d.device_id == "dev-full-q" && !d.online)
     }));
     assert_ping_alive(&mut sibling_ws, 7);
+}
+
+/// Each step takes one data frame. The client drops the data of a stream after its close.
+#[test]
+fn sync_network_share_streams_take_turns_and_close_after_their_last_data() {
+    const CONNECTION: u64 = 77;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_test_hub(&tmp);
+    let streams = [1, 2].map(|id| (id, Arc::new(StreamRx::new()), Arc::new(StreamTx::new())));
+    hub.shared().lock().network_share.active = Some(ActiveShare {
+        generation: 1,
+        conn_id: CONNECTION,
+        device_id: "dev-away".into(),
+        device_label: "away".into(),
+        network_label: "lan".into(),
+        cidrs: Vec::new(),
+        cidr_strings: Vec::new(),
+        next_stream_id: 3,
+        streams: streams
+            .iter()
+            .map(|(id, rx, tx)| {
+                let entry = StreamEntry {
+                    host: "192.168.10.10".into(),
+                    port: 8080,
+                    phase: StreamPhase::Open,
+                    hub_send_window: 1024 * 1024,
+                    device_send_window: 0,
+                    rx: Arc::clone(rx),
+                    tx: Arc::clone(tx),
+                    bytes_to_device: 0,
+                    bytes_from_device: 0,
+                };
+                (*id, entry)
+            })
+            .collect(),
+        round_robin_cursor: 0,
+        total_bytes_to_device: 0,
+        total_bytes_from_device: 0,
+    });
+    // The program closes its stream at once. The data that it wrote still goes to the client.
+    for (id, rx, tx) in streams {
+        let mut stream = NetworkStream::new(Arc::clone(hub.shared()), 1, id, rx, tx);
+        stream
+            .write_all(&vec![7; MAX_NETWORK_STREAM_DATA_BYTES + 100])
+            .expect("write");
+    }
+
+    let mut sent = Vec::new();
+    loop {
+        let mut step = Vec::new();
+        collect_network_share_turn(&mut hub.shared().lock(), CONNECTION, &mut step);
+        if step.is_empty() {
+            break;
+        }
+        sent.extend(step.into_iter().map(|envelope| match envelope.payload {
+            Some(EnvelopePayload::NetworkStreamData(data)) => (data.stream_id, data.data.len()),
+            Some(EnvelopePayload::NetworkStreamClose(close)) => (close.stream_id, 0),
+            other => panic!("unexpected frame {other:?}"),
+        }));
+    }
+
+    let full = MAX_NETWORK_STREAM_DATA_BYTES;
+    assert_eq!(sent, [(1, full), (2, full), (1, 100), (1, 0), (2, 100), (2, 0)]);
 }

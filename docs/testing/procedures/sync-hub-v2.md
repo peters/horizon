@@ -20,8 +20,9 @@ code verification, 20-attempt pairing code cancellation, unauthenticated
 `horizon://pair` link checks, half-open silence timeouts, offline SQLite reads,
 `PanelSyncCursor` catch-up, 1-slot screen coalescing, and durable `ClientInput`
 deduplication and TTL expiry across a fault-injecting loopback TCP proxy. It
-also checks `X-Horizon-Device-Role` HTTP `101` headers and subscriber
-granted-role adoption.
+also checks `X-Horizon-Device-Role` HTTP `101` headers, subscriber
+granted-role adoption, and that urgent messages go before bulk data on a slow
+link.
 
 ## 2. Applicability
 
@@ -161,11 +162,31 @@ granted-role adoption.
    or 50 ms gets only the last 256 lines. A client that answers after 200 ms gets no
    line two times.
 
+### 5.7 SYNC-HUB-ORDER: Urgent messages before bulk data
+
+1. Run the tests for the order in one step and in each lane.
+
+   ```bash
+   cargo nextest run --locked -p horizon-hub -E 'test(session::outbound::) + test(conversation::outbound::) + test(queue::) + test(frame_relay::) + test(network_share::) + test(repo_clone::outbound::)'
+   ```
+
+   Result: All tests pass on Linux and macOS.
+
+2. On Linux, run the tests with a slow link.
+
+   ```bash
+   cargo test --locked -p horizon-hub --test fault_proxy urgent_first:: -- --nocapture --test-threads 1
+   ```
+
+   Result: The three tests pass. They print the longest wait at 200, 500 and
+   3000 kbit/s and the number of document bytes that came before the answer. The
+   number is less than 196,608.
+
 ## 6. Pass criteria
 
 - SYNC-HUB-PROXY, SYNC-SHORT-PAIRING, SYNC-ROLE-HEADER, SYNC-HUB-BOARD,
-  SYNC-HUB-CHUNKS, and SYNC-HUB-CATCH-UP pass on each platform in the candidate
-  run.
+  SYNC-HUB-CHUNKS, SYNC-HUB-CATCH-UP, and SYNC-HUB-ORDER pass on each platform in
+  the candidate run.
 
 ## 7. Cleanup
 

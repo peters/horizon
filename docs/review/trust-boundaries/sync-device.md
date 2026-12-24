@@ -59,9 +59,9 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   when the hub holds none. Node disconnect or takeover reconnect resets
   per-node groups, key-frame state, and subscriber cursors, and subscriber
   disconnect clears watches to `active_watchers = 0`. In
-  `crates/horizon-hub/src/session.rs`, `DeviceFrame` sends only on the
-  lower-priority media lane after control, screen, and terminal scrollback
-  traffic.
+  `crates/horizon-hub/src/session/outbound.rs`, `DeviceFrame` sends only in the
+  bulk part of a step, after control and screen traffic and in turn with the
+  other bulk lanes (`SYNC-181`).
 - **Encoded frames enforce strict size, pixel, and format bounds.**
   `sanitize_device_frame` requires `frame_rev > 0`, framebuffer and encoded
   dimensions within `3_840` by `2_160` and `MAX_DEVICE_PIXELS` (`8_294_400`),

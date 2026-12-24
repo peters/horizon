@@ -6,9 +6,7 @@ use horizon_sync_protocol::{
     CAPABILITY_BROWSER_VIDEO_V1, EnvelopePayload, MAX_BROWSER_HUB_FRAME_BYTES, aggregate_browser_watch_demand,
 };
 
-use crate::frame_relay::{
-    FrameCache, FramePacer, H264_IN_FLIGHT_WINDOW, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys,
-};
+use crate::frame_relay::{FrameCache, FramePacer, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys};
 use crate::server::HubState;
 use crate::session::SessionSlot;
 
@@ -144,12 +142,13 @@ pub(crate) fn collect_slot_ready_browser_frames(
     slot: &mut SessionSlot,
     cache: &mut BrowserFrameCache,
     now: Instant,
+    max_frames: usize,
 ) -> (Vec<BrowserFrame>, Vec<PanelKey>) {
     slot.browser.collect_ready_frames(
         cache,
         slot.capabilities.contains(CAPABILITY_BROWSER_VIDEO_V1),
         now,
-        H264_IN_FLIGHT_WINDOW,
+        max_frames,
     )
 }
 
@@ -373,7 +372,7 @@ mod tests {
     use horizon_sync_protocol::BrowserFrameFormat;
 
     use super::*;
-    use crate::frame_relay::FRAME_IN_FLIGHT_TIMEOUT as BROWSER_FRAME_IN_FLIGHT_TIMEOUT;
+    use crate::frame_relay::{FRAME_IN_FLIGHT_TIMEOUT as BROWSER_FRAME_IN_FLIGHT_TIMEOUT, H264_IN_FLIGHT_WINDOW};
 
     fn mk_frame(panel: &str, rev: u64, size: usize) -> BrowserFrame {
         let mut data = vec![0xFF, 0xD8, 0xFF, 0xE0];

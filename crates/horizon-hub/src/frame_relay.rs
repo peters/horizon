@@ -336,6 +336,7 @@ pub(crate) struct FramePacer {
     h264_cursors: HashMap<PanelKey, H264Cursor>,
     last_key_frame_epoch: HashMap<PanelKey, u64>,
     abr: HashMap<PanelKey, AdaptiveQualityState>,
+    last_served: Option<PanelKey>,
 }
 
 impl FramePacer {
@@ -452,6 +453,7 @@ impl FramePacer {
         false
     }
 
+    /// The watched panels take turns: the first one is the panel after the last one that got a frame.
     pub(crate) fn collect_ready_frames<F: RelayFrame>(
         &mut self,
         cache: &mut FrameCache<F>,
@@ -462,7 +464,7 @@ impl FramePacer {
     ) -> (Vec<F>, Vec<PanelKey>) {
         let mut out = Vec::new();
         let mut timed_out = Vec::new();
-        for (key, preferred_h264) in watched {
+        for (key, preferred_h264) in self.in_turn(watched) {
             if let Some(cursor) = self.h264_cursors.get_mut(&key)
                 && let Some(&(_, oldest_sent)) = cursor.in_flight.front()
                 && now.saturating_duration_since(oldest_sent) >= FRAME_IN_FLIGHT_TIMEOUT
@@ -495,14 +497,15 @@ impl FramePacer {
                         continue;
                     }
                     self.last_sent_rev.insert(key.clone(), frame_rev);
-                    self.in_flight.insert(key, (frame_rev, now));
+                    self.in_flight.insert(key.clone(), (frame_rev, now));
+                    self.last_served = Some(key);
                     out.push(frame.clone());
                 }
                 FrameCacheEntry::H264(group) => {
                     if !supports_video || !preferred_h264 {
                         continue;
                     }
-                    let cursor = self.h264_cursors.entry(key).or_default();
+                    let cursor = self.h264_cursors.entry(key.clone()).or_default();
                     if cursor.skip_group_id == Some(group.group_id) {
                         continue;
                     }
@@ -518,12 +521,23 @@ impl FramePacer {
                         let frame = &group.frames[cursor.next_index];
                         cursor.next_index += 1;
                         cursor.in_flight.push_back((frame.frame_rev(), now));
+                        self.last_served = Some(key.clone());
                         out.push(frame.clone());
                     }
                 }
             }
         }
         (out, timed_out)
+    }
+
+    fn in_turn(&self, watched: impl IntoIterator<Item = (PanelKey, bool)>) -> Vec<(PanelKey, bool)> {
+        let mut watched: Vec<_> = watched.into_iter().collect();
+        watched.sort_unstable();
+        if let Some(last) = &self.last_served {
+            let next = watched.partition_point(|(key, _)| key <= last);
+            watched.rotate_left(next);
+        }
+        watched
     }
 
     pub(crate) fn reset_node(&mut self, node_id: &str) {
@@ -618,6 +632,26 @@ mod tests {
         state.on_watchers_cleared();
         assert_eq!(state.epoch, 2);
         assert!(state.last_requested_at.is_none());
+    }
+
+    #[test]
+    fn watched_panels_take_turns_when_one_frame_goes_at_a_time() {
+        let mut cache = FrameCache::with_limits(4_096, 4, 128);
+        for panel in ["p1", "p2", "p3"] {
+            for rev in 1..=2 {
+                let stored = cache.insert_h264(mk_h264(panel, rev, 1, rev == 1, 64));
+                assert_eq!(stored, H264InsertOutcome::Stored);
+            }
+        }
+        let watched = ["p1", "p2", "p3"].map(|panel| (("node-a".to_string(), panel.to_string()), true));
+        let mut pacer = FramePacer::default();
+        let mut served = Vec::new();
+        for _ in 0..6 {
+            let (frames, _) = pacer.collect_ready_frames(&mut cache, watched.clone(), true, Instant::now(), 1);
+            served.extend(frames.into_iter().map(|frame| (frame.panel_id, frame.frame_rev)));
+        }
+        let expected = [("p1", 1), ("p2", 1), ("p3", 1), ("p1", 2), ("p2", 2), ("p3", 2)];
+        assert_eq!(served, expected.map(|(panel, rev)| (panel.to_string(), rev)));
     }
 
     #[test]

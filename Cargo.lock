@@ -2552,6 +2552,7 @@ version = "0.2.7"
 dependencies = [
  "curve25519-dalek 5.1.0",
  "hex",
+ "horizon-conversation",
  "horizon-sync-protocol",
  "mio",
  "proptest",

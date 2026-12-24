@@ -115,9 +115,27 @@ This procedure proves that a mirrored conversation on an away device stays usabl
 
    Result: The document arrives complete at the first try. The away device then gets a new document or the missing changes, and it matches the home.
 
+### 5.7 CONVO-LINK-07: Send urgent messages before a large document
+
+Do this task with a home on Linux. On macOS the order is the same, but the send buffer of the system still holds data in front of an urgent message.
+
+1. Prepare an agent panel with a conversation of 2 MiB or more, and a terminal panel with a shell.
+2. Connect an away device through `horizon-netsim --profile weak-cell --seed 1`. Open the terminal panel, and then subscribe to the agent panel.
+3. While the document loads, type one key in the terminal panel each second. Measure the time from the key to the character on the screen.
+
+   Result: The document does not stop the answers. Each answer arrives after the delay of the link in both directions and the time for one step of the hub. A step has about 64 KiB and one more chunk of the document. The document arrives complete.
+
+4. Do steps 2 and 3 again with the profiles `train` and `long-haul`.
+
+   Result: The same as in step 3.
+
+5. Use a disposable Linux computer or a network namespace. Shape its interface with `tc qdisc` and `netem rate 50mbit delay 100ms`, and then do the same with 200 ms and 300 ms. Load a document of 8 MiB from the candidate and from the version before it. Write the `tc` commands in the record of results.
+
+   Result: The time of the candidate is at most 5 percent longer.
+
 ## 6. Pass criteria
 
-- `CONVO-LINK-01` through `CONVO-LINK-06` pass.
+- `CONVO-LINK-01` through `CONVO-LINK-07` pass.
 - All `SYNC-01` through `SYNC-134` (and new conversation-link rows) remain `Pass`.
 - No private host names, IP addresses, or credentials appear in logs or reports.
 

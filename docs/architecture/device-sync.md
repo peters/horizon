@@ -462,7 +462,8 @@ device falls back to a placeholder on an older hub and upgrades to a live mirror
 when the hub declares `device-frames-v1`. Away devices send quantized
 `DeviceWatch` targets only while the panel is visible (10 FPS / q75 focused,
 4 FPS / q55 unfocused, zero off-screen) and never consume terminal
-`SetSubscription` slots. The hub relays frames on the lower-priority media lane
+`SetSubscription` slots. The hub relays frames after the urgent messages, in turn
+with the other bulk data ([decision 28](#28-urgent-messages-before-bulk-data-sync-181)),
 with a bounded 32 MiB RAM-only cache and zero SQLite writes. Mirrored device
 panels open in **View only** mode by default; **Interact** is enabled only for a
 **Full access** viewer when the home panel is not read-only, and forwards
@@ -487,8 +488,8 @@ per subscriber with an 8-frame ACK window. Storing a device frame immediately
 wakes every unpaused watcher's `mio::Waker`, `DeviceWatch` wakes the session
 when ready frames already exist, `has_outbound_pending` accounts for ready
 device frames so `DeviceFrameAck` and `DeviceWatch` do not stall on the 15 ms
-socket poll timeout, and the media lane drains up to the full `8`-frame H.264
-window per pass. A delta that would exceed the bound
+socket poll timeout. The media lanes send one frame per turn, up to the full
+`8`-frame H.264 window without an ACK. A delta that would exceed the bound
 drops the group and asks the node for a key frame at most once per second. A
 3-second ACK timeout resets that subscriber's cursor to wait for a new key
 frame. A subscriber key frame request rewinds only that subscriber's cursor
@@ -2350,6 +2351,89 @@ the link, a client thus gets at most that board and the newest one. A peer does
 not see each state that the board had. The clients of Horizon read only the
 newest state. The wire format does not change.
 
+### 28. Urgent messages before bulk data (`SYNC-181`)
+
+The hub sends all data of one client on one connection. Before this decision, one
+step of a session could take lines of many panels, 4 document chunks, pictures,
+files and media frames together. An answer to a key that came just after such a
+step waited until all of it was on the link. With a document of 1 MiB and the
+histories of four terminals, one step could hold up to 1.3 MB. At 200 kbit/s,
+this takes more than 50 seconds.
+
+**Decision.** A step (`crates/horizon-hub/src/session/outbound.rs`) has an urgent
+part and a bulk part:
+
+- The urgent part goes first: the settings reply, the push state, at most 8
+  messages of the control queue, the input statuses, the live screens of the
+  visible panels, and then the stored screens that a visible panel misses. A
+  stored screen comes with the next lines of its panel.
+- The bulk part fills the step up to 64 KiB (`STEP_BYTES`). A step that holds
+  64 KiB takes no more bulk frames, so the bulk part makes it at most one frame
+  larger. A step always has at least one frame when something waits.
+- The size limit does not divide two groups of urgent messages: the input
+  statuses with their `Ping`, and the live screens of the visible panels. A panel
+  has at most one live screen that waits, and a client has at most 64 visible
+  panels. A stored screen also stays with the last lines of its panel.
+- The bulk part has nine lanes: logs, conversation text, conversation pictures,
+  conversation files, clone events, browser frames, device frames, panel files
+  and the network share. Each lane sends one frame in its turn. The next step
+  starts with the lane after the last one. In the log lane, in a media lane and
+  in the network share, the panels or streams also take turns.
+- Large control replies count as bytes of the step. When urgent messages fill a
+  step, the bulk lanes wait for that step only. The next step has a bulk frame.
+- The session collects the next step only when the writer is empty (`SYNC-179`).
+  Thus an urgent message waits for at most one step in the hub.
+- On Linux, `TCP_NOTSENT_LOWAT` is 32 KiB on the connection of a client. The
+  operating system then accepts new bytes only when little of the old data is
+  unsent. Without this limit, the send buffer can hold some MiB, and an
+  urgent message waits behind all of it. The limit does not count bytes that are
+  on the way, so it does not make the TCP window smaller. If the call fails, the
+  hub writes a log line and continues.
+
+Small frames make the wait short. [Decision 35](#35-small-chunks-and-a-document-that-goes-to-its-end-sync-188)
+gives the size of a document chunk, and
+[decision 36](#36-small-batches-of-a-catch-up-and-each-line-one-time-sync-189)
+the size of a log batch. The wire format does not change, so old and new versions
+work together.
+
+**Order.** The order in a lane stays as it was, because the clients need it:
+
+- The chunks of a document go out in order and before each later change of the
+  same panel (decision 35).
+- A delta is bulk data, also a small one. A client that comes back with a cursor
+  (`SYNC-184`) gets its delta in the turn of that panel, after the urgent
+  messages. The delta does not wait for the whole document of another panel. It
+  passes no chunk of its own panel. When its base is not the end of what waits
+  for that panel, the hub drops the delta and asks for a new document. If a
+  document began, the hub first sends it to its end.
+- The log batches of a panel go out in line order (decision 36).
+- A live screen can pass the older lines of its panel, as before this decision.
+  The client accepts this: it keeps the screen and adds the lines when they
+  arrive. When the live screen starts a new epoch, the cursor of the session
+  moves to that epoch, and no line of the old epoch follows.
+- The control queue is first in, first out. The input statuses go out before the
+  `Ping` that asks the client for a receipt.
+- The frames of an H.264 stream go out from the key frame, with no gap. File
+  chunks, picture chunks and clone events go out in the order in which they came.
+- A close of a share stream goes out after its last data.
+
+Messages of different lanes, and of different panels in one lane, can pass each
+other. No client connects them.
+
+**Limits.** The wait of an urgent message is the time for the bytes on the way
+and for one step. The step is about 64 to 96 KiB with a document of up to
+512 KiB, and up to 112 KiB with a log batch. It is larger with a chunk of a
+larger document, a large block, a media frame of up to 512 KiB, or a home that
+has an older version and sends chunks of up to 512 KiB. macOS has no
+`TCP_NOTSENT_LOWAT` in the interface that the hub uses. A hub on macOS thus
+sends in the same order, but its send buffer still holds data in front of an
+urgent message. The connection of a home to the hub does not get the socket
+limit.
+
+The bytes do not change, so the time for all of the data together stays the same.
+One kind of bulk data can end later than before when other kinds wait with it,
+because the lanes take turns.
+
 ### 30. A message and its Enter in one input (`SYNC-183`)
 
 An away device sends a message as two inputs. The first one is the text as a
@@ -2671,7 +2755,7 @@ silence limit.
 ### 35. Small chunks, and a document that goes to its end (`SYNC-188`)
 
 A home sent a full document in chunks of up to 512 KiB. One step of a session at
-the hub takes at most 4 frames of conversation text, and the next step starts
+the hub took at most 4 frames of conversation text, and the next step starts
 only when the writer is empty (`SYNC-179`). A document of 1 MiB thus filled one
 step. An answer to a key that came just after this step waited until the whole
 document was on the link. At 200 kbit/s, 1 MiB takes 42 seconds.
@@ -2679,12 +2763,15 @@ document was on the link. At 200 kbit/s, 1 MiB takes 42 seconds.
 **Decision.** The home makes small chunks, and the hub completes a document that
 it started to send:
 
-- A chunk has at most 32 KiB (`CONVERSATION_FULL_CHUNK_BYTES`). A document has at
-  most 16 chunks, so a document larger than 512 KiB has chunks of at least one
-  sixteenth of its size. When the blocks do not fit in 16 chunks of that size,
-  the home adds one eighth to the size until they fit. A larger increase, for
-  example two times the size, gives an urgent message a longer wait. A block that
-  is larger than the chunk size gets a chunk of its own.
+- The home fills a chunk with blocks up to 32 KiB (`CONVERSATION_FULL_CHUNK_BYTES`).
+  A document has at most 16 chunks, so a document larger than 512 KiB has chunks
+  of at least one sixteenth of its size. When the blocks do not fit in 16 chunks
+  of that size, the home adds one eighth to the size until they fit. A larger
+  increase, for example two times the size, gives an urgent message a longer wait.
+- A chunk can be larger than this size in two cases. A block that is larger gets a
+  chunk of its own. The last chunk also holds the list of sent files, the queued
+  previews and the prompt suggestion, and these do not count. They are usually
+  small, but their limits permit about 290 KiB.
 - The limit for a received frame stays 512 KiB, and the wire format does not
   change. A receiver accepts each size up to this limit, as before.
 - The chunks of a document go out in order and before each later change of the
@@ -2701,16 +2788,14 @@ it started to send:
   document now has more chunks. The limit of 8 MiB does not change. It is the
   limit of the memory, and chunks of 32 KiB reach it before 512 frames.
 
-**Limits.** A step takes 4 chunks. For a document of up to 512 KiB this is 128 KiB
-or less, if no block is larger than a chunk. For a document of 1 MiB it is about
-300 KiB, and for the largest document of 8 MiB it is still 2 MiB. The send buffer
-of the operating system also holds data in front of an answer.
+**Limits.** The chunks of a document share a step with the other bulk data
+([decision 28](#28-urgent-messages-before-bulk-data-sync-181)). An answer can wait
+for one chunk. For a document of 1 MiB a chunk has about 75 KiB, and for the
+largest document of 8 MiB it has 512 KiB.
 
-The bytes of a document do not change, but it takes more steps. Each step also
-has room for other bulk data: terminal lines, pictures, files and clone events.
-When a client gets a document and such data at the same time, the document can
-end later than before, by at most the time of the other data. The other data does
-not arrive later, and the time for all of it together stays the same.
+The bytes of a document do not change, but it takes more steps. When a client gets
+a document and other bulk data at the same time, the document can end later than
+before, by at most the time of the other data.
 
 At 24 kbit/s, a chunk of a document larger than about 1 MB takes more than 25
 seconds. An away device ends its session after 25 seconds without a complete
@@ -2734,15 +2819,16 @@ connected again, and asked for the same lines. It never got them.
 **Decision.** The hub divides the lines of a catch-up into small batches, and it
 sends each line one time:
 
-- A read of the store stays as it was: at most 512 lines and 256 KiB for one
-  panel. The hub sends the lines of one read in batches of at most 48 KiB of
-  text (`CATCH_UP_BATCH_BYTES`). A line is never divided. At 24 kbit/s, 48 KiB
+- A read of the store gives one batch of one panel: at most 512 lines and 48 KiB
+  of text (`CATCH_UP_BATCH_BYTES`). A line is never divided. At 24 kbit/s, 48 KiB
   take 16 seconds. In a private network with encryption, the packet headers add
   up to 9 percent. A batch of 64 KiB would take 22 to 24 seconds, and one short
   stop of the link then passes the limit.
-- The batches of one read count as one part of a step, and the screen counts as
-  one part. A step takes no more panels when it holds 12 parts. Thus a step holds
-  the same lines, screens and panels as with one large batch, in the same order.
+- The panels take turns with one batch each
+  ([decision 28](#28-urgent-messages-before-bulk-data-sync-181)). When the size
+  limit cuts the last lines of a panel, the stored screen waits for the batch that
+  has the last line. A client thus does not get a screen with missing lines above
+  it for that reason.
 - The session keeps two positions for each panel
   (`crates/horizon-hub/src/session/panel_cursor.rs`): the end of what it sent,
   and the last position that the client asked from. A client that sees a screen
@@ -2775,10 +2861,8 @@ input during a long history can thus still end the session. With batches of 256
 KiB, this was the case below about 350 kbit/s. After it connects, the client
 sends terminal input again that did not expire.
 
-A step does not become shorter, so an answer to a key waits as long as before.
-When a history needs more than one read of the store, the stored screen can come
-before the last lines, as before. The client then asks for the lines, and it gets
-them.
+When a client misses more than 512 lines, the stored screen can come before the
+last lines, as before. The client then asks for the lines, and it gets them.
 
 The rule for a request depends on the client. A client that drops the lines of a
 panel that stays on its board must send a new subscription, or ask two times from
@@ -3155,6 +3239,40 @@ Run `cargo nextest run -p horizon-hub -E 'test(board_delivery::) + test(a_newer_
   `a_newer_board_takes_the_place_of_the_one_that_waits` shows the position in
   the queue, and that a full queue takes the newer board.
 
+### Urgent messages before bulk data (`SYNC-181`)
+
+Run `cargo nextest run -p horizon-hub -E 'test(session::outbound::) + test(urgent_first::) + test(conversation::outbound::) + test(queue::) + test(frame_relay::) + test(network_share::) + test(repo_clone::outbound::)'`.
+The tests in `urgent_first` need the socket limit, so they run on Linux only.
+
+- Normal case: `urgent_messages_pass_a_large_document_at_200_kbit`,
+  `urgent_messages_pass_a_large_document_at_500_kbit` and
+  `urgent_messages_pass_a_large_document_at_3000_kbit` load four documents
+  through a slow link. During the load, each test sends a key and a `Ping` and
+  publishes a new screen. The three answers must arrive after less than 192 KiB
+  of document data. Each test prints the time and the bytes.
+  `a_step_holds_the_urgent_messages_and_then_one_frame_of_each_lane` shows one
+  step with all lanes full, and `an_urgent_message_waits_for_one_step_at_most`
+  shows the limit of a step.
+- Turns: `each_lane_gets_its_turn_when_others_have_much_to_send`,
+  `panels_with_long_histories_take_turns`,
+  `large_replies_count_and_leave_bulk_a_frame_in_each_second_step`,
+  `watched_panels_take_turns_when_one_frame_goes_at_a_time` and
+  `sync_network_share_streams_take_turns_and_close_after_their_last_data`.
+- Order: `a_delta_waits_for_all_chunks_of_its_document`,
+  `lines_come_in_order_and_the_stored_screen_after_them`,
+  `lines_of_an_old_epoch_never_follow_a_screen_of_a_newer_one`,
+  `control_messages_leave_in_the_order_they_came` and
+  `events_leave_in_the_order_they_came`. Each of them fails when the code
+  reverses its order.
+- A client that comes back with a cursor:
+  `a_delta_from_a_held_cursor_takes_a_bulk_turn_and_never_passes_its_document`
+  loads the document of one panel and sends the delta of another panel in its
+  turn. In the failure case, the delta belongs to a panel whose document began
+  with another revision. All chunks go out, the delta does not, and the panel
+  then needs a new document.
+- For the time on a link with a delay and with losses, do
+  [CONVO-LINK-07](../testing/procedures/sync-conversation-poor-link.md#57-convo-link-07-send-urgent-messages-before-a-large-document).
+
 ### A message and its Enter in one input (`SYNC-183`)
 
 Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- submit enter placeholder longest_welcome`
@@ -3337,11 +3455,8 @@ Run `cargo nextest run -p horizon-hub -E 'test(session::outbound::) + test(queue
   subscribes to a panel with a history of 250 KiB in a real hub. Each line arrives
   one time and in order. The largest message is smaller than three quarters of the
   bytes that a link of 24 kbit/s brings in 25 seconds.
-  `one_read_of_the_store_gives_batches_of_48_kib_of_text_and_the_screen` shows the
-  size and the first line number of each batch.
-- The same content of a step:
-  `a_step_holds_as_many_panels_as_with_one_batch_for_each` fills steps with 13
-  panels of 3 batches each.
+  `a_catch_up_batch_holds_48_kib_of_text_and_the_screen_waits_for_the_last_line`
+  shows the size of each batch and the place of the screen.
 - One time: `a_client_that_asks_during_a_catch_up_gets_each_line_once` asks after
   each batch and counts the lines.
 - A window: `a_new_epoch_with_a_long_history_keeps_the_window_of_the_client` asks
@@ -3357,7 +3472,7 @@ Run `cargo nextest run -p horizon-hub -E 'test(session::outbound::) + test(queue
   the same, an earlier and a later position, and across an epoch.
   `a_panel_that_comes_back_to_the_board_gets_its_lines_again`,
   `lines_of_an_old_epoch_never_follow_a_screen_of_a_newer_one` and
-  `a_line_above_the_batch_limit_is_a_group_of_its_own` cover the other limits.
+  `a_line_above_the_batch_limit_is_a_batch_of_its_own` cover the other limits.
 
 ### Browser scroll overlay and CSS viewport input mapping
 
