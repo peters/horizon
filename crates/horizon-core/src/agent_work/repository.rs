@@ -550,7 +550,8 @@ pub(super) fn fingerprint(cwd: &Path) -> Option<String> {
     options
         .include_ignored(false)
         .include_untracked(true)
-        .recurse_untracked_dirs(true);
+        .recurse_untracked_dirs(true)
+        .update_index(false);
     let statuses = repository.statuses(Some(&mut options)).ok()?;
     if statuses.len() > 512 {
         return None;
@@ -624,6 +625,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fingerprint_does_not_rewrite_the_index_of_a_touched_worktree() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let repository = Repository::init(dir.path()).expect("init");
+        let file = dir.path().join("tracked");
+        fs::write(&file, b"content\n").expect("write");
+        let mut index = repository.index().expect("index");
+        index.add_path(Path::new("tracked")).expect("add");
+        index.write().expect("write index");
+        let tree = repository
+            .find_tree(index.write_tree().expect("tree"))
+            .expect("find tree");
+        let signature = git2::Signature::now("Test", "test@example.com").expect("signature");
+        repository
+            .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+            .expect("commit");
+        let handle = fs::OpenOptions::new().write(true).open(&file).expect("open");
+        handle
+            .set_modified(std::time::SystemTime::now() + Duration::from_secs(5))
+            .expect("touch");
+        drop(handle);
+        let index_path = dir.path().join(".git/index");
+        let before = fs::read(&index_path).expect("index bytes");
+        let first = fingerprint(dir.path()).expect("first fingerprint");
+        assert_eq!(fs::read(&index_path).expect("index bytes"), before);
+        assert_eq!(fingerprint(dir.path()).expect("second fingerprint"), first);
+    }
+
+    #[test]
     fn streaming_preserves_the_fingerprint_format_and_shared_byte_budget() {
         let dir = tempfile::tempdir().expect("fixture");
         let path = dir.path().join("file");
@@ -679,7 +708,7 @@ mod tests {
         assert_eq!(read_folder_branch(dir.path()), None);
 
         let mut init_opts = git2::RepositoryInitOptions::new();
-        init_opts.initial_head("feat/threads-row");
+        init_opts.initial_head("feat/threads-row").expect("initial head");
         let repo = Repository::init_opts(dir.path(), &init_opts).expect("init repo");
         assert_eq!(read_folder_branch(dir.path()).as_deref(), Some("feat/threads-row"));
 
