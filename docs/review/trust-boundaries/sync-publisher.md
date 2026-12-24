@@ -896,6 +896,19 @@ home`) only when `features.conversation_view` is enabled.
   the log or into the result. A prompt that opens after the last look and before
   the agent reads the Enter is the remaining gap. The two inputs of an older
   device have the same gap.
+- **The digit of a question card (`SYNC-190`).** `ClientInput.question_answer` names
+  the question and the row of a digit. The name is untrusted text of the device. The
+  home compares it with the live screen (`panel_input/question_digit.rs`) and never
+  writes it to the terminal, the log or a result. The keys that go out are always the
+  keys of a row on that screen. The home writes them only when the screen shows this
+  question and the digit chooses this row. An input that goes to the terminal after the
+  digit arrived keeps the digit out. The comparison of the input counter and the write
+  are under one lock. A digit can wait for 1 second, so that the agent can draw. It then
+  waits in the list of the Enters, with the same limit of 64 entries. A digit that was
+  not typed also keeps the text and the last key of its own answer out. A program in the
+  terminal can forge the text of the screen. The digit then goes to that same program. A
+  device with **Full access** can send the same digit without a name, so the field gives
+  no protection against such a device. It protects a person from a late digit.
 - **Composer input at the home.** While a permission prompt is open on a
   home agent panel, `evaluate_panel_input` checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`) via

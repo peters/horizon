@@ -1753,7 +1753,8 @@ clears the field in the Terminal view. One digit as an own answer from such a
 device is the same input as a tick, so the home cannot refuse its Tab. A message
 that arrives directly after the number of an option can find the old question on
 the screen. It is then refused, and the person can send it again. One character without a paste mark is
-a key, because the home cannot know its purpose. Escape, arrows, Tab (not Shift+Tab), Enter without a message and
+a key, because the home cannot know its purpose. Only a digit that names its question has a check
+(`SYNC-190`, decision 30). Escape, arrows, Tab (not Shift+Tab), Enter without a message and
 Terminal-view input (`SYNC-167`) also stay direct input. The home cannot see a
 prompt that the agent did not paint yet. The waiting Codex notice is not an
 open question, so messages continue to pass there. A peer that does not mark
@@ -2562,6 +2563,42 @@ The values and the placeholders for Codex and Claude Code come from the real
 programs, versions 0.180.0 and 2.1.357. The value for Agy is a careful one without
 such a test.
 
+**The digit of a question card (`SYNC-190`).** A question of an agent takes a digit
+without an Enter. The person taps a row of the card, and the digit arrives at the
+home later. The question can close in that time. The agent then reads the digit as
+the answer to the next question or as a yes to a permission prompt. Without a prompt,
+the digit is a character in the input field, and the next message is refused. The home
+cannot refuse each late digit, because a person can press the same key for another
+purpose. So the digit of a card names its question:
+
+- `ClientInput.question_answer` (field `15`) has the `title` and the `active_tab` of
+  the question and the `option_label` of the row. The own-answer row has no label.
+  The device copies these values from the card. Validation keeps the name only on a
+  `raw_bytes` input without `submit` and without `direct_terminal_input`.
+- The home uses the name for one digit from `1` to `9`, also with the up arrow key
+  before it. A name on other bytes changes nothing.
+- The home writes the digit only when it knows these three facts
+  (`panel_input/question_digit.rs`):
+  1. The live screen shows a question with this title and this tab. The digit chooses
+     the row with this label or the empty own-answer row. White space does not count,
+     because a terminal with another width can break a word.
+  2. No other input went to the terminal after the digit arrived. The check of the
+     count and the write are one step.
+  3. The agent had 1 second to draw after the last input of the terminal.
+- Until the third fact is true, the digit waits in the list of the Enters. The next
+  inputs of the panel wait behind it, except direct terminal input. The home does not
+  refuse the digit, because a person can answer directly after another key. The next
+  tick of a question with more than one answer does not wait when only such a digit
+  came directly before it. That digit does not close its question.
+- When the screen does not show the question, or when somebody typed during the wait,
+  the result is `PromptStale`, and the digit was not typed. A full list, an open paste
+  and the rest of a refused text give `Refused` with a reason.
+- A device sends the text and the last key of an own answer directly after the digit.
+  When the home did not write the digit, it refuses these parts too. Without their row
+  the agent would read the text as a message.
+- An older hub or an older home drops the name. The digit is then an ordinary key, as
+  before. So the field has no capability.
+
 **Limits.** A prompt can open after the last look of the home and before the agent
 reads the Enter. An agent can end its turn between the text and the Enter. The new
 notice of the idle agent then looks like a new prompt, and the home writes no Enter.
@@ -2576,6 +2613,17 @@ from the home. If that paste has the same count as the long text of the device, 
 home can take one placeholder for the other. The Enter then sends the two texts.
 The same is possible for a picture that the agent reads for more than 10 seconds.
 The mirror of a desktop still sends two inputs.
+
+The home knows the question of a named digit only from the screen. When the agent asks
+the same question again, the new form takes the digit. A review has the same title for
+each set of answers, so the home does not see an answer that changed after the tap. An
+agent that does not draw for more than one second can show an old question. The home
+examines each digit alone, so it can refuse one tick of a question and write the next
+one. After an own-answer digit that was not typed, the home refuses the next text of
+this device for this panel for 1 second. That text can be a message that is not a part
+of the answer. The hub can report `Expired` for a digit that went out in the last moment
+of its life. A digit without a name, a digit with a text in the same input, and Tab,
+Enter and Escape have the rules of `SYNC-172`. The mirror of a desktop sends no name yet.
 
 ### 32. Dead and silent links on command (`SYNC-185`)
 
@@ -3335,6 +3383,32 @@ and the scenario for one input in
 - Older peers: `sync_hub_sends_a_message_with_its_enter_only_to_a_home_that_submits_it`.
   `sync_longest_welcome_stays_within_the_capability_limit` shows that a device can
   still read the longest `Welcome` of the hub.
+
+The digit of a question card (`SYNC-190`): run
+`cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- question`
+and step 13 of [CONVO-SYNC-10](../testing/procedures/sync-conversation.md). The tests
+of the home are in `message_guard/tests/question_digit.rs` and use the recorded screens
+of Claude Code, Codex and Agy.
+
+- Normal case: `sync_named_digit_answers_its_question_at_once_when_nobody_typed`.
+  `sync_named_digit_answers_each_recorded_question_and_no_other` taps each row of each
+  recorded question. It also taps the old card after the next recorded screen came.
+- A question that closed: `sync_named_digit_never_reaches_what_opened_after_its_question`
+  answers at the home 30 ms before the digit arrives. Then an empty input field, a
+  permission prompt, the next question or the next tab opens. The home types nothing.
+  `sync_second_tap_on_an_answered_question_is_not_typed` does the same with two taps.
+- The wait: `sync_named_digit_waits_until_the_agent_had_time_to_draw`,
+  `sync_ticks_of_one_question_go_out_without_a_wait` and
+  `sync_named_digit_gives_way_to_somebody_who_types_while_it_waits`.
+- Own answer: `sync_own_answer_goes_in_after_its_named_digit` is the normal case.
+  `sync_text_of_an_own_answer_stays_out_when_its_digit_was_not_typed` shows that no part
+  of the answer becomes a message.
+- Limits: `sync_digit_without_a_name_stays_an_ordinary_key`,
+  `sync_named_digit_leaves_the_other_checks_as_they_are` and
+  `sync_named_digit_answers_the_same_question_in_a_new_form`.
+- Older peers: `sync_digit_stays_an_ordinary_key_at_an_older_peer`.
+  `sync_hub_sends_a_digit_with_the_question_that_it_names` shows that the hub keeps the
+  name.
 
 ### Dead and silent links on command (`SYNC-185`)
 

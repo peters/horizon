@@ -317,7 +317,7 @@ All tests must pass. Check these results.
 6. An older home that omits field `16` / `15` leaves `prompt_suggestion` as
    `None`, and an older away client ignores the additive fields.
 
-### CONVO-SYNC-10: Messages and own answers against the live home screen (`SYNC-172`)
+### CONVO-SYNC-10: Messages and own answers against the live home screen (`SYNC-172`, `SYNC-190`)
 
 ```bash
 cargo nextest run -p horizon-core -- message_guard
@@ -382,3 +382,15 @@ All tests must pass. Then do this check with a home, an away desktop with
     until `Escape` comes before the Enter.
     Result: `Fig` does not go to the agent as a message. The away desktop shows
     that somebody typed in this terminal before the Enter.
+13. Use an away device that sends the question together with its digit. On the
+    home, ask Claude Code for one question with three options. Answer it in the
+    terminal of the home. Less than one second later, select an option on the old
+    card of the away device.
+    Result: the away device shows that the question changed or closed. The input
+    field of the agent is empty. The next message of the away device goes to the
+    agent.
+    Do this step again with two questions in one request. Answer only the first
+    question at the home.
+    Result: the second question stays open. It gets no answer from the away
+    device.
+    If no away device sends the question, record this step as not run.
