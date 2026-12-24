@@ -174,6 +174,7 @@ mod tests {
             known_store_id: String::new(),
             client_software: "bad\nline".into(),
             client_version: "0.2.7\r\ninjected".into(),
+            ..Default::default()
         };
         let sanitized = validate_and_sanitize_hello(hello.clone()).expect("valid hello");
         assert_eq!(sanitized.client_software, CLIENT_INFO_INVALID);
@@ -239,6 +240,7 @@ mod tests {
                 known_store_id: "store-2".into(),
                 client_software: CLIENT_SOFTWARE_DESKTOP.into(),
                 client_version: "0.2.7+deadbee".into(),
+                ..Default::default()
             })),
         };
         let bytes = encode_envelope(&env).expect("encode new Hello");

@@ -20,6 +20,7 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
 `crates/horizon-hub/src/session/connection.rs`,
 `crates/horizon-hub/src/session/input_status.rs`,
+`crates/horizon-hub/src/session/replace.rs`,
 `crates/horizon-hub/src/session/writer.rs`,
 `deploy/horizon-hub/horizon-hub.service`,
 `deploy/horizon-hub/Caddyfile`, `deploy/horizon-hub/install-hub.sh`, and
@@ -181,6 +182,16 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   arrive. A paired peer that sends and does not read keeps one of the
   `MAX_CONCURRENT_SESSIONS` places for 10 minutes. This is not more than an active
   peer can keep, and a revoke ends it immediately.
+- **The run of a client is a claim, and it ends only sessions of its own device (`SYNC-187`).**
+  `end_older_sessions` compares `Hello.client_instance` and
+  `Hello.connect_number` only with sessions of the same authenticated
+  `device_id`. A device that sends the instance of another device changes
+  nothing there. A device can end its own older sessions with the fields. This is
+  no new power: it holds the bearer token of these sessions, and it can revoke
+  itself. A `Hello` with a number that is not higher gets no `Welcome` and leaves
+  the registered session alone. The check runs after `holds_credential`, so a
+  revoked device cannot end a session. `ClientRun` has no `Debug`, and the hub
+  does not write the instance into a log, a reply or its store.
 
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 

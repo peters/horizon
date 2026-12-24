@@ -125,7 +125,13 @@ fn collect_transfer(handle: &ConversationFileFetchHandle) -> Result<(u64, Vec<u8
     }
 }
 
-fn connect_raw_home(ws_url: &str, token: &str, device_id: &str, node_id: &str, capabilities: Vec<String>) -> RawWs {
+pub(super) fn connect_raw_home(
+    ws_url: &str,
+    token: &str,
+    device_id: &str,
+    node_id: &str,
+    capabilities: Vec<String>,
+) -> RawWs {
     let mut req = ws_url.into_client_request().expect("ws req");
     req.headers_mut()
         .insert("Authorization", format!("Bearer {token}").parse().expect("auth hdr"));
@@ -142,6 +148,7 @@ fn connect_raw_home(ws_url: &str, token: &str, device_id: &str, node_id: &str, c
             known_store_id: String::new(),
             client_software: "test".into(),
             client_version: "0".into(),
+            ..Default::default()
         })),
     };
     ws.send(Message::Binary(encode_envelope(&hello).expect("enc").into()))
@@ -178,7 +185,7 @@ fn connect_raw_home(ws_url: &str, token: &str, device_id: &str, node_id: &str, c
     ws
 }
 
-fn read_until_payload(
+pub(super) fn read_until_payload(
     ws: &mut RawWs,
     timeout: Duration,
     mut pred: impl FnMut(&EnvelopePayload) -> bool,

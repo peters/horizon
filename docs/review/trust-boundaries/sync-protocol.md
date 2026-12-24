@@ -107,6 +107,15 @@ input.
   and newer peers accept `Hello` frames without them. Both fields are
   self-declared and for diagnosis only: they never take part in an access
   decision, a capability decision, or a protocol branch.
+- **`Hello.client_instance` and `Hello.connect_number` name a run of a client (`SYNC-187`).**
+  They are fields `11` and `12`, additive under `PROTOCOL_VERSION` (`2`). The
+  decoder accepts each length up to `MAX_HELLO_BYTES`. The hub uses the instance
+  only when it has exactly `CLIENT_INSTANCE_BYTES` (`16`) bytes and the number is
+  not `0`. Each other value has the meaning "older client" and is not an error.
+  The two fields are self-declared. They take no part in an access or a
+  capability decision, and their only effect is the end of an older session of
+  the same authenticated device
+  ([decision 34](../../architecture/device-sync.md#34-a-new-connection-replaces-the-older-one-of-the-same-run-sync-187)).
 - **Unknown future protobuf fields and enum numbers do not drop updates.**
   `BoardSummary`, `Welcome`, and `InputStatus` keep known items when a peer
   sends unknown protobuf field tags. `WorkspaceSummary.sort_order` (field `9`)

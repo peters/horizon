@@ -27,10 +27,23 @@ fn start_test_hub(tmp: &tempfile::TempDir) -> HubHandle {
 
 /// A session of the hub that this test turns itself, and its client, which reads only when the test does.
 fn open<'a>(hub: &'a HubHandle, stop: &'a AtomicBool) -> (ConnCtx<'a>, WebSocket<TcpStream>) {
-    let token = hub
-        .with_store(|s| s.issue_device("dev-v", "Viewer", DeviceRole::Full, "", unix_now_ms()))
+    open_with(hub, stop, issue_viewer(hub), Hello::default())
+}
+
+fn issue_viewer(hub: &HubHandle) -> String {
+    hub.with_store(|s| s.issue_device("dev-v", "Viewer", DeviceRole::Full, "", unix_now_ms()))
         .expect("issue device")
-        .bearer_token;
+        .bearer_token
+        .to_string()
+}
+
+/// The client says `hello`, completed with the fields that each viewer sends.
+fn open_with<'a>(
+    hub: &'a HubHandle,
+    stop: &'a AtomicBool,
+    token: String,
+    hello: Hello,
+) -> (ConnCtx<'a>, WebSocket<TcpStream>) {
     let known_store_id = hub.with_store(|s| s.store_id().to_string());
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr");
@@ -44,7 +57,7 @@ fn open<'a>(hub: &'a HubHandle, stop: &'a AtomicBool) -> (ConnCtx<'a>, WebSocket
             role: DeviceRole::Full as i32,
             known_store_id,
             capabilities: vec![CAPABILITY_INPUT_STATUS_RECONCILE_V1.into()],
-            ..Default::default()
+            ..hello
         };
         send(&mut ws, EnvelopePayload::Hello(hello));
         ws
@@ -188,4 +201,56 @@ fn a_full_control_queue_drops_a_reply_and_keeps_the_session() {
         (reply.input_seq, reply.detail.as_str()),
         (1, PRUNED_INPUT_STATUS_DETAIL)
     );
+}
+
+#[test]
+fn an_input_in_the_old_connection_has_no_effect_after_the_new_welcome() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_test_hub(&tmp);
+    let stop = AtomicBool::new(false);
+    let token = issue_viewer(&hub);
+    let hello = |connect_number| Hello {
+        client_instance: vec![7; 16],
+        connect_number,
+        ..Default::default()
+    };
+    let input = |input_seq| {
+        EnvelopePayload::ClientInput(ClientInput {
+            device_id: "dev-v".into(),
+            input_seq,
+            target_node_id: "home".into(),
+            target_panel_id: "panel".into(),
+            payload: Some(client_input::Payload::RawBytes(b"yes\r".to_vec())),
+            ..Default::default()
+        })
+    };
+    let waiting_inputs = || {
+        hub.with_store(|s| s.pending_inputs_for_node("home", unix_now_ms()))
+            .expect("inputs")
+            .len()
+    };
+
+    // The hub does not read the input before it registers the new connection.
+    let (mut old, mut old_client) = open_with(&hub, &stop, token.clone(), hello(1));
+    send(&mut old_client, input(1));
+    let (mut new, mut new_client) = open_with(&hub, &stop, token, hello(2));
+    assert!(new.turn().is_continue());
+    let EnvelopePayload::Welcome(welcome) = receive(&mut new_client) else {
+        panic!("the first frame must be the Welcome");
+    };
+    assert_eq!(welcome.acked_input_seq, 0);
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while old.turn().is_continue() && Instant::now() < deadline {}
+    assert_eq!(waiting_inputs(), 0, "the Welcome said that the input did not arrive");
+
+    // The person sends the text again, and it arrives one time.
+    send(&mut new_client, input(2));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while waiting_inputs() == 0 {
+        assert!(new.turn().is_continue(), "the new session must go on");
+        assert!(Instant::now() < deadline, "the hub must accept the input");
+    }
+    assert!(new.turn().is_continue());
+    assert_eq!(waiting_inputs(), 1);
 }

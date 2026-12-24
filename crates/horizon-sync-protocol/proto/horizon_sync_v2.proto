@@ -106,6 +106,12 @@ message Hello {
   // Never used for access control, capability negotiation, or protocol branching.
   string client_software = 9;
   string client_version = 10;
+  // Names one run of the client program: 16 random bytes, one value for each kind of connection.
+  // A claim of the client. The hub compares it only with sessions of the same authenticated device.
+  bytes client_instance = 11;
+  // Goes up by one, from 1, for each connection that the instance opens. The hub ends the sessions
+  // of the instance with a lower number before it reads Welcome.acked_input_seq.
+  uint64 connect_number = 12;
 }
 
 // Hub handshake response establishing store epoch and durable input watermark.

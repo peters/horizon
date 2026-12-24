@@ -910,6 +910,7 @@ pub(crate) fn connect_sub_ws(
     (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, opts.known.into());
     h.capabilities = capabilities::sub_hello_capabilities(opts.browser_video, cfg.enable_conversation_sync);
     (h.client_software, h.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
+    (h.client_instance, h.connect_number) = (opts.client_instance.into(), opts.connect_number);
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
     let (ms, sock) = (Duration::from_millis, ws.get_ref());

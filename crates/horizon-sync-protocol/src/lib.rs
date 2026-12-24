@@ -141,6 +141,8 @@ pub const MIN_SYNC_TOKEN_BYTES: usize = 16;
 pub const MAX_SYNC_TOKEN_BYTES: usize = 512;
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
 pub const MAX_HELLO_BYTES: usize = 4_096;
+/// The length of `Hello.client_instance`. The hub takes another length as "not set".
+pub const CLIENT_INSTANCE_BYTES: usize = 16;
 pub const MAX_CAPABILITIES: usize = 32;
 pub const MAX_ID_BYTES: usize = 128;
 pub const MAX_LABEL_CHARS: usize = 128;
