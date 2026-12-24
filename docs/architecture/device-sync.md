@@ -3735,9 +3735,14 @@ in the history gets the full document, as before.
 | One home, 64 live panels of 0.5 MiB | 512 MiB | 512 MiB |
 | One home, 256 live panels (`MAX_SYNC_TOTAL_PANELS`), largest documents | 32 GiB | 4 GiB |
 
-The number of documents did not increase, so no home keeps more than before. The table has
-the sizes on the wire. A panel without a device is not in the table: all of
-them together keep at most 16 MiB (`MAX_HELD_BYTES`).
+The numbers are limits and not the normal use. A panel with a smaller document or with
+fewer changes uses less. The number of documents did not increase, so no home keeps more
+than before. The table has the sizes on the wire. A panel without a device is not in the
+table: all of them together keep at most 16 MiB (`MAX_HELD_BYTES`).
+
+**A file beside a large change.** The size rule for file chunks (`SYNC-191`) counts the
+messages of one step to one subscriber together, because each part alone is smaller than
+its limit of `16 KiB`.
 
 These alternatives were examined:
 
