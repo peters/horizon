@@ -844,7 +844,9 @@ home`) only when `features.conversation_view` is enabled.
   reads the live terminal before each part of a message and before its Enter.
   An ordinary message, or its Enter up to 60 seconds later, never reaches an
   open question, permission prompt or overlay. An own answer reaches only the
-  own-answer row of an open question. The Tab and the Enter after an own answer
+  own-answer row of an open question. A reply that is the number of an option is
+  written as this one digit, so no Enter goes to the next question or prompt.
+  The Tab and the Enter after an own answer
   of a multi-select question of Claude Code go through only when the terminal
   shows that answer in its row. An ordinary message never joins text that
   is already in the input field of the agent. The field text comes from the

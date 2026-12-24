@@ -853,7 +853,9 @@ pub(super) fn evaluate_panel_input(
     {
         return PanelInputEvaluation::refused(detail);
     }
-    let decision = (oc == InputOutcome::Delivered).then(|| permission_guard::key(inp, panel, term));
+    let decision = (oc == InputOutcome::Delivered).then(|| {
+        permission_guard::key(inp, panel, term).or_else(|| message_guard::reply_key(inp, panel, term, held_inputs, now))
+    });
     let bytes = match decision.flatten() {
         Some(Err(detail)) => {
             return PanelInputEvaluation::refused(detail);
