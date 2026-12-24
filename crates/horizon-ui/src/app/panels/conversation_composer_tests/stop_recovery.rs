@@ -518,7 +518,7 @@ fn desktop_stop_swap_send_stop_and_dismiss_never_loses_unsent_draft() {
     // 5. Dismiss on SwappedDraft(D) moves D into prompt history instead of dropping it.
     composer.dismiss_stashed_stopped_draft();
     assert!(composer.stashed_stopped_draft().is_none());
-    assert_eq!(composer.history.step_prev(""), Some(draft_d));
+    assert_eq!(composer.history.step_prev("", None), Some(draft_d));
 }
 
 #[test]

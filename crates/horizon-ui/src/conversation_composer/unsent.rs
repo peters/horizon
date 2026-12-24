@@ -2,13 +2,14 @@
 
 use std::collections::VecDeque;
 
-use egui::{Align2, CursorIcon, Event, FontId, Id, Key, Role, Sense, TextEdit, Ui, WidgetInfo, vec2};
+use egui::{Align2, CursorIcon, Event, FontId, Id, Key, Role, Sense, Ui, WidgetInfo, vec2};
 use horizon_conversation::{ComposerDraft, ComposerLimits};
 
 use super::ComposerWidgetState;
 use super::delivery::Target;
 use super::input::{return_focus_to_composer, set_cursor_to_end};
 use super::paint::CTRL_SIZE;
+use super::submit::forget_undo;
 use crate::theme;
 
 /// These references belong to this editor alone. Never infer receipt from a canceled Enter.
@@ -145,12 +146,8 @@ impl ComposerWidgetState {
                 Direction::Next => drafts.push_back(current),
             }
         }
-        self.history.reset_navigation();
         self.clear_submit_error();
-        if let Some(mut editor) = TextEdit::load_state(ctx, text_edit_id) {
-            editor.clear_undoer();
-            editor.store(ctx, text_edit_id);
-        }
+        forget_undo(ctx, text_edit_id);
         set_cursor_to_end(ctx, text_edit_id, &self.draft.text);
         return_focus_to_composer(ctx, self, text_edit_id);
         true

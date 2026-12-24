@@ -45,6 +45,8 @@ pub(super) struct ModelPickerState {
     open: bool,
     page: ModelPickerPage,
     highlighted: usize,
+    /// The next frame scrolls the list to the highlighted row.
+    reveal_highlighted: bool,
     just_opened: bool,
     terminal_enter_down: bool,
     last_popup_rect: Option<Rect>,
@@ -59,6 +61,7 @@ impl ModelPickerState {
             open: false,
             page: ModelPickerPage::Root,
             highlighted: 0,
+            reveal_highlighted: false,
             just_opened: false,
             terminal_enter_down: false,
             last_popup_rect: None,
@@ -78,6 +81,7 @@ impl ModelPickerState {
             self.open = true;
             self.page = ModelPickerPage::Root;
             self.highlighted = 0;
+            self.reveal_highlighted = true;
             self.just_opened = true;
             true
         }
@@ -105,6 +109,7 @@ impl ModelPickerState {
         self.page = page;
         self.terminal_enter_down = false;
         self.highlighted = 0;
+        self.reveal_highlighted = true;
     }
 
     #[cfg(test)]
@@ -395,6 +400,7 @@ pub(super) fn handle_model_picker_keys(
             consume_key_event(ctx, Key::ArrowDown);
             if !entries.is_empty() {
                 state.highlighted = (state.highlighted + 1) % entries.len();
+                state.reveal_highlighted = true;
             }
             None
         }
@@ -402,6 +408,7 @@ pub(super) fn handle_model_picker_keys(
             consume_key_event(ctx, Key::ArrowUp);
             if !entries.is_empty() {
                 state.highlighted = (state.highlighted + entries.len() - 1) % entries.len();
+                state.reveal_highlighted = true;
             }
             None
         }
@@ -582,6 +589,7 @@ pub(super) fn show_model_picker_popup(
                     ScrollArea::vertical()
                         .id_salt((id_salt, "model_picker_scroll", state.page == ModelPickerPage::Access))
                         .max_height(geom.scroll_max_height)
+                        .animated(false)
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 10.0;
                             paint::show_popup_body(
@@ -597,6 +605,7 @@ pub(super) fn show_model_picker_popup(
                 });
         });
 
+    state.reveal_highlighted = false;
     let popup_rect = area_resp.response.rect;
     state.last_popup_rect = Some(popup_rect);
 

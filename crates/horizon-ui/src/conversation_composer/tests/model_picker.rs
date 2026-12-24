@@ -929,3 +929,41 @@ fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
     assert_non_ascii_narrow_truncation(&catalog, now);
     assert_non_ascii_fallback_chip();
 }
+
+#[test]
+fn the_row_chosen_with_the_arrow_keys_stays_visible_in_a_short_panel() {
+    const VIEWPORT: [f32; 2] = [720.0, 300.0];
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let catalog = sample_catalog();
+    let selection = ModelSelection {
+        model_id: Some("claude-opus-5-5".into()),
+        effort: Some("medium".into()),
+    };
+    let mut props = ComposerProps::new("picker_scroll");
+    props.agent_kind = Some(AgentKind::Claude);
+    props.model_catalog = Some(&catalog);
+    props.model_selection = Some(&selection);
+    let mut run = |input: RawInput| run_at_offset(&ctx, input, VIEWPORT, 180.0, 0.0, &mut state, &props);
+    let key = |key| RawInput {
+        events: vec![key_event(key, Modifiers::NONE), key_release(key, Modifiers::NONE)],
+        ..RawInput::default()
+    };
+    let chip = run(RawInput::default()).0.model_chip_rect.expect("chip");
+    let _ = run(click_at_in(chip.center(), VIEWPORT));
+    let (_, opened) = run(RawInput::default());
+    assert!(opened.iter().any(|text| text == "Opus 5.5"), "{opened:?}");
+    // Up from the first row goes to the last row, which opens the other models.
+    let _ = run(key(Key::ArrowUp));
+    for _ in 0..30 {
+        let _ = run(RawInput::default());
+    }
+    let (_, texts) = run(RawInput::default());
+    assert!(
+        texts.iter().any(|text| text == "More models"),
+        "the marked row is not painted: {texts:?}"
+    );
+    let _ = run(key(Key::Enter));
+    let (_, texts) = run(RawInput::default());
+    assert!(texts.iter().any(|text| text == "Haiku 4.5"), "{texts:?}");
+}

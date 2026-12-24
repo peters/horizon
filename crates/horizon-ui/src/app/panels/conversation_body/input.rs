@@ -133,6 +133,9 @@ pub(super) fn claim_field_keys(
     takes_message: Option<bool>,
     card: OpenCard<'_>,
 ) -> bool {
+    if nav.composer_focused {
+        ui.input_mut(|input| composer.drop_idle_preedit(&mut input.events));
+    }
     // A view change can leave the other view's keyboard widget focused for
     // this frame. Honor a pending field request without making a new one
     // while an unrelated widget owns the keyboard.

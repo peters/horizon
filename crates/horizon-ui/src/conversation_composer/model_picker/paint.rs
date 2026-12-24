@@ -289,7 +289,10 @@ pub(super) fn show_popup_body(
     block_notice: Option<&str>,
     clicked_index: &mut Option<usize>,
 ) {
-    let highlighted = state.highlighted;
+    let highlighted = Highlight {
+        index: state.highlighted,
+        reveal: state.reveal_highlighted,
+    };
     let is_busy = props.model_change_pending;
     let catalog = props.model_catalog;
     if let Some(reason) = block_notice {
@@ -327,11 +330,47 @@ pub(super) fn show_popup_body(
     }
 }
 
+/// The highlighted entry, and whether the list must scroll to it in this frame.
+#[derive(Clone, Copy)]
+struct Highlight {
+    index: usize,
+    reveal: bool,
+}
+
+impl Highlight {
+    fn row(self, index: usize) -> RowHighlight {
+        match (index == self.index, self.reveal) {
+            (false, _) => RowHighlight::Off,
+            (true, false) => RowHighlight::On,
+            (true, true) => RowHighlight::Reveal,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowHighlight {
+    Off,
+    On,
+    Reveal,
+}
+
+impl RowHighlight {
+    fn is_on(self) -> bool {
+        self != Self::Off
+    }
+
+    fn reveal(self, ui: &Ui, rect: Rect) {
+        if self == Self::Reveal {
+            ui.scroll_to_rect(rect, None);
+        }
+    }
+}
+
 fn show_root_page(
     ui: &mut Ui,
     selection: &ModelSelection,
     entries: &[PageEntry],
-    highlighted: usize,
+    highlighted: Highlight,
     is_busy: bool,
     clicked_index: &mut Option<usize>,
 ) {
@@ -353,17 +392,17 @@ fn show_root_page(
     for (idx, entry) in entries.iter().enumerate().skip(model_count) {
         match entry {
             PageEntry::EffortLink { value, .. } => {
-                if show_link_card(ui, "Effort", value.as_deref(), idx == highlighted, !is_busy) {
+                if show_link_card(ui, "Effort", value.as_deref(), highlighted.row(idx), !is_busy) {
                     *clicked_index = Some(idx);
                 }
             }
             PageEntry::AccessLink => {
-                if show_link_card(ui, "Agent access", None, idx == highlighted, !is_busy) {
+                if show_link_card(ui, "Agent access", None, highlighted.row(idx), !is_busy) {
                     *clicked_index = Some(idx);
                 }
             }
             PageEntry::MoreLink => {
-                if show_link_card(ui, "More models", None, idx == highlighted, !is_busy) {
+                if show_link_card(ui, "More models", None, highlighted.row(idx), !is_busy) {
                     *clicked_index = Some(idx);
                 }
             }
@@ -386,7 +425,7 @@ fn show_effort_page(
     model_id: &str,
     selection: &ModelSelection,
     entries: &[PageEntry],
-    highlighted: usize,
+    highlighted: Highlight,
     is_busy: bool,
     clicked_index: &mut Option<usize>,
 ) {
@@ -415,7 +454,7 @@ fn show_effort_page(
                         detail: "",
                         is_current: *is_current,
                         chevron: false,
-                        highlighted: idx == highlighted,
+                        highlight: highlighted.row(idx),
                         enabled: !is_busy,
                         show_divider: idx + 1 < entries.len(),
                     },
@@ -438,7 +477,7 @@ fn show_effort_page(
 fn show_more_page(
     ui: &mut Ui,
     entries: &[PageEntry],
-    highlighted: usize,
+    highlighted: Highlight,
     is_busy: bool,
     clicked_index: &mut Option<usize>,
 ) {
@@ -449,7 +488,7 @@ fn show_more_page(
 fn show_model_card(
     ui: &mut Ui,
     entries: &[PageEntry],
-    highlighted: usize,
+    highlighted: Highlight,
     is_busy: bool,
     clicked_index: &mut Option<usize>,
 ) {
@@ -465,7 +504,7 @@ fn show_model_card(
                         detail: RUNNING_MODEL_DETAIL_TEXT,
                         is_current: true,
                         chevron: false,
-                        highlighted: idx == highlighted,
+                        highlight: highlighted.row(idx),
                         enabled: !is_busy,
                         show_divider: idx + 1 < entries.len(),
                     },
@@ -485,7 +524,7 @@ fn show_model_card(
                         detail,
                         is_current,
                         chevron,
-                        highlighted: idx == highlighted,
+                        highlight: highlighted.row(idx),
                         enabled: !is_busy,
                         show_divider: idx + 1 < entries.len(),
                     },
@@ -518,12 +557,13 @@ fn show_card_frame(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn show_link_card(ui: &mut Ui, title: &str, value: Option<&str>, highlighted: bool, enabled: bool) -> bool {
+fn show_link_card(ui: &mut Ui, title: &str, value: Option<&str>, highlight: RowHighlight, enabled: bool) -> bool {
     let width = ui.available_width();
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, LINK_CARD_HEIGHT), sense);
+    highlight.reveal(ui, rect);
     if ui.is_rect_visible(rect) {
-        let fill = if highlighted {
+        let fill = if highlight.is_on() {
             theme::alpha(theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.28), 200)
         } else if enabled && response.hovered() {
             theme::blend(theme::PANEL_BG(), theme::PANEL_BG_ALT(), 0.6)
@@ -586,7 +626,7 @@ struct ChoiceRowProps<'a> {
     detail: &'a str,
     is_current: bool,
     chevron: bool,
-    highlighted: bool,
+    highlight: RowHighlight,
     enabled: bool,
     show_divider: bool,
 }
@@ -618,10 +658,11 @@ fn show_choice_row(ui: &mut Ui, row: &ChoiceRowProps<'_>) -> bool {
     let row_height = (text_h + 16.0).max(ROW_MIN_HEIGHT);
     let sense = if row.enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, row_height), sense);
+    row.highlight.reveal(ui, rect);
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        if row.highlighted {
+        if row.highlight.is_on() {
             painter.rect_filled(
                 rect,
                 CornerRadius::same(8),

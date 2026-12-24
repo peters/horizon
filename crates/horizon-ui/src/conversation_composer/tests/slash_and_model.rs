@@ -3,6 +3,7 @@
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::{AgentKind, AgentState, ComposerAction};
 
+use super::model_picker::run_at_offset;
 use super::{ComposerProps, ComposerWidgetState, run_frame};
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
@@ -33,6 +34,76 @@ fn click_events(pos: Pos2) -> Vec<Event> {
             modifiers: Modifiers::NONE,
         },
     ]
+}
+
+fn command_picked_with_pointer(moves_after_open: bool, downs: usize) -> String {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("slash_pointer");
+    props.agent_kind = Some(AgentKind::Claude);
+    let mut send = |events: Vec<Event>| {
+        let input = RawInput {
+            events,
+            ..Default::default()
+        };
+        let out = run_frame(&ctx, input, &mut state, &props);
+        (out, state.draft.text.clone())
+    };
+    let _ = send(vec![]);
+    let composer = send(vec![]).0.drop_rect.expect("composer rect");
+    // The list opens below the composer here, with rows of 34 points.
+    let first_row = Pos2::new(composer.left() + 40.0, composer.bottom() + 6.0 + 17.0);
+    let _ = send(vec![Event::PointerMoved(first_row)]);
+    let _ = send(vec![Event::Text("/".to_owned())]);
+    let _ = send(vec![]);
+    if moves_after_open {
+        let _ = send(vec![Event::PointerMoved(first_row + vec2(0.0, 34.0))]);
+    }
+    for _ in 0..downs {
+        let _ = send(vec![key_event(Key::ArrowDown)]);
+    }
+    let _ = send(vec![]);
+    send(vec![key_event(Key::Enter)]).1
+}
+
+#[test]
+fn a_resting_pointer_does_not_undo_the_arrow_keys_in_the_slash_popup() {
+    assert_eq!(command_picked_with_pointer(false, 0), "/help");
+    assert_eq!(
+        command_picked_with_pointer(true, 0),
+        "/status",
+        "a moved pointer chooses"
+    );
+    assert_eq!(command_picked_with_pointer(false, 2), "/model");
+}
+
+#[test]
+fn the_command_chosen_with_the_arrow_keys_stays_visible_in_a_short_space() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("slash_scroll");
+    props.agent_kind = Some(AgentKind::Claude);
+    let mut send = |events: Vec<Event>| {
+        let input = RawInput {
+            events,
+            ..Default::default()
+        };
+        // Room for three rows above the composer.
+        run_at_offset(&ctx, input, [720.0, 260.0], 120.0, 0.0, &mut state, &props).1
+    };
+    let _ = send(vec![]);
+    let _ = send(vec![]);
+    let _ = send(vec![Event::Text("/".to_owned())]);
+    let texts = send(vec![]);
+    let shown = |texts: &[String], name: &str| texts.iter().any(|text| text.trim() == name);
+    assert!(shown(&texts, "/help"), "{texts:?}");
+    assert!(!shown(&texts, "/rc"), "the list must need a scroll: {texts:?}");
+    for _ in 0..4 {
+        let _ = send(vec![key_event(Key::ArrowDown)]);
+    }
+    let texts = send(vec![]);
+    assert!(shown(&texts, "/rc"), "the marked row is not painted: {texts:?}");
+    assert!(!shown(&texts, "/help"), "{texts:?}");
 }
 
 #[test]
@@ -410,4 +481,32 @@ fn idle_slash_popup_does_not_rebuild_list_or_request_extra_repaints() {
         "idle frames with slash popup open must perform zero per-frame list rebuilds"
     );
     assert_eq!(repaints, 0, "inactive idle slash popup must request zero repaints");
+}
+
+#[test]
+fn text_after_a_click_on_the_slash_button_filters_the_commands() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("slash_button_caret");
+    props.agent_kind = Some(AgentKind::Claude);
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let ready = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert!(ready.has_focus);
+    let click = RawInput {
+        events: click_events(ready.slash_button_rect.expect("slash button").center()),
+        ..Default::default()
+    };
+    let _ = run_frame(&ctx, click, &mut state, &props);
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert_eq!(state.draft.text, "/");
+    assert!(state.slash_popup_open());
+
+    let typed = RawInput {
+        events: vec![Event::Text("mo".to_owned())],
+        ..Default::default()
+    };
+    let _ = run_frame(&ctx, typed, &mut state, &props);
+    assert_eq!(state.draft.text, "/mo");
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert!(state.slash_popup_open());
 }

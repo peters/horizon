@@ -874,3 +874,38 @@ fn esc_with_draft_text_closes_overlay_permission_and_question_while_keeping_draf
         assert_eq!(state.draft.text, "unsent draft");
     }
 }
+
+#[test]
+fn undo_after_a_send_does_not_bring_the_sent_message_back() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let props = ComposerProps::new("undo_after_send");
+    let mut send = |time: f64, events: Vec<Event>| {
+        let input = RawInput {
+            time: Some(time),
+            events,
+            ..RawInput::default()
+        };
+        let out = run_frame(&ctx, input, &mut state, &props);
+        (out.actions, state.draft.text.clone())
+    };
+    let press = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let _ = send(0.0, vec![]);
+    let _ = send(0.1, vec![]);
+    let _ = send(0.2, vec![Event::Text("hello".into())]);
+    let _ = send(1.0, vec![]);
+    let _ = send(2.0, vec![]);
+    let (actions, draft) = send(2.1, vec![press(Key::Enter, Modifiers::NONE)]);
+    assert!(matches!(actions[..], [ComposerAction::Submit { .. }]));
+    assert_eq!(draft, "");
+    let _ = send(2.2, vec![]);
+    let _ = send(2.5, vec![press(Key::Z, Modifiers::CTRL | Modifiers::COMMAND)]);
+    let (_, draft) = send(2.6, vec![]);
+    assert_eq!(draft, "", "the sent message must not come back");
+}

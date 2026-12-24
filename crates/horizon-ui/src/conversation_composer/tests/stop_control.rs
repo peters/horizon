@@ -584,3 +584,24 @@ fn escape_stops_behind_the_waiting_card_and_enter_still_sends() {
         }
     }
 }
+
+#[test]
+fn typing_after_a_swap_continues_at_the_end_of_the_new_draft() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let props = ComposerProps::new("swap_caret");
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let text = |value: &str| RawInput {
+        events: vec![Event::Text(value.to_owned())],
+        ..RawInput::default()
+    };
+    let _ = run_frame(&ctx, text("ab"), &mut state, &props);
+    state.recover_stopped_prompt("a long stopped message".to_owned(), None);
+    assert_eq!(state.draft.text, "ab");
+    state.swap_stashed_stopped_draft();
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert_eq!(state.draft.text, "a long stopped message");
+    let _ = run_frame(&ctx, text("x"), &mut state, &props);
+    assert_eq!(state.draft.text, "a long stopped messagex");
+}

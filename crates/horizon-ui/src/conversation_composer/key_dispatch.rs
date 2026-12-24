@@ -5,8 +5,8 @@
 
 use egui::{Id, Key, Modifiers, Ui};
 use horizon_conversation::{
-    AgentKind, AgentState, ComposerAction, ComposerError, ComposerKey, ForwardedKey, KeyInput, QuestionCardForm,
-    resolve_key_action,
+    AgentKind, AgentState, ComposerAction, ComposerError, ComposerKey, ForwardedKey, HistoryStep, KeyInput,
+    QuestionCardForm, resolve_key_action,
 };
 use horizon_core::{
     ComposerKeyClass, ComposerKeyWrite, ModelSwitchComposerGate, PanelAgentState, plan_composer_key_rule,
@@ -14,17 +14,18 @@ use horizon_core::{
 };
 
 use super::card_space::key_needs_shown_composer;
+use super::caret_rows::{CaretRows, caret_rows};
 use super::copy_owner::owns_copy_shortcut;
+use super::focus_height::ComposerFrameLayout;
 use super::input::{
     ComposerFrameEvent, active_prompt_suggestion, collect_composer_frame_events, consume_copy_event, consume_key_event,
     consume_leading_whitespace_events, consume_one_key_event, consume_one_text_event, consume_text_event,
-    cursor_line_flags, has_text_selection, insert_newline_at_cursor, is_plain_ctrl_c_modifiers, map_egui_key,
+    has_text_selection, insert_newline_at_cursor, is_plain_ctrl_c_modifiers, map_egui_key, set_cursor,
     set_cursor_to_end,
 };
 use super::prompt_card::permission_option_for_key;
-use super::{
-    ComposerOutput, ComposerProps, ComposerWidgetState, clear_error_if_valid, commit_submit, panel_agent_state,
-};
+use super::submit::submit_from_field;
+use super::{ComposerOutput, ComposerProps, ComposerWidgetState, clear_error_if_valid, panel_agent_state};
 
 #[derive(Clone, Copy)]
 struct FrameKeyCtx {
@@ -32,9 +33,7 @@ struct FrameKeyCtx {
     panel_state: PanelAgentState,
     key_state: AgentState,
     stop_behind_card: bool,
-    cursor_on_first_line: bool,
-    cursor_on_last_line: bool,
-    cursor_char_idx: Option<usize>,
+    caret: CaretRows,
     selection_active: bool,
     draft_empty_for_shortcuts: bool,
 }
@@ -44,11 +43,11 @@ pub(super) fn handle_keyboard_events(
     state: &mut ComposerWidgetState,
     props: &ComposerProps<'_>,
     text_edit_id: Id,
+    frame_layout: &ComposerFrameLayout,
     output: &mut ComposerOutput,
 ) {
     state.place_caret_after_restored_text(ui.ctx(), text_edit_id);
-    let (cursor_on_first_line, cursor_on_last_line, cursor_char_idx) =
-        cursor_line_flags(ui.ctx(), text_edit_id, &state.draft.text);
+    let caret = caret_rows(ui, text_edit_id, &state.draft.text, frame_layout);
     let panel_state = panel_agent_state(props);
     // A queued question is visible, but the message field still owns the keys.
     let queued = panel_state == PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
@@ -74,15 +73,13 @@ pub(super) fn handle_keyboard_events(
         panel_state,
         key_state: if queued { AgentState::Idle } else { props.agent_state },
         stop_behind_card: queued && props.stop_behind_card,
-        cursor_on_first_line,
-        cursor_on_last_line,
-        cursor_char_idx,
+        caret,
         selection_active: has_text_selection(ui.ctx(), text_edit_id),
         draft_empty_for_shortcuts,
     };
 
     if !(frame_ctx.draft_empty_for_shortcuts && frame_ctx.panel_state.has_option_keys()) {
-        state.protect_draft_navigation(ui.ctx(), cursor_on_first_line, cursor_on_last_line);
+        state.protect_draft_navigation(ui.ctx(), caret.on_first, caret.on_last);
     }
     for event in collect_composer_frame_events(ui.ctx()) {
         match event {
@@ -232,8 +229,8 @@ fn handle_single_key_event(
         alt: modifiers.alt,
         command: modifiers.command,
         ime_composing: state.ime_composing,
-        cursor_on_first_line: frame_ctx.cursor_on_first_line,
-        cursor_on_last_line: frame_ctx.cursor_on_last_line,
+        cursor_on_first_line: frame_ctx.caret.on_first,
+        cursor_on_last_line: frame_ctx.caret.on_last,
     };
 
     let plain_enter = composer_key == ComposerKey::Enter
@@ -260,7 +257,7 @@ fn handle_single_key_event(
             handle_submit_key(
                 ctx,
                 state,
-                frame_ctx.panel_state,
+                frame_ctx,
                 props.agent_kind,
                 props.model_change_pending,
                 key,
@@ -318,12 +315,13 @@ fn try_accept_prompt_suggestion(
 fn handle_submit_key(
     ctx: &egui::Context,
     state: &mut ComposerWidgetState,
-    panel_state: PanelAgentState,
+    frame_ctx: FrameKeyCtx,
     kind: Option<AgentKind>,
     model_change_pending: bool,
     key: Key,
     actions: &mut Vec<ComposerAction>,
 ) {
+    let panel_state = frame_ctx.panel_state;
     if model_change_pending {
         consume_key_event(ctx, key);
         state.set_send_refusal(ComposerError::ModelSwitchInFlight.to_string(), panel_state);
@@ -334,7 +332,7 @@ fn handle_submit_key(
         consume_key_event(ctx, key);
     }
     match rule.terminal_write {
-        ComposerKeyWrite::Write => commit_submit(state, actions),
+        ComposerKeyWrite::Write => submit_from_field(ctx, frame_ctx.text_edit_id, state, actions),
         ComposerKeyWrite::Refuse => {
             if let Some(message) = super::input::blocked_send_message(panel_state, kind) {
                 state.set_send_refusal(message, panel_state);
@@ -364,8 +362,8 @@ fn handle_plain_ctrl_c_copy(
         alt: false,
         command: modifiers.command,
         ime_composing: state.ime_composing,
-        cursor_on_first_line: frame_ctx.cursor_on_first_line,
-        cursor_on_last_line: frame_ctx.cursor_on_last_line,
+        cursor_on_first_line: frame_ctx.caret.on_first,
+        cursor_on_last_line: frame_ctx.caret.on_last,
     };
     if let Some(ComposerAction::ForwardKey(forwarded)) =
         resolve_key_action(key_input, &state.draft, frame_ctx.key_state)
@@ -381,6 +379,22 @@ fn handle_plain_ctrl_c_copy(
             actions.push(ComposerAction::ForwardKey(forwarded));
         }
     }
+}
+
+fn history_step(
+    state: &mut ComposerWidgetState,
+    caret: Option<usize>,
+    direction: &ComposerAction,
+) -> Option<HistoryStep> {
+    let shown = &state.draft.text;
+    if *direction == ComposerAction::HistoryNext {
+        return state.history.step_next(shown);
+    }
+    let entry = state.history.step_prev(shown, caret)?;
+    Some(HistoryStep {
+        text: entry.to_owned(),
+        caret: None,
+    })
 }
 
 #[expect(
@@ -407,7 +421,7 @@ fn apply_resolved_key_action(
                 handle_submit_key(
                     ctx,
                     state,
-                    panel_state,
+                    frame_ctx,
                     props.agent_kind,
                     props.model_change_pending,
                     key,
@@ -429,25 +443,18 @@ fn apply_resolved_key_action(
                 output.user_edited_text = state.rotate_unsent_drafts(ctx, frame_ctx.text_edit_id, direction);
             }
         }
-        ComposerAction::HistoryPrev => {
-            if let Some(entry) = state.history.step_prev(&state.draft.text).map(str::to_owned) {
+        ComposerAction::HistoryPrev | ComposerAction::HistoryNext => {
+            // Without a step the key stays in the frame, and the editor moves the caret.
+            if let Some(step) = history_step(state, frame_ctx.caret.char_idx, &action) {
                 consume_key_event(ctx, key);
-                if state.draft.set_text(entry).is_ok() {
+                if state.draft.set_text(step.text).is_ok() {
                     output.user_edited_text = true;
-                    set_cursor_to_end(ctx, frame_ctx.text_edit_id, &state.draft.text);
+                    match step.caret {
+                        Some(char_idx) => set_cursor(ctx, frame_ctx.text_edit_id, char_idx),
+                        None => set_cursor_to_end(ctx, frame_ctx.text_edit_id, &state.draft.text),
+                    }
                     clear_error_if_valid(state);
-                    actions.push(ComposerAction::HistoryPrev);
-                }
-            }
-        }
-        ComposerAction::HistoryNext => {
-            if let Some(entry) = state.history.step_next().map(str::to_owned) {
-                consume_key_event(ctx, key);
-                if state.draft.set_text(entry).is_ok() {
-                    output.user_edited_text = true;
-                    set_cursor_to_end(ctx, frame_ctx.text_edit_id, &state.draft.text);
-                    clear_error_if_valid(state);
-                    actions.push(ComposerAction::HistoryNext);
+                    actions.push(action);
                 }
             }
         }
@@ -501,7 +508,7 @@ fn insert_newline_key(
         consume_key_event(ctx, key);
     }
     if !frame_ctx.draft_empty_for_shortcuts || rule.may_change_draft {
-        match insert_newline_at_cursor(ctx, frame_ctx.text_edit_id, state, frame_ctx.cursor_char_idx) {
+        match insert_newline_at_cursor(ctx, frame_ctx.text_edit_id, state, frame_ctx.caret.char_idx) {
             Ok(()) => {
                 output.user_edited_text = true;
                 clear_error_if_valid(state);

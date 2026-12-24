@@ -4,7 +4,7 @@ use egui::{RichText, Ui};
 use horizon_conversation::AgentKind;
 use horizon_conversation::reader::input_field::AgentModeLabel;
 
-use super::{ComposerProps, show_link_card};
+use super::{ComposerProps, RowHighlight, show_link_card};
 use crate::theme;
 
 fn terminal_label(props: &ComposerProps<'_>) -> Option<&'static str> {
@@ -33,7 +33,7 @@ pub(super) fn show(ui: &mut Ui, props: &ComposerProps<'_>) -> bool {
         ui.label(RichText::new(label).size(12.5).color(theme::FG_SOFT()));
     }
     ui.label(RichText::new(instructions).size(12.5).color(theme::FG_SOFT()));
-    let clicked = show_link_card(ui, "Open Terminal", None, true, !props.model_change_pending);
+    let clicked = show_link_card(ui, "Open Terminal", None, RowHighlight::On, !props.model_change_pending);
     ui.label(
         RichText::new("Choose Conversation to return to your draft.")
             .size(11.5)

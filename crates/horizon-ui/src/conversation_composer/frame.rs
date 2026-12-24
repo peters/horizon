@@ -15,7 +15,7 @@ use super::choice_confirm::{keep_readable_answers, note_or_hint};
 use super::focus_height::{AttachmentTrayLayout, ComposerFrameLayout, show_multiline_field};
 use super::input::{
     collect_clipboard_image_pastes, lock_composer_focus, panel_agent_state, pointer_in_rect, return_focus_to_composer,
-    update_ime_state,
+    set_cursor_to_end, update_ime_state,
 };
 use super::key_dispatch::handle_keyboard_events;
 use super::model_picker::{ModelPickerOutcome, handle_model_picker_keys, parse_fallback_chip, show_model_picker_popup};
@@ -28,9 +28,8 @@ use super::question_card::{show_question_card, show_queued_card};
 use super::short_panel::{fit_action_row, show_field_notice, show_planned_tray};
 use super::slash_popup::{handle_slash_popup_keys, show_floating_slash_popup};
 use super::space_order::TrayMode;
-use super::{
-    ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, clear_error_if_valid, commit_submit,
-};
+use super::submit::submit_from_field;
+use super::{ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, clear_error_if_valid};
 
 pub(super) fn resolve_show_frame_layout(
     ui: &Ui,
@@ -199,17 +198,7 @@ fn show_slash_popup_if_open(
     if !popup_permitted || state.slash.commands().is_empty() {
         return false;
     }
-    let mut selected_index = state.slash.selected_index;
-    let chosen = show_floating_slash_popup(
-        ui,
-        text_edit_id,
-        composer_rect,
-        state.slash.commands(),
-        &mut selected_index,
-        enabled,
-    );
-    state.slash.selected_index = selected_index;
-    let Some(cmd) = chosen else {
+    let Some(cmd) = show_floating_slash_popup(ui, text_edit_id, composer_rect, &mut state.slash, enabled) else {
         return false;
     };
     state
@@ -640,7 +629,7 @@ fn handle_action_row_clicks(
         } else if let Some(message) = super::input::blocked_send_message(panel_state, click_ctx.agent_kind) {
             state.set_send_refusal(message, panel_state);
         } else if row_result.send_clicked || row_props.submit_notice.is_some() {
-            commit_submit(state, actions);
+            submit_from_field(ui.ctx(), text_edit_id, state, actions);
         }
     }
     if row_result.model_clicked && row_props.model_enabled {
@@ -666,7 +655,10 @@ fn handle_action_row_clicks(
             Ok(())
         };
         match result {
-            Ok(()) => clear_error_if_valid(state),
+            Ok(()) => {
+                set_cursor_to_end(ui.ctx(), text_edit_id, &state.draft.text);
+                clear_error_if_valid(state);
+            }
             Err(err) => state.set_submit_error(err.to_string()),
         }
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
@@ -685,6 +677,7 @@ pub(super) fn dispatch_composer_frame_keys(
     enabled: bool,
     was_focused: bool,
     picker_was_open: bool,
+    frame_layout: &ComposerFrameLayout,
     output: &mut ComposerOutput,
 ) {
     if enabled && was_focused && !picker_was_open && !state.model_picker.is_open() {
@@ -693,7 +686,7 @@ pub(super) fn dispatch_composer_frame_keys(
         let popup_handled =
             !state.ime_composing && handle_slash_popup_keys(ui.ctx(), text_edit_id, &mut state.draft, &mut state.slash);
         if !popup_handled && !state.question_holds_keyboard(ui.ctx()) {
-            handle_keyboard_events(ui, state, props, text_edit_id, output);
+            handle_keyboard_events(ui, state, props, text_edit_id, frame_layout, output);
         }
     } else {
         state.ime_composing = false;

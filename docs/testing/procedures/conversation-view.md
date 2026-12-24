@@ -2246,7 +2246,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   If a new draft and picture are in the field before the 250 ms delay
   ends, only that draft and picture stay in the field. Switch to **Terminal** and
   back. Let the receiver show an idle prompt. The notice clears.
-  Press Up on the first line and Down on the last line, then click
+  Press Up on the first row and Down on the last row, then click
   **Swap drafts** twice. Each draft shows its own picture and text.
   In a 320 × 220 panel at 200% text size, look for **Swap** or **↔**
   beside the attachment count. Check it with one and ten pictures.
@@ -2872,6 +2872,58 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      permission card in the same frame when the switch ends (success, refusal,
      or timeout). After the panel returns to idle, confirm submitting the draft
      succeeds normally.
+- **CV-272** Check Up and Down in a long draft (`CONV-272`).
+  1. Run `cargo nextest run --locked -p horizon-ui -p horizon-conversation -- history_steps composer::tests`.
+     Result: all tests pass.
+  2. In an isolated test panel, start an agent and send the message `first`.
+     Wait until the agent is ready.
+  3. Type one paragraph that uses four rows in the field. Do not use
+     Shift+Enter. Press `Up` one time.
+     Result: the caret moves up one row. The draft does not change.
+  4. Press `Up` until the caret is in the first row. Press `Left` or `Right`
+     to put the caret between two words. Press `Up` again.
+     Result: the field shows `first`.
+  5. Press `Down`.
+     Result: the field shows the full paragraph, and the caret is between the
+     same two words.
+  6. Press `Up` to show `first`. Type `x`, and then press `Down` and `Up`.
+     Result: `Down` does not change the text `firstx`. `Up` shows the
+     paragraph.
+  7. Do steps 3 to 5 again in a panel 40 columns wide, with a picture in the
+     draft.
+     Result: the results are the same, and the picture stays in the draft.
+- **CV-273** Check the caret and undo in the composer (`CONV-273`,
+  `CONV-274`).
+  1. Type `one message` and press `Enter`. Press `Ctrl+Z` (macOS: `Cmd+Z`).
+     Result: the field stays empty.
+  2. Click in the field and click the `/` button. Type `mo`.
+     Result: the field shows `/mo`, and the list shows only commands that
+     match it.
+  3. Clear the field. Send a prompt and press **Stop** immediately. Type `ab`
+     before the banner **Stopped prompt kept aside** shows. Click
+     **Swap into draft** and type `x`.
+     Result: the `x` is at the end of the stopped prompt.
+- **CV-274** Check the arrow keys in the command list and the model list
+  (`CONV-275`).
+  1. Put the pointer above the composer, where the command list opens. Do not
+     move the pointer. Type `/` and press `Down` two times.
+     Result: the third command is selected.
+  2. Move the pointer to a different row.
+     Result: that row is selected.
+  3. Make the panel so short that the command list shows only three or four
+     rows. Type `/` and press `Down` until the last command is selected.
+     Result: the list moves, and the selected row is always visible. `Enter`
+     puts that command in the field.
+  4. Clear the field and open the model list. Press `Up` one time.
+     Result: the last row is selected and visible.
+  5. Turn the wheel above the list.
+     Result: the list moves and does not jump back.
+- **CV-275** Check Enter with an input method (`CONV-276`).
+  1. On a Wayland desktop with an active input method, type a message and
+     press `Enter` without a composition.
+     Result: the message goes to the agent after one `Enter`.
+  2. Start a composition and press `Enter` to accept it.
+     Result: the text goes into the draft. The message is not sent.
 
 ### 6.5 Images and embeds
 

@@ -424,21 +424,6 @@ pub(super) fn consume_leading_whitespace_events(ctx: &egui::Context) {
     });
 }
 
-pub(super) fn cursor_line_flags(ctx: &egui::Context, id: Id, text: &str) -> (bool, bool, Option<usize>) {
-    let char_count = text.chars().count();
-    let Some(edit_state) = TextEdit::load_state(ctx, id) else {
-        return (true, true, None);
-    };
-    let Some(range) = edit_state.cursor.char_range() else {
-        return (true, true, None);
-    };
-    let idx: usize = range.primary.index.min(CharIndex(char_count)).into();
-    let byte_offset = char_to_byte_index(text, idx);
-    let before = &text[..byte_offset];
-    let after = &text[byte_offset..];
-    (!before.contains('\n'), !after.contains('\n'), Some(idx))
-}
-
 #[cfg(target_os = "linux")]
 impl ComposerWidgetState {
     /// A native offer can return plain text after the editor's key event.
@@ -505,7 +490,6 @@ fn insert_at_cursor(
         });
     }
     state.draft.text.replace_range(start_byte..end_byte, text);
-    state.history.reset_navigation();
 
     if let Some(mut edit_state) = TextEdit::load_state(ctx, id) {
         edit_state
@@ -517,11 +501,14 @@ fn insert_at_cursor(
 }
 
 pub(super) fn set_cursor_to_end(ctx: &egui::Context, id: Id, text: &str) {
+    set_cursor(ctx, id, text.chars().count());
+}
+
+pub(super) fn set_cursor(ctx: &egui::Context, id: Id, char_idx: usize) {
     if let Some(mut edit_state) = TextEdit::load_state(ctx, id) {
-        let end = text.chars().count();
         edit_state
             .cursor
-            .set_char_range(Some(CCursorRange::one(CCursor::new(end))));
+            .set_char_range(Some(CCursorRange::one(CCursor::new(char_idx))));
         edit_state.store(ctx, id);
     }
 }

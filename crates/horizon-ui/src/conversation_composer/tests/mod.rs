@@ -5,6 +5,7 @@ mod drops;
 mod field_text;
 mod focus_height;
 mod frame_cost_draft;
+mod history_steps;
 mod key_sequences;
 mod model_picker;
 mod model_picker_focus;
