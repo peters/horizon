@@ -46,9 +46,10 @@ pub enum ScrollAnimTarget {
     /// Live bottom of the conversation (`max_scroll`), re-evaluated each frame
     /// so streaming growth lands directly on the new bottom with tail-follow on.
     Bottom,
-    /// Top of the currently loaded conversation history (lands through
-    /// `scroll_to_loaded_top` -> `scroll_to_block(..., BlockAlign::Top)`).
-    LoadedTop,
+    /// First message of the whole history. The animation lands on the first loaded
+    /// block (`scroll_to_loaded_top`). When older history is not loaded, the view then
+    /// waits for it ([`ScrollAnimation::wait_for_history`]).
+    HistoryTop,
     /// Specific loaded block aligned inside the viewport (hook for animated
     /// `scroll_to_block` callers).
     #[allow(dead_code)]
@@ -86,6 +87,9 @@ enum ScrollAnimState {
         target: ScrollAnimTarget,
     },
     Running(ActiveScrollAnim),
+    /// The jump to [`ScrollAnimTarget::HistoryTop`] landed, but older history is not
+    /// loaded yet. The view rests above the loaded text until the last page arrives.
+    WaitingForHistory,
 }
 
 /// Pure, deterministic scroll animation state machine.
@@ -95,7 +99,8 @@ pub struct ScrollAnimation {
 }
 
 impl ScrollAnimation {
-    /// Whether an animation is currently running or armed to start on the next pass.
+    /// Whether a jump is not at its destination yet: armed, running, or waiting for
+    /// older history.
     #[must_use]
     pub const fn is_pending_or_active(&self) -> bool {
         !matches!(self.state, ScrollAnimState::Idle)
@@ -113,11 +118,30 @@ impl ScrollAnimation {
         matches!(self.state, ScrollAnimState::Running(_))
     }
 
+    /// Whether the view waits for the older pages of a jump to the top of the history.
+    #[must_use]
+    pub const fn is_waiting_for_history(&self) -> bool {
+        matches!(self.state, ScrollAnimState::WaitingForHistory)
+    }
+
+    /// Whether the jump decides the offset of each frame: it runs or waits for history.
+    #[must_use]
+    pub const fn places_view(&self) -> bool {
+        self.is_running() || self.is_waiting_for_history()
+    }
+
+    /// Wait for older history at the end of a jump to the top of the history. Each
+    /// [`Self::cancel`] and each [`Self::request`] ends the wait.
+    pub fn wait_for_history(&mut self) {
+        self.state = ScrollAnimState::WaitingForHistory;
+    }
+
     /// Active or pending target, if any.
     #[must_use]
     pub const fn target(&self) -> Option<ScrollAnimTarget> {
         match self.state {
             ScrollAnimState::Idle => None,
+            ScrollAnimState::WaitingForHistory => Some(ScrollAnimTarget::HistoryTop),
             ScrollAnimState::Pending { target } | ScrollAnimState::Running(ActiveScrollAnim { target, .. }) => {
                 Some(target)
             }
@@ -469,7 +493,7 @@ mod tests {
 
         let home_start = anim.begin(
             max_scroll,
-            ScrollAnimTarget::LoadedTop,
+            ScrollAnimTarget::HistoryTop,
             0.0,
             max_scroll,
             viewport_h,
@@ -486,7 +510,7 @@ mod tests {
                 prev = step.offset_y;
                 if step.finished {
                     assert!(step.offset_y.abs() < 0.01);
-                    assert_eq!(step.target, ScrollAnimTarget::LoadedTop);
+                    assert_eq!(step.target, ScrollAnimTarget::HistoryTop);
                     break;
                 }
             }

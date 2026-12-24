@@ -385,7 +385,7 @@ impl ConversationView {
                 paging_supported: options.history_paging_supported,
                 is_empty,
                 has_more_above: options.history.has_more_above,
-                loading_older: options.history.loading_older,
+                loading_older: options.history.loading_older || self.virtual_list.is_waiting_for_history(),
                 start: options.history_start,
             }),
             &mut self.cached_loading_row,

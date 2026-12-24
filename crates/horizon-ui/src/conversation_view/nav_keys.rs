@@ -289,9 +289,9 @@ pub fn take_conversation_nav_actions(ctx: &egui::Context, nav_ctx: NavKeyContext
     actions
 }
 
-/// Animate `view` to the top of the currently loaded conversation history through
-/// [`ConversationView::animate_to_loaded_top`] (instant under reduced motion,
-/// landing via `scroll_to_block(..., BlockAlign::Top)`).
+/// Animate `view` to the first message of the whole history through
+/// [`ConversationView::animate_to_history_top`] (instant under reduced motion). The
+/// view waits at the top while older pages load, until the person scrolls or clicks.
 ///
 /// Older-history loading is triggered solely from the resulting scroll position
 /// through `VirtualListState::should_prefetch_older` -> `drive_conversation_paging_post_show`
@@ -302,7 +302,7 @@ pub fn jump_to_history_top(
     _worker: &ConversationWorker,
     _is_remote: bool,
 ) -> Option<PageRequestStatus> {
-    let _ = view.animate_to_loaded_top();
+    let _ = view.animate_to_history_top();
     None
 }
 

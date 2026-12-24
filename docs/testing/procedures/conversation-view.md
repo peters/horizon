@@ -1216,7 +1216,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `Ctrl+End` with the composer focused (holding a draft) and with the composer
   unfocused. Also run `cargo test --locked -p horizon-ui nav_key`,
   `cargo test --locked -p horizon-ui page_step_moves`,
-  `cargo test --locked -p horizon-ui home_jumps_to_loaded_top`,
+  `cargo test --locked -p horizon-ui home_goes_to_the_first_message`,
   `cargo test --locked -p horizon-ui terminal_view_still_forwards`, and
   `cargo test --locked -p horizon-ui stop_guard_escape_path`. Result: the PTY
   byte recorder shows zero bytes for every navigation key in Conversation view
@@ -1229,7 +1229,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   search bar keeps its keys. In Conversation Find, search for `ferry` in
   an earlier reply. Press `Home`, then `Ctrl+End`. The list returns to live.
   Type `X` and check for `Xferry`. Reset the query to `ferry`, press `End`
-  then `Ctrl+Home`. The list shows the first loaded message. Type `X` and
+  then `Ctrl+Home`. The list shows the first message. Type `X` and
   check for `ferryX`. Reset to `ferry` and press `End`, then `Shift+Home`
   to select the word. Press `Ctrl+End` and type `Map`. The query is now `Map`.
   Repeat with `Cmd` in place of `Ctrl` on macOS. Find keeps focus and
@@ -3378,8 +3378,10 @@ board for the run before and the run after.
   page) in four setups: a local panel and a synced away mirror panel, each with
   an idle agent and with an agent that keeps producing output. In each setup,
   move to the top of loaded content by scrollbar drag, mouse wheel, `Home`, and
-  `PageUp`. Result: each input loads older history once through the single
-  scroll-position trigger path, loaded content never waits for the network, the
+  `PageUp`. Result: each input loads older history through the single
+  scroll-position trigger path, `Home` until the first message is in view
+  (`CV-269`) and the other inputs one page at a time, loaded content never
+  waits for the network, the
   view keeps its anchor when older blocks arrive and steady frames request
   zero repaints. If the panel can fetch another page, the top shows
   **Scroll up for earlier messages** until a request starts. Delay one reply
@@ -3419,7 +3421,7 @@ board for the run before and the run after.
   scrollback. Write 668 numbered turns of four rows each. Let the view
   settle. In the same terminal write `ESC[3J`, `ESC[2J` and `ESC[H`,
   then 3,200 new turns numbered from 1. Use distinct old and new labels.
-  Press `Ctrl+Home` until no older page loads.
+  Press `Ctrl+Home` one time and wait until no older page loads.
 
   The top says **Earlier messages are no longer kept** above the old
   screen rows. Scroll down to old turn 668 and new turn 1. **Screen
@@ -3434,7 +3436,8 @@ board for the run before and the run after.
   **Screen cleared** divider.
 
   On a local panel, let the agent write more rows than the scrollback keeps (24,000
-  rows), then press `Home` until the top status does not change. Result: the
+  rows), then press `Home` one time and wait until the top status does not
+  change. Result: the
   top shows `"Earlier messages are no longer kept"` and does not show
   `"Start of conversation"`. Repeat at 320 points and **200 %**.
   Check that **kept** is visible above the first remaining message.
@@ -3451,9 +3454,10 @@ board for the run before and the run after.
   not touch the away panel. Result: the older history loads in at most 30
   seconds after the home is connected again, without a restart of the away
   device. On the away mirror panel of a conversation with more than 3,000
-  turns, press `Home` until `"No earlier messages"` shows, stay there until
+  turns, press `Home` one time and wait until `"No earlier messages"` shows,
+  stay there until
   the agent has written 750 more turns at a slow rate, go to the newest
-  message and press `Home` again until the top status does not change.
+  message, press `Home` again and wait until the top status does not change.
   Result: each page shows the turns directly above the turns that were
   loaded before it, `"No earlier messages"` does not show directly above
   the live tail, and the oldest kept turn is in view at the end. On the away
@@ -4373,6 +4377,24 @@ board for the run before and the run after.
      or while the agent is working.
      Result: the composer keeps its normal placeholder and does not fill on
      `Tab` or `Space`.
+- **CV-269** Go to the first message with one press of `Home` (`CONV-269`).
+  1. Use a synthetic conversation of more than 5,000 lines. Open the panel in
+     Conversation view and put the focus on the messages. Press `Home` one time.
+     Result: the view moves up in about 190 ms. While older pages load, it
+     shows only **Loading earlier messages…**. Then the first message of the
+     conversation shows at the top, without a second press.
+  2. Press `End`, press `Home`, and turn the wheel while the top shows
+     **Loading earlier messages…**.
+     Result: the wheel scrolls at once. The view does not go to the first message.
+  3. Do step 2 again with `End`, **Jump to live**, `PageDown`, a drag of the
+     scroll bar and a click on the messages in place of the wheel.
+     Result: the action occurs at once. The view does not go to the first
+     message. After the click, the oldest loaded message shows.
+  4. Do step 1 on a synced away mirror panel.
+     Result: the same as in step 1, but the wait can be longer.
+  5. Do step 1 with reduced motion on.
+     Result: the view goes to the top without an animation and then waits in the
+     same way.
 
 ## 7. Pass criteria
 

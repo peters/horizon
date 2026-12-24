@@ -488,7 +488,7 @@ impl VirtualListState {
             && applied_target.is_some_and(|target| (actual_scroll_y - target).abs() > 0.5);
 
         let mut prev_scroll = self.scroll_offset_y;
-        if self.scroll_anim.is_running() {
+        if self.scroll_anim.places_view() {
             if user_scrolled_up || scrollbar_interacted || user_moved_during_pass {
                 self.cancel_scroll_animation();
                 prev_scroll = painted_y;

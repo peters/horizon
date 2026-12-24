@@ -419,7 +419,7 @@ fn normal_height_preserves_follow_live_jump_to_live_end_and_home_animations() {
     assert!(view.scroll_offset_y() > bottom_1);
 
     // 2. Home animation moves to top, disengages follow_tail, and idles cleanly.
-    assert_eq!(view.animate_to_loaded_top(), ScrollToBlock::Scheduled);
+    assert_eq!(view.animate_to_history_top(), ScrollToBlock::Scheduled);
     let _ = settle_and_assert_zero_repaints(&ctx, &mut clock, size, &mut view, &doc, options, "after Home");
     assert!(!view.is_following_tail());
     assert!(view.scroll_offset_y() <= 1.0);
