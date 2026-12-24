@@ -55,8 +55,8 @@ enum InputOutcome {
   INPUT_OUTCOME_TARGET_MISSING = 5;
   // The home received the action but could not carry it out. `detail` says why.
   INPUT_OUTCOME_REFUSED = 6;
-  // The home typed the text of a `ClientInput` with `submit` and wrote no Enter: the text stands in the input field.
-  // `detail` says why. Only an input with `submit` gets this outcome.
+  // The home wrote no Enter for a `ClientInput` with `submit`, and the text can stand in the input field: the home typed
+  // it, or it stood there already. `detail` says why. Only an input with `submit` gets this outcome.
   INPUT_OUTCOME_NOT_SUBMITTED = 7;
   // Nothing was typed. This home cannot check the input field of this panel for this text, so the device sends the
   // text and its Enter as two inputs. Only an input with `submit` gets this outcome.
