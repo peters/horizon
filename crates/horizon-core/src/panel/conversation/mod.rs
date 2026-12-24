@@ -28,6 +28,7 @@ mod source;
 pub mod stop_guard;
 pub mod stop_recovery;
 mod text_size;
+mod why_summaries;
 mod worker;
 pub mod write_machine;
 

@@ -11,7 +11,7 @@ use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::reader::input_field::{AgentControls, extract_agent_controls};
 use horizon_conversation::{
     AgentKind, ConversationDocument, IncrementalDocumentBuilder, InterruptMarker, LineRange, ModelInfo, StatusLine,
-    WhySummary, derive_why_summary, extract_interrupt_marker, extract_model_info,
+    WhySummary, extract_interrupt_marker, read_model_and_session_start,
 };
 
 use super::covered_rows::CoveredRowsByPanel;
@@ -21,6 +21,7 @@ use super::paging::worker_state::WorkerThreadOpHook;
 use super::paging::worker_state::{
     LoadOlderPagePayload, PageJobOutcome, PagedTailOutcome, PanelPagedState, TailBuild, empty_page_outcome,
 };
+use super::why_summaries::WhySummaries;
 use crate::panel::PanelId;
 
 /// Maximum number of distinct panels waiting in the conversation worker queue.
@@ -491,7 +492,7 @@ impl Drop for RunningGuard<'_> {
 #[derive(Default)]
 struct WorkerCaches {
     last_docs: HashMap<PanelId, Arc<ConversationDocument>>,
-    last_why_summaries: HashMap<PanelId, (u64, bool, Arc<WhySummary>)>,
+    why_summaries: WhySummaries,
     incremental_builders: HashMap<PanelId, (AgentKind, IncrementalDocumentBuilder)>,
     last_models: HashMap<PanelId, Option<ModelInfo>>,
     last_interrupts: HashMap<PanelId, Option<InterruptMarker>>,
@@ -503,25 +504,13 @@ struct WorkerCaches {
 impl WorkerCaches {
     fn clear_panel(&mut self, panel_id: PanelId) {
         self.last_docs.remove(&panel_id);
-        self.last_why_summaries.remove(&panel_id);
+        self.why_summaries.remove(panel_id);
         self.incremental_builders.remove(&panel_id);
         self.last_models.remove(&panel_id);
         self.last_interrupts.remove(&panel_id);
         self.last_controls.remove(&panel_id);
         self.paged_states.remove(&panel_id);
         self.covered_rows.remove(panel_id);
-    }
-
-    fn resolve_why_summary(
-        &self,
-        panel_id: PanelId,
-        doc: &ConversationDocument,
-        agent_active: bool,
-    ) -> Arc<WhySummary> {
-        match self.last_why_summaries.get(&panel_id) {
-            Some((rev, active, cached)) if *rev == doc.revision && *active == agent_active => Arc::clone(cached),
-            _ => Arc::new(derive_why_summary(doc, agent_active)),
-        }
     }
 }
 
@@ -587,7 +576,6 @@ const PLAIN_STREAM_EPOCH: (u64, u64) = (0, 0);
 struct BuiltTail {
     doc: Arc<ConversationDocument>,
     why_summary: Arc<WhySummary>,
-    agent_active: bool,
     model_info: Option<ModelInfo>,
     interrupt_marker: Option<InterruptMarker>,
     controls: AgentControls,
@@ -604,6 +592,8 @@ fn process_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: TailB
 
 fn process_plain_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req: BuildRequest) -> bool {
     let lines = (caches.covered_rows).extract(req.panel_id, req.agent_kind, PLAIN_STREAM_EPOCH, req.snapshot);
+    // Nothing proves that the lines of two plain requests are one stream.
+    caches.why_summaries.remove(req.panel_id);
     let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, PLAIN_STREAM_EPOCH, &lines);
     if shared.lock().shutdown {
         return false;
@@ -786,10 +776,9 @@ fn build_tail_document(
         let builders = &mut caches.incremental_builders;
         build_incremental(builders, panel_id, agent_kind, stream_epoch, lines)
     };
-    let model_info = extract_model_info(agent_kind, lines);
+    let (model_info, session_start) = read_model_and_session_start(agent_kind, lines);
     let interrupt_marker = extract_interrupt_marker(agent_kind, lines);
-    let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
-    let controls = extract_agent_controls(agent_kind, lines, screen_start);
+    let controls = extract_agent_controls(agent_kind, lines, extracted.screen_start());
     let model_changed = caches.last_models.get(&panel_id).is_none_or(|prev| prev != &model_info);
     let interrupt_changed = caches
         .last_interrupts
@@ -807,11 +796,12 @@ fn build_tail_document(
         }
     };
     let agent_active = built.status.as_ref().is_some_and(StatusLine::is_active_work);
-    let why_summary = caches.resolve_why_summary(panel_id, &built, agent_active);
+    let doc = Arc::new(built);
+    let stream = (agent_kind, stream_epoch);
+    let why_summary = (caches.why_summaries).summarize(panel_id, stream, extracted, session_start, &doc, agent_active);
     BuiltTail {
-        doc: Arc::new(built),
+        doc,
         why_summary,
-        agent_active,
         model_info,
         interrupt_marker,
         controls,
@@ -829,11 +819,7 @@ fn finish_tail_delivery(
     repaint: Option<RepaintHook>,
 ) {
     if delivered {
-        let doc_rev = built.doc.revision;
         caches.last_docs.insert(panel_id, built.doc);
-        caches
-            .last_why_summaries
-            .insert(panel_id, (doc_rev, built.agent_active, built.why_summary));
         caches.last_models.insert(panel_id, built.model_info);
         caches.last_interrupts.insert(panel_id, built.interrupt_marker);
         caches.last_controls.insert(panel_id, built.controls);
@@ -981,6 +967,6 @@ impl SteppedWorkerHarness {
     }
 
     pub(crate) fn has_cached_why_summary(&self, panel_id: PanelId) -> bool {
-        self.caches.last_why_summaries.contains_key(&panel_id)
+        self.caches.why_summaries.contains(panel_id)
     }
 }

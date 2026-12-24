@@ -85,6 +85,13 @@ pub(crate) struct ExtractedTerminalLines {
     pub(crate) min_surviving_hrow: u64,
 }
 
+impl ExtractedTerminalLines {
+    /// Index of the first line that starts on the live screen.
+    pub(crate) fn screen_start(&self) -> usize {
+        self.line_start_hrows.partition_point(Option::is_some)
+    }
+}
+
 /// Owned snapshot of the trailing terminal grid copied under the terminal lock.
 ///
 /// The background worker joins `WRAPLINE`-connected rows into logical

@@ -55,11 +55,11 @@ pub use model::{
 };
 pub use reader::{
     AgentInputField, AgyCoveredRows, InterruptMarker, InterruptMarkerKind, MAX_PROMPT_SUGGESTION_BYTES, ModelInfo,
-    extract_agent_input_field, extract_interrupt_marker, extract_model_info,
+    extract_agent_input_field, extract_interrupt_marker, extract_model_info, read_model_and_session_start,
 };
 pub use started_with::{StartedWith, sanitize_started_with, started_with_place};
 pub use why::{
     OUTLINE_ROW_MAX_CHARS, WHY_ASK_MAX_BYTES, WHY_ASK_MAX_CHARS, WHY_MAX_ASKS, WHY_MAX_EARLIER, WHY_QUESTION_MAX_BYTES,
-    WHY_QUESTION_MAX_CHARS, WHY_SHORT_ANSWER_MAX_CHARS, WHY_SUMMARY_MAX_TEXT_BYTES, WhyAsk, WhyQuestion,
-    WhyQuestionKind, WhySummary, derive_why_summary, sanitize_outline_row_text,
+    WHY_QUESTION_MAX_CHARS, WHY_SHORT_ANSWER_MAX_CHARS, WHY_SUMMARY_MAX_TEXT_BYTES, WhyAsk, WhyMemory, WhyQuestion,
+    WhyQuestionKind, WhySummary, WhyTail, derive_why_summary, sanitize_outline_row_text,
 };

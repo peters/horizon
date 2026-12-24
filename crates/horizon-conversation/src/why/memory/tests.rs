@@ -1,0 +1,175 @@
+use super::*;
+use crate::model::{Block, BlockId, ConversationDocument, Inline, InlineStyle, Node};
+use crate::reader::claude::history::CONVERSATION_COMPACTED_LABEL;
+
+fn text(text: &str) -> Vec<Node> {
+    vec![Node::Paragraph(vec![Inline {
+        text: text.to_owned(),
+        style: InlineStyle::NONE,
+        link: None,
+    }])]
+}
+
+fn block(line: u64, body: BlockBody) -> Block {
+    let id = BlockId::new(line);
+    Block { id, body }
+}
+
+fn person(line: u64, words: &str) -> Block {
+    block(line, BlockBody::Person(text(words)))
+}
+
+fn agent(line: u64, words: &str) -> Block {
+    block(line, BlockBody::Agent(text(words)))
+}
+
+fn doc(blocks: Vec<Block>) -> ConversationDocument {
+    ConversationDocument {
+        blocks,
+        ..ConversationDocument::default()
+    }
+}
+
+/// Reads the tails of one stream in order. The live screen starts 50 lines
+/// below the start of each tail.
+#[derive(Default)]
+struct Reader {
+    memory: WhyMemory,
+    previous: Option<ConversationDocument>,
+}
+
+impl Reader {
+    fn read(&mut self, start: u64, session_start: Option<u64>, blocks: Vec<Block>) -> WhySummary {
+        let next = doc(blocks);
+        let tail = WhyTail {
+            start,
+            settled_end: start + 50,
+            session_start,
+        };
+        let summary = self.memory.summarize(self.previous.as_ref(), &next, tail, false);
+        self.previous = Some(next);
+        summary
+    }
+}
+
+fn asks(summary: &WhySummary) -> Vec<&str> {
+    summary.asks.iter().map(|ask| ask.text.as_str()).collect()
+}
+
+/// `(slug, done steps, all steps)`.
+fn plan(summary: &WhySummary) -> Option<(&str, usize, usize)> {
+    let lane = summary.lane.as_ref()?;
+    Some((lane.slug.as_str(), lane.done_count(), lane.steps.len()))
+}
+
+const PLAN: &str = "[lane tide] working | title: Tide report | plan: read; compare; report";
+
+#[test]
+fn done_marks_join_the_plan_that_left_the_input() {
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);
+    let _ = reader.read(50, None, vec![agent(60, "[lane tide] working | 1 done")]);
+    let summary = reader.read(100, None, vec![agent(110, "[lane tide] working | 2 done")]);
+    assert_eq!(
+        (asks(&summary), plan(&summary)),
+        (vec!["Write the report"], Some(("tide", 2, 3)))
+    );
+    let summary = reader.read(150, None, vec![agent(160, "Still at work.")]);
+    assert_eq!(plan(&summary), Some(("tide", 2, 3)), "no lane line in the input");
+}
+
+#[test]
+fn new_plan_replaces_the_plan_that_left_the_input() {
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);
+    let _ = reader.read(
+        50,
+        None,
+        vec![agent(60, "[lane tide] working | plan: check; send | 1 done")],
+    );
+    let summary = reader.read(100, None, vec![agent(110, "Still at work.")]);
+    assert_eq!(plan(&summary), Some(("tide", 1, 2)));
+}
+
+#[test]
+fn newer_message_makes_a_kept_lane_stale() {
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);
+    let fresh = |summary: &WhySummary| summary.lane.as_ref().map(|lane| lane.fresh);
+    let summary = reader.read(50, None, vec![agent(60, "Still at work.")]);
+    assert_eq!(fresh(&summary), Some(true));
+    let summary = reader.read(100, None, vec![person(110, "Stop")]);
+    assert_eq!(fresh(&summary), Some(false));
+    let summary = reader.read(150, None, vec![agent(160, "I stopped.")]);
+    assert_eq!(fresh(&summary), Some(false), "the newer message is above the input too");
+}
+
+#[test]
+fn session_start_drops_what_is_above_it() {
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);
+    let summary = reader.read(50, Some(80), vec![person(90, "Another task")]);
+    assert_eq!((asks(&summary), plan(&summary)), (vec!["Another task"], None));
+    // The start leaves the input, and what is above it stays away.
+    let summary = reader.read(100, None, vec![agent(110, "At work.")]);
+    assert_eq!((asks(&summary), plan(&summary)), (vec!["Another task"], None));
+}
+
+#[test]
+fn withdrawn_session_start_drops_nothing() {
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);
+    let summary = reader.read(50, Some(80), Vec::new());
+    assert_eq!((asks(&summary), plan(&summary)), (Vec::new(), None));
+    let compacted = block(82, BlockBody::Divider(CONVERSATION_COMPACTED_LABEL.to_owned()));
+    let summary = reader.read(60, None, vec![compacted]);
+    assert_eq!(
+        (asks(&summary), plan(&summary)),
+        (vec!["Write the report"], Some(("tide", 0, 3)))
+    );
+}
+
+#[test]
+fn clear_divider_drops_what_is_above_it() {
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);
+    let cleared = block(80, BlockBody::Divider(CONVERSATION_CLEARED_LABEL.to_owned()));
+    let summary = reader.read(50, None, vec![cleared, person(90, "Another task")]);
+    assert_eq!((asks(&summary), plan(&summary)), (vec!["Another task"], None));
+}
+
+#[test]
+fn lines_that_no_tail_showed_drop_what_is_above_them() {
+    for (start, kept) in [(50, vec!["Write the report"]), (51, Vec::new())] {
+        let mut reader = Reader::default();
+        let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);
+        let summary = reader.read(start, None, vec![agent(start + 10, "At work.")]);
+        assert_eq!(asks(&summary), kept, "the tail starts at line {start}");
+    }
+}
+
+#[test]
+fn rest_of_a_cut_message_is_not_another_message() {
+    let mut reader = Reader::default();
+    let _ = reader.read(0, None, vec![person(1, "First line of a long message")]);
+    let summary = reader.read(40, None, vec![person(40, "last line of it"), agent(60, "At work.")]);
+    assert_eq!(asks(&summary), ["First line of a long message"]);
+}
+
+#[test]
+fn kept_state_has_a_limit() {
+    let mut reader = Reader::default();
+    let mut summary = WhySummary::default();
+    for turn in 0..40 {
+        let line = turn * 50;
+        let reply = format!("[lane task-{turn}] working | plan: read; write");
+        summary = reader.read(
+            line,
+            None,
+            vec![person(line + 1, &format!("Task {turn}")), agent(line + 5, &reply)],
+        );
+    }
+    assert_eq!(summary.asks.len(), WHY_MAX_ASKS);
+    assert_eq!(reader.memory.asks.len(), WHY_MAX_ASKS);
+    assert_eq!(reader.memory.lanes.len(), 4);
+}
