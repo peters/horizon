@@ -11,8 +11,8 @@ use crate::typeface::{self, Weight};
 
 use super::blocks::BlockRenderCtx;
 use super::cache::{
-    LayoutInputs, LayoutKeyParams, TAG_TOOL_COUNT, TAG_TOOL_ROW_NAME, hash_tagged_str, hash_tagged_u64,
-    weight_style_bits,
+    CachedTextGalley, LayoutInputs, LayoutKeyParams, TAG_TOOL_COUNT, TAG_TOOL_ROW_ARGUMENT, TAG_TOOL_ROW_NAME,
+    TAG_TOOL_ROW_PREVIEW, hash_tagged_str, hash_tagged_u64, weight_style_bits,
 };
 use super::find::{HorizontalReveal, paint_galley_with_find};
 use super::find_tool_badge::{measure_closed_tool_badge, paint_closed_tool_badge};
@@ -305,6 +305,47 @@ fn include_first_line(bottom: Option<&mut f32>, y: f32, galley: &egui::Galley) {
     }
 }
 
+/// One wrapped text of an open call. The key lets an update keep the rows that did not change.
+struct CallRowText<'a> {
+    tag: u8,
+    text: &'a str,
+    font: FontId,
+    color: egui::Color32,
+    weight: Weight,
+    width: f32,
+}
+
+impl CallRowText<'_> {
+    fn layout(&self, ui: &Ui, ctx: &mut BlockRenderCtx<'_, '_, '_>) -> CachedTextGalley {
+        ctx.pool.next_or_layout_keyed(
+            ui,
+            || {
+                LayoutInputs::from_params(LayoutKeyParams {
+                    tag: self.tag,
+                    content_hash: hash_tagged_str(self.tag, self.text),
+                    wrap_width: self.width,
+                    font: &self.font,
+                    line_height: 0.0,
+                    text_color: self.color,
+                    bg_color: theme::PANEL_BG(),
+                    theme: ctx.metrics.theme,
+                    zoom: ctx.metrics.zoom,
+                    pixels_per_point: ui.ctx().pixels_per_point(),
+                    indent: 0.0,
+                    marker_width: 0.0,
+                    style_flags: weight_style_bits(self.weight),
+                })
+            },
+            || {
+                let format = typeface::format(&self.font, self.color, self.weight);
+                let mut job = egui::text::LayoutJob::single_section(self.text.to_owned(), format);
+                job.wrap.max_width = self.width;
+                (job, Vec::new())
+            },
+        )
+    }
+}
+
 fn render_tool_call_row(
     ui: &mut Ui,
     call: &ToolCall,
@@ -320,40 +361,16 @@ fn render_tool_call_row(
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 3.0 * ctx.metrics.zoom);
                 let width = ui.available_width();
-                let name_font = FontId::proportional(12.5 * ctx.metrics.zoom);
-                let name_color = theme::FG();
-                let pixels_per_point = ui.ctx().pixels_per_point();
-                let name_galley = ctx
-                    .pool
-                    .next_or_layout_keyed(
-                        ui,
-                        || {
-                            LayoutInputs::from_params(LayoutKeyParams {
-                                tag: TAG_TOOL_ROW_NAME,
-                                content_hash: hash_tagged_str(TAG_TOOL_ROW_NAME, &call.name),
-                                wrap_width: width,
-                                font: &name_font,
-                                line_height: 0.0,
-                                text_color: name_color,
-                                bg_color: theme::PANEL_BG(),
-                                theme: ctx.metrics.theme,
-                                zoom: ctx.metrics.zoom,
-                                pixels_per_point,
-                                indent: 0.0,
-                                marker_width: 0.0,
-                                style_flags: weight_style_bits(Weight::Semibold),
-                            })
-                        },
-                        || {
-                            let mut name_job = egui::text::LayoutJob::single_section(
-                                call.name.clone(),
-                                typeface::format(&name_font, name_color, Weight::Semibold),
-                            );
-                            name_job.wrap.max_width = width;
-                            (name_job, Vec::new())
-                        },
-                    )
-                    .galley;
+                let name_galley = CallRowText {
+                    tag: TAG_TOOL_ROW_NAME,
+                    text: &call.name,
+                    font: FontId::proportional(12.5 * ctx.metrics.zoom),
+                    color: theme::FG(),
+                    weight: Weight::Semibold,
+                    width,
+                }
+                .layout(ui, ctx)
+                .galley;
                 let min_name_w = (38.0 * ctx.metrics.zoom).max(name_galley.size().x).min(width);
                 let gap = 10.0 * ctx.metrics.zoom;
                 // Keep at least four body em for the argument beside the name.
@@ -381,18 +398,15 @@ fn render_tool_call_row(
 
                     if !call.argument.is_empty() {
                         let arg_w = ui.available_width().max(40.0);
-                        let arg_cached = ctx.pool.next_or_layout(ui, || {
-                            let mut job = egui::text::LayoutJob::single_section(
-                                call.argument.clone(),
-                                typeface::format(
-                                    &FontId::monospace(11.5 * ctx.metrics.zoom),
-                                    muted_text(ctx.metrics.theme),
-                                    Weight::Regular,
-                                ),
-                            );
-                            job.wrap.max_width = arg_w;
-                            (job, Vec::new())
-                        });
+                        let arg_cached = CallRowText {
+                            tag: TAG_TOOL_ROW_ARGUMENT,
+                            text: &call.argument,
+                            font: FontId::monospace(11.5 * ctx.metrics.zoom),
+                            color: muted_text(ctx.metrics.theme),
+                            weight: Weight::Regular,
+                            width: arg_w,
+                        }
+                        .layout(ui, ctx);
                         let (arg, _) = paint_selectable_galley_with_find(
                             ui,
                             &arg_cached,
@@ -427,18 +441,15 @@ fn render_tool_call_preview_lines(
         } else {
             muted_text(ctx.metrics.theme)
         };
-        let cached = ctx.pool.next_or_layout(ui, || {
-            let mut job = egui::text::LayoutJob::single_section(
-                line.clone(),
-                typeface::format(
-                    &FontId::monospace(11.0 * ctx.metrics.zoom),
-                    preview_color,
-                    Weight::Regular,
-                ),
-            );
-            job.wrap.max_width = preview_w;
-            (job, Vec::new())
-        });
+        let cached = CallRowText {
+            tag: TAG_TOOL_ROW_PREVIEW,
+            text: line,
+            font: FontId::monospace(11.0 * ctx.metrics.zoom),
+            color: preview_color,
+            weight: Weight::Regular,
+            width: preview_w,
+        }
+        .layout(ui, ctx);
         ui.horizontal(|ui| {
             ui.add_space(12.0 * ctx.metrics.zoom);
             let (response, _) =
@@ -447,6 +458,9 @@ fn render_tool_call_preview_lines(
         });
     }
 }
+
+/// A long result leaves this much of the row to the label, or less for a shorter label.
+const NOTICE_LABEL_MIN_WIDTH: f32 = 60.0;
 
 fn cached_background_notice_galleys(
     ui: &Ui,
@@ -457,36 +471,27 @@ fn cached_background_notice_galleys(
     let body = ctx.metrics.body_size;
     let icon_w = 0.78 * body;
     let gap = 0.5 * body;
+    let room = ctx.column_width - icon_w - gap * 3.0;
+    let label_font = FontId::proportional(0.83 * body);
+    let label_job = |width: f32| single_line_elide_job(&call.argument, width, &label_font, theme::FG_SOFT());
     let result_text = call.preview.first().map_or("", String::as_str);
     let result_font = FontId::monospace(0.72 * body);
     let result_galley = ctx
         .pool
         .next_or_layout(ui, || {
+            let label_min = ui.painter().layout_job(label_job(NOTICE_LABEL_MIN_WIDTH)).size().x;
+            let width = (room - label_min).max(0.0);
             (
-                egui::text::LayoutJob::single_section(
-                    result_text.to_owned(),
-                    egui::TextFormat::simple(result_font, result_color),
-                ),
+                single_line_elide_job(result_text, width, &result_font, result_color),
                 Vec::new(),
             )
         })
         .galley;
 
-    let label_max_w = (ctx.column_width - icon_w - gap * 3.0 - result_galley.size().x).max(60.0);
-    let label_font = FontId::proportional(0.83 * body);
-    let label_color = theme::FG_SOFT();
+    let label_width = (room - result_galley.size().x).max(NOTICE_LABEL_MIN_WIDTH);
     let label_galley = ctx
         .pool
-        .next_or_layout(ui, || {
-            let mut job = egui::text::LayoutJob::single_section(
-                call.argument.clone(),
-                egui::TextFormat::simple(label_font, label_color),
-            );
-            job.wrap.max_width = label_max_w;
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            (job, Vec::new())
-        })
+        .next_or_layout(ui, || (label_job(label_width), Vec::new()))
         .galley;
     (label_galley, result_galley)
 }

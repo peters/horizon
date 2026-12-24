@@ -47,6 +47,8 @@ pub const TAG_ORDERED_MARKER_MAX: u8 = 22;
 pub const TAG_ORDERED_MARKER_ZERO: u8 = 23;
 pub const TAG_TOOL_COUNT: u8 = 30;
 pub const TAG_TOOL_ROW_NAME: u8 = 31;
+pub const TAG_TOOL_ROW_ARGUMENT: u8 = 32;
+pub const TAG_TOOL_ROW_PREVIEW: u8 = 33;
 pub const TAG_CODE_LANG: u8 = 41;
 pub const TAG_CODE_COPY: u8 = 42;
 

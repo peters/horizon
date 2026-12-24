@@ -1564,6 +1564,12 @@ the full document in each frame and has no block model.
     font, colors and scale. The second pass over the wide columns goes row by
     row. It starts at the place of the last heading cell in the layout
     before, because a new row moves all entries of the second pass.
+  - **Tool rows.** In an open tool group, the name, the argument and each row
+    of output have their own key (`CONV-286`). Before, only the name had a key,
+    so one more call shaped the output of all calls again. The rows keep their
+    order, so a call that goes away at the top of the group shapes all rows
+    again. The two texts of a notice row have no key, because a notice is one
+    row.
   - **Limits.** The join and the comparison still read the full code block,
     so a cost stays that grows with its length. With syntax colors it is
     about 1 microsecond for each line, and a block of 600 lines stays below
@@ -1711,6 +1717,12 @@ the full document in each frame and has no block model.
   a kept layout must have the same entries in both states. The label tells
   that Horizon sent the text to the clipboard. It does not prove that the
   clipboard of the desktop accepted the text.
+- A long result of a background notice ends with an ellipsis (`CONV-287`).
+  Before, the panel edge cut the result, and the reader could not see that
+  there was more. The label keeps a width of 60 points, or its own width if it
+  is shorter, and the result gets the rest of the row. The open row shows the
+  full result. Limit: a badge with the number of matches still covers the end
+  of the row without an ellipsis.
 - There is no continuous animation loop. The status line changes only when the
   terminal changes, the picture loading placeholder shimmers on a bounded
   32 ms cadence only while a visible picture is queued, probing, decoding, or
@@ -4793,6 +4805,21 @@ For `CONV-285`, run
 [CV-285](../testing/procedures/conversation-view.md). After a click only that
 block shows **Copied**, and the button stays in place. The view asks for its
 next frame at the end of the time, and for none after it.
+
+For `CONV-286`, run
+`cargo nextest run -p horizon-ui -- one_more_call_in_an_open_tool_group` and
+[CV-286](../testing/procedures/conversation-view.md#66-performance). One more
+call in a group of 20 calls shapes its own name, argument and 20 rows of
+output, and the two labels of the group. The next frame shapes nothing.
+Boundary case: other names of the calls shape the names and the arguments
+again, but no row of output.
+
+For `CONV-287`, run
+`cargo nextest run -p horizon-ui -- a_long_result_of_a_notice_row` and
+[CV-287](../testing/procedures/conversation-view.md). In a narrow panel a long
+result has an ellipsis and ends inside the row. Boundary cases: a result that
+fits has no ellipsis, and a short label gives the rest of its place to the
+result.
 
 For `CONV-143`, run
 `cargo nextest run -p horizon-conversation --test agy_running_task`. The

@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use egui::{Context, Pos2, RawInput, Rect, Vec2, vec2};
-use horizon_conversation::{Block, BlockBody, BlockId, CodeToken, ConversationDocument, Node, TokenClass};
+use horizon_conversation::{Block, BlockBody, BlockId, CodeToken, ConversationDocument, Node, TokenClass, ToolCall};
 
 use super::code::build_code_job;
 use super::line_parts::{LINES_PER_PART, layout_in_parts};
@@ -263,4 +263,41 @@ fn a_table_in_new_colours_is_shaped_again() {
     let _theme = with_theme(ResolvedTheme::Light);
     let _ = run_frame(&ctx, SIZE, &mut view, &doc, options);
     assert_eq!(view.last_frame_shaped_galleys(), first);
+}
+
+fn tool_doc(calls: usize, name: &str, revision: u64) -> ConversationDocument {
+    let calls = (0..calls)
+        .map(|call| ToolCall {
+            name: name.to_owned(),
+            argument: format!("scripts/check-tide.sh --station {call:02}"),
+            preview: (0..20)
+                .map(|line| format!("station {call:02} sample {line:02}: level ok"))
+                .collect(),
+        })
+        .collect();
+    let block = Block {
+        id: BlockId(1),
+        body: BlockBody::ToolRun(calls),
+    };
+    ConversationDocument::from_parts(true, vec![block], None, revision, Vec::new())
+}
+
+#[test]
+fn one_more_call_in_an_open_tool_group_shapes_only_the_new_rows() {
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(9105);
+    let options = ConversationViewOptions {
+        expand_tool_runs_by_default: true,
+        ..ConversationViewOptions::default()
+    };
+    for _ in 0..3 {
+        let _ = run_frame(&ctx, SIZE, &mut view, &tool_doc(20, "Bash", 1), options);
+    }
+    assert_eq!(view.last_frame_shaped_galleys(), 0, "a steady frame shapes nothing");
+    let _ = run_frame(&ctx, SIZE, &mut view, &tool_doc(21, "Bash", 2), options);
+    // The name, the argument and 20 rows of output, and the two labels of the group.
+    assert_eq!(view.last_frame_shaped_galleys(), 24, "one more call");
+    // A wider name leaves less room for the argument beside it. The output keeps its rows.
+    let _ = run_frame(&ctx, SIZE, &mut view, &tool_doc(21, "Terminal", 3), options);
+    assert_eq!(view.last_frame_shaped_galleys(), 21 * 2 + 1, "other names");
 }

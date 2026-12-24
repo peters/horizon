@@ -1667,6 +1667,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      still shows **Copy**. The clipboard has the code of the first block.
   2. Wait two seconds.
      Result: the button shows **Copy** again without a movement of the pointer.
+- **CV-287** Print a notice of a background command with a long name and a
+  long exit text, alone between two replies. Use a panel of 500 points.
+  1. Look at the row of the notice.
+     Result: the result ends with an ellipsis inside the row. The start of the
+     label before it is readable.
+  2. Click the row.
+     Result: the open row shows the full label and the full result.
+  3. Make the panel wide until the full result fits.
+     Result: the result has no ellipsis.
+  4. Do steps 1 to 3 in the light theme.
+     Result: the results are the same.
 - **CV-28** Open agent panels in the dark theme with text in the Conversation
   view so panels stay visible beside **Settings**. Open **Settings**, click
   **Light** under **Theme**, click **Save**, and close **Settings**. Switch
@@ -3070,6 +3081,14 @@ board for the run before and the run after.
      Result: each frame with new text below the table takes less than 1 ms.
   4. Paste a draft of 500 lines in the message field and type 10 letters.
      Result: each letter shows in the next frame, and the field does not move.
+- **CV-286** Open a tool group that gets more calls. Use the inert terminal
+  and the measurement of CV-51.
+  1. Print 20 tool calls with 20 rows of output each. Open the tool group.
+  2. Print one more call each second, for 10 seconds.
+     Result: each new call shows its name, its argument and its rows. The rows
+     of the other calls do not change.
+  3. Drag over three rows of output of the first call and copy them.
+     Result: the copy has the three rows with their line breaks.
 - **CV-52** Load the fixture conversation of 10,000 blocks and scroll through
   it with a script. Result: no frame above the frame budget.
 - **CV-53** Move the pointer over the empty canvas with a script for 20
