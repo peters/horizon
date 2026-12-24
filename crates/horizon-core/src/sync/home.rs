@@ -423,6 +423,12 @@ impl SyncHomeService {
         }
     }
 
+    /// The hold of [`SyncPublisher::hold_panel_input`], or `None` when the home stopped and no away device can type.
+    #[must_use]
+    pub fn hold_panel_input(&self, panel_id: &str) -> Option<super::PanelInputHold> {
+        (!self.stopped).then(|| self.publisher.hold_panel_input(panel_id))
+    }
+
     #[must_use]
     pub fn take_repo_clone_workspace_requests(&self) -> Vec<super::SyncRepoCloneWorkspaceRequest> {
         if self.stopped {

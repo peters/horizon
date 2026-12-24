@@ -1014,6 +1014,41 @@ for `Opus 4.6`. Claude Code and Agy save each change as the default for new
 sessions, so the home puts their settings back after the change. The change
 applies to the current session only (`SYNC-70`).
 
+Text and keys that an away device sends to a panel must not go into the middle
+of a model command. A `SetAgentModel` action therefore holds the terminal input
+of its panel in the publisher from the moment that it enters the action queue
+until its outcome (`SYNC-123`). A command that the home types at a moment of
+its own choice has no open action. For this case the home asks the publisher
+for a hold (`SyncPublisher::hold_panel_input`) and types only while the hold
+is `Active`. The rules:
+
+- The publisher writes the input of away devices, so only the publisher knows
+  when nothing is on its way. It gives the hold when the panel has no paste
+  without its end or its Enter, no text that waits for its Enter, no released
+  input and no other model change. Thus the home never types behind half of a
+  message.
+- The hold is a value (`PanelInputHold`), and its drop ends the hold. Each path
+  that forgets the work in the panel (done, failed, cancelled, closed panel,
+  ended agent) thus also frees the input. No path needs its own release call.
+- The hold ends after 60 seconds when its owner keeps it too long. The owner
+  reads `Ended` 5 seconds earlier and must stop. So a write of the home does not
+  overlap with the freed input. The owner looks at the state directly before
+  each write.
+- The publisher gives and ends holds also while the hub is away. The inputs
+  that wait stay in the publisher and arrive after the reconnect, one time and
+  in order. A copy that the hub sends again is dropped.
+- An input that waited gets the same checks as other input when the hold ends.
+  It gets `Expired` after its deadline and `TargetMissing` when the panel
+  closed or its terminal stopped.
+
+Limits: a stopped publisher ends the hold, and the inputs that waited in it
+have no result from that publisher. The hub keeps them open and sends them
+to the next connection of the home, or reports them as expired. The hold does
+not stop a person who types at the home, and it does not examine text that
+already stands in the input field of the agent. When the program of a panel
+ends by itself and the panel stays open, the terminal still accepts input, and
+the result is `Delivered`. This is the same with and without a hold.
+
 Each `PanelSummary` of a Claude Code or Codex panel also carries the model ID
 and the effort level of the agent's last request: `agent_model` (field `27`)
 and `agent_effort` (field `28`). The attention worker reads them from the
@@ -3017,6 +3052,17 @@ An active Full subscriber can answer the current test request. The
 home rejects a stale ticket. A client cannot submit a decision to an
 older home that has not advertised support. SYNC-161 and SYNC-162 cover
 the access and response boundaries.
+
+### A hold that the home starts itself
+
+Run `cargo nextest run -p horizon-core -- home_input_hold home_hold`. The tests
+use a real hub, a real publisher and a shell in a pseudo-terminal. Normal case:
+the home types one line in two parts, and two lines of an away device arrive
+after it, one time and in order. The same test without a hold shows that the
+line of the away device breaks the line of the home. Failure and boundary
+cases: the link goes down during the hold, the panel closes, its terminal stops,
+the input expires, the publisher stops, a paste is open, and the owner keeps the
+hold longer than its limit.
 
 ### Two Claude Code commands in one model change
 

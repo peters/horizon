@@ -239,10 +239,12 @@ This task needs the home and the away client of MODEL-02.
 4. Run the automatic checks:
 
    ```sh
-   cargo nextest run -p horizon-core -- panel_input model_change
+   cargo nextest run -p horizon-core -- panel_input model_change home_input_hold
    ```
 
-   Result: all tests pass.
+   Result: all tests pass. The tests of `home_input_hold` show that input also
+   waits for a hold that the home starts itself, and that each end of that hold
+   delivers the input one time and in order, or refuses it.
 
 ### 6.5 MODEL-05 — A model-list command that hangs leaves no process
 

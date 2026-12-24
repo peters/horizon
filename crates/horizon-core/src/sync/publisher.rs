@@ -7,6 +7,8 @@ mod session;
 mod title_tests;
 mod workspace_folder;
 
+pub(crate) use self::panel_input::home_hold::HomeInputHolds;
+pub use self::panel_input::home_hold::{PanelInputHold, PanelInputHoldState};
 pub(crate) use self::pictures::PictureSlot;
 use self::pictures::PictureTracker;
 use self::session::{clamp_coord, clamp_size, clean_or};
@@ -368,6 +370,7 @@ fn wait_offline_backoff(slot: &PublisherSlot, step: Duration, rt: &mut Publisher
     while Instant::now() < deadline && !slot.is_stopped() {
         // The hub sends an input without a result again after the reconnect, and the kept result answers it.
         rt.finish_due_enters(Instant::now(), slot);
+        rt.held_inputs.settle_holds(&slot.home_input_holds, Instant::now());
         let cat = slot.catalog_lock().clone();
         rt.refresh_offline_grids(cat.as_ref());
         session::poll_offline_repo_clones(rt, slot);
@@ -604,7 +607,7 @@ impl SessionCtx<'_> {
 
     fn flush_board_action_results(&mut self) -> bool {
         let now = Instant::now();
-        self.rt.held_inputs.take_overdue_and_queue(now);
+        self.rt.held_inputs.settle_holds(&self.slot.home_input_holds, now);
         for ready in self.rt.held_inputs.take_ready_board_actions(now) {
             self.slot.board_actions_lock().push_back(ready);
         }
