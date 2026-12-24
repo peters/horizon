@@ -9,8 +9,8 @@ use super::background_shell::synced_away_claude_panel;
 use super::mirrored_question::{FIRST_OF_TWO, is_asked, last_result, press_one};
 use super::refused_delivery::{run_until, sent_inputs, slow_link, whole_screen};
 use super::{
-    CapturedWrites, HorizonApp, IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, frame, key_press,
-    key_release, take_writes, wait_for_doc,
+    CapturedWrites, HorizonApp, IDLE_CLAUDE_TRANSCRIPT, VIEWPORT, add_capturing_panel, app_with_flag, frame, key_press,
+    key_release, raw_input, run_app_frame_with_input, take_writes, wait_for_doc,
 };
 
 const FULL_SCREEN_PROGRAM: &[u8] = b"\x1b[?1049h\x1b[2J\x1b[Hfull-screen tide chart\r\n";
@@ -137,6 +137,37 @@ fn a_key_for_the_terminal_does_not_answer_the_card_that_replaces_it() {
     }
     let _ = frame(&ctx, &mut app, digit_one());
     assert_eq!(take_writes(&writes), [b"1".to_vec()], "the card has the keyboard");
+}
+
+/// A connection often comes back while the person uses another window.
+#[test]
+fn the_field_gets_the_keyboard_when_the_person_returns_to_the_window() {
+    let (_tmp, ctx, mut app, panel_id, writes) = panel_in_a_fallback();
+    feed(&app, panel_id, LEAVE_FULL_SCREEN);
+    feed(&app, panel_id, &whole_screen(FIRST_OF_TWO.0));
+    let until = Instant::now() + Duration::from_secs(30);
+    let mut frames_of_the_card = 0;
+    while frames_of_the_card < 3 {
+        assert!(Instant::now() < until, "waiting for the question card");
+        let mut input = raw_input(VIEWPORT, None);
+        input.focused = false;
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().focused = Some(false);
+        let _ = run_app_frame_with_input(&ctx, &mut app, input);
+        frames_of_the_card += usize::from(fallback(&app, panel_id).is_none());
+    }
+    assert!(!has_keyboard(&ctx, &app, panel_id), "the window is in the background");
+
+    let _ = take_writes(&writes);
+    for _ in 0..2 {
+        let _ = frame(&ctx, &mut app, Vec::new());
+    }
+    let _ = frame(&ctx, &mut app, digit_one());
+    assert_eq!(
+        take_writes(&writes).last(),
+        Some(&b"1".to_vec()),
+        "the card has the keyboard"
+    );
+    assert!(has_keyboard(&ctx, &app, panel_id));
 }
 
 #[test]

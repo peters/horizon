@@ -39,7 +39,7 @@ use crate::conversation_view::{
     take_conversation_nav_actions,
 };
 use crate::terminal_widget::{ConversationPtyPolicy, ConversationTerminalSync, TerminalKeyboardContext, TerminalView};
-use crate::terminal_widget::{stop_guard_now, terminal_has_focus};
+use crate::terminal_widget::{stop_guard_now, terminal_can_take_keys};
 
 mod composer;
 mod images;
@@ -254,7 +254,7 @@ pub(super) fn show_conversation_body(
             .then(|| remote_fallback(remote_snap.as_ref()).unwrap_or(ConversationFallback::NotBuiltYet));
         return ConversationBodyOutcome::Fallback(remote);
     };
-    let takes_keys_back = composer.leave_fallback() && terminal_has_focus(ui, panel.id);
+    let takes_keys_back = composer.leave_fallback(terminal_can_take_keys(ui, panel.id));
     let now = stop_guard_now(ui.ctx());
     let auto_save_candidates = if let Some((sub, node_id, remote_panel_id)) = remote_sync
         && remote_conversation_active

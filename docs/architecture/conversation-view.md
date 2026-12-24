@@ -143,12 +143,14 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   click. A new connection of an away device always makes a short fallback. The
   field takes the focus after the keys of the first frame, thus a key that the
   person pressed for the terminal cannot answer a card that is new in that
-  frame. Limits: the field does not take the focus from another text field, the
+  frame. When the window is in the background at that time, the field takes the
+  focus when the person comes back to the window. Limits: the field does not take the focus from another text field, the
   search or the **Why** sheet, and it does not take it after Ctrl+Escape gave
   the keys to the terminal. The Terminal tab is not a fallback and keeps the
   focus. The checks are
   `sync_digit_answers_the_question_after_a_new_connection_without_a_click`,
   `the_field_has_the_keyboard_again_when_the_conversation_comes_back`,
+  `the_field_gets_the_keyboard_when_the_person_returns_to_the_window`,
   `a_key_for_the_terminal_does_not_answer_the_card_that_replaces_it`,
   `the_terminal_view_keeps_the_keyboard_that_the_person_gave_to_it` and step
   CV-251 of the procedure.

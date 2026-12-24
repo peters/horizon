@@ -52,7 +52,7 @@ pub(super) fn is_asked(pair: &SyncedAway, choice: &str) -> bool {
     let subscriber = sync.subscriber().expect("subscriber");
     subscriber.remote_conversation(&node, &remote).is_some_and(|newest| {
         matches!(newest.status, RemoteConversationStatus::Document(ref document)
-            if active_question(Some(document)).is_some_and(|question| question.options[0].label == choice))
+            if active_question(Some(document)).and_then(|question| question.options.first()).is_some_and(|first| first.label == choice))
     })
 }
 
