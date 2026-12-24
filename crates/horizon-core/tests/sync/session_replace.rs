@@ -212,6 +212,12 @@ fn sync_a_conversation_file_starts_at_the_first_try_after_a_reconnect() {
     };
 
     let mut old = connect(&url, &away_token, 1);
+    let board = read_until_payload(
+        &mut old,
+        Duration::from_secs(5),
+        |p| matches!(p, EnvelopePayload::BoardSummary(board) if !board.panels.is_empty()),
+    );
+    assert!(board.is_some(), "the hub must know the panel before the subscribe");
     assert!(request_at_home(&mut old), "the home must get the first request");
     // The home does not answer, so the first transfer holds the place of the device.
     let mut new = connect(&url, &away_token, 2);

@@ -3670,6 +3670,11 @@ Run `cargo nextest run -p horizon-core -p horizon-hub -- sync_resume held_rows` 
 | Memory limit | 50 panels stay below 16 MiB, and the oldest go first. One large panel keeps its last revision. | `sync_resume_memory_stays_below_its_limit_with_fifty_panels`, `sync_resume_keeps_the_newest_revisions_of_a_large_panel` |
 | Older home | The hub sends the cursor only to a connected home with the capability. Other homes get zero and send a full document. | `sync_resume_cursor_reaches_only_a_home_that_answers_each_cursor` |
 
+The hub keeps the cursor of zero in the subscription of an away session until it sends a
+document to that session. A new home gets each subscription that the hub still has, also
+one of a session that closed a moment before. So the test for the older home waits until
+that home gets the unsubscribe. Then it connects the new home.
+
 ### Return of a panel to the screen of an away device (`SYNC-197`)
 
 Run `cargo nextest run -p horizon-core -p horizon-ui -- off_screen back_on_screen` and
@@ -4038,6 +4043,9 @@ The procedure is
   an upload at the first try, and the home has the complete file.
   `sync_a_conversation_file_starts_at_the_first_try_after_a_reconnect` shows the
   same for a file of a conversation.
+  This test first waits until the hub shows the panel of the home. A `Welcome` does
+  not say that the hub has read the panels, and the hub refuses a subscribe and a file
+  request for a panel that it does not know.
   `sync_a_conversation_continues_with_a_delta_after_a_reconnect` replaces the
   last reader of a conversation while its socket is open. The new connection gets
   a delta from its cursor (`SYNC-184`), and no complete document.
