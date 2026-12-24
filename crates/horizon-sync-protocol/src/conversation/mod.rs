@@ -75,7 +75,8 @@ pub const MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW: usize = 128;
 /// Sliding rate-limit window in seconds for conversation control messages on the hub.
 pub const CONVERSATION_CONTROL_RATE_WINDOW_SECS: u64 = 10;
 
-/// Maximum queued RAM-only conversation envelopes buffered per away session in the hub.
+/// Room for conversation documents that wait in RAM for one away session in the hub. One document
+/// is up to [`MAX_CONVERSATION_FULL_CHUNKS`] envelopes.
 pub const MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION: usize = 32;
 
 /// Returns `true` when `capabilities` carries both [`crate::CAPABILITY_CONVERSATION_V1`] and

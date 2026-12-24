@@ -82,7 +82,7 @@ and 5 unit/property tests in `src/conversation/outbound.rs`):
 - Capability isolation for an older home node without `conversation-v1`
   (replying `ConversationFallback::Unavailable`) and fatal `policy_violation`
   on wrong-direction frames.
-- Per-panel bounded outbound state (`8` deltas per panel, `32` data frames,
+- Per-panel bounded outbound state (`8` deltas per panel, `512` data frames,
   `8 MiB`, and `128` tracked panels per session): overflow on a noisy panel
   keeps an idle panel's delta and `ConversationFallback::PanelClosed` intact,
   emits one `ConversationResync` (`last_revision = 0`) for the overflowing

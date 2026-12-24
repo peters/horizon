@@ -671,13 +671,17 @@ messages in RAM only with zero SQLite writes.
     deltas, fallbacks, or resync markers for that panel.
   - Deltas or full chunks are dropped only for the overflowing panel itself
     (at `MAX_CONVERSATION_DELTAS_PER_PANEL = 8` deltas per panel,
-    `MAX_CONVERSATION_OUTBOUND_FRAMES_PER_SESSION = 32` data frames per
+    `MAX_CONVERSATION_OUTBOUND_FRAMES_PER_SESSION = 512` data frames per
     session, or `MAX_CONVERSATION_OUTBOUND_BYTES_PER_SESSION = 8 MiB` per
     session), transitioning that panel to `NeedsResync` so the hub sends
     exactly one `ConversationResync` (`last_revision = 0`) to the home per
-    overflow episode as soon as there is room. One noisy panel never starves or
+    overflow episode as soon as there is room. When a complete document of that
+    panel began to go out, its other chunks go out first, and the request
+    follows the last one (`SYNC-188`). One noisy panel never starves or
     evicts another panel, and data frames drain in round-robin order across
     panels.
+  - The 512 frames do not raise the memory of a session. The byte limit of
+    8 MiB is the limit for a home that publishes large documents.
   - Tracked panels per session are capped at
     `MAX_CONVERSATION_OUTBOUND_PANELS_PER_SESSION` (`128`), with unsubscribed
     reject fallbacks capped to half so subscribed and catalog-pruned panels

@@ -19,6 +19,11 @@ use crate::{
 
 use ProtocolValidationError as VErr;
 
+/// A full document goes in chunks of about this size, so that an urgent message for the same
+/// client can go between two of them. A document that needs more than
+/// [`MAX_CONVERSATION_FULL_CHUNKS`] such chunks gets larger ones.
+const CONVERSATION_FULL_CHUNK_BYTES: usize = 32 * 1024;
+
 const CONVERSATION_FULL_CHUNK_INDEX_TAG: u32 = 5;
 const CONVERSATION_FULL_BLOCKS_TAG: u32 = 8;
 const CONVERSATION_DELTA_UPSERT_BLOCKS_TAG: u32 = 7;
@@ -136,36 +141,22 @@ pub fn conversation_full_chunks_with_prompt_suggestion(
         VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
     )?;
 
-    let (mut chunk_blocks, last_chunk_bytes) = pack_full_blocks_into_chunks(blocks, chunk0_header_len)?;
-    if last_chunk_bytes.saturating_add(last_fields_len) > MAX_CONVERSATION_MESSAGE_BYTES {
-        if chunk_blocks.len() >= MAX_CONVERSATION_FULL_CHUNKS as usize {
-            return Err(VErr::CountExceeded(
-                "conversation_full.chunks",
-                chunk_blocks.len() + 1,
-                MAX_CONVERSATION_FULL_CHUNKS as usize,
-            ));
-        }
-        let next_idx = u32::try_from(chunk_blocks.len()).unwrap_or(u32::MAX);
-        ensure(
-            chunk_header_len(chunk0_header_len, next_idx).saturating_add(last_fields_len)
-                <= MAX_CONVERSATION_MESSAGE_BYTES,
-            VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
-        )?;
-        chunk_blocks.push(Vec::new());
-    }
+    let (blocks, block_lens) = wire_blocks(blocks)?;
+    let chunk_lens = split_into_chunks(&block_lens, chunk0_header_len, last_fields_len)?;
+    let mut blocks = blocks.into_iter();
+    let chunk_blocks = chunk_lens
+        .into_iter()
+        .map(|len| blocks.by_ref().take(len).collect())
+        .collect();
     Ok(finalize_full_chunks(template, chunk_blocks))
 }
 
-fn pack_full_blocks_into_chunks(
-    blocks: &[Block],
-    chunk0_header_len: usize,
-) -> Result<(Vec<Vec<ConversationBlock>>, usize), ProtocolValidationError> {
-    let mut chunk_blocks: Vec<Vec<ConversationBlock>> = Vec::new();
-    let mut current: Vec<ConversationBlock> = Vec::new();
-    let mut current_bytes = chunk0_header_len;
+/// The sanitized blocks of a document, and the encoded length of each one.
+fn wire_blocks(blocks: &[Block]) -> Result<(Vec<ConversationBlock>, Vec<usize>), ProtocolValidationError> {
+    let mut wire = Vec::with_capacity(blocks.len());
+    let mut lens = Vec::with_capacity(blocks.len());
     let mut seen_ids = HashSet::with_capacity(blocks.len());
     let mut total_embeds = 0usize;
-
     for model_block in blocks {
         let mut block = conversation_block_from_model(model_block);
         ensure(
@@ -179,38 +170,85 @@ fn pack_full_blocks_into_chunks(
             DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
             "conversation.embeds_per_document",
         )?;
+        lens.push(encoded_block_field_len(CONVERSATION_FULL_BLOCKS_TAG, &block));
+        wire.push(block);
+    }
+    Ok((wire, lens))
+}
 
-        let block_field_len = encoded_block_field_len(CONVERSATION_FULL_BLOCKS_TAG, &block);
-        if current_bytes.saturating_add(block_field_len) <= MAX_CONVERSATION_MESSAGE_BYTES {
-            current_bytes = current_bytes.saturating_add(block_field_len);
-            current.push(block);
-            continue;
-        }
-
-        if !current.is_empty() {
-            chunk_blocks.push(std::mem::take(&mut current));
-            if chunk_blocks.len() >= MAX_CONVERSATION_FULL_CHUNKS as usize {
-                return Err(VErr::CountExceeded(
-                    "conversation_full.chunks",
-                    chunk_blocks.len() + 1,
-                    MAX_CONVERSATION_FULL_CHUNKS as usize,
-                ));
+/// The number of blocks in each chunk of a document.
+///
+/// The chunk size grows by one eighth until the document fits. The last try has the largest
+/// permitted size, so each document that can fit does. That is at most 25 tries over the lengths.
+fn split_into_chunks(
+    block_lens: &[usize],
+    chunk0_header_len: usize,
+    last_fields_len: usize,
+) -> Result<Vec<usize>, ProtocolValidationError> {
+    let total: usize = block_lens.iter().sum();
+    let mut chunk_bytes = total
+        .div_ceil(MAX_CONVERSATION_FULL_CHUNKS as usize)
+        .clamp(CONVERSATION_FULL_CHUNK_BYTES, MAX_CONVERSATION_MESSAGE_BYTES);
+    loop {
+        match pack_chunks(block_lens, chunk0_header_len, last_fields_len, chunk_bytes) {
+            Err(_) if chunk_bytes < MAX_CONVERSATION_MESSAGE_BYTES => {
+                chunk_bytes = (chunk_bytes + chunk_bytes / 8).min(MAX_CONVERSATION_MESSAGE_BYTES);
             }
-            let next_idx = u32::try_from(chunk_blocks.len()).unwrap_or(u32::MAX);
-            current_bytes = chunk_header_len(chunk0_header_len, next_idx);
+            packed => return packed,
         }
+    }
+}
 
-        if current_bytes.saturating_add(block_field_len) > MAX_CONVERSATION_MESSAGE_BYTES {
-            return Err(VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES));
+/// Fill each chunk up to `chunk_bytes`. A block that is larger gets a chunk of its own.
+fn pack_chunks(
+    block_lens: &[usize],
+    chunk0_header_len: usize,
+    last_fields_len: usize,
+    chunk_bytes: usize,
+) -> Result<Vec<usize>, ProtocolValidationError> {
+    let mut chunks = Vec::new();
+    let mut len = 0usize;
+    let mut bytes = chunk0_header_len;
+    for &block_len in block_lens {
+        if len > 0 && bytes.saturating_add(block_len) > chunk_bytes {
+            bytes = close_chunk(&mut chunks, len, chunk0_header_len)?;
+            len = 0;
         }
-        current_bytes = current_bytes.saturating_add(block_field_len);
-        current.push(block);
+        bytes = bytes.saturating_add(block_len);
+        ensure(
+            bytes <= MAX_CONVERSATION_MESSAGE_BYTES,
+            VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
+        )?;
+        len += 1;
     }
+    if bytes.saturating_add(last_fields_len) > MAX_CONVERSATION_MESSAGE_BYTES {
+        bytes = close_chunk(&mut chunks, len, chunk0_header_len)?;
+        len = 0;
+        ensure(
+            bytes.saturating_add(last_fields_len) <= MAX_CONVERSATION_MESSAGE_BYTES,
+            VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
+        )?;
+    }
+    chunks.push(len);
+    Ok(chunks)
+}
 
-    if !current.is_empty() || chunk_blocks.is_empty() {
-        chunk_blocks.push(current);
-    }
-    Ok((chunk_blocks, current_bytes))
+/// Close a chunk that another one follows, and return the header length of the next one.
+fn close_chunk(
+    chunks: &mut Vec<usize>,
+    len: usize,
+    chunk0_header_len: usize,
+) -> Result<usize, ProtocolValidationError> {
+    chunks.push(len);
+    check_count(
+        chunks.len() + 1,
+        MAX_CONVERSATION_FULL_CHUNKS as usize,
+        "conversation_full.chunks",
+    )?;
+    Ok(chunk_header_len(
+        chunk0_header_len,
+        u32::try_from(chunks.len()).unwrap_or(u32::MAX),
+    ))
 }
 
 fn finalize_full_chunks(

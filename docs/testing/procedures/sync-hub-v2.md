@@ -120,10 +120,21 @@ granted-role adoption.
    `a_client_that_connects_gets_the_board_alone` and
    `a_newer_board_takes_the_place_of_the_one_that_waits` pass.
 
+### 5.5 SYNC-HUB-CHUNKS: Small chunks of a conversation document
+
+1. Run the tests for the size and for the order of the chunks.
+
+   ```bash
+   cargo nextest run --locked -p horizon-sync-protocol --test conversation_v1
+   cargo nextest run --locked -p horizon-hub -E 'test(conversation::outbound::)'
+   ```
+
+   Result: All tests pass on Linux and macOS.
+
 ## 6. Pass criteria
 
-- SYNC-HUB-PROXY, SYNC-SHORT-PAIRING, SYNC-ROLE-HEADER, and SYNC-HUB-BOARD
-  pass on each platform in the candidate run.
+- SYNC-HUB-PROXY, SYNC-SHORT-PAIRING, SYNC-ROLE-HEADER, SYNC-HUB-BOARD,
+  and SYNC-HUB-CHUNKS pass on each platform in the candidate run.
 
 ## 7. Cleanup
 

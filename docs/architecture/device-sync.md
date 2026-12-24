@@ -1426,9 +1426,11 @@ submessage (field `10`) only when the list changed from `base_revision` (empty
 receiver's list unchanged). On the away device, `agent_sent_files` are home
 filesystem paths treated as untrusted display data and identifiers only and are
 never opened as local files. Single conversation frames are capped at `524_288`
-encoded bytes (`MAX_CONVERSATION_MESSAGE_BYTES`); larger full documents split
-across up to `16` ordered `ConversationFull` chunks, and oversized deltas fall
-back to a chunked full document.
+encoded bytes (`MAX_CONVERSATION_MESSAGE_BYTES`). A home splits a full document
+into at most `16` ordered `ConversationFull` chunks of `32 KiB` or, for a larger
+document, at least one sixteenth of it
+([decision 35](#35-small-chunks-and-a-document-that-goes-to-its-end-sync-188)).
+Oversized deltas fall back to a chunked full document.
 
 The hub advertises both `conversation-v1` and `conversation-epoch-v1` in
 `Welcome.capabilities` and relays messages in RAM only with zero SQLite writes.
@@ -1448,7 +1450,7 @@ The hub also declares `conversation-resume-v1` (`SYNC-184`). It keeps no documen
 only the cursor of each away session. Each connection of an away device is a new
 subscriber for the home, and the home addresses the answer to it. Thus a resume
 needs no copy at the hub.
-Each away session keeps per-panel outbound state (`8` deltas per panel, `32` data
+Each away session keeps per-panel outbound state (`8` deltas per panel, `512` data
 frames, `8 MiB`, and `128` tracked panels per session): terminal
 `ConversationFallback` states (including `PanelClosed`) replace prior panel
 state and are never evicted, newer full documents replace older fulls and
@@ -2645,6 +2647,61 @@ disconnect. The rate limits of a device do not start again. A new run of the
 program has a new instance, so the session of the earlier run stays until the
 silence limit.
 
+### 35. Small chunks, and a document that goes to its end (`SYNC-188`)
+
+A home sent a full document in chunks of up to 512 KiB. One step of a session at
+the hub takes at most 4 frames of conversation text, and the next step starts
+only when the writer is empty (`SYNC-179`). A document of 1 MiB thus filled one
+step. An answer to a key that came just after this step waited until the whole
+document was on the link. At 200 kbit/s, 1 MiB takes 42 seconds.
+
+**Decision.** The home makes small chunks, and the hub completes a document that
+it started to send:
+
+- A chunk has at most 32 KiB (`CONVERSATION_FULL_CHUNK_BYTES`). A document has at
+  most 16 chunks, so a document larger than 512 KiB has chunks of at least one
+  sixteenth of its size. When the blocks do not fit in 16 chunks of that size,
+  the home adds one eighth to the size until they fit. A larger increase, for
+  example two times the size, gives an urgent message a longer wait. A block that
+  is larger than the chunk size gets a chunk of its own.
+- The limit for a received frame stays 512 KiB, and the wire format does not
+  change. A receiver accepts each size up to this limit, as before.
+- The chunks of a document go out in order and before each later change of the
+  same panel.
+- A document that began goes out to its end. Changes can be lost in the meantime,
+  because at most 8 of them wait for one panel. The hub then asks the home for a
+  new document after the last chunk. Before this decision, it dropped the rest of
+  the document and asked at once. With small chunks, a busy panel could then lose
+  each document before its end.
+- A document that did not begin gives way to a new one at once, as before. A
+  newer document, a fallback and the end of a subscription also replace a
+  document that began, as before.
+- A session can hold 512 conversation frames in place of 32, because the same
+  document now has more chunks. The limit of 8 MiB does not change. It is the
+  limit of the memory, and chunks of 32 KiB reach it before 512 frames.
+
+**Limits.** A step takes 4 chunks. For a document of up to 512 KiB this is 128 KiB
+or less, if no block is larger than a chunk. For a document of 1 MiB it is about
+300 KiB, and for the largest document of 8 MiB it is still 2 MiB. The send buffer
+of the operating system also holds data in front of an answer.
+
+The bytes of a document do not change, but it takes more steps. Each step also
+has room for other bulk data: terminal lines, pictures, files and clone events.
+When a client gets a document and such data at the same time, the document can
+end later than before, by at most the time of the other data. The other data does
+not arrive later, and the time for all of it together stays the same.
+
+At 24 kbit/s, a chunk of a document larger than about 1 MB takes more than 25
+seconds. An away device ends its session after 25 seconds without a complete
+message.
+
+A hub of an older version keeps its limit of 32 frames, and it drops the rest of
+a document when more than 8 changes wait. With a home of this version, two
+documents larger than 512 KiB fill it, and a busy panel on a slow link can need
+more tries before a document is complete. Thus update a separate hub before the
+homes that use it. A new hub with an older home gets chunks of up to 512 KiB and
+works as before.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -3145,6 +3202,28 @@ The procedure is
   `a_run_has_at_most_one_session_after_each_welcome` starts many connections of
   four runs at the same time. `only_a_complete_claim_of_an_away_client_counts`
   has the lengths, the number 0 and the node ID.
+
+### Small chunks, and a document that goes to its end (`SYNC-188`)
+
+Run `cargo nextest run -p horizon-sync-protocol --test conversation_v1` and
+`cargo nextest run -p horizon-hub -E 'test(conversation::outbound::)'`.
+
+- Normal case: `conversation_full_uses_small_chunks_until_the_chunk_limit` makes
+  documents from 10 KB to 8 MB. Each one has at most 16 chunks, no chunk is
+  larger than the size for its document, and the receiver gets the same document.
+  `a_delta_goes_after_the_last_chunk_when_it_comes_between_two_chunks` sends two
+  changes while the document is on its way.
+- Lost changes: `a_document_that_began_is_complete_before_the_panel_asks_for_a_new_one`
+  sends 12 changes after the second of 16 chunks. All chunks go out in order, no
+  change goes out, and the hub then asks one time for a new document.
+- Failure and boundary cases:
+  `a_document_that_did_not_begin_gives_way_to_a_new_one_at_once`,
+  `full_restart_never_delivers_old_assembly_chunk_after_new_chunk_zero`,
+  `conversation_full_gives_a_large_block_a_chunk_of_its_own` and
+  `conversation_full_chunk_boundaries_exact_at_size_limit`, which also rejects a
+  document that needs 17 chunks.
+- For the time on a slow link, do
+  [CONVO-LINK-06](../testing/procedures/sync-conversation-poor-link.md#56-convo-link-06-type-while-a-large-document-loads).
 
 ### Browser scroll overlay and CSS viewport input mapping
 

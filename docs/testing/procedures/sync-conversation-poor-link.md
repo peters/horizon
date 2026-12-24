@@ -103,9 +103,21 @@ This procedure proves that a mirrored conversation on an away device stays usabl
 
    Result: The hub keeps the session, and the file arrives complete. If the session ends, record the side that ended it.
 
+### 5.6 CONVO-LINK-06: Type while a large document loads
+
+1. Prepare an agent panel with a conversation of 1 MiB or more, and a terminal panel with a shell.
+2. Connect an away device through `horizon-netsim --profile weak-cell --seed 1`. Open the terminal panel, and then subscribe to the agent panel.
+3. When the document starts to load, type one key in the terminal panel. Measure the time from the key to the character on the screen, and the time until the document is complete.
+
+   Result: The character is on the screen before the document is complete. The document arrives complete, and its text is the same as on the home.
+
+4. Do steps 2 and 3 again. While the document loads, let the agent write on the home without a pause.
+
+   Result: The document arrives complete at the first try. The away device then gets a new document or the missing changes, and it matches the home.
+
 ## 6. Pass criteria
 
-- `CONVO-LINK-01` through `CONVO-LINK-05` pass.
+- `CONVO-LINK-01` through `CONVO-LINK-06` pass.
 - All `SYNC-01` through `SYNC-134` (and new conversation-link rows) remain `Pass`.
 - No private host names, IP addresses, or credentials appear in logs or reports.
 
