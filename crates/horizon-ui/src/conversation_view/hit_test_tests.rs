@@ -17,6 +17,8 @@ use super::inline::glyph_hit_rect;
 use super::tests::{linked, plain, test_ctx};
 use super::{ConversationAction, ConversationView, ConversationViewOptions, ConversationViewOutput};
 
+mod table_links;
+
 struct HitFrame {
     output: ConversationViewOutput,
     shapes: Vec<ClippedShape>,

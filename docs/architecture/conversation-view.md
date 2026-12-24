@@ -1673,6 +1673,24 @@ the full document in each frame and has no block model.
   Reserve the full height of the bar in the first frame if the line
   overflows. Otherwise draw the code directly. A bar that grows over
   several frames moves the reply below it while the reader is still.
+- A table that is wider than the text column uses the same bar and the same
+  fade as a wide code block (`CONV-283`). Before, the last visible column
+  looked like the end of the table. The table width is known before the scroll
+  area starts, so the bar has its full height from the first frame. A table
+  that fits has no bar and no fade. In a prompt the fade has the color of the
+  bubble.
+- The caller gives the height of the text in view to the fade. The scroll area
+  reports the space that it had before the text. In the transcript that space
+  is zero or negative, and the fade was not visible there, also not on a code
+  block. The handle of the bar has the color `FG_DIM`. The usual fill of a
+  widget is almost the color of the panel.
+- **Copy** on a code block shows **Copied** for 1.5 seconds (`CONV-285`). A
+  copy has no other visible result. The button always has the width of the
+  longer label, so it does not move. The view asks for one frame at the end of
+  the time and runs no animation. The two labels are shaped each time, because
+  a kept layout must have the same entries in both states. The label tells
+  that Horizon sent the text to the clipboard. It does not prove that the
+  clipboard of the desktop accepted the text.
 - There is no continuous animation loop. The status line changes only when the
   terminal changes, the picture loading placeholder shimmers on a bounded
   32 ms cadence only while a visible picture is queued, probing, decoding, or
@@ -4530,6 +4548,8 @@ short:
   that exact address. Require a single host name and an explicit port.
   Do not infer the destination from the title or a partial word. Keep
   submitted prompts under `CONV-133`.
+  A cell of a table in a reply uses the same rule (`CONV-284`), because
+  programs often print a list of pages as a table.
 - In a wrapped reply, the program can print the same OSC 8 link on two
   rows. A space between those rows can change the visible address.
   Omit the space only if the two parts together match the same permitted
@@ -4681,6 +4701,27 @@ For `CONV-282`, run
 `cargo nextest run -p horizon-ui -- rows_out_of_view_get_no_bars`. At 80 %
 zoom the rows in view have the same bars, in place and color, as without a
 clip area. The rows out of view get no bars.
+
+For `CONV-283`, run
+`cargo nextest run -p horizon-ui -- only_a_table_wider_than_the_panel` and
+[CV-283](../testing/procedures/conversation-view.md). A table of six columns in
+a narrow panel has a bar and a fade, as a code block with a long line has. The
+text below keeps its place from the first frame. For the table and the code
+block, the fade covers the full height of the text, and the handle of the bar
+has a clear contrast to the panel. Boundary case: a table of two columns that
+fits has no bar and no fade.
+
+For `CONV-284`, run
+`cargo nextest run -p horizon-ui -- local_address_in_a_table_cell` and
+[CV-284](../testing/procedures/conversation-view.md). A click on the address in
+the cell opens that address. Boundary case: the same table in a prompt gives no
+click action.
+
+For `CONV-285`, run
+`cargo nextest run -p horizon-ui -- copy_button_shows_copied` and
+[CV-285](../testing/procedures/conversation-view.md). After a click only that
+block shows **Copied**, and the button stays in place. The view asks for its
+next frame at the end of the time, and for none after it.
 
 For `CONV-143`, run
 `cargo nextest run -p horizon-conversation --test agy_running_task`. The

@@ -1,5 +1,7 @@
 //! Syntax-highlighted code block renderer with copy action and horizontal scroll.
 
+use std::time::Duration;
+
 use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align, Frame, Layout, Margin, ScrollArea, Sense, Stroke, Ui, Vec2, pos2};
@@ -16,6 +18,9 @@ use super::cache::{
 use super::inline::{GalleyPool, paint_selectable_galley_with_find, paint_selectable_galley_with_find_reveal};
 use super::style::{ConversationMetrics, muted_text};
 use super::{ConversationAction, exact_clicked, exact_hovered};
+
+/// Seconds that the copy button shows "Copied" after a copy.
+const COPIED_SECS: f64 = 1.5;
 
 /// Render a fenced or indented code block with header, copy button, and horizontal scroll.
 #[allow(clippy::too_many_arguments)]
@@ -49,6 +54,7 @@ pub fn render_code_block(
         render_code_header(
             ui,
             block_id,
+            node_index,
             language,
             text,
             inner_width,
@@ -94,7 +100,7 @@ pub fn render_code_block(
                     let _ = paint_selectable_galley_with_find(ui, &cached, horizon_core::FindRole::Code, find);
                     return;
                 }
-                configure_visible_code_scrollbar(ui, metrics.zoom);
+                configure_visible_scrollbar(ui, metrics.zoom);
                 let scroll_out = ScrollArea::horizontal()
                     .id_salt(("conv_code_scroll", block_id.line(), node_index))
                     .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
@@ -108,7 +114,8 @@ pub fn render_code_block(
                             find,
                         );
                     });
-                paint_horizontal_overflow_cue(ui, &scroll_out, theme::BG_ELEVATED(), metrics.zoom);
+                let text_height = scroll_out.content_size.y;
+                paint_horizontal_overflow_cue(ui, &scroll_out, text_height, theme::BG_ELEVATED(), metrics.zoom);
             });
     });
 }
@@ -117,6 +124,7 @@ pub fn render_code_block(
 fn render_code_header(
     ui: &mut Ui,
     block_id: BlockId,
+    node_index: usize,
     language: Option<&str>,
     text: &str,
     inner_width: f32,
@@ -182,8 +190,13 @@ fn render_code_header(
         let selectable = header_ui.style().interaction.selectable_labels;
         let _ = super::selection::paint_label(&mut header_ui, &lang_galley, selectable);
     }
+    let copied_until_id = ui.make_persistent_id(("conv_code_copied", block_id.line(), node_index));
+    let copied = still_copied(ui, copied_until_id);
     header_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if copy_button(ui, indent, marker_width, metrics, pool) {
+        if copy_button(ui, copied, indent, marker_width, metrics, pool) {
+            let until = ui.input(|input| input.time) + COPIED_SECS;
+            ui.data_mut(|data| data.insert_temp(copied_until_id, until));
+            ui.ctx().request_repaint();
             actions.push(ConversationAction::CopyCode {
                 block_id,
                 text: text.to_owned(),
@@ -192,17 +205,37 @@ fn render_code_header(
     });
 }
 
-fn configure_visible_code_scrollbar(ui: &mut Ui, zoom: f32) {
+/// Whether the last copy of this block is recent. Asks for the one repaint that
+/// takes "Copied" away again.
+fn still_copied(ui: &Ui, copied_until_id: egui::Id) -> bool {
+    let Some(until) = ui.data(|data| data.get_temp::<f64>(copied_until_id)) else {
+        return false;
+    };
+    let left = until - ui.input(|input| input.time);
+    if left <= 0.0 {
+        ui.data_mut(|data| data.remove_temp::<f64>(copied_until_id));
+        return false;
+    }
+    ui.ctx().request_repaint_after(Duration::from_secs_f64(left));
+    true
+}
+
+/// A bar that stays in view, for a box that has more to the right.
+pub(super) fn configure_visible_scrollbar(ui: &mut Ui, zoom: f32) {
     let mut scroll = egui::style::ScrollStyle::solid();
+    // The fill of a widget is almost the color of the panel.
+    scroll.foreground_color = true;
     scroll.bar_width = (6.0 * zoom).clamp(4.0, 8.0);
     scroll.bar_inner_margin = (4.0 * zoom).clamp(2.0, 6.0);
     scroll.bar_outer_margin = 0.0;
     scroll.handle_min_length = (24.0 * zoom).max(16.0);
     ui.style_mut().spacing.scroll = scroll;
+    ui.visuals_mut().widgets.inactive.fg_stroke.color = theme::FG_DIM();
 }
 
 fn copy_button(
     ui: &mut Ui,
+    copied: bool,
     indent: f32,
     marker_width: f32,
     metrics: &ConversationMetrics,
@@ -211,13 +244,15 @@ fn copy_button(
     let font = egui::FontId::proportional(0.72 * metrics.body_size);
     let text_color = theme::FG_SOFT();
     let pixels_per_point = ui.ctx().pixels_per_point();
-    let text_galley = pool
-        .next_or_layout_keyed(
+    // Shape both labels each time. The button keeps the width of the wider one,
+    // and a cached layout has the same entries in both states.
+    let [copy, done] = ["Copy", "Copied"].map(|label| {
+        pool.next_or_layout_keyed(
             ui,
             || {
                 LayoutInputs::from_params(LayoutKeyParams {
                     tag: TAG_CODE_COPY,
-                    content_hash: hash_tagged_str(TAG_CODE_COPY, "Copy"),
+                    content_hash: hash_tagged_str(TAG_CODE_COPY, label),
                     wrap_width: f32::INFINITY,
                     font: &font,
                     line_height: 0.0,
@@ -233,18 +268,21 @@ fn copy_button(
             },
             || {
                 (
-                    LayoutJob::single_section("Copy".to_owned(), TextFormat::simple(font.clone(), text_color)),
+                    LayoutJob::single_section(label.to_owned(), TextFormat::simple(font.clone(), text_color)),
                     Vec::new(),
                 )
             },
         )
-        .galley;
+        .galley
+    });
+    let label_width = copy.size().x.max(done.size().x);
+    let text_galley = if copied { done } else { copy };
     let icon_size = 12.0 * metrics.zoom;
     let gap = 5.0 * metrics.zoom;
     let pad_x = 8.0 * metrics.zoom;
     let pad_y = 3.0 * metrics.zoom;
     let total_size = Vec2::new(
-        pad_x * 2.0 + icon_size + gap + text_galley.size().x,
+        pad_x * 2.0 + icon_size + gap + label_width,
         (pad_y * 2.0 + text_galley.size().y.max(icon_size)).min(metrics.code_header_height - 4.0 * metrics.zoom),
     );
 

@@ -1641,6 +1641,32 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   with a space in it. These examples must give no new click action.
   The same restriction applies when a terminal color gives the address
   the style of code.
+- **CV-283** Print a reply with a table of eight columns and one line of text
+  below it. Each column has a value of about 30 characters. Use a panel of
+  500 points.
+  1. Look at the right edge of the table.
+     Result: the last column in view has a fade, and a bar is below the table.
+  2. Scroll the table to its last column with the bar.
+     Result: the last column is in view and the fade is gone.
+  3. Make the panel wide until all columns are in view.
+     Result: the table has no bar and no fade.
+  4. Do steps 1 to 3 in the light theme and with the table in a prompt.
+     Result: the fade has the color of the area behind the table.
+- **CV-284** Use the isolated desktop and the test URL handler from CV-27b.
+  Print a reply with a table that has `http://demo-hub:8080/status` in one
+  cell and `see demo-hub` in another cell.
+  1. Click the address.
+     Result: the handler receives that exact address one time.
+  2. Click `see demo-hub`.
+     Result: the handler receives nothing.
+  3. Send the same table as a prompt and click the address.
+     Result: the handler receives nothing.
+- **CV-285** Print a reply with two code blocks.
+  1. Click **Copy** on the first block and keep the pointer still.
+     Result: the button shows **Copied** and does not move. The second block
+     still shows **Copy**. The clipboard has the code of the first block.
+  2. Wait two seconds.
+     Result: the button shows **Copy** again without a movement of the pointer.
 - **CV-28** Open agent panels in the dark theme with text in the Conversation
   view so panels stay visible beside **Settings**. Open **Settings**, click
   **Light** under **Theme**, click **Save**, and close **Settings**. Switch
