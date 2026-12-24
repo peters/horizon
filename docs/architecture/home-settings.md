@@ -81,6 +81,11 @@ Never send the request to the second home or to the local store.
 
 ### Ordering and failure
 
+A connection has one request slot. The client keeps the slot until it gets
+a reply, refuses the request itself, or reaches the time limit. A second
+request in that time gets `Busy`. A refusal by the client sends nothing to
+the home and frees the slot at once. The next request can then start.
+
 The **App test** section in the workspace sidebar opens a separate
 inspection of the selected computer. A change of computer closes the
 section. A reconnect drops the view and pending decision. A decision
@@ -250,6 +255,15 @@ Run these checks when a change touches either end of the boundary. Keep
 the [Device Sync checks](device-sync.md#mandatory-verification-for-changes)
 and the [named-secret trust boundary](../review/trust-boundaries/named-secrets.md)
 in step. A test of a disabled button alone cannot verify the server.
+
+Each `sync_home_settings_` service test that the home answers also starts a
+second request before the home takes the first one. The second request must
+get `Busy`. Do not expect `Busy` after an edit that the client refuses itself,
+because the refusal can come first. For that edit, expect only `Invalid`. The
+name pair test, `sync_home_settings_only_the_two_approved_home_names_can_supply_a_test_account`,
+does this. A stop of the client also closes its SQLite cache and can wait for
+a slow disk. The tests use one limit, `STOP_LIMIT`. A client that does not stop
+in this time fails the test.
 
 | Change or risk | Regression test or task | Failure that blocks the change |
 |---|---|---|
