@@ -867,26 +867,27 @@ home`) only when `features.conversation_view` is enabled.
   `NotSubmitted`. The placeholder of a long paste does not show the text
   (`panel_input/placeholder.rs`). The input counter gives the proof: the field
   was empty before the paste, the terminal got no other input in the second
-  before it, and none after it. The number in the placeholder must also be the
-  count of the text. A placeholder that stood in the field before the paste is
-  no proof, because a person can have pasted it. For pictures without words, the
-  terminal got no other input in the 10 seconds before the paste, and the field
-  shows one placeholder for each quoted path. The home does not type a text that
-  it cannot compare later: an input field that it cannot read now, a long paste
-  without such a number, a text with a meaning of its own for the agent, a
-  character that a terminal can change, or a text that is too high for the
-  terminal. The device then gets `SubmitUnavailable`. For a panel whose input
-  field the home can never read, the device gets `SubmitUnsupported`. The kind
-  of the panel alone decides this result. While a text waits for its Enter, the
-  later inputs of the panel wait in the queue of the model hold, with the same
-  limit and the same check for expiry, and a model change waits for the Enter.
-  Direct terminal input goes to the terminal at once and ends the wait without
-  an Enter. It waits only during a model change and behind an earlier input of
-  its own device. The text of the field comes from the screen, so a program in
-  the terminal can forge it. The Enter then goes to that same program. The home
-  writes no part of the text to the log or into the result. A prompt that opens
-  after the last look and before the agent reads the Enter is the remaining gap.
-  The two inputs of an older device have the same gap.
+  before it, and none after it. The start of the home counts as an input. The
+  number in the placeholder must also be the count of the text. A placeholder
+  that stood in the field before the paste is no proof, because a person can
+  have pasted it. For pictures without words, the terminal got no other input in
+  the 10 seconds before the paste, and the field shows one placeholder for each
+  quoted path. The home does not type a text that it cannot compare later: an
+  input field that it cannot read now, a long paste without such a number, a
+  text with a meaning of its own for the agent, a character that a terminal can
+  change, or a text that is too high for the terminal. The device then gets
+  `SubmitUnavailable`. For a panel whose input field the home can never read,
+  the device gets `SubmitUnsupported`. The kind of the panel alone decides this
+  result. While a text waits for its Enter, the later inputs of the panel wait
+  in the queue of the model hold, with the same limit and the same check for
+  expiry, and a model change waits for the Enter. Direct terminal input goes to
+  the terminal at once and ends the wait without an Enter. It waits only during
+  a model change and behind an earlier input of its own device. The text of the
+  field comes from the screen, so a program in the terminal can forge it. The
+  Enter then goes to that same program. The home writes no part of the text to
+  the log or into the result. A prompt that opens after the last look and before
+  the agent reads the Enter is the remaining gap. The two inputs of an older
+  device have the same gap.
 - **Composer input at the home.** While a permission prompt is open on a
   home agent panel, `evaluate_panel_input` checks inbound away composer
   submissions (`RemoteTerminalInputKind::ComposerSubmit`) via

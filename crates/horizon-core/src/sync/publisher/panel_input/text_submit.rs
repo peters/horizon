@@ -348,9 +348,7 @@ fn shows(field: &AgentInputField, text: &str) -> bool {
 
 /// The screen shows every input that anybody sent before `now`.
 fn is_drawn(terminal: &SyncTerminalHandle, now: Instant, draw_time: Duration) -> bool {
-    terminal
-        .last_input_at()
-        .is_none_or(|sent| now.saturating_duration_since(sent) >= draw_time)
+    now.saturating_duration_since(terminal.last_input_at()) >= draw_time
 }
 
 /// How an input field shows a paste.

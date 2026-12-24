@@ -176,8 +176,8 @@ impl SyncTerminalHandle {
         self.output_wake.input_count()
     }
 
-    /// When the last of these inputs went out.
-    pub(crate) fn last_input_at(&self) -> Option<Instant> {
+    /// When the last of these inputs went out, or when this terminal started.
+    pub(crate) fn last_input_at(&self) -> Instant {
         self.output_wake.last_input_at()
     }
 

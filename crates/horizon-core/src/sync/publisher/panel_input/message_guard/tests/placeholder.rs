@@ -8,6 +8,8 @@ use super::*;
 const CLAUDE_EMPTY: &str = screen!("claude-2-1-357-field-empty");
 const CODEX_EMPTY: &str = screen!("codex-0-180-0-field-empty");
 const PASTE_MODE: &[u8] = b"\x1b[?2004h";
+/// The start of a terminal counts as an input.
+const LONG_AFTER_START: Duration = Duration::from_secs(10);
 
 /// A text, and the recorded screens before and after a paste with the same count.
 struct Folded {
@@ -23,6 +25,7 @@ impl Folded {
     fn typed(&self) -> Home {
         let mut home = Home::new(self.kind, self.before);
         home.terminal.feed_test_bytes(PASTE_MODE);
+        home.wait(LONG_AFTER_START);
         assert_eq!(home.submit(&message(&self.text)), None, "{}", self.placeholder);
         assert_eq!(home.writes(), paste(&self.text), "{}", self.placeholder);
         home
@@ -199,6 +202,8 @@ fn sync_placeholder_of_a_short_message_counts_only_after_an_empty_field() {
         home.terminal.feed_test_bytes(PASTE_MODE);
         if is_input_before {
             home.terminal.write_input(b"x");
+        } else {
+            home.wait(LONG_AFTER_START);
         }
         assert_eq!(home.submit(&message(text)), None);
         home.show(long.after);
@@ -294,6 +299,25 @@ fn sync_pictures_without_words_wait_until_an_earlier_picture_is_on_the_screen() 
         assert_eq!(home.writes(), earlier, "{}", sent.placeholder);
 
         home.wait(Duration::from_secs(5));
+        assert_eq!(home.submit(&message(&sent.text)), None, "{}", sent.placeholder);
+    }
+}
+
+/// The agent can be older than this terminal, so nobody knows when it got its last input.
+#[test]
+fn sync_pictures_without_words_wait_after_the_start_of_the_terminal() {
+    for sent in pictures() {
+        let mut home = Home::new(sent.kind, sent.before);
+        home.terminal.feed_test_bytes(PASTE_MODE);
+        assert_eq!(
+            home.submit(&message(&sent.text)),
+            Some(ended(InputOutcome::SubmitUnavailable, NO_PROOF_TEXT)),
+            "{}",
+            sent.placeholder
+        );
+        assert!(home.writes().is_empty(), "{}", sent.placeholder);
+
+        home.wait(LONG_AFTER_START);
         assert_eq!(home.submit(&message(&sent.text)), None, "{}", sent.placeholder);
     }
 }

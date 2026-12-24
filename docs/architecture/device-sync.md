@@ -2369,7 +2369,8 @@ conditions are true (`panel_input/placeholder.rs`):
 
 - The field was empty directly before the paste. The terminal got no other input
   in the second before it. An agent needs time to draw an input, and until then
-  its field can look empty.
+  its field can look empty. The start of the home counts as an input, because an
+  agent can be older than the home.
 - No other input went to the terminal after the paste. This is the fourth fact
   above.
 - The field shows one placeholder and nothing else. The number in it is the count
@@ -2921,6 +2922,8 @@ and the scenario for one input in
   `sync_pictures_without_words_stay_without_their_enter_behind_another_field` and
   `sync_pictures_without_words_wait_until_an_earlier_picture_is_on_the_screen`
   use the recorded placeholders of the same two programs.
+  `sync_pictures_without_words_wait_after_the_start_of_the_terminal` shows that the
+  start of the home counts as an input.
 - No wrong Enter: `sync_submitted_enter_never_reaches_a_prompt_that_opened_after_the_text`,
   `sync_submitted_enter_waits_for_no_prompt_that_only_the_hook_knows`,
   `sync_submitted_enter_stays_out_after_an_input_of_somebody_else`,

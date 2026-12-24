@@ -28,10 +28,18 @@ const UNREAD: u8 = 1;
 const DRAW_ON_EVENT: u8 = 2;
 
 /// The inputs of a person or a program that went to the process.
-#[derive(Default)]
 struct Inputs {
     count: u64,
-    last_at: Option<Instant>,
+    last_at: Instant,
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            last_at: Instant::now(),
+        }
+    }
 }
 
 /// The reader and the event source set one bit each. Whichever sets the
@@ -97,8 +105,9 @@ impl OutputWakeState {
         self.inputs.lock().unwrap_or_else(PoisonError::into_inner).count
     }
 
-    /// When the last counted input went to the process, see [`Self::input_count`].
-    pub(crate) fn last_input_at(&self) -> Option<Instant> {
+    /// When the last counted input went to the process, see [`Self::input_count`]. The start of this terminal counts as
+    /// one, because its process can be older and can have an input from directly before.
+    pub(crate) fn last_input_at(&self) -> Instant {
         self.inputs.lock().unwrap_or_else(PoisonError::into_inner).last_at
     }
 
@@ -113,7 +122,7 @@ impl OutputWakeState {
             return None;
         }
         inputs.count = inputs.count.wrapping_add(1);
-        inputs.last_at = Some(Instant::now());
+        inputs.last_at = Instant::now();
         Some(inputs.count)
     }
 
@@ -181,6 +190,7 @@ impl super::Terminal {
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
 
     use super::{OutputWake, OutputWakeState, Wake};
 
@@ -189,11 +199,11 @@ mod tests {
         let state = OutputWakeState::default();
         let typed = state.count_input(None, || true).expect("the text is sent");
         assert_eq!(state.input_count(), typed);
-        let typed_at = state.last_input_at().expect("the text has a time");
+        let typed_at = state.last_input_at();
 
         let enter = state.count_input(Some(typed), || true).expect("nothing came between");
         assert_eq!(enter, typed + 1);
-        let entered_at = state.last_input_at().expect("the Enter has a time");
+        let entered_at = state.last_input_at();
         assert!(entered_at >= typed_at);
 
         let mut sent = false;
@@ -204,15 +214,18 @@ mod tests {
         assert_eq!(late, None);
         assert!(!sent, "the guarded input must not reach the process");
         assert_eq!(state.input_count(), enter);
-        assert_eq!(state.last_input_at(), Some(entered_at));
+        assert_eq!(state.last_input_at(), entered_at);
     }
 
     #[test]
     fn an_input_that_was_not_sent_does_not_count() {
+        let before = Instant::now();
         let state = OutputWakeState::default();
+        let started = state.last_input_at();
+        assert!(started >= before);
         assert_eq!(state.count_input(None, || false), None);
         assert_eq!(state.input_count(), 0);
-        assert_eq!(state.last_input_at(), None);
+        assert_eq!(state.last_input_at(), started);
     }
 
     fn counting_wake() -> (Arc<AtomicUsize>, OutputWake) {
