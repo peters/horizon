@@ -1451,6 +1451,22 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 `PagedDocument` layer to `ConversationSource` and `ConversationWorker`, and
 `horizon-ui` drives them from `app/panels/conversation_paging.rs`:
 
+- **A page starts at a block (`CONV-288`).** Two pages join at a prompt. A long
+  turn can have no prompt inside the page limit. Then the page on the right
+  starts at the first line that certainly starts a block, and the page on the
+  left gets the rows above that line.
+  The reason is `CONV-126`. A page that starts inside a block leaves out the
+  rows above its first marker, because it cannot know which block they
+  continue. If the page on the left stops at the same line, no page shows these
+  rows, and text is missing in the middle of the turn.
+  A result without its command, and a reply on the first row of a page, do not
+  prove a start. The rule applies when an older page loads, when lines leave the
+  live tail, and when a long part splits into pages (`block_join_line` and
+  `whole_block_rows`). The page ranges stay next to each other. The rule moves
+  rows only from a page to the page on its left. It does not change a block ID,
+  thus a scroll position stays on its text.
+  Limit: a block that is longer than `MAX_HISTORY_PAGE_LINES` stays cut at that
+  limit, and the rows below the cut can be missing.
 - **Bounded lock reads and worker-only composition (I2).**
   `ConversationSource::request_older_page` and `request_page_containing` copy
   raw scrollback rows under the terminal lock through one `GridRowReader`

@@ -912,6 +912,35 @@ that names the design.
       when a tip appears below the live status. Repeat with a light
       theme. When the command ends, the messages move to the history.
 
+- **CV-288** Check that a long turn shows all its text when older history loads
+  (`CONV-288`).
+  1. Run `cargo nextest run --locked -p horizon-core -- long_turn_pages`.
+     Result: all tests pass. Each test moves the page edges over all rows of a
+     call.
+  2. Make a file with one prompt and 110 replies of 42 rows:
+
+     ```bash
+     python3 - > /tmp/long-turn.txt <<'EOF'
+     print("❯ Check all the stations\n")
+     for part in range(1, 111):
+         print(f"● Bash(./check part-{part})\n  ⎿  done\n")
+         print(f"● Part {part} is ready.\n")
+         for row in range(1, 41):
+             print(f"  - Part {part}, station {row} is ready.")
+         print()
+     EOF
+     ```
+
+  3. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture /tmp/long-turn.txt`.
+     Result: the panel shows the last stations of part 110.
+  4. Press `Home` until the prompt is in view. Then press `Page Down` until the
+     view is at the end.
+     Result: each part has its heading and its stations 1 to 40 in order. No
+     station is missing.
+  5. Scroll up with the wheel from the end, slowly, until three older pages load.
+     Result: the text in view does not jump when a page loads.
+
 ### 6.3 Drawing
 
 You can run the standalone gallery before full panel integration:

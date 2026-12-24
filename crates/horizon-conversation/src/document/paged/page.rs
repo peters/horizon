@@ -138,6 +138,13 @@ impl HistoryPage {
             .is_ok_and(|idx| matches!(self.doc.blocks[idx].body, BlockBody::Person(_)))
     }
 
+    /// Whether the lines before `line` can move to the page on the left without
+    /// the loss of a row that only this page shows.
+    pub(crate) fn can_start_at(&self, line: u64) -> bool {
+        let next = self.doc.blocks.partition_point(|block| block.id.line() < line);
+        next == 0 || self.doc.blocks.get(next).is_some_and(|block| block.id.line() == line)
+    }
+
     pub(crate) fn trim_blocks_before(&mut self, min_line: u64) -> bool {
         let first_keep = self.doc.blocks.partition_point(|block| block.id.line() < min_line);
         let range_moved = min_line > self.range.start_line;
