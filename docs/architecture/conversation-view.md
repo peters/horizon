@@ -1528,6 +1528,35 @@ the full document in each frame and has no block model.
   shares only the shaped text. The new block supplies the ID, links,
   chunk counts and geometry. An eviction or a change of width can
   require shaping the whole reply.
+- An update shapes only the text that changed (`CONV-280`). egui keeps the
+  lines of a text only while a frame asks for that text. Horizon keeps the
+  layout itself and does not ask, so egui forgets the lines and one new line
+  in a code block of 600 lines shaped all lines again.
+  - **Code.** A code block is one label with one galley. The selection, the
+    copy, the find marks and the horizontal scroll area see the full text.
+    Only the shaping has parts: `line_parts.rs` cuts the layout job after
+    each `LINES_PER_PART` lines, takes each part that did not change from the
+    layout before, and joins the parts with `Galley::concat`. The joined
+    galley is equal to the galley of the full text. A token can cross the
+    edge of a part and keeps its color. The parts share their rows with the
+    joined galley.
+  - **Tables.** Each cell is one label with its own key: its text, width,
+    font, colors and scale. The second pass over the wide columns goes row by
+    row. It starts at the place of the last heading cell in the layout
+    before, because a new row moves all entries of the second pass.
+  - **Limits.** The join and the comparison still read the full code block,
+    so a cost stays that grows with its length. With syntax colors it is
+    about 1 microsecond for each line, and a block of 600 lines stays below
+    the target of 1 millisecond. A longer part shapes more lines for each
+    update, and a shorter part adds joins. A change that moves the
+    lines, for example a new line at the top, shapes the block again. A
+    change of a column width shapes the cells of that column again.
+- The composer measures the lines of a draft with the text color of the field
+  (`CONV-281`). The color is part of the key of egui, so another color shaped
+  the full draft a second time for each key.
+- Below 100 % zoom, only the rows in the clip area get the bars that keep
+  thin glyphs visible (`CONV-282`). The rows above it are counted, so each bar
+  keeps the color of its own character.
 - A panel that is not in view does no reader pass for the desktop.
 - The conversation and the composer fill the panel. A fixed limit for the line
   length left large empty areas in a wide panel, so there is no such limit.
@@ -4636,6 +4665,22 @@ Moving a 64-line reply to a new line ID and appending one line shapes
 one new chunk. Changing an earlier number replaces that chunk. Reducing
 the wrap width reshapes all five. Even with equal keys a different text
 job must be shaped and the link must come from the current reply.
+
+For `CONV-280` and `CONV-281`, run
+`cargo nextest run -p horizon-ui -- frame_cost` and
+[CV-280](../testing/procedures/conversation-view.md#66-performance). One new
+line in a code block of 600 lines shapes one part, and the next frame shapes
+nothing. A new table row shapes its own cells and the wide heading cells. Text
+below a table shapes no cell. One key in a draft of 500 lines shapes a maximum
+of 32 lines. The joined galley is equal to the galley of the full text for
+blank lines at the edge of a part, a comment over more than one part, an empty
+text and four pairs of zoom and pixel scale. Boundary cases: another pixel
+scale shapes each part again, and another theme shapes each cell again.
+
+For `CONV-282`, run
+`cargo nextest run -p horizon-ui -- rows_out_of_view_get_no_bars`. At 80 %
+zoom the rows in view have the same bars, in place and color, as without a
+clip area. The rows out of view get no bars.
 
 For `CONV-143`, run
 `cargo nextest run -p horizon-conversation --test agy_running_task`. The

@@ -14,6 +14,7 @@ use crate::theme;
 use crate::typeface::{self, Weight};
 
 use super::cache::{CachedTextGalley, LayoutInputs, LinkSpan};
+use super::line_parts;
 use super::style::ConversationMetrics;
 use crate::mono_text::reinforce_thin_mono_glyphs;
 
@@ -28,6 +29,9 @@ pub enum GalleyPool<'a> {
         verify_job: bool,
         galleys: Vec<CachedTextGalley>,
         shaped_count: usize,
+        /// Entries that this layout has more than `prev` before the current one.
+        /// Only [`Self::align_reuse_to_last`] sets it.
+        added: usize,
     },
 }
 
@@ -44,6 +48,7 @@ impl<'a> GalleyPool<'a> {
             verify_job: false,
             galleys: Vec::new(),
             shaped_count: 0,
+            added: 0,
         }
     }
 
@@ -56,6 +61,7 @@ impl<'a> GalleyPool<'a> {
             verify_job: false,
             galleys: Vec::with_capacity(prev.len()),
             shaped_count: 0,
+            added: 0,
         }
     }
 
@@ -67,6 +73,7 @@ impl<'a> GalleyPool<'a> {
             verify_job: true,
             galleys: Vec::new(),
             shaped_count: 0,
+            added: 0,
         }
     }
 
@@ -149,7 +156,7 @@ impl<'a> GalleyPool<'a> {
 
     /// Return the next cached galley, or build and shape it when missing.
     pub fn next_or_layout(&mut self, ui: &Ui, build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>)) -> CachedTextGalley {
-        self.next_or_layout_impl(ui, || None, build)
+        self.next_or_layout_impl(ui, || None, build, false)
     }
 
     /// Return the next cached galley, reusing a matching [`LayoutInputs`] galley
@@ -163,7 +170,37 @@ impl<'a> GalleyPool<'a> {
         make_inputs: impl FnOnce() -> LayoutInputs,
         build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>),
     ) -> CachedTextGalley {
-        self.next_or_layout_impl(ui, || Some(make_inputs()), build)
+        self.next_or_layout_impl(ui, || Some(make_inputs()), build, false)
+    }
+
+    /// As [`Self::next_or_layout_keyed`], for a long text that never wraps. A
+    /// changed text shapes only the parts of [`line_parts`] that changed.
+    pub fn next_or_layout_lines(
+        &mut self,
+        ui: &Ui,
+        make_inputs: impl FnOnce() -> LayoutInputs,
+        build: impl FnOnce() -> LayoutJob,
+    ) -> CachedTextGalley {
+        self.next_or_layout_impl(ui, || Some(make_inputs()), || (build(), Vec::new()), true)
+    }
+
+    /// Continue the reuse after the earlier entry with the key of the last one,
+    /// when this layout has more entries before it than the earlier layout.
+    pub fn align_reuse_to_last(&mut self) {
+        if let Self::Miss {
+            prev: Some(prev),
+            galleys,
+            added,
+            ..
+        } = self
+            && let Some(last) = galleys.len().checked_sub(1)
+            && let Some(index) = prev
+                .iter()
+                .take(galleys.len())
+                .rposition(|item| item.inputs.is_some() && item.inputs == galleys[last].inputs)
+        {
+            *added = last - index;
+        }
     }
 
     fn next_or_layout_impl(
@@ -171,6 +208,7 @@ impl<'a> GalleyPool<'a> {
         ui: &Ui,
         make_inputs: impl FnOnce() -> Option<LayoutInputs>,
         build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>),
+        in_parts: bool,
     ) -> CachedTextGalley {
         match self {
             Self::Hit { galleys, cursor } => {
@@ -185,6 +223,7 @@ impl<'a> GalleyPool<'a> {
                     links: (!links.is_empty()).then(|| Arc::from(links)),
                     inputs,
                     chunk_count: 1,
+                    parts: None,
                 }
             }
             Self::Miss {
@@ -192,30 +231,36 @@ impl<'a> GalleyPool<'a> {
                 verify_job,
                 galleys,
                 shaped_count,
+                added,
             } => {
                 let inputs = make_inputs();
-                let candidate = prev
-                    .and_then(|items| items.get(galleys.len()))
-                    .filter(|item| inputs.is_some() && item.inputs == inputs);
+                let earlier = prev.and_then(|items| items.get(galleys.len().saturating_sub(*added)));
+                let candidate = earlier.filter(|item| inputs.is_some() && item.inputs == inputs);
                 if !*verify_job && let Some(existing) = candidate {
                     galleys.push(existing.clone());
                     return existing.clone();
                 }
                 // Across IDs the hash is only a filter. Use the current links and chunk boundaries.
                 let (job, links) = build();
-                let galley = if let Some(existing) = candidate
+                let (galley, parts) = if let Some(existing) = candidate
                     && existing.galley.job.as_ref() == &job
                 {
-                    Arc::clone(&existing.galley)
+                    (Arc::clone(&existing.galley), existing.parts.clone())
+                } else if in_parts {
+                    let earlier_parts = earlier.and_then(|item| item.parts.as_deref()).unwrap_or(&[]);
+                    let joined = line_parts::layout_in_parts(ui, job, earlier_parts);
+                    *shaped_count = shaped_count.saturating_add(joined.shaped);
+                    (joined.galley, Some(joined.parts))
                 } else {
                     *shaped_count = shaped_count.saturating_add(1);
-                    ui.painter().layout_job(job)
+                    (ui.painter().layout_job(job), None)
                 };
                 let entry = CachedTextGalley {
                     galley,
                     links: (!links.is_empty()).then(|| Arc::from(links)),
                     inputs,
                     chunk_count: 1,
+                    parts,
                 };
                 galleys.push(entry.clone());
                 entry

@@ -61,7 +61,7 @@ pub fn render_code_block(
         );
 
         // Body: never wrap, horizontally scrollable with a visible scrollbar when wider than the column.
-        let cached = pool.next_or_layout_keyed(
+        let cached = pool.next_or_layout_lines(
             ui,
             || {
                 let code_font = metrics.code_font();
@@ -81,7 +81,7 @@ pub fn render_code_block(
                     style_flags: weight_style_bits(Weight::Regular),
                 })
             },
-            || (build_code_job(text, tokens, metrics), Vec::new()),
+            || build_code_job(text, tokens, metrics),
         );
         let pad_x = super::style::scale_i8(12.0, metrics.zoom);
         let pad_y = super::style::scale_i8(10.0, metrics.zoom);

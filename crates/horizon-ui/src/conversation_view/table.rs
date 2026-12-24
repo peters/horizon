@@ -8,7 +8,9 @@ use crate::theme;
 use crate::typeface::Weight;
 
 use super::ConversationAction;
-use super::cache::CachedTextGalley;
+use super::cache::{
+    CachedTextGalley, LayoutInputs, LayoutKeyParams, TAG_TABLE_CELL, hash_inline_slice, weight_style_bits,
+};
 use super::find::{FindPaint, HorizontalReveal};
 use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley_with_find_reveal};
 use super::style::{ConversationMetrics, MAX_RENDER_TABLE_COLUMNS, muted_text};
@@ -162,9 +164,15 @@ fn lay_out_table(
 
     let mut widths = text_widths(&galleys, col_count, pad, min_col);
     if let Some(wrap) = shared_wrap_width(&widths, available, min_wrap) {
-        for (col, _) in widths.iter().enumerate().filter(|(_, width)| **width > wrap) {
+        let wide: Vec<usize> = (0..col_count).filter(|col| widths[*col] > wrap).collect();
+        for &col in &wide {
             galleys.head[col] = shape_cell(ui, head, None, col, wrap - pad, metrics, pool);
-            for (cells, row) in galleys.body.iter_mut().zip(rows) {
+        }
+        // A new row in the first pass moved these cells. Go row by row, so that
+        // the new row is also last here and the rows above it stay in step.
+        pool.align_reuse_to_last();
+        for (cells, row) in galleys.body.iter_mut().zip(rows) {
+            for &col in &wide {
                 cells[col] = shape_cell(ui, head, Some(row), col, wrap - pad, metrics, pool);
             }
         }
@@ -192,9 +200,27 @@ fn shape_cell(
         (Some(_), _) => (metrics.table_font(), theme::FG_SOFT(), Weight::Regular),
     };
     let line_height = font.size * 1.4;
-    pool.next_or_layout(ui, || {
-        build_inlines_job(cell, &font, color, weight, line_height, wrap_width, metrics)
-    })
+    pool.next_or_layout_keyed(
+        ui,
+        || {
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: TAG_TABLE_CELL,
+                content_hash: hash_inline_slice(TAG_TABLE_CELL, cell),
+                wrap_width,
+                font: &font,
+                line_height,
+                text_color: color,
+                bg_color: theme::PANEL_BG_ALT(),
+                theme: metrics.theme,
+                zoom: metrics.zoom,
+                pixels_per_point: ui.ctx().pixels_per_point(),
+                indent: 0.0,
+                marker_width: 0.0,
+                style_flags: weight_style_bits(weight),
+            })
+        },
+        || build_inlines_job(cell, &font, color, weight, line_height, wrap_width, metrics),
+    )
 }
 
 fn text_widths(galleys: &TableGalleys, col_count: usize, pad: f32, min_col: f32) -> Vec<f32> {

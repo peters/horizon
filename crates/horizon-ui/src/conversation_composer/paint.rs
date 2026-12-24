@@ -51,6 +51,13 @@ impl FieldText {
         let line_height = (1.5 * size * ppp).round() / ppp;
         Self { size, line_height }
     }
+
+    /// Colour of the draft. The measure of the draft uses it too, so that
+    /// epaint finds the lines that the field shaped.
+    #[must_use]
+    pub fn color(enabled: bool) -> Color32 {
+        if enabled { theme::FG() } else { theme::FG_DIM() }
+    }
 }
 
 impl Default for FieldText {

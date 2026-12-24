@@ -40,6 +40,7 @@ pub const TAG_PARAGRAPH: u8 = 10;
 pub const TAG_HEADING: u8 = 11;
 pub const TAG_LANE_ROW: u8 = 12;
 pub const TAG_CODE_BODY: u8 = 14;
+pub const TAG_TABLE_CELL: u8 = 15;
 pub const TAG_LIST_MARKER_ORDERED: u8 = 20;
 pub const TAG_LIST_MARKER_UNORDERED: u8 = 21;
 pub const TAG_ORDERED_MARKER_MAX: u8 = 22;
@@ -216,6 +217,9 @@ pub struct CachedTextGalley {
     /// (`1` for ordinary single-galley entries, `> 1` on the first chunk of a
     /// line-chunked paragraph so cache hits skip newline scanning and splitting).
     pub chunk_count: u32,
+    /// The parts of [`super::line_parts`] that `galley` was joined from.
+    /// The rows belong to both, so the parts add only their text to the memory.
+    pub parts: Option<Arc<[Arc<Galley>]>>,
 }
 
 impl CachedTextGalley {
@@ -267,6 +271,13 @@ impl CachedTextGalley {
             for link in links.iter() {
                 bytes = bytes.saturating_add(link.url.capacity());
             }
+        }
+        for part in self.parts.iter().flat_map(|parts| parts.iter()) {
+            bytes = bytes
+                .saturating_add(std::mem::size_of::<Galley>())
+                .saturating_add(part.job.text.capacity())
+                .saturating_add(std::mem::size_of_val(part.job.sections.as_slice()))
+                .saturating_add(std::mem::size_of_val(part.rows.as_slice()));
         }
         bytes
     }
