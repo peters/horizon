@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use egui::Context;
 use horizon_conversation::AgentKind;
 use horizon_core::sync::SavedSettings;
-use horizon_core::{AgentProcessLife, LiveInputLine, LiveLineVerdict, ModelSwitchRefusal, SyncTerminalHandle};
+use horizon_core::{
+    AgentProcessLife, BackgroundWork, LiveInputLine, LiveLineVerdict, ModelSwitchRefusal, SyncTerminalHandle,
+    WorkSource,
+};
 
 use super::{Flow, JobState, ModelSwitchJob, TICK, closed_failure, refused};
 use crate::app::HorizonApp;
@@ -17,6 +20,7 @@ use crate::app::HorizonApp;
 const LINE_READ_TIME: Duration = Duration::from_secs(1);
 
 pub(super) struct LineRead {
+    work: BackgroundWork,
     saved: Option<SavedSettings>,
     running: Option<Receiver<LiveInputLine>>,
     last: Option<LiveInputLine>,
@@ -27,6 +31,7 @@ pub(super) struct LineRead {
 impl LineRead {
     pub(super) fn new(saved: Option<SavedSettings>, now: Instant) -> Self {
         Self {
+            work: BackgroundWork::new(),
             saved,
             running: None,
             last: None,
@@ -76,16 +81,19 @@ impl LineRead {
     ) {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let ctx = ctx.cloned();
-        let spawned = std::thread::Builder::new()
-            .name("agent-live-line".into())
-            .spawn(move || {
-                let _ = tx.send(LiveInputLine::read(kind, life, &terminal));
-                if let Some(ctx) = ctx {
-                    ctx.request_repaint();
-                }
-            });
+        let spawned = self.work.spawn(WorkSource::Sync, "agent-live-line", move |ticket| {
+            let line = LiveInputLine::read(kind, life, &terminal);
+            ticket.finish(
+                || tx.send(line).is_ok(),
+                || {
+                    if let Some(ctx) = ctx {
+                        ctx.request_repaint();
+                    }
+                },
+            );
+        });
         match spawned {
-            Ok(_) => self.running = Some(rx),
+            Ok(()) => self.running = Some(rx),
             Err(_) => self.next_at = now + TICK,
         }
     }
