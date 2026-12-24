@@ -48,10 +48,10 @@ start. That shell then stays at its prompt. For this reason, a test of the
 close does not start an interactive shell. It starts a child that reports that
 its `SIGHUP` trap is set, and only then closes the terminal.
 
-Limit: Horizon has the same gap for a panel without a holder that closes in
-this short time. The shell and one helper thread stay after the close. A panel
-with a holder does not have this gap, because its holder sends `SIGTERM` and
-then `SIGKILL`.
+Known limit: an interactive `bash` can lose a hangup in about the first 2 ms
+after its start, so a panel without a holder that closes in that window leaves
+its shell and one helper thread until Horizon ends. A panel with a holder does
+not have this gap, because its holder sends `SIGTERM` and then `SIGKILL`.
 
 ## Removal criteria
 
