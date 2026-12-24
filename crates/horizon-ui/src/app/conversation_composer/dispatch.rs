@@ -3,7 +3,9 @@
 
 use crate::conversation_composer::ComposerWidgetState;
 use egui::Context;
-use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, ConversationDocument, SUBMIT_ENTER_BYTES};
+use horizon_conversation::{
+    AgentKind, ComposerAction, ComposerDraft, ComposerError, ConversationDocument, DelayedWrite, SUBMIT_ENTER_BYTES,
+};
 use horizon_core::PanelId;
 use horizon_core::sync::SyncInputDispatch;
 use horizon_core::{
@@ -14,6 +16,28 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::{ComposerPtyWrite, HorizonApp, live_panel_agent_state_from_board};
+
+/// An ordinary message of the person, with the Enter that follows its paste.
+#[derive(Clone, Copy)]
+pub(super) struct OutgoingMessage<'a> {
+    pub draft: &'a ComposerDraft,
+    pub enter: &'a DelayedWrite,
+    pub kind: AgentKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Dispatched {
+    No,
+    Yes,
+    /// The home writes the Enter of this message.
+    WithEnter,
+}
+
+impl From<bool> for Dispatched {
+    fn from(sent: bool) -> Self {
+        if sent { Self::Yes } else { Self::No }
+    }
+}
 
 /// Whether the system still brings the text of a paste for `panel`.
 pub(in crate::app) fn native_paste_pending(ctx: &Context, panel: PanelId) -> bool {
@@ -43,7 +67,7 @@ impl HorizonApp {
         ctx: Option<&Context>,
         write: &ComposerPtyWrite<'_>,
     ) -> bool {
-        self.dispatch_composer_bytes(ctx, write, None)
+        self.dispatch_composer_bytes(ctx, write, None) != Dispatched::No
     }
 
     /// Single guarded PTY write path for every conversation composer action
@@ -51,14 +75,14 @@ impl HorizonApp {
     ///
     /// Classifies every outgoing action through [`classify_interrupt_like_action`]
     /// and applies the panel's Stop guard before writing bytes to the PTY.
-    /// Returns `true` when bytes were written, or `false` when swallowed or
-    /// when the target panel no longer exists.
+    /// Returns [`Dispatched::No`] when the bytes were swallowed or when the
+    /// target panel no longer exists.
     pub(super) fn dispatch_composer_bytes(
         &mut self,
         ctx: Option<&Context>,
         write: &ComposerPtyWrite<'_>,
-        draft: Option<&ComposerDraft>,
-    ) -> bool {
+        message: Option<OutgoingMessage<'_>>,
+    ) -> Dispatched {
         let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
             action: write.action,
             effective_state: write.agent_state,
@@ -68,7 +92,7 @@ impl HorizonApp {
             && self.apply_stop_guard(ctx, write.panel_id, path, write.current_doc, write.now)
                 == InterruptDecision::Swallow
         {
-            return false;
+            return Dispatched::No;
         }
         if matches!(write.action, ComposerAction::OpenQueuedQuestions)
             && let Some((node, remote)) = self.sync.remote_panel_key(write.panel_id)
@@ -79,26 +103,29 @@ impl HorizonApp {
                 .get(&write.panel_id)
                 .and_then(ComposerWidgetState::question_generation);
             return match (self.sync.subscriber(), write.current_doc, generation) {
-                (Some(sub), Some(doc), Some(group)) => sub.open_queued_questions(&node, &remote, doc, group),
-                _ => false,
+                (Some(sub), Some(doc), Some(group)) => sub.open_queued_questions(&node, &remote, doc, group).into(),
+                _ => Dispatched::No,
             };
         }
         if let Some(sent) = self.answer_mirrored_question(write) {
-            return sent;
+            return sent.into();
         }
         // The files of a Send on a mirrored panel are paths on the home. They name no file of this device, so
         // they must not join the files that this device can read for the panel.
         let files_are_local = !self.sync.is_mirror_panel(write.panel_id);
         let Some(panel) = self.board.panel_mut(write.panel_id) else {
-            return false;
+            return Dispatched::No;
         };
         if files_are_local && let ComposerAction::Submit { attachments, .. } = write.action {
             for asset in attachments {
                 panel.record_attached_file(PathBuf::from(asset.as_str()));
             }
         }
-        if !files_are_local && let Some(draft) = draft {
-            return self.send_mirrored_paste(write, draft);
+        if !files_are_local && let Some(message) = message {
+            return self.send_as_one_input(write, message).unwrap_or_else(|| {
+                self.send_mirrored_paste(write.panel_id, write.bytes, message.draft)
+                    .into()
+            });
         }
         let plan_field = choice_in_terminal(write.action, write.current_doc);
         if plan_field != Some(true) {
@@ -107,7 +134,7 @@ impl HorizonApp {
         if let (Some(_), Some(ctx)) = (plan_field, ctx) {
             self.show_terminal_view(ctx, write.panel_id);
         }
-        true
+        Dispatched::Yes
     }
 
     /// Show the terminal of the panel, with the keyboard in it.
@@ -139,14 +166,15 @@ impl HorizonApp {
         )
     }
 
-    fn send_mirrored_paste(&mut self, write: &ComposerPtyWrite<'_>, draft: &ComposerDraft) -> bool {
-        let Some(terminal) = self.board.panel(write.panel_id).and_then(|panel| panel.terminal()) else {
+    /// Send the text of a message. Its Enter follows as a second input.
+    pub(super) fn send_mirrored_paste(&mut self, panel_id: PanelId, paste: &[u8], draft: &ComposerDraft) -> bool {
+        let Some(terminal) = self.board.panel(panel_id).and_then(|panel| panel.terminal()) else {
             return false;
         };
-        let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&write.panel_id) else {
+        let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) else {
             return false;
         };
-        match terminal.write_input_with_receipt(write.bytes) {
+        match terminal.write_input_with_receipt(paste) {
             SyncInputDispatch::Refused => false,
             SyncInputDispatch::Untracked => true,
             SyncInputDispatch::Tracked(paste) => {

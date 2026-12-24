@@ -16,11 +16,11 @@ use crate::conversation_composer::ComposerWidgetState;
 use crate::conversation_composer::delivery::Deliveries;
 use crate::terminal_widget::set_test_stop_guard_now;
 
-fn typed(pair: &mut SyncedAway, text: &str) {
+pub(super) fn typed(pair: &mut SyncedAway, text: &str) {
     let _ = frame(&pair.away_ctx, &mut pair.away_app, vec![Event::Text(text.into())]);
 }
 
-fn enter(pair: &mut SyncedAway) {
+pub(super) fn enter(pair: &mut SyncedAway) {
     for event in [
         key_press(Key::Enter, Modifiers::NONE),
         key_release(Key::Enter, Modifiers::NONE),
@@ -29,7 +29,7 @@ fn enter(pair: &mut SyncedAway) {
     }
 }
 
-fn composer(pair: &SyncedAway) -> &ComposerWidgetState {
+pub(super) fn composer(pair: &SyncedAway) -> &ComposerWidgetState {
     &pair.away_app.panel_render_caches.conversation_composers[&pair.away_panel_id]
 }
 
@@ -38,9 +38,10 @@ pub(super) fn sent_inputs(pair: &SyncedAway) -> usize {
     subscriber.input_records().len()
 }
 
-/// Send `North` from the away device while a permission opens at home. The home tells the away device about the
+/// Send `North` as two inputs from the away device while a permission opens at home. The home tells the away device about the
 /// permission from its own thread, so call [`slow_link`] first: the message then leaves before that news arrives.
 fn send_north(pair: &mut SyncedAway) {
+    pair.use_two_inputs();
     pair.show_at_home(permission_claude_screen(), "Esc to cancel");
     pair.away_app.board.focus(pair.away_panel_id);
     let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
@@ -84,7 +85,7 @@ pub(super) fn run_until(pair: &mut SyncedAway, what: &str, done: impl Fn(&Synced
     }
 }
 
-fn permission_reason() -> String {
+pub(super) fn permission_reason() -> String {
     ComposerError::PermissionRequiresChoice.to_string()
 }
 

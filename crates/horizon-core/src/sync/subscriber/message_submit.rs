@@ -6,6 +6,7 @@
 //! as two inputs.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use horizon_conversation::{BRACKETED_PASTE_END, BRACKETED_PASTE_START};
 use horizon_sync_protocol::{
@@ -49,6 +50,18 @@ pub enum SyncSubmitResult {
 }
 
 impl SyncSubscriber {
+    /// A message without a result is unknown after this time.
+    #[must_use]
+    pub fn submit_life() -> Duration {
+        Duration::from_millis(u64::from(DEFAULT_INPUT_TTL_MS))
+    }
+
+    /// Act as if the home of this connection cannot submit a message itself.
+    #[doc(hidden)]
+    pub fn use_two_inputs_for_tests(&self) {
+        self.0.lock().message_submit.hub_takes_enter = false;
+    }
+
     /// Queue `paste` as one message that the home submits. `None`: nothing was queued, and this message goes as two
     /// inputs.
     #[must_use]

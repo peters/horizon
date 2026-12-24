@@ -214,6 +214,13 @@ pub(super) struct SyncedAway {
 }
 
 impl SyncedAway {
+    /// From now on the text of a message and its Enter are two inputs, as for a home of an earlier version. A new
+    /// connection ends this.
+    pub(super) fn use_two_inputs(&self) {
+        let subscriber = self.away_app.sync.subscriber().expect("subscriber");
+        subscriber.use_two_inputs_for_tests();
+    }
+
     /// Let the program of the home panel paint `screen`, and wait until the home terminal shows `text`.
     /// The home can tell the away device about the screen before this returns.
     pub(super) fn show_at_home(&self, screen: &[u8], text: &str) {
