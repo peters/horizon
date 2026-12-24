@@ -5,9 +5,11 @@
 //! program wrote the rows: the bullet has an accent color, the name is bold
 //! and has its own color, and the rest of the header has the default text
 //! style. A reply that repeats the words has other colors and gets no mark.
-//! A failed or interrupted agent is not a report.
+//! A failed or interrupted agent is not a report, but its rows are text too.
 
-use super::history::{all_visible_runs_match, is_muted_fg};
+use std::collections::HashSet;
+
+use super::history::{all_visible_runs_match, is_muted_fg, run_at_byte};
 use crate::reader::common::ActiveBlock;
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};
 use crate::reader::program_notices::{background_notice_continuation, has_chromatic_bullet_glyph, strip_claude_bullet};
@@ -31,6 +33,44 @@ pub(super) fn starts_at(plain: &[String], rows: &[TerminalLine], idx: usize, end
         next += 1;
     }
     true
+}
+
+/// The rows of each teammate agent that ended, also of a failed or interrupted one.
+///
+/// Muted rows below each other look like code to the layout pass, but the
+/// program writes no code there (`CONV-310`).
+pub(in crate::reader) fn text_rows(plain: &[String], rows: &[TerminalLine]) -> HashSet<usize> {
+    let mut found = HashSet::new();
+    let mut is_open = false;
+    for (idx, (text, line)) in plain.iter().zip(rows).enumerate() {
+        is_open = is_agent_header(text, line)
+            || (is_open && background_notice_continuation(text).is_some() && has_program_styles(line));
+        if is_open {
+            found.insert(idx);
+        }
+    }
+    found
+}
+
+/// Whether the row starts with an accent bullet, `Teammate` and a styled name.
+fn is_agent_header(text: &str, line: &TerminalLine) -> bool {
+    let Some(first) = strip_claude_bullet(text) else {
+        return false;
+    };
+    let Some(name) = first
+        .strip_prefix(HEADER_START)
+        .and_then(|rest| rest.strip_prefix(" @"))
+    else {
+        return false;
+    };
+    let name_start = text.len() - name.len() - 1;
+    has_chromatic_bullet_glyph(line) && run_at_byte(line, name_start).is_some_and(is_name_style)
+}
+
+fn has_program_styles(line: &TerminalLine) -> bool {
+    all_visible_runs_match(line, 0, line.text.len(), |run| {
+        is_name_style(run) || is_word_style(run) || is_report_style(run)
+    })
 }
 
 /// Mark the prose block that the header row opened.
@@ -109,8 +149,9 @@ fn is_word_style(run: &StyleRun) -> bool {
 }
 
 fn is_report_row(line: &TerminalLine) -> bool {
-    line.has_ansi()
-        && all_visible_runs_match(line, 0, line.text.len(), |run| {
-            run.bg == TerminalColor::DefaultBackground && is_muted_fg(run.fg, run.attributes)
-        })
+    line.has_ansi() && all_visible_runs_match(line, 0, line.text.len(), is_report_style)
+}
+
+fn is_report_style(run: &StyleRun) -> bool {
+    run.bg == TerminalColor::DefaultBackground && is_muted_fg(run.fg, run.attributes)
 }
