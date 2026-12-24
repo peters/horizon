@@ -967,7 +967,9 @@ panel is not on the home, and `Refused` with a detail in each of these states:
   open in the panel.
 - The agent process stopped.
 - A full-screen program uses the alternate screen of the terminal.
-- The agent terminal input field holds unsent text.
+- The agent terminal input field holds unsent text. For a change from an away
+  device, the home reads the field in the live terminal
+  ([decision 42](#42-the-live-input-line-decides-a-model-change-sync-195)).
 - A Stop-restore clear runs on the panel.
 - Another model change runs for the panel, or for another panel that shares its
   settings file.
@@ -3167,6 +3169,53 @@ link that stands still for longer than the limit in the middle of a message ends
 the session, and the message starts again. Each read has one more system call. The
 wire format does not change.
 
+### 42. The live input line decides a model change (`SYNC-195`)
+
+The model command starts with Ctrl-U, which removes the text in the input line of
+the agent. The home must not send it when a person wrote a draft there. The check
+used the line of the last background read of the conversation. Without an open
+Conversation view, the home reads a panel that waits only once in about 10
+seconds. The stored line was thus old, with two faults:
+
+- An old "empty" hid a draft that came later. The home sent Ctrl-U and removed it.
+- An old text refused the change, although the line was empty. A message or a
+  command of an away device is in the line for a fraction of a second. A read in
+  that time blocked each model change until the next read.
+
+**Decision.** For a change from an away device, the home reads the live terminal
+directly before the first key (`panel/conversation/live_line.rs` in `horizon-core`,
+`sync/actions/model_switch/live_line.rs` in `horizon-ui`):
+
+- One read gives the input line, the state of the agent and an open card. It runs on
+  a worker thread, because it copies and parses the terminal.
+- The command goes out only when the agent waits, no card is open and the line is
+  empty. The last input of the terminal must be at least 250 milliseconds old, so
+  that the agent had time to show it.
+- A read counts only while it is current: the panel has the same terminal, and that
+  terminal received no input and no output since the read started. The home checks
+  this in the same pass of its frame loop that writes the first key. If it is not
+  current, the home reads again. An age limit alone would refuse without a reason on
+  a home that draws slowly, and it would not see a key that came directly after the
+  read.
+- If the line has text, the agent works or a card is open, the home reads again
+  after 50 milliseconds, for at most 1 second. A message of another device is gone
+  by then. A draft stays, and the change ends with `Refused`, the reason and zero
+  bytes. The home does not put saved settings back, because nothing changed them.
+- The change is in the list of running changes from its start. A second change for
+  the panel gets `Refused` at once and starts no read.
+
+**Limits.** Three gaps stay. Output that the operating system holds and that the
+terminal of the home did not read yet is not in the read. The same is true for a key
+that the agent received, but shows later than 250 milliseconds after it. And the
+home checks the line before the first key of the change only: a text that a person
+types between two commands of one change is not found.
+
+When the agent waits but the reader does not find its input line, the home reads for
+1 second and then sends the command, as before. A refusal would stop each model
+change in an agent version that the reader does not know.
+
+The model picker on the desktop of the home still uses the stored line.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -3915,6 +3964,25 @@ Run `cargo nextest run -p horizon-core -E 'test(ws_poll::) + test(sync_part_of_a
   `sync_end_of_a_connection_is_no_sign_of_life` closes and resets the connection.
 - For a slow link, do
   [CONVO-LINK-09](../testing/procedures/sync-conversation-poor-link.md#59-convo-link-09-keep-one-session-while-a-large-message-arrives).
+
+### The live input line decides a model change (`SYNC-195`)
+
+Run `cargo nextest run -p horizon-core -p horizon-ui -- live_line`.
+
+- Normal case: `sync_remote_model_switch_goes_out_when_only_the_stored_line_shows_text`
+  and `sync_remote_model_switch_waits_for_a_line_that_empties_within_the_limit`.
+- Failure cases with zero bytes:
+  `sync_remote_model_switch_never_erases_a_draft_that_the_stored_line_does_not_show`,
+  `sync_remote_model_switch_refuses_an_agent_that_started_to_work_after_the_stored_read`
+  and `sync_remote_model_switch_ends_without_a_key_when_stop_or_close_comes_during_the_read`.
+- Boundary cases: `sync_remote_model_switch_reads_again_when_the_screen_changed_after_the_read`
+  and `sync_remote_model_switch_takes_one_change_per_panel_while_the_line_is_read`.
+- The read alone: `live_line_is_empty_only_after_the_agent_had_time_to_show_the_last_key`,
+  `live_line_names_why_no_command_may_go_out`,
+  `live_line_is_not_found_on_a_screen_that_the_reader_does_not_know` and
+  `live_line_is_current_until_its_terminal_shows_something_or_is_another_one`.
+- With a real Claude Code, do MODEL-06 of
+  [the procedure](../testing/procedures/sync-agent-models.md).
 
 ### Browser scroll overlay and CSS viewport input mapping
 

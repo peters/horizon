@@ -115,7 +115,7 @@ pub use panel::conversation::{
     ConversationWorker, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, EffortChoice,
     ExpectedPanelStates, FIND_QUERY_MAX_CHARS, FindCounts, FindOutcome, FindQuery, FindQueryError, FindRequest,
     FindRole, GridSnapshot, HistoryGenerationChange, HistoryGenerationChangeReason, HistoryView, HistoryViewKey,
-    InterruptDecision, InterruptPath, MAX_CATALOG_LABEL_CHARS, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS,
+    InterruptDecision, InterruptPath, LiveInputLine, LiveLineVerdict, MAX_CATALOG_LABEL_CHARS, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS,
     MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CATALOG_UNAVAILABLE_REASON, MODEL_CHANGE_FAILURE_WINDOW,
     MODEL_CHANGE_SETTLE_WINDOW, MODEL_READ_ONLY_REASON, MODEL_UNSUPPORTED_REASON, ModelChangeState,
     ModelChipClickState, ModelChipState, ModelPickerRequest, ModelRowAction, ModelSelection, ModelSwitchComposerGate,
