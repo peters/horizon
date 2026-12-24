@@ -1,3 +1,4 @@
+use horizon_conversation::document::{agent_report_from_tool_calls, agent_report_tool_call};
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockId, CodeToken, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem,
     Node, Question, QuestionFocus, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
@@ -61,6 +62,9 @@ pub fn conversation_status_into_model(
 /// Convert a model [`Block`] into its protobuf wire representation.
 #[must_use]
 pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
+    if let Some(report) = agent_report_tool_call(&block.body) {
+        return tool_run_block(block.id, &[report]);
+    }
     match &block.body {
         BlockBody::Person(nodes) => ConversationBlock {
             id: block.id.line(),
@@ -80,22 +84,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             divider: false,
             waiting_questions: 0,
         },
-        BlockBody::ToolRun(calls) => ConversationBlock {
-            id: block.id.line(),
-            kind: ConversationBlockKind::ToolRun as i32,
-            nodes: Vec::new(),
-            tool_calls: calls
-                .iter()
-                .map(|c| ConversationToolCall {
-                    name: c.name.clone(),
-                    argument: c.argument.clone(),
-                    preview: c.preview.clone(),
-                })
-                .collect(),
-            question: None,
-            divider: false,
-            waiting_questions: 0,
-        },
+        BlockBody::ToolRun(calls) => tool_run_block(block.id, calls),
         BlockBody::Question(q) => ConversationBlock {
             id: block.id.line(),
             kind: ConversationBlockKind::Question as i32,
@@ -110,6 +99,30 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             divider_block(block.id, questions_waiting_label(*count), u32::from(*count))
         }
     }
+}
+
+fn tool_run_block(id: BlockId, calls: &[ToolCall]) -> ConversationBlock {
+    ConversationBlock {
+        id: id.line(),
+        kind: ConversationBlockKind::ToolRun as i32,
+        nodes: Vec::new(),
+        tool_calls: calls
+            .iter()
+            .map(|c| ConversationToolCall {
+                name: c.name.clone(),
+                argument: c.argument.clone(),
+                preview: c.preview.clone(),
+            })
+            .collect(),
+        question: None,
+        divider: false,
+        waiting_questions: 0,
+    }
+}
+
+/// The report of a finished agent is an event for a client and agent text in a document.
+fn tool_run_body(calls: Vec<ToolCall>) -> BlockBody {
+    agent_report_from_tool_calls(&calls).unwrap_or(BlockBody::ToolRun(calls))
 }
 
 /// A peer that does not know `waiting_questions` shows the label as a divider.
@@ -160,7 +173,7 @@ pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, Prot
                 .map(|node| node_to_model(node, 0))
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        ConversationBlockKind::ToolRun => BlockBody::ToolRun(
+        ConversationBlockKind::ToolRun => tool_run_body(
             pb.tool_calls
                 .iter()
                 .map(|c| ToolCall {
@@ -212,7 +225,7 @@ pub fn conversation_block_into_model(mut pb: ConversationBlock) -> Result<Block,
                 .map(|node| node_into_model(node, 0))
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        ConversationBlockKind::ToolRun => BlockBody::ToolRun(
+        ConversationBlockKind::ToolRun => tool_run_body(
             pb.tool_calls
                 .into_iter()
                 .map(|c| ToolCall {
@@ -478,7 +491,7 @@ fn node_into_model(pb: ConversationNode, depth: usize) -> Result<Node, ProtocolV
 fn inline_from_model(inline: &Inline) -> ConversationInline {
     ConversationInline {
         text: inline.text.clone(),
-        style_bits: u32::from(inline.style.bits()),
+        style_bits: u32::from(InlineStyle::from_bits_truncate(inline.style.bits()).bits()),
         link: inline.link.clone(),
     }
 }

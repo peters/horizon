@@ -221,6 +221,11 @@ pub fn questions_waiting_label(count: u8) -> String {
 /// notices emitted by agent programs.
 pub const BACKGROUND_NOTICE_TOOL_NAME: &str = "Background";
 
+/// Canonical [`ToolCall::name`] of the report of a finished teammate agent on the
+/// wire. The argument is the name of the agent and the preview is the start of its
+/// report. In a [`ConversationDocument`] the same report is agent text.
+pub const AGENT_REPORT_TOOL_NAME: &str = "Agent report";
+
 /// A shell command the person ran directly from the prompt of the agent program.
 pub(crate) const PERSON_SHELL_TOOL_NAME: &str = "Shell (you)";
 

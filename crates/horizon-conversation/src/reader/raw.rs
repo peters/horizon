@@ -125,11 +125,11 @@ pub struct RawParagraph {
     pub(crate) painted_heading: Option<u8>,
     /// The program paints `[✓]` and `[ ]` in the place of a bullet.
     pub(crate) painted_tasks: bool,
+    pub(crate) is_agent_report: bool,
     prose_color: Option<TerminalColor>,
     spans: Vec<ParagraphSpan>,
     code_tokens: Vec<CodeToken>,
-    // Byte offsets and columns fit in u32. One entry per input row stays
-    // within the storage of a single list of machine-word pairs on 64-bit hosts.
+    // Byte offsets and columns fit in u32, so an entry is one machine word on 64-bit hosts.
     list_indents: Vec<(u32, u32)>,
     list_content_column: Option<usize>,
     /// A later part of a wrapped line may contribute text, never a file grant.
@@ -154,6 +154,7 @@ impl RawParagraph {
             opening_row_end: None,
             painted_heading: None,
             painted_tasks: false,
+            is_agent_report: false,
             prose_color,
             spans: Vec::new(),
             code_tokens: Vec::new(),
@@ -189,8 +190,7 @@ impl RawParagraph {
         is_table: bool,
         reference: Option<TerminalColor>,
     ) -> Self {
-        // A part is text only after the reader proved the message and
-        // kept its suffix intact. Never bypass table column normalization.
+        // A part is text only in a proved message with an intact suffix, and never in a table row.
         let content = text.strip_prefix(CODE_MARK).unwrap_or(text);
         if !is_table
             && !content.is_empty()

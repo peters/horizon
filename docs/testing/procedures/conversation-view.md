@@ -4201,6 +4201,26 @@ board for the run before and the run after.
      available.
   6. Delete the folder `/tmp/not-here`.
 
+- **CV-196** Check the report of a finished agent (`CONV-195`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test agent_reports --test program_notices`.
+     Result: all tests pass.
+  2. Run `cargo nextest run --locked -p horizon-sync-protocol --test conversation_agent_report`.
+     Result: all tests pass.
+  3. In an isolated test panel, start Claude Code. Ask it to start two teammate
+     agents that each answer with one short sentence, and to wait for them.
+     Result: Terminal shows `Teammate @<name> finished` for each agent.
+  4. Open Conversation.
+     Result: each report is text of the agent, with the name in bold and the
+     sentence of that agent. It is not in a tool fold.
+  5. Search for a word of one report, and copy the report.
+     Result: the search finds the word, and the copied text has the name and
+     the sentence.
+  6. Open the same panel on an away desktop.
+     Result: the two reports have the same text as on the home.
+  7. Ask Claude Code to start one more teammate agent, and stop that agent
+     before it ends.
+     Result: Conversation shows the row about the stopped agent as text.
+
 - **CV-184** Check that a picture does not come and go while Claude Code works
   (`CONV-184`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_tool_pictures`.
