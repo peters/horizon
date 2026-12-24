@@ -846,8 +846,10 @@ pub(crate) fn apply_panel_sync_request(st: &mut HubState, conn_id: u64, req: Pan
     };
     let mut cursors = req.cursors;
     cursors.retain(|cur| {
-        let known = slot.cursors.get_mut(&(cur.node_id.clone(), cur.panel_id.clone()));
-        !known.is_some_and(|known| known.confirms(cur))
+        let key = (cur.node_id.clone(), cur.panel_id.clone());
+        let head = st.panel_heads.get(&key).copied();
+        let known = slot.cursors.get_mut(&key);
+        !known.is_some_and(|known| known.confirms(cur, head))
     });
     upsert_bounded_cursors(&st.panel_heads, slot, cursors);
 }

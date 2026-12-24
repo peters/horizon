@@ -168,6 +168,60 @@ fn a_client_that_lost_lines_gets_them_again() {
     assert_eq!(first_line_after(2, 300), Some(300), "the hub is behind the client");
 }
 
+/// The live screen of a new epoch comes before its lines. The answer of the client has its window.
+#[test]
+fn a_new_epoch_with_a_long_history_keeps_the_window_of_the_client() {
+    let lines_after_the_answer = |answer_after_a_read: bool| {
+        let client = fixture();
+        client.store_log("p-1", 1, 100, 100);
+        client.see("p-1");
+        assert_eq!(mirror(&client.all_steps(), "p-1").tail_line_no(), 100);
+
+        client.live_screen(screen("p-1", 2, 1, 2_000));
+        if answer_after_a_read {
+            client.store_log("p-1", 2, 2_000, 100);
+            let first_read = [client.step()];
+            let sent: usize = batches(&first_read, "p-1").iter().map(|batch| batch.lines.len()).sum();
+            assert!(
+                (1..1_744).contains(&sent),
+                "{sent} lines, and more than the window must still go out"
+            );
+        } else {
+            assert_eq!(client.step().len(), 1, "only the screen");
+        }
+        client.ask(PanelSyncCursor {
+            max_catchup_lines: 256,
+            ..position("p-1", 2, 0)
+        });
+        client.store_log("p-1", 2, 2_000, 100);
+        let steps = client.all_steps();
+        let batches = batches(&steps, "p-1");
+        let lines: usize = batches.iter().map(|batch| batch.lines.len()).sum();
+        (batches[0].start_line_no, lines)
+    };
+    assert_eq!(lines_after_the_answer(false), (1_744, 256), "no line was out");
+    assert_eq!(lines_after_the_answer(true), (1_744, 256), "some lines were out");
+}
+
+#[test]
+fn a_request_for_a_window_that_is_on_its_way_sends_no_line_again() {
+    let client = fixture();
+    client.store_log("p-1", 1, 2_000, 100);
+    client.see("p-1");
+    let window = PanelSyncCursor {
+        max_catchup_lines: 256,
+        ..position("p-1", 0, 0)
+    };
+    client.ask(window.clone());
+    assert_eq!(batches(&client.all_steps(), "p-1")[0].start_line_no, 1_744);
+
+    // The client saw a screen before the lines. Ten more lines came to the hub.
+    client.ask(PanelSyncCursor { epoch: 1, ..window });
+    client.store_log("p-1", 1, 2_010, 100);
+    let steps = client.all_steps();
+    assert_eq!(batches(&steps, "p-1")[0].start_line_no, 2_000);
+}
+
 #[test]
 fn a_panel_that_comes_back_to_the_board_gets_its_lines_again() {
     let client = fixture();

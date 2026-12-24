@@ -151,6 +151,16 @@ granted-role adoption.
    message. The size is less than 56,250 bytes, which is three quarters of the data
    that a link of 24 kbit/s brings in 25 seconds.
 
+3. Run the tests for a terminal that starts a new epoch with a long history.
+
+   ```bash
+   cargo test --locked -p horizon-hub --test fault_proxy new_epoch
+   ```
+
+   Result: The three tests pass on Linux and macOS. A client that answers after 0 ms
+   or 50 ms gets only the last 256 lines. A client that answers after 200 ms gets no
+   line two times.
+
 ## 6. Pass criteria
 
 - SYNC-HUB-PROXY, SYNC-SHORT-PAIRING, SYNC-ROLE-HEADER, SYNC-HUB-BOARD,

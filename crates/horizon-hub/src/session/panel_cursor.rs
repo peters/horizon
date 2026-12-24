@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use horizon_sync_protocol::PanelSyncCursor;
 
+use crate::store::PanelHead;
+
 pub(crate) type PanelCursors = HashMap<(String, String), PanelCursor>;
 
 #[derive(Default)]
@@ -30,13 +32,26 @@ impl PanelCursor {
     /// catch-up that is after each batch. Its position then moves forward inside what this
     /// session sent, and the connection keeps the order, so the next lines follow. A client
     /// that asks from the same or an earlier position does not have the lines after it.
-    pub(crate) fn confirms(&mut self, request: &PanelSyncCursor) -> bool {
+    pub(crate) fn confirms(&mut self, request: &PanelSyncCursor, head: Option<PanelHead>) -> bool {
         let asked = position(request);
-        let confirms = self.asked.is_some_and(|last| last < asked) && asked <= position(&self.sent);
+        let confirms = self.asked.is_some_and(|last| last < asked)
+            && asked <= position(&self.sent)
+            && !self.has_more_than_the_window(request, head);
         if confirms {
             self.asked = Some(asked);
         }
         confirms
+    }
+
+    /// `true` when a client without lines wants only the last ones, and more than those must
+    /// still go out. A new epoch with a long history starts at its first line, because the
+    /// session does not know the window of the client. The request brings it.
+    fn has_more_than_the_window(&self, request: &PanelSyncCursor, head: Option<PanelHead>) -> bool {
+        let window = u64::from(request.max_catchup_lines);
+        let fits = |head: PanelHead| {
+            head.log_epoch == self.sent.epoch && self.sent.acked_line_no.saturating_add(window) >= head.tail_line_no
+        };
+        request.acked_line_no == 0 && window > 0 && !head.is_some_and(fits)
     }
 
     /// A client drops the lines of a panel that is not on its board. When the panel comes
