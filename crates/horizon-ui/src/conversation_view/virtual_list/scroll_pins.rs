@@ -187,7 +187,18 @@ impl VirtualListState {
     }
 
     /// Cancel any pending or active scroll animation immediately.
+    ///
+    /// The wait for older history rests above the loaded text. The input that ends it
+    /// starts from the loaded top, where the first text is.
     pub fn cancel_scroll_animation(&mut self) {
+        if self.scroll_anim.is_waiting_for_history()
+            && let Some(block_id) = self.first_loaded_block_id()
+        {
+            self.active_pin = Some(ScrollPin::Block {
+                block_id,
+                align: BlockAlign::TopInset,
+            });
+        }
         self.scroll_anim.cancel();
     }
 

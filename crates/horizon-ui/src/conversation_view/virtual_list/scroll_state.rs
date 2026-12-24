@@ -263,11 +263,15 @@ impl VirtualListState {
         self.pending_scroll_offset = Some(clamped);
     }
 
-    /// Paint the next frame at the offset of this frame when `hold` is set, the view
-    /// does not follow the tail and no other movement is pending. egui can have
-    /// stored a different offset.
+    /// Paint the next frame at the place of this frame when `hold` is set and no other
+    /// movement is pending. egui can have stored a different offset.
     pub fn hold_offset(&mut self, hold: bool) {
-        if hold && !self.follow_tail && !self.has_pending_scroll() {
+        if !hold || self.has_pending_scroll() {
+            return;
+        }
+        if self.follow_tail {
+            self.pending_scroll_to_bottom = true;
+        } else {
             self.pending_scroll_offset = Some(self.scroll_offset_y);
         }
     }
@@ -307,10 +311,10 @@ impl VirtualListState {
     /// (wheel notch or smooth touchpad delta), even on a frame where live
     /// streaming output also arrives.
     pub fn on_user_scroll_up(&mut self) {
+        self.active_pin = None;
         self.cancel_scroll_animation();
         self.follow_tail = false;
         self.pending_scroll_to_bottom = false;
-        self.active_pin = None;
         self.user_scrolled_up_this_frame = true;
     }
 

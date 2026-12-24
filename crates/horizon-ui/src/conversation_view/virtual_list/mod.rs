@@ -168,6 +168,8 @@ pub struct VirtualListState {
     active_pin: Option<ScrollPin>,
     scroll_anim: ScrollAnimation,
     history_paging_supported: bool,
+    /// The held scroll bar ended the wait for older history.
+    pub(super) bar_ended_wait: bool,
 }
 
 impl Default for VirtualListState {
@@ -203,6 +205,7 @@ impl Default for VirtualListState {
             active_pin: None,
             scroll_anim: ScrollAnimation::default(),
             history_paging_supported: false,
+            bar_ended_wait: false,
         }
     }
 }

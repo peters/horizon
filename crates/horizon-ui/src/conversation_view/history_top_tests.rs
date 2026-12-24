@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use egui::{Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase, Vec2, pos2};
+use egui::{
+    Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, Rect, TouchPhase, Vec2, pos2,
+};
 use horizon_conversation::ConversationDocument;
 
 use super::nav_keys::PageScrollDirection;
@@ -81,15 +83,56 @@ impl Fixture {
         }
     }
 
+    fn button(&mut self, pos: Pos2, pressed: bool) {
+        let _ = self.frame(vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+
     fn press(&mut self, pos: Pos2) {
         let _ = self.frame(vec![Event::PointerMoved(pos)]);
         for pressed in [true, false] {
-            let _ = self.frame(vec![Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            }]);
+            self.button(pos, pressed);
+        }
+    }
+
+    /// Press the thumb of the scroll bar, which is at the top of the bar in the wait.
+    fn take_thumb(&mut self) -> (Rect, Pos2) {
+        let id = self.view.last_scroll_area_id_for_test().expect("scroll area");
+        let bar = self.ctx.read_response(id.with(1usize)).expect("scroll bar").rect;
+        let pos = pos2(bar.center().x, bar.top() + 6.0);
+        let _ = self.frame(vec![Event::PointerMoved(pos)]);
+        self.button(pos, true);
+        (bar, pos)
+    }
+
+    fn older_page(&mut self) {
+        self.options.history.unloaded_older_rows -= 400;
+        self.options.history.history_generation += 1;
+    }
+
+    /// The distance that the view is below the top of the loaded text. A negative
+    /// distance shows a part of the empty space.
+    fn below_the_loaded_top(&self) -> f32 {
+        self.view.scroll_offset_y() - self.view.top_reserve_height()
+    }
+
+    /// The view is at `expected` points below the loaded top, and later pages keep it there.
+    fn assert_rests_below_the_loaded_top(&mut self, expected: f32, input: &str) {
+        for page in 0..3 {
+            for _ in 0..4 {
+                let _ = self.frame(Vec::new());
+                let distance = self.below_the_loaded_top();
+                assert!(
+                    (distance - expected).abs() <= 1.0,
+                    "{input}, page {page}: {distance} points below the loaded top, not {expected}"
+                );
+                assert!(!self.waits());
+            }
+            self.older_page();
         }
     }
 
@@ -187,31 +230,128 @@ fn a_click_or_the_scroll_bar_ends_the_wait() {
     let rect = fixture.view.last_layout().scroll_rect;
     fixture.press(pos2(rect.max.x - 5.0, rect.center().y));
     assert!(!fixture.waits(), "the scroll bar must end the wait");
+    assert!(
+        fixture.first_message_is_at_the_top(),
+        "a click on the bar beside the empty space must show the oldest loaded message"
+    );
 }
 
 #[test]
-fn scroll_input_and_jumps_end_the_wait() {
+fn the_wheel_ends_the_wait_and_moves_from_the_loaded_top() {
     let _theme = with_theme(ResolvedTheme::Dark);
-    for delta_y in [-40.0, 40.0] {
+    for (delta_y, expected) in [(-40.0, 40.0), (40.0, -40.0)] {
         let mut fixture = Fixture::waiting();
         fixture.wheel(delta_y);
         assert!(!fixture.waits(), "wheel {delta_y} must end the wait");
+        // egui divides the movement over some frames. It never leaves its way.
+        let mut last = 0.0;
+        for _ in 0..30 {
+            let now = fixture.below_the_loaded_top();
+            assert!((now - last) * expected >= 0.0, "from {last} to {now}");
+            last = now;
+            fixture.frames(1);
+        }
+        fixture.assert_rests_below_the_loaded_top(expected, "the wheel");
     }
+}
 
+#[test]
+fn a_page_key_ends_the_wait_and_moves_from_the_loaded_top() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    for direction in [PageScrollDirection::Down, PageScrollDirection::Up] {
+        // The same key from the loaded top, without a wait.
+        let mut reference = Fixture::waiting();
+        let rect = reference.view.last_layout().scroll_rect;
+        reference.press(rect.center());
+        reference.frames(2);
+        let _ = reference
+            .view
+            .scroll_page(direction, rect, &reference.doc, reference.options);
+        reference.frames(2);
+        let expected = reference.below_the_loaded_top();
+        assert_eq!(expected > 0.5 * rect.height(), direction == PageScrollDirection::Down);
+
+        let mut fixture = Fixture::waiting();
+        let _ = fixture.view.scroll_page(direction, rect, &fixture.doc, fixture.options);
+        fixture.assert_rests_below_the_loaded_top(expected, "a page key");
+    }
+}
+
+#[test]
+fn a_drag_of_the_thumb_ends_the_wait_and_moves_from_the_loaded_top() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut fixture = Fixture::waiting();
+    let (bar, mut pos) = fixture.take_thumb();
+    assert!(!fixture.waits(), "the thumb must end the wait");
+    let mut last = fixture.below_the_loaded_top();
+    assert!(last.abs() <= 1.0, "the press alone moved the text by {last}");
+    for _ in 0..6 {
+        pos.y += 2.0;
+        let rate = fixture.view.last_layout().actual_content_height / bar.height();
+        let _ = fixture.frame(vec![Event::PointerMoved(pos)]);
+        let now = fixture.below_the_loaded_top();
+        assert!((now - last - 2.0 * rate).abs() <= 1.0, "from {last} to {now}");
+        last = now;
+        // A page that arrives does not move the text below a still thumb.
+        fixture.older_page();
+        fixture.frames(2);
+        let still = fixture.below_the_loaded_top();
+        assert!(
+            (still - last).abs() <= 1.0,
+            "a page moved the text from {last} to {still}"
+        );
+    }
+    // Up again: the drag stops at the loaded top and does not show the empty space.
+    pos.y = bar.top() - 200.0;
+    let _ = fixture.frame(vec![Event::PointerMoved(pos)]);
+    assert!(fixture.below_the_loaded_top().abs() <= 1.0);
+    pos.y += 3.0;
+    let _ = fixture.frame(vec![Event::PointerMoved(pos)]);
+    let expected = fixture.below_the_loaded_top();
+    assert!(expected > 1.0);
+    fixture.button(pos, false);
+    fixture.assert_rests_below_the_loaded_top(expected, "the release of the thumb");
+}
+
+#[test]
+fn a_drag_from_the_wait_to_the_live_end_and_back_shows_text_in_each_frame() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut fixture = Fixture::waiting();
+    let (bar, mut pos) = fixture.take_thumb();
+    let mut at_the_end = false;
+    for step in [10.0; 60].into_iter().chain([0.0; 3]).chain([-3.0; 4]) {
+        pos.y += step;
+        let _ = fixture.frame(vec![Event::PointerMoved(pos)]);
+        assert!(fixture.below_the_loaded_top() >= -1.0);
+        assert!(fixture.view.last_layout().column_rect.is_some(), "an empty frame");
+        at_the_end |= fixture.view.is_following_tail();
+        assert!(!at_the_end || step < 0.0 || fixture.view.is_following_tail());
+    }
+    assert!(at_the_end && pos.y > bar.bottom());
+    assert!(!fixture.view.is_following_tail());
+}
+
+#[test]
+fn a_click_low_on_the_bar_ends_the_wait_and_goes_to_that_place() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut fixture = Fixture::waiting();
+    let rect = fixture.view.last_layout().scroll_rect;
+    fixture.press(pos2(rect.max.x - 5.0, rect.max.y - 20.0));
+    assert!(!fixture.waits(), "the scroll bar must end the wait");
+    let expected = fixture.below_the_loaded_top();
+    assert!(expected > rect.height(), "{expected} points below the loaded top");
+    fixture.assert_rests_below_the_loaded_top(expected, "a click on the bar");
+}
+
+#[test]
+fn a_jump_to_live_ends_the_wait() {
+    let _theme = with_theme(ResolvedTheme::Dark);
     let mut fixture = Fixture::waiting();
     let jump = fixture.view.last_layout().jump_to_live_rect.expect("Jump to live");
     fixture.press(jump.center());
     assert!(!fixture.waits(), "Jump to live must end the wait");
     fixture.frames(20);
     assert!(fixture.view.is_following_tail());
-
-    let mut fixture = Fixture::waiting();
-    let rect = fixture.view.last_layout().scroll_rect;
-    fixture
-        .view
-        .scroll_page(PageScrollDirection::Down, rect, &fixture.doc, fixture.options);
-    let _ = fixture.frame(Vec::new());
-    assert!(!fixture.waits(), "Page down must end the wait");
 }
 
 #[test]
@@ -222,8 +362,9 @@ fn a_wheel_movement_in_the_frame_in_which_a_page_arrives_ends_the_wait() {
     fixture.options.history.history_generation = 2;
     fixture.wheel(-40.0);
     assert!(!fixture.waits(), "the wheel must end the wait");
-    let after_wheel = fixture.view.scroll_offset_y();
-    assert!(after_wheel > 0.5, "the wheel must scroll");
+    fixture.frames(30);
+    let moved = fixture.below_the_loaded_top();
+    assert!((moved - 40.0).abs() <= 1.0, "{moved} points below the loaded top");
     fixture.options.history.unloaded_older_rows = 0;
     fixture.options.history.has_more_above = false;
     fixture.options.history.history_generation = 3;
@@ -235,23 +376,8 @@ fn a_wheel_movement_in_the_frame_in_which_a_page_arrives_ends_the_wait() {
 fn a_thumb_that_is_held_still_ends_the_wait_and_later_pages_do_not_start_it_again() {
     let _theme = with_theme(ResolvedTheme::Dark);
     let mut fixture = Fixture::waiting();
-    let id = fixture.view.last_scroll_area_id_for_test().expect("scroll area");
-    let bar = fixture.ctx.read_response(id.with(1usize)).expect("scroll bar").rect;
-    let pos = pos2(bar.center().x, bar.top() + 6.0);
-    let _ = fixture.frame(vec![Event::PointerMoved(pos)]);
-    let _ = fixture.frame(vec![Event::PointerButton {
-        pos,
-        button: PointerButton::Primary,
-        pressed: true,
-        modifiers: Modifiers::NONE,
-    }]);
-    assert!(!fixture.waits(), "the thumb must end the wait");
-    for generation in 2..5 {
-        fixture.options.history.unloaded_older_rows -= 512;
-        fixture.options.history.history_generation = generation;
-        fixture.frames(3);
-        assert!(!fixture.waits(), "a page must not start the wait again");
-    }
+    let _ = fixture.take_thumb();
+    fixture.assert_rests_below_the_loaded_top(0.0, "a still thumb");
 }
 
 #[test]

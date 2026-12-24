@@ -2135,9 +2135,21 @@ Long jumps in Conversation view use one bounded state machine in
   row. The scroll position asks for the next page, as for all other input. The
   last page ends the wait at the first message.
   - **What ends it.** A wheel movement, the scroll bar, a navigation key,
-    **Jump to live** or a press on the messages ends the state at once. After a
-    press on the messages the view shows the oldest loaded message, because the
-    space above it is empty.
+    **Jump to live** or a press on the messages ends the state at once.
+  - **Where the view starts then (`CONV-271`).** The space above the oldest
+    loaded message is empty. Thus each of these inputs starts from that message,
+    as if the view was there during the wait. `cancel_scroll_animation` is the
+    one path for this rule. If an input only ended the wait, the view would stay
+    in the empty space, load all the pages and go to the first message.
+    `ArrowUp` and `ArrowDown` do not scroll this view and do not end the wait.
+  - **The scroll bar in the wait.** The thumb is at the top of the bar in the
+    wait, but the text starts from the oldest loaded message. Thus this drag
+    moves the text by the movement of the pointer, and it stops at the oldest
+    loaded message. During the drag, the thumb can show a different place than
+    the pointer. A press low on the bar goes to that place. The next drag is a
+    usual drag.
+  - **Upward input in the wait.** An upward wheel movement can show a part of the
+    empty space. The view then loads the next page, as for all other input.
   - **Why each page loads.** The first page alone is not sufficient. A `/clear`
     in the history sets where the conversation starts, and a wrapped row can
     continue over a page boundary. The reader finds both only when it reads the
@@ -2173,9 +2185,13 @@ Long jumps in Conversation view use one bounded state machine in
     with a delay of 25, 50 and 150 ms in each direction, 1, 4 and 16 presses had
     no effect. A local panel lost none.
   - **Verification.** `conversation_view::history_top_tests` covers the wait, its
-    end and each input that ends it. `conversation_paging_matrix_tests::home_to_top`
+    end, and each input that ends it with the place where the text stops.
+    `conversation_paging_matrix_tests::home_to_top`
     covers a local panel, a mirror and `End` during the wait. Its `wait_end` tests
     cover a failed page, an offline home, a slow link and Find during the wait.
+    They also send `PageDown`, the wheel, a drag of the scroll bar, `ArrowDown`
+    and `End` to a local panel and to a mirror. No frame after the input is empty, and a later page
+    moves the text by a maximum of one point.
     `a_page_request_that_gives_no_page_asks_for_a_repaint` in `horizon-core`
     makes sure that a failed page paints the frame that ends the wait.
     `measure_home_in_long_histories` there prints the cost.

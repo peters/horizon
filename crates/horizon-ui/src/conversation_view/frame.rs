@@ -68,22 +68,34 @@ impl ConversationView {
         }
     }
 
-    /// Keep the painted offset when egui moved it although the person holds the scroll
-    /// bar still over loaded text. Returns whether it did.
+    /// Correct the offset that egui gives for a held scroll bar. Returns whether it did.
     ///
     /// egui maps the pointer to an offset again in each frame of a drag, so a new
     /// total height alone moves its offset. Only a moved or pressed pointer scrolls.
-    pub(super) fn keep_offset_of_still_thumb(&self, ui: &Ui, pass: &mut ScrollViewportPassOutput) -> bool {
-        if pass.visible_block_count == 0 || (pass.actual_scroll_y - pass.painted_y).abs() <= 0.5 {
+    ///
+    /// A press that ended the wait for older history took the thumb at the top of the
+    /// bar, but the text is at the loaded top. This drag moves the text from there.
+    pub(super) fn correct_offset_of_held_thumb(&mut self, ui: &Ui, pass: &mut ScrollViewportPassOutput) -> bool {
+        let held_bar = self
+            .last_scroll_area_id
+            .and_then(|scroll_id| ui.ctx().read_response(scroll_id.with(1usize)))
+            .filter(|bar| bar.interact_pointer_pos().is_some());
+        let Some(bar) = held_bar else {
+            self.virtual_list.bar_ended_wait = false;
             return false;
+        };
+        let (pressed, delta) = ui.input(|input| (input.pointer.any_pressed(), input.pointer.delta()));
+        if self.virtual_list.bar_ended_wait {
+            if !pressed {
+                pass.actual_scroll_y = pass.painted_y + delta.y * pass.actual_content_height / bar.rect.height();
+            }
+            pass.actual_scroll_y = pass.actual_scroll_y.max(self.virtual_list.top_reserve_height());
+            return true;
         }
-        let pointer_acts = ui.input(|input| input.pointer.delta() != egui::Vec2::ZERO || input.pointer.any_pressed());
-        let still = !pointer_acts
-            && self.last_scroll_area_id.is_some_and(|scroll_id| {
-                ui.ctx()
-                    .read_response(scroll_id.with(1usize))
-                    .is_some_and(|bar| bar.interact_pointer_pos().is_some())
-            });
+        let still = pass.visible_block_count > 0
+            && (pass.actual_scroll_y - pass.painted_y).abs() > 0.5
+            && !pressed
+            && delta == egui::Vec2::ZERO;
         if still {
             pass.actual_scroll_y = pass.painted_y;
         }
@@ -105,6 +117,7 @@ impl ConversationView {
             .last_scroll_area_id
             .is_some_and(|scroll_id| vertical_scrollbar_drag_active(ui, scroll_id))
         {
+            self.virtual_list.bar_ended_wait = self.virtual_list.is_waiting_for_history();
             self.virtual_list.cancel_scroll_animation();
         } else if self.virtual_list.is_going_to_top()
             && ui.input(|input| {
