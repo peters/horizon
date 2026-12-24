@@ -16,6 +16,9 @@ pub(super) struct FallbackDock {
     /// composer stays hidden until Conversation view returns or the person
     /// opens the composer again.
     hidden: bool,
+    /// A fallback frame was painted, and the terminal can still have the
+    /// keyboard from it.
+    terminal_took_keys: bool,
 }
 
 impl FallbackDock {
@@ -23,6 +26,7 @@ impl FallbackDock {
         Self {
             docked: false,
             hidden: false,
+            terminal_took_keys: false,
         }
     }
 }
@@ -44,6 +48,7 @@ impl ComposerWidgetState {
     /// Record whether the composer was docked on this fallback frame.
     pub const fn set_docked_in_fallback(&mut self, docked: bool) {
         self.fallback_dock.docked = docked;
+        self.fallback_dock.terminal_took_keys = true;
     }
 
     /// Hide the docked composer and give up keyboard focus. The draft stays.
@@ -51,6 +56,7 @@ impl ComposerWidgetState {
         self.fallback_dock = FallbackDock {
             docked: false,
             hidden: true,
+            terminal_took_keys: true,
         };
         self.release_focus(ctx);
     }
@@ -65,8 +71,15 @@ impl ComposerWidgetState {
         was_hidden
     }
 
-    /// Forget the fallback state when Conversation view renders again.
-    pub const fn leave_fallback(&mut self) {
-        self.fallback_dock = FallbackDock::new();
+    /// Forget the fallback state when Conversation view renders again. Returns
+    /// `true` when the terminal would keep the keyboard from the fallback. The
+    /// person cannot see that terminal any more. The answer stays `true` for a
+    /// panel in the background, until another widget has the focus.
+    pub(crate) const fn leave_fallback(&mut self, terminal_can_take_keys: bool) -> bool {
+        self.fallback_dock = FallbackDock {
+            terminal_took_keys: self.fallback_dock.terminal_took_keys && terminal_can_take_keys,
+            ..FallbackDock::new()
+        };
+        self.fallback_dock.terminal_took_keys && !self.wants_terminal_keys()
     }
 }

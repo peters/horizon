@@ -124,7 +124,8 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   click into the terminal (the draft stays stored), or when it loses keyboard
   focus with an empty draft. A click on the **Conversation** tab shows the
   kept field again. When the Conversation view comes back, the field and the
-  draft are there. If the field has no draft and receives no key, the fallback
+  draft are there, and the field has keyboard focus (`CONV-251`, below). If the
+  field has no draft and receives no key, the fallback
   shows the terminal only, and the terminal gets keyboard focus. The kept
   field reserves its height with the same layout input and the same height
   limit as the composer of Conversation view (`CONV-99`), thus the two
@@ -134,6 +135,25 @@ key binding; you can bind a key in **Settings > Shortcuts**.
   `conversation_tab_after_a_terminal_tab_shows_the_hidden_composer_again`,
   `fallback_without_draft_or_typing_gives_the_keys_to_the_terminal` and step
   CV-107 of the procedure.
+- **The keyboard comes back with the conversation (`CONV-251`).** Decision: when
+  the Conversation view of the active panel comes back after a fallback, the
+  field takes keyboard focus. Reason: the terminal had the focus during the
+  fallback, and it kept the focus when it was not visible any more. The digits
+  for a question card then went to that hidden terminal or to nothing, until a
+  click. A new connection of an away device always makes a short fallback. The
+  field takes the focus after the keys of the first frame, thus a key that the
+  person pressed for the terminal cannot answer a card that is new in that
+  frame. When the window is in the background at that time, the field takes the
+  focus when the person comes back to the window. Limits: the field does not take the focus from another text field, the
+  search or the **Why** sheet, and it does not take it after Ctrl+Escape gave
+  the keys to the terminal. The Terminal tab is not a fallback and keeps the
+  focus. The checks are
+  `sync_digit_answers_the_question_after_a_new_connection_without_a_click`,
+  `the_field_has_the_keyboard_again_when_the_conversation_comes_back`,
+  `the_field_gets_the_keyboard_when_the_person_returns_to_the_window`,
+  `a_key_for_the_terminal_does_not_answer_the_card_that_replaces_it`,
+  `the_terminal_view_keeps_the_keyboard_that_the_person_gave_to_it` and step
+  CV-251 of the procedure.
 - One exception applies on an away device. The home sends no document while a
   permission prompt or a question form is open. The panel then shows the
   terminal with that prompt, and one letter can choose an option. If the field

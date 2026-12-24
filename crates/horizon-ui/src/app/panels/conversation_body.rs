@@ -38,8 +38,8 @@ use crate::conversation_view::{
     ConversationView, ConversationViewOptions, NavPageInputs, dispatch_conversation_nav_actions,
     take_conversation_nav_actions,
 };
-use crate::terminal_widget::stop_guard_now;
 use crate::terminal_widget::{ConversationPtyPolicy, ConversationTerminalSync, TerminalKeyboardContext, TerminalView};
+use crate::terminal_widget::{stop_guard_now, terminal_can_take_keys};
 
 mod composer;
 mod images;
@@ -254,7 +254,7 @@ pub(super) fn show_conversation_body(
             .then(|| remote_fallback(remote_snap.as_ref()).unwrap_or(ConversationFallback::NotBuiltYet));
         return ConversationBodyOutcome::Fallback(remote);
     };
-    composer.leave_fallback();
+    let takes_keys_back = composer.leave_fallback(terminal_can_take_keys(ui, panel.id));
     let now = stop_guard_now(ui.ctx());
     let auto_save_candidates = if let Some((sub, node_id, remote_panel_id)) = remote_sync
         && remote_conversation_active
@@ -760,8 +760,9 @@ pub(super) fn show_conversation_body(
     }
 
     let why_claims_keyboard = why_frame.show_sheet_and_apply_jump(ui, conversation_view);
-    // Return focus after key dispatch so the key that closes the sheet cannot submit the draft.
-    let restore_composer_focus = sheet_was_open
+    // Return focus after key dispatch so the key that closes the sheet cannot submit the draft, and a key for the
+    // terminal of a fallback cannot answer a card that is new in this frame.
+    let restore_composer_focus = (sheet_was_open || takes_keys_back)
         && !search_alone
         && !conversation_view.why_strip().is_open()
         && panel_active

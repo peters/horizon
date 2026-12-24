@@ -39,6 +39,7 @@ pub(crate) use self::input::stop_guard_now;
 use self::input::{
     PointerSupport, handle_terminal_keyboard_input, handle_terminal_pointer_input, terminal_may_claim_tab,
 };
+pub(crate) use self::keyboard_target::terminal_can_take_keys;
 pub(crate) use self::layout::terminal_viewport_size;
 use self::layout::{mirror_body_size, terminal_interaction, terminal_layout_with_horizontal_bar};
 pub(crate) use self::open_target::{
