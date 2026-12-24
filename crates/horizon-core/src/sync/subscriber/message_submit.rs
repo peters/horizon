@@ -113,9 +113,10 @@ impl SyncSubscriber {
             }
             Some(InputOutcome::SubmitUnavailable | InputOutcome::SubmitUnsupported) => SyncSubmitResult::TwoInputs,
             Some(InputOutcome::NotSubmitted) => SyncSubmitResult::NotSubmitted(detail()),
-            Some(InputOutcome::Expired | InputOutcome::PromptStale | InputOutcome::Unspecified) => {
-                SyncSubmitResult::Unknown
-            }
+            // `Waiting` answers a model change, never a message.
+            Some(
+                InputOutcome::Expired | InputOutcome::PromptStale | InputOutcome::Unspecified | InputOutcome::Waiting,
+            ) => SyncSubmitResult::Unknown,
         }
     }
 
