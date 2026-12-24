@@ -2302,6 +2302,36 @@ queue is full. The bytes that the operating system accepted before a revoke can
 still arrive. During the handshake the socket blocks, with the handshake time
 limit. The wire format does not change.
 
+### 27. One waiting board for each session (`SYNC-180`)
+
+A `BoardSummary` is always the complete board of the home. The hub sends one
+after each publish that changes the board. Before this decision, each summary
+got its own place in the control queue of a session. A client that did not read
+for some time then got all old boards before the text of its terminals. In
+addition, each client that connected caused a new board for all sessions,
+although the board did not change.
+
+**Decision.** A session holds at most one board that waits:
+
+- A newer board takes the place of the board that still waits in the control
+  queue. It keeps the position of the older one. A message that came between the
+  two boards goes out after the newer board. This is safe, because a peer reads
+  a board as the complete state, and no control message needs an older board. A
+  message about a panel that the new board does not have changes nothing.
+- A full control queue takes the newer board when an older one waits in it.
+- A client that connects gets the board only in its own session. A home that
+  connects or disconnects, and a revoke, change the board. The hub still sends
+  those boards to all sessions.
+
+The hub does not compare the stores or the roles of the two boards. The queue
+belongs to one session, and a session has one store and one role until it ends.
+
+**Limits.** The hub collects a step only when the writer is empty (`SYNC-179`).
+A step that is already in the writer can hold one older board. After a stop of
+the link, a client thus gets at most that board and the newest one. A peer does
+not see each state that the board had. The clients of Horizon read only the
+newest state. The wire format does not change.
+
 ### 30. A message and its Enter in one input (`SYNC-183`)
 
 An away device sends a message as two inputs. The first one is the text as a
@@ -2855,6 +2885,20 @@ real link with gaps, do
   `a_websocket_keeps_a_frame_that_the_socket_did_not_accept` and
   `a_websocket_does_not_keep_a_frame_above_its_buffer_limit` fix the rules of
   the WebSocket library that the writer needs.
+
+### One waiting board for each session (`SYNC-180`)
+
+Run `cargo nextest run -p horizon-hub -E 'test(board_delivery::) + test(a_newer_board)'`.
+
+- Normal case: `a_blocked_client_gets_only_the_newest_board` stops the link to a
+  client and publishes 50 boards. After the stop, the client gets one board, and
+  it is the newest. The test prints the number of boards and bytes.
+  `a_client_that_connects_gets_the_board_alone` shows that a second client gets
+  the board and that the other sessions get none.
+- Failure and boundary cases: the same test connects a second home and shows
+  that all sessions get the new board.
+  `a_newer_board_takes_the_place_of_the_one_that_waits` shows the position in
+  the queue, and that a full queue takes the newer board.
 
 ### A message and its Enter in one input (`SYNC-183`)
 

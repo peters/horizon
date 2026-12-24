@@ -17,6 +17,8 @@ use tungstenite::{Message, WebSocket};
 
 #[path = "fault_proxy/back_pressure.rs"]
 mod back_pressure;
+#[path = "fault_proxy/board_delivery.rs"]
+mod board_delivery;
 
 /// Small, so that a stalled link fills after few bytes on each platform.
 const PROXY_RECEIVE_BUFFER: usize = 64 * 1024;

@@ -966,6 +966,15 @@ pub(crate) fn offer_status_to_device(st: &mut HubState, status: &InputStatus) {
 pub(crate) fn broadcast_board_summary(st: &mut HubState) {
     let Ok(summary) = st.store.board_summary() else { return };
     for slot in st.sessions.values_mut() {
-        slot.push_control(EnvelopePayload::BoardSummary(summary.clone()));
+        slot.push_board(summary.clone());
+    }
+}
+
+/// The connection of a client does not change the board, so only its own session gets it.
+pub(crate) fn send_board_summary(st: &mut HubState, conn_id: u64) {
+    if let Some(slot) = st.sessions.get_mut(&conn_id)
+        && let Ok(summary) = st.store.board_summary()
+    {
+        slot.push_board(summary);
     }
 }

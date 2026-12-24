@@ -106,10 +106,24 @@ granted-role adoption.
    prompt actions. When `adopt_granted_role` is `false`, `SyncSubscriber` keeps
    the configured explicit role.
 
+### 5.4 SYNC-HUB-BOARD: One waiting board for each session
+
+1. Run the tests for the delivery of the board.
+
+   ```bash
+   cargo test --locked -p horizon-hub --test fault_proxy board_delivery:: -- --nocapture
+   cargo test --locked -p horizon-hub --lib a_newer_board_takes_the_place_of_the_one_that_waits
+   ```
+
+   Result: The first command prints `boards after 50 publishes: 1` and the
+   number of bytes. `a_blocked_client_gets_only_the_newest_board`,
+   `a_client_that_connects_gets_the_board_alone` and
+   `a_newer_board_takes_the_place_of_the_one_that_waits` pass.
+
 ## 6. Pass criteria
 
-- SYNC-HUB-PROXY, SYNC-SHORT-PAIRING, and SYNC-ROLE-HEADER pass on each
-  platform in the candidate run.
+- SYNC-HUB-PROXY, SYNC-SHORT-PAIRING, SYNC-ROLE-HEADER, and SYNC-HUB-BOARD
+  pass on each platform in the candidate run.
 
 ## 7. Cleanup
 

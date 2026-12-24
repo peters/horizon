@@ -45,11 +45,11 @@ impl Drop for Place {
     }
 }
 
-struct BusyLink {
-    hub: HubHandle,
-    proxy: FaultProxy,
-    node: WebSocket<TcpStream>,
-    viewer: WebSocket<TcpStream>,
+pub(super) struct BusyLink {
+    pub(super) hub: HubHandle,
+    pub(super) proxy: FaultProxy,
+    pub(super) node: WebSocket<TcpStream>,
+    pub(super) viewer: WebSocket<TcpStream>,
     lines: Vec<String>,
     pings: u64,
     _tmp: TempDir,
@@ -57,7 +57,7 @@ struct BusyLink {
 }
 
 impl BusyLink {
-    fn start(silence: Duration) -> Self {
+    pub(super) fn start(silence: Duration) -> Self {
         Self::start_with(|cfg| cfg.silence_timeout = silence)
     }
 
@@ -118,7 +118,7 @@ impl BusyLink {
 
     /// Stops the way to the viewer and returns when the hub can write no more.
     /// The result is the time when the last byte arrived at the proxy.
-    fn stall_until_full(&mut self) -> Instant {
+    pub(super) fn stall_until_full(&mut self) -> Instant {
         self.proxy.ctrl.stall_downstream.store(true, Ordering::Release);
         self.request_pages();
         let deadline = Instant::now() + Duration::from_secs(10);

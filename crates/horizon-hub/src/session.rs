@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use horizon_sync_protocol::{
-    CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES,
+    BoardSummary, CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES,
     PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Pong,
     ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope,
 };
@@ -63,7 +63,7 @@ use crate::repo_clone::{
 use crate::server::{
     HubState, SharedHub, apply_panel_sync_request, apply_subscription, broadcast_board_summary,
     dispatch_pending_inputs_to_node, flush_and_distribute, offer_status_to_device, refresh_panel_heads,
-    stage_line_batch, stage_screen_snapshot,
+    send_board_summary, stage_line_batch, stage_screen_snapshot,
 };
 use crate::{Result, unix_now_ms};
 
@@ -166,6 +166,19 @@ impl SessionSlot {
         }
     }
 
+    /// Each summary is the complete board, so a newer one takes the place of one that still waits.
+    /// The place in the queue stays, and a full queue does not refuse it.
+    pub(crate) fn push_board(&mut self, board: BoardSummary) {
+        let waiting = self.control_queue.iter_mut().find_map(|env| match &mut env.payload {
+            Some(EnvelopePayload::BoardSummary(waiting)) => Some(waiting),
+            _ => None,
+        });
+        match waiting {
+            Some(waiting) => *waiting = board,
+            None => self.push_control(EnvelopePayload::BoardSummary(board)),
+        }
+    }
+
     #[must_use]
     pub(crate) fn push_network_control(&mut self, payload: EnvelopePayload) -> bool {
         if self.network_control.len() < MAX_NETWORK_CONTROL_QUEUE {
@@ -224,17 +237,9 @@ fn register_session(
     }
     let conn_id = st.next_conn_id;
     st.next_conn_id = st.next_conn_id.saturating_add(1);
-    let replaced_node = if let Some(nid) = &node_opt
-        && let Some(prev_id) = st.active_node_conn.insert(nid.clone(), conn_id)
-    {
-        if let Some(prev) = st.sessions.get(&prev_id) {
-            prev.disconnect.store(true, Ordering::Release);
-            prev.wake();
-        }
-        true
-    } else {
-        false
-    };
+    let replaced_node = node_opt
+        .as_deref()
+        .is_some_and(|nid| take_over_node(&mut st, nid, conn_id));
     let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
     let _ = st.store.touch_device_seen(&dev.device_id, now_ms);
     let (mut caps, peer_caps) = client_info::negotiate_capabilities(
@@ -285,8 +290,8 @@ fn register_session(
     st.sessions.insert(conn_id, slot);
     crate::push_target::request_initial_snapshot(&mut st, conn_id);
     shared.refresh_online_devices(&st);
-    broadcast_board_summary(&mut st);
     if let Some(nid) = &node_opt {
+        broadcast_board_summary(&mut st);
         if replaced_node {
             end_node_work(&mut st, nid);
         }
@@ -294,8 +299,22 @@ fn register_session(
         sync_node_browser_demands(&mut st, nid);
         sync_node_device_demands(&mut st, nid);
         sync_node_conversation_subscriptions(&mut st, nid);
+    } else {
+        send_board_summary(&mut st, conn_id);
     }
     Some(conn_id)
+}
+
+/// Makes this connection the one of the node. The result is `true` when it ends an older connection.
+fn take_over_node(st: &mut HubState, node_id: &str, conn_id: u64) -> bool {
+    let Some(prev_id) = st.active_node_conn.insert(node_id.to_owned(), conn_id) else {
+        return false;
+    };
+    if let Some(prev) = st.sessions.get(&prev_id) {
+        prev.disconnect.store(true, Ordering::Release);
+        prev.wake();
+    }
+    true
 }
 
 fn has_outbound_pending(shared: &Arc<SharedHub>, conn_id: u64) -> bool {
