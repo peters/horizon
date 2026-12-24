@@ -774,8 +774,7 @@ fn focused_composer_emits_zero_pty_focus_chatter_across_frames() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    std::thread::sleep(Duration::from_millis(30));
-    let baseline = std::fs::read(&log_path).unwrap_or_default();
+    let baseline = super::view_tab_focus::wait_for_first_focus_in(&log_path);
     for _ in 0..20 {
         let _ = frame(&ctx, &mut app, Vec::new());
     }

@@ -43,6 +43,13 @@ fn wait_for_composer_focus(ctx: &egui::Context, app: &mut HorizonApp, panel_id: 
     }
 }
 
+/// The agent writes its log later than Horizon sends the report. Returns the log with the first focus-in.
+pub(super) fn wait_for_first_focus_in(log_path: &std::path::Path) -> Vec<u8> {
+    let log = wait_for_log_growth(log_path, 0);
+    assert_eq!(log, b"\x1b[I", "the focused panel reports its focus one time");
+    log
+}
+
 /// Clicks the tab with `label`, runs settle frames and returns the bytes that
 /// the agent received after `seen` bytes.
 fn click_tab_and_read(
@@ -72,8 +79,7 @@ fn tab_click_in_the_focused_panel_sends_no_focus_report() {
         conv.current().is_some()
     });
     wait_for_composer_focus(&ctx, &mut app, panel_id);
-    std::thread::sleep(Duration::from_millis(30));
-    let mut seen = std::fs::read(&log_path).unwrap_or_default().len();
+    let mut seen = wait_for_first_focus_in(&log_path).len();
 
     for round in 0..2 {
         let to_terminal = click_tab_and_read(&ctx, &mut app, "Terminal", &log_path, seen);
