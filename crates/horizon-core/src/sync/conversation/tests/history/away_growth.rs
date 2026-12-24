@@ -116,7 +116,9 @@ impl Link<'_> {
         pages
     }
 
+    /// Write `turns`, and wait until the terminal is stable and the away document has their last row.
     fn stream_turns(&mut self, term: &Terminal, turns: std::ops::RangeInclusive<usize>, batch: usize) {
+        let last_row = turns.end() * 4 + 3;
         let all: Vec<usize> = turns.collect();
         for chunk in all.chunks(batch) {
             if let (Some(&first), Some(&last)) = (chunk.first(), chunk.last()) {
@@ -129,14 +131,18 @@ impl Link<'_> {
         }
         let mut stable_since = Instant::now();
         let mut generation = term.content_generation();
-        self.pump_until("stable terminal content", |link| {
+        self.pump_until("stable terminal content and its last row on the away device", |link| {
             let _ = link.pump();
             let current = term.content_generation();
             if current != generation {
                 generation = current;
                 stable_since = Instant::now();
             }
-            stable_since.elapsed() >= Duration::from_millis(400)
+            let away_last_row = link
+                .away
+                .document()
+                .and_then(|doc| transcript_rows(&doc.blocks).last().copied());
+            stable_since.elapsed() >= Duration::from_millis(400) && away_last_row == Some(last_row)
         });
     }
 

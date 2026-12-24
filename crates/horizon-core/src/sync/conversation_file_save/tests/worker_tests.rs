@@ -28,6 +28,9 @@ struct FakeFetchSource {
     request_id: u64,
     events: Mutex<VecDeque<ConversationFileEvent>>,
     condvar: Condvar,
+    /// The worker took each event and asked for the next one, so its work on the events is done.
+    /// It changes only while `events` is locked.
+    idle: AtomicBool,
     cancelled: AtomicBool,
 }
 
@@ -37,16 +40,21 @@ impl FakeFetchSource {
             request_id,
             events: Mutex::new(VecDeque::new()),
             condvar: Condvar::new(),
+            idle: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
         })
     }
 
     fn push(&self, event: ConversationFileEvent) {
-        self.events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push_back(event);
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events.push_back(event);
+        self.idle.store(false, Ordering::Release);
+        drop(events);
         self.condvar.notify_all();
+    }
+
+    fn is_idle(&self) -> bool {
+        self.idle.load(Ordering::Acquire)
     }
 
     fn is_cancelled(&self) -> bool {
@@ -66,6 +74,7 @@ impl FileFetchSource for FakeFetchHandle {
         if let Some(ev) = q.pop_front() {
             return Some(ev);
         }
+        self.0.idle.store(true, Ordering::Release);
         let (mut q, _) = self
             .0
             .condvar
@@ -324,7 +333,7 @@ fn conversation_file_save_worker_rate_limits_progress_wakes_and_always_wakes_on_
     let target = tmp.path().join("Horizon");
     let src = FakeFetchSource::new(66);
 
-    let wakes = Arc::new(AtomicUsize::new(0));
+    let mut wakes = Arc::new(AtomicUsize::new(0));
     let wakes_cb = Arc::clone(&wakes);
     let wake: ConversationFileSaveWake = Arc::new(move || {
         wakes_cb.fetch_add(1, Ordering::AcqRel);
@@ -346,8 +355,12 @@ fn conversation_file_save_worker_rate_limits_progress_wakes_and_always_wakes_on_
     )
     .expect("spawn");
 
+    // An event and the progress are visible before the worker calls the wake. Thus each step waits
+    // until the worker is idle before it reads the count or moves the clock.
+
     // Started at t0 -> wake #1.
     src.push(ConversationFileEvent::Started { total_size: 12 });
+    wait_until(Duration::from_secs(10), || src.is_idle());
     assert_eq!(
         wait_for_event(&handle, Duration::from_secs(2)),
         ConversationFileSaveEvent::Started { total_size: 12 }
@@ -357,13 +370,15 @@ fn conversation_file_save_worker_rate_limits_progress_wakes_and_always_wakes_on_
     // Chunk 1 at t0 + 20 ms (< 100 ms) -> suppressed (still 1).
     *clock.lock().unwrap_or_else(PoisonError::into_inner) = base + Duration::from_millis(20);
     src.push(ConversationFileEvent::Chunk(b"aaaa".to_vec()));
-    wait_until(Duration::from_secs(2), || handle.progress() == (4, 12));
+    wait_until(Duration::from_secs(10), || src.is_idle());
+    assert_eq!(handle.progress(), (4, 12));
     assert_eq!(wakes.load(Ordering::Acquire), 1);
 
     // Chunk 2 at t0 + 100 ms (>= 100 ms) -> wake #2.
     *clock.lock().unwrap_or_else(PoisonError::into_inner) = base + SAVE_PROGRESS_WAKE_MIN_INTERVAL;
     src.push(ConversationFileEvent::Chunk(b"bbbb".to_vec()));
-    wait_until(Duration::from_secs(2), || handle.progress() == (8, 12));
+    wait_until(Duration::from_secs(10), || src.is_idle());
+    assert_eq!(handle.progress(), (8, 12));
     assert_eq!(wakes.load(Ordering::Acquire), 2);
 
     // Chunk 3 at t0 + 110 ms (< 100 ms since wake #2) -> suppressed, then Finished at t0 + 110 ms
@@ -375,6 +390,8 @@ fn conversation_file_save_worker_rate_limits_progress_wakes_and_always_wakes_on_
         wait_for_event(&handle, Duration::from_secs(2)),
         ConversationFileSaveEvent::Saved { total_size: 12, .. }
     ));
+    // The worker drops the wake when it ends, so no later wake can come after this count.
+    wait_until(Duration::from_secs(10), || Arc::get_mut(&mut wakes).is_some());
     assert_eq!(wakes.load(Ordering::Acquire), 3);
 }
 
