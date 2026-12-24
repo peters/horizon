@@ -2412,8 +2412,8 @@ too. As before, a full queue of a network share (256 entries) ends the session.
 A peer that sends and does not read keeps one of the 64 session places for 10
 minutes. An authenticated peer that sends one byte in each 25 seconds keeps its
 session. This is not new, because a `Ping` has the same effect. The two clients
-count only complete frames of the hub as a sign of life, so a frame of the hub
-that takes longer than 25 seconds still ends the session from their side. A peer
+follow the same rule for their limit of 25 seconds
+([decision 40](#40-each-byte-from-the-hub-counts-for-the-silence-limit-sync-193)). A peer
 that reads less than about 1 KiB/s can still lose its session when its receive
 queue is full. The bytes that the operating system accepted before a revoke can
 still arrive. During the handshake the socket blocks, with the handshake time
@@ -2951,8 +2951,9 @@ a document and other bulk data at the same time, the document can end later than
 before, by at most the time of the other data.
 
 At 24 kbit/s, a chunk of a document larger than about 1 MB takes more than 25
-seconds. An away device ends its session after 25 seconds without a complete
-message.
+seconds. An away device of an older version ends its session after 25 seconds
+without a complete message
+([decision 40](#40-each-byte-from-the-hub-counts-for-the-silence-limit-sync-193)).
 
 A hub of an older version keeps its limit of 32 frames, and it drops the rest of
 a document when more than 8 changes wait. With a home of this version, two
@@ -2963,7 +2964,7 @@ works as before.
 
 ### 36. Small batches of a catch-up, and each line one time (`SYNC-189`)
 
-An away device counts only a complete message as a sign of life. It ends its
+An away device counted only a complete message as a sign of life. It ended its
 session after 25 seconds without one. The hub sent the lines that a device
 missed in batches of up to 256 KiB. At 24 kbit/s, one such batch takes 87
 seconds. The device thus ended the session before the batch was complete,
@@ -3013,6 +3014,8 @@ more. Below about 70 kbit/s, a batch of 48 KiB takes longer than 6 seconds. An
 input during a long history can thus still end the session. With batches of 256
 KiB, this was the case below about 350 kbit/s. After it connects, the client
 sends terminal input again that did not expire.
+During such a message, a client of an older version ends its session after 25
+seconds ([decision 40](#40-each-byte-from-the-hub-counts-for-the-silence-limit-sync-193)).
 
 When a client misses more than 512 lines, the stored screen can come before the
 last lines, as before. The client then asks for the lines, and it gets them.
@@ -3060,14 +3063,109 @@ gets each state of a block that grew.
 not new: the home already joins the changes that occur in the time between two
 messages.
 
-A joined change is one message, and a document goes out in chunks of 32 KiB. At 24
-kbit/s, a message of more than about 75 KB takes longer than 25 seconds, and an
-away device ends its session after 25 seconds without a complete message. A joined
+A joined change is one message, and a document goes out in chunks of 32 KiB. An
+urgent message waits until the change is complete. At 24 kbit/s, a message of more
+than about 75 KB takes longer than 25 seconds. An away device of an older version
+then ends its session
+([decision 40](#40-each-byte-from-the-hub-counts-for-the-silence-limit-sync-193)). A joined
 change is that large only when the agent wrote that much new text while the link
 stood still.
 
 Changes are joined only when there is no room for one more. A link that is always
 slower than the home still gets up to 7 changes that a newer one replaces in part.
+
+### 40. Each byte from the hub counts for the silence limit (`SYNC-193`)
+
+The hub counts each byte of a client as a sign of life
+([decision 26](#26-back-pressure-in-a-session-of-the-hub-sync-179)). An away
+device and the node connection of a home counted only complete messages of the
+hub. One message can have 512 KiB. At 24 kbit/s, it takes about three minutes, and
+the silence limit is 25 seconds. The client ended a session that worked and
+connected again. The home then answered its cursor (`SYNC-184`) with the same
+change as one message, which started again from its first byte. In the link
+simulator `horizon-netsim` (model 2, 24 kbit/s, 8 runs for each size), a change of
+96 KiB or more did not arrive within 10 minutes in any run. With this decision and
+without an input, it arrived in each run: 96 KiB after 35 seconds and 512 KiB after
+185 seconds.
+
+**Decision.** For an away device and for a home, each byte from the hub starts the
+25 seconds of the silence limit again, also when its message is not complete.
+`WsPoll::read` (`crates/horizon-core/src/sync/ws_poll.rs`) is the only place that
+reads the socket of the two loops:
+
+- It looks for one byte in the socket (`peek`) and then reads. The two calls never
+  wait: the socket does not block, so its time limit does not apply. The outbound
+  side of the loop has no new delay.
+- It reads also when the socket is empty. The WebSocket can hold a complete
+  message in its own buffer, because one read of the socket can bring two
+  messages.
+- A byte counts one time. The read reports that no message is complete only after
+  it took all bytes from the socket. A loop that does not read does not look for a
+  byte, so a byte that stays in the socket does not keep a session.
+- An error of `peek` and the end of the connection are no sign of life. The read
+  reports them, and the session ends in the same turn of the loop as before.
+
+A link that brings no byte for 25 seconds ends the session as before.
+
+**The dead link rule does not change.** While an input waits for its receipt, an
+away device still needs a complete message as the answer to its probe
+(`SYNC-113`). The receipt waits at the hub behind the message that is on its way.
+When the session ends, the hub sends the receipt in the new session before the
+large message starts again. A person thus sees sooner that the input arrived. Two
+wider rules were built and measured on the same link. The change arrived in 8 of 8
+runs with each rule:
+
+- A byte also answers the probe. With a change of 512 KiB and 12 keys, the median
+  time to a receipt became 30 seconds in place of 8 seconds. Of the 96 keys, 28
+  showed first that they expired, although the home had typed them. The change was
+  complete later (265 seconds in place of 249 seconds).
+- The probe waits while a message arrives, for at most 25 seconds after the last
+  complete message. With a change of 48 KiB and 12 keys, the change was complete
+  after 17 seconds in place of 79 seconds. With 512 KiB and one key, the receipt
+  came after 26 seconds in place of 8 seconds. The client also finds a link that
+  stops in the middle of a message later. This rule changes `SYNC-113`, so it
+  needs its own decision.
+
+A longer silence limit was the other alternative. A person would then see a dead
+link later. Smaller messages ([decision 35](#35-small-chunks-and-a-document-that-goes-to-its-end-sync-188)
+and [decision 36](#36-small-batches-of-a-catch-up-and-each-line-one-time-sync-189))
+stay useful, because urgent messages go out between them. One change of a
+conversation is still one message.
+
+**Limits.** The numbers come from the link simulator with 8 seeds, not from a real
+network. The home was a stand-in. It advertises `conversation-resume-v1` and
+answers a cursor with one message, as the publisher of a home does while it has the
+base revision
+(`sync_resume_gives_each_client_the_difference_from_its_own_cursor`).
+
+The decision helps with a message that takes longer than 25 seconds, which is more
+than about 70 KiB at 24 kbit/s, while no input waits. Without an input, a change of
+64 KiB arrived in 8 of 8 runs before and after. Changes of 72 KiB and 80 KiB arrived
+in 5 of 8 runs before, and in 8 of 8 runs now. A change of 48 KiB has no gain: with
+12 keys it was complete after 78 seconds before, and after 82 seconds now.
+
+With an input that waits, the session can still end during a large message, and the
+message starts again. A change of 512 KiB was complete about 190 seconds after the
+last key. A person who types without a pause thus still stops a large change. With
+one key each second, changes of 128 KiB and 512 KiB arrived in 8 of 8 runs, but only
+because the device refused keys: 64 confirmed keys without a result fill its queue.
+The hub causes that wait. Each new session first offers the results that the device
+already confirmed. In an experiment without these old results, the device refused no
+key, and no change of 48, 128 or 512 KiB arrived within 10 minutes, with or without
+this decision.
+
+All other messages wait behind a large message, because it is one frame. The dead
+link rule watches an input only until the hub confirms it. When the result of the
+home then waits behind the large message, the session stays, and the result comes
+after the message. In the simulator, that occurred for 3 of 192 keys, which waited
+for about 3 minutes. Before, the session ended after 25 seconds, and the result
+came in the next one.
+
+A hub that sends one byte in each 25 seconds keeps the session of a client, as a
+client does at the hub. This is not new, because a `Pong` has the same effect. A
+link that stands still for longer than the limit in the middle of a message ends
+the session, and the message starts again. Each read has one more system call. The
+wire format does not change.
 
 ## Consequences
 
@@ -3459,8 +3557,10 @@ real link with gaps, do
   `stop_ends_a_session_whose_write_waits` and
   `a_refused_frame_ends_a_session_whose_write_waits` show the short end.
   `a_full_control_queue_drops_a_reply_and_keeps_the_session` fills the queue
-  during a blocked write. The session stays, and a new query gets its reply after
-  the peer reads again. `sync_home_settings_busy_reply_never_ends_the_session`
+  during a blocked write. The writer holds all pages first, because an empty writer
+  takes messages out of the queue. The session stays, and the reply to the first
+  query does not arrive. A query for a different input gets its reply after the peer
+  reads again. `sync_home_settings_busy_reply_never_ends_the_session`
   shows the same for the busy reply to a settings request, and that a late reply
   keeps the ID of its own request.
   `a_session_with_a_blocked_write_waits_in_the_poll` counts the turns of the
@@ -3790,6 +3890,31 @@ Run `cargo nextest run -p horizon-sync-protocol -E 'test(join::)'`,
   change and expect one request.
 - For a link that stands still while an agent writes, do
   [CONVO-LINK-08](../testing/procedures/sync-conversation-poor-link.md#58-convo-link-08-stop-the-link-while-an-agent-writes).
+
+### Each byte from the hub counts for the silence limit (`SYNC-193`)
+
+Run `cargo nextest run -p horizon-core -E 'test(ws_poll::) + test(sync_part_of_a_message) + test(slow_message::)'`.
+
+- The read: `sync_part_of_a_message_counts_one_time` reads a part, and then reads
+  again without new bytes.
+  `sync_message_in_the_buffer_is_read_while_the_socket_is_empty` sends two messages
+  in one write. The second read finds an empty socket and gives the second message.
+  `sync_read_without_bytes_does_not_wait` uses a socket with a time limit.
+- The two loops: `sync_part_of_a_message_ends_the_silence_one_time` and
+  `sync_part_of_a_message_is_a_sign_of_life_of_the_hub_one_time` examine the time
+  that a part renews, and that a read without bytes does not renew it. The first
+  one also shows that a part does not answer the probe of a dead link.
+- Normal case with a stand-in hub: `sync_slow_message_keeps_the_session_of_an_away_device`
+  and `sync_slow_message_keeps_the_session_of_a_home` send one message for longer
+  than two silence limits. The client then answers it in the same session.
+- Failure and boundary cases: `sync_message_that_stops_ends_the_session_of_an_away_device`
+  and `sync_message_that_stops_ends_the_session_of_a_home` stop in the middle of a
+  message. The session ends one limit after the last byte.
+  `sync_slow_message_is_no_answer_to_a_key` sends the bytes of a message while a key
+  waits. The dead link rule ends the session.
+  `sync_end_of_a_connection_is_no_sign_of_life` closes and resets the connection.
+- For a slow link, do
+  [CONVO-LINK-09](../testing/procedures/sync-conversation-poor-link.md#59-convo-link-09-keep-one-session-while-a-large-message-arrives).
 
 ### Browser scroll overlay and CSS viewport input mapping
 

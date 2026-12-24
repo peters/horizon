@@ -14,7 +14,6 @@ use self::pictures::PictureTracker;
 use self::session::{clamp_coord, clamp_size, clean_or};
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,7 +31,7 @@ use horizon_sync_protocol::{
     sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
     validate_machine_session, validate_sync_id,
 };
-use tungstenite::{Error as WsErr, Message, WebSocket};
+use tungstenite::{Message, WebSocket};
 
 use self::panel_input::{HeldPanelInputs, Hold, deliver_panel_input};
 use super::agent_models::AgentModelCache;
@@ -47,7 +46,7 @@ use super::output_coalesce::OutputCoalescer;
 use super::panel_file::PanelFileNodeService;
 use super::pull_requests_node::PullRequestsNodeService;
 use super::repo_clone_node::{DEFAULT_CLONE_SHUTDOWN_WAIT, RepoCloneNodeService};
-use super::ws_poll::WsPoll;
+use super::ws_poll::{WsPoll, WsRead};
 use super::{
     MAX_INBOUND_BOARD_ACTIONS, PublisherSlot, SyncInboundBoardAction, SyncNodeCatalog, SyncPanelRegistration,
     SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
@@ -504,10 +503,9 @@ impl SessionCtx<'_> {
     }
 
     fn read_inbound_step(&mut self, last_rx: &mut Instant) -> (bool, bool) {
-        WsPoll::prepare_read(self.ws);
         for _ in 0..16 {
-            match self.ws.read() {
-                Ok(Message::Binary(bytes)) => {
+            match WsPoll::read(self.ws) {
+                WsRead::Message(Message::Binary(bytes)) => {
                     *last_rx = Instant::now();
                     let Ok(env) = decode_and_sanitize_envelope(&bytes) else {
                         return (false, false);
@@ -586,20 +584,21 @@ impl SessionCtx<'_> {
                     if !ok {
                         return (false, false);
                     }
-                    WsPoll::prepare_read(self.ws);
                 }
-                Ok(Message::Ping(_)) => {
+                WsRead::Message(Message::Ping(_)) => {
                     *last_rx = Instant::now();
                     WsPoll::restore_blocking(self.ws);
                     let _ = self.ws.flush();
-                    WsPoll::prepare_read(self.ws);
                 }
-                Ok(Message::Pong(_)) => *last_rx = Instant::now(),
-                Ok(Message::Frame(_)) => {}
-                Err(WsErr::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                WsRead::Message(Message::Pong(_)) => *last_rx = Instant::now(),
+                WsRead::Message(Message::Frame(_)) => {}
+                WsRead::Empty { part_arrived } => {
+                    if part_arrived {
+                        *last_rx = Instant::now();
+                    }
                     return (true, true);
                 }
-                Ok(Message::Close(_) | Message::Text(_)) | Err(_) => return (false, false),
+                WsRead::Message(Message::Close(_) | Message::Text(_)) | WsRead::Ended => return (false, false),
             }
         }
         (true, false)

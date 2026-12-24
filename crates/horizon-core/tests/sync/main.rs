@@ -36,5 +36,6 @@ mod repo_clone_client;
 mod session_replace;
 #[cfg(unix)]
 mod simulated_link;
+mod slow_message;
 #[cfg(unix)]
 mod subscriber_e2e;

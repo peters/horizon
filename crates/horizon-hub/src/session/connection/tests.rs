@@ -160,14 +160,23 @@ fn a_full_control_queue_drops_a_reply_and_keeps_the_session() {
         input_seq: 1,
         ..Default::default()
     };
+    let second_query = InputStatus {
+        input_seq: 2,
+        ..query.clone()
+    };
 
     block_the_write(&mut ctx);
+    // The socket can still accept bytes, and an empty writer takes messages out of the queue. With all pages in the
+    // writer, it does not become empty before the client reads.
+    while !with_slot(&ctx, |slot| slot.control_queue.is_empty()) {
+        ctx.queue_next_step().expect("queue the pages");
+    }
     let mut fillers = 0;
     let filler = || EnvelopePayload::Pong(Pong::default());
     while with_slot(&ctx, |slot| slot.try_push_control(filler())) {
         fillers += 1;
     }
-    send(&mut client, EnvelopePayload::InputStatus(query.clone()));
+    send(&mut client, EnvelopePayload::InputStatus(query));
     let before = ctx.last_rx;
     let deadline = Instant::now() + Duration::from_secs(10);
     while ctx.last_rx == before {
@@ -184,7 +193,8 @@ fn a_full_control_queue_drops_a_reply_and_keeps_the_session() {
                 _ => {}
             }
         }
-        send(&mut client, EnvelopePayload::InputStatus(query));
+        // A kept reply to the first query would arrive now, before the reply to this one.
+        send(&mut client, EnvelopePayload::InputStatus(second_query));
         loop {
             if let EnvelopePayload::InputStatus(reply) = receive(&mut client) {
                 return (client, reply);
@@ -199,7 +209,7 @@ fn a_full_control_queue_drops_a_reply_and_keeps_the_session() {
     let (_client, reply) = reader.join().expect("reader");
     assert_eq!(
         (reply.input_seq, reply.detail.as_str()),
-        (1, PRUNED_INPUT_STATUS_DETAIL)
+        (2, PRUNED_INPUT_STATUS_DETAIL)
     );
 }
 

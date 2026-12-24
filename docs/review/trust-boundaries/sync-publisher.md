@@ -59,6 +59,15 @@ input.
   or an epoch change after updating `sent`, the publisher wakes immediately so
   `OutputCoalescer` schedules the next chunk at `last_export + poll_interval`
   rather than waiting for the 1-second idle cap.
+- **Each byte from the hub keeps the session (`SYNC-193`).** The home counts a
+  byte also when its message is not complete
+  ([decision 40](../../architecture/device-sync.md#40-each-byte-from-the-hub-counts-for-the-silence-limit-sync-193)).
+  A hub that sends one byte in each 25 seconds thus keeps the session open. This
+  is not new, because a `Pong` has the same effect. The home uses no part of a
+  message before it is complete. The size limit of a WebSocket frame also applies
+  to a frame that is not complete. A byte counts one time, when
+  `WsPoll::read` takes it from the socket. An error or the end of the connection
+  does not count.
 - **The home constructs OSC 8 links from cells in its terminal grid.** The
   URI in a cell comes from untrusted terminal output. The exporter removes
   control characters and requires an absolute URI of at most 2,048 input bytes.

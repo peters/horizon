@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_V1, ClientInput,
-    ClientInputPayload, ConversationFileChunk, ConversationFileOutcome, EnvelopePayload, InputOutcome, PanelKind,
+    ClientInputPayload, ConversationFileChunk, ConversationFileOutcome, EnvelopePayload, InputOutcome, PanelKind, Ping,
     PromptAction, PromptDecision, Welcome, decode_and_sanitize_envelope,
 };
 use tungstenite::protocol::Role;
@@ -14,6 +14,7 @@ use tungstenite::{Message, WebSocket};
 use super::super::{PublisherRuntime, SessionCtx, Ws};
 use super::{handle_conversation_inbound, publish_conversation_step};
 use crate::sync::conversation::sent_file_fixture;
+use crate::sync::ws_poll::parts::{deliver, hub_frame};
 use crate::sync::{PublisherSlot, SyncActivePrompt, SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig};
 use crate::terminal::SyncWakeFn;
 use crate::{Terminal, TerminalSpawnOptions};
@@ -214,6 +215,47 @@ fn sync_conversation_history_request_needs_the_hub_capability() {
     ]);
     assert_eq!(with.len(), 1);
     assert_eq!(with[0].outcome, ConversationHistoryOutcome::Unavailable as i32);
+}
+
+#[test]
+fn sync_part_of_a_message_is_a_sign_of_life_of_the_hub_one_time() {
+    let cfg = SyncPublisherConfig::new("ws://127.0.0.1:1", "token", "device-1", "home-1", "Home");
+    let slot = PublisherSlot::default();
+    let mut rt = PublisherRuntime::default();
+    let sync_wake: SyncWakeFn = Arc::new(|| {});
+    let (mut home, mut hub) = socket_pair();
+    let mut ctx = SessionCtx {
+        ws: &mut home,
+        cfg: &cfg,
+        slot: &slot,
+        rt: &mut rt,
+        sync_wake: &sync_wake,
+    };
+    let frame = hub_frame(EnvelopePayload::Ping(Ping { seq: 7, sent_at_ms: 9 }));
+    let (first, rest) = frame.split_at(4);
+    let long_ago = Instant::now().checked_sub(STEP_DEADLINE).expect("uptime");
+    let mut last_rx = long_ago;
+
+    deliver(hub.get_mut(), ctx.ws, first);
+    assert_eq!(ctx.read_inbound_step(&mut last_rx), (true, true));
+    assert!(
+        last_rx > long_ago,
+        "the part must renew the time of the last sign of life"
+    );
+
+    last_rx = long_ago;
+    assert_eq!(ctx.read_inbound_step(&mut last_rx), (true, true));
+    assert_eq!(last_rx, long_ago, "the same part must not count again");
+
+    deliver(hub.get_mut(), ctx.ws, rest);
+    assert_eq!(ctx.read_inbound_step(&mut last_rx), (true, true));
+    assert!(last_rx > long_ago);
+    drop(home);
+    let pongs = written_by_home(hub, |payload| match payload {
+        EnvelopePayload::Pong(pong) => Some(pong.seq),
+        _ => None,
+    });
+    assert_eq!(pongs, [7]);
 }
 
 /// The hub sends an input without a result again after each reconnect of the home. The home types it one time, and the
