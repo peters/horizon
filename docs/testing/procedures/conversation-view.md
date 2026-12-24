@@ -1372,6 +1372,19 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   31. Repeat steps 21 to 30 with the `›` prompt from **CV-23**, step 14.
       Print `• Ran station-01` and `  └ outcome-01`. Increase both numbers for each call.
   32. Repeat both cases with an empty input field. No action sends input to the test program.
+- **CV-297** Check a short reply at the end of a long conversation in a tall away panel.
+  1. On a paired test home, use a test panel with 120 columns and 40 rows.
+  2. Print 300 short requests and replies, 908 blank rows and one last short reply.
+  3. On the away device, open **Conversation** in a panel 800 points high.
+     Result: only the last part of the conversation shows. The area above it is empty.
+  4. Scroll up over the messages until older replies come in.
+  5. Scroll down to the last reply. Wait five seconds.
+     Result: older replies stay above the last reply. The last reply does not move.
+     The panel does not load more pages.
+  6. Select **Jump to live**, or press **Ctrl+End**.
+     Result: the panel releases the older replies. The last reply stays in view.
+  7. Repeat steps 4 and 5. Then print replies on the home until they fill the away panel.
+     Result: the away panel follows the last reply.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
   16, 17, 18 and 18 points. The text column is 431, 652, 689, 882 and 1,447

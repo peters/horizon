@@ -264,7 +264,7 @@ fn drive_remote_conversation_paging(
     }
     if output.is_at_bottom {
         if !hold_older_pages
-            && !keep_short_remote_history(&snap, render_doc, output)
+            && !keep_remote_history_at_live_bottom(&snap, view, render_doc, output)
             && sub.release_older_conversation_pages(node_id, remote_panel_id)
         {
             view.paging_state_mut().last_prefetch_attempt = None;
@@ -277,21 +277,30 @@ fn drive_remote_conversation_paging(
     request_older_remote_page(remote, &snap, view, render_doc);
 }
 
-/// A complete short transcript follows the live tail even when no one scrolled back down.
-/// Releasing its visible prefix here would remove it on the very frame that loaded it.
-fn keep_short_remote_history(
+/// Loaded pages stay at the bottom while the live tail does not fill the view.
+/// A jump to live and a gap before the tail still release them.
+fn keep_remote_history_at_live_bottom(
     snap: &RemoteConversationSnapshot,
+    view: &ConversationView,
     render_doc: &ConversationDocument,
     output: &ConversationViewOutput,
 ) -> bool {
-    let (Some(first), Some(current)) = (output.fitted_start_line, snap.history_document.as_deref()) else {
+    let (Some(current), Some(tail_first_line)) = (snap.history_document.as_deref(), snap.tail_first_line()) else {
         return false;
     };
-    if snap.has_more_above || snap.loading_older || snap.history_hole_line().is_some() {
+    if output.jumping_to_latest || snap.history_hole_line().is_some() {
         return false;
     }
     // A replacement that arrived during paint needs its own layout before we release it.
-    !std::ptr::eq(current, render_doc) || snap.tail_first_line().is_some_and(|live| first < live)
+    !std::ptr::eq(current, render_doc) || needs_text_above_tail(view, output, tail_first_line)
+}
+
+/// Whether the live tail that starts at `tail_first_line` leaves older text in view, or room for it.
+fn needs_text_above_tail(view: &ConversationView, output: &ConversationViewOutput, tail_first_line: u64) -> bool {
+    output
+        .visible_line_range
+        .is_some_and(|visible| visible.start_line < tail_first_line)
+        || view.has_room_above(Some(tail_first_line))
 }
 
 /// Ask the home for the next older page, one time for each loaded state.
@@ -501,11 +510,8 @@ fn release_older_pages_at_live_bottom(
         .current()
         .and_then(|tail_doc| tail_doc.blocks.first().map(|block| block.id.line()))
         .unwrap_or(tail_range.start_line);
-    let visible_in_older = output
-        .visible_line_range
-        .is_some_and(|visible| visible.start_line < raw_tail_first_line);
     // The view would load the same pages again to fill the room above the tail.
-    if !visible_in_older && !view.has_room_above(Some(raw_tail_first_line)) {
+    if !needs_text_above_tail(view, output, raw_tail_first_line) {
         let live_bottom = LineRange::new(tail_range.end_line.saturating_sub(1), tail_range.end_line);
         let _ = panel.release_conversation_pages_outside(live_bottom, worker);
     }
