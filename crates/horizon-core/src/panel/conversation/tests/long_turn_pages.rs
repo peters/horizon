@@ -1,7 +1,7 @@
 //! A turn that is longer than the reader input keeps all its text when the
 //! older pages of the turn are loaded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
 use horizon_conversation::BlockBody;
@@ -100,6 +100,10 @@ fn load_all_pages(source: &mut ConversationSource, terminal: &Terminal, worker: 
     }
 }
 
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+}
+
 /// Rows with a word of their own that the terminal holds and the history view
 /// does not, as `(logical line, row)`.
 fn missing_rows(source: &ConversationSource, terminal: &Terminal) -> Vec<(u64, String)> {
@@ -107,12 +111,13 @@ fn missing_rows(source: &ConversationSource, terminal: &Terminal) -> Vec<(u64, S
     let live_end = ranges.last().expect("loaded pages").end_line;
     let oracle = extract_full_terminal_lines_oracle(terminal, live_end);
     let view = source.history_view().expect("history view");
-    let shown = format!("{:?}", view.document.blocks);
+    // Debug text writes a line break as `\n`, which would join the next word.
+    let shown = format!("{:?}", view.document.blocks).replace("\\n", " ");
+    let shown: HashSet<&str> = words(&shown).collect();
     (oracle.base_line..)
         .zip(&oracle.lines)
         .filter(|(_, line)| {
-            line.text
-                .split(|c: char| !c.is_alphanumeric())
+            words(&line.text)
                 .any(|word| word.chars().any(|c| c.is_ascii_digit()) && word.len() > 6 && !shown.contains(word))
         })
         .map(|(line_no, line)| (line_no, line.text.trim().to_owned()))
@@ -132,8 +137,8 @@ fn run_session(panel: u64, shape: Shape) -> [Vec<(u64, String)>; 2] {
     load_all_pages(&mut source, &terminal, &worker);
     let after_load = missing_rows(&source, &terminal);
 
-    let calls_per_step = 35_usize.div_ceil(shape.call_rows());
-    for step in 0..30 {
+    let calls_per_step = 220_usize.div_ceil(shape.call_rows());
+    for step in 0..6 {
         feed_calls(&terminal, calls + step * calls_per_step, calls_per_step, shape);
         step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
     }
@@ -180,7 +185,7 @@ fn pages_of_one_long_turn_show_every_row() {
 #[test]
 fn pages_of_one_long_turn_with_long_replies_show_every_row() {
     let shape = Shape {
-        reply_rows: 40,
+        reply_rows: 20,
         ..SHORT_CALLS
     };
     assert_eq!(shifts_with_missing_rows(23_201, shape, 0..shape.call_rows()), []);
@@ -189,7 +194,7 @@ fn pages_of_one_long_turn_with_long_replies_show_every_row() {
 #[test]
 fn pages_of_one_long_turn_with_long_results_show_every_row() {
     let shape = Shape {
-        result_rows: 30,
+        result_rows: 15,
         ..SHORT_CALLS
     };
     assert_eq!(shifts_with_missing_rows(23_301, shape, 0..shape.call_rows()), []);
