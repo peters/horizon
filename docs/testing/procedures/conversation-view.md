@@ -4636,6 +4636,27 @@ board for the run before and the run after.
   5. Do step 1 with reduced motion on.
      Result: the view goes to the top without an animation and then waits in the
      same way.
+- **CV-270** End the wait for older messages when none can arrive (`CONV-270`).
+  1. Use a mirror panel of a synthetic conversation of more than 5,000 lines.
+     Add a delay of 150 ms in each direction to the link of the away device.
+     Press `Home` one time.
+     Result: the top shows **Loading earlier messages…** until the first message
+     shows. The delay alone does not end the wait.
+  2. Press `End`, press `Home`, and stop the test home while the top shows
+     **Loading earlier messages…**. Keep the hub in operation.
+     Result: when the panel shows that the home is offline, the view shows the
+     oldest loaded message. The row above it is **Scroll up for earlier
+     messages**. The view does not show an empty area.
+  3. Press `End` and then `Home`.
+     Result: the view goes to the oldest loaded message and stays there.
+  4. Start the test home again. Wait until the panel is online.
+     Result: the oldest loaded message stays in the view. It can move up to the
+     top edge one time.
+  5. Press `Home`.
+     Result: the first message of the conversation shows.
+  6. Run `cargo test -p horizon-ui home_to_top::wait_end`.
+     Result: all tests pass. They include a local page that fails, which a
+     person cannot cause by hand.
 
 ## 7. Pass criteria
 

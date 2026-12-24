@@ -23,7 +23,9 @@ use std::sync::Arc;
 use egui::Ui;
 use horizon_conversation::{BlockId, ConversationDocument, LineRange, MAX_LOADED_HISTORY_PAGES};
 use horizon_core::sync::{RemoteConversationSnapshot, SyncSubscriber};
-use horizon_core::{ConversationWorker, HistoryGenerationChangeReason, PageRequestStatus, Panel, ReadingTarget};
+use horizon_core::{
+    ConversationSource, ConversationWorker, HistoryGenerationChangeReason, PageRequestStatus, Panel, ReadingTarget,
+};
 
 use crate::conversation_view::{
     ConversationView, ConversationViewOutput, HistoryExtentInput, HistoryStart, PrefetchTarget, ReflowRestoreState,
@@ -136,6 +138,37 @@ pub(super) fn history_start_for_panel(panel: &Panel, is_remote: bool) -> History
     }
 }
 
+/// The next older page of a local panel. An attempt that the view recorded is not
+/// made again before the text or the loaded history changes.
+fn older_page_attempt(source: &ConversationSource) -> (u64, u64, PrefetchTarget) {
+    let view_key = source.history_view_key();
+    (
+        view_key.tail_revision,
+        view_key.history_generation,
+        PrefetchTarget::OlderAbove(source.oldest_loaded_line()),
+    )
+}
+
+/// Whether no older page can arrive now. A page that is only slow does not count.
+///
+/// A local request that ended without a page leaves its attempt in the paging state.
+/// A mirror repeats a failed request, so only an offline home counts there.
+#[must_use]
+pub(super) fn older_history_is_stalled(
+    panel: &Panel,
+    view: &ConversationView,
+    is_remote: bool,
+    home_offline: bool,
+) -> bool {
+    if is_remote {
+        return home_offline;
+    }
+    let source = panel.conversation();
+    !source.is_page_job_in_flight()
+        && !source.is_awaiting_post_reset_tail()
+        && view.paging_state().last_prefetch_attempt == Some(older_page_attempt(source))
+}
+
 /// Drive post-show paging actions: reflow restore, once-per-page older
 /// prefetch (local and synced away), released-gap reload, and far-page release
 /// at the live bottom.
@@ -200,26 +233,24 @@ pub(super) fn drive_conversation_paging_post_show(
         return;
     }
 
-    let view_key = source.history_view_key();
-    let oldest_loaded_line = source.oldest_loaded_line();
-
     // At the end only the room above a short text asks for an older page.
     if (output.request_older_history || output.is_at_bottom) && source.has_more_history_above() {
-        let attempt = (
-            view_key.tail_revision,
-            view_key.history_generation,
-            PrefetchTarget::OlderAbove(oldest_loaded_line),
-        );
+        let attempt = older_page_attempt(source);
         if view.paging_state().last_prefetch_attempt != Some(attempt) {
             let status = panel.request_older_conversation_page(worker);
             if should_record_prefetch_attempt(status, panel.conversation_is_settled()) {
                 view.paging_state_mut().last_prefetch_attempt = Some(attempt);
+                if status != PageRequestStatus::Scheduled {
+                    // No worker reply paints the frame that ends a wait at the top.
+                    ui.ctx().request_repaint();
+                }
             }
         }
         return;
     }
 
     if let Some(gap_right_start) = find_nearby_gap_right_start(source.loaded_page_ranges(), view, output) {
+        let view_key = source.history_view_key();
         let attempt = (
             view_key.tail_revision,
             view_key.history_generation,

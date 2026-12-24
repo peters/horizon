@@ -711,6 +711,7 @@ fn process_page_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: PageJ
         state.shutdown || state.is_page_job_stale(job.panel_id, job.reset_epoch, job.page_load_epoch)
     };
 
+    let loads_older = matches!(job.kind, PageJobKind::LoadOlder(_));
     let outcome = if let Some(paged_state) = caches.paged_states.get_mut(&job.panel_id) {
         #[cfg(test)]
         paged_state.set_op_hook(shared.op_hook.clone());
@@ -750,7 +751,8 @@ fn process_page_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: PageJ
         }
     }
 
-    let should_repaint = outcome.update.is_some();
+    // A view can wait for an older page, so it must also see that none came.
+    let should_repaint = loads_older || outcome.update.is_some();
     let delivered = job.reply_tx.send(SourceWorkerOutcome::Page(outcome)).is_ok();
     if delivered {
         if should_repaint && let Some(repaint) = job.repaint {

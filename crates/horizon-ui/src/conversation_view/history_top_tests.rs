@@ -215,6 +215,46 @@ fn scroll_input_and_jumps_end_the_wait() {
 }
 
 #[test]
+fn a_wheel_movement_in_the_frame_in_which_a_page_arrives_ends_the_wait() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut fixture = Fixture::waiting();
+    fixture.options.history.unloaded_older_rows = 2_000;
+    fixture.options.history.history_generation = 2;
+    fixture.wheel(-40.0);
+    assert!(!fixture.waits(), "the wheel must end the wait");
+    let after_wheel = fixture.view.scroll_offset_y();
+    assert!(after_wheel > 0.5, "the wheel must scroll");
+    fixture.options.history.unloaded_older_rows = 0;
+    fixture.options.history.has_more_above = false;
+    fixture.options.history.history_generation = 3;
+    fixture.frames(3);
+    assert!(!fixture.waits() && !fixture.view.is_following_tail());
+}
+
+#[test]
+fn a_thumb_that_is_held_still_ends_the_wait_and_later_pages_do_not_start_it_again() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut fixture = Fixture::waiting();
+    let id = fixture.view.last_scroll_area_id_for_test().expect("scroll area");
+    let bar = fixture.ctx.read_response(id.with(1usize)).expect("scroll bar").rect;
+    let pos = pos2(bar.center().x, bar.top() + 6.0);
+    let _ = fixture.frame(vec![Event::PointerMoved(pos)]);
+    let _ = fixture.frame(vec![Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert!(!fixture.waits(), "the thumb must end the wait");
+    for generation in 2..5 {
+        fixture.options.history.unloaded_older_rows -= 512;
+        fixture.options.history.history_generation = generation;
+        fixture.frames(3);
+        assert!(!fixture.waits(), "a page must not start the wait again");
+    }
+}
+
+#[test]
 fn a_source_without_older_pages_ends_at_the_first_loaded_message() {
     let _theme = with_theme(ResolvedTheme::Dark);
     let mut fixture = Fixture::new(false);
@@ -222,4 +262,18 @@ fn a_source_without_older_pages_ends_at_the_first_loaded_message() {
     fixture.frames(20);
     assert!(!fixture.view.is_scroll_animating());
     assert!(fixture.first_message_is_at_the_top());
+}
+
+#[test]
+fn history_that_cannot_arrive_ends_the_wait_at_the_first_loaded_message() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut fixture = Fixture::waiting();
+    fixture.options.history_stalled = true;
+    fixture.frames(1);
+    assert!(!fixture.waits());
+    assert!(fixture.first_message_is_at_the_top());
+    // A later page does not start the wait again.
+    fixture.options.history_stalled = false;
+    fixture.frames(5);
+    assert!(!fixture.waits() && fixture.first_message_is_at_the_top());
 }

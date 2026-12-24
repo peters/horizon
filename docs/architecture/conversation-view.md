@@ -2086,9 +2086,26 @@ Long jumps in Conversation view use one bounded state machine in
     100,000 rows took 1.06 seconds. The longest frame was 1.6 ms for both, in
     a test without a display. The wait asks for no repaints of its own. A page
     that arrives paints one frame.
-  - **Limits.** A mirror needs one round trip for each page. When a page fails,
-    the view waits until the next input. A view that cannot load older pages
-    goes to the first loaded message.
+  - **When no page can arrive (`CONV-270`).** The wait also ends when a request
+    of a local panel gives no page, and when the home of a mirror goes offline
+    (`ConversationViewOptions::history_stalled`). The view then shows the oldest
+    loaded message and **Scroll up for earlier messages**, because an empty area
+    with a loading row for an unlimited time is not true. The oldest loaded
+    message stops one top inset below the edge, so the row above it is visible.
+    While this state continues, `Home` goes to the oldest loaded message. When
+    the device loses its link to the hub, the view cannot load older pages. The
+    wait ends in the same place, and no row shows until the link returns. A page
+    that is only slow does not end the wait. The view reads the state from the page request and
+    from the offline sign of the composer. It has no timer, because a time limit
+    cannot tell a slow link from a failed page.
+  - **Limits.** A mirror needs one round trip for each page. A view that cannot
+    load older pages goes to the first loaded message. After a failed page, a
+    local panel does not ask again until its text changes. A short loss of the
+    home also ends the wait, and the person must press `Home` again. When the
+    home is online but does not give the page, the mirror asks again and the view
+    waits until the next input. When the home returns, the mirror restores its
+    reading position. It puts the message at the edge, so the text can move up by
+    a maximum of one top inset.
   - **`PageUp` is different.** It moves one page and has no wait. On a mirror a
     quick series of presses can reach the top of the loaded text before the next
     page arrives, and those presses have no effect. In a test of 100 presses
@@ -2096,7 +2113,10 @@ Long jumps in Conversation view use one bounded state machine in
     no effect. A local panel lost none.
   - **Verification.** `conversation_view::history_top_tests` covers the wait, its
     end and each input that ends it. `conversation_paging_matrix_tests::home_to_top`
-    covers a local panel, a mirror and `End` during the wait.
+    covers a local panel, a mirror and `End` during the wait. Its `wait_end` tests
+    cover a failed page, an offline home, a slow link and Find during the wait.
+    `a_page_request_that_gives_no_page_asks_for_a_repaint` in `horizon-core`
+    makes sure that a failed page paints the frame that ends the wait.
     `measure_home_in_long_histories` there prints the cost.
 - **Immediate cancellation.** Any scrolling user input cancels an active
   animation within 1 frame: mouse wheel up or down, touchpad scroll, scrollbar

@@ -303,6 +303,33 @@ fn i2_lock_row_budget_holds_across_widths_with_24k_wrapped_history() {
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
 }
 
+/// A view can wait for an older page, so the end of a request without a page needs a frame.
+#[test]
+fn a_page_request_that_gives_no_page_asks_for_a_repaint() {
+    let repaints = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let hook = Arc::clone(&repaints);
+    let worker = ConversationWorker::new();
+    let terminal = make_mirror_terminal(30, 100, 1024);
+    let mut source = ConversationSource::new(PanelId(203), PanelKind::Claude).with_repaint_hook(Arc::new(move || {
+        hook.fetch_add(1, Ordering::AcqRel);
+    }));
+    source.set_test_paging_limits(96, 24, 8);
+    let mut clock = Instant::now();
+    feed_synthetic_claude_turns(&terminal, "idle", 0, 50);
+    step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
+
+    worker.cancel_panel(PanelId(203));
+    let before = repaints.load(Ordering::Acquire);
+    assert_eq!(
+        source.request_older_page(&terminal, &worker),
+        PageRequestStatus::Scheduled
+    );
+    settle(&mut source, &worker);
+    assert_eq!(source.older_page_count(), 0);
+    assert_eq!(repaints.load(Ordering::Acquire), before + 1);
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
+
 #[test]
 fn f8_wait_until_idle_reports_not_idle_while_page_job_or_repaint_in_flight() {
     let (entered_tx, entered_rx) = mpsc::channel();
