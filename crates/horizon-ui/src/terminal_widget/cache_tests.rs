@@ -52,7 +52,8 @@ struct TerminalHarness {
 impl TerminalHarness {
     fn new() -> Self {
         let mut harness = Self::with_child(MOUSE_CHILD_ARGS);
-        harness.wait_for_text("READY");
+        harness.wait_until_screen_shows("READY");
+        harness.drain_output();
         harness.wait_for_mouse_mode();
         harness
     }
@@ -97,6 +98,9 @@ impl TerminalHarness {
     /// sees its text. A poll can also find no output and then see text parsed after that drain.
     /// The wakeup for that text is still in the queue, so the poll does not count. The next poll
     /// drains the wakeup and sees the text.
+    /// Do not use it for the first text of a program. The spawn of the terminal drains the wakeups that
+    /// arrive before it returns, so for such a text no later poll finds output. Use
+    /// [`Self::wait_until_screen_shows`] there.
     fn wait_for_text(&mut self, text: &str) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -564,7 +568,7 @@ fn a_harness_that_is_dropped_ends_its_program_and_its_recorder() {
     let child = format!("printf 'READY'\nwhile IFS= read -r line; do :; done\n# {word}");
     {
         let mut harness = TerminalHarness::with_child(&child);
-        harness.wait_for_text("READY");
+        harness.wait_until_screen_shows("READY");
         let running = processes_with(&word);
         assert!(
             !running.is_empty(),
