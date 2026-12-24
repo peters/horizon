@@ -122,6 +122,16 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   current session with `SyncConnectionFailure::Unreachable` and reason
   `"no answer from the hub"`, records the outage in `HubLatencyHistory`, and
   reconnects with `reconnect_min`.
+- **Each byte from the hub keeps the session (`SYNC-193`).** For the silence limit
+  of 25 seconds, the away device counts a byte also when its message is not
+  complete
+  ([decision 40](../../architecture/device-sync.md#40-each-byte-from-the-hub-counts-for-the-silence-limit-sync-193)).
+  A hub that sends one byte in each 25 seconds thus keeps the session open. This
+  is not new, because a `Pong` has the same effect. A byte does not answer the
+  probe `Ping` of the dead link rule. The client uses no part of a message before
+  it is complete. The size limit of a WebSocket frame also applies to a frame that
+  is not complete. A byte counts one time, when `WsPoll::read` takes it from the
+  socket. An error or the end of the connection does not count.
 - **Configuration, credential handling, and transport bounds run before traffic.**
   `SyncSubscriberConfig::validate` checks the `ws://` hub URL, refuses
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`

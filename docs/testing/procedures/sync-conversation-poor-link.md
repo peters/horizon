@@ -16,7 +16,7 @@ This procedure proves that a mirrored conversation on an away device stays usabl
 
 ## 2. Applicability
 
-- Candidate: builds that change `crates/horizon-netsim/**`, `crates/horizon-sync-protocol/src/conversation/**`, `crates/horizon-hub/src/conversation/**`, `crates/horizon-hub/src/session.rs`, `crates/horizon-hub/src/session/**`, `crates/horizon-core/src/sync/conversation/**`, or `crates/horizon-core/src/sync/subscriber/conversation.rs`.
+- Candidate: builds that change `crates/horizon-netsim/**`, `crates/horizon-sync-protocol/src/conversation/**`, `crates/horizon-hub/src/conversation/**`, `crates/horizon-hub/src/session.rs`, `crates/horizon-hub/src/session/**`, `crates/horizon-core/src/sync/conversation/**`, `crates/horizon-core/src/sync/subscriber/conversation.rs`, or `crates/horizon-core/src/sync/ws_poll.rs`.
 - Platforms: Linux and macOS.
 - This procedure does not test: TLS termination or tailnet ACL rules.
 
@@ -156,9 +156,33 @@ Do this task with a home on Linux. On macOS the order is the same, but the send 
 
    Result: The away device shows the new conversation and no block of the old one.
 
+### 5.9 CONVO-LINK-09: Keep one session while a large message arrives
+
+1. Run the tests for a message that arrives slowly:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -E 'test(ws_poll::) + test(sync_part_of_a_message) + test(slow_message::)'
+   ```
+
+   Result: All tests pass.
+
+2. Prepare a synthetic agent panel with a short conversation, and a terminal panel with a shell. Use a disposable Linux computer or a network namespace for the away device. Shape the traffic in the two directions with `tc qdisc` and `netem rate 24kbit delay 200ms`. Write the `tc` commands in the record of results.
+3. Connect the away device. Open the terminal panel, subscribe to the agent panel, and wait until the document is complete.
+4. Add 25 paragraphs of 8,000 characters to the conversation of the synthetic agent in one step (about 200 KB). Do not type on the away device.
+
+   Result: The text arrives after about 70 seconds and matches the home. The log of the hub shows no new session of the away device.
+
+5. Do step 4 again. Two seconds after the change, type one key in the terminal panel.
+
+   Result: The character is on the screen one time, and the text matches the home. The away device can end the session one or more times, because the receipt of the key waits behind the change (`SYNC-113`). The change then starts again.
+
+6. Do step 4 again. Ten seconds after the change, stop all packets with `netem loss 100%`. After 40 seconds, restore the shape of step 2.
+
+   Result: The away device ends the session 25 seconds after the last byte. It connects again and matches the home.
+
 ## 6. Pass criteria
 
-- `CONVO-LINK-01` through `CONVO-LINK-08` pass.
+- `CONVO-LINK-01` through `CONVO-LINK-09` pass.
 - All `SYNC-01` through `SYNC-134` (and new conversation-link rows) remain `Pass`.
 - No private host names, IP addresses, or credentials appear in logs or reports.
 

@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -10,7 +9,7 @@ use horizon_sync_protocol::{
     InputStatus, LogApplyOutcome, MAX_PENDING_INPUTS_PER_DEVICE, PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState,
     PanelSyncRequest, Ping, Pong, ScreenApplyOutcome, Welcome, decode_and_sanitize_envelope, is_input_expired,
 };
-use tungstenite::{Error as WsErr, Message};
+use tungstenite::Message;
 
 use super::browser_video::{BrowserVideoRuntime, SessionBrowserVideo, apply_browser_frame};
 use super::conversation::{
@@ -26,7 +25,7 @@ use super::{
 };
 use crate::sync::cache::build_cache_panel_write;
 use crate::sync::latency::{InputLatencyTracker, is_tracked_browser_action, log_latency_snapshot};
-use crate::sync::ws_poll::WsPoll;
+use crate::sync::ws_poll::{WsPoll, WsRead};
 use crate::sync::{HubLatencyHistory, InputLatencySnapshot};
 use crate::terminal::{MirrorStateStamp, MirrorUpdate, MirrorUpdateOutcome};
 
@@ -117,6 +116,15 @@ pub(super) struct Session {
     pub(super) browser_video: SessionBrowserVideo,
     pub(super) simulated_link_gen: u64,
     status_queries: HashSet<u64>,
+    last_part_at: Option<Instant>,
+}
+
+impl Session {
+    /// The time since the hub showed that it is there: with a message at `rx`, or later with a
+    /// part of one. The dead link rule does not use a part, because a part answers no input.
+    fn silence(&self, rx: Instant) -> Duration {
+        self.last_part_at.map_or(rx, |part| part.max(rx)).elapsed()
+    }
 }
 
 pub(super) struct ConnectedSessionArgs<'a> {
@@ -297,7 +305,7 @@ pub(super) fn run(
     let mut last_ping: Option<Instant> = None;
     let mut ctx = (ws, cache, shared, session);
     let mut end = SessionEnd::Closed;
-    while !shared.2.load(Ordering::Acquire) && rx.elapsed() < cfg.silence_timeout {
+    while !shared.2.load(Ordering::Acquire) && ctx.3.silence(rx) < cfg.silence_timeout {
         if last_ping.is_none_or(|sent| sent.elapsed() >= cfg.ping_interval) {
             let Some(sent) = send_ping(ctx.0, shared, &mut seq) else {
                 break;
@@ -477,7 +485,7 @@ fn next_sub_poll_timeout(
         return Duration::ZERO;
     }
     let mut wait = IDLE_POLL_CAP
-        .min(cfg.silence_timeout.saturating_sub(rx.elapsed()))
+        .min(cfg.silence_timeout.saturating_sub(session.silence(rx)))
         .min(Duration::from_secs(1).saturating_sub(last_prune.elapsed()));
     if let Some(sent) = last_ping {
         wait = wait.min(cfg.ping_interval.saturating_sub(sent.elapsed()));
@@ -510,10 +518,9 @@ fn next_sub_poll_timeout(
 }
 
 fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut Instant) -> (bool, bool) {
-    WsPoll::prepare_read(ctx.0);
     for _ in 0..MAX_INBOUND_FRAMES_PER_PASS {
-        match ctx.0.read() {
-            Ok(Message::Binary(bytes)) => {
+        match WsPoll::read(ctx.0) {
+            WsRead::Message(Message::Binary(bytes)) => {
                 *rx = Instant::now();
                 let Ok(env) = decode_and_sanitize_envelope(&bytes) else {
                     return (false, false);
@@ -567,9 +574,8 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                 if ctx.2.is_input_pending() {
                     return (true, false);
                 }
-                WsPoll::prepare_read(ctx.0);
             }
-            Ok(Message::Ping(_)) => {
+            WsRead::Message(Message::Ping(_)) => {
                 *rx = Instant::now();
                 ctx.3.dead_link.record_inbound_frame();
                 WsPoll::restore_blocking(ctx.0);
@@ -577,24 +583,26 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                 if ctx.2.is_input_pending() {
                     return (true, false);
                 }
-                WsPoll::prepare_read(ctx.0);
             }
-            Ok(Message::Pong(_)) => {
+            WsRead::Message(Message::Pong(_)) => {
                 *rx = Instant::now();
                 ctx.3.dead_link.record_inbound_frame();
                 if ctx.2.is_input_pending() {
                     return (true, false);
                 }
             }
-            Ok(Message::Frame(_)) => {
+            WsRead::Message(Message::Frame(_)) => {
                 if ctx.2.is_input_pending() {
                     return (true, false);
                 }
             }
-            Err(WsErr::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            WsRead::Empty { part_arrived } => {
+                if part_arrived {
+                    ctx.3.last_part_at = Some(Instant::now());
+                }
                 return (true, true);
             }
-            Ok(Message::Close(_) | Message::Text(_)) | Err(_) => return (false, false),
+            WsRead::Message(Message::Close(_) | Message::Text(_)) | WsRead::Ended => return (false, false),
         }
     }
     (true, false)
@@ -709,6 +717,7 @@ pub(super) fn apply_status(ctx: &mut SubRun<'_>, status: &InputStatus) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
     use std::net::{TcpListener, TcpStream};
     use std::path::PathBuf;
     use std::sync::{Arc, mpsc};
@@ -724,6 +733,7 @@ mod tests {
     use super::*;
     use crate::sync::subscriber::simulated_link::SimulatedLinkRequest;
     use crate::sync::subscriber::{SharedSub, SubscriberMem, enqueue_mem_raw_chunks};
+    use crate::sync::ws_poll::parts::{deliver, hub_frame};
     use crate::sync::{SyncSubscriberAuth, SyncSubscriberConfig};
     use crate::terminal::MirrorInputKind;
     use crate::{OutputWake, Terminal};
@@ -899,6 +909,58 @@ mod tests {
             let mut first = [0; 1];
             assert_eq!(hub.get_mut().read(&mut first).expect("end of stream"), 0);
         }
+    }
+
+    #[test]
+    fn sync_part_of_a_message_ends_the_silence_one_time() {
+        const LIMIT: Duration = Duration::from_secs(6);
+        let dir = tempdir().expect("private cache");
+        let (mut client, mut hub) = loopback_ws_pair();
+        let (mut cache, shared, video, session) = test_sub_ctx(dir.path());
+        let mut ctx = (&mut client, &mut cache, shared.as_ref(), session);
+        let frame = hub_frame(EnvelopePayload::Ping(Ping { seq: 7, sent_at_ms: 9 }));
+        let (first, rest) = frame.split_at(4);
+        let now = Instant::now();
+        let long_ago = now.checked_sub(LIMIT * 2).expect("uptime");
+        let mut rx = long_ago;
+        assert!(ctx.3.silence(rx) > LIMIT);
+
+        deliver(hub.get_mut(), ctx.0, first);
+        assert_eq!(read_inbound(&mut ctx, &video, &mut rx), (true, true));
+        assert!(ctx.3.silence(rx) < LIMIT, "the part must end the silence");
+        let mut cfg = SyncSubscriberConfig::new(
+            "ws://127.0.0.1/sync",
+            SyncSubscriberAuth::bearer("test-token"),
+            dir.path().join("sub.sqlite"),
+            "dev-away",
+            "Away",
+            DeviceRole::Full,
+        );
+        cfg.silence_timeout = LIMIT;
+        let wait = next_sub_poll_timeout(&shared, &cfg, None, rx, now, now, &ctx.3);
+        assert!(!wait.is_zero(), "the loop must sleep until the new limit");
+
+        // A part answers no key: the probe still waits, and the session ends.
+        assert_eq!(rx, long_ago);
+        ctx.3.dead_link.record_input_sent(1, long_ago);
+        ctx.3.dead_link.record_probe_ping_sent(long_ago, LIMIT);
+        ctx.3.last_part_at = None;
+        assert_eq!(read_inbound(&mut ctx, &video, &mut rx), (true, true));
+        assert_eq!(ctx.3.last_part_at, None, "the same part must not count again");
+        deliver(hub.get_mut(), ctx.0, &rest[..1]);
+        assert_eq!(read_inbound(&mut ctx, &video, &mut rx), (true, true));
+        assert!(ctx.3.last_part_at.is_some());
+        assert!(matches!(
+            ctx.3.dead_link.evaluate(Instant::now(), None, None, rx),
+            DeadLinkAction::DeclareDead(_)
+        ));
+
+        deliver(hub.get_mut(), ctx.0, &rest[1..]);
+        assert_eq!(read_inbound(&mut ctx, &video, &mut rx), (true, true));
+        assert!(rx > long_ago);
+        ctx.3.last_part_at = Some(long_ago);
+        assert!(ctx.3.silence(rx) < LIMIT, "a message after the last part must count");
+        assert!(matches!(recv_env(&mut hub), EnvelopePayload::Pong(pong) if pong.seq == 7));
     }
 
     fn gap_delta(base_revision: u64, revision: u64) -> ConversationDelta {
