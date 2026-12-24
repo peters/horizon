@@ -91,3 +91,49 @@ fn short_names_fit_beside_the_count_at_large_text_size() {
                 && s.clip_rect.expand(0.5).contains_rect(Rect::from_min_size(t.pos, t.galley.size())))));
     }
 }
+
+#[test]
+fn a_long_result_of_a_notice_row_ends_with_an_ellipsis() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let long = "failed because the tide gauge at the north pier did not answer in thirty seconds";
+    let label = "Check tide pool sensor readings";
+    for (width, label, result, shortened) in [
+        (936.0, label, long, false),
+        (380.0, label, long, true),
+        (380.0, label, "completed (exit code 0)", false),
+        // A short label gives the rest of its place to the result.
+        (380.0, "Sync", "failed because the gauge did not answer", false),
+    ] {
+        let doc = doc_with_blocks(vec![Block {
+            id: BlockId::new(1),
+            body: BlockBody::ToolRun(vec![ToolCall {
+                name: horizon_conversation::BACKGROUND_NOTICE_TOOL_NAME.to_owned(),
+                argument: label.to_owned(),
+                preview: vec![result.to_owned()],
+            }]),
+        }]);
+        let mut view = ConversationView::new(142);
+        let options = ConversationViewOptions::default();
+        let frame = run_frame_with_events(&test_ctx(), Vec2::new(width, 400.0), vec![], &mut view, &doc, options);
+        let painted = |wanted: &str| {
+            frame
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    Shape::Text(text) if text.galley.text() == wanted => Some((clipped.clip_rect, text)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {wanted}"))
+        };
+        let (clip, text) = painted(result);
+        let right = text.pos.x + text.galley.size().x;
+        assert_eq!(text.galley.elided, shortened, "{width}: {label}: {result}");
+        assert!(right <= clip.max.x + 0.5, "{width}: the text ends at {right}, {clip:?}");
+        let (_, label) = painted(label);
+        assert!(
+            label.pos.x + label.galley.size().x < text.pos.x,
+            "the label is before the result"
+        );
+        assert!(label.galley.size().x > 20.0, "the label stays readable");
+    }
+}
