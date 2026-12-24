@@ -75,9 +75,7 @@ impl VirtualListState {
             .last_layout_inputs
             .is_none_or(|prev| !prev.same_layout_context(&layout_inputs));
         let hide_changed = self.last_hide_trailing_question != hide_trailing_question;
-        let doc_changed = self.synced_revision != Some(doc.revision)
-            || self.synced_history_generation != Some(staged.history_generation)
-            || self.slots.len() != doc.blocks.len();
+        let doc_changed = self.is_document_new(doc);
         let history_extent_changed = self.synced_history.loaded_rows != staged.loaded_rows
             || self.synced_history.effective_unloaded_rows() != staged.effective_unloaded_rows()
             || !self.scrollbar_estimate.matches_layout(layout_inputs);

@@ -139,6 +139,7 @@ impl ConversationView {
         self.virtual_list
             .note_history_paging_supported(options.history_paging_supported);
         self.keep_toggled_tool_runs(doc);
+        self.keep_selection(ui, doc, options);
     }
 
     #[allow(clippy::too_many_arguments)]

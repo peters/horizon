@@ -37,7 +37,7 @@ mod question;
 mod scroll_anim;
 mod scroll_trace;
 mod scrollbar_estimate;
-mod selection;
+pub mod selection;
 pub mod style;
 mod table;
 mod tool_run;

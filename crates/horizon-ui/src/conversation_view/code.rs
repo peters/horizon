@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align, Frame, Layout, Margin, ScrollArea, Sense, Stroke, Ui, Vec2, pos2};
+use egui::{Align, Frame, Label, Layout, Margin, ScrollArea, Sense, Stroke, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, CodeToken, TokenClass};
 
 use crate::overflow_cue::paint_horizontal_overflow_cue;
@@ -187,8 +187,7 @@ fn render_code_header(
                 },
             )
             .galley;
-        let selectable = header_ui.style().interaction.selectable_labels;
-        let _ = super::selection::paint_label(&mut header_ui, &lang_galley, selectable);
+        header_ui.add(Label::new(lang_galley).selectable(false));
     }
     let copied_until_id = ui.make_persistent_id(("conv_code_copied", block_id.line(), node_index));
     let copied = still_copied(ui, copied_until_id);

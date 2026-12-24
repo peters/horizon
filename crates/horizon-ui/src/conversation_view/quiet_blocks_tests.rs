@@ -790,13 +790,13 @@ fn reply_selection_includes_the_last_line_when_dragging_past_its_text_in_either_
                     text: vec![plain("High tide")],
                 },
                 Node::Paragraph(vec![plain("First stop.")]),
-                "High tide\nFirst stop.",
+                "High tide\n\nFirst stop.",
             ),
             (
                 1280.0,
                 Node::Paragraph(vec![plain("High tide")]),
                 Node::Paragraph(vec![super::tests::linked(url, url)]),
-                "High tide\nhttps://example.org/tide",
+                "High tide\n\nhttps://example.org/tide",
             ),
         ] {
             let ctx = test_ctx();

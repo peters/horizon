@@ -10,6 +10,7 @@ use super::{
     IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, find_text_rect, frame, take_writes, wait_for_doc,
 };
 use crate::conversation_composer::copy_event_forwards_ctrl_c;
+use crate::conversation_view::selection::has_selected_text;
 
 fn platform_copy_events(ctx: &egui::Context) -> Vec<Event> {
     let modifiers = if copy_event_forwards_ctrl_c(ctx.os()) {
@@ -18,12 +19,6 @@ fn platform_copy_events(ctx: &egui::Context) -> Vec<Event> {
         Modifiers::MAC_CMD | Modifiers::COMMAND
     };
     vec![Event::ModifiersChanged(modifiers), Event::Copy]
-}
-
-fn has_transcript_selection(ctx: &egui::Context) -> bool {
-    ctx.plugin::<egui::text_selection::LabelSelectionState>()
-        .lock()
-        .has_selection()
 }
 
 fn pointer_button(pos: Pos2, pressed: bool) -> Event {
@@ -77,7 +72,7 @@ fn copy_shortcut_copies_transcript_selection_and_writes_nothing_while_composer_h
     );
     let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(end)]);
     let _ = frame(&ctx, &mut app, vec![pointer_button(end, false)]);
-    assert!(has_transcript_selection(&ctx), "the drag must select transcript text");
+    assert!(has_selected_text(&ctx), "the drag must select transcript text");
     assert!(
         app.panel_render_caches.conversation_composers[&panel_id].has_focus(&ctx),
         "the drag must leave keyboard focus in the composer field"

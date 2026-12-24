@@ -13,7 +13,7 @@ use horizon_core::{
 use crate::conversation_composer::{
     self, AttachmentTileCacheState, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText,
 };
-use crate::conversation_view::style::ViewColumns;
+use crate::conversation_view::{selection::has_selected_text, style::ViewColumns};
 
 /// Smallest composer reservation.
 const MIN_COMPOSER_RESERVATION: f32 = 72.0;
@@ -170,6 +170,7 @@ pub(super) fn show_conversation_composer(
         agent_kind: panel.kind.conversation_agent_kind(),
         agent_state: input.agent_state.composer_agent_state(),
         stop_behind_card: input.stop_behind_card,
+        transcript_selected: has_selected_text(ui.ctx()),
         slash_popup_allowed: input.agent_state.allows_slash_popup() && !model_change_pending,
         process_life: process_life_for_state(input.agent_state),
         remote_fallback: input.remote_fallback,

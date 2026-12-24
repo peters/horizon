@@ -362,6 +362,14 @@ pub struct QuestionReviewAnswer {
     pub answer: String,
 }
 
+impl QuestionReviewAnswer {
+    /// The answer as one line, as the review card shows it.
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!("{}: {}", self.question, self.answer)
+    }
+}
+
 /// One selectable choice inside a [`Question`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionOption {

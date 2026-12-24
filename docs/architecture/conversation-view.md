@@ -3610,42 +3610,83 @@ The conversation view has a text field below the conversation.
 - In a reply, the label of a top-level heading or paragraph uses the full
   text column for selection. A drag can start or end in the space to the
   right of the text on that line. The cursor then goes to the end of that
-  line. A plain click in the extra space beyond the label’s text area
-  clears the selection. The label keeps the same text and line breaks.
+  line. The label keeps the same text and line breaks.
   Only a click on a character of a link can open it.
-- Keep the pointer, text and visible area in screen coordinates when a
-  drag crosses labels. The canvas can move or change scale. The local
-  bottom of the panel can then appear above the pointer, which can add
-  the next line to the selection. For labels away from the pointer,
-  give the selection code the visible area in screen coordinates.
-  Keep the original panel limits for clicks and for drawing text and
-  its selection. See `CONV-20` and `CV-26`.
+- A selection in the transcript is two places in the document
+  (`CONV-257`, `CONV-258`). A place is a block id, a text run in that block
+  and an offset in characters. egui keeps a selection as two labels on the
+  screen, and drops it when one of these labels is not painted. The transcript
+  paints only the rows in view, so a scroll or new text removed the selection.
+  The next `Ctrl+C` then went to the agent as an interrupt. The rules are:
+  - `conversation_view::selection` keeps one selection for each window. It
+    counts the labels of a block as the view paints them.
+  - `horizon_core::block_text_runs` lists the text runs of a block in the same
+    order. `horizon_core::copied_text` makes the copy from the document, so the
+    text in the middle needs no paint and no layout.
+  - The view registers labels only while the primary button is down or while
+    it has a selection. A frame without a selection does no more work.
+  - The copy is the text at the moment when the person released the button.
+    Text that comes later does not change it.
+  - A drag continues when the wheel moves the text at its start out of view.
+  - A second click selects a word and a third click selects a line. A click with
+    `Shift` moves the end.
+  - Only the primary button selects. A drag with another button changes nothing.
+  - A plain click selects nothing, so `Ctrl+C` after it is an interrupt. Before,
+    a copy after a click on text gave the full label.
+  - A press outside the vertical scroll bar and `Esc` end the selection. After
+    typed text, a paste or `Enter`, the selection stays only while it is in
+    view. The person then does other work, and old text out of view must not
+    hold the copy shortcut. The view reads these keys at the start of the pass,
+    because the composer consumes the keys that it handles.
+  - The selection stays with its messages when the document changes
+    (`CONV-262`). A block id is a line number of the terminal log. The agent can
+    clear the log, start again or print the same messages on other lines. The
+    same id can then belong to other text. For each new document, the view finds
+    the two end messages with the search that keeps the scroll position. When it
+    finds both, the selection moves to their new ids.
+  - When an end message is not in the new document, the selection stays only
+    while the document has one or more messages of the document before it. When
+    the id of an end message has other text, the selection stays only while its
+    range still has the selected text. In all other cases the selection ends.
+    Then no other text shows it, and `Ctrl+C` is an interrupt again.
+  - The view does this search only when a new document comes and there is a
+    selection. A frame with the same document does not start it. For streamed
+    output, the search reads the two end messages and the message before each
+    of them. When an end message is not at its id with its text, the search
+    reads each loaded message one time for that document. The release of a page
+    with an end message is such a case. The next document is then cheap again.
+    With 16 older pages (2,901 messages), an optimized build needs less than
+    1 microsecond for a streamed update and 0.3 milliseconds for such a release.
+
+  Limits: new output that replaces all loaded messages at once ends the
+  selection. A new document that has a message equal to an old one can keep the
+  selection until the person types or presses a button. A drag on a touch
+  screen scrolls and does not select. The person cannot select labels that are
+  not text of the reply: the tabs and the key hint of a question card, and the
+  language name of a code block.
+- A copy keeps the marks that give a list and a table their meaning
+  (`CONV-259`). The view paints a list marker and a table line as shapes,
+  so a copy of the labels alone loses them. A list item starts with its number,
+  `- `, `- [x] ` or `- [ ] `, and two spaces for each outer list. A tab
+  is between two cells and a line break is between two rows. An empty line is
+  between two paragraphs. The copy has no marker for an item when the
+  selection starts inside that item or stays in its text.
+- Keep the pointer, text and visible area in the coordinates of the panel layer
+  when a drag crosses labels. The canvas can move or change scale. The
+  selection uses the label in view that is nearest to the pointer, and a label
+  on the same line comes first. Keep the original panel limits for clicks and for
+  drawing text and its selection. See `CONV-20` and `CV-26`.
 - Selected text owns the copy shortcut. While text is selected in the
   transcript or in the field, the copy shortcut copies that text and Horizon
   writes zero bytes to the agent. This rule applies when the field has
   keyboard focus and is empty, and it is the same on a local panel and an
-  away panel. On Linux the copy shortcut is `Ctrl+C`, so `Ctrl+C` interrupts
-  the agent only when no text is selected. On macOS the copy shortcut is
-  `Command+C`, and `Ctrl+C` stays an agent key. A click outside the selected
-  text clears the selection. The check is
-  `copy_shortcut_copies_transcript_selection_and_writes_nothing_while_composer_has_focus`
-  and step CV-26 of the procedure.
-- A selection that goes out of sight keeps the copy shortcut away from the
-  agent (`CONV-257`). egui drops a selection when the text at one of its ends
-  is not painted, for example after a scroll or when new text moves it up. The
-  person did not end that selection. On Linux the next `Ctrl+C` is then a copy
-  that finds no text, not a request to stop the agent. Horizon thus remembers
-  that the person selected text, and it writes zero bytes for each copy
-  shortcut until the person ends the selection. A press of the primary button,
-  `Esc`, typed text, a paste or `Enter` ends it, also when the composer handles
-  that key. After egui dropped the selection, a press of another button also
-  ends it. While the selected text stays in view, the shortcut still copies it.
-  A drag, a double click, a triple click or a click with `Shift` starts the
-  rule, always with the primary button. A drag with another button does not
-  start it, because it can leave an old selection in place. A plain click does
-  not start it, so `Ctrl+C` stays an interrupt when no text was selected. Limits: the shortcut copies nothing after the text is out of sight,
-  and one window has one such memory for all its panels. The checks are the
-  tests in `copy_selection::scrolled_away` and step CV-257 of the procedure.
+  away panel. It also applies when the selected text is out of view. On Linux
+  the copy shortcut is `Ctrl+C`, so `Ctrl+C` interrupts the agent only when no
+  text is selected. On macOS the copy shortcut is
+  `Command+C`, and `Ctrl+C` stays an agent key. The checks are
+  `copy_shortcut_copies_transcript_selection_and_writes_nothing_while_composer_has_focus`,
+  the tests in `copy_selection::scrolled_away`, and steps CV-26 and CV-257 of
+  the procedure.
 - While the composer of a focused agent panel has focus and the Horizon window
   is focused, Horizon reports the panel terminal as focused once on focus
   entry and emits zero repeated `ESC[O` / `ESC[I` focus bytes across frames.
@@ -5523,6 +5564,20 @@ Run `cargo test -p horizon-ui clipped_selection_tests` and
 At 200 % text size, copy a heading and one line in both directions.
 The next line must stay outside the selection at both panel heights.
 Only a click on a link character can send the target to the application.
+
+Run `cargo nextest run -p horizon-ui -p horizon-core -- selection copy_text`
+and [CV-257 to CV-259 and CV-262](../testing/procedures/conversation-view.md).
+`conversation_view::selection::tests::each_painted_word_copies_as_itself` has a
+block of each kind. `each_painted_label_is_a_run_of_its_block` compares all
+labels with the walk of the document, with open and with closed tool calls. It
+fails when the view paints a label that the walk does not know, or the
+opposite. An open run with one background notice is one of its blocks.
+`streamed_text_does_not_search_the_document_for_the_selection` has 3,000 loaded
+messages and gives the limits of the search. Boundary case: a selection
+whose two ends are out of view still copies its full text, and the agent gets no
+byte. Failure case: with no selection, the same shortcut in an empty field gives
+the agent one interrupt. The same result applies when a clear or a new start of
+the agent replaced the document with the selected text (`CONV-262`).
 
 Run `cargo test -p horizon-conversation --test first_paragraph`.
 A prompt keeps a 65th column and its reply stops at column 64.

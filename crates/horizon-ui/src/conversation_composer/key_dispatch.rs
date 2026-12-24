@@ -15,13 +15,12 @@ use horizon_core::{
 
 use super::card_space::key_needs_shown_composer;
 use super::caret_rows::{CaretRows, caret_rows};
-use super::copy_owner::owns_copy_shortcut;
 use super::focus_height::ComposerFrameLayout;
 use super::input::{
     ComposerFrameEvent, active_prompt_suggestion, collect_composer_frame_events, consume_copy_event, consume_key_event,
     consume_leading_whitespace_events, consume_one_key_event, consume_one_text_event, consume_text_event,
-    has_text_selection, insert_newline_at_cursor, is_plain_ctrl_c_modifiers, map_egui_key, set_cursor,
-    set_cursor_to_end,
+    has_label_selection, has_text_selection, insert_newline_at_cursor, is_plain_ctrl_c_modifiers, map_egui_key,
+    set_cursor, set_cursor_to_end,
 };
 use super::prompt_card::permission_option_for_key;
 use super::submit::submit_from_field;
@@ -351,8 +350,8 @@ fn handle_plain_ctrl_c_copy(
     actions: &mut Vec<ComposerAction>,
 ) {
     // A selection owns the copy shortcut. The event stays in the frame so
-    // that egui copies the selected text, and the agent gets no interrupt.
-    if frame_ctx.selection_active || owns_copy_shortcut(ctx) {
+    // that its owner copies the text, and the agent gets no interrupt.
+    if frame_ctx.selection_active || props.transcript_selected || has_label_selection(ctx) {
         return;
     }
     let key_input = KeyInput {

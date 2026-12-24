@@ -1,6 +1,9 @@
+use std::ops::Range;
+
 use egui::scroll_area::ScrollSource;
 use egui::{Align, FontId, Layout, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2};
 use horizon_conversation::{BlockId, ConversationDocument, Node};
+use horizon_core::TextPoint;
 
 use crate::theme;
 use crate::typeface::Weight;
@@ -14,6 +17,7 @@ use super::chrome::lookup_or_layout_status_galley;
 use super::find::{FindPaint, ScrollbarFindMarks, paint_scrollbar_find_marks};
 use super::frame;
 use super::inline::GalleyPool;
+use super::selection;
 use super::style::{ConversationMetrics, muted_text};
 use super::top_status::{TopStatus, TopStatusInput, top_status};
 use super::unfound_guess::only_unfound_guesses;
@@ -160,7 +164,7 @@ impl ConversationView {
                     scroll_override,
                 );
                 prime_find_paint(find_paint.as_deref_mut(), scroll_rect, metrics.body_size);
-                scroll.show_viewport(ui, |ui, viewport| {
+                let scroll_out = scroll.show_viewport(ui, |ui, viewport| {
                     let vp = self.render_visible_viewport(
                         ui,
                         viewport,
@@ -184,7 +188,9 @@ impl ConversationView {
                         loading_row_rect = vp.loading_row_rect;
                     }
                     self.reconcile_post_viewport_scroll_intent(ui, rects);
-                })
+                });
+                self.finish_selection(ui, doc, options, scroll_out.id);
+                scroll_out
             },
         );
 
@@ -216,6 +222,45 @@ impl ConversationView {
         }
     }
 
+    fn finish_selection(
+        &self,
+        ui: &Ui,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        scroll_area: egui::Id,
+    ) {
+        selection::finish_view(ui, |range| self.text_in(range, doc, options));
+        if vertical_scrollbar_interacted(ui, scroll_area) {
+            selection::keep_for_this_press(ui);
+        }
+    }
+
+    /// The selection follows its messages into the next document, and ends when they are gone.
+    pub(super) fn keep_selection(&self, ui: &Ui, doc: &ConversationDocument, options: ConversationViewOptions) {
+        if !self.virtual_list.is_document_new(doc) {
+            return;
+        }
+        selection::change_document(ui, self.text_view(), |range, selected| {
+            let ends = [range.start.block, range.end.block];
+            self.virtual_list.selection_successors(ends, doc, || {
+                let text = self.text_in(range, doc, options);
+                // The document can hold only a part of the range.
+                selected
+                    .is_none_or(|selected| text.contains(selected) || (!text.is_empty() && selected.contains(&text)))
+            })
+        });
+    }
+
+    fn text_in(&self, range: Range<TextPoint>, doc: &ConversationDocument, options: ConversationViewOptions) -> String {
+        horizon_core::copied_text(doc, range, options.lane_rows, |block| {
+            self.is_tool_run_drawn_expanded(block, options.expand_tool_runs_by_default)
+        })
+    }
+
+    fn text_view(&self) -> egui::Id {
+        egui::Id::unique(("horizon_conv_text", self.id_salt))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_visible_viewport(
         &mut self,
@@ -233,6 +278,7 @@ impl ConversationView {
         actions: &mut Vec<ConversationAction>,
         mut find_paint: Option<&mut FindPaint<'_>>,
     ) -> ViewportRenderOutcome {
+        selection::begin_view(ui, self.text_view());
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let top_reserve = self.virtual_list.top_reserve_height();
         let loaded_height = self.virtual_list.loaded_height();
@@ -465,7 +511,9 @@ impl ConversationView {
                     actions,
                     find: find_paint.as_deref_mut(),
                 };
+                selection::begin_block(ui, block.id);
                 render_block(ui, block, &mut render_ctx);
+                selection::finish_block(ui);
                 if let Some(fp) = find_paint {
                     fp.finish_block();
                 }
