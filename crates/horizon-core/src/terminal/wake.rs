@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::time::Instant;
 
 static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -26,6 +27,21 @@ pub(crate) type SyncWakeFn = Arc<dyn Fn() + Send + Sync>;
 const UNREAD: u8 = 1;
 const DRAW_ON_EVENT: u8 = 2;
 
+/// The inputs of a person or a program that went to the process.
+struct Inputs {
+    count: u64,
+    last_at: Instant,
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            last_at: Instant::now(),
+        }
+    }
+}
+
 /// The reader and the event source set one bit each. Whichever sets the
 /// second bit asks for the frame, once, even if the event arrived first.
 #[derive(Default)]
@@ -34,7 +50,7 @@ pub(crate) struct OutputWakeState {
     events: AtomicU8,
     generation: AtomicU64,
     exports: AtomicU64,
-    inputs: Mutex<u64>,
+    inputs: Mutex<Inputs>,
     callback: OnceLock<OutputWake>,
     has_sync_wake: AtomicBool,
     sync_dirty: AtomicBool,
@@ -86,7 +102,13 @@ impl OutputWakeState {
     /// How many inputs of a person or a program went to the process. Protocol replies, focus reports and pointer
     /// motion do not count, because they are not text in an input field.
     pub(crate) fn input_count(&self) -> u64 {
-        *self.inputs.lock().unwrap_or_else(PoisonError::into_inner)
+        self.inputs.lock().unwrap_or_else(PoisonError::into_inner).count
+    }
+
+    /// When the last counted input went to the process, see [`Self::input_count`]. The start of this terminal counts as
+    /// one, because its process can be older and can have an input from directly before.
+    pub(crate) fn last_input_at(&self) -> Instant {
+        self.inputs.lock().unwrap_or_else(PoisonError::into_inner).last_at
     }
 
     /// Send one input and count it. With `expected`, `send` runs only while no input was counted after that count.
@@ -95,12 +117,13 @@ impl OutputWakeState {
     /// The lock stays held during `send`, so no other counted input can go between the check and the send. `send`
     /// must not block and must not count another input.
     pub(crate) fn count_input(&self, expected: Option<u64>, send: impl FnOnce() -> bool) -> Option<u64> {
-        let mut count = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
-        if expected.is_some_and(|expected| expected != *count) || !send() {
+        let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
+        if expected.is_some_and(|expected| expected != inputs.count) || !send() {
             return None;
         }
-        *count = count.wrapping_add(1);
-        Some(*count)
+        inputs.count = inputs.count.wrapping_add(1);
+        inputs.last_at = Instant::now();
+        Some(inputs.count)
     }
 
     pub(crate) fn record_export(&self) {
@@ -167,6 +190,7 @@ impl super::Terminal {
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
 
     use super::{OutputWake, OutputWakeState, Wake};
 
@@ -175,9 +199,12 @@ mod tests {
         let state = OutputWakeState::default();
         let typed = state.count_input(None, || true).expect("the text is sent");
         assert_eq!(state.input_count(), typed);
+        let typed_at = state.last_input_at();
 
         let enter = state.count_input(Some(typed), || true).expect("nothing came between");
         assert_eq!(enter, typed + 1);
+        let entered_at = state.last_input_at();
+        assert!(entered_at >= typed_at);
 
         let mut sent = false;
         let late = state.count_input(Some(typed), || {
@@ -187,13 +214,18 @@ mod tests {
         assert_eq!(late, None);
         assert!(!sent, "the guarded input must not reach the process");
         assert_eq!(state.input_count(), enter);
+        assert_eq!(state.last_input_at(), entered_at);
     }
 
     #[test]
     fn an_input_that_was_not_sent_does_not_count() {
+        let before = Instant::now();
         let state = OutputWakeState::default();
+        let started = state.last_input_at();
+        assert!(started >= before);
         assert_eq!(state.count_input(None, || false), None);
         assert_eq!(state.input_count(), 0);
+        assert_eq!(state.last_input_at(), started);
     }
 
     fn counting_wake() -> (Arc<AtomicUsize>, OutputWake) {

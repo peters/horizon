@@ -7,17 +7,17 @@
 //! A wrong Enter can approve an action of the agent. So the Enter goes out only when the home knows all of this
 //! directly before the write:
 //!
-//! - the input field shows exactly the text that this input typed;
+//! - the input field shows exactly the text that this input typed, or the one [`placeholder`] that stands for it;
 //! - no prompt, question or overlay opened since;
 //! - the same program still runs in the same terminal;
 //! - nobody else wrote to the terminal since.
 //!
 //! When one of these is not known, no Enter goes out and the result says that the text stands in the field.
 //!
-//! Some messages cannot give this proof, for example a long paste that the agent folds into a placeholder. For these the
-//! home types nothing and answers [`InputOutcome::SubmitUnavailable`], and the device sends two inputs. Some panels never
-//! give it. Each question costs the device the wait for an answer, so [`InputOutcome::SubmitUnsupported`] tells it not to
-//! ask again for this panel.
+//! Some messages cannot give this proof, for example a long line that the agent folds into a placeholder without a count.
+//! For these the home types nothing and answers [`InputOutcome::SubmitUnavailable`], and the device sends two inputs.
+//! Some panels never give it. Each question costs the device the wait for an answer, so
+//! [`InputOutcome::SubmitUnsupported`] tells it not to ask again for this panel.
 
 use std::time::{Duration, Instant};
 
@@ -29,13 +29,17 @@ use horizon_conversation::{AgentKind, QuestionCardForm};
 use horizon_sync_protocol::{ClientInput, ClientInputPayload, InputOutcome, effective_client_input_ttl_ms};
 
 use super::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL, Look};
-use super::{HeldPanelInputs, PanelInputEvaluation, message_guard};
+use super::{HeldPanelInputs, PanelInputEvaluation, message_guard, placeholder};
 use crate::sync::SyncPanelRegistration;
 use crate::sync::conversation::agent_kind_from_sync_panel;
 use crate::{PanelAgentState, SYNC_PROMPT_LABEL_INPUT, SyncTerminalHandle, field_text_matches_sent};
 
 /// Time between two looks at a field that does not show the text yet.
 pub(super) const LOOK_INTERVAL: Duration = Duration::from_millis(50);
+/// An agent shows an input within this time. Until then its field can look empty with a text of somebody in it.
+const DRAW_TIME: Duration = Duration::from_secs(1);
+/// An agent reads a picture before it shows it, so this takes longer.
+const PICTURE_LOAD_TIME: Duration = Duration::from_secs(10);
 /// A field that does not show a paste after this time shows something else.
 const FIELD_SHOW_TIME: Duration = Duration::from_secs(5);
 /// Time for the result on its way. An Enter at the very end of the life of an input would submit a message that its
@@ -65,6 +69,8 @@ pub(super) struct TypedMessage {
     terminal: SyncTerminalHandle,
     kind: AgentKind,
     text: String,
+    /// Nothing stood in the field directly before this text, so a placeholder there can only be this text.
+    was_empty: bool,
     /// The number of inputs of the terminal with this text as the last one.
     typed: u64,
     /// The notice of an agent that waits for a message. Any other prompt opened after the text.
@@ -191,13 +197,15 @@ fn start(
             detail: Some(ALREADY_TYPED.to_owned()),
         });
     }
-    if !is_provable(text, unfolded, terminal.screen_size())
-        || (text.contains('\n') && !terminal.takes_bracketed_paste())
-    {
-        return Err(Untyped::unavailable(NO_PROOF_TEXT));
-    }
+    let shown = expected_form(kind, text, unfolded, terminal.screen_size())
+        .filter(|_| !text.contains('\n') || terminal.takes_bracketed_paste())
+        .ok_or_else(|| Untyped::unavailable(NO_PROOF_TEXT))?;
     if let Some(refusal) = refusal {
         return Err(refusal);
+    }
+    let was_empty = *guarded_field == AgentInputField::Empty && is_drawn(terminal, now, shown.draw_time());
+    if shown != Shown::Text && !was_empty {
+        return Err(Untyped::unavailable(NO_PROOF_TEXT));
     }
     let Some(typed) = terminal.write_input_if_untouched(count, bytes) else {
         return Err(if terminal.is_live() {
@@ -213,11 +221,12 @@ fn start(
         terminal: terminal.clone(),
         kind,
         text: text.to_owned(),
+        was_empty,
         typed,
         prompt_id: prompt.map(|prompt| prompt.prompt_id.clone()),
         questions_waited: matches!(state, PanelAgentState::QuestionOpen(_)),
         not_before: now + PROMPT_SUBMIT_ENTER_DELAY,
-        until: now + life.min(FIELD_SHOW_TIME),
+        until: now + life.min(shown.show_time()),
         seen: None,
     })
 }
@@ -251,7 +260,7 @@ impl TypedMessage {
         if self.is_prompt_after_text(state) {
             return without_enter(PROMPT_OPENED);
         }
-        if !takes_message(kind, state) || !shows(&field, &self.text) {
+        if !takes_message(kind, state) || !self.stands_in(&field) {
             self.seen = Some(output);
             return self.look_again(now + LOOK_INTERVAL);
         }
@@ -275,6 +284,11 @@ impl TypedMessage {
             .as_ref()
             .is_some_and(|terminal| terminal.output_wake.instance_id() == self.terminal.output_wake.instance_id());
         same && self.terminal.is_live()
+    }
+
+    fn stands_in(&self, field: &AgentInputField) -> bool {
+        let is_folded_text = |shown: &str| placeholder::stands_for(self.kind, shown, &self.text);
+        shows(field, &self.text) || (self.was_empty && field.text().is_some_and(is_folded_text))
     }
 
     /// Something that reads an Enter as an answer is open now. The questions of Codex that waited before the text leave
@@ -332,6 +346,39 @@ fn shows(field: &AgentInputField, text: &str) -> bool {
     field.text().is_some_and(|shown| field_text_matches_sent(text, shown))
 }
 
+/// The screen shows every input that anybody sent before `now`.
+fn is_drawn(terminal: &SyncTerminalHandle, now: Instant, draw_time: Duration) -> bool {
+    now.saturating_duration_since(terminal.last_input_at()) >= draw_time
+}
+
+/// How an input field shows a paste.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    Text,
+    /// One [`placeholder`] with the count of a long text.
+    Placeholder,
+    /// One [`placeholder`] for each picture, or the text.
+    Pictures,
+}
+
+impl Shown {
+    /// The time without an input before the paste. After it, an empty field is empty.
+    const fn draw_time(self) -> Duration {
+        match self {
+            Self::Text | Self::Placeholder => DRAW_TIME,
+            Self::Pictures => PICTURE_LOAD_TIME,
+        }
+    }
+
+    /// The longest wait until the field shows the paste.
+    const fn show_time(self) -> Duration {
+        match self {
+            Self::Text | Self::Placeholder => FIELD_SHOW_TIME,
+            Self::Pictures => PICTURE_LOAD_TIME,
+        }
+    }
+}
+
 /// The longest paste that an agent shows as it is.
 #[derive(Clone, Copy)]
 struct UnfoldedPaste {
@@ -341,9 +388,9 @@ struct UnfoldedPaste {
     keeps_paths_before_words: bool,
 }
 
-/// The longest paste that the input field of `kind` shows as it is. The agent folds a longer one into a placeholder
-/// such as `[Pasted text #1 +5 lines]`, which does not prove the text behind it. `None`: the home cannot read a text in
-/// the input field of this agent. Grok draws a frame around its field as soon as a text stands in it.
+/// The longest paste that the input field of `kind` shows as it is. The agent folds a longer one into a [`placeholder`].
+/// `None`: the home cannot read a text in the input field of this agent. Grok draws a frame around its field as soon as a
+/// text stands in it.
 const fn unfolded_paste(kind: AgentKind) -> Option<UnfoldedPaste> {
     let (characters, line_breaks, keeps_paths_before_words) = match kind {
         AgentKind::Codex => (1000, usize::MAX, true),
@@ -358,22 +405,39 @@ const fn unfolded_paste(kind: AgentKind) -> Option<UnfoldedPaste> {
     })
 }
 
-/// Whether the input field will show `text` as it is. Two wrong answers have a different price: a wrong "no" costs a
-/// second input, and a wrong "yes" leaves a text without its Enter. Neither one can cause a wrong Enter, because the
-/// comparison with the field decides about that. So a doubt gives "no".
-fn is_provable(text: &str, unfolded: UnfoldedPaste, (rows, columns): (usize, usize)) -> bool {
+/// How the input field will show `text`. `None`: not in a form that proves the text.
+///
+/// Two wrong answers have a different price: a wrong `None` costs a second input, and a wrong form leaves a text without
+/// its Enter. Neither one can cause a wrong Enter, because the look at the field decides about that. So a doubt gives
+/// `None`.
+fn expected_form(
+    kind: AgentKind,
+    text: &str,
+    unfolded: UnfoldedPaste,
+    (rows, columns): (usize, usize),
+) -> Option<Shown> {
     let message = text.trim();
+    let has_only_pictures = placeholder::pictures(kind, text).is_some();
     let words = if unfolded.keeps_paths_before_words {
         words_behind_files(message)
     } else {
         message
     };
-    text.chars().count() <= unfolded.characters
-        && text.matches('\n').count() <= unfolded.line_breaks
-        && text.chars().all(|c| c == '\n' || is_shown_alone(c))
-        && !has_own_meaning(message)
-        && !names_a_picture(words)
-        && rows_of(text, columns * 3 / 4) <= rows / 3
+    if has_own_meaning(message) || (names_a_picture(words) && !has_only_pictures) {
+        return None;
+    }
+    if text.chars().count() > unfolded.characters || text.matches('\n').count() > unfolded.line_breaks {
+        // An agent can drop a control character before it counts.
+        let is_plain = text.chars().all(|c| matches!(c, '\n' | '\t') || !c.is_control());
+        let is_counted = text == message && is_plain && placeholder::count(kind, text).is_some();
+        return (is_counted && !has_only_pictures).then_some(Shown::Placeholder);
+    }
+    let is_shown = text.chars().all(|c| c == '\n' || is_shown_alone(c)) && rows_of(text, columns * 3 / 4) <= rows / 3;
+    is_shown.then_some(if has_only_pictures {
+        Shown::Pictures
+    } else {
+        Shown::Text
+    })
 }
 
 /// The agent reads more than plain text in it: a command, a mode, the end of a line, or an open list of names or skills
@@ -388,9 +452,8 @@ fn has_own_meaning(text: &str) -> bool {
 
 /// The agent can turn the path of a picture into the picture, and then its field does not show the path.
 fn names_a_picture(text: &str) -> bool {
-    const PICTURES: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
     let lower = text.to_ascii_lowercase();
-    PICTURES.iter().any(|ending| lower.contains(ending))
+    placeholder::PICTURE_ENDINGS.iter().any(|ending| lower.contains(ending))
 }
 
 /// The words of a message with files. An away device writes the path of each file in single quotes before the words.
@@ -436,8 +499,12 @@ mod tests {
 
     const SIZE: (usize, usize) = (60, 200);
 
+    fn form_in(kind: AgentKind, text: &str, size: (usize, usize)) -> Option<Shown> {
+        unfolded_paste(kind).and_then(|unfolded| expected_form(kind, text, unfolded, size))
+    }
+
     fn is_provable_in(kind: AgentKind, text: &str, size: (usize, usize)) -> bool {
-        unfolded_paste(kind).is_some_and(|unfolded| is_provable(text, unfolded, size))
+        form_in(kind, text, size).is_some()
     }
 
     #[test]
@@ -452,15 +519,62 @@ mod tests {
         ] {
             assert!(is_provable_in(AgentKind::Claude, text, SIZE), "{text:?}");
         }
-        assert!(is_provable_in(AgentKind::Codex, &"a".repeat(1000), SIZE));
-        assert!(!is_provable_in(AgentKind::Codex, &"a".repeat(1001), SIZE));
+        assert_eq!(form_in(AgentKind::Codex, &"a".repeat(1000), SIZE), Some(Shown::Text));
         for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
             assert!(!is_provable_in(kind, "Check the parcel", SIZE), "{kind:?}");
         }
     }
 
     #[test]
-    fn sync_path_of_a_picture_is_provable_only_with_words_behind_it() {
+    fn sync_long_text_is_provable_only_when_its_placeholder_has_a_count() {
+        let line = "parcel ".repeat(143);
+        let long = line.trim_end();
+        assert_eq!(long.len(), 1000);
+        let two_lines = format!("{long}\nand its weight");
+        for (kind, text) in [
+            (AgentKind::Codex, format!("{long}s")),
+            (AgentKind::Codex, two_lines.clone()),
+            (AgentKind::Codex, format!("{long} \u{1f469}\u{200d}\u{1f680}")),
+            (AgentKind::Codex, format!("{long}\twith a tab")),
+            (AgentKind::Codex, format!("'/home/sample/first.png' {long}")),
+            (AgentKind::Claude, two_lines.clone()),
+            (AgentKind::Claude, "one\ntwo\n\nfour".to_owned()),
+            (
+                AgentKind::Claude,
+                "'/home/sample/first.png' one\ntwo\nthree\nfour".to_owned(),
+            ),
+        ] {
+            // The placeholder needs one row, so the size of the terminal has no part in it.
+            for size in [SIZE, (10, 40)] {
+                assert_eq!(
+                    form_in(kind, &text, size),
+                    Some(Shown::Placeholder),
+                    "{kind:?} {text:?}"
+                );
+            }
+        }
+        for (kind, text) in [
+            (AgentKind::Claude, long.to_owned()),
+            (AgentKind::Agy, long.to_owned()),
+            (AgentKind::Agy, two_lines.clone()),
+            (AgentKind::Codex, format!("{two_lines}\n")),
+            (AgentKind::Codex, format!(" {two_lines}")),
+            (AgentKind::Codex, format!("{two_lines}\r")),
+            (AgentKind::Codex, format!("{two_lines}\u{85}.")),
+            (AgentKind::Codex, format!("/{two_lines}")),
+            (AgentKind::Codex, format!("{two_lines} @parcels")),
+            (AgentKind::Codex, format!("{two_lines} in /home/sample/first.png now")),
+            (
+                AgentKind::Claude,
+                "'/home/sample/first.png'\none\ntwo\nthree".to_owned(),
+            ),
+        ] {
+            assert_eq!(form_in(kind, &text, SIZE), None, "{kind:?} {text:?}");
+        }
+    }
+
+    #[test]
+    fn sync_path_of_a_picture_is_provable_before_words_or_without_other_text() {
         let one = "'/home/sample/inbox/first.png'";
         let two = "'/home/sample/inbox/second.JPG'";
         for text in [
@@ -472,10 +586,22 @@ mod tests {
             assert!(is_provable_in(AgentKind::Codex, &text, SIZE), "{text:?}");
             assert!(!is_provable_in(AgentKind::Agy, &text, SIZE), "{text:?}");
         }
+        for text in [one.to_owned(), format!("{one} {two}")] {
+            assert_eq!(
+                form_in(AgentKind::Claude, &text, SIZE),
+                Some(Shown::Pictures),
+                "{text:?}"
+            );
+            assert_eq!(
+                form_in(AgentKind::Codex, &text, SIZE),
+                Some(Shown::Pictures),
+                "{text:?}"
+            );
+            assert!(!is_provable_in(AgentKind::Agy, &text, SIZE), "{text:?}");
+        }
         for text in [
-            one.to_owned(),
+            [one; 40].join(" "),
             format!("{one} "),
-            format!("{one} {two}"),
             format!("{one} '/home/sample/inbox/list.pdf'"),
             format!("{one}\nCheck the picture"),
             format!("{one} \nCheck the picture"),

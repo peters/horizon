@@ -373,7 +373,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
   `horizon-sync-pub` thread. In `sync/publisher/panel_input/`, `message_guard.rs` owns the
   check of a message against the live screen, `text_submit.rs` owns a message that comes with
-  its Enter in one input, and `delayed_enter.rs` owns the one bounded list of the texts that
+  its Enter in one input, `placeholder.rs` compares the placeholder of a long paste or of a
+  picture with its text, and `delayed_enter.rs` owns the one bounded list of the texts that
   wait for their Enter. `sync/discover.rs` and `sync/discover/probe.rs` own
   bounded `tailscale status --json` peer parsing, concurrent `/sync/probe`
   checks, and the non-blocking `SyncHomeDiscovery` worker handle.

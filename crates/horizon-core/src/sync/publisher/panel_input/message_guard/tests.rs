@@ -22,6 +22,7 @@ macro_rules! screen {
 
 mod enter_list;
 mod permission;
+mod placeholder;
 mod submit;
 
 /// Three options with the cursor on the first one. `4` is the own-answer row.

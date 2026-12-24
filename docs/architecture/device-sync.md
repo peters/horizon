@@ -2350,8 +2350,9 @@ Enter:
   of 250 ms (`PROMPT_SUBMIT_ENTER_DELAY`).
 - A wrong Enter can approve an action of the agent. The home writes the Enter
   only when it knows these four facts directly before the write:
-  1. The input field shows exactly the text of this input. Only white space can
-     be different, because the agent wraps the text.
+  1. The input field shows exactly the text of this input, or the one placeholder
+     that stands for it. Only the white space of a text can be different, because
+     the agent wraps it.
   2. No prompt, question or overlay opened after the text.
   3. The same program runs in the same terminal.
   4. No other input went to the terminal after the text. The terminal counts the
@@ -2388,6 +2389,37 @@ Enter:
   delivered. The hub gives such a home no marked input, and the device gets
   `SubmitUnsupported`. A device without the mark keeps its two inputs.
 
+**A long text as a placeholder.** An agent shows a long paste as one placeholder,
+for example `[Pasted text #1 +7 lines]` in Claude Code and
+`[Pasted Content 1100 chars]` in Codex. For Codex a long text has more than 1000
+characters. For Claude Code it has more than 800 characters or more than two line
+breaks. The field then does not show the text, so a comparison with the text
+proves nothing. The home accepts the placeholder as this text only when these
+conditions are true (`panel_input/placeholder.rs`):
+
+- The field was empty directly before the paste. The terminal got no other input
+  in the second before it. An agent needs time to draw an input, and until then
+  its field can look empty. The start of the home counts as an input, because an
+  agent can be older than the home.
+- No other input went to the terminal after the paste. This is the fourth fact
+  above.
+- The field shows one placeholder and nothing else. The number in it is the count
+  of the text: the line breaks for Claude Code, the characters for Codex.
+
+The first two conditions show that the placeholder is this paste. The number
+shows that the agent got the full text. When the home cannot know the first
+condition, or when the placeholder has no number, the home does not type the text.
+
+**Pictures without words.** An away device writes a message with files as the
+quoted paths of the files. For a message with nothing but pictures, Claude Code
+shows `[Image #1] [Image #2]`, one placeholder for each path. Codex shows the
+placeholder for one path, and the text for more than one path. The home accepts
+the exact text, or as many placeholders as the message has paths and nothing else.
+The number in the placeholder is a counter of the agent, so it shows nothing about
+the picture. An agent also reads a picture before it shows it. So the terminal must
+get no other input in the 10 seconds before this paste, and the home waits up to 10
+seconds for the placeholders.
+
 **Programs and texts without a proof.** The home answers before it types. The
 device waits for each such answer. So the home tells the device when the
 answer is the same for each message of a panel.
@@ -2400,34 +2432,43 @@ answer is the same for each message of a panel.
 
 `SubmitUnavailable` is the answer for one message in these cases:
 
-- A paste that the agent can fold into a placeholder. For Codex this is a text of
-  more than 1000 characters. For Claude Code it is more than 800 characters or
-  more than two line breaks. For Agy it is more than 200 characters or one line
-  break.
+- A long text whose placeholder has no number. In Claude Code this is one line of
+  more than 800 characters. For Agy the home uses the same answer for a text of
+  more than 200 characters or with a line break.
+- A long text less than one second after an earlier input of the terminal, or
+  pictures without words less than 10 seconds after it.
+- A long text with white space at its start or end, or with a control character.
 - A text with a meaning of its own: a command, a `!` or `#` mode, or an open name
   after `@`.
-- A text with the path of a picture. Codex and Claude Code have one exception:
-  quoted paths at the start, with words behind them on the same line. An away
-  device writes a message with files in this form, and the two programs keep it
-  as text. They can show a path alone as a picture.
-- A character that the terminal can join with its neighbor or change.
-- A text that needs more than one third of the rows of the terminal.
+- A text with the path of a picture. Codex and Claude Code have two exceptions.
+  The first one is quoted paths at the start, with words behind them on the same
+  line. The two programs keep this form as text. The second one is pictures
+  without words.
+- A shorter text with a character that the terminal can join with its neighbor or
+  change.
+- A shorter text that needs more than one third of the rows of the terminal.
 - A text with a line break for a program that did not ask for bracketed paste.
 - A hook prompt that waits for an answer.
 - An input field that the home cannot read at this moment.
 
-The values for Codex and Claude Code come from the real programs, versions 0.180.0
-and 2.1.357. The value for Agy is a careful one without such a test. A placeholder
-does not prove the text behind it, so the home does not accept it as the text.
+The values and the placeholders for Codex and Claude Code come from the real
+programs, versions 0.180.0 and 2.1.357. The value for Agy is a careful one without
+such a test.
 
 **Limits.** A prompt can open after the last look of the home and before the agent
 reads the Enter. An agent can end its turn between the text and the Enter. The new
 notice of the idle agent then looks like a new prompt, and the home writes no Enter.
 When the home stops between the text and the Enter, the text stays in the field.
-The repeat of the input finds the text there and gives `NotSubmitted`. When the
-home stops after the Enter and before the result, the repeat types the message a
-second time, as before this decision. The mirror of a desktop still sends two
-inputs.
+The repeat of the input finds the text there and gives `NotSubmitted`. For a long
+text it finds a placeholder that can also be a paste of a person. The home then
+types nothing and gives `Refused`. When the home stops after the Enter and before
+the result, the repeat types the message a second time, as before this decision.
+
+An agent that does not draw for more than one second can hide a paste of a person
+from the home. If that paste has the same count as the long text of the device, the
+home can take one placeholder for the other. The Enter then sends the two texts.
+The same is possible for a picture that the agent reads for more than 10 seconds.
+The mirror of a desktop still sends two inputs.
 
 ### 32. Dead and silent links on command (`SYNC-185`)
 
@@ -2968,7 +3009,7 @@ Run `cargo nextest run -p horizon-hub -E 'test(board_delivery::) + test(a_newer_
 
 ### A message and its Enter in one input (`SYNC-183`)
 
-Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- submit enter longest_welcome`
+Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- submit enter placeholder longest_welcome`
 and the scenario for one input in
 [the publisher procedure](../testing/procedures/sync-publisher-v2.md).
 
@@ -2978,6 +3019,23 @@ and the scenario for one input in
   repeat after the reconnect gives `Delivered` and types nothing.
   `sync_submitted_message_gets_its_enter_on_recorded_screens` uses the recorded
   screens of Claude Code, Codex and Agy.
+- Long text: `sync_long_message_gets_its_enter_behind_the_placeholder_with_its_count`
+  uses the recorded placeholders of Claude Code and Codex.
+  `sync_long_message_gets_its_enter_above_a_wrapped_status_line` puts the placeholder
+  of Codex on a recorded screen that is 60 columns wide. With another number, a
+  second placeholder or a word beside it,
+  `sync_long_message_stays_without_its_enter_behind_another_placeholder` shows no
+  Enter. `sync_long_message_goes_only_into_an_empty_input_field` and
+  `sync_long_message_waits_until_an_earlier_input_is_on_the_screen` cover the time
+  before the paste. `sync_long_message_loses_its_enter_to_a_change_after_the_text`
+  covers the time after it.
+- Pictures without words:
+  `sync_pictures_without_words_get_their_enter_behind_one_placeholder_each`,
+  `sync_pictures_without_words_stay_without_their_enter_behind_another_field` and
+  `sync_pictures_without_words_wait_until_an_earlier_picture_is_on_the_screen`
+  use the recorded placeholders of the same two programs.
+  `sync_pictures_without_words_wait_after_the_start_of_the_terminal` shows that the
+  start of the home counts as an input.
 - No wrong Enter: `sync_submitted_enter_never_reaches_a_prompt_that_opened_after_the_text`,
   `sync_submitted_enter_waits_for_no_prompt_that_only_the_hook_knows`,
   `sync_submitted_enter_stays_out_after_an_input_of_somebody_else`,
@@ -2989,9 +3047,10 @@ and the scenario for one input in
   `sync_prompt_reply_reports_delivered_only_after_its_enter` and
   `pending_prompt_submit_drops_when_prompt_resolves_before_due` cover the prompt
   reply.
-- No proof: `sync_program_without_a_readable_field_gets_no_submitted_message` and
+- No proof: `sync_program_without_a_readable_field_gets_no_submitted_message`,
   `sync_text_that_the_field_would_not_show_as_it_is_goes_back_before_it_is_typed`
-  show that the home types nothing.
+  and `sync_long_message_without_a_count_goes_back_before_it_is_typed` show that
+  the home types nothing.
 - Repeats: `sync_repeat_of_a_text_that_waits_for_its_enter_is_not_typed_again` and
   `sync_submitted_message_is_not_typed_a_second_time_into_a_field_that_shows_it`.
 - Older peers: `sync_hub_sends_a_message_with_its_enter_only_to_a_home_that_submits_it`.
