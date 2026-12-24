@@ -116,18 +116,20 @@ fn sync_refused_message_with_its_enter_comes_back_with_the_reason_of_the_home() 
 fn sync_message_that_can_stand_in_the_terminal_never_comes_back_and_is_never_sent_again() {
     let mut pair = ready_pair();
     slow_link(&mut pair);
-    for (result, words) in [
+    for (text, result, words) in [
         (
+            "North",
             SyncSubmitResult::NotSubmitted("somebody typed in the terminal".into()),
             "Not submitted: somebody typed in the terminal. Check the terminal before sending again.",
         ),
         (
+            "East",
             SyncSubmitResult::NotSubmitted(String::new()),
             "Not submitted. Check the terminal before sending again.",
         ),
-        (SyncSubmitResult::Unknown, UNKNOWN),
+        ("South", SyncSubmitResult::Unknown, UNKNOWN),
     ] {
-        let message = sent_message(&mut pair, "North");
+        let message = sent_message(&mut pair, text);
         let sent = sent_inputs(&pair);
         end(&mut pair, message, &result);
         assert_eq!(composer(&pair).submit_error(), Some(words));
@@ -138,7 +140,7 @@ fn sync_message_that_can_stand_in_the_terminal_never_comes_back_and_is_never_sen
     assert_eq!(
         composer(&pair).history.len(),
         3,
-        "the text stays in the history of the field"
+        "each text stays in the history of the field"
     );
 }
 
@@ -146,7 +148,7 @@ fn sync_message_that_can_stand_in_the_terminal_never_comes_back_and_is_never_sen
 fn sync_message_that_the_home_cannot_submit_goes_one_time_as_two_inputs() {
     let mut pair = ready_pair();
     slow_link(&mut pair);
-    let message = sent_message(&mut pair, "/status");
+    let message = sent_message(&mut pair, "North");
     end(&mut pair, message, &SyncSubmitResult::TwoInputs);
     assert_eq!(composer(&pair).submit_error(), None);
     assert!(composer(&pair).deliveries.waiting());
