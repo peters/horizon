@@ -642,8 +642,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     inbound board action execution and away-side dispatch in `sync/actions/`
     (`mod.rs`, `board.rs` for remote workspace and panel create/rename/move/close
     actions, `machines.rs` for non-secret home machine publishing and remote
-    open, `fit_lease.rs` for 300-second Fit-to-This-Device resize leases, and
-    `tests.rs`), off-UI-thread away discovery, pairing redemption, multi-home
+    open, `fit_lease.rs` for 300-second Fit-to-This-Device resize leases,
+    `model_switch.rs` for the model change of an agent, and `tests.rs`). The home
+    side of a model change is in `model_switch.rs`, `model_switch/live_line.rs` and
+    `model_switch/settings.rs`. The away side, which sends the action and settles its
+    answer, is in `model_switch/away.rs`.
+    The module also handles off-UI-thread away discovery, pairing redemption, multi-home
     switching, and per-home unpairing in `sync/away_ctrl.rs`, and focused unit
     tests in `sync/tests.rs` and `sync/tests/`.
     `sync/ui.rs` owns shared Device Sync UI models, the origin and
