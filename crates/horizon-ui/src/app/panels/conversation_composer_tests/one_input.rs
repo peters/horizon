@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use egui::{Event, Key, Modifiers};
 use horizon_conversation::ComposerDraft;
-use horizon_core::sync::SyncSubmitResult;
+use horizon_core::sync::{SyncInputOutcome, SyncSubmitResult};
 
 use super::background_shell::{SyncedAway, synced_away_claude_panel};
 use super::refused_delivery::{composer, enter, permission_reason, run_until, sent_inputs, slow_link, typed};
@@ -165,6 +165,37 @@ fn sync_message_that_the_home_cannot_submit_goes_one_time_as_two_inputs() {
     pair.away_app
         .poll_delayed_composer_writes_at(&pair.away_ctx, at + Duration::from_secs(1));
     assert_eq!(sent_inputs(&pair), 3);
+    assert!(composer(&pair).draft.is_empty());
+}
+
+/// The home answers this message itself. An agent folds such a long line, so the home cannot read it in the field.
+#[test]
+fn sync_message_that_the_home_cannot_read_in_the_field_still_arrives_one_time() {
+    let mut pair = ready_pair();
+    let long = "parcel ".repeat(120).trim_end().to_owned();
+    send(&mut pair, &long);
+    run_until(&mut pair, "the text on the older way", |pair| sent_inputs(pair) == 2);
+    assert!(composer(&pair).deliveries.oldest_one_input().is_none());
+    let later = std::time::Instant::now() + Duration::from_secs(1);
+    pair.away_app.poll_delayed_composer_writes_at(&pair.away_ctx, later);
+    let outcomes = |pair: &SyncedAway| -> Vec<_> {
+        let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
+        let records = subscriber.input_records();
+        records.iter().map(|record| record.outcome).collect()
+    };
+    run_until(&mut pair, "the results", |pair| {
+        let ended = outcomes(pair);
+        ended.len() == 3 && ended.iter().all(Option::is_some)
+    });
+    assert_eq!(
+        outcomes(&pair),
+        [
+            Some(SyncInputOutcome::SubmitUnavailable),
+            Some(SyncInputOutcome::Delivered),
+            Some(SyncInputOutcome::Delivered)
+        ]
+    );
+    assert_eq!(composer(&pair).submit_error(), None);
     assert!(composer(&pair).draft.is_empty());
 }
 
