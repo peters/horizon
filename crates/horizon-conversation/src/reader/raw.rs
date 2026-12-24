@@ -8,11 +8,13 @@ use std::sync::Arc;
 use crate::{AgentKind, CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, QuestionFocus, TokenClass};
 
 use super::claude::history::is_muted_fg;
-use super::input::{
-    CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
-};
+use super::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq};
 use super::layout::{CODE_MARK, QUOTE_BAR, preferred_prose_color, prose_word_starts_runs};
 use super::wrap::{LONE_BULLET, is_pipe_table_row, list_marker_display_width, reply_marker_body};
+
+mod table_cell;
+
+use table_cell::inline_style;
 
 /// Raw conversation document emitted by a terminal reader pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -292,75 +294,17 @@ impl RawParagraph {
         });
         para.prose_color = base;
         for run in runs {
-            let mut style = InlineStyle::NONE;
-            if run.attributes.contains(CellAttributes::BOLD) {
-                style |= InlineStyle::BOLD;
-            }
-            if run.attributes.contains(CellAttributes::ITALIC) {
-                style |= InlineStyle::ITALIC;
-            }
-            if let Some(base_color) = base
-                && style.is_empty()
-                && run.link_uri.is_none()
-                && run.fg != base_color
-                && run.fg != TerminalColor::DefaultForeground
-                && !is_muted_fg(run.fg, CellAttributes::NONE)
-            {
-                style |= InlineStyle::CODE;
-            }
-            if !is_prose {
-                style = InlineStyle::NONE;
-            }
+            let style = if is_prose {
+                inline_style(run, base)
+            } else {
+                InlineStyle::NONE
+            };
             if !style.is_empty() || run.link_uri.is_some() {
                 let s = run.start.max(match_start) - match_start + prefix;
                 let e = run.end.min(match_end) - match_start + prefix;
                 if s < e && e <= para.text.len() {
                     para.add_span(s..e, style, run.link_uri.clone());
                 }
-            }
-        }
-        para
-    }
-
-    /// Create a table cell paragraph, preserving any OSC 8 links from pre-parsed `runs`.
-    #[must_use]
-    pub(crate) fn from_table_cell(
-        cell_slice: &str,
-        cell_start_in_line: usize,
-        match_start: usize,
-        runs: &mut &[StyleRun],
-    ) -> Self {
-        let leading_trimmed = cell_slice.trim_start_matches(char::is_whitespace);
-        let lead_ws = cell_slice.len() - leading_trimmed.len();
-        let value = leading_trimmed.trim_end_matches(char::is_whitespace);
-        let mut para = Self::plain(value);
-        if runs.is_empty() || value.is_empty() {
-            return para;
-        }
-        let start = match_start + cell_start_in_line + lead_ws;
-        while let Some(run) = runs.first() {
-            if run.end <= start {
-                *runs = &runs[1..];
-            } else {
-                break;
-            }
-        }
-        let end = start + value.len();
-        while let Some(run) = runs.first() {
-            if run.start >= end {
-                break;
-            }
-            if let Some(uri) = &run.link_uri {
-                let s = run.start.max(start) - start;
-                let e = run.end.min(end) - start;
-                if s < e && e <= para.text.len() {
-                    para.add_span(s..e, InlineStyle::NONE, Some(Arc::clone(uri)));
-                }
-            }
-            if run.end <= end {
-                *runs = &runs[1..];
-            } else {
-                break;
             }
         }
         para
@@ -660,6 +604,7 @@ impl RawParagraph {
     }
 
     /// Resolve inline runs over a UTF-8 byte subslice of [`Self::text`].
+    /// With `verbatim`, text without a terminal style is not read as Markdown.
     #[must_use]
     pub fn runs_in(&self, slice_start: usize, slice_end: usize, verbatim: bool) -> Vec<RawInlineRun> {
         let runs = self.collect_runs(slice_start, slice_end, verbatim);
@@ -711,7 +656,7 @@ impl RawParagraph {
             cursor = end.min(span.range.end);
             result.push(RawInlineRun {
                 text: self.text[start..cursor].to_owned(),
-                style: if verbatim { InlineStyle::NONE } else { span.style },
+                style: span.style,
                 link_uri: span.link_uri.clone(),
             });
         }

@@ -481,6 +481,11 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         else {
             return false;
         };
+        let text = if self.kind == AgentKind::Grok {
+            trimmed
+        } else {
+            strip_left(plain, 2)
+        };
         if self.kind == AgentKind::Codex {
             let continues = if let Some(bg) = self.person_band_bg {
                 row_belongs_to_band_bg(terminal_line, bg)
@@ -488,7 +493,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
                 plain.starts_with("  ")
             };
             if continues {
-                self.builder.append_person_continuation(trimmed, terminal_line, idx);
+                self.builder.append_person_continuation(text, terminal_line, idx);
                 return true;
             }
             self.builder.flush();
@@ -510,7 +515,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
                 }
         });
         if continues {
-            self.builder.append_person_continuation(trimmed, terminal_line, idx);
+            self.builder.append_person_continuation(text, terminal_line, idx);
             return true;
         }
         self.builder.flush();

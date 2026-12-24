@@ -429,7 +429,11 @@ proptest! {
         let joined: String = pieces.concat();
         let inlines: Vec<Inline> = pieces.iter().map(|p| plain(p)).collect();
 
-        let expected_multi = markdown::normalize_plain_text(&joined);
+        // Agent text loses the spaces at the start of a line; only `escape`
+        // keeps them.
+        let expected_multi = markdown::normalize_plain_text(
+            &joined.replace("\r\n", "\n").replace('\r', "\n").split('\n').map(str::trim_ascii).collect::<Vec<_>>().join("\n"),
+        );
         let expected_multi_nodes = if expected_multi.is_empty() {
             Vec::new()
         } else {

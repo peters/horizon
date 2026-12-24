@@ -195,7 +195,9 @@ impl Rows<'_> {
     fn cell(&self, idx: usize, start: usize) -> RawParagraph {
         let line = &self.lines[idx];
         let (offset, mut runs) = find_line_runs(line, &self.terminal_lines[idx], None).unwrap_or((0, &[]));
-        RawParagraph::from_table_cell(&line[start..], start, offset, &mut runs)
+        // Codex draws the plain text of a record in the default color.
+        let base = Some(TerminalColor::DefaultForeground);
+        RawParagraph::from_table_cell(&line[start..], start, offset, &mut runs, base)
     }
 
     fn table(&self, rows: Range<usize>, records: Vec<Vec<Field>>, form: Form) -> Option<Records> {
