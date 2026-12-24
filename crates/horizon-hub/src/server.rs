@@ -38,7 +38,7 @@ use crate::repo_clone::{
     RepoCloneRelayState, on_device_revoked as on_repo_clone_device_revoked,
     on_node_disconnect as on_repo_clone_node_disconnect, sweep_expired_repo_clones,
 };
-use crate::session::{SessionSlot, ensure_cursor, run_socket};
+use crate::session::{PanelCursor, SessionSlot, ensure_cursor, run_socket};
 use crate::store::{PanelHead, sql_i64};
 use crate::{HubConfig, HubDeviceStatus, HubStore, IssuedPairingCode, MAX_CONCURRENT_SESSIONS, Result, unix_now_ms};
 
@@ -844,7 +844,12 @@ pub(crate) fn apply_panel_sync_request(st: &mut HubState, conn_id: u64, req: Pan
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
         return;
     };
-    upsert_bounded_cursors(&st.panel_heads, slot, req.cursors);
+    let mut cursors = req.cursors;
+    cursors.retain(|cur| {
+        let known = slot.cursors.get_mut(&(cur.node_id.clone(), cur.panel_id.clone()));
+        !known.is_some_and(|known| known.confirms(cur))
+    });
+    upsert_bounded_cursors(&st.panel_heads, slot, cursors);
 }
 
 fn upsert_bounded_cursors(
@@ -866,7 +871,7 @@ fn upsert_bounded_cursors(
                 slot.cursors.remove(&evict);
             }
         }
-        slot.cursors.insert(key, cur);
+        slot.cursors.insert(key, PanelCursor::from_request(cur));
     }
 }
 

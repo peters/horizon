@@ -131,10 +131,31 @@ granted-role adoption.
 
    Result: All tests pass on Linux and macOS.
 
+### 5.6 SYNC-HUB-CATCH-UP: A long history on a very slow link
+
+1. Run the tests for the batches and for the position of a client.
+
+   ```bash
+   cargo nextest run --locked -p horizon-hub -E 'test(session::outbound::) + test(queue::)'
+   ```
+
+   Result: All tests pass on Linux and macOS.
+
+2. Run the test with a long history.
+
+   ```bash
+   cargo test --locked -p horizon-hub --test fault_proxy a_long_history -- --nocapture
+   ```
+
+   Result: The test passes on Linux and macOS. It prints the size of the largest
+   message. The size is less than 56,250 bytes, which is three quarters of the data
+   that a link of 24 kbit/s brings in 25 seconds.
+
 ## 6. Pass criteria
 
 - SYNC-HUB-PROXY, SYNC-SHORT-PAIRING, SYNC-ROLE-HEADER, SYNC-HUB-BOARD,
-  and SYNC-HUB-CHUNKS pass on each platform in the candidate run.
+  SYNC-HUB-CHUNKS, and SYNC-HUB-CATCH-UP pass on each platform in the candidate
+  run.
 
 ## 7. Cleanup
 

@@ -24,6 +24,12 @@ const SQL_INS_INPUT: &str = "INSERT INTO input_queue (device_id, input_seq, targ
 const SQL_PENDING_NODE: &str = "SELECT proto FROM input_queue WHERE target_node_id = ?1 AND outcome = 0 AND expires_at_ms >= ?2 ORDER BY device_id ASC, input_seq ASC";
 const SQL_RETAINED_STATUSES: &str = "SELECT input_seq, outcome, detail FROM input_queue WHERE device_id = ?1 AND input_seq > ?2 AND outcome != 0 ORDER BY input_seq LIMIT ?3";
 
+/// The most line text in one batch from the store. A batch from a home may still be larger.
+///
+/// A client ends a session when no complete message arrives for 25 s. This size leaves time for
+/// packet headers and lost packets on a link of 24 kbit/s.
+const CATCH_UP_BATCH_BYTES: usize = 48 * 1024;
+
 fn status_msg(device_id: String, input_seq: u64, outcome: i32, detail: String) -> InputStatus {
     InputStatus {
         device_id,
@@ -143,14 +149,19 @@ impl HubStore {
             };
             let new_ack = start.saturating_add(lines.len() as u64);
             if !lines.is_empty() || cur.epoch != ep {
-                batches.push(LineLogBatch {
-                    node_id: cur.node_id.clone(),
-                    panel_id: cur.panel_id.clone(),
-                    epoch: ep,
-                    base_line_no: eff_base,
-                    start_line_no: start,
-                    lines,
-                });
+                let mut start_line_no = start;
+                for lines in split_lines(lines, CATCH_UP_BATCH_BYTES) {
+                    let count = lines.len() as u64;
+                    batches.push(LineLogBatch {
+                        node_id: cur.node_id.clone(),
+                        panel_id: cur.panel_id.clone(),
+                        epoch: ep,
+                        base_line_no: eff_base,
+                        start_line_no,
+                        lines,
+                    });
+                    start_line_no = start_line_no.saturating_add(count);
+                }
             }
             if ep > next.epoch {
                 next.known_screen_rev = 0;
@@ -386,6 +397,22 @@ fn cap_batch_bytes(raw: Vec<String>) -> Vec<String> {
         out.push(line);
     }
     out
+}
+
+/// The same lines in groups of `max_bytes` at most. A longer line is a group of its own, and
+/// no lines are one empty group.
+fn split_lines(lines: Vec<String>, max_bytes: usize) -> Vec<Vec<String>> {
+    let (mut groups, mut group, mut bytes) = (Vec::new(), Vec::new(), 0usize);
+    for line in lines {
+        if !group.is_empty() && bytes.saturating_add(line.len()) > max_bytes {
+            groups.push(std::mem::take(&mut group));
+            bytes = 0;
+        }
+        bytes = bytes.saturating_add(line.len());
+        group.push(line);
+    }
+    groups.push(group);
+    groups
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

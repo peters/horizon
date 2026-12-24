@@ -73,6 +73,11 @@ and makes no paid resource without `--confirm-create`.
 
 ## 3. Install or upgrade `horizon-hub`
 
+Update a separate hub before the homes that use it. A newer home sends a large
+conversation in more chunks than a hub of an older version keeps. The hub then
+drops a part of them, and the conversation can open late on a slow link. A newer
+hub with an older home works as before.
+
 On a Debian or Ubuntu Linux computer that ends public TLS on `443/tcp`, install
 `caddy` and its `caddy.service` unit one time before `install-hub.sh --domain`:
 

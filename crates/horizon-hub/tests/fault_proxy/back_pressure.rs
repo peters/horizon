@@ -16,6 +16,9 @@ const PAGES: u64 = 64;
 /// The link is full when the hub could write no byte for this time.
 const LINK_FULL_AFTER: Duration = Duration::from_millis(500);
 const HANDLED_WITHIN: Duration = Duration::from_secs(1);
+/// What a link of 24 kbit/s brings in 25 s. A client ends its session after that time without
+/// a complete message.
+const SILENCE_LIMIT_BYTES: usize = 24_000 / 8 * 25;
 
 /// `cargo test` runs all tests in one process. Each hub with its proxy and its
 /// peers needs about 25 open files, and macOS permits 256 in one process.
@@ -414,6 +417,41 @@ fn a_slow_reader_keeps_its_session() {
     link.proxy.ctrl.delay_ms.store(0, Ordering::Relaxed);
     link.read_pages(&mut ids, Duration::from_secs(15));
     assert_eq!(ids, page_ids(PAGES), "each page must arrive one time and in order");
+}
+
+#[test]
+fn a_long_history_has_no_message_above_the_silence_limit_of_a_slow_link() {
+    let mut link = BusyLink::start(Duration::from_secs(60));
+    let subscription = SetSubscription {
+        visible_panels: vec![PanelRef {
+            node_id: "node-a".into(),
+            panel_id: "pa-1".into(),
+        }],
+        cursors: Vec::new(),
+    };
+    send_payload(&mut link.viewer, EnvelopePayload::SetSubscription(subscription));
+
+    let (mut received, mut largest) = (Vec::new(), 0);
+    let expected = link.lines.len();
+    let complete = recv_until(&mut link.viewer, Duration::from_secs(20), |payload| {
+        let message = SyncEnvelope {
+            payload: Some(payload.clone()),
+        };
+        largest = largest.max(encode_envelope(&message).expect("encode").len());
+        if let EnvelopePayload::LineLogBatch(batch) = payload {
+            assert_eq!(batch.start_line_no, received.len() as u64, "no line may be missing");
+            received.extend(batch.lines.iter().cloned());
+        }
+        received.len() >= expected
+    });
+    assert!(complete.is_some(), "{} of {expected} lines arrived", received.len());
+    assert!(received == link.lines, "each line must arrive one time and in order");
+    println!("the largest message: {largest} bytes, limit {SILENCE_LIMIT_BYTES}");
+    // A quarter of the limit stays free for packet headers and lost packets.
+    assert!(
+        largest * 4 < SILENCE_LIMIT_BYTES * 3,
+        "a message of {largest} bytes takes too long on a link of 24 kbit/s"
+    );
 }
 
 #[test]
