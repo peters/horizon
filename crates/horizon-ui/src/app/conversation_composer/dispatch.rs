@@ -3,7 +3,7 @@
 
 use crate::conversation_composer::ComposerWidgetState;
 use egui::Context;
-use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, SUBMIT_ENTER_BYTES};
+use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, ConversationDocument, SUBMIT_ENTER_BYTES};
 use horizon_core::PanelId;
 use horizon_core::sync::SyncInputDispatch;
 use horizon_core::{
@@ -24,6 +24,17 @@ pub(in crate::app) fn native_paste_pending(ctx: &Context, panel: PanelId) -> boo
         let _ = (ctx, panel);
         false
     }
+}
+
+/// `Some`: `action` chooses an option that the person finishes in the terminal, so it does not answer the card.
+/// `Some(true)`: its key can be text for the plan field, so it gets no key.
+pub(super) fn choice_in_terminal(action: &ComposerAction, doc: Option<&ConversationDocument>) -> Option<bool> {
+    let ComposerAction::AnswerPermission { option } = action else {
+        return None;
+    };
+    active_permission(doc)
+        .filter(|prompt| prompt.choice_needs_terminal(*option))
+        .map(|prompt| prompt.choice_writes_no_key(*option))
 }
 
 impl HorizonApp {
@@ -89,12 +100,7 @@ impl HorizonApp {
         if !files_are_local && let Some(draft) = draft {
             return self.send_mirrored_paste(write, draft);
         }
-        let plan_field = match write.action {
-            ComposerAction::AnswerPermission { option } => active_permission(write.current_doc)
-                .filter(|prompt| prompt.choice_needs_terminal(*option))
-                .map(|prompt| prompt.choice_writes_no_key(*option)),
-            _ => None,
-        };
+        let plan_field = choice_in_terminal(write.action, write.current_doc);
         if plan_field != Some(true) {
             panel.write_input(write.bytes);
         }

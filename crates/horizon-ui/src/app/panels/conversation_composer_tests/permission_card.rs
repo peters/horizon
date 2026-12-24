@@ -1,6 +1,7 @@
 use egui::{Event, Key, Modifiers, PointerButton};
 use horizon_core::{ConversationTextSize, PanelKind, PanelView, active_permission};
 
+use super::stop_recovery::TestClock;
 use super::{
     IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, collect_texts, frame, take_writes,
     wait_for_conversation, wait_for_doc,
@@ -441,4 +442,37 @@ fn the_other_options_of_a_plan_and_a_command_keep_the_conversation() {
     let command = String::from_utf8_lossy(CLAUDE_CMD_PERMISSION).replace("3. No", "3. Tell Claude what to change");
     let (view, writes) = view_after(&command, |ctx, app| send_key(ctx, app, Key::Num3, Modifiers::NONE));
     assert_eq!((view, writes), (PanelView::Conversation, vec![b"3".to_vec()]));
+}
+
+/// The person can leave the terminal without a change, so the card stays open for another choice.
+#[test]
+fn a_choice_that_opens_the_terminal_does_not_answer_the_card() {
+    let in_field = CLAUDE_PLAN
+        .replace("❯ 1. Yes", "  1. Yes")
+        .replace("  3. Tell", "❯ 3. Tell");
+    for (screen, keys) in [(CLAUDE_PLAN, "32"), (in_field.as_str(), "")] {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let _clock = TestClock::new(&ctx);
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            screen.as_bytes(),
+            [40.0, 40.0],
+            [760.0, 620.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, id);
+        let _ = frame(&ctx, &mut app, Vec::new());
+        for option in [Key::Num3, Key::Num2] {
+            send_key(&ctx, &mut app, option, Modifiers::NONE);
+            if option == Key::Num3 || keys.is_empty() {
+                let panel = app.board.panel_mut(id).expect("panel");
+                assert_eq!(panel.effective_view(true), PanelView::Terminal, "{option:?}");
+                panel.set_view(PanelView::Conversation);
+                app.sync_composer_focus_for_view(&ctx, id, PanelView::Conversation);
+                let painted = collect_texts(&frame(&ctx, &mut app, Vec::new()));
+                assert!(!painted.iter().any(|(text, _)| text == "Sent"), "nothing was answered");
+            }
+        }
+        assert_eq!(take_writes(&writes).concat(), keys.as_bytes(), "{screen}");
+    }
 }

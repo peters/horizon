@@ -4142,8 +4142,10 @@ that card then shows the Terminal view and writes nothing. The rule needs the
 exact label and a form of a plan: a plan that the reader proves from its frame
 (`PermissionPromptKind::Plan`), or a first option that is a known answer to a
 plan. A short terminal does not show the first rows of the frame, and then only
-the options prove the form. Claude Code draws the text of the person in the
-place of that label. Therefore the reader gives the last option of a plan its
+the options prove the form. Limit: if a short terminal hides the top of the
+form and the reader does not know the first option, it cannot tell the plan
+from another prompt. The option then writes its digit, as in another prompt.
+Claude Code draws the text of the person in the place of that label. Therefore the reader gives the last option of a plan its
 label back when the row `shift+tab to approve with this feedback` is directly
 below it. The text and this row wrap in a narrow terminal, so the reader joins
 the rows that start at the column of the label. An empty row, a row further to
@@ -4153,8 +4155,10 @@ field from an answer. That option then shows the Terminal view and writes
 nothing. If the cursor is on that option, each option of the card does this.
 The card does not show the text that the reader replaced. The same words in the
 options of another prompt do not change the view. The view stays Terminal until
-the person changes it. A field for the change in the Conversation is a possible
-later step.
+the person changes it. A choice that shows the Terminal view is not an answer.
+Therefore the card does not show **Sent** (`CONV-250`) when the person goes
+back to the Conversation, and it takes the next choice at once. A field for the
+change in the Conversation is a possible later step.
 
 A panel without a conversation document shows Terminal view. A kept draft
 can still occupy the field below it (`CONV-102`). The `Starting` state covers
@@ -5290,7 +5294,9 @@ ticks without a wait, `Escape`, and an away device with a slow link. Then do
 For `CONV-252`, run `cargo nextest run -p horizon-ui -- plan`. The tests choose
 the option with a key and with a click and expect the text of the person in the
 terminal. The boundary cases are a cursor that is in the field already, another
-option of the plan, and the same words in the options of a command. Run
+option of the plan, and the same words in the options of a command. One test
+goes back to the Conversation without a change and expects a card without
+**Sent** that takes another choice at once. Run
 `cargo nextest run -p horizon-conversation --test prompt_rows` for the field
 with text, also when the text and the row below it wrap, for a terminal that
 does not show the top of the form, and for a plan without a field. The boundary

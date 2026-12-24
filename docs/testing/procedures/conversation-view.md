@@ -4575,7 +4575,8 @@ board for the run before and the run after.
   5. Go to **Conversation** and wait for the new card. Do step 3 again. Then go
      back to **Conversation** without text and click **Yes, manually approve
      edits**.
-     Result: the panel shows the Terminal view again. The field has no digit.
+     Result: the card does not show **Sent**. The panel shows the Terminal view
+     again. The field has no digit.
   6. Write `keep it short` in the field and do not press `Enter`. Go back to
      **Conversation** and press `2`.
      Result: the option still has the name **Tell Claude what to change**. The

@@ -466,6 +466,7 @@ impl HorizonApp {
             return;
         }
         if completes_card(action, agent_state)
+            && dispatch::choice_in_terminal(action, current_doc).is_none()
             && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
         {
             composer.note_card_answer(now);
