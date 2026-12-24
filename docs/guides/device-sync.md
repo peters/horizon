@@ -498,6 +498,9 @@ Connect**, for example in an SSH session.
 
    Result: The command prints `Paired travel-laptop with <home> (Full access).`
    in less than 30 seconds. It does not print the pairing code or the token.
+   On a slow link, `<home>` can be the address of the home. The command then
+   waits at most five seconds more and prints `The name of the home is <name>.`
+   If no name comes, the pairing is complete and Horizon sets the name later.
 
 3. Start Horizon on the away device.
 

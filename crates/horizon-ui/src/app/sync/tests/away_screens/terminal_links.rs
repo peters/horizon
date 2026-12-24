@@ -5,6 +5,7 @@ use crate::app::test_support::raw_input;
 use crate::terminal_widget::{open_terminal_target, take_home_file_click, take_pairing_click};
 use crate::test_egui::DiscardTextures;
 use horizon_core::{Panel, PanelContent, PanelId, PanelKind, WorkspaceId};
+use horizon_netsim::{LinkProxy, NetworkProfile, ProfileName, ProxyConfig};
 
 fn terminal_panel(mirror: bool, output: &str) -> Panel {
     let terminal = if mirror {
@@ -283,6 +284,34 @@ fn pasted_link_selects_its_live_empty_board_and_hides_local_work() {
         app.welcome_target(),
         Some(crate::app::welcome::WelcomeTarget::Home { node_id: "garden", .. })
     ));
+    app.shutdown_sync_for_test();
+    garden.stop(Duration::from_secs(2));
+}
+
+#[test]
+fn pairing_over_a_weak_link_replaces_the_address_with_the_name_of_the_home() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let mut garden = start_fast_home(&tmp.path().join("garden"), "garden", "Garden");
+    garden.set_catalog(build_home_catalog(&[], &[]).1);
+    let target = garden.tailnet_state().listen_addrs[0];
+    // An answer takes 400 ms, which is more than the name probe waits.
+    let profile = NetworkProfile {
+        delay_ms: 200,
+        ..ProfileName::Clean.profile()
+    };
+    let link = LinkProxy::start(ProxyConfig::for_target(target, profile)).expect("weak link");
+    let code = garden.create_code(SyncDeviceRole::Full).expect("pairing code");
+    let pairing = PairingLink::new("127.0.0.1", Some(link.local_addr().port()), code.code()).expect("link");
+    app.sync.away.set_discovered_homes_for_test(Some(Vec::new()));
+    app.open_connect_home_view(SyncPopoverView::ChooseRole);
+    app.sync.away.draft.pairing_input = Zeroizing::new(format_pairing_link(&pairing));
+    app.sync.away.on_pairing_input_changed();
+    app.submit_away_pair(&ctx);
+    pump_until(&ctx, &mut app, "the name of the home", |a| {
+        let home = a.template_config.sync.active_home();
+        home.is_some_and(|home| home.name == "Garden")
+    });
     app.shutdown_sync_for_test();
     garden.stop(Duration::from_secs(2));
 }

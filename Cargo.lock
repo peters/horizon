@@ -2627,6 +2627,7 @@ dependencies = [
  "hayro",
  "horizon-conversation",
  "horizon-core",
+ "horizon-hub",
  "horizon-netsim",
  "horizon-wayland",
  "libc",
