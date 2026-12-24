@@ -6,9 +6,10 @@ use horizon_hub::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, unix
 use horizon_sync_protocol::{
     CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, DeviceRole,
     EnvelopePayload, Hello, PROTOCOL_VERSION, Ping, Pong, PullRequestChecks, PullRequestListReply,
-    PullRequestListRequest, PullRequestListStatus, PullRequestPictureReply, PullRequestPictureRequest,
-    PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope,
-    decode_and_sanitize_envelope, encode_envelope, pull_request_list_error_reply, pull_request_picture_error_reply,
+    PullRequestListRequest, PullRequestListStatus, PullRequestMerge, PullRequestPictureReply,
+    PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState,
+    SyncEnvelope, decode_and_sanitize_envelope, encode_envelope, pull_request_list_error_reply,
+    pull_request_picture_error_reply,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -168,6 +169,7 @@ fn answer(request_id: u64) -> PullRequestListReply {
             finished_ms: 0,
             summary: "The gate opens again.".into(),
             has_picture: true,
+            merge: PullRequestMerge::Conflict as i32,
         }],
         truncated: true,
     }

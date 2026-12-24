@@ -2201,6 +2201,14 @@ search:
   home answers `LOADING` and the device asks again.
 - The query asks for the pull requests of the signed-in person, and not for a
   search. A search has its own, lower rate limit on GitHub.
+- A row also says if the pull request can merge now: `READY`, `CONFLICT` or
+  `NONE`. A person must not start a merge that GitHub refuses, and a conflict
+  does not show in the check state. `READY` needs an open row and the GitHub
+  merge state `CLEAN` or `HAS_HOOKS`. `CONFLICT` needs an open or draft row that
+  GitHub calls `CONFLICTING`. All else is `NONE`: for example a block by a rule
+  of the repository, or a value that GitHub did not calculate yet. The home
+  does not guess, because a wrong "ready" is worse than no answer. It asks for
+  the two GitHub fields on open rows only.
 - The home gets finished rows by update time and shows them by finish time for
   the last 14 days. GitHub cannot sort them by finish time.
 - Only a **Full access** device can ask, because the rows can include private
@@ -2210,8 +2218,12 @@ search:
 that GitHub has more rows, or withheld some. An away device sees only the
 capabilities of the hub. When the hub has the capability and the home does not,
 the hub answers `UNAVAILABLE`. A summary has at most 240 characters. It is
-empty when the description has no usable sentence, and from an older home. A
-sentence can be technical or can describe the problem and not the result.
+empty when the description has no usable sentence, and from an older home. The
+merge state is unspecified from an older home. The receiver also reads a value
+that it does not know as unspecified, so a newer home does not make the list
+fail. `READY` can be up to 60 seconds old, and it does not say that a person
+approved the merge. A sentence of a summary can be technical or can describe the
+problem and not the result.
 Titles, branch names and summaries are untrusted text. Read
 [the trust boundary](../review/trust-boundaries/sync-pull-requests.md).
 
@@ -3202,7 +3214,13 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   several requests start `gh` one time.
   `sync_pull_requests_node_summary_prefers_what_people_see` shows the order of
   the sections.
+  `sync_pull_requests_node_says_ready_or_conflict_only_when_github_does` shows
+  the two merge states.
 - Failure and boundary cases:
+  The same test shows `NONE` for a blocked, unstable, unknown or absent GitHub
+  value, and for a draft that has no conflict.
+  `sync_pull_requests_v1_reads_an_unknown_merge_state_as_not_said` shows that a
+  new value does not make the reply invalid.
   `sync_pull_requests_node_summary_reads_prose_only` shows that hidden comments,
   code and labels do not become a summary,
   `sync_pull_requests_node_summary_skips_a_text_without_plain_words` shows that

@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     MAX_FINISHED_PULL_REQUESTS, MAX_OPEN_PULL_REQUESTS, PullRequestChecks, PullRequestListReply,
-    PullRequestListRequest, PullRequestListStatus, PullRequestPictureReply, PullRequestPictureRequest,
-    PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState, pull_request_list_error_reply,
-    pull_request_picture_error_reply, sanitize_pull_request_row,
+    PullRequestListRequest, PullRequestListStatus, PullRequestMerge, PullRequestPictureReply,
+    PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState,
+    pull_request_list_error_reply, pull_request_picture_error_reply, sanitize_pull_request_row,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -47,7 +47,7 @@ const FINISHED_WINDOW_MS: u64 = 14 * 24 * 60 * 60 * 1000;
 /// The page sizes equal [`MAX_OPEN_PULL_REQUESTS`] and [`MAX_FINISHED_PULL_REQUESTS`].
 const QUERY: &str = "query=query{viewer{\
     open:pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC})\
-    {pageInfo{hasNextPage}nodes{...pr}}\
+    {pageInfo{hasNextPage}nodes{...pr mergeable mergeStateStatus}}\
     finished:pullRequests(states:[MERGED,CLOSED],first:100,orderBy:{field:UPDATED_AT,direction:DESC})\
     {pageInfo{hasNextPage}nodes{...pr}}}}\
     fragment pr on PullRequest{repository{nameWithOwner}number title headRefName state isDraft reviewDecision \
@@ -240,6 +240,9 @@ struct Node {
     closed_at: Option<String>,
     body: String,
     status_check_rollup: Option<Rollup>,
+    /// The query asks for these two on open pull requests only.
+    mergeable: Option<String>,
+    merge_state_status: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -306,6 +309,15 @@ fn row_from_node(node: Node) -> Option<PullRequestRow> {
         Some("CHANGES_REQUESTED") => PullRequestReview::ChangesRequested,
         _ => PullRequestReview::None,
     };
+    let merge = match state {
+        PullRequestState::Open | PullRequestState::Draft if node.mergeable.as_deref() == Some("CONFLICTING") => {
+            PullRequestMerge::Conflict
+        }
+        PullRequestState::Open if matches!(node.merge_state_status.as_deref(), Some("CLEAN" | "HAS_HOOKS")) => {
+            PullRequestMerge::Ready
+        }
+        _ => PullRequestMerge::None,
+    };
     let mut row = PullRequestRow {
         repository: node.repository.name_with_owner,
         number: node.number,
@@ -318,6 +330,7 @@ fn row_from_node(node: Node) -> Option<PullRequestRow> {
         finished_ms: node.closed_at.as_deref().map_or(Some(0), unix_ms)?,
         summary: summary_of(&node.body),
         has_picture: has_picture(&node.body),
+        merge: merge as i32,
     };
     sanitize_pull_request_row(&mut row).ok()?;
     Some(row)

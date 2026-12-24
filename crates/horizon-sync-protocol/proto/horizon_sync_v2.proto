@@ -1624,6 +1624,15 @@ enum PullRequestReview {
   PULL_REQUEST_REVIEW_CHANGES_REQUESTED = 4;
 }
 
+// Can the pull request merge now? Added after `pull-requests-v1`, so an older home leaves it unspecified.
+enum PullRequestMerge {
+  PULL_REQUEST_MERGE_UNSPECIFIED = 0;
+  // GitHub does not know yet, or something other than a conflict stops the merge.
+  PULL_REQUEST_MERGE_NONE = 1;
+  PULL_REQUEST_MERGE_READY = 2;
+  PULL_REQUEST_MERGE_CONFLICT = 3;
+}
+
 // Away-device request for the pull requests of the person signed in to `gh` on a home node.
 message PullRequestListRequest {
   string node_id = 1;
@@ -1646,6 +1655,8 @@ message PullRequestRow {
   string summary = 10;
   // The description has a picture that the home can send. Always false from an older home.
   bool has_picture = 11;
+  // `READY` only on an open row, and never `READY` or `CONFLICT` on a finished one.
+  PullRequestMerge merge = 12;
 }
 
 // Home-node or hub reply to a `PullRequestListRequest`.
