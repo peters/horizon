@@ -3,7 +3,7 @@
 //! The fixtures are replies of Claude Code 2.1.355 to synthetic requests.
 
 use horizon_conversation::document::{IncrementalDocumentBuilder, build, build_paged_document};
-use horizon_conversation::model::{AgentKind, ConversationDocument};
+use horizon_conversation::model::{AgentKind, BlockBody, ConversationDocument, InlineStyle, Node};
 use horizon_conversation::reader::TerminalLines;
 use outline::outline;
 
@@ -135,4 +135,29 @@ fn pages_and_streamed_steps_agree_with_the_full_document() {
             assert_eq!(paged.blocks, full.blocks, "row {end}");
         }
     }
+}
+
+#[test]
+fn a_table_cell_keeps_inline_code_and_bold_text() {
+    // The recorded table has inline code in its first cell and bold text in
+    // its second cell.
+    let document = document(&rows(TOUCHING));
+    let cells: Vec<_> = document
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|node| match node {
+            Node::Table { rows, .. } => Some(rows),
+            _ => None,
+        })
+        .flatten()
+        .flatten()
+        .flatten()
+        .map(|span| (span.text.as_str(), span.style))
+        .collect();
+    assert_eq!(cells, [("x", InlineStyle::CODE), ("y", InlineStyle::BOLD)]);
 }

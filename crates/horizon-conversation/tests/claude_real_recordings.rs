@@ -78,7 +78,7 @@ fn person_turns(lines: &[&str]) -> Vec<String> {
 /// This check examines who speaks. `wrapped_continuation` examines the line
 /// breaks inside a turn, thus a break equals a space here.
 fn on_one_line(text: &str) -> String {
-    text.replace('\n', " ")
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn is_sent_prompt(prompts: &[String], text: &str) -> bool {
@@ -88,7 +88,7 @@ fn is_sent_prompt(prompts: &[String], text: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
     });
-    is_reply_prompt || prompts.iter().any(|prompt| prompt == text)
+    is_reply_prompt || prompts.iter().any(|prompt| on_one_line(prompt) == text)
 }
 
 #[test]

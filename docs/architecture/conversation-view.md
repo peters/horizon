@@ -992,6 +992,17 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   relative indentation. A single indented row or a list is not
   sufficient. A paragraph with the same layout can look like an
   example. Terminal keeps the source rows.
+- **Indentation in a message of the person (`CONV-236`).** Claude Code,
+  Codex and Agy put two margin columns before each row of a sent message.
+  Remove only these two columns. The other spaces are text of the person, for
+  example the body of a function. The shared text writer keeps them too:
+  it writes the first space of a line as `&#32;`, so the line cannot become a
+  code block in Markdown and the text has only ordinary spaces. A row
+  that the terminal wrapped has no such spaces and joins the row above it.
+- **Styles in a table cell (`CONV-237`).** A cell uses the same rule for bold
+  text and inline code as a paragraph. Find the text color from all rows of
+  the table, because a cell or a row can hold only code. The heading keeps
+  only its links: a program paints its labels, and that paint is not code.
 - **Lists inside a reply (`CONV-123`).** For Claude Code and Codex, first
   apply the wrap rule above. Keep the column of each separate list marker
   after the two spaces at the left of the reply. Count spaces only.
@@ -5344,6 +5355,13 @@ For `CONV-11`, run
 The table must have one heading. A continuation with a link must
 keep its target. Unequal column boundaries do not justify merging
 text, and two tables must remain separate.
+
+For `CONV-236` and `CONV-237`, run
+`cargo nextest run -p horizon-conversation --test message_indentation --test code_groups --test codex_table_records`
+and [CV-236 and CV-237](../testing/procedures/conversation-view.md#62-reader-with-real-agents).
+An indented row must keep its spaces for each of the three agents, and a
+wrapped message must get no spaces at the join. A code word and a bold word
+in a cell must keep their style, and a table in one color must show no code.
 
 For `CONV-115`, run
 `cargo test -p horizon-conversation --test claude_notice_spans` and

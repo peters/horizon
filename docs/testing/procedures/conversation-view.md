@@ -4140,6 +4140,34 @@ board for the run before and the run after.
      Result: your message has only your text, and the plan has a tool row with
      the name `Approved Claude's plan`.
 
+- **CV-236** Check the indentation in a sent message (`CONV-236`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test message_indentation --test hidden_prompt_lines --test markdown`.
+     Result: all tests pass.
+  2. In an isolated test panel of 120 columns, send this message to Claude
+     Code, to Codex and to Agy:
+
+     ```text
+     Explain this function:
+     def total(items):
+         return sum(items)
+     ```
+
+     Result: in Conversation, the last row is a line of its own and starts
+     with four spaces. In Codex and Agy, the first two rows can be one line.
+  3. Select the message in Conversation and copy it. Paste it in a text file.
+     Result: the last row starts with four ordinary spaces (`20` in a hex
+     dump, not `c2 a0`).
+  4. Send one sentence that is longer than the width of the panel.
+     Result: the sentence has one space between all its words.
+- **CV-237** Check bold text and inline code in a table (`CONV-237`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test code_groups --test codex_table_records`.
+     Result: all tests pass.
+  2. In an isolated test panel of 120 columns, ask Claude Code and Codex for a
+     table of two columns. Ask for one cell with inline code and one cell with
+     a bold word.
+     Result: the cell shows the code as inline code and the word in bold. The
+     other cells and the heading have no inline code.
+
 - **CV-194** Check the message above a question in plan mode (`CONV-193`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_plan_file_line`.
      Result: all tests pass.

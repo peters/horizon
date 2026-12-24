@@ -617,7 +617,7 @@
           {
             "Paragraph": [
               {
-                "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences. print(f\"{animal.title()} lives in {habitat}.\")",
+                "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences.\n    print(f\"{animal.title()} lives in {habitat}.\")",
                 "style": 0,
                 "link": null
               }

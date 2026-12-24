@@ -216,7 +216,12 @@ const SINGLE_SELECT_CURSOR: &str = "Gives the option row that has the terminal c
 
 /// Every manifest entry whose `ConversationDocument` intentionally differs from
 /// `main`, paired with the specific reviewed reason.
+const PERSON_INDENTATION: &str = "Keeps the indentation of an indented row in the message of the person";
+
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
+    ("claude-question-ask-after.json", PERSON_INDENTATION),
+    ("claude-model-picker-open.json", PERSON_INDENTATION),
+    ("claude-overlays-dismissed.json", PERSON_INDENTATION),
     ("q1-single-two-options.json", SINGLE_SELECT_CURSOR),
     ("q2-single-four-options.json", SINGLE_SELECT_CURSOR),
     ("q4-two-questions.json", SINGLE_SELECT_CURSOR),

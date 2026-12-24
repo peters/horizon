@@ -12,6 +12,8 @@ pub mod write;
 
 pub use parse::to_nodes;
 
+use std::borrow::Cow;
+
 /// Escape plain terminal text so it parses back as plain paragraph text in
 /// Markdown.
 ///
@@ -20,8 +22,10 @@ pub use parse::to_nodes;
 /// To match `CommonMark` paragraph semantics and prevent indented code blocks:
 /// - `\r\n` and `\r` are normalized to `\n`.
 /// - `\0` is replaced with `\u{FFFD}` (`CommonMark` §2.3).
-/// - Leading and trailing ASCII horizontal/page whitespace (`' '`, `'\t'`,
-///   `'\x0b'`, `'\x0c'`) is trimmed from each line.
+/// - The spaces at the start of a line stay. The first one is written as
+///   `&#32;`, which is a space in the text but never indentation in Markdown.
+/// - All other ASCII horizontal/page whitespace (`' '`, `'\t'`, `'\x0b'`,
+///   `'\x0c'`) at the start and the end of a line is trimmed.
 /// - Leading and trailing empty lines are omitted.
 /// - Internal line breaks are written as `CommonMark` hard breaks (`\\\n`) so
 ///   [`to_nodes`] preserves them as `\n` inside a single paragraph.
@@ -30,7 +34,7 @@ pub use parse::to_nodes;
 #[must_use]
 pub fn escape(text: &str) -> String {
     let normalized = normalize_line_endings_and_nul(text);
-    let raw_lines: Vec<&str> = normalized.split('\n').map(trim_ascii_line_ws).collect();
+    let raw_lines: Vec<Cow<'_, str>> = normalized.split('\n').map(trim_plain_line).collect();
     let lines = trim_edge_empty_lines(&raw_lines);
 
     if lines.is_empty() {
@@ -42,7 +46,12 @@ pub fn escape(text: &str) -> String {
         if idx > 0 {
             out.push_str("\\\n");
         }
-        push_escaped_inline(&mut out, line);
+        if let Some(rest) = line.strip_prefix(' ') {
+            out.push_str("&#32;");
+            push_escaped_inline(&mut out, rest);
+        } else {
+            push_escaped_inline(&mut out, line);
+        }
     }
     out
 }
@@ -55,17 +64,32 @@ pub fn escape(text: &str) -> String {
 #[must_use]
 pub fn normalize_plain_text(text: &str) -> String {
     let normalized = normalize_line_endings_and_nul(text);
-    let raw_lines: Vec<&str> = normalized.split('\n').map(trim_ascii_line_ws).collect();
-    let lines = trim_edge_empty_lines(&raw_lines);
+    let raw_lines: Vec<Cow<'_, str>> = normalized.split('\n').map(trim_plain_line).collect();
 
-    lines.join("\n")
+    trim_edge_empty_lines(&raw_lines).join("\n")
 }
 
-pub(crate) fn trim_edge_empty_lines<'a>(lines: &'a [&'a str]) -> &'a [&'a str] {
-    let Some(start) = lines.iter().position(|line| !line.is_empty()) else {
+/// Trim a line, but keep the spaces that it starts with.
+fn trim_plain_line(line: &str) -> Cow<'_, str> {
+    let text = trim_ascii_line_ws(line);
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if text.is_empty() || indent == 0 {
+        return Cow::Borrowed(text);
+    }
+    if line[indent..].starts_with(text) {
+        return Cow::Borrowed(&line[..indent + text.len()]);
+    }
+    Cow::Owned(format!("{}{text}", &line[..indent]))
+}
+
+pub(crate) fn trim_edge_empty_lines<S: AsRef<str>>(lines: &[S]) -> &[S] {
+    let Some(start) = lines.iter().position(|line| !line.as_ref().is_empty()) else {
         return &[];
     };
-    let end = lines.iter().rposition(|line| !line.is_empty()).unwrap_or(start);
+    let end = lines
+        .iter()
+        .rposition(|line| !line.as_ref().is_empty())
+        .unwrap_or(start);
     &lines[start..=end]
 }
 

@@ -8,9 +8,9 @@ mod records;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use super::TABLE_RULE;
+use super::{TABLE_RULE, preferred_prose_color, prose_word_starts_runs};
 use crate::reader::common::trim_spaces;
-use crate::reader::input::{ReaderLimits, StyleRun, TerminalLine, display_width, find_line_runs};
+use crate::reader::input::{ReaderLimits, StyleRun, TerminalColor, TerminalLine, display_width, find_line_runs};
 use crate::reader::raw::RawParagraph;
 use crate::reader::split_words::append_cell_row;
 
@@ -333,6 +333,7 @@ fn collect_pending_tables(
             Vec::new()
         };
         let columns = widths.len();
+        let base = text_color(&terminal_lines[lo..=hi]);
         let mut rows: Vec<TableRow> = (lo..=hi)
             .map(|i| {
                 table_cells(
@@ -340,6 +341,7 @@ fn collect_pending_tables(
                     &terminal_lines[i],
                     if boxed { None } else { Some(&starts) },
                     columns,
+                    base,
                 )
             })
             .collect();
@@ -394,8 +396,13 @@ fn emit_table_rows(
             row.append(cell, if column == 0 { "" } else { " | " });
         }
         row.append(RawParagraph::plain(" |"), "");
+        if emitted_data_rows == 1 {
+            // A program can paint the labels of the heading. The view has its
+            // own style for this row.
+            row.clear_styles();
+        }
         out[i] = format!("{lead}{}", row.text);
-        if row.has_links() {
+        if row.has_spans() {
             linked.insert(i, row);
         }
     }
@@ -528,9 +535,30 @@ fn rule_group_starts(line: &str) -> Vec<usize> {
     starts
 }
 
+/// The color of plain text in a table. One row can be only code, thus all
+/// rows count.
+fn text_color(rows: &[TerminalLine]) -> Option<TerminalColor> {
+    if rows.iter().any(|row| !row.has_ansi() && !is_table_rule(&row.text)) {
+        return Some(TerminalColor::DefaultForeground);
+    }
+    let mut words = HashMap::new();
+    for row in rows {
+        for (color, count) in prose_word_starts_runs(&row.text, &row.runs, 0, row.text.len(), false) {
+            *words.entry(color).or_insert(0) += count;
+        }
+    }
+    preferred_prose_color(&words)
+}
+
 /// Cut a row into its cells. A blank cell at an edge is a cell only in a table
 /// without an outer border, where `columns` gives the number of its columns.
-fn table_cells(line: &str, terminal_line: &TerminalLine, starts: Option<&[usize]>, columns: usize) -> TableRow {
+fn table_cells(
+    line: &str,
+    terminal_line: &TerminalLine,
+    starts: Option<&[usize]>,
+    columns: usize,
+    base: Option<TerminalColor>,
+) -> TableRow {
     if is_table_rule(line) {
         return None;
     }
@@ -580,7 +608,7 @@ fn table_cells(line: &str, terminal_line: &TerminalLine, starts: Option<&[usize]
         }
     }
 
-    let (match_start, mut run_slice): (usize, &[StyleRun]) = if terminal_line.has_links() {
+    let (match_start, mut run_slice): (usize, &[StyleRun]) = if terminal_line.has_ansi() {
         find_line_runs(line, terminal_line, None).unwrap_or((0, &[]))
     } else {
         (0, &[])
@@ -588,7 +616,7 @@ fn table_cells(line: &str, terminal_line: &TerminalLine, starts: Option<&[usize]
     Some(
         cell_slices
             .into_iter()
-            .map(|(offset, slice)| RawParagraph::from_table_cell(slice, offset, match_start, &mut run_slice))
+            .map(|(offset, slice)| RawParagraph::from_table_cell(slice, offset, match_start, &mut run_slice, base))
             .collect(),
     )
 }

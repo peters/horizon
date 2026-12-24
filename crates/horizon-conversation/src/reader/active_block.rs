@@ -258,10 +258,10 @@ impl ActiveBlock {
             return;
         };
 
-        let raw_text = if *is_person {
-            line.strip_prefix(CODE_MARK).unwrap_or(line)
+        let (indent, raw_text) = if *is_person {
+            split_person_indent(line)
         } else {
-            line
+            (0, line)
         };
         let is_wrapped = flow.is_wrapped();
         let fence = FenceStep::advance(in_fence, raw_text, *is_person, quoted, is_wrapped);
@@ -307,7 +307,13 @@ impl ActiveBlock {
                         if *is_person { None } else { reference },
                     )
                 });
-                paragraphs.push(para);
+                if indent == 0 {
+                    paragraphs.push(para);
+                } else {
+                    let mut indented = RawParagraph::plain(" ".repeat(indent));
+                    indented.append(para, "");
+                    paragraphs.push(indented);
+                }
             }
         } else if let Some(last) = paragraphs.last_mut() {
             if is_table {
@@ -324,10 +330,15 @@ impl ActiveBlock {
             let continuation = table.cloned().unwrap_or_else(|| {
                 RawParagraph::new_with_kind(text, terminal_line, false, is_table, last.prose_color())
             });
-            let force_newline = fence.force_newline || *last_table || (!is_wrapped && continuation.has_painted_task(0));
+            // A wrapped row has the column of the row above it, but one space of
+            // the text can come first. Two spaces show a row of its own.
+            let is_indented = !is_wrapped && indent >= 2;
+            let force_newline =
+                fence.force_newline || *last_table || is_indented || (!is_wrapped && continuation.has_painted_task(0));
             let use_newline = should_join_with_newline(last, text, *last_len, quoted, flow, force_newline);
+            let new_row = format!("\n{}", " ".repeat(indent));
             let separator = if use_newline {
-                "\n"
+                new_row.as_str()
             } else if !last_code
                 && (flow == RowFlow::SplitWord || (is_wrapped && !*is_person && last.completes_address(&continuation)))
             {
@@ -431,6 +442,9 @@ impl ActiveBlock {
                 } else {
                     trim_spaces(strip_left(plain, 2))
                 };
+                if is_person && !trimmed.starts_with(QUOTE_BAR) {
+                    trimmed = strip_left(plain, 2);
+                }
                 let quoted = allow_quote && trimmed.starts_with(QUOTE_BAR);
                 if quoted {
                     trimmed = trim_spaces(&trimmed[QUOTE_BAR.len_utf8()..]);
@@ -643,6 +657,15 @@ fn normalize_prose_line(raw_text: &str, clamp_table: bool, fence_role: FenceRole
             FenceRole::Outside => std::borrow::Cow::Borrowed(raw_text),
         }
     }
+}
+
+/// The number of spaces before the text of a row of a sent message, and the
+/// text. The layout pass can put its code mark between these spaces.
+fn split_person_indent(row: &str) -> (usize, &str) {
+    let row = row.trim_end_matches(' ');
+    let text = row.trim_start_matches([' ', CODE_MARK]);
+    let lead = &row[..row.len() - text.len()];
+    (lead.bytes().filter(|&byte| byte == b' ').count(), text)
 }
 
 fn should_join_with_newline(

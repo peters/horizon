@@ -348,7 +348,7 @@ fn shape_prompt_rows(shape: Shape) -> (&'static [&'static str], &'static str) {
         Shape::ThreeParaWrapped => (THREE_PARA_ROWS, THREE_PARA_EXPECTED),
         Shape::IndentTwo => (
             &["Intro paragraph.", "", "  indented two spaces on its own"],
-            "Intro paragraph.\n\nindented two spaces on its own",
+            "Intro paragraph.\n\n  indented two spaces on its own",
         ),
         Shape::StartsDash => (
             &["Check this list:", "", "- dash item"],

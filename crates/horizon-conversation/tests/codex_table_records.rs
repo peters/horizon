@@ -2,7 +2,9 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, IncrementalDocumentBuilder, Inline, Node, build_paged_history};
+use horizon_conversation::{
+    AgentKind, BlockBody, IncrementalDocumentBuilder, Inline, InlineStyle, Node, build_paged_history,
+};
 
 const LABEL: &str = "\x1b[1;38;2;249;226;175m";
 const RULE: &str = "  \x1b[38;2;56;61;70m───────────────────────────────────────────────────────\x1b[0m";
@@ -193,4 +195,68 @@ fn a_table_with_a_heading_rule_stays_a_grid() {
         panic!("expected exactly one table: {nodes:?}");
     };
     assert_eq!(table(node), [["Bed", "Crop"], ["North", "Carrots"], ["South", "Beans"]]);
+}
+
+#[test]
+fn a_cell_keeps_code_and_bold_text_in_a_grid_and_in_a_record() {
+    const CODE: &str = "\x1b[38;2;166;227;161m";
+    let grid = [
+        format!("  {LABEL}Bed\x1b[0m     {LABEL}State\x1b[0m"),
+        "  \x1b[38;2;56;61;70m━━━━━━━ ━━━━━━━━━━━━━━━━\x1b[0m".to_owned(),
+        format!("  {CODE}north\x1b[0m   \x1b[1mdry\x1b[0m and warm"),
+        "  \x1b[38;2;56;61;70m─────── ────────────────\x1b[0m".to_owned(),
+        "  south   wet".to_owned(),
+    ];
+    let mut record = aligned();
+    record.remove(2);
+    record[0] = beside("Bed", &format!("{CODE}north\x1b[0m"));
+    record[1] = beside("Crop", "\x1b[1mdry\x1b[0m and warm");
+    for rows in [grid.to_vec(), record] {
+        let nodes = read(&rows);
+        let Some(Node::Table { head, rows, .. }) = nodes.last() else {
+            panic!("expected a table: {nodes:?}");
+        };
+        let styles = |cell: &[Inline]| cell.iter().map(|run| (run.text.clone(), run.style)).collect::<Vec<_>>();
+        assert!(
+            head.iter().flatten().all(|run| run.style == InlineStyle::NONE),
+            "{head:?}"
+        );
+        assert_eq!(styles(&rows[0][0]), [("north".to_owned(), InlineStyle::CODE)]);
+        assert_eq!(
+            styles(&rows[0][1]),
+            [
+                ("dry".to_owned(), InlineStyle::BOLD),
+                (" and warm".to_owned(), InlineStyle::NONE)
+            ]
+        );
+        assert!(
+            rows[1].iter().flatten().all(|run| run.style == InlineStyle::NONE),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn a_table_in_one_color_has_no_code() {
+    // The program draws all text of the table in a color of its own. Dim text
+    // is not code.
+    const TEXT: &str = "\x1b[38;2;205;214;244m";
+    let nodes = read(&[
+        format!("  {TEXT}Bed     State\x1b[0m"),
+        format!("  {TEXT}━━━━━━━ ━━━━━━━━━━━━━━━━\x1b[0m"),
+        format!("  {TEXT}north   dry and warm\x1b[0m"),
+        format!("  {TEXT}─────── ────────────────\x1b[0m"),
+        format!("  {TEXT}south   \x1b[38;2;110;110;110mwet\x1b[0m"),
+    ]);
+    let Some(Node::Table { rows, .. }) = nodes.last() else {
+        panic!("expected a table: {nodes:?}");
+    };
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .flatten()
+            .flatten()
+            .all(|run| run.style == InlineStyle::NONE),
+        "{rows:?}"
+    );
 }

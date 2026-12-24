@@ -264,6 +264,8 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         }
     }
 
+    /// `text` is the row without its two margin columns. The other spaces
+    /// before the text of the person stay.
     pub fn append_person_continuation(&mut self, text: &str, terminal_line: &TerminalLine, index: usize) {
         let mut flow = self.prose_flow(index);
         let line_for_para = if self.on_answer.is_none() {

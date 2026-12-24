@@ -364,7 +364,17 @@
                 {
                   "linkURI": null,
                   "style": 0,
-                  "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences. "
+                  "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "    "
                 },
                 {
                   "linkURI": null,
@@ -389,7 +399,7 @@
               ]
             }
           ],
-          "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences. print(f\"{animal.title()} lives in {habitat}.\")"
+          "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences.\n    print(f\"{animal.title()} lives in {habitat}.\")"
         }
       ]
     },
