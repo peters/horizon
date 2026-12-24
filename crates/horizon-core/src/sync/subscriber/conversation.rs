@@ -328,10 +328,15 @@ impl ConversationSubState {
             return;
         }
         if let Some(wait) = self.in_flight_resyncs.get_mut(&key) {
-            let merged = merge_resync_base((wait.stream_epoch, wait.last_revision), incoming);
-            wait.stream_epoch = merged.0;
-            wait.last_revision = merged.1;
-            return;
+            if wait.attempts < CONVERSATION_RESYNC_MAX_RETRIES || now < wait.next_retry_at {
+                let merged = merge_resync_base((wait.stream_epoch, wait.last_revision), incoming);
+                wait.stream_epoch = merged.0;
+                wait.last_revision = merged.1;
+                return;
+            }
+            // Each attempt had its time without an answer. The home still sends changes, so this
+            // gap starts again with the first attempt.
+            self.in_flight_resyncs.remove(&key);
         }
         if self.pending_resyncs.len() >= MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE
             || self.in_flight_resyncs.len() >= MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE
@@ -734,6 +739,40 @@ mod tests {
             }
         }
         assert_eq!(total_sent, CONVERSATION_RESYNC_MAX_RETRIES);
+    }
+
+    #[test]
+    fn sync_a_later_gap_asks_again_after_unanswered_resyncs() {
+        let t0 = Instant::now();
+        let mut st = history_ready_state(t0);
+        let gap = |base_revision| ConversationDelta {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+            base_revision,
+            revision: base_revision + 1,
+            stream_epoch: 10,
+            ..Default::default()
+        };
+        // Count the requests of one minute. A gap comes at the start and then every `period`.
+        let mut minute = |start: u64, period: u64| {
+            (start..start + 60)
+                .map(|secs| {
+                    let now = t0 + Duration::from_secs(secs);
+                    if (secs - start).is_multiple_of(period) {
+                        st.apply_delta(gap(secs + 5), now);
+                    }
+                    st.take_outbound(now)
+                        .iter()
+                        .filter(|p| matches!(p, EnvelopePayload::ConversationResync(_)))
+                        .count()
+                })
+                .sum::<usize>()
+        };
+        let attempts = CONVERSATION_RESYNC_MAX_RETRIES as usize;
+        assert_eq!(minute(0, 60), attempts, "one gap uses its attempts and is then silent");
+        assert_eq!(minute(60, 60), attempts, "a later gap asks again");
+        // The attempts of one round need 31 seconds, so frequent gaps start two rounds in a minute.
+        assert_eq!(minute(120, 1), 2 * attempts, "frequent gaps do not ask more");
     }
 
     fn make_multi_chunk_doc(rev: u64, marker: char) -> horizon_conversation::ConversationDocument {

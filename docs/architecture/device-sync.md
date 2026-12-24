@@ -1626,7 +1626,13 @@ disconnect, reconnect, fallback, or unsubscribe, drops stale deltas of the same
 epoch without a reply, applies deltas in ascending block-ID order only when both
 `stream_epoch` and `base_revision` match, requests `ConversationResync` once per
 gap with bounded exponential backoff (`1 s` to `30 s`, max `5` attempts), and
-records typed fallbacks.
+records typed fallbacks. When all attempts of a gap had no answer and the wait
+of the last one ended, the next gap starts again with the first attempt. A new
+gap shows that the home still sends changes, and without this rule the panel
+kept its old text until the next connection. The five attempts of a round and
+their waits need 31 seconds, so a panel sends at most five requests in that time.
+Without a new gap the device stays silent. Check
+`sync_a_later_gap_asks_again_after_unanswered_resyncs`.
 
 An agent that asks for permission needs a different notice from an agent
 that starts (`SYNC-165`). The `conversation-v1` encoders refuse a document
