@@ -2266,7 +2266,8 @@ the single S3 scroll-anchor path (`CONV-69`):
   (`PREFETCH_OLDER_VIEWPORTS = 2.5` viewports from the top of loaded content)
   and never from the input kind. Requests are guarded once per
   `(tail_revision, history_generation, target)` so there is no loop at the top.
-  A scroll back to the live bottom releases older pages (`CONV-138`).
+  A scroll back to the live bottom releases older pages when the live tail
+  fills the view (`CONV-138`).
   If a scroll loads more than `MAX_LOADED_HISTORY_PAGES` (`16`), the view
   keeps the pages near the visible range. The view reloads the other
   pages when the person scrolls back.
@@ -2410,15 +2411,18 @@ the single S3 scroll-anchor path (`CONV-69`):
   that block. The view requests one page and waits for it. A jump to
   live ends the wait.
 
-  On the away device, when the full document fits,
-  the view follows the tail without a scroll. If the view releases that
-  page, the first message disappears on the next frame. Keep the visible
-  page if it joins the tail and no older page remains to load. Use the same
-  one-point tolerance as the scroll list, with both margins.
+  At the live bottom, the view releases the older pages to save memory.
+  In a tall panel, the live tail can be shorter than the view. A release
+  then removes text that the person can see and leaves an empty area.
+  Local and away panels use one condition: keep the loaded pages while
+  older text is in view, or while the tail alone has room above it. It
+  does not matter if more history remains above the loaded pages. This
+  rule only keeps pages. At the live bottom, an away panel still asks for
+  no page by itself. On an away panel, the pages must join the tail.
 
   If a new document arrives during the frame, check its height in the
-  next frame. A jump to live still releases the page. So does new output
-  that needs a scroll while the view follows the tail. Find can still
+  next frame. On an away panel, a jump to live still releases the page. So
+  does new output that makes the tail fill the view. Find can still
   keep the page.
 - **Away hole rule.** The home moves the start of its live tail forward while
   the agent writes, and the page limit can drop the older page next to the
@@ -5432,6 +5436,11 @@ must stay visible after the page arrives. Check the return to live with
 four lines in the input field. Check the first command and the first
 line of its result. Repeat after a small scroll. The header must stay
 in place when these lines fit.
+The tests in `compact::tall` have more than one older page above a short
+tail. After a scroll back to the end, the older text stays and the view
+asks for no page. A longer tail and a jump to live release the page. See
+[CV-297](../testing/procedures/conversation-view.md) for the same check in
+a real window.
 
 For `CONV-124`, run
 `cargo test -p horizon-conversation --test hidden_prompt_lines` and

@@ -1,5 +1,7 @@
 //! A short older page can fit alongside the live tail even when the PTY spans many rows.
 
+mod tall;
+
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers};
@@ -258,7 +260,6 @@ fn finish_previous_frame(fx: &mut AwayMirrorFixture, painted: &horizon_conversat
             painted,
             &ConversationViewOutput {
                 is_at_bottom: true,
-                fitted_start_line: Some(painted.blocks.first().expect("older prompt").id.line()),
                 ..Default::default()
             },
             Some((app.sync.subscriber().expect("subscriber"), "home-paging", "p-mirror-1")),

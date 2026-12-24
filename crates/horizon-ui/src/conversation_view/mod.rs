@@ -276,8 +276,8 @@ pub struct ConversationViewOutput {
     /// Half-open absolute line range currently visible in the scroll viewport
     /// (`None` when the viewport is strictly inside the unloaded top reserve).
     pub visible_line_range: Option<LineRange>,
-    /// First line when the whole document fits without scrolling or an explicit jump to live.
-    pub(crate) fitted_start_line: Option<u64>,
+    /// `true` on each frame of an explicit jump to live, also the frame where it ends.
+    pub(crate) jumping_to_latest: bool,
     /// Scroll viewport height in logical points for this frame.
     pub scroll_viewport_height: f32,
     /// Top scroll padding in logical points for this frame.
@@ -925,9 +925,7 @@ impl ConversationView {
                 fits,
             ),
             visible_line_range,
-            fitted_start_line: visible_line_range
-                .filter(|_| fits && !jumping_to_latest)
-                .map(|range| range.start_line),
+            jumping_to_latest,
             scroll_viewport_height: viewport_height,
             scroll_pad_top: metrics.scroll_pad_top,
             user_scrolled_this_frame: self.virtual_list.take_user_moved_scroll_this_frame(),
