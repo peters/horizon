@@ -4145,6 +4145,42 @@ board for the run before and the run after.
   6. Send a message that starts with `Planning: notes.md`.
      Result: Conversation shows the full message.
 
+- **CV-240** Check a numbered prompt in Agy (`CONV-240`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test agy_reply --test agy_forms`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Agy. Send a prompt with the two rows
+     `1. Write the word north` and `2. Write the word south`.
+     Result: Conversation shows the two rows as your message.
+  3. Ask Agy to run `date`. Wait for the permission form.
+     Result: Conversation shows a card with the options of the form.
+  4. Select an answer in the card.
+     Result: no option of the form shows as a message.
+
+- **CV-241** Check a numbered list above a key hint (`CONV-241`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test agy_reply --test codex_tool_rows --test permission_prompts`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Codex. Ask for a list with two numbers,
+     then the sentence `Then press Enter to confirm.`, then one more sentence.
+     Result: Conversation shows the two items and the two sentences.
+  3. Do step 2 with Agy.
+     Result: the result is the same.
+
+- **CV-242** Check a Codex warning below a tool call (`CONV-242`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_tool_rows -- warning`.
+     Result: all tests pass.
+  2. In an isolated test panel, open a stand-in program as a Codex panel. The
+     program prints a tool call with a result, and then a bold `⚠ ` row in the
+     first column.
+     Result: Conversation shows the warning as text below the tool call. The
+     result of the tool call does not have the warning.
+
+- **CV-243** Check a Codex reply that starts with `Calling` (`CONV-243`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_tool_rows -- calling`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Codex. Ask it to answer with only
+     `Calling this done: the tests pass.`
+     Result: Conversation shows the sentence as a reply and shows no tool call.
+
 - **CV-195** Check that a picture path without a file makes no card
   (`CONV-194`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -- guess`.

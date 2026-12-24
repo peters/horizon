@@ -269,6 +269,45 @@ fn background_command_with_a_wrapped_row_is_one_tool_call() {
 }
 
 #[test]
+fn a_numbered_list_above_a_key_hint_stays_in_the_reply() {
+    let doc = document(&[
+        "\x1b[2m• \x1b[0mSteps:",
+        "",
+        "  \x1b[38;2;137;180;250m1. \x1b[0mOpen the menu.",
+        "  \x1b[38;2;137;180;250m2. \x1b[0mPick a model.",
+        "",
+        "  Then press Enter to confirm.",
+        "",
+        "  More text.",
+    ]);
+    let text = agent_text(&doc);
+    assert!(
+        text.contains("Pick a model.") && text.contains("Then press Enter"),
+        "{text}"
+    );
+}
+
+/// The cursor row of a Codex menu is bold and colored.
+#[test]
+fn an_answered_menu_above_later_text_is_not_a_reply() {
+    let doc = document(&[
+        "\x1b[1m  Would you like to run the following command?\x1b[0m",
+        "",
+        "\x1b[1;36m› 1. Yes, proceed (y)\x1b[0m",
+        "  2. No, and tell Codex what to do differently (esc)",
+        "",
+        "\x1b[2m  Press enter to confirm or esc to cancel\x1b[0m",
+        "",
+        "\x1b[2m• \x1b[0mFinished.",
+    ]);
+    let text = agent_text(&doc);
+    assert!(text.contains("Finished."), "{text}");
+    for part in ["Yes, proceed", "tell Codex", "enter to confirm"] {
+        assert!(!format!("{:?}", doc.blocks).contains(part), "{:?}", doc.blocks);
+    }
+}
+
+#[test]
 fn background_commands_join_the_other_tool_calls() {
     let dark = STARTED.replace("224;230;241", "35;40;49");
     let doc = document(&[
@@ -322,6 +361,30 @@ fn unstyled_background_command_stays_a_reply() {
         let doc = document(&[header, "  └ level 3"]);
         assert!(calls(&doc).is_empty(), "{header:?}: {doc:#?}");
     }
+}
+
+/// Codex 0.178 writes this usage notice into the history, bold and yellow.
+#[test]
+fn a_warning_row_below_a_tool_call_is_not_its_result() {
+    let doc = document(&[
+        RAN,
+        "\x1b[2m  └ first\x1b[0m",
+        "",
+        "\x1b[1;33m⚠ Heads up, you have less than 25% of your 5h limit left. Run /status for a\x1b[0m",
+        "\x1b[1;33m  breakdown.\x1b[0m",
+    ]);
+    assert_eq!(calls(&doc), [&call("Ran", "printf a", &["first"])]);
+    let text = agent_text(&doc);
+    assert!(text.contains("Heads up") && text.contains("breakdown."), "{text}");
+}
+
+/// A row without the style of the program does not leave the tool call.
+#[test]
+fn a_plain_warning_row_stays_in_the_result() {
+    let doc = document(&[RAN, "\x1b[2m  └ first\x1b[0m", "⚠ second"]);
+    assert_eq!(calls(&doc), [&call("Ran", "printf a", &["first", "⚠ second"])]);
+    let doc = document(&[RAN, "\x1b[2m  └ first\x1b[0m", "    \x1b[1;33m⚠ second\x1b[0m"]);
+    assert_eq!(calls(&doc), [&call("Ran", "printf a", &["first", "⚠ second"])]);
 }
 
 /// A command that the person ran with `!`. Codex 0.179 writes a red bullet
@@ -382,4 +445,19 @@ fn a_bullet_alone_on_its_row_does_not_start_an_item() {
     let before_tool = document(&["• Tide notes", "", "•", RAN, "  └ a"]);
     assert_eq!(kinds(&before_tool), ["person", "agent", "tools", "agent"]);
     assert_eq!(calls(&before_tool), [&call("Ran", "printf a", &["a"])]);
+}
+
+#[test]
+fn a_reply_that_begins_with_calling_or_called_stays_a_reply() {
+    for text in [
+        "Calling this done: the tests pass and",
+        "Called the harbour: it opens at nine and",
+    ] {
+        let doc = document(&[&format!("\x1b[2m• \x1b[0m{text}"), "  the docs are updated."]);
+        assert!(calls(&doc).is_empty(), "{:?}", doc.blocks);
+        assert!(agent_text(&doc).contains(text), "{:?}", doc.blocks);
+    }
+    let tool = "\x1b[1;38;5;2m•\x1b[0m \x1b[1mCalled\x1b[0m tides.list({})";
+    let doc = document(&[tool, "\x1b[2m  └ first\x1b[0m"]);
+    assert_eq!(calls(&doc).len(), 1, "{:?}", doc.blocks);
 }

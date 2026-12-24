@@ -2464,6 +2464,31 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   the first column. The limits: text without cell styles gives no proof. A page
   or a scrollback that starts below the rule gives no proof. In these cases the
   rows stay text. The label is the English text of Claude Code 2.1.358.
+- **The style of a row tells the text of Codex and Agy from a menu or a tool
+  row (`CONV-240` to `CONV-243`).** The words of a row are not enough proof,
+  because a person or an agent can write the same words. The reader removed
+  such text or put it in a wrong block. It now uses the cell styles of the
+  program, in the same way as for a prompt of Codex that starts with `1. `.
+  - **A prompt of Agy (`CONV-240`).** Agy draws a sent prompt in bold. The
+    cursor of its menus has the same `> ` mark and is not bold. A bold row that
+    starts with `> ` is thus a prompt, also when a numbered list follows the
+    mark. The reader does not compare the color, because a theme can change it.
+  - **A list above a key hint (`CONV-241`).** The reader removes an answered
+    menu above later text. In a view with cell styles, the proof is a cursor on
+    an option. A sentence below a list, such as `Then press Enter to confirm.`,
+    is not a proof. Codex and Agy draw a cursor in each menu.
+  - **A warning of Codex (`CONV-242`).** Codex writes a notice, such as a usage
+    limit, as a bold row that starts with `⚠ ` in the first column. This row
+    ends the tool call above it and is agent text with its wrapped rows. Codex
+    indents the output of a tool, so an indented `⚠ ` row stays in the result.
+  - **A reply that starts with `Called` or `Calling` (`CONV-243`).** Codex
+    draws the verb of a tool header in bold. A row with cell styles and a verb
+    that is not bold is a reply.
+
+  The limits: a view without cell styles gives no proof and keeps the result
+  that it had. A `⚠ ` row that is not bold stays in the result above it. A
+  Codex reply that quotes a list with a cursor mark (`› 1. `) still reads as a
+  menu.
 - **A picture from a tool call shows only when its file is found
   (`embeds.rs`, `CONV-194`).** Horizon finds a picture path in the text of a
   command. The command can run on another computer
@@ -4779,6 +4804,23 @@ the same message without a form. The boundary cases are
 `only_the_rows_of_the_path_are_removed`.
 `incremental_and_paged_reads_agree_after_each_row` compares the incremental
 read and the paged read with the full read.
+
+For `CONV-240` to `CONV-243`, run
+`cargo nextest run -p horizon-conversation --test agy_reply --test codex_tool_rows --test agy_forms --test permission_prompts`.
+The screens are synthetic and have the cell styles of Codex and Agy.
+`a_prompt_that_is_a_numbered_list_is_a_person_turn` and
+`a_numbered_prompt_without_a_reply_is_a_person_turn` keep a prompt of Agy. The
+boundary cases `an_answered_menu_is_not_a_person_turn` and
+`an_answered_menu_with_a_key_hint_is_not_text` still remove a menu.
+`a_numbered_list_above_a_key_hint_stays_in_the_reply` keeps the list for each of
+the two agents. Its boundary cases are
+`an_answered_menu_above_later_text_is_not_a_reply` for a real menu and
+`an_unstyled_list_above_a_key_hint_is_a_menu` for a view without styles.
+`a_warning_row_below_a_tool_call_is_not_its_result` separates the warning, and
+`a_plain_warning_row_stays_in_the_result` keeps a plain row and an indented row
+in the result. `a_reply_that_begins_with_calling_or_called_stays_a_reply` has a
+real tool header as its boundary case. `agy_forms` and `permission_prompts` prove
+that an open menu still gives a card.
 
 For `CONV-194`, run
 `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- guess`.
