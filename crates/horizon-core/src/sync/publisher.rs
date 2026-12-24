@@ -14,7 +14,6 @@ use self::pictures::PictureTracker;
 use self::session::{clamp_coord, clamp_size, clean_or};
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,7 +30,7 @@ use horizon_sync_protocol::{
     sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
     validate_machine_session, validate_sync_id,
 };
-use tungstenite::{Message, WebSocket};
+use tungstenite::Message;
 
 use self::panel_input::{HeldPanelInputs, Hold, deliver_panel_input};
 use super::agent_models::AgentModelCache;
@@ -54,7 +53,7 @@ use super::{
 use crate::current_unix_millis;
 use crate::terminal::{GridScrollTracker, SyncWakeFn};
 
-type Ws = WebSocket<TcpStream>;
+type Ws = super::ws_poll::SyncSocket;
 
 const MAX_RECENT_INPUTS: usize = 256;
 const MAX_TRACKED_EPOCHS: usize = MAX_SYNC_TOTAL_PANELS * 2;

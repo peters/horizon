@@ -167,7 +167,7 @@ pub(super) fn run_connected(
                 m.panel_files.connected(caps);
                 let simulated = m.simulated_link.snapshot().0.is_some();
                 m.settings
-                    .connect(&args.cfg.hub_url, caps, ws.get_ref().peer_addr().ok(), simulated);
+                    .connect(&args.cfg.hub_url, caps, ws.get_ref().tcp().peer_addr().ok(), simulated);
                 let fl_wakes = m.folder_list.connected(caps);
                 let rc_wakes = m.repo_clone.connected(caps);
                 m.conversation
@@ -733,12 +733,13 @@ mod tests {
     use super::*;
     use crate::sync::subscriber::simulated_link::SimulatedLinkRequest;
     use crate::sync::subscriber::{SharedSub, SubscriberMem, enqueue_mem_raw_chunks};
-    use crate::sync::ws_poll::parts::{deliver, hub_frame};
+    use crate::sync::ws_poll::SyncStream;
+    use crate::sync::ws_poll::parts::{deliver, deliver_during_the_next_read, hub_frame};
     use crate::sync::{SyncSubscriberAuth, SyncSubscriberConfig};
     use crate::terminal::MirrorInputKind;
     use crate::{OutputWake, Terminal};
 
-    fn loopback_ws_pair() -> (WebSocket<TcpStream>, WebSocket<TcpStream>) {
+    fn loopback_ws_pair() -> (Ws, WebSocket<TcpStream>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback ws");
         let addr = listener.local_addr().expect("local addr");
         let server_handle = std::thread::spawn(move || {
@@ -749,7 +750,8 @@ mod tests {
         });
         let stream = TcpStream::connect(addr).expect("connect tcp");
         let _ = stream.set_nodelay(true);
-        let (client_ws, _) = tungstenite::client(format!("ws://{addr}/sync"), stream).expect("connect ws");
+        let (client_ws, _) =
+            tungstenite::client(format!("ws://{addr}/sync"), SyncStream::new(stream)).expect("connect ws");
         let server_ws = server_handle.join().expect("server accept");
         (client_ws, server_ws)
     }
@@ -792,7 +794,7 @@ mod tests {
     /// test do not race loopback TCP delivery.
     fn send_and_wait_readable(
         server_ws: &mut WebSocket<TcpStream>,
-        client_ws: &WebSocket<TcpStream>,
+        client_ws: &Ws,
         payloads: impl IntoIterator<Item = EnvelopePayload>,
     ) {
         let mut ws_poll = WsPoll::new(client_ws).expect("ws poll");
@@ -804,7 +806,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         WsPoll::prepare_read(client_ws);
         loop {
-            match client_ws.get_ref().peek(&mut probe) {
+            match client_ws.get_ref().tcp().peek(&mut probe) {
                 Ok(n) if n >= expected_bytes => break,
                 Ok(_) => {}
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
@@ -877,7 +879,7 @@ mod tests {
                 m.settings.connect(
                     "ws://localhost/sync",
                     &[CAPABILITY_HOME_SETTINGS_V1.into()],
-                    client.get_ref().peer_addr().ok(),
+                    client.get_ref().tcp().peer_addr().ok(),
                     false,
                 );
             }
@@ -961,6 +963,25 @@ mod tests {
         ctx.3.last_part_at = Some(long_ago);
         assert!(ctx.3.silence(rx) < LIMIT, "a message after the last part must count");
         assert!(matches!(recv_env(&mut hub), EnvelopePayload::Pong(pong) if pong.seq == 7));
+    }
+
+    #[test]
+    fn sync_part_of_a_message_that_arrives_during_a_read_ends_the_silence() {
+        const LIMIT: Duration = Duration::from_secs(6);
+        let dir = tempdir().expect("private cache");
+        let (mut client, hub) = loopback_ws_pair();
+        let (mut cache, shared, video, session) = test_sub_ctx(dir.path());
+        let mut ctx = (&mut client, &mut cache, shared.as_ref(), session);
+        let long_ago = Instant::now().checked_sub(LIMIT * 2).expect("uptime");
+        let mut rx = long_ago;
+
+        deliver_during_the_next_read(hub.get_ref(), ctx.0, &[0x82]);
+        assert_eq!(read_inbound(&mut ctx, &video, &mut rx), (true, true));
+        assert!(ctx.3.silence(rx) < LIMIT, "the part arrived before the read took it");
+
+        ctx.3.last_part_at = None;
+        assert_eq!(read_inbound(&mut ctx, &video, &mut rx), (true, true));
+        assert_eq!(ctx.3.last_part_at, None, "the same part must not count again");
     }
 
     fn gap_delta(base_revision: u64, revision: u64) -> ConversationDelta {

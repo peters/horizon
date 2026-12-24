@@ -42,7 +42,6 @@ pub use self::simulated_link::{
 };
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -57,7 +56,6 @@ use horizon_sync_protocol::{
     MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, ProtocolValidationError, RetentionPolicy,
     ScrollbackPageRequest, SetSubscription, validate_sync_id,
 };
-use tungstenite::WebSocket;
 use zeroize::Zeroizing;
 
 use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle};
@@ -84,7 +82,7 @@ pub(crate) struct SubConnectOpts<'a> {
     pub(crate) connect_number: u64,
 }
 
-type Ws = WebSocket<TcpStream>;
+type Ws = super::ws_poll::SyncSocket;
 type PanelKey = (String, String);
 type SubPolicy = (String, DeviceRole, RetentionPolicy);
 type SubRun<'a> = (
@@ -671,7 +669,7 @@ fn run_subscriber_worker(
                 let session_end = connection::run_connected(&mut ws, welcome, &mut cache, shared, &args);
                 connection::on_session_disconnected(shared);
                 if matches!(session_end, connection::SessionEnd::DeadLink(_)) {
-                    let _ = ws.get_ref().shutdown(std::net::Shutdown::Both);
+                    let _ = ws.get_ref().tcp().shutdown(std::net::Shutdown::Both);
                     drop(sim_proxy);
                     delay = cfg.reconnect_min;
                     let dl = Instant::now() + cfg.reconnect_min;

@@ -204,9 +204,10 @@ use horizon_sync_protocol::{
     decode_and_sanitize_envelope, encode_envelope, validate_token_format,
 };
 use thiserror::Error;
-use tungstenite::client::{IntoClientRequest as _, client_with_config};
-use tungstenite::{Error as WsErr, Message, WebSocket, error::ProtocolError, http::HeaderValue};
+use tungstenite::client::IntoClientRequest as _;
+use tungstenite::{Error as WsErr, Message, error::ProtocolError, http::HeaderValue};
 use url::Url;
+use ws_poll::SyncSocket;
 use zeroize::Zeroizing;
 
 use crate::terminal::SyncTerminalHandle;
@@ -815,8 +816,8 @@ impl Drop for SyncPublisher {
     }
 }
 
-pub(crate) fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> PubResult<()> {
-    let _ = ws.get_ref().set_nonblocking(false);
+pub(crate) fn send_payload(ws: &mut SyncSocket, payload: EnvelopePayload) -> PubResult<()> {
+    let _ = ws.get_ref().tcp().set_nonblocking(false);
     let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) })?;
     ws.send(Message::Binary(bytes.into()))
         .map_err(|e| SyncPublisherError::WebSocket(Box::new(e)))
@@ -830,7 +831,7 @@ pub(crate) fn connect_node_ws(
     cfg: &SyncPublisherConfig,
     known: &str,
     video_caps: device_video::VideoCapabilities,
-) -> PubResult<(WebSocket<TcpStream>, Welcome)> {
+) -> PubResult<(SyncSocket, Welcome)> {
     let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
     let addrs = parsed.socket_addrs(|| Some(80))?;
     let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
@@ -846,8 +847,8 @@ pub(crate) fn connect_node_ws(
         true,
     )?;
 
-    let (mut ws, _) = client_with_config(req, stream, Some(ws_poll::ws_client_config(MAX_FRAME_BYTES)))
-        .map_err(|e| SyncPublisherError::Handshake(e.to_string()))?;
+    let (mut ws, _) =
+        ws_poll::handshake(req, stream, MAX_FRAME_BYTES).map_err(|e| SyncPublisherError::Handshake(e.to_string()))?;
 
     let clean = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
     let mut hello = Hello::default();
@@ -860,13 +861,13 @@ pub(crate) fn connect_node_ws(
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 
     let (min_w, max_w) = (Duration::from_millis(50), Duration::from_secs(2));
-    let sock = ws.get_ref();
+    let sock = ws.get_ref().tcp();
     let _ = sock.set_read_timeout(Some(frame_pacing::publisher_read_poll(cfg.poll_interval)));
     let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(min_w, max_w)));
     Ok((ws, welcome))
 }
 
-type SubWsRes = PubResult<(WebSocket<TcpStream>, Welcome, Option<horizon_netsim::LinkProxy>)>;
+type SubWsRes = PubResult<(SyncSocket, Welcome, Option<horizon_netsim::LinkProxy>)>;
 type OutTok = Option<Zeroizing<String>>;
 pub(crate) fn connect_sub_ws(
     cfg: &mut SyncSubscriberConfig,
@@ -890,8 +891,7 @@ pub(crate) fn connect_sub_ws(
             set_ws_hdr(&mut req, "X-Horizon-Node-Id", trimmed_node, false)?;
         }
     }
-    let res = client_with_config(req, stream, Some(ws_poll::ws_client_config(MAX_FRAME_BYTES)));
-    let (mut ws, resp) = res.map_err(map_ws_handshake_error)?;
+    let (mut ws, resp) = ws_poll::handshake(req, stream, MAX_FRAME_BYTES).map_err(|e| map_ws_handshake_error(*e))?;
     let th = resp.headers().get("X-Horizon-Device-Token");
     if let Some(raw_tok) = th.and_then(|v| v.to_str().ok()) {
         validate_token_format(raw_tok)?;
@@ -915,7 +915,7 @@ pub(crate) fn connect_sub_ws(
     (h.client_instance, h.connect_number) = (opts.client_instance.into(), opts.connect_number);
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
-    let (ms, sock) = (Duration::from_millis, ws.get_ref());
+    let (ms, sock) = (Duration::from_millis, ws.get_ref().tcp());
     let _ = sock.set_read_timeout(Some(cfg.poll_interval.clamp(ms(5), ms(25))));
     let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(ms(50), ms(2_000))));
     Ok((ws, welcome, sim_proxy))
@@ -928,9 +928,7 @@ fn set_ws_hdr(req: &mut tungstenite::http::Request<()>, k: &'static str, v: &str
     Ok(())
 }
 
-fn map_ws_handshake_error(
-    err: tungstenite::HandshakeError<tungstenite::ClientHandshake<TcpStream>>,
-) -> SyncPublisherError {
+fn map_ws_handshake_error(err: ws_poll::HandshakeError) -> SyncPublisherError {
     match err {
         tungstenite::HandshakeError::Failure(WsErr::Http(resp)) => SyncPublisherError::HttpRejected {
             status: resp.status().as_u16(),
@@ -944,7 +942,7 @@ fn map_ws_handshake_error(
     }
 }
 
-fn await_welcome(ws: &mut WebSocket<TcpStream>, timeout: Duration, role: DeviceRole) -> PubResult<Welcome> {
+fn await_welcome(ws: &mut SyncSocket, timeout: Duration, role: DeviceRole) -> PubResult<Welcome> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         match ws.read() {
