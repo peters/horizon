@@ -403,7 +403,10 @@ fn parse_claude_agent_overlay(
     }
     let last_lower = trim_spaces(&tail[last_idx]).to_lowercase();
 
-    let is_close_overlay_footer = last_lower.contains("esc to close");
+    // `Esc` first leaves the search field of a menu with tabs ("esc to go
+    // back", or "esc to clear" after text). The menu itself stays open.
+    let is_close_overlay_footer = last_lower.contains("esc to close")
+        || (last_lower.contains("to navigate") && last_lower.contains("to switch tabs"));
     let is_nav_continue_overlay_footer = last_lower.contains("esc to cancel")
         && last_lower.contains("to navigate")
         && last_lower.contains("enter to continue");

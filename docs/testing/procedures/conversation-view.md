@@ -2701,6 +2701,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   submitting text while an overlay is open refuses without writing bytes, the
   refusal clears automatically when the overlay closes, and dismissed overlays
   leave no unnamed tool-call rows.
+- **CV-308** In Claude Code, send one question and wait for the reply. Open
+  `/config`. The focus is in the search field. Result: the card **Agent menu**
+  shows with the title `Settings`, and the person bubble shows only `/config`.
+  In Terminal view, push `Down` one time. Result: the card stays.
+  Automated check: `cargo test -p horizon-conversation --test claude_menu_repaint`.
+- **CV-309** Continue from CV-308. Use a panel with approximately 24 rows, so
+  that the menu is taller than the space below the reply. Push `Esc` until the
+  menu closes. Result: the question and its reply show one time, and no text of
+  the start screen shows in a reply. Send the same question again. Result: the
+  second question and its reply show below the first. The automated check of
+  CV-308 also covers this procedure.
 - **CV-39h** Start a synthetic agent script that enables DECSET 1004
   (`\x1b[?1004h`) and logs each received byte with a timestamp. Focus the
   panel, click the composer, and wait 4 seconds without input. Result: the

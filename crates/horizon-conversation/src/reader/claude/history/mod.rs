@@ -25,7 +25,7 @@ use super::is_result_hook;
 pub(crate) use banners::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, preprocess_claude_history,
 };
-pub(crate) use dedup::{ClaudeTurn, dedup_claude_redraw_turns};
+pub(crate) use dedup::{ClaudeTurn, RedrawSeam, dedup_claude_redraw_turns};
 pub(crate) use local_commands::{
     ProvedLocalCommandResultKind, is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,
     prove_claude_orphaned_model_result,
