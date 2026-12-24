@@ -1,5 +1,6 @@
 //! Up and Down between the rows of the draft and the prompt history.
 
+use egui::os::OperatingSystem;
 use egui::{Event, ImeEvent, Key, Modifiers, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::ComposerAction;
 
@@ -98,6 +99,38 @@ fn up_and_down_move_the_caret_inside_a_draft_that_wraps() {
         let _ = field.press(Key::ArrowDown, Modifiers::NONE);
         assert_eq!(field.text(), paragraph);
         assert!(field.caret() > middle, "Down must move the caret one row");
+    }
+}
+
+#[test]
+fn command_up_and_down_on_macos_go_to_the_ends_of_the_draft_and_keep_the_history_closed() {
+    let command = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    for draft in ["tide chart ".repeat(30), "first row\nsecond row\nthird row".to_owned()] {
+        let mut field = Field::new(300.0, &["older", "newer"]);
+        field.ctx.set_os(OperatingSystem::Mac);
+        field.type_text(&draft);
+        let end = draft.len();
+        // Each key runs from a middle row, and then again from the row where the plain key opens the history.
+        for (key, target) in [(Key::ArrowUp, 0), (Key::ArrowDown, end)] {
+            field.place_caret(end / 2);
+            for start in ["a middle row", "the outer row"] {
+                let out = field.press(key, command);
+                assert_eq!(field.text(), draft, "{key:?} from {start} must keep the draft");
+                assert_eq!(out.actions, [], "{key:?} from {start}");
+                assert_eq!(field.caret(), target, "{key:?} from {start}");
+            }
+        }
+
+        // The history has messages in both directions, so the closed history above is not an empty one.
+        field.place_caret(0);
+        let _ = field.press(Key::ArrowUp, Modifiers::NONE);
+        assert_eq!(field.text(), "newer");
+        let _ = field.press(Key::ArrowUp, command);
+        assert_eq!(field.text(), "newer", "Command+Up must stay in the recalled message");
+        let _ = field.press(Key::ArrowDown, command);
+        assert_eq!(field.text(), "newer", "Command+Down must stay in the recalled message");
+        let _ = field.press(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(field.text(), draft);
     }
 }
 

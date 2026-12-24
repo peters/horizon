@@ -3453,6 +3453,11 @@ The conversation view has a text field below the conversation.
   draft and its caret, and Down after the newest prompt puts both back. If
   the person changes or sends the recalled prompt, the draft that was kept
   becomes the newest prompt of the history, so Up finds it (`CONV-272`).
+  An arrow key with a modifier never opens the history. On macOS, `Cmd+Up`
+  and `Cmd+Down` go to the start and the end of the full text, also from the
+  first and the last row, because the person knows these keys from other
+  text fields
+  (`command_up_and_down_on_macos_go_to_the_ends_of_the_draft_and_keep_the_history_closed`).
   Limits: the history holds text and no files, so the files stay with the
   field. The composer finds the row before it applies the text of the same
   frame.
