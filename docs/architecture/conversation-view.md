@@ -2126,8 +2126,8 @@ Long jumps in Conversation view use one bounded state machine in
 `crates/horizon-ui/src/conversation_view/scroll_anim.rs` driven by
 `virtual_list/scroll_state.rs` (`CONV-67`):
 
-- **Curve and travel cap.** **Jump to live**, `End`, `Ctrl+End`, `Home`, and
-  `Ctrl+Home` run a `190 ms` (`SCROLL_ANIM_DURATION_SECS`) cubic ease-out
+- **Curve and travel cap.** **Jump to live**, `End`, `Ctrl+End`, `Home`,
+  `Ctrl+Home` and a sent message run a `190 ms` (`SCROLL_ANIM_DURATION_SECS`) cubic ease-out
   (`1 - (1 - t)^3`) animation that completes within `220 ms` with zero
   overshoot. Travel is capped at `1.5` viewports
   (`SCROLL_ANIM_MAX_TRAVEL_VIEWPORTS`): a jump longer than `1.5` viewports
@@ -2231,6 +2231,22 @@ Long jumps in Conversation view use one bounded state machine in
   mark momentum, so such an event there is a new movement. An automated test
   sends the marked events; a trackpad test needs a Mac. Verify with
   `momentum_of_a_flick_does_not_cancel_end`.
+- **A sent message (`CONV-299`).** A person who sends a message waits for
+  the reply, so a scroll up before the send must not hide it. When the
+  message goes to the agent or to the home, the view moves to the live
+  bottom and follows it. A view that already follows the end does not
+  move. Only `ComposerAction::Submit` does this, after the panel accepts
+  the message. A refused send, a stop, a model change and an answer in a
+  card keep the reading position. Text that the person types as the answer
+  to an open question is also a `Submit`, but it completes the card, so it
+  does not move the view. The wheel and the scroll bar stop the move at
+  once. A send with a pointer button down also moves the view to the end.
+  The press then holds the text there (`CONV-260`), and the release shows
+  the message and the reply. The panel accepts the message before its
+  Enter goes out. If that Enter is cancelled, the view stays at the end.
+  A move to the end or to the top also stops the return to a reading
+  position after a width change, because that return would pull the view
+  back.
 - **First output after a quiet interval.** A reply can arrive just
   after the last poll and stay out of view for up to a second. When
   the next poll is at least 250 ms away, ask for a frame on the first
@@ -5163,6 +5179,17 @@ zoom, a short mirror with **View & approve** still shows the question
 and one **Reply** field. A click on its draft focuses that field. Resizing
 with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
+
+For `CONV-299`, run `cargo nextest run -p horizon-ui -- send_while_scrolled_up`
+and [CV-299](../testing/procedures/conversation-view.md). The tests scroll up
+and send to an idle agent, to an agent that works, beside a waiting question,
+with a long draft, while an older page loads and from a mirror. The message
+must come into view, and the offset must not go back in any frame. A refused
+send, a stop, a model change and an answer in a card, with a key or with text,
+must not move the view. The wheel or the scroll bar during the move must stop it
+in the same frame, and the reply must not start it again. Boundary case:
+with the pointer down, the view goes to the end, the reply does not move the
+text, and the release shows it.
 
 For `CONV-170`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
 and [CV-150](../testing/procedures/conversation-view.md#66-performance). The

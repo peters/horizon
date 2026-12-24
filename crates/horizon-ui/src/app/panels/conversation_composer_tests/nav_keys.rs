@@ -36,7 +36,7 @@ const EIGHT_NAV_KEYS: [(Key, Modifiers, &str); 8] = [
     (Key::End, Modifiers::CTRL, "Ctrl+End"),
 ];
 
-const CLAUDE_PERMISSION_SUFFIX: &str = "\
+pub(super) const CLAUDE_PERMISSION_SUFFIX: &str = "\
 ────────────────────────────────────────────────────\r\n\
 Bash command\r\n\r\n\
   rm -rf build_dir\r\n\

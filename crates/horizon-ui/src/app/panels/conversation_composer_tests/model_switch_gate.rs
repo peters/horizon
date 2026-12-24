@@ -69,7 +69,7 @@ fn wait_for_local_doc_condition(
     }
 }
 
-fn claude_catalog(node_id: &str) -> SyncAgentModelCatalog {
+pub(super) fn claude_catalog(node_id: &str) -> SyncAgentModelCatalog {
     SyncAgentModelCatalog {
         node_id: node_id.to_owned(),
         kind: SyncPanelKind::Claude as i32,

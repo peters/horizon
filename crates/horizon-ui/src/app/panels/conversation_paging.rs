@@ -195,7 +195,9 @@ pub(super) fn drive_conversation_paging_post_show(
         return;
     }
 
-    if output.user_scrolled_this_frame || output.is_at_bottom {
+    // The restore itself moves the view only with a pin, so an animated scroll is a jump that
+    // the person started.
+    if output.user_scrolled_this_frame || output.is_at_bottom || view.is_scroll_animating() {
         view.paging_state_mut().reflow_restore = None;
     }
 

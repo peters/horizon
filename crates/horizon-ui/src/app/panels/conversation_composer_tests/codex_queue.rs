@@ -12,7 +12,7 @@ use super::{
 };
 
 const RECORDING: &str = include_str!("../../../../../horizon-conversation/tests/fixtures/codex-queued.pty");
-const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
+pub(super) const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
 
 const WITHOUT_PREVIEWS: &str = concat!(
     "\x1b[?2004h• Garden badges.\r\n\r\n",
@@ -64,7 +64,7 @@ fn codex_queue_without_previews_keeps_the_live_status_escape_and_stop() {
 }
 
 /// A card with a status row that the program's bold `esc` does not prove.
-const CARD_WITHOUT_PROOF: &str = concat!(
+pub(super) const CARD_WITHOUT_PROOF: &str = concat!(
     "\x1b[?2004h• Garden badges.\r\n\r\n",
     "? Which color?\r\n\r\n",
     "• Working (9s • esc to interrupt)\r\n\r\n",
