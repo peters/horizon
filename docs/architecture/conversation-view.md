@@ -5083,6 +5083,9 @@ the away desktop. The boundary cases are
 `a_reply_with_the_same_words_stays_a_reply` (plain text, a quote, a list and a
 code block), `a_row_with_one_wrong_part_stays_a_reply` and
 `calls_of_another_form_stay_a_tool_run`.
+`a_report_directly_after_a_tool_call_is_a_report` checks that the call keeps its
+argument and that the report keeps its mark, also when the argument has more
+rows or the call has no result.
 `a_report_that_arrives_in_parts_ends_the_same` and
 `paged_and_incremental_parity_on_all_program_notice_fixtures` compare the
 incremental read and the paged read with the full read.

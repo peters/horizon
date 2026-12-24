@@ -296,3 +296,57 @@ fn a_report_that_arrives_in_parts_ends_the_same() {
     assert_eq!(found[0].argument, "@buoy-reader");
     assert_eq!(found[0].preview, ["All buoys answer."]);
 }
+
+#[test]
+fn a_report_directly_after_a_tool_call_is_a_report() {
+    const RESULT: &str = "  \x1b[38;2;168;168;168m⎿\x1b[39m  ok";
+    let call = |argument: &str| format!("{REPORT_BULLET}\x1b[39m \x1b[1mBash\x1b[22m({argument}");
+    let cases: [(&str, Vec<String>, &str); 4] = [
+        ("a result", vec![call("ls buoys)"), RESULT.to_owned()], "ls buoys"),
+        ("no result", vec![call("ls buoys)")], "ls buoys"),
+        (
+            "a second argument row",
+            vec![call("cd $(pwd)"), "      ls buoys)".to_owned()],
+            "cd $(pwd) ls buoys",
+        ),
+        (
+            "a second argument row and a result",
+            vec![call("cd $(pwd)"), "      ls buoys)".to_owned(), RESULT.to_owned()],
+            "cd $(pwd) ls buoys",
+        ),
+    ];
+    for (what, call_rows, argument) in cases {
+        for blank_rows in [0, 1] {
+            let mut rows = vec![PROMPT.to_owned(), String::new()];
+            rows.extend(call_rows.iter().cloned());
+            rows.extend(std::iter::repeat_n(String::new(), blank_rows));
+            rows.extend([FINISHED.to_owned(), REPORT.to_owned(), String::new()]);
+            // A call directly below the report keeps its own argument too.
+            rows.extend(call_rows.iter().cloned());
+
+            let doc = build(AgentKind::Claude, &TerminalLines::from_raw_lines(0, &rows), None);
+            let found = reports(&doc);
+            assert_eq!(found.len(), 1, "{what}, {blank_rows} blank rows: {:#?}", doc.blocks);
+            assert_eq!(found[0].argument, "@buoy-reader", "{what}");
+            assert_eq!(found[0].preview, ["All buoys answer."], "{what}");
+            let arguments: Vec<&str> = doc
+                .blocks
+                .iter()
+                .filter_map(|block| match &block.body {
+                    BlockBody::ToolRun(calls) => Some(calls),
+                    _ => None,
+                })
+                .flatten()
+                .map(|call| call.argument.as_str())
+                .collect();
+            assert_eq!(arguments, [argument, argument], "{what}, {blank_rows} blank rows");
+
+            let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
+            for end in 1..rows.len() {
+                builder.build(&TerminalLines::from_raw_lines(0, &rows[..end]));
+            }
+            let last = builder.build(&TerminalLines::from_raw_lines(0, &rows));
+            assert_eq!(last.blocks, doc.blocks, "{what}, {blank_rows} blank rows");
+        }
+    }
+}
