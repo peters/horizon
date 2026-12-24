@@ -3774,6 +3774,16 @@ of 10 minutes. A person typed in a terminal at the same time. Each time is a med
 - An older page of 1,600 KiB on `lossy-mobile`, with a change of 128 KiB each minute,
   did not become slower.
 
+**The cost.** Some keys wait longer beside a file transfer. The test had a file of
+5 MiB, a change of 128 KiB each 30 seconds and one key each second on `lossy-mobile`,
+with 16 pairs of runs. In each run, 90 % of the keys got their receipt within a
+certain time. This time was about 0.3 seconds longer in parts (median of the pairs;
+longer in 13 of 16 pairs, 5.5 to 5.7 seconds in the medians). 9.5 % of the keys
+needed more than 6 seconds, and 7.8 % before. The median key and the longest key show
+no clear change. The cause is not known. In the same runs, the slowest change arrived
+3.7 seconds earlier (15 of 16 pairs). With only one change in the run, no clear
+difference of the keys shows (24 pairs).
+
 A part of the gain comes from the history. A return makes a new revision, and the home
 keeps 4 MiB for a panel without a device. With one complete document for each revision,
 a few returns removed the revision that the away device had. The home then sent the full
