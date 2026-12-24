@@ -20,7 +20,7 @@ change the model of a home agent.
 
 - Candidate: a Horizon build that has `SYNC-69`. MODEL-04 needs `SYNC-123`.
   MODEL-05 needs the end of the process group of a model-list command.
-  MODEL-06 needs `SYNC-195`.
+  MODEL-06 needs `SYNC-195`. MODEL-07 needs `SYNC-194`.
 - Platforms: Linux and macOS.
 - This procedure does not test: the model list on an away device screen.
 
@@ -327,6 +327,89 @@ view of the panel on the home, and do not select the panel there.
 
    Result: all tests pass.
 
+### 6.7 MODEL-07: A model change waits until the agent is done
+
+This task needs the home and the away client of MODEL-02. The away client must be
+able to send `wait` in `SetAgentModelAction` and to show
+`PanelSummary.agent_model_wait`.
+
+> **CAUTION:** USE A NEW TEST PANEL IN A FOLDER WITHOUT REAL WORK. The test
+> changes the model of the agent and stops its work.
+
+1. On the home, back up `~/.claude/settings.json` to `$T/claude.json` and open a
+   new Claude Code panel. From the away client, send a prompt that runs four
+   shell commands of 10 seconds each, one after the other.
+
+   Result: the agent works, with a short pause between two commands.
+
+2. During the first command, send `SetAgentModelAction` with another model and
+   effort and with `SET_AGENT_MODEL_WAIT_WHEN_DONE`. Then close the away client.
+
+   Result: the action completes with `Waiting`. The panel shows no model command
+   until the agent wrote its last answer. Then it shows the model command one
+   time and the confirmation of the agent.
+
+3. Open the away client again.
+
+   Result: `agent_model_wait` has the state `DONE` and the chosen model, or it is
+   absent because `agent_model` has the new model for more than 10 seconds. After
+   the next prompt and its answer, the field is absent and `agent_model` has the
+   new model.
+
+4. Send the prompt of step 1 again. During the first command, send a change with
+   one model, then a change with another model.
+
+   Result: both actions complete with `Waiting`. `change_id` is different. At the
+   end of the work, only the second model gets a command.
+
+5. Send the prompt of step 1 again. Send a change that waits, and then
+   `SET_AGENT_MODEL_WAIT_KEEP_CURRENT` without a model and effort.
+
+   Result: the action completes with `Delivered` and the state is `KEPT`. After
+   the end of the work, wait 10 seconds. The panel shows no model command.
+
+6. Send a prompt that makes the agent ask for a permission. While the prompt is
+   open, send a change that waits. Wait 10 seconds, then answer the prompt.
+
+   Result: the panel gets no key while the prompt is open. The change goes out
+   after the agent is done.
+
+7. Send the prompt of step 1 again and a change that waits. During the work, send
+   a text message from the away client. The agent queues it.
+
+   Result: the agent answers the message first. The change goes out after that
+   answer, and the message and the command are on separate lines.
+
+8. Send the prompt of step 1 again and a change that waits. Then type
+   `unsent sample draft` in the terminal of the panel without Enter. Wait until
+   the agent is done and 15 seconds more, then remove the draft with Ctrl-U.
+
+   Result: the draft stays until you remove it, and the state stays `WAITING`
+   without a change to `CHANGING`.
+   After that, the change goes out in less than 15 seconds.
+
+9. Send the prompt of step 1 again and a change that waits. During the first
+   command, stop the agent with Escape.
+
+   Result: the change goes out after the Stop.
+
+10. Send the prompt of step 1 again and a change that waits. Stop the test home
+    and start it again.
+
+    Result: `agent_model_wait` is absent, and no model command goes to the agent.
+
+11. Compare `~/.claude/settings.json` with the backup.
+
+    Result: `cmp` gives no difference.
+
+12. Run the automatic checks:
+
+    ```sh
+    cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- model_
+    ```
+
+    Result: all tests pass.
+
 ## 7. Pass criteria
 
 - MODEL-01 step 1 gives the three kinds.
@@ -342,6 +425,8 @@ view of the panel on the home, and do not select the panel there.
   helper stays after the second read.
 - MODEL-06 gives `Delivered` for each change on an empty input line, and `Refused`
   with an unchanged draft for each change on a line with text.
+- MODEL-07 types each model command one time, only after the agent is done, and
+  never into a draft, a message or an open prompt.
 
 ## 8. Cleanup
 

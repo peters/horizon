@@ -153,8 +153,8 @@ pub fn sanitize_agent_model_wait(wait: Option<AgentModelWait>) -> Option<AgentMo
 
 pub(crate) fn validate_set_agent_model(a: SetAgentModelAction) -> VResult<SetAgentModelAction> {
     validate_sync_id(&a.panel_id, "board_action.set_agent_model.panel_id")?;
-    let wait = SetAgentModelWait::try_from(a.wait)
-        .map_err(|_| VErr::InvalidPayload("board_action.set_agent_model.wait"))?;
+    let wait =
+        SetAgentModelWait::try_from(a.wait).map_err(|_| VErr::InvalidPayload("board_action.set_agent_model.wait"))?;
     if wait == SetAgentModelWait::KeepCurrent {
         ensure(
             a.model_id.is_empty() && a.effort.is_empty(),

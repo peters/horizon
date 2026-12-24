@@ -376,6 +376,14 @@ the last request of an agent panel. `sanitize_panel_summary` clears a model ID
 that fails the model ID rule above, and clears the level when it fails the
 effort rule or when the model ID is empty. These fields are display text only.
 
+`PanelSummary.agent_model_wait` (field `40`) names a model change that waits, or
+waited, for the agent. `sanitize_agent_model_wait` removes the field when the state
+is unknown or the model ID fails the rule above, clears a level that fails the
+effort rule, and keeps `detail` only for a failure, as one label line with a
+limit. `SetAgentModelAction.wait` with an unknown value, or
+`SET_AGENT_MODEL_WAIT_KEEP_CURRENT` with a model or an effort, is refused. The
+field is display text only: it starts no change.
+
 ## Agent brief
 
 `PanelSummary.brief_goal` (field `29`), `PanelSummary.brief_now` (field `30`),

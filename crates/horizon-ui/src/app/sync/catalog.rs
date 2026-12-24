@@ -414,6 +414,7 @@ impl HorizonApp {
                 );
                 brief.hash(&mut h);
                 self.sync.published.agent_why.fingerprint(&p.local_id).hash(&mut h);
+                self.sync.model_waits.hash_published(p.id, &mut h);
                 self.catalog_prompt_detail(p, &info, now).hash(&mut h);
                 panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
             }
@@ -622,6 +623,7 @@ impl HorizonApp {
                 }
                 set_summary_context(&mut reg.summary, context);
                 reg.summary.agent_why = self.sync.published.agent_why.get(&local_id).cloned();
+                reg.summary.agent_model_wait = self.sync.model_waits.published(pid);
                 panels.push(reg);
             }
         }
@@ -632,7 +634,10 @@ impl HorizonApp {
         panels
     }
 
-    fn effective_panel_model_for_publish(&self, panel: &Panel) -> Option<horizon_core::agent_work::AgentModelInUse> {
+    pub(super) fn effective_panel_model_for_publish(
+        &self,
+        panel: &Panel,
+    ) -> Option<horizon_core::agent_work::AgentModelInUse> {
         let transcript = self
             .attention
             .git_facts(&panel.local_id)

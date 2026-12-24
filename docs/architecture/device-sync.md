@@ -982,7 +982,8 @@ panel is not on the home, and `Refused` with a detail in each of these states:
   Agy do).
 - The model ID or the effort level is not in the home catalog for that agent
   kind.
-- The agent works.
+- The agent works. An action can ask the home to keep the change until the agent
+  is done ([decision 49](#49-a-model-change-can-wait-until-the-agent-is-done-sync-194)).
 - A permission prompt, an unrecognized prompt, an agent menu or a question is
   open in the panel.
 - The agent process stopped.
@@ -1022,8 +1023,9 @@ accept only an idle panel
 (`WaitingForInput`). A confirmation answer to Claude Code's `Switch model?`
 question accepts only an idle panel or the parsed permission dialog. If the
 panel state changes between steps, or if Stop interrupts the panel, the home
-stops the switch with zero further bytes. The home then puts saved settings
-back and returns `Refused`, or `TargetMissing` when the panel closed.
+stops the switch with zero further bytes and returns `Refused`, or
+`TargetMissing` when the panel closed. If the agent received a key of the
+change, the home then puts saved settings back.
 
 When Claude Code asks `Switch model?` for the requested model, the home accepts
 it, and a `Kept model as` line ends the action with `Refused`. The home
@@ -3526,6 +3528,77 @@ subscriber sends the request again. The pictures share their idle limit, and the
 subscriber sends no request again. A part of a page does not extend a picture, and a
 part of a picture does not extend a page.
 
+### 49. A model change can wait until the agent is done (`SYNC-194`)
+
+A home refused the model change of an agent that works. The person had to watch the
+agent and choose the model again at the correct moment. On an away device this moment
+is easy to miss.
+
+**Decision.** An away device can ask the home to keep the change
+(`SetAgentModelAction.wait` = `SET_AGENT_MODEL_WAIT_WHEN_DONE`). The home answers with
+the outcome `Waiting`, which ends the action, and does the change later. The home owns
+the change, because the away device can be closed or offline when the agent is done. The
+rule of the waiting change is in `panel/conversation/model_switch_wait.rs` in
+`horizon-core`. `sync/actions/model_switch/waiting.rs` in `horizon-ui` applies it.
+
+- **One change for each agent.** The newest choice replaces the earlier one. A choice of
+  the model in use removes the change, and so does `SET_AGENT_MODEL_WAIT_KEEP_CURRENT`.
+  Until the first key of its command, a try types nothing and can be taken back. After
+  that key, the change cannot be removed.
+- **When the agent is done.** The agent waits for a request, no card or menu is open and
+  no input is on its way to it, for 2 seconds without a break. An agent looks idle for a
+  moment between two tools, and its known state can be older than its screen. The home
+  thus also examines the terminal before it accepts that the agent is idle. When the
+  state is old, the change of an agent that seems idle can start at once and then find
+  an agent at work in its live input line. If it typed nothing, it waits too, and its
+  action completes with `Waiting` in place of a refusal.
+- **No mixed input.** Before each try, the home asks the publisher for a hold of the
+  input of away devices (`SYNC-123`). It types only while the hold is active. The live
+  input line decides as in
+  [decision 42](#42-the-live-input-line-decides-a-model-change-sync-195), so a draft of a
+  person at the home stays.
+- **Tries.** A try that typed nothing, or that a state of the agent or a text in its
+  input line stopped, starts again after 10 seconds. After 30 tries at an agent that
+  is done, the change fails. A person at the home thus has about 5 minutes to send or
+  remove a text. The change does not come into effect a long time after the person
+  forgot it. A try that finds an agent at work, or an open card, typed nothing and
+  does not count: the person asked to wait for that work, and long work must not use
+  up the tries. If the agent got the command and did not confirm it, the change fails
+  at once. The same command would give the same result, or it would change the model
+  two times. It also fails at once when the program of the agent ended or the agent
+  does not have the model any more.
+- **What a device sees.** `PanelSummary.agent_model_wait` gives each away device the
+  model, the level and the state of the change. A failure has a reason. Each change has
+  a different ID, also after a restart of the home, so a device can show the end of one
+  change one time. The state is `CHANGING` only from the first key of the command, so a try
+  that types nothing does not make the state change to and fro. The home removes a
+  completed change when the model in use says the same, but shows it for 10 seconds or
+  more. It also removes it after the next full turn that it sees, because an agent can
+  give its model another name.
+- **Stop.** A change that waits stays after a Stop. A person often stops an agent so that
+  the next request goes to another model. A Stop after the first key of the command ends
+  the change with a failure.
+- **Restart.** The home holds the change in memory only. After a restart nobody knows if
+  the person still wants it, so it is gone and the field is absent.
+- **Older peers.** An older home ignores `wait` and refuses a working agent as before.
+  Without `wait`, a new home does the same. Only an action with
+  `SET_AGENT_MODEL_WAIT_WHEN_DONE` gets the outcome `Waiting`, so an older device never
+  sees it. A device offers to keep the model in use only while the field says that a
+  change waits.
+
+A model change that ends before its first key does not write the settings of the agent.
+The home puts back only what a command could have changed. Before, such a change also
+wrote the file, and a setting that a person changed in that moment was lost.
+
+**Limits.** An agent whose end of the turn does not reach the home stays at work for the
+home, and its change continues to wait. A home without a running publisher gives no
+hold, so its changes wait too. When a device loses its access, a change that it already
+sent stays. A Stop in the short time in which the home puts the settings back after a
+confirmed command gives a failure, although the agent has the new model. Directly after
+a change without `wait`, the home knows the new model only after the next request, so a
+choice of the earlier model in that time can count as the model in use. The model picker
+on the desktop of the home does not wait. It refuses a working agent as before.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -4341,6 +4414,40 @@ side has `away_panel_model_switch_refuses_offline_and_reconciles_outcomes` and
   `live_line_is_not_found_on_a_screen_that_the_reader_does_not_know` and
   `live_line_is_current_until_its_terminal_shows_something_or_is_another_one`.
 - With a real Claude Code, do MODEL-06 of
+  [the procedure](../testing/procedures/sync-agent-models.md).
+
+### A model change waits until the agent is done (`SYNC-194`)
+
+Run `cargo nextest run -p horizon-core -p horizon-ui -p horizon-sync-protocol -- model_`.
+
+- Normal case: `model_change_waits_for_a_working_agent_and_goes_out_when_it_is_done`
+  answers `Waiting`, types nothing while the agent works, and then types the command one
+  time. `model_change_of_an_idle_agent_goes_out_at_once` does not wait.
+- An old state: `model_change_waits_when_its_job_finds_an_agent_at_work` answers `Waiting`
+  and types nothing. `model_change_for_now_does_not_wait_when_its_job_finds_an_agent_at_work`
+  and `model_change_of_an_idle_agent_is_refused_at_a_text_in_the_input_line` get a refusal.
+- Zero bytes: `model_change_that_waits_types_nothing_in_a_short_pause_or_at_an_open_card`,
+  `model_change_that_waits_reads_the_live_screen_of_an_agent_that_seems_idle` and
+  `model_change_that_waits_needs_the_hold_of_the_away_input`.
+- The choice of the person: `model_change_that_waits_is_replaced_by_the_newest_choice`,
+  `model_change_that_waits_ends_when_a_person_keeps_the_model_in_use`,
+  `model_change_can_be_kept_back_until_its_first_key`,
+  `model_change_that_waits_is_replaced_during_a_try_that_typed_nothing` and
+  `model_change_cannot_be_kept_back_after_its_command_started`.
+- A Stop: `model_change_that_waits_stays_after_a_stop_before_its_first_key`,
+  `model_change_of_an_idle_agent_waits_after_a_stop_before_its_first_key` and
+  `model_change_that_waits_stays_after_a_stop_and_a_try_ends_with_it`.
+- The end: `model_change_that_is_done_goes_away_when_the_agent_names_the_new_model` and
+  `model_wait_is_used_when_the_agent_names_the_new_model`.
+- Failures: `model_change_that_waits_tries_again_after_a_text_in_the_input_line`,
+  `model_change_that_waits_fails_one_time_when_the_agent_does_not_confirm` and
+  `model_change_that_waits_ends_with_its_agent_or_its_panel`.
+- The times and the limit of the tries: `model_wait_starts_after_the_agent_is_idle_without_a_break`,
+  `model_wait_tries_again_with_a_limit` and
+  `model_wait_has_no_limit_while_the_agent_is_not_done`.
+- The settings of the agent:
+  `sync_remote_model_switch_leaves_the_settings_alone_when_the_agent_received_nothing`.
+- With a real Claude Code, do MODEL-07 of
   [the procedure](../testing/procedures/sync-agent-models.md).
 
 ### A slow older page keeps its request (`SYNC-199`)

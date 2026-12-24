@@ -30,6 +30,7 @@ mod model_switch_answers;
 mod model_switch_guards;
 mod model_switch_live_line;
 mod model_switch_settings;
+mod model_switch_waiting;
 mod panel_restart;
 mod panel_width;
 mod repo_clone_workspace;

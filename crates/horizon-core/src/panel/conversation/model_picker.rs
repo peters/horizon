@@ -212,6 +212,12 @@ impl ModelSwitchRefusal {
         }
     }
 
+    /// Whether the agent is not done: it works, it asks a person, or its terminal is not ready for a request.
+    #[must_use]
+    pub const fn is_agent_not_done(self) -> bool {
+        self.is_state_bound() && !matches!(self, Self::AgentExited | Self::TerminalInputNotEmpty)
+    }
+
     /// Whether this refusal is caused by a transient panel state and should
     /// clear automatically when the panel leaves that state.
     #[must_use]

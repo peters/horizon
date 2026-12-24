@@ -148,7 +148,8 @@ pub use horizon_netsim::{
 };
 pub use horizon_sync_protocol::{
     AgentEffortOption as SyncAgentEffortOption, AgentModelCatalog as SyncAgentModelCatalog,
-    AgentModelOption as SyncAgentModelOption, AgentModelWait as SyncAgentModelWait, AgentModelWaitState as SyncAgentModelWaitState, AgentUpdateWait as SyncAgentUpdateWait,
+    AgentModelOption as SyncAgentModelOption, AgentModelWait as SyncAgentModelWait,
+    AgentModelWaitState as SyncAgentModelWaitState, AgentUpdateWait as SyncAgentUpdateWait,
     ArrangeWorkspaceAction as SyncArrangeWorkspaceAction, Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS,
     BoardAction as SyncBoardAction, BoardActionKind as SyncBoardActionKind, BoardSummary as SyncBoardSummary,
     BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserEngine as SyncBrowserEngine,
@@ -192,11 +193,11 @@ pub use horizon_sync_protocol::{
     RepoCloneErrorKind as SyncRepoCloneErrorKind, RepoClonePhase as SyncRepoClonePhase,
     RestartPanelAction as SyncRestartPanelAction, RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS,
     ScreenSnapshot as SyncScreenSnapshot, ScrollbackPageResponse as SyncScrollbackPage,
-    SetAgentModelAction as SyncSetAgentModelAction, SetAgentModelWait as SyncSetAgentModelWait, SetBrowserEngineAction as SyncSetBrowserEngineAction,
-    WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset, WorkspaceSummary as SyncWorkspaceSummary,
-    decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
-    format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
-    validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
+    SetAgentModelAction as SyncSetAgentModelAction, SetAgentModelWait as SyncSetAgentModelWait,
+    SetBrowserEngineAction as SyncSetBrowserEngineAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
+    WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
+    encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
+    sanitize_label, validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,

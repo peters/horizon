@@ -422,6 +422,9 @@ fn panel_summary_keeps_a_model_change_that_a_device_can_show() {
     assert!(long.detail.chars().count() <= MAX_AGENT_NOTICE_CHARS && !long.detail.contains('\u{1b}'));
 
     assert_eq!(shown(wait("--model x", "", waiting, "")), None);
-    assert_eq!(shown(wait("sonnet", "", AgentModelWaitState::Unspecified as i32, "")), None);
+    assert_eq!(
+        shown(wait("sonnet", "", AgentModelWaitState::Unspecified as i32, "")),
+        None
+    );
     assert_eq!(shown(wait("sonnet", "", 6, "")), None, "a state from a newer home");
 }
