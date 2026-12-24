@@ -3781,6 +3781,8 @@ document again in each session.
 
 **Limits.** One block is not divided. A tool run of 32 KiB still goes in one message.
 A person on a slow link sees a large change arrive in steps, from the top to the bottom.
+When the link breaks between two parts, an away desktop keeps the document of the last
+part if its view painted it (`SYNC-198`). The rest of the change comes after the return.
 The numbers come from the link simulator, not from a real network.
 
 ## Consequences
