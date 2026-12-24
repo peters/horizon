@@ -53,8 +53,8 @@ function, update this document in the same PR.
 | Text in Hebrew, Arabic and other right-to-left scripts | No (note 4) | No (note 4) |
 | Emoji | Partial (note 4) | Partial (note 4) |
 
-1. Safari WebDriver is available only on macOS
-   (`crates/horizon-browser/src/webdriver/service.rs:60-62`).
+1. Safari WebDriver is available only on macOS. The limit is in the `browserctl`
+   dependency (`Cargo.toml`).
 2. A file drop uses the usual window file drop. The native positioned image
    paste is a Linux function (`crates/horizon-ui/src/app/file_drop.rs`).
 3. Casting (`castctl-airplay`, casting UI, and the `cast` MCP tool) is
@@ -125,7 +125,7 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
 ## Agent skills
 
 Horizon installs the `horizon-browser`, `horizon-cast`, `horizon-device`,
-`horizon-machines`, and `horizon-mobile` skills on both platforms.
+`horizon-machines`, `horizon-mobile`, and `horizon-sync` skills on both platforms.
 
 ## Unknown
 
