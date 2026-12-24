@@ -132,6 +132,7 @@ fn a_second_attached_terminal_finds_the_same_program_and_its_text() {
     drop(first);
 
     let mut second = attach(&home, "attached-again");
+    assert!(second.sync_handle().is_live());
     assert_eq!(
         second.child_pid(),
         Some(pid),
@@ -160,6 +161,8 @@ fn the_end_of_the_program_of_a_holder_reaches_the_terminal_with_its_status() {
     });
     assert_eq!(status, Some(3), "the terminal reads the status of the program");
     assert!(terminal.child_exited(), "the terminal reports the end of its program");
+    assert!(!terminal.sync_handle().is_live());
+    assert!(!terminal.sync_handle().write_input(b"late\n"));
 
     drop(terminal);
     serving.ended();
@@ -221,6 +224,10 @@ fn the_end_of_a_holder_with_no_exit_frame_ends_the_terminal_without_spinning() {
     wait_for(&mut terminal, "the end of the link", |terminal| {
         terminal.child_exited().then_some(())
     });
+    assert!(
+        !terminal.sync_handle().write_input(b"late\n"),
+        "no link takes the input"
+    );
     assert!(
         terminal.shutdown_with_timeout(Duration::from_secs(5)),
         "the event loop of the terminal ended and does not spin"

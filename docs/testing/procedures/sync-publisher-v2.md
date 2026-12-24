@@ -10,7 +10,7 @@ overruns, epoch resets on terminal resize, and `ClientInput` (`RawBytes` and
 ```bash
 cargo fmt --all -- --check
 ./scripts/check-maintainability.sh
-RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync -E 'test(publisher_pty::) | test(browser::) | test(device::) | test(input_with_enter::)'
+RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync -E 'test(publisher_pty::) | test(browser::) | test(device::) | test(input_with_enter::) | test(ended_program_input::)'
 HORIZON_CI_SHARD=libs bash scripts/ci-cargo-test-shard.sh
 cargo clippy --locked --all-targets --features trace-profiling -- -D warnings
 cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
@@ -56,6 +56,11 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
    program gets the text and the Enter one time, and the repeat of the input
    gives the result again. The second test cuts the link of the home between
    the text and the Enter.
+7. **Input after the program ended (`sync::ended_program_input`, `SYNC-196`):**
+   The program of a panel ends on a real PTY, and the panel stays in the catalog.
+   The next inputs of the away device get `TargetMissing`. After a new terminal
+   starts in the panel, an input is `Delivered` again. A second test ends a program
+   in a shell and makes sure that the shell still takes input.
 
 ## One Input for a Message and Its Enter
 

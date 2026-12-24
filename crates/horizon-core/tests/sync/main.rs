@@ -13,6 +13,8 @@ mod device;
 mod discovery;
 #[cfg(unix)]
 mod echo_latency_profile;
+#[cfg(unix)]
+mod ended_program_input;
 mod folder_list_client;
 #[cfg(unix)]
 mod home_input_hold;

@@ -147,8 +147,9 @@ impl SyncTerminalHandle {
         u32::try_from(clamped).unwrap_or(u32::MAX)
     }
 
+    /// Whether a program can still take input. A panel can stay open after its program ended.
     pub(crate) fn is_live(&self) -> bool {
-        !self.shutdown_complete.load(Ordering::Acquire)
+        !self.shutdown_complete.load(Ordering::Acquire) && !self.output_wake.program_ended()
     }
 
     pub(crate) fn process_life(&self) -> crate::AgentProcessLife {
@@ -193,6 +194,10 @@ impl SyncTerminalHandle {
         }
         let sender = self.sender.as_ref()?;
         let sent = self.output_wake.count_input(expected, || {
+            // The program can end while this input waits for its turn.
+            if !self.is_live() {
+                return false;
+            }
             if let Some(owner) = &self.work_owner {
                 owner.note_input(bytes);
             }

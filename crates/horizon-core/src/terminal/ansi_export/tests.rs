@@ -57,6 +57,42 @@ fn sync_guarded_input_stays_out_after_an_input_of_this_computer() {
     assert_eq!(away.write_input_if_untouched(away.input_count(), b"text"), None);
 }
 
+#[test]
+fn input_that_waits_while_the_program_ends_does_not_go_out() {
+    let terminal = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "exec sleep 30".into()],
+        cwd: None,
+        rows: 7,
+        cols: 40,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 20,
+        window_id: 1,
+        replay_bytes: Vec::new(),
+        env: std::collections::HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("terminal");
+    let away = terminal.sync_handle();
+    assert!(away.is_live());
+
+    // Another input is on its way, so the input of the away device passed its first check and waits.
+    let result = std::thread::scope(|scope| {
+        let mut waiting = None;
+        away.output_wake.count_input(None, || {
+            waiting = Some(scope.spawn(|| away.write_counted_input(b"text")));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            away.output_wake.note_program_end();
+            true
+        });
+        waiting.map(|input| input.join().expect("the input ends"))
+    });
+    assert_eq!(result, Some(None));
+    assert_eq!(away.input_count(), 1, "a refused input does not count");
+    assert_eq!(away.process_life(), crate::AgentProcessLife::Ended);
+}
+
 fn screen(term: &Terminal) -> Vec<String> {
     term.sync_handle()
         .export_step("home", "panel", &mut GridScrollTracker::default(), (0, 0, 0))
