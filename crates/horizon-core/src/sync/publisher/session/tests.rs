@@ -14,7 +14,8 @@ use tungstenite::{Message, WebSocket};
 use super::super::{PublisherRuntime, SessionCtx, Ws};
 use super::{handle_conversation_inbound, publish_conversation_step};
 use crate::sync::conversation::sent_file_fixture;
-use crate::sync::ws_poll::parts::{deliver, hub_frame};
+use crate::sync::ws_poll::SyncStream;
+use crate::sync::ws_poll::parts::{deliver, deliver_during_the_next_read, hub_frame};
 use crate::sync::{PublisherSlot, SyncActivePrompt, SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig};
 use crate::terminal::SyncWakeFn;
 use crate::{Terminal, TerminalSpawnOptions};
@@ -34,7 +35,7 @@ fn socket_pair() -> (Ws, WebSocket<TcpStream>) {
     let home = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
     let (hub, _) = listener.accept().expect("accept");
     (
-        WebSocket::from_raw_socket(home, Role::Client, None),
+        WebSocket::from_raw_socket(SyncStream::new(home), Role::Client, None),
         WebSocket::from_raw_socket(hub, Role::Server, None),
     )
 }
@@ -215,6 +216,32 @@ fn sync_conversation_history_request_needs_the_hub_capability() {
     ]);
     assert_eq!(with.len(), 1);
     assert_eq!(with[0].outcome, ConversationHistoryOutcome::Unavailable as i32);
+}
+
+#[test]
+fn sync_part_of_a_message_that_arrives_during_a_read_is_a_sign_of_life_of_the_hub() {
+    let cfg = SyncPublisherConfig::new("ws://127.0.0.1:1", "token", "device-1", "home-1", "Home");
+    let slot = PublisherSlot::default();
+    let mut rt = PublisherRuntime::default();
+    let sync_wake: SyncWakeFn = Arc::new(|| {});
+    let (mut home, hub) = socket_pair();
+    let mut ctx = SessionCtx {
+        ws: &mut home,
+        cfg: &cfg,
+        slot: &slot,
+        rt: &mut rt,
+        sync_wake: &sync_wake,
+    };
+    let long_ago = Instant::now().checked_sub(STEP_DEADLINE).expect("uptime");
+    let mut last_rx = long_ago;
+
+    deliver_during_the_next_read(hub.get_ref(), ctx.ws, &[0x82]);
+    assert_eq!(ctx.read_inbound_step(&mut last_rx), (true, true));
+    assert!(last_rx > long_ago, "the part arrived before the read took it");
+
+    last_rx = long_ago;
+    assert_eq!(ctx.read_inbound_step(&mut last_rx), (true, true));
+    assert_eq!(last_rx, long_ago, "the same part must not count again");
 }
 
 #[test]

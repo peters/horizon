@@ -3238,17 +3238,26 @@ without an input, it arrived in each run: 96 KiB after 35 seconds and 512 KiB af
 `WsPoll::read` (`crates/horizon-core/src/sync/ws_poll.rs`) is the only place that
 reads the socket of the two loops:
 
-- It looks for one byte in the socket (`peek`) and then reads. The two calls never
-  wait: the socket does not block, so its time limit does not apply. The outbound
-  side of the loop has no new delay.
+- The stream of the WebSocket (`SyncStream`) counts the bytes that a read took from
+  the socket. `WsPoll::read` compares the count before and after the read. When the
+  count is larger and no message is complete, a part arrived.
+- The read never waits: the socket does not block, so its time limit does not
+  apply. The outbound side of the loop has no new delay.
 - It reads also when the socket is empty. The WebSocket can hold a complete
   message in its own buffer, because one read of the socket can bring two
   messages.
-- A byte counts one time. The read reports that no message is complete only after
-  it took all bytes from the socket. A loop that does not read does not look for a
-  byte, so a byte that stays in the socket does not keep a session.
-- An error of `peek` and the end of the connection are no sign of life. The read
-  reports them, and the session ends in the same turn of the loop as before.
+- A byte counts one time, in the read that took it. A byte that arrives during the
+  read also counts. A loop that does not read counts nothing, so a byte that stays
+  in the socket does not keep a session.
+- Bytes that the client writes, an empty socket, an error and the end of the
+  connection are no sign of life. The read reports an error and the end of the
+  connection, and the session ends in the same turn of the loop as before.
+
+The first version looked for a byte in the socket (`peek`) immediately before the
+read. A byte could arrive between the two steps. The read then took that byte, but
+the loop did not count it, and no later read could find it. When the hub then sent
+no more bytes, the session ended too early: one limit after the last sign of life
+before that byte. The count in the stream has no such interval.
 
 A link that brings no byte for 25 seconds ends the session as before.
 
@@ -4392,6 +4401,10 @@ Run `cargo nextest run -p horizon-core -E 'test(ws_poll::) + test(sync_part_of_a
 
 - The read: `sync_part_of_a_message_counts_one_time` reads a part, and then reads
   again without new bytes.
+  `sync_part_of_a_message_that_arrives_during_a_read_counts_one_time` puts the bytes
+  into the socket at a fixed point: after `WsPoll::read` starts and before its first
+  read of the socket. `sync_bytes_that_a_read_writes_are_no_sign_of_life` lets a
+  read write the answer to a WebSocket ping.
   `sync_message_in_the_buffer_is_read_while_the_socket_is_empty` sends two messages
   in one write. The second read finds an empty socket and gives the second message.
   `sync_read_without_bytes_does_not_wait` uses a socket with a time limit.
@@ -4399,12 +4412,16 @@ Run `cargo nextest run -p horizon-core -E 'test(ws_poll::) + test(sync_part_of_a
   `sync_part_of_a_message_is_a_sign_of_life_of_the_hub_one_time` examine the time
   that a part renews, and that a read without bytes does not renew it. The first
   one also shows that a part does not answer the probe of a dead link.
+  `sync_part_of_a_message_that_arrives_during_a_read_ends_the_silence` and
+  `sync_part_of_a_message_that_arrives_during_a_read_is_a_sign_of_life_of_the_hub`
+  use the same fixed point as the test of the read.
 - Normal case with a stand-in hub: `sync_slow_message_keeps_the_session_of_an_away_device`
   and `sync_slow_message_keeps_the_session_of_a_home` send one message for longer
   than two silence limits. The client then answers it in the same session.
 - Failure and boundary cases: `sync_message_that_stops_ends_the_session_of_an_away_device`
   and `sync_message_that_stops_ends_the_session_of_a_home` stop in the middle of a
-  message. The session ends one limit after the last byte.
+  message. The session ends one limit after the last byte, and not earlier. The
+  tests measure from the time before the last write, without a tolerance.
   `sync_slow_message_is_no_answer_to_a_key` sends the bytes of a message while a key
   waits. The dead link rule ends the session.
   `sync_end_of_a_connection_is_no_sign_of_life` closes and resets the connection.

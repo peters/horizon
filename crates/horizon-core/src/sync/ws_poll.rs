@@ -4,12 +4,14 @@
 //! immediately on either socket readability or local state changes (queued
 //! inputs, PTY output, catalog updates, or shutdown).
 
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use socket2::{SockRef, TcpKeepalive};
+use tungstenite::client::client_with_config;
+use tungstenite::handshake::client::{ClientHandshake, Request, Response};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -24,12 +26,67 @@ pub(super) fn configure_sync_tcp(stream: &TcpStream, timeout: Duration) {
     let _ = SockRef::from(stream).set_tcp_keepalive(&ka);
 }
 
-/// Bounded WebSocket frame configuration shared by sync publisher and subscriber sockets.
-pub(super) fn ws_client_config(max_frame_bytes: usize) -> WebSocketConfig {
+pub(super) type HandshakeError = tungstenite::HandshakeError<ClientHandshake<SyncStream>>;
+
+/// The WebSocket handshake of the sync publisher and subscriber, with a bound for the frames.
+pub(super) fn handshake(
+    request: Request,
+    stream: TcpStream,
+    max_frame_bytes: usize,
+) -> Result<(SyncSocket, Response), Box<HandshakeError>> {
     let cap = max_frame_bytes.saturating_add(4_096);
     let mut cfg = WebSocketConfig::default();
     (cfg.max_message_size, cfg.max_frame_size) = (Some(cap), Some(cap));
-    cfg
+    client_with_config(request, SyncStream::new(stream), Some(cfg)).map_err(Box::new)
+}
+
+/// The WebSocket of an away device or of the node connection of a home.
+pub(crate) type SyncSocket = WebSocket<SyncStream>;
+
+/// Counts the bytes that a read took from the socket. The count is in the stream, because
+/// `WebSocket::read` does not report the bytes of a message that is not complete, and it can
+/// write too.
+#[derive(Debug)]
+pub(crate) struct SyncStream {
+    tcp: TcpStream,
+    received: u64,
+    #[cfg(test)]
+    during_the_next_read: Option<(TcpStream, Vec<u8>)>,
+}
+
+impl SyncStream {
+    pub(crate) fn new(tcp: TcpStream) -> Self {
+        Self {
+            tcp,
+            received: 0,
+            #[cfg(test)]
+            during_the_next_read: None,
+        }
+    }
+
+    pub(crate) fn tcp(&self) -> &TcpStream {
+        &self.tcp
+    }
+}
+
+impl Read for SyncStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        #[cfg(test)]
+        parts::arrive_during_a_read(self);
+        let count = self.tcp.read(buf)?;
+        self.received = self.received.wrapping_add(count as u64);
+        Ok(count)
+    }
+}
+
+impl Write for SyncStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.tcp.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
+    }
 }
 
 const SOCK_TOKEN: mio::Token = mio::Token(0);
@@ -88,10 +145,10 @@ pub(crate) struct WsPoll {
 }
 
 impl WsPoll {
-    pub(crate) fn new(ws: &WebSocket<TcpStream>) -> io::Result<Self> {
+    pub(crate) fn new(ws: &SyncSocket) -> io::Result<Self> {
         let poll = mio::Poll::new()?;
         let waker = Arc::new(mio::Waker::new(poll.registry(), WAKE_TOKEN)?);
-        let cloned = ws.get_ref().try_clone()?;
+        let cloned = ws.get_ref().tcp().try_clone()?;
         let mut mio_stream = mio::net::TcpStream::from_std(cloned);
         poll.registry()
             .register(&mut mio_stream, SOCK_TOKEN, mio::Interest::READABLE)?;
@@ -107,30 +164,29 @@ impl WsPoll {
         Arc::clone(&self.waker)
     }
 
-    pub(crate) fn prepare_read(ws: &WebSocket<TcpStream>) {
-        let _ = ws.get_ref().set_nonblocking(true);
+    pub(crate) fn prepare_read(ws: &SyncSocket) {
+        let _ = ws.get_ref().tcp().set_nonblocking(true);
     }
 
     /// Reads the next message and never waits for bytes.
     ///
-    /// The peek only sets `part_arrived`. The read always follows, because the WebSocket can hold
-    /// a complete message in its own buffer while the socket is empty. A read reports an empty
-    /// socket only after it took all bytes, so a byte that the peek saw counts one time. An error
-    /// of the peek is no sign of life: the read reports the end of the connection.
-    pub(crate) fn read(ws: &mut WebSocket<TcpStream>) -> WsRead {
+    /// `part_arrived` compares the bytes that the stream received before and after the read. A byte
+    /// thus counts one time, in the read that took it, also when it arrives during that read. An
+    /// error and the end of the connection bring no byte.
+    pub(crate) fn read(ws: &mut SyncSocket) -> WsRead {
         Self::prepare_read(ws);
-        let part_arrived = ws.get_ref().peek(&mut [0]).is_ok_and(|count| count > 0);
+        let before = ws.get_ref().received;
         match ws.read() {
             Ok(message) => WsRead::Message(message),
-            Err(WsErr::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                WsRead::Empty { part_arrived }
-            }
+            Err(WsErr::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => WsRead::Empty {
+                part_arrived: ws.get_ref().received != before,
+            },
             Err(_) => WsRead::Ended,
         }
     }
 
-    pub(crate) fn restore_blocking(ws: &WebSocket<TcpStream>) {
-        let _ = ws.get_ref().set_nonblocking(false);
+    pub(crate) fn restore_blocking(ws: &SyncSocket) {
+        let _ = ws.get_ref().tcp().set_nonblocking(false);
     }
 
     pub(crate) fn wait(&mut self, timeout: Option<Duration>) {
@@ -146,7 +202,8 @@ pub(crate) mod parts {
     use std::time::{Duration, Instant};
 
     use horizon_sync_protocol::{EnvelopePayload, SyncEnvelope, encode_envelope};
-    use tungstenite::WebSocket;
+
+    use super::{SyncSocket, SyncStream};
 
     /// The bytes that a hub writes for `payload`, which must be short.
     pub(crate) fn hub_frame(payload: EnvelopePayload) -> Vec<u8> {
@@ -157,9 +214,26 @@ pub(crate) mod parts {
     }
 
     /// Writes `bytes` and waits until the empty socket of `ws` holds all of them.
-    pub(crate) fn deliver(peer: &mut TcpStream, ws: &WebSocket<TcpStream>, bytes: &[u8]) {
+    pub(crate) fn deliver(peer: &mut TcpStream, ws: &SyncSocket, bytes: &[u8]) {
+        arrive(peer, ws.get_ref().tcp(), bytes);
+    }
+
+    /// Writes `bytes` at a fixed point: after [`super::WsPoll::read`] started, and before its
+    /// first read of the socket.
+    pub(crate) fn deliver_during_the_next_read(peer: &TcpStream, ws: &mut SyncSocket, bytes: &[u8]) {
+        let peer = peer.try_clone().expect("clone");
+        ws.get_mut().during_the_next_read = Some((peer, bytes.to_vec()));
+    }
+
+    pub(super) fn arrive_during_a_read(stream: &mut SyncStream) {
+        if let Some((mut peer, bytes)) = stream.during_the_next_read.take() {
+            arrive(&mut peer, &stream.tcp, &bytes);
+            stream.tcp.set_nonblocking(true).expect("nonblocking");
+        }
+    }
+
+    fn arrive(peer: &mut TcpStream, socket: &TcpStream, bytes: &[u8]) {
         peer.write_all(bytes).expect("write");
-        let socket = ws.get_ref();
         socket.set_nonblocking(false).expect("blocking");
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -175,7 +249,7 @@ pub(crate) mod parts {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{ErrorKind, Write as _};
+    use std::io::{ErrorKind, Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -183,8 +257,8 @@ mod tests {
     use tungstenite::protocol::Role;
     use tungstenite::{Message, WebSocket};
 
-    use super::parts::deliver;
-    use super::{SOCK_TOKEN, WAKE_TOKEN, WsPoll, WsRead, WsWakeSlot};
+    use super::parts::{deliver, deliver_during_the_next_read};
+    use super::{SOCK_TOKEN, SyncSocket, SyncStream, WAKE_TOKEN, WsPoll, WsRead, WsWakeSlot};
 
     /// Two complete messages of a hub.
     const FIRST: [u8; 6] = [0x82, 4, 1, 2, 3, 4];
@@ -196,12 +270,15 @@ mod tests {
         WsRead::Message(Message::Binary(bytes.into()))
     }
 
-    fn client_and_hub() -> (WebSocket<TcpStream>, TcpStream) {
+    fn client_and_hub() -> (SyncSocket, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let client = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
         let (hub, _) = listener.accept().expect("accept");
         hub.set_nodelay(true).expect("nodelay");
-        (WebSocket::from_raw_socket(client, Role::Client, None), hub)
+        (
+            WebSocket::from_raw_socket(SyncStream::new(client), Role::Client, None),
+            hub,
+        )
     }
 
     #[test]
@@ -225,12 +302,38 @@ mod tests {
     }
 
     #[test]
+    fn sync_part_of_a_message_that_arrives_during_a_read_counts_one_time() {
+        let (mut client, hub) = client_and_hub();
+        for part in [&FIRST[..1], &FIRST[1..3]] {
+            deliver_during_the_next_read(&hub, &mut client, part);
+            assert_eq!(WsPoll::read(&mut client), PART);
+            assert_eq!(WsPoll::read(&mut client), NOTHING);
+        }
+        deliver_during_the_next_read(&hub, &mut client, &FIRST[3..]);
+        assert_eq!(WsPoll::read(&mut client), message(&FIRST[2..]));
+    }
+
+    #[test]
+    fn sync_bytes_that_a_read_writes_are_no_sign_of_life() {
+        let (mut client, mut hub) = client_and_hub();
+        deliver(&mut hub, &client, &[0x89, 0]);
+        assert_eq!(WsPoll::read(&mut client), WsRead::Message(Message::Ping("".into())));
+        // This read writes the answer to the ping: a header of two bytes and a mask.
+        assert_eq!(WsPoll::read(&mut client), NOTHING);
+        hub.set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut pong = [0; 6];
+        hub.read_exact(&mut pong).expect("the answer");
+        assert_eq!(pong[..2], [0x8a, 0x80]);
+    }
+
+    #[test]
     fn sync_message_in_the_buffer_is_read_while_the_socket_is_empty() {
         let (mut client, mut hub) = client_and_hub();
         deliver(&mut hub, &client, &[&FIRST[..], &SECOND, &FIRST[..3]].concat());
         assert_eq!(WsPoll::read(&mut client), message(&FIRST[2..]));
         // The first read took all bytes, so the second message is only in the WebSocket.
-        let peeked = client.get_ref().peek(&mut [0]).map_err(|e| e.kind());
+        let peeked = client.get_ref().tcp().peek(&mut [0]).map_err(|e| e.kind());
         assert_eq!(peeked, Err(ErrorKind::WouldBlock));
         assert_eq!(WsPoll::read(&mut client), message(&SECOND[2..]));
         assert_eq!(
@@ -246,9 +349,10 @@ mod tests {
     fn sync_read_without_bytes_does_not_wait() {
         let (mut client, _hub) = client_and_hub();
         // The state after a write: the socket blocks, and a read waits for the read timeout.
-        client.get_ref().set_nonblocking(false).expect("blocking");
+        client.get_ref().tcp().set_nonblocking(false).expect("blocking");
         client
             .get_ref()
+            .tcp()
             .set_read_timeout(Some(Duration::from_secs(5)))
             .expect("read timeout");
         let started = Instant::now();

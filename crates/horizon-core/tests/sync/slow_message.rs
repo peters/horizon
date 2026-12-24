@@ -90,14 +90,17 @@ impl SlowHub {
         }
     }
 
-    /// Writes `bytes` one by one and returns the time of the last one.
+    /// Writes `bytes` one by one and returns the time before the last one, so the client cannot
+    /// have it earlier.
     fn write_slowly(&mut self, bytes: &[u8]) -> Instant {
+        let mut last = Instant::now();
         for byte in bytes {
             sleep(BYTE_EVERY);
+            last = Instant::now();
             let socket = self.ws().get_mut();
             socket.write_all(&[*byte]).expect("the session must continue");
         }
-        Instant::now()
+        last
     }
 
     /// The time from `since` until the client ends the session, or `LONG` when it does not.
@@ -149,23 +152,25 @@ fn start_home(hub: &SlowHub) -> SyncPublisher {
     SyncPublisher::start(cfg).expect("start home")
 }
 
-/// Sends one key that the hub does not confirm.
-fn send_key(hub: &mut SlowHub, sub: &SyncSubscriber) {
+/// Sends one key that the hub does not confirm, and returns the time before it.
+fn send_key(hub: &mut SlowHub, sub: &SyncSubscriber) -> Instant {
     hub.answer_first_ping();
     let deadline = Instant::now() + LONG;
     while sub.hub_latency().rtt_p95().is_none() {
         assert!(Instant::now() < deadline, "no RTT sample");
         sleep(Duration::from_millis(5));
     }
+    let sent = Instant::now();
     let key = ClientInputPayload::RawBytes(b"x".to_vec());
     sub.enqueue_input("home-1", "p-1", key, DEFAULT_INPUT_TTL_MS)
         .expect("key");
     hub.wait_for(|payload| matches!(payload, EnvelopePayload::ClientInput(_)));
+    sent
 }
 
 /// Checks that the client counted from the last byte, not from its last complete message.
 fn assert_ended_between(first: Duration, last: Duration, elapsed: Duration) {
-    let in_time = elapsed + BYTE_EVERY > first && elapsed < last + SLACK;
+    let in_time = elapsed >= first && elapsed < last + SLACK;
     assert!(in_time, "ended after {elapsed:?}, not between {first:?} and {last:?}");
 }
 
@@ -207,8 +212,7 @@ fn sync_slow_message_is_no_answer_to_a_key() {
     let mut hub = SlowHub::listen();
     let mut sub = start_subscriber(&hub, dir.path(), LONG);
     hub.welcome();
-    send_key(&mut hub, &sub);
-    let sent = Instant::now();
+    let sent = send_key(&mut hub, &sub);
     let ended = slow_message().iter().any(|byte| {
         sleep(BYTE_EVERY);
         hub.ws().get_mut().write_all(&[*byte]).is_err()
