@@ -301,9 +301,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   GUI; the dedicated opt-in plugin is leased with the owning host. These
   primitives do not launch turns. `lifecycle.rs` attaches opted-in launch
   identities and prepares/seals handoffs; `repository.rs` fingerprints repository
-  contents without writing the repository index (`StatusOptions::update_index(false)`;
-  test `fingerprint_does_not_rewrite_the_index_of_a_touched_worktree`). Terminal shutdown workers own cancellation and PTY exit, keeping
-  filesystem work outside the UI shutdown path.
+  contents without writing the repository index
+  ([fingerprint ADR](agent-work-fingerprint.md)). Terminal shutdown workers own
+  cancellation and PTY exit, keeping filesystem work outside the UI shutdown path.
 - `local_store.rs` centralizes agent-store environment paths and read-only
   SQLite opening so discovery, validation, and usage reporting agree.
 - `notify.rs` owns desktop notification setting models, panel and workspace
