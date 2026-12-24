@@ -232,7 +232,10 @@ impl PagedDocument {
     ///
     /// Guarantees disjoint ascending ranges and unique ascending [`BlockId`]s
     /// by trimming only overlapping edges on the inserted page or its immediate
-    /// neighbor. Never drains the oldest blocks above a block cap.
+    /// neighbor. The right neighbor gives its first lines to the inserted page
+    /// when that page ends at the start of one of its blocks, or above all of
+    /// them: the right neighbor does not show the rows of a block that starts
+    /// above it. Never drains the oldest blocks above a block cap.
     pub fn insert_older_page(&mut self, mut page: HistoryPage) -> bool {
         page.mark_as_older();
         if self.tail.as_ref().is_some_and(HistoryPage::has_clear_divider) {
@@ -265,7 +268,7 @@ impl PagedDocument {
             if let Some(right) = right_neighbor
                 && page.range.end_line > right.range.start_line
             {
-                if page.range.start_line <= right.range.start_line && right.has_person_at(page.range.end_line) {
+                if page.range.start_line <= right.range.start_line && right.can_start_at(page.range.end_line) {
                     Some(page.range.end_line)
                 } else {
                     page.trim_blocks_at_or_after(right.range.start_line);

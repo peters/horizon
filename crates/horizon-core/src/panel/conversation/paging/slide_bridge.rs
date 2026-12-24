@@ -7,7 +7,7 @@ use horizon_conversation::{
     parse_tail_history_page,
 };
 
-use super::seam_join::{IncomingOlderSlice, build_extended_slice, candidate_person_lines};
+use super::seam_join::{IncomingOlderSlice, block_join_line, build_extended_slice, candidate_person_lines};
 use super::worker_state::{PanelPagedState, StoredOlderPage, find_clear_divider_line};
 
 enum BridgeChoice {
@@ -102,8 +102,8 @@ impl PanelPagedState {
                 });
                 break;
             }
-            let chunk_end = (offset + CONVERSATION_HISTORY_PAGE_LINES).min(prefix_lines.len());
             let chunk_base = prefix_base.saturating_add(offset as u64);
+            let chunk_end = offset + self.whole_block_rows(chunk_base, &prefix_lines[offset..]);
             let join_line = prefix_base.saturating_add(chunk_end as u64);
             let sentinel = prefix_lines.get(chunk_end);
             let end_hrow = prefix_hrows
@@ -339,8 +339,8 @@ impl PanelPagedState {
         let mut saw_clear = false;
         let mut offset = 0usize;
         while offset < lines.len() {
-            let chunk_end = (offset + CONVERSATION_HISTORY_PAGE_LINES).min(lines.len());
             let chunk_base = start_line.saturating_add(offset as u64);
+            let chunk_end = offset + self.whole_block_rows(chunk_base, &lines[offset..]);
             let chunk_join = start_line.saturating_add(chunk_end as u64);
             let chunk_sentinel = if chunk_end < lines.len() {
                 lines.get(chunk_end)
@@ -378,12 +378,7 @@ impl PanelPagedState {
         let fallback_hrow = self.raw_tail_hist_start_hrow;
 
         if args.slid_lines.len() > MAX_HISTORY_PAGE_LINES {
-            return BridgeChoice::Chunked(
-                args.slid_lines.to_vec(),
-                args.slid_hrows.to_vec(),
-                args.eff_tail.lines.first().cloned(),
-                self.effective_tail_start_hrow(),
-            );
+            return self.chunked_bridge(args);
         }
 
         let prev_older = self
@@ -392,7 +387,7 @@ impl PanelPagedState {
             .checked_sub(2)
             .and_then(|idx| self.older_store.get(idx));
         let join_list: Vec<u64> = if args.candidates.is_empty() {
-            vec![new_tail_start]
+            vec![block_join_line(args.new_tail_page, new_tail_start, last_older_end)]
         } else {
             args.candidates.to_vec()
         };
@@ -454,14 +449,26 @@ impl PanelPagedState {
             return BridgeChoice::MergeIntoTail { include_last_older };
         }
 
-        clear_fallback.or(first_choice).unwrap_or_else(|| {
-            BridgeChoice::Chunked(
-                args.slid_lines.to_vec(),
-                args.slid_hrows.to_vec(),
-                args.eff_tail.lines.first().cloned(),
-                self.effective_tail_start_hrow(),
-            )
-        })
+        clear_fallback
+            .or(first_choice)
+            .unwrap_or_else(|| self.chunked_bridge(args))
+    }
+
+    fn chunked_bridge(&self, args: &BridgeSelectionArgs<'_>) -> BridgeChoice {
+        let new_tail_start = args.eff_tail.base_line;
+        let join_line = block_join_line(args.new_tail_page, new_tail_start, new_tail_start);
+        let take_tail = usize::try_from(join_line - new_tail_start)
+            .unwrap_or(0)
+            .min(args.eff_tail.lines.len());
+        let (lines, hrows, end_hrow) = build_extended_slice(
+            args.slid_lines,
+            args.slid_hrows,
+            self.effective_tail_start_hrow(),
+            &args.eff_tail.lines,
+            args.eff_hrows,
+            take_tail,
+        );
+        BridgeChoice::Chunked(lines, hrows, args.eff_tail.lines.get(take_tail).cloned(), end_hrow)
     }
 
     #[allow(clippy::too_many_arguments)]

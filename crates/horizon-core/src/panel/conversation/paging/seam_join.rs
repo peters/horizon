@@ -3,7 +3,8 @@
 
 use horizon_conversation::reader::{ReaderLimits, TerminalLine, TerminalLines};
 use horizon_conversation::{
-    BlockBody, HistoryPage, MAX_HISTORY_PAGE_LINES, check_page_join, parse_older_history_page, parse_tail_history_page,
+    Block, BlockBody, CONVERSATION_HISTORY_PAGE_LINES, HistoryPage, MAX_HISTORY_PAGE_LINES, Node, check_page_join,
+    parse_older_history_page, parse_tail_history_page,
 };
 
 use super::HistoryGenerationChangeReason;
@@ -156,7 +157,10 @@ impl PanelPagedState {
             return PlannedJoin::InsertClearCandidate(cleared);
         }
 
-        let fallback_join = candidates.first().copied().unwrap_or(target_end_line);
+        let fallback_join = candidates
+            .first()
+            .copied()
+            .unwrap_or_else(|| block_join_line(&right_page, target_end_line, new_start));
         self.plan_fallback_older_slice(
             new_start,
             target_end_line,
@@ -385,6 +389,32 @@ impl PanelPagedState {
         }
     }
 
+    /// How many of `lines` make the next page, so that the page after it starts
+    /// a block. A block longer than the page limit stays cut at that limit.
+    pub(super) fn whole_block_rows(&self, base_line: u64, lines: &[TerminalLine]) -> usize {
+        let mut rows = CONVERSATION_HISTORY_PAGE_LINES;
+        while rows < lines.len() {
+            let input = TerminalLines {
+                base_line,
+                lines: lines[..rows].to_vec(),
+            };
+            let end_line = base_line.saturating_add(rows as u64);
+            self.record_op("older_page_parse");
+            let page = parse_older_history_page(self.agent_kind, &input, lines.get(rows), end_line);
+            let last_start = proved_block_starts(&page, base_line)
+                .next_back()
+                .filter(|&line| line > base_line);
+            if let Some(line) = last_start {
+                return usize::try_from(line - base_line).unwrap_or(rows);
+            }
+            if rows == MAX_HISTORY_PAGE_LINES {
+                return rows;
+            }
+            rows = (rows * 2).min(MAX_HISTORY_PAGE_LINES);
+        }
+        lines.len()
+    }
+
     fn plan_merge_across_unsafe_seam(&self, args: MergeSeamArgs) -> PlannedJoin {
         if args.right_is_tail {
             let mut prefix_lines = args.new_lines;
@@ -469,6 +499,42 @@ pub(super) fn candidate_person_lines(page: &HistoryPage, min_line: u64, slice_st
         }
     }
     out
+}
+
+/// Where an older page ends when no prompt gives a safe join.
+///
+/// A page that starts inside a block leaves out the rows above its first
+/// marker (CONV-126). The page before it must hold those rows, so it ends at
+/// the first line that certainly starts a block. Without such a line inside
+/// the page limit, the seam stays at `min_line`.
+pub(super) fn block_join_line(page: &HistoryPage, min_line: u64, slice_start: u64) -> u64 {
+    let max_join = slice_start.saturating_add(MAX_HISTORY_PAGE_LINES as u64);
+    proved_block_starts(page, min_line)
+        .next()
+        .filter(|&line| line <= max_join)
+        .unwrap_or(min_line)
+}
+
+/// Lines that start a block, whatever stands above `page_start`.
+fn proved_block_starts(page: &HistoryPage, page_start: u64) -> impl DoubleEndedIterator<Item = u64> + '_ {
+    let blocks = page.blocks();
+    blocks.iter().enumerate().filter_map(move |(idx, block)| {
+        let line = block.id.line();
+        let proved = match &block.body {
+            // The rest of a reply can stand on the first row of a page.
+            BlockBody::Agent(nodes) => line > page_start && !shows_pictures_of_calls(blocks[..idx].last(), nodes),
+            // A result without its command.
+            BlockBody::ToolRun(calls) => calls.first().is_some_and(|call| !call.name.is_empty()),
+            _ => true,
+        };
+        (proved && line >= page_start).then_some(line)
+    })
+}
+
+/// The pictures of a run of calls have the line of a call inside that run.
+fn shows_pictures_of_calls(previous: Option<&Block>, nodes: &[Node]) -> bool {
+    previous.is_some_and(|block| matches!(block.body, BlockBody::ToolRun(_)))
+        && nodes.iter().all(|node| matches!(node, Node::Embed(_)))
 }
 
 pub(super) fn build_extended_slice(
