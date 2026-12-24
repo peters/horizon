@@ -1,5 +1,6 @@
 //! A short older page can fit alongside the live tail even when the PTY spans many rows.
 
+mod short_jump;
 mod tall;
 
 use std::time::{Duration, Instant};
@@ -7,23 +8,24 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers};
 use horizon_conversation::reader::ReaderLimits;
 use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus};
+use horizon_netsim::{LinkProxy, ProfileName};
 
-use super::restart::{snapshot, step_until, view, view_mut, wheel};
+use super::restart::{away_with_replay_on_a_link, snapshot, step_until, view, view_mut, wheel};
 use super::{
     AwayMirrorFixture, ScrollInputKind, assert_steady_zero_repaints, collect_output_texts, drive_input_to_top,
     make_stream_chunk, setup_away_mirrored_app, setup_away_with_replay, step_panels_only,
 };
 
-fn short_tail(blank_rows: usize) -> AwayMirrorFixture {
+fn short_replay(blank_rows: usize) -> Vec<u8> {
     // At 120 columns the row budget leaves just the last answer in the live tail.
     let mut replay = String::from("\r\n❯ Check the warehouse inventory.\r\n\r\n● Bash(show-stock)\r\n  ⎿  first\r\n");
     replay.push_str(&"\r\n".repeat(blank_rows));
     replay.push_str("\r\n● Sorted.\r\n");
-    setup_away_with_replay(replay.into_bytes())
+    replay.into_bytes()
 }
 
 fn load_short_page() -> AwayMirrorFixture {
-    load_prefix(short_tail(908))
+    load_prefix(setup_away_with_replay(short_replay(908)))
 }
 
 fn load_prefix(mut fx: AwayMirrorFixture) -> AwayMirrorFixture {
@@ -157,7 +159,7 @@ fn sync_away_opening_a_group_near_the_lower_edge_keeps_the_first_command_in_view
         group_position(&mut fx, "check-aisle-01");
         group_position(&mut fx, "Aisle 01 is clear.");
         ctrl_end(&mut fx);
-        assert_returns_to_tail(&mut fx);
+        assert_keeps_the_page_at_the_tail(&mut fx);
     }
 }
 
@@ -194,7 +196,7 @@ fn sync_away_opening_a_group_on_a_fitting_page_keeps_its_first_command() {
     assert_eq!(snapshot(&fx).history_generation, before.history_generation);
     assert!(view(&fx).is_following_tail());
     ctrl_end(&mut fx);
-    assert_returns_to_tail(&mut fx);
+    assert_keeps_the_page_at_the_tail(&mut fx);
 }
 
 fn assert_returns_to_tail(fx: &mut AwayMirrorFixture) {
@@ -213,6 +215,19 @@ fn assert_returns_to_tail(fx: &mut AwayMirrorFixture) {
     assert!(!stable.loading_older && stable.history_document.is_none());
 }
 
+/// The live tail alone leaves an empty area, so the loaded page stays above it (`CONV-311`).
+fn assert_keeps_the_page_at_the_tail(fx: &mut AwayMirrorFixture) {
+    assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "page above the live tail");
+    let kept = snapshot(fx);
+    assert!(kept.history_document.is_some() && !kept.loading_older);
+    assert!(view(fx).is_following_tail() && view(fx).last_jump_to_live_rect().is_none());
+    group_position(fx, "Sorted.");
+    assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "idle at the live tail");
+    let idle = snapshot(fx);
+    assert!(!idle.loading_older, "the live end asks for no page");
+    assert_eq!(idle.history_generation, kept.history_generation);
+}
+
 #[test]
 fn sync_away_keeps_a_fitting_page_until_live_output_needs_scrolling() {
     let mut fx = load_short_page();
@@ -223,10 +238,10 @@ fn sync_away_keeps_a_fitting_page_until_live_output_needs_scrolling() {
 }
 
 #[test]
-fn sync_away_explicit_end_releases_even_a_fitting_page() {
+fn sync_away_explicit_end_keeps_a_fitting_page() {
     let mut fx = load_short_page();
     ctrl_end(&mut fx);
-    assert_returns_to_tail(&mut fx);
+    assert_keeps_the_page_at_the_tail(&mut fx);
 }
 
 fn ctrl_end(fx: &mut AwayMirrorFixture) {
@@ -319,10 +334,10 @@ fn sync_away_a_racing_update_keeps_the_fitting_page_until_a_gap() {
 }
 
 #[test]
-fn sync_away_an_instant_live_jump_releases_even_a_fitting_page() {
+fn sync_away_an_instant_live_jump_keeps_a_fitting_page() {
     let mut fx = load_short_page();
     view_mut(&mut fx).jump_to_latest();
-    assert_returns_to_tail(&mut fx);
+    assert_keeps_the_page_at_the_tail(&mut fx);
 }
 
 #[test]
@@ -346,9 +361,9 @@ fn sync_away_a_scroll_back_to_live_releases_the_older_page() {
     assert!(view(&fx).is_following_tail());
 }
 
-fn panel_with_fitting_reserve() -> AwayMirrorFixture {
+fn panel_with_fitting_reserve() -> (AwayMirrorFixture, LinkProxy) {
     // At 120 columns, 850 rows overflow the live tail but leave a short loading reserve.
-    let mut fx = short_tail(850);
+    let (mut fx, link) = away_with_replay_on_a_link(short_replay(850));
     let tail = snapshot(&fx);
     assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "tall mirror");
     let layout = view(&fx).last_layout();
@@ -363,12 +378,12 @@ fn panel_with_fitting_reserve() -> AwayMirrorFixture {
     let idle = snapshot(&fx);
     assert!(idle.has_more_above && !idle.loading_older && idle.history_document.is_none());
     assert_eq!(idle.history_generation, tail.history_generation);
-    fx
+    (fx, link)
 }
 
 #[test]
 fn sync_away_one_upward_gesture_loads_a_page_when_the_reserve_also_fits() {
-    let mut fx = panel_with_fitting_reserve();
+    let (mut fx, _link) = panel_with_fitting_reserve();
     let tail = snapshot(&fx);
     wheel(&mut fx, 4.0, 1);
     let next = snapshot(&fx);
@@ -379,11 +394,13 @@ fn sync_away_one_upward_gesture_loads_a_page_when_the_reserve_also_fits() {
 #[test]
 fn sync_away_a_live_jump_after_the_request_keeps_a_fitting_panel_at_live() {
     for instant in [false, true] {
-        let mut fx = panel_with_fitting_reserve();
+        let (mut fx, link) = panel_with_fitting_reserve();
         let tail = snapshot(&fx);
+        // With no page loaded, the jump ends the request. A slow link keeps it open until then.
+        link.set_profile(ProfileName::GeoSatellite.profile());
         wheel(&mut fx, 4.0, 1);
         let next = snapshot(&fx);
-        assert!(next.loading_older || next.history_document.is_some());
+        assert!(next.loading_older && next.history_document.is_none());
         if instant {
             view_mut(&mut fx).jump_to_latest();
         } else {

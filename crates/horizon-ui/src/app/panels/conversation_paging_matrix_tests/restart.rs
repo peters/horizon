@@ -8,6 +8,8 @@ mod offline_tail;
 mod silent_link;
 mod tail_edge;
 
+pub(super) use offline_tail::away_with_replay_on_a_link;
+
 use std::time::{Duration, Instant};
 
 use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, Vec2};

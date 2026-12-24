@@ -1379,9 +1379,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: The request, tool call and reply stay visible after the page arrives.
      The panel shows **No earlier messages**. Neither the hint nor the loading message remains.
   5. With focus on the messages, press **Ctrl+End**.
-     The live reply and **Scroll up for earlier messages** appear again.
+     Result: The request, tool call and reply stay visible.
   6. Scroll up again.
-     Result: The first message stays visible again.
+     Result: The first message stays visible.
   7. On the home, add enough replies to fill the panel.
      Result: The away panel follows the last reply.
   8. Scroll up on the away panel.
@@ -1438,7 +1438,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: older replies stay above the last reply. The last reply does not move.
      The panel does not load more pages.
   6. Select **Jump to live**, or press **Ctrl+End**.
-     Result: the panel releases the older replies. The last reply stays in view.
+     Result: the older replies stay above the last reply. The last reply does not move.
   7. Repeat steps 4 and 5. Then print replies on the home until they fill the away panel.
      Result: the away panel follows the last reply.
 - **CV-301** Check the first scroll up from a short reply in a tall away panel.
@@ -1452,6 +1452,29 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Click the middle of the scroll bar.
      Result: the panel shows the middle of the conversation when the older
      replies are loaded. It does not go back to the last reply.
+- **CV-311** Check a jump to live from older messages above a short reply.
+  1. Do steps 1 to 3 of **CV-297**.
+  2. Scroll up over the messages until reply 200 shows.
+  3. Press **Ctrl+End**. Wait five seconds.
+     Result: the last reply shows at the bottom. Older replies fill the area above it.
+     The panel does not show **Scroll up for earlier messages** or a loading message.
+  4. Scroll up until reply 200 shows again. Select **Jump to live**.
+     Result: the same as in step 3.
+  5. Print one short reply on the home.
+     Result: the text moves up by the height of the new reply. The older replies stay.
+  6. Move the canvas until the panel is off the screen. Wait ten seconds. Move it back.
+     Result: the last reply and the older replies show.
+  7. Print replies on the home until they fill the away panel. Scroll up one page.
+     Press **Ctrl+End**.
+     Result: the last reply shows at the bottom.
+  8. On the home, use a new test panel. Print 3,000 short requests and replies
+     of four rows each, 908 blank rows and one last short reply. Open it on the away device.
+  9. Scroll up until request 600 shows. This loads more than 16 pages.
+     Press **Ctrl+End**.
+     Result: only the last reply and **Scroll up for earlier messages** show.
+     This is the limit of the rule.
+  10. Scroll up once over the messages.
+      Result: older replies come in above the last reply.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
   16, 17, 18 and 18 points. The text column is 431, 652, 689, 882 and 1,447

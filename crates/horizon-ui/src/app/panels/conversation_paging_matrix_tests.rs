@@ -50,9 +50,14 @@ fn make_stream_chunk(idx: usize) -> Vec<u8> {
         .into_bytes()
 }
 
+/// The window of a test. A test can store another size than [`VIEWPORT`].
+fn window_size(ctx: &egui::Context) -> [f32; 2] {
+    ctx.data(|data| data.get_temp(egui::Id::NULL)).unwrap_or(VIEWPORT)
+}
+
 fn step_panels_only(ctx: &egui::Context, app: &mut HorizonApp, clock: &mut f64, events: Vec<Event>) -> FullOutput {
     *clock += 1.0 / 60.0;
-    let mut input = raw_input(VIEWPORT, None);
+    let mut input = raw_input(window_size(ctx), None);
     input.time = Some(*clock);
     input.events = events;
     let mut out = ctx.run_ui(input, |ui| {
