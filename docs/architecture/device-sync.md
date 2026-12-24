@@ -1712,7 +1712,16 @@ a reply to a hook prompt.
   own-answer row for 1 second after the Tab. One letter on an option row can be
   a key, so it passes, but a Tab directly after it is refused with its Enter.
 - A reply to a hook prompt can also be the number of an option when the form
-  has only one question.
+  has only one question. The home then writes only this digit, and the result
+  comes at once. The digit alone answers the question of Claude Code, the
+  question form and the plan form of Codex, and the question of Agy. An Enter
+  after it would go to what the agent opens next. When Codex asks two questions
+  one after the other, that Enter would choose the first option of the second
+  question. White space around the number does not count. On an own-answer row
+  that takes text and in the message field, a number is text and keeps its
+  Enter. A multi-select question, a form with more tabs and a review need more
+  than one key, so the home refuses the reply there. Agy gives the home no
+  prompt ID now, so a device answers its question with a key.
 - The start of an ordinary message is refused when the input field of the
   agent already has text. The away device cannot see that text. Without this
   rule, the agent read the text and the message as one message. A grey
@@ -1740,7 +1749,9 @@ a reply to a hook prompt.
 Limits: after **Stop**, an agent can put the stopped message back in its
 field. Then the next message from an away device is refused until a person
 clears the field in the Terminal view. One digit as an own answer from such a
-device is the same input as a tick, so the home cannot refuse its Tab. One character without a paste mark is
+device is the same input as a tick, so the home cannot refuse its Tab. A message
+that arrives directly after the number of an option can find the old question on
+the screen. It is then refused, and the person can send it again. One character without a paste mark is
 a key, because the home cannot know its purpose. Escape, arrows, Tab (not Shift+Tab), Enter without a message and
 Terminal-view input (`SYNC-167`) also stay direct input. The home cannot see a
 prompt that the agent did not paint yet. The waiting Codex notice is not an
@@ -1760,8 +1771,13 @@ sends the keys of a released device to an old cursor row: no Enter goes out.
 `sync_multi_select_with_its_own_answer_is_submitted` and
 `sync_multi_select_of_ticks_alone_is_submitted` show the complete answers.
 `sync_message_never_joins_the_text_of_the_home_field` shows the
-refusal for a used field and the send after a person cleared it. [CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is
-the procedure.
+refusal for a used field and the send after a person cleared it. In
+`message_guard/tests/reply.rs`, one test for each kind of question shows that a
+number is one key without an Enter, for example
+`sync_reply_with_a_number_is_one_key_in_a_codex_question_form`.
+`sync_reply_with_a_number_keeps_its_enter_where_the_agent_reads_text` and
+`sync_reply_with_a_number_goes_to_no_other_form` are the limits.
+[CONVO-SYNC-10](../testing/procedures/sync-conversation.md) is the procedure.
 
 **Terminal-view input (`SYNC-167`).** The home cannot tell from the bytes
 alone whether a bracketed paste comes from the composer or from the
@@ -2379,9 +2395,14 @@ Enter:
   most 64 entries (`panel_input/delayed_enter.rs`). A full list refuses the next
   text before the home types it. Before this decision, the list dropped its
   oldest entry without a sign, and a prompt reply was `Delivered` before its
-  Enter. Now a prompt reply also gets its result after its Enter. If its prompt
-  closed first, the result is `PromptStale`, and `detail` tells that the reply
-  stands in the input field.
+  Enter. Now a prompt reply also gets its result after its Enter. That Enter goes
+  out only while the same prompt is active and no other input went to the terminal
+  after the reply. In a panel with an agent, the live screen must also take it by
+  the rule for the Enter of a message (`SYNC-172`). A hook can report a new prompt
+  later than the agent shows it, and then the ID of the old prompt is still
+  active. In each other case the result is `PromptStale`, and `detail` tells the
+  reason and that the reply can stand in the input field. A reply that is the
+  number of an option has no Enter, so its result comes at once (`SYNC-172`).
 - The next inputs of the panel wait behind a text until its Enter is decided.
   Input from the Terminal view passes. The text then stays without its Enter,
   because a person types in the same field. Terminal-view input waits only during
@@ -3167,6 +3188,19 @@ and the scenario for one input in
   `sync_prompt_reply_reports_delivered_only_after_its_enter` and
   `pending_prompt_submit_drops_when_prompt_resolves_before_due` cover the prompt
   reply.
+- The Enter of a prompt reply:
+  `sync_reply_gets_its_enter_when_the_last_key_came_before_its_text` is the normal
+  case. `sync_reply_gets_no_enter_after_a_key_at_the_home` and
+  `sync_reply_gets_no_enter_after_a_key_of_another_device` press Esc between the
+  reply and its Enter.
+  `sync_message_does_not_join_a_reply_without_its_enter` shows that the home
+  refuses the next message while the reply stands in the field.
+  `sync_reply_gets_no_enter_in_a_prompt_that_opened_after_its_text` and
+  `sync_own_answer_gets_no_enter_after_its_question_closed` change the screen
+  between the reply and its Enter.
+  `sync_reply_keeps_its_enter_on_each_recorded_screen_without_a_prompt` reads the
+  recorded screens of all agents: the Enter stays out only in a question, a
+  permission prompt or a menu.
 - No proof: `sync_program_without_a_readable_field_gets_no_submitted_message`,
   `sync_text_that_the_field_would_not_show_as_it_is_goes_back_before_it_is_typed`
   and `sync_long_message_without_a_count_goes_back_before_it_is_typed` show that

@@ -23,6 +23,7 @@ macro_rules! screen {
 mod enter_list;
 mod permission;
 mod placeholder;
+mod reply;
 mod submit;
 
 /// Three options with the cursor on the first one. `4` is the own-answer row.
@@ -409,38 +410,6 @@ fn sync_shift_tab_without_a_prompt_changes_the_mode() {
         let mut home = Home::new(kind, screen);
         assert_eq!(home.send(SHIFT_TAB), Ok(()), "{kind:?}");
         assert_eq!(home.writes(), SHIFT_TAB);
-    }
-}
-
-#[test]
-fn sync_reply_text_only_answers_the_open_question() {
-    let reply = |text: &str| ClientInput {
-        payload: Some(ClientInputPayload::PromptAction(PromptAction {
-            prompt_id: "hook-1".into(),
-            decision: PromptDecision::ReplyText as i32,
-            reply_text: text.into(),
-        })),
-        ..raw(b"", false)
-    };
-    let open = |screen| {
-        let mut home = Home::new(PanelKind::Codex, screen);
-        home.panel.active_prompt = Some(SyncActivePrompt {
-            prompt_id: "hook-1".into(),
-            label: "Question".into(),
-            approve_bytes: b"1".to_vec(),
-            reject_bytes: b"3".to_vec(),
-        });
-        home
-    };
-    for text in ["use Fig", "9"] {
-        let mut home = open(CODEX_FORM);
-        assert_eq!(home.input(&reply(text)), refused(CHOOSE));
-        assert_eq!(home.writes(), b"");
-    }
-    for (screen, text) in [(CODEX_FORM, "2"), (CODEX_OTHER_TEXT, "Fig")] {
-        let mut home = open(screen);
-        assert_eq!(home.input(&reply(text)), Ok(()));
-        assert_eq!(home.writes(), text.as_bytes());
     }
 }
 

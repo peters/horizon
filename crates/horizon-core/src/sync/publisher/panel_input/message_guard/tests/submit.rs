@@ -64,7 +64,7 @@ pub(super) fn field(kind: PanelKind, text: &str) -> String {
 }
 
 /// A recorded screen. Its file keeps each escape character as text.
-fn recorded(screen: &str) -> String {
+pub(super) fn recorded(screen: &str) -> String {
     screen.replace("\\x1b", "\x1b").replace("\\x20", " ")
 }
 

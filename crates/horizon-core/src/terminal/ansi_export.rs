@@ -162,7 +162,13 @@ impl SyncTerminalHandle {
     }
 
     pub(crate) fn write_input(&self, bytes: &[u8]) -> bool {
-        self.send_input(None, bytes).is_some()
+        self.write_counted_input(bytes).is_some()
+    }
+
+    /// Write `bytes` and return the count of this input, see [`Self::input_count`], or `None` when nothing was
+    /// written.
+    pub(crate) fn write_counted_input(&self, bytes: &[u8]) -> Option<u64> {
+        self.send_input(None, bytes)
     }
 
     /// Write `bytes` only while no input of a person or a program reached the process after `count`, see

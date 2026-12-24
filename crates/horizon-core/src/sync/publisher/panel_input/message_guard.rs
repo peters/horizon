@@ -87,8 +87,6 @@ enum Part {
     Enter,
     /// One digit alone: an option, or the key of the own-answer row.
     Digit(u8),
-    /// A reply to a hook prompt: its text and an Enter.
-    Reply,
 }
 
 impl OpenMessages {
@@ -203,14 +201,11 @@ pub(super) fn refusal(
             };
             (part, open, bytes.as_slice())
         }
-        Some(ClientInputPayload::PromptAction(action)) if action.decision == PromptDecision::ReplyText as i32 => {
-            (Part::Reply, None, action.reply_text.as_bytes())
-        }
         _ => return None,
     };
     let (kind, state, field) = live_screen(panel?, terminal?)?;
     let starts_message = match part {
-        Part::PasteStart { .. } | Part::Reply => true,
+        Part::PasteStart { .. } => true,
         // A device can send one line in more than one input. Its own text is then in the field.
         Part::PlainText => open.is_none(),
         Part::PasteRest | Part::Letter | Part::SubmitRowKey | Part::Enter | Part::Digit(_) => false,
@@ -227,11 +222,11 @@ pub(super) fn refusal(
         (Part::SubmitRowKey, Some(Stage::LetterOnOption), _) => Err(ComposerError::QuestionRequiresChoice),
         (Part::SubmitRowKey, _, Some(answer)) => submit_row_key(state, answer, now),
         (Part::Enter, Some(Stage::AwaitingSubmit), Some(answer)) => submit_enter(state, answer, now),
-        _ => verdict(part, bytes, (kind, state), &field, answer, now),
+        _ => verdict(part, (kind, state), &field, answer, now),
     };
     match checked {
         Ok(answer) => {
-            if matches!(part, Part::Enter | Part::Reply) {
+            if part == Part::Enter {
                 held.messages.note_enter(&key.0, now);
             }
             if let Some((stage, tail)) = next_stage(part, bytes, tail, answer) {
@@ -254,7 +249,7 @@ pub(super) fn refusal(
                 Part::PasteStart { .. } | Part::PasteRest | Part::Enter => {
                     held.record_refused_paste(&key.0, &key.1, bytes, detail.clone(), time);
                 }
-                Part::Digit(_) | Part::Letter | Part::Reply => {}
+                Part::Digit(_) | Part::Letter => {}
             }
             Some(detail)
         }
@@ -279,7 +274,7 @@ fn next_stage(part: Part, bytes: &[u8], mut tail: Vec<u8>, answer: Option<OwnAns
                 Some((Stage::InPaste, tail))
             }
         },
-        Part::Enter | Part::Reply => None,
+        Part::Enter => None,
     }
 }
 
@@ -290,14 +285,82 @@ pub(super) fn message_refusal(
     now: Instant,
 ) -> Option<String> {
     let start = Part::PasteStart { key: None };
-    let refused = verdict(start, &[], (kind, state), field, None, now).err()?;
+    let refused = verdict(start, (kind, state), field, None, now).err()?;
     Some(refused.to_string())
+}
+
+/// How the reply to a hook prompt goes to an agent.
+pub(super) enum Reply {
+    /// The key of the option that the reply names. No Enter follows it.
+    OptionKey(u8),
+    /// The text of the reply and an Enter.
+    Text(ReplyText),
+}
+
+/// The text of a reply that waits for its Enter in a panel with an agent.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ReplyText {
+    /// The question whose own-answer row took the text. Without it, the agent reads the text as a message.
+    answer: Option<OwnAnswer>,
+}
+
+impl ReplyText {
+    /// Whether the Enter still submits this text on the live screen, by the rule for the Enter of a message.
+    pub(super) fn takes_enter(
+        self,
+        panel: &SyncPanelRegistration,
+        terminal: &crate::SyncTerminalHandle,
+        now: Instant,
+    ) -> bool {
+        live_screen(panel, terminal).is_some_and(|(kind, state, _)| {
+            let field = &AgentInputField::Unavailable;
+            verdict(Part::Enter, (kind, state), field, self.answer, now).is_ok()
+        })
+    }
+}
+
+/// How the text reply `input` goes to the agent, or the reason when it must not go out now. `None`: the input is
+/// no text reply, or the panel has no agent.
+pub(super) fn reply(
+    input: &ClientInput,
+    panel: Option<&SyncPanelRegistration>,
+    terminal: Option<&crate::SyncTerminalHandle>,
+    held: &HeldPanelInputs,
+    now: Instant,
+) -> Option<Result<Reply, String>> {
+    let Some(ClientInputPayload::PromptAction(action)) = &input.payload else {
+        return None;
+    };
+    if action.decision != PromptDecision::ReplyText as i32 {
+        return None;
+    }
+    let (kind, state, field) = live_screen(panel?, terminal?)?;
+    if let PanelAgentState::QuestionOpen(question) = state
+        && question != QuestionCardForm::Queued
+    {
+        // There a number is text too.
+        if row_takes_text(kind, question) {
+            let answer = Some(OwnAnswer {
+                question,
+                started_at: now,
+            });
+            return Some(Ok(Reply::Text(ReplyText { answer })));
+        }
+        let key = option_key(&action.reply_text, question).map(Reply::OptionKey);
+        return Some(key.ok_or_else(|| ComposerError::QuestionRequiresChoice.to_string()));
+    }
+    let field = if held.messages.field_can_be_old(&input.target_panel_id, now) {
+        AgentInputField::Unavailable
+    } else {
+        field
+    };
+    let refusal = message_refusal((kind, state), &field, now);
+    Some(refusal.map_or(Ok(Reply::Text(ReplyText { answer: None })), Err))
 }
 
 /// Whether `part` may go to an agent of `kind` in `state`. Returns the own answer that it belongs to.
 fn verdict(
     part: Part,
-    bytes: &[u8],
     (kind, state): (AgentKind, PanelAgentState),
     field: &AgentInputField,
     answer: Option<OwnAnswer>,
@@ -322,9 +385,6 @@ fn verdict(
         }
         _ => return Ok(None),
     };
-    let on_own_answer = question.focus() == QuestionFocus::OwnAnswer;
-    // The row of Agy is only a button. Its number opens the text field, and before that text is keys of the form.
-    let row_takes_text = on_own_answer && kind != AgentKind::Agy;
     let new_answer = Some(OwnAnswer {
         question,
         started_at: now,
@@ -332,7 +392,7 @@ fn verdict(
     match part {
         Part::PasteStart { key: Some(key) } if question.free_text_digit() == Some(key) => Ok(new_answer),
         Part::PasteStart { key: None } | Part::PlainText if answer.is_some() => Ok(answer),
-        Part::PasteStart { key: None } | Part::PlainText if row_takes_text => Ok(new_answer),
+        Part::PasteStart { key: None } | Part::PlainText if row_takes_text(kind, question) => Ok(new_answer),
         // The rest of a paste chooses nothing. Without its end mark the agent would read later keys as text.
         Part::PasteRest => Ok(answer),
         Part::Enter => match answer {
@@ -340,9 +400,14 @@ fn verdict(
             Some(_) => Err(ComposerError::SubmitStateChanged),
             None => Err(ComposerError::QuestionRequiresChoice),
         },
-        Part::Reply if on_own_answer || reply_names_the_option(bytes, question) => Ok(None),
         _ => Err(ComposerError::QuestionRequiresChoice),
     }
+}
+
+/// Whether the cursor is on an own-answer row that takes text. The row of Agy is only a button. Its number opens
+/// the text field, and before that text is keys of the form.
+fn row_takes_text(kind: AgentKind, question: QuestionCardForm) -> bool {
+    question.focus() == QuestionFocus::OwnAnswer && kind != AgentKind::Agy
 }
 
 /// Why Shift+Tab from the conversation must not reach an agent in `state`. In a file prompt of Claude Code the
@@ -411,18 +476,23 @@ fn is_on_answer_row(answer: OwnAnswer, now_open: QuestionCardForm, now: Instant)
     }
 }
 
-/// Whether the reply is the number of an option in a form that has only this question. In a form with more
-/// questions, the Enter after the number would answer the next one.
-fn reply_names_the_option(reply: &[u8], form: QuestionCardForm) -> bool {
+/// The key of the option that the reply names, in a form that has only this question. Claude Code, Codex and Agy
+/// take this key without an Enter. An Enter after it would go to the next question or prompt.
+fn option_key(reply: &str, form: QuestionCardForm) -> Option<u8> {
     let QuestionCardForm::SingleSelect {
         option_count,
         tab_count: 0 | 1,
         ..
     } = form
     else {
-        return false;
+        return None;
     };
-    matches!(reply.trim_ascii(), [digit] if (0..option_count).any(|option| form.option_digit(option) == Some(*digit)))
+    let [digit] = reply.trim_ascii().as_bytes() else {
+        return None;
+    };
+    (0..option_count)
+        .any(|option| form.option_digit(option) == Some(*digit))
+        .then_some(*digit)
 }
 
 /// The kind and the state of the agent and the text of its input field, from one copy of the live screen.

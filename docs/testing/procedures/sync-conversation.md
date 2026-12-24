@@ -366,3 +366,19 @@ All tests must pass. Then do this check with a home, an away desktop with
    agent is the same. The away desktop shows the reason. After you answer the
    prompt with `3`, `Shift+Tab` changes the mode again.
 10. Do steps 1 to 6 with Codex and with Agy.
+11. On the home, ask Claude Code for one question with three options. On the
+    away desktop, open the Terminal view of that panel. Type `2` in the `Reply…`
+    field of the prompt bar and select **Send**.
+    Result: the agent takes the second option one time. The away desktop shows
+    no reason, and the next input field of the agent is empty.
+    Do this step with Codex too, and ask it for two questions in one request.
+    Result: the first question gets the second option and the second question
+    stays open, or the away desktop shows why the answer did not go. No question
+    gets an answer that you did not send.
+12. On the home, ask Claude Code for one more question and put the cursor on its
+    own-answer row. On the away desktop, send `Fig` with the `Reply…` field. When
+    `Fig` shows in the terminal of the home, press `Escape` there immediately.
+    The home writes the Enter 0.25 seconds after the text. Do this step again
+    until `Escape` comes before the Enter.
+    Result: `Fig` does not go to the agent as a message. The away desktop shows
+    that somebody typed in this terminal before the Enter.

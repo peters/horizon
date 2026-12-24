@@ -183,12 +183,18 @@ input.
   input (`SYNC-183`) waits in the same list. The list drains during active
   sessions and offline backoff and clears on a `Welcome.store_id` change; when
   an entry becomes due, the publisher checks again that the panel is still in
-  the live catalog with the same active `prompt_id` and a live terminal before
-  it writes `\r`, so a resolved or replaced prompt never receives a late Enter.
+  the live catalog with the same active `prompt_id`, that its terminal is live
+  and that no other input went to the terminal after the text, before it writes
+  `\r`. A resolved or replaced prompt never receives a late Enter, and a key at
+  the home or in the Terminal view of a device keeps the Enter out. In a panel
+  with an agent, a question, a permission prompt or a menu that opened after the
+  text also keeps it out. The home cannot see a prompt that the agent did not
+  draw yet.
   Each entry gives one `InputStatus` when its wait ends: `Delivered` after the
-  Enter, `PromptStale` when the prompt closed first, and `TargetMissing` when
-  the terminal ended. A full list refuses the next text before it goes to the
-  PTY, so no entry is dropped without a result.
+  Enter, `PromptStale` when the prompt closed, somebody typed or another prompt
+  opened first, and `TargetMissing` when the terminal ended. A full list refuses
+  the next text before it goes to the PTY, so no entry is dropped without a
+  result.
   For an unhooked screen decision (`CONV-130`), the home creates an opaque
   ID and holds its own terminal generation and exact choices. It checks
   the live PTY at publication and again at delivery. The first local or
@@ -841,10 +847,12 @@ home`) only when `features.conversation_view` is enabled.
   away device to know which prompt is open. `panel_input/message_guard.rs`
   reads the live terminal before each part of a message and before its Enter.
   An ordinary message, or its Enter up to 60 seconds later, never reaches an
-  open question, permission prompt or overlay. An own answer reaches only the
-  own-answer row of an open question. The Tab and the Enter after an own answer
-  of a multi-select question of Claude Code go through only when the terminal
-  shows that answer in its row. An ordinary message never joins text that
+  open question, permission prompt or overlay. The Enter of a prompt reply has
+  the same rule. An own answer reaches only the own-answer row of an open
+  question. A reply that is the number of an option is written as this one digit,
+  so no Enter goes to the next question or prompt. The Tab and the Enter after an
+  own answer of a multi-select question of Claude Code go through only when the
+  terminal shows that answer in its row. An ordinary message never joins text that
   is already in the input field of the agent. The field text comes from the
   screen, so a program can forge it: the worst result is a refusal. The home
   does not send the field text to the away device in the refusal. Shift+Tab
