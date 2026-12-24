@@ -6,8 +6,8 @@ use egui::{
     Context, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2, ViewportId, pos2,
 };
 use horizon_conversation::{
-    Block, BlockBody, BlockId, ConversationDocument, ListItem, Node, Question, QuestionFocus, QuestionReviewAnswer,
-    ToolCall,
+    BACKGROUND_NOTICE_TOOL_NAME, Block, BlockBody, BlockId, ConversationDocument, ListItem, Node, Question,
+    QuestionFocus, QuestionReviewAnswer, ToolCall,
 };
 
 use super::super::tests::{plain, test_ctx};
@@ -41,6 +41,16 @@ impl Scene {
             scene.frame(Vec::new());
         }
         scene
+    }
+
+    /// Show `blocks` as the history `generation` of the panel.
+    fn show_history(&mut self, blocks: &[Block], generation: u64) {
+        let revision = self.doc.revision + 1;
+        self.doc = ConversationDocument::from_parts(true, blocks.to_vec(), None, revision, Vec::new());
+        self.options.history.history_generation = generation;
+        for _ in 0..3 {
+            self.frame(Vec::new());
+        }
     }
 
     fn agent(nodes: Vec<Node>) -> Self {
@@ -211,6 +221,12 @@ fn every_kind_of_block() -> Vec<BlockBody> {
                 preview: Vec::new(),
             },
         ]),
+        BlockBody::ToolRun(vec![ToolCall {
+            name: BACKGROUND_NOTICE_TOOL_NAME.to_owned(),
+            argument: "The watch".to_owned(),
+            // The row shows the first line also while the run is closed.
+            preview: vec!["ended".to_owned(), "windlass".to_owned()],
+        }]),
         BlockBody::Question(Question {
             title: "tidal".to_owned(),
             prompt: Some("upwind".to_owned()),
@@ -242,7 +258,7 @@ fn each_painted_word_copies_as_itself() {
         "anchor", "beacon", "capstan", "dinghy", "estuary", "foghorn", "gangway", "harbour", "islet", "jetty", "keel",
         "lagoon", "mooring", "nautical", "oar", "tidal", "upwind", "vessel", "wharf", "yawl", "zephyr",
     ];
-    let in_open_runs = ["pier", "quay", "rudder", "sextant"];
+    let in_open_runs = ["pier", "quay", "rudder", "sextant", "windlass"];
     for (open, lane_rows) in [(true, true), (false, false)] {
         let options = ConversationViewOptions {
             expand_tool_runs_by_default: open,
@@ -357,6 +373,106 @@ fn a_click_and_escape_end_the_selection() {
         modifiers: Modifiers::NONE,
     }]);
     assert_eq!(scene.copy(), None, "after Escape");
+}
+
+fn message(line: u64, text: &str) -> Block {
+    Block {
+        id: BlockId::new(line),
+        body: BlockBody::Agent(vec![paragraph(text)]),
+    }
+}
+
+/// The last lines of a session, as a mirrored panel shows them before older pages.
+fn tide_table() -> Vec<Block> {
+    [(40, "Morning tide"), (44, "Evening tide"), (48, "Night tide")]
+        .map(|(line, text)| message(line, text))
+        .to_vec()
+}
+
+fn scene_with_selected_evening_tide() -> Scene {
+    let mut scene = Scene::new(Vec::new(), ConversationViewOptions::default());
+    scene.show_history(&tide_table(), 1);
+    scene.select("Evening tide", "Evening tide");
+    assert!(has_selected_text(&scene.ctx));
+    scene
+}
+
+/// A new stream of a mirrored panel can count its lines from the start again.
+#[test]
+fn a_selection_ends_with_its_document() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let other_text = [(40, "First buoy"), (44, "Second buoy"), (48, "Third buoy")];
+    let fewer_lines = [(1, "First buoy"), (5, "Second buoy"), (9, "Third buoy")];
+    let more_lines = [(80, "First buoy"), (84, "Second buoy"), (88, "Third buoy")];
+    for session in [other_text, fewer_lines, more_lines] {
+        let mut scene = scene_with_selected_evening_tide();
+        scene.show_history(&session.map(|(line, text)| message(line, text)), 2);
+        assert!(!has_selected_text(&scene.ctx), "{session:?}");
+        assert_eq!(scene.copy(), None, "{session:?}");
+    }
+}
+
+#[test]
+fn a_selection_stays_while_its_document_grows_and_shrinks() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let table = tide_table();
+    let older = [&[message(36, "Dawn tide")], table.as_slice()].concat();
+    let newer = [table.as_slice(), &[message(52, "Late tide")]].concat();
+    let released = newer[2..].to_vec();
+    let grown = [&table[..1], &[message(44, "Evening tide is high")], &table[2..]].concat();
+    let grown_at_the_start = grown[1..].to_vec();
+    for history in [older, newer, released, grown, grown_at_the_start] {
+        let mut scene = scene_with_selected_evening_tide();
+        scene.show_history(&history, 2);
+        assert_eq!(scene.copy().as_deref(), Some("Evening tide"), "{history:?}");
+    }
+}
+
+/// One end moved, the other is gone, and the line of the first now has another message.
+#[test]
+fn a_selection_ends_when_one_of_its_messages_moved_and_the_other_is_gone() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut scene = Scene::new(Vec::new(), ConversationViewOptions::default());
+    scene.show_history(&tide_table(), 1);
+    scene.select("Evening tide", "Night tide");
+    scene.show_history(&[message(40, "Evening tide"), message(44, "Harbour rules")], 1);
+    assert_eq!(scene.copy(), None);
+}
+
+/// The view releases old pages at the end of the transcript and loads them again one by one.
+#[test]
+fn a_selection_over_a_page_border_stays_until_all_of_it_is_loaded_again() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let all = [tide_table(), vec![message(52, "Late tide")]].concat();
+    let mut scene = Scene::new(Vec::new(), ConversationViewOptions::default());
+    scene.show_history(&all, 1);
+    scene.select("Morning tide", "Night tide");
+    for first in [3, 2, 0] {
+        scene.show_history(&all[first..], 1);
+        assert_eq!(
+            scene.copy().as_deref(),
+            Some("Morning tide\n\nEvening tide\n\nNight tide"),
+            "from block {first}"
+        );
+    }
+}
+
+/// An agent that clears its log and prints the same messages gives them other lines.
+#[test]
+fn a_selection_follows_a_message_that_the_agent_prints_again() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut scene = scene_with_selected_evening_tide();
+    let again: Vec<Block> = tide_table()
+        .into_iter()
+        .map(|block| Block {
+            id: BlockId::new(block.id.line() + 60),
+            ..block
+        })
+        .collect();
+    scene.show_history(&again, 2);
+    // After typed text, only a selection on the screen stays.
+    scene.frame(vec![Event::Text("n".to_owned())]);
+    assert_eq!(scene.copy().as_deref(), Some("Evening tide"));
 }
 
 #[test]

@@ -28,6 +28,24 @@ pub fn has_selected_text(ctx: &Context) -> bool {
     with_window(ctx, |window| window.owns_copy)
 }
 
+/// The transcript `view` goes to its next document. `next` takes the range and its settled text. It
+/// gives the blocks at both ends in that document, or `None` when the selected text is gone.
+pub(super) fn change_document(
+    ui: &Ui,
+    view: Id,
+    next: impl FnOnce(Range<TextPoint>, Option<&str>) -> Option<[BlockId; 2]>,
+) {
+    with_window(ui.ctx(), |window| {
+        window.chosen = window.chosen.take().and_then(|mut chosen| {
+            if chosen.view == view {
+                let ends = next(chosen.range(), chosen.text.as_deref())?;
+                chosen.move_to(ends);
+            }
+            Some(chosen)
+        });
+    });
+}
+
 /// Start the pass of the transcript `view`.
 pub(super) fn begin_view(ui: &Ui, view: Id) {
     let button_active = ui.input(|input| input.pointer.primary_down() || input.pointer.primary_pressed());
@@ -398,6 +416,15 @@ impl Presses {
 impl Chosen {
     fn range(&self) -> Range<TextPoint> {
         self.anchor.start.min(self.head.start)..self.anchor.end.max(self.head.end)
+    }
+
+    /// Give the messages at both ends their ids in the next document.
+    fn move_to(&mut self, [start, end]: [BlockId; 2]) {
+        let first = self.range().start.block;
+        for unit in [&mut self.anchor, &mut self.head] {
+            let block = if unit.start.block == first { start } else { end };
+            (unit.start.block, unit.end.block) = (block, block);
+        }
     }
 }
 

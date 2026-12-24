@@ -190,18 +190,33 @@ impl Stage {
     /// The agent replaces its status row with one more paragraph.
     fn add_paragraph(&mut self, number: usize) {
         let more = format!("\x1b[1A\x1b[2K{}{STATUS_ROW}", paragraphs(number..=number));
+        self.print(&more, &format!("Paragraph {number:03}"));
+    }
+
+    /// The agent prints `output`, and the transcript shows `needle`.
+    fn print(&mut self, output: &str, needle: &str) {
         self.app
             .board
             .panel_mut(self.panel_id)
             .and_then(|panel| panel.terminal_mut())
             .expect("terminal")
-            .feed_static_bytes(more.as_bytes());
-        let needle = format!("Paragraph {number:03}");
+            .feed_static_bytes(output.as_bytes());
         let arrived = |conversation: &ConversationSource| {
             let doc = conversation.current();
-            doc.is_some_and(|doc| format!("{doc:?}").contains(&needle))
+            doc.is_some_and(|doc| format!("{doc:?}").contains(needle))
         };
-        let _ = wait_for_conversation(&self.ctx, &mut self.app, self.panel_id, "the new paragraph", arrived);
+        let _ = wait_for_conversation(&self.ctx, &mut self.app, self.panel_id, needle, arrived);
+    }
+
+    /// Clear the terminal and print a session about the tides, with as many blocks as the first one.
+    fn print_another_session(&mut self, count: usize) {
+        let tides = paragraphs(1..=count)
+            .replace("buoy", "tide")
+            .replace("Paragraph", "Section");
+        let session = format!(
+            "\x1b[2J\x1b[3J\x1b[H\u{276f} Name the tides of the week.\r\n\r\n\u{23fa} The names follow.\r\n\r\n{tides}{STATUS_ROW}"
+        );
+        self.print(&session, &format!("Section {count:03}"));
     }
 
     /// Press the copy shortcut. Returns the copied text and the bytes for the agent.
@@ -375,6 +390,41 @@ fn copy_shortcut_interrupts_after_a_prompt_sent_beside_the_selected_text() {
     assert!(!take_writes(&stage.writes).is_empty(), "the prompt goes to the agent");
     stage.jump_away();
     stage.assert_interrupts("the old selection is out of sight");
+}
+
+/// The lines of a session that does not fill the screen count from the start again after a clear.
+#[test]
+fn copy_shortcut_interrupts_after_a_clear_of_a_short_session() {
+    let mut stage = Stage::new(2);
+    let output = stage.at_the_top();
+    stage.select(&output, 1);
+    stage.print_another_session(2);
+    assert!(!has_selected_text(&stage.ctx), "the selected text is gone");
+    stage.assert_interrupts("after a clear");
+}
+
+/// The transcript of a restarted agent counts its lines from the start again.
+#[test]
+fn copy_shortcut_interrupts_after_the_agent_started_again() {
+    for scrolled in [false, true] {
+        let mut stage = Stage::new(60);
+        let output = stage.at_the_top();
+        stage.select(&output, 1);
+        if scrolled {
+            stage.jump_away();
+        }
+        // What a restart does with the transcript of the panel.
+        stage.app.panel_render_caches.conversation_views.remove(&stage.panel_id);
+        let panel = stage.app.board.panel_mut(stage.panel_id).expect("panel");
+        panel.conversation_mut().reset(Some(&stage.app.conversation_worker));
+        stage.print_another_session(60);
+        let _ = stage.at_the_top();
+        assert!(
+            !has_selected_text(&stage.ctx),
+            "scrolled {scrolled}: the selected text is gone"
+        );
+        stage.assert_interrupts("after a restart");
+    }
 }
 
 #[test]

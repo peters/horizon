@@ -9,10 +9,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use horizon_conversation::lane::lane_row_at;
-use horizon_conversation::{
-    Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Inline, ListItem, Node,
-    is_background_notice_tool_call,
-};
+use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Inline, ListItem, Node};
 
 /// A place in the text of a [`ConversationDocument`], in document order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,8 +94,6 @@ pub fn block_text_runs(block: &Block, lane_rows: bool, tool_run_open: bool) -> V
     match &block.body {
         BlockBody::Person(nodes) => runs.nodes(nodes, 0, 0, false),
         BlockBody::Agent(nodes) => runs.nodes(nodes, 0, 0, lane_rows),
-        // One background notice is a row of its own, and its text cannot be selected.
-        BlockBody::ToolRun(calls) if matches!(calls.as_slice(), [call] if is_background_notice_tool_call(call)) => {}
         BlockBody::ToolRun(calls) if tool_run_open => {
             for call in calls {
                 if !call.argument.is_empty() {

@@ -4600,6 +4600,24 @@ board for the run before and the run after.
      text into a spreadsheet.
      Result: the cells and rows are the same as in the reply.
 
+- **CV-262** Replace the conversation that has a selection (`CONV-262`). Use
+  Linux and a test receiver that records its input bytes. Use a synthetic
+  session with one prompt and two short paragraphs.
+
+  1. Drag across the first paragraph.
+  2. Let the receiver clear the terminal and its log. Then let it print another
+     prompt and two other paragraphs.
+     Result: no text shows a selection.
+  3. Click the empty composer field and press `Ctrl+C`.
+     Result: the receiver gets one `Ctrl+C` byte (`0x03`).
+  4. Drag across the first paragraph again. Let the receiver clear the terminal
+     and its log, print 20 new lines, and then print the same session.
+     Result: the first paragraph still shows the selection.
+  5. Press `Ctrl+C`.
+     Result: the clipboard has the first paragraph. The receiver gets zero bytes.
+  6. Restart the panel. Click the empty composer field and press `Ctrl+C`.
+     Result: the receiver gets one `Ctrl+C` byte.
+
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
      away mirror, `SYNC-171`) in Conversation view where the agent waits for

@@ -285,6 +285,41 @@ impl VirtualListState {
             .collect()
     }
 
+    /// Ids in `doc` of the messages at both ends of a selection. `None` when another document took
+    /// the place of the one with the selected text. `holds_text` compares the text at the old ids.
+    #[must_use]
+    pub fn selection_successors(
+        &self,
+        ends: [BlockId; 2],
+        doc: &ConversationDocument,
+        holds_text: impl FnOnce() -> bool,
+    ) -> Option<[BlockId; 2]> {
+        let mut successors = Successors::new(&self.slots, doc);
+        let found = ends.map(|id| {
+            let new = successors.find(self.find_slot_index(id)?)?;
+            Some(doc.blocks[new].id)
+        });
+        if let [Some(start), Some(end)] = found {
+            return Some([start, end]);
+        }
+        let has_other_message =
+            |(id, found): (&BlockId, &Option<BlockId>)| *found != Some(*id) && successors.block_index(*id).is_some();
+        let stays = if ends.iter().zip(&found).any(has_other_message) {
+            holds_text()
+        } else {
+            // The document can release a message and still be the same one.
+            (0..self.slots.len()).any(|old| successors.find(old).is_some())
+        };
+        stays.then_some(ends)
+    }
+
+    /// Whether the next document sync has other blocks.
+    pub fn is_document_new(&self, doc: &ConversationDocument) -> bool {
+        self.synced_revision != Some(doc.revision)
+            || self.synced_history_generation != Some(self.staged_history.history_generation)
+            || self.slots.len() != doc.blocks.len()
+    }
+
     /// Whether the next document sync has another history generation.
     #[must_use]
     pub fn is_history_generation_new(&self) -> bool {

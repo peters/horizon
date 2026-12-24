@@ -3627,10 +3627,24 @@ The conversation view has a text field below the conversation.
     view. The person then does other work, and old text out of view must not
     hold the copy shortcut. The view reads these keys at the start of the pass,
     because the composer consumes the keys that it handles.
+  - The selection stays with its messages when the document changes
+    (`CONV-262`). A block id is a line number of the terminal log. The agent can
+    clear the log, start again or print the same messages on other lines. The
+    same id can then belong to other text. For each new document, the view finds
+    the two end messages with the search that keeps the scroll position. When it
+    finds both, the selection moves to their new ids.
+  - When an end message is not in the new document, the selection stays only
+    while the document has one or more messages of the document before it. When
+    the id of an end message has other text, the selection stays only while its
+    range still has the selected text. In all other cases the selection ends.
+    Then no other text shows it, and `Ctrl+C` is an interrupt again.
 
-  Limits: a drag on a touch screen scrolls and does not select. The person
-  cannot select labels that are not text of the reply: the tabs and the key hint
-  of a question card, and the language name of a code block.
+  Limits: new output that replaces all loaded messages at once ends the
+  selection. A new document that has a message equal to an old one can keep the
+  selection until the person types or presses a button. A drag on a touch
+  screen scrolls and does not select. The person cannot select labels that are
+  not text of the reply: the tabs and the key hint of a question card, and the
+  language name of a code block.
 - A copy keeps the marks that give a list and a table their meaning
   (`CONV-259`). The view paints a list marker and a table line as shapes,
   so a copy of the labels alone loses them. A list item starts with its number,
@@ -5518,13 +5532,14 @@ The next line must stay outside the selection at both panel heights.
 Only a click on a link character can send the target to the application.
 
 Run `cargo nextest run -p horizon-ui -p horizon-core -- selection copy_text`
-and [CV-257 to CV-259](../testing/procedures/conversation-view.md).
+and [CV-257 to CV-259 and CV-262](../testing/procedures/conversation-view.md).
 `conversation_view::selection::tests::each_painted_word_copies_as_itself` has a
 block of each kind. It fails when the view paints a label that the walk
 of the document does not know, or the opposite. Boundary case: a selection
 whose two ends are out of view still copies its full text, and the agent gets no
 byte. Failure case: with no selection, the same shortcut in an empty field gives
-the agent one interrupt.
+the agent one interrupt. The same result applies when a clear or a new start of
+the agent replaced the document with the selected text (`CONV-262`).
 
 Run `cargo test -p horizon-conversation --test first_paragraph`.
 A prompt keeps a 65th column and its reply stops at column 64.
