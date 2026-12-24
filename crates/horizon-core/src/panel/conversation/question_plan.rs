@@ -152,6 +152,41 @@ pub const fn answers_question(action: &ComposerAction, state: PanelAgentState) -
         }
 }
 
+/// Whether `action` sends keys to the question or the permission that is open in
+/// `state`. After an answer such an action waits for the next painted card.
+#[must_use]
+pub const fn answers_card(action: &ComposerAction, state: PanelAgentState) -> bool {
+    match state {
+        PanelAgentState::QuestionOpen(QuestionCardForm::Queued) => false,
+        PanelAgentState::QuestionOpen(_) => {
+            matches!(action, ComposerAction::Submit { .. }) || answers_question(action, state)
+        }
+        PanelAgentState::PermissionOpen(_) => match action {
+            ComposerAction::AnswerPermission { .. } | ComposerAction::AnswerQuestion { .. } => true,
+            ComposerAction::ForwardKey(key) => !matches!(key, ForwardedKey::Esc | ForwardedKey::CtrlC),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether the agent leaves the card that is open in `state` when it takes the
+/// keys of `action`. A tick, an arrow and a change of tab stay on the form.
+#[must_use]
+pub const fn completes_card(action: &ComposerAction, state: PanelAgentState) -> bool {
+    let ticks = matches!(
+        state,
+        PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect { .. })
+    );
+    answers_card(action, state)
+        && match action {
+            ComposerAction::AnswerQuestion { .. } | ComposerAction::ForwardKey(ForwardedKey::Space) => !ticks,
+            ComposerAction::ForwardKey(key) => matches!(key, ForwardedKey::Enter),
+            ComposerAction::SwitchQuestionTab { .. } => false,
+            _ => true,
+        }
+}
+
 /// Checked steps for the delayed `write` of `action`, planned in `state` for an
 /// agent of `kind`.
 #[must_use]

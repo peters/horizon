@@ -4350,6 +4350,24 @@ board for the run before and the run after.
   6. Open the **Terminal** tab and press an arrow key.
      Result: the terminal gets the key.
 
+- **CV-250** Check that one painted card gets one answer (`CONV-250`).
+  1. Run `cargo nextest run --locked -p horizon-core -p horizon-ui -- answer_once completes`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code in an empty test folder. Ask
+     it to run `touch one.txt` and then `touch two.txt`, each in its own call.
+     Result: the card shows the first command.
+  3. Press `1` two times quickly.
+     Result: the card shows **Sent** for a short time and its height stays the
+     same. Then the card shows the second command and waits for an answer.
+  4. Click **Yes** two times quickly.
+     Result: the second command runs one time. No other prompt gets an answer.
+  5. Ask for two questions in one form. Press `1` two times quickly.
+     Result: the second question is open and has no answer.
+  6. Answer the second question as soon as you see it.
+     Result: the answer goes out without a wait.
+  7. If an away device is available, do steps 5 and 6 there.
+     Result: the same, and the card can show **Sending** before **Sent**.
+
 - **CV-195** Check that a picture path without a file makes no card
   (`CONV-194`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -- guess`.

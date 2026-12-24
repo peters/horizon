@@ -3844,6 +3844,37 @@ button **Open terminal view**. If the program has choices that its screen does
 not show, the card says `More choices are in Terminal view.` and has the same
 button below the choices that it can offer (`CONV-246`).
 
+#### One painted card gets one answer (CONV-250)
+
+The agent can show its next prompt some milliseconds after an answer. The card
+of that prompt comes later. A second key or click in this time reached the next
+prompt, so the person could approve a command that no card had shown. The card
+also gave no sign that the answer went out.
+
+**Rule.** After an answer, the card says **Sent** in its top right corner. No
+key and no click answers until a different card was painted in the frame before.
+`Enter` with an own answer waits in the same way, and the draft stays in the
+field. `Escape`, `Ctrl+C` and **Stop** always work.
+
+- An answer is a choice, `Enter` or `Space` on it, **Submit**, **Skip** or an
+  own answer. A tick, an arrow and a change of tab do not close the form, so
+  they do not start the wait (`completes_card`).
+- The wait has a limit of one second. The agent can lose a key, and it can ask
+  the same thing again with a card that has the same content. After the limit
+  the person can answer the card again.
+- On an away device the card says **Sending** until the home gives a result for
+  the answer. The limit starts after that result, because a slow link can hold
+  the answer for a longer time. An answer without a result expires after 30
+  seconds.
+
+**Limits.** The rule knows a card only by its content. An agent that needs more
+than one second to show a different prompt can get the second answer for that
+prompt. An away device has cards for questions only. It answers a permission in
+the prompt bar, which names its prompt.
+
+`card_space/answered.rs` holds the state. `answers_card` and `completes_card`
+in `question_plan.rs` tell which actions wait and which actions start the wait.
+
 #### The open Codex form (CONV-128)
 
 Before, the open form had only a read-only card with **Open terminal
@@ -5178,6 +5209,14 @@ the two agents. Its boundary cases are
 in the result. `a_reply_that_begins_with_calling_or_called_stays_a_reply` has a
 real tool header as its boundary case. `agy_forms` and `permission_prompts` prove
 that an open menu still gives a card.
+
+For `CONV-250`, run
+`cargo nextest run -p horizon-core -p horizon-ui -- answer_once completes`. The
+tests press and click two times on a permission and on a form with two
+questions. They expect one answer until the next card is painted, and then
+expect an answer to that card without a wait. They also cover the time limit,
+ticks without a wait, `Escape`, and an away device with a slow link. Then do
+`CV-250` in the test procedure.
 
 For `CONV-194`, run
 `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- guess`.

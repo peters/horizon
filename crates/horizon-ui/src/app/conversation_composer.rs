@@ -19,8 +19,9 @@ use horizon_core::{
     ComposerWriteOutcome, Config, InterruptDecision, InterruptPath, ModelPickerRequest, ModelSwitchDecision,
     ModelSwitchInput, OutgoingPanelAction, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP,
     STOP_POST_COOLDOWN, StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep, active_permission, active_question,
-    active_status_text, answers_question, classify_interrupt_like_action, current_label, decide_model_switch,
-    follow_up_steps, match_current_label, plan_composer_action_with_gate, strip_bracketed_paste, user_home_dir,
+    active_status_text, answers_card, answers_question, classify_interrupt_like_action, completes_card, current_label,
+    decide_model_switch, follow_up_steps, match_current_label, plan_composer_action_with_gate, strip_bracketed_paste,
+    user_home_dir,
 };
 
 use crate::clipboard_image::PasteDestination;
@@ -277,6 +278,17 @@ impl HorizonApp {
             .and_then(ComposerWidgetState::take_last_submitted_draft)
     }
 
+    /// True when the keys of `action` could reach a row or a prompt that the painted card does not show: the keys
+    /// of an earlier answer are still on their way, or the card has its answer already.
+    fn painted_card_waits(&self, panel_id: PanelId, action: &ComposerAction, state: PanelAgentState) -> bool {
+        let composers = &self.panel_render_caches.conversation_composers;
+        (answers_question(action, state) && self.delayed_composer_writes.has_pending_for_panel(panel_id))
+            || (answers_card(action, state)
+                && composers
+                    .get(&panel_id)
+                    .is_some_and(ComposerWidgetState::card_is_answered))
+    }
+
     fn execute_pty_composer_action(
         &mut self,
         ctx: &Context,
@@ -331,13 +343,12 @@ impl HorizonApp {
             self.handle_refused_composer_action(panel_id, action, agent_state, submitted_draft, OFFLINE_DRAFT_NOTICE);
             return;
         }
-        // A second paste or opening a form could change what the pending Enter submits.
-        let pending = submit && self.delayed_composer_writes.has_pending_for_panel(panel_id);
-        // The keys of one answer are still on their way. Another key now would
-        // land on a row that the card does not show.
-        if answers_question(action, agent_state) && self.delayed_composer_writes.has_pending_for_panel(panel_id) {
+        let card_waits = self.painted_card_waits(panel_id, action, agent_state);
+        if card_waits && !submit {
             return;
         }
+        // A second paste or opening a form could change what the pending Enter submits.
+        let pending = submit && (card_waits || self.delayed_composer_writes.has_pending_for_panel(panel_id));
         let uses_queue = matches!(action, ComposerAction::OpenQueuedQuestions) || (agent_state == QUEUED && submit);
         if pending || (uses_queue && !self.can_write_to_queue(panel_id, now, current_doc.as_deref())) {
             if submit {
@@ -459,6 +470,12 @@ impl HorizonApp {
                 );
             }
             return;
+        }
+        if completes_card(action, agent_state)
+            && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
+        {
+            composer.note_card_answer(now);
+            ctx.request_repaint();
         }
         if matches!(action, ComposerAction::Submit { .. }) && agent_state.can_send_to(Some(kind)) {
             let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();

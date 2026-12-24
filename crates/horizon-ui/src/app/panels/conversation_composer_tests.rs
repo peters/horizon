@@ -11,6 +11,7 @@ use super::super::test_support::{
     dropped_file, fixture_config, raw_input, run_app_frame_with_input, test_app_with_config_and_startup,
 };
 
+mod answer_once;
 mod attachment_thumbnails;
 mod background_shell;
 mod codex_queue;
@@ -553,7 +554,8 @@ fn assert_single_select_and_free_text_question_card() {
     );
     assert_eq!(take_writes(&writes), vec![b"2".to_vec()]);
 
-    // Answer by click on option 1.
+    // Answer by click on option 1, after the wait of an answered card (CONV-250).
+    let _ = clock.advance(Duration::from_millis(1_100));
     let out = frame(&ctx, &mut app, Vec::new());
     let opt1 = find_text_rect(&out, "SQLite (Recommended)").unwrap_or_else(|| {
         let texts: Vec<_> = collect_texts(&out)
@@ -564,6 +566,7 @@ fn assert_single_select_and_free_text_question_card() {
     });
     let _ = click_at(&ctx, &mut app, opt1.center());
     assert_eq!(take_writes(&writes), vec![b"1".to_vec()]);
+    let _ = clock.advance(Duration::from_millis(1_100));
 
     // Card stays open because terminal has not dismissed it yet.
     assert!(
