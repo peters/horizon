@@ -137,6 +137,11 @@ the process group of the recorder `script`, but the program has its own group.
   The test measures the time of the stop, not the end of the program.
 - `cargo test -p horizon-ui --bin horizon headless::tests` covers the stop of a
   panel that already has its terminal.
+- `cargo test -p horizon-ui --bin horizon home_cli::tests::publish` covers the
+  control socket. A second thread reads the metadata during 60 starts, and each
+  `ctl.sock` that it sees has the mode `0600`. Boundary cases: a `ctl.new` that
+  a crash left does not stop a start, and of four homes that start at the same
+  time, one answers and the others get `AlreadyRunning`.
 
 ## The `horizon home` command and user service
 
@@ -154,6 +159,16 @@ the process group of the recorder `script`, but the program has its own group.
   `horizon home`, `horizon home code [--view-and-approve]`,
   `horizon home devices`, `horizon home revoke <device>`, and
   `horizon home stop` talk to the live home process.
+  The name `ctl.sock` appears only when the mode of the socket is `0600`. A
+  client refuses a wider mode, so a socket with the mode of the umask would
+  stop a client that looks during the start of a home. The home binds the
+  socket as `ctl.new` in the same folder, sets the mode and then renames it.
+  The file lock `ctl.lock` covers the check for a live home, the bind and the
+  rename. Without this lock, the rename could replace the socket of another home
+  that starts at the same time. A home removes a `ctl.new` that an earlier home
+  left. The name `ctl.new` is not longer than `ctl.sock`, because macOS limits
+  the length of a socket path. Limit: a home of an earlier version does not
+  take the lock.
 - **User service and fallback.** `home_cli/service.rs` and
   `home_cli/service/render.rs` write
   `~/.config/systemd/user/horizon-home.service` on Linux and
