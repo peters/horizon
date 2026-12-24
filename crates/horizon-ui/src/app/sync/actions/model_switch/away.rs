@@ -195,6 +195,7 @@ impl HorizonApp {
             panel_id: remote_panel_id.to_owned(),
             model_id: model_id.to_owned(),
             effort: effort.to_owned(),
+            ..Default::default()
         });
         let Some(input_seq) = self.send_sync_board_action_seq(node_id, action) else {
             self.record_model_switch_refusal(

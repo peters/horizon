@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use horizon_core::sync::{SavedSettings, SyncInputOutcome};
 
-use super::{Failure, Flow, JobState, SETTINGS_TIMEOUT, refused};
+use super::{Failure, Flow, JobState, ModelSwitchJob, SETTINGS_TIMEOUT, refused};
 
 pub(super) fn poll_capture(rx: Receiver<std::io::Result<SavedSettings>>, deadline: Instant, now: Instant) -> Flow {
     match rx.try_recv() {
@@ -16,48 +16,54 @@ pub(super) fn poll_capture(rx: Receiver<std::io::Result<SavedSettings>>, deadlin
     }
 }
 
-/// After a key went to the agent, a failure still puts the saved settings back before the job ends, so that a
-/// half-done change never becomes the default for new sessions.
-pub(super) fn fail_after_keys(saved: Option<SavedSettings>, failure: Failure, now: Instant) -> Flow {
-    match saved {
-        Some(saved) => start_restore(saved, Some(failure), now),
-        None => Flow::Done(failure.0, failure.1),
+impl ModelSwitchJob {
+    /// End the change with `failure`. After a key went to the agent, the saved settings go back first, so that a
+    /// half-done change never becomes the default for new sessions. Without a key the agent saved nothing, and a write
+    /// could only remove what another program saved since the read.
+    pub(super) fn fail(&mut self, saved: Option<SavedSettings>, failure: Failure, now: Instant) -> Flow {
+        match saved.filter(|_| self.typed) {
+            Some(saved) => self.start_restore(saved, Some(failure), now),
+            None => Flow::Done(failure.0, failure.1),
+        }
     }
-}
 
-pub(super) fn start_restore(saved: SavedSettings, failure: Option<Failure>, now: Instant) -> Flow {
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let spawned = std::thread::Builder::new()
-        .name("agent-settings-restore".into())
-        .spawn(move || {
-            let _ = tx.send(saved.restore());
-        });
-    match spawned {
-        Ok(_) => Flow::Next(JobState::Restoring(rx, now + SETTINGS_TIMEOUT, failure)),
-        Err(_) => restore_failed(failure),
+    pub(super) fn start_restore(&mut self, saved: SavedSettings, failure: Option<Failure>, now: Instant) -> Flow {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let spawned = std::thread::Builder::new()
+            .name("agent-settings-restore".into())
+            .spawn(move || {
+                let _ = tx.send(saved.restore());
+            });
+        match spawned {
+            Ok(_) => Flow::Next(JobState::Restoring(rx, now + SETTINGS_TIMEOUT, failure)),
+            Err(_) => self.restore_failed(failure),
+        }
     }
-}
 
-pub(super) fn poll_restore(
-    rx: Receiver<std::io::Result<()>>,
-    deadline: Instant,
-    failure: Option<Failure>,
-    now: Instant,
-) -> Flow {
-    match rx.try_recv() {
-        Ok(Ok(())) => match failure {
-            Some((outcome, detail)) => Flow::Done(outcome, detail),
-            None => Flow::Done(SyncInputOutcome::Delivered, String::new()),
-        },
-        Err(TryRecvError::Empty) if now < deadline => Flow::Wait(JobState::Restoring(rx, deadline, failure)),
-        Ok(Err(_)) | Err(_) => restore_failed(failure),
+    pub(super) fn poll_restore(
+        &mut self,
+        rx: Receiver<std::io::Result<()>>,
+        deadline: Instant,
+        failure: Option<Failure>,
+        now: Instant,
+    ) -> Flow {
+        match rx.try_recv() {
+            Ok(Ok(())) => match failure {
+                Some((outcome, detail)) => Flow::Done(outcome, detail),
+                None => Flow::Done(SyncInputOutcome::Delivered, String::new()),
+            },
+            Err(TryRecvError::Empty) if now < deadline => Flow::Wait(JobState::Restoring(rx, deadline, failure)),
+            Ok(Err(_)) | Err(_) => self.restore_failed(failure),
+        }
     }
-}
 
-fn restore_failed(failure: Option<Failure>) -> Flow {
-    const NOT_PUT_BACK: &str = "the agent default could not be put back";
-    match failure {
-        Some((outcome, detail)) => Flow::Done(outcome, format!("{detail}; {NOT_PUT_BACK}")),
-        None => refused(&format!("the model changed, but {NOT_PUT_BACK}")),
+    fn restore_failed(&mut self, failure: Option<Failure>) -> Flow {
+        const NOT_PUT_BACK: &str = "the agent default could not be put back";
+        // Another try would read the wrong default as the saved one, so no state of the agent excuses this end.
+        self.refusal = None;
+        match failure {
+            Some((outcome, detail)) => Flow::Done(outcome, format!("{detail}; {NOT_PUT_BACK}")),
+            None => refused(&format!("the model changed, but {NOT_PUT_BACK}")),
+        }
     }
 }

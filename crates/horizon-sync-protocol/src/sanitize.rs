@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::agent_context::sanitize_agent_context;
-use crate::agent_model::{is_valid_agent_effort, is_valid_agent_model_id, sanitize_agent_model_catalogs};
+use crate::agent_model::{
+    is_valid_agent_effort, is_valid_agent_model_id, sanitize_agent_model_catalogs, sanitize_agent_model_wait,
+};
 use crate::agent_why::sanitize_agent_why;
 use crate::board_action_rules::{
     clamp_machine_timestamp_ms, current_unix_ms, sanitize_board_action, sanitize_machines,
@@ -553,6 +555,7 @@ fn sanitize_panel_summary(
     p.brief_now = sanitize_brief_field(&p.brief_now);
     p.brief_result = sanitize_brief_field(&p.brief_result);
     p.agent_why = sanitize_agent_why(p.agent_why.take());
+    p.agent_model_wait = sanitize_agent_model_wait(p.agent_model_wait.take());
     if p.active_prompt_id.is_empty() {
         p.prompt_detail.clear();
         p.prompt_tool.clear();

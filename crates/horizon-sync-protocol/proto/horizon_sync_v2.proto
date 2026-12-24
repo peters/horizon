@@ -64,6 +64,10 @@ enum InputOutcome {
   // Nothing was typed. The home can never submit a message in this panel. The device sends two inputs for each message
   // of the panel and asks again only after its next connection. Only an input with `submit` gets this outcome.
   INPUT_OUTCOME_SUBMIT_UNSUPPORTED = 9;
+  // The home keeps the model change and carries it out when the agent is done. This is the final answer to the input:
+  // `PanelSummary.agent_model_wait` says what became of the change. Only a `SetAgentModelAction` with
+  // `SET_AGENT_MODEL_WAIT_WHEN_DONE` gets this outcome.
+  INPUT_OUTCOME_WAITING = 10;
 }
 
 // Delivery outcome carried on `PanelFileChunk`.
@@ -340,6 +344,30 @@ message PanelSummary {
   // Why the agent session runs and its plan, for display on away devices. Absent when the home does not know them,
   // and from an older home. Display text only: it never grants input or authority.
   AgentWhy agent_why = 39;
+  // The newest model change that the home keeps, or kept, for this agent until it is done. Absent when there is none,
+  // and from an older home. Display only.
+  AgentModelWait agent_model_wait = 40;
+}
+
+// Where a model change stands that waits, or waited, for the agent.
+enum AgentModelWaitState {
+  AGENT_MODEL_WAIT_STATE_UNSPECIFIED = 0;
+  AGENT_MODEL_WAIT_STATE_WAITING = 1; // the home carries the change out when the agent is done
+  AGENT_MODEL_WAIT_STATE_CHANGING = 2; // the home types the command of the change
+  AGENT_MODEL_WAIT_STATE_DONE = 3; // the agent confirmed the change; `agent_model` can still name the earlier model
+  AGENT_MODEL_WAIT_STATE_FAILED = 4; // the home does not try again; `detail` says why
+  AGENT_MODEL_WAIT_STATE_KEPT = 5; // a person chose to keep the model in use
+}
+
+// A model change that a home keeps until the agent is done. The home holds it in memory only.
+message AgentModelWait {
+  string model_id = 1;
+  string effort = 2;
+  AgentModelWaitState state = 3;
+  string detail = 4; // only with AGENT_MODEL_WAIT_STATE_FAILED
+  // Different for each accepted change of the panel, also after a restart of the home. A device shows the end of one
+  // change one time.
+  uint64 change_id = 5;
 }
 
 // The plan state that an agent wrote on its newest lane line.
@@ -858,13 +886,22 @@ message ArrangeWorkspaceAction {
   WorkspaceLayoutPreset layout = 2;
 }
 
+// What a home does with a `SetAgentModelAction` for an agent that works or waits for a person.
+enum SetAgentModelWait {
+  SET_AGENT_MODEL_WAIT_NOW = 0; // refuse the change
+  SET_AGENT_MODEL_WAIT_WHEN_DONE = 1; // keep the change until the agent is done; it replaces an earlier one
+  SET_AGENT_MODEL_WAIT_KEEP_CURRENT = 2; // remove the change that waits and type nothing
+}
+
 // Change the model and the effort level of one agent panel on the target home node.
 // `model_id` and `effort` must come from the home's `AgentModelCatalog` for the panel's agent kind.
 // The home types the agent's own model command and completes the action only when the agent confirms it.
+// With `SET_AGENT_MODEL_WAIT_KEEP_CURRENT`, `model_id` and `effort` are empty.
 message SetAgentModelAction {
   string panel_id = 1;
   string model_id = 2;
   string effort = 3;
+  SetAgentModelWait wait = 4;
 }
 
 // Change the engine of one open local browser panel on the target home node.

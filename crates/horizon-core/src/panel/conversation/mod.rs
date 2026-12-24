@@ -19,6 +19,7 @@ mod grid_copy;
 mod live_line;
 pub mod model_picker;
 mod model_switch_gate;
+mod model_switch_wait;
 pub(crate) mod paging;
 pub(crate) mod permission_decision;
 pub mod question_plan;
@@ -357,6 +358,10 @@ pub use model_picker::{
     effort_choices, effort_for_model_change, effort_name, main_models, match_current_label, model_chip_click_state,
     model_switch_state_refusal, model_switch_step_state_allowed, more_models, option_name, plain_effort_name,
     row_action,
+};
+pub use model_switch_wait::{
+    AgentTurn, MODEL_WAIT_MAX_TRIES, MODEL_WAIT_QUIET_TIME, MODEL_WAIT_RETRY_TIME, ModelSwitchEnd, ModelWaitPhase,
+    WaitingModelChange,
 };
 pub use paging::{
     HistoryGenerationChange, HistoryGenerationChangeReason, HistoryView, HistoryViewKey, PageRequestStatus,

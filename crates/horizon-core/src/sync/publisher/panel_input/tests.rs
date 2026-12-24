@@ -22,6 +22,7 @@ pub(super) fn change_for(panel: &str) -> BoardAction {
             panel_id: panel.into(),
             model_id: "model-a".into(),
             effort: "high".into(),
+            ..Default::default()
         })),
     }
 }

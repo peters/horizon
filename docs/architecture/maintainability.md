@@ -647,6 +647,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     side of a model change is in `model_switch.rs`, `model_switch/live_line.rs` and
     `model_switch/settings.rs`. The away side, which sends the action and settles its
     answer, is in `model_switch/away.rs`.
+    A change that waits for its agent is in `model_switch/waiting.rs`, with its rule
+    in `panel/conversation/model_switch_wait.rs` of `horizon-core`.
     The module also handles off-UI-thread away discovery, pairing redemption, multi-home
     switching, and per-home unpairing in `sync/away_ctrl.rs`, and focused unit
     tests in `sync/tests.rs` and `sync/tests/`.

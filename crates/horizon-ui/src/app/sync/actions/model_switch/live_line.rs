@@ -136,7 +136,9 @@ impl HorizonApp {
             }
         }
         if now >= read.until {
-            return refused(read.refusal().message());
+            let reason = read.refusal();
+            job.refusal = Some(reason);
+            return refused(reason.message());
         }
         if read.running.is_none() && now >= read.next_at {
             read.start(ctx, agent, terminal, now);

@@ -175,7 +175,7 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
     (
         "crates/horizon-ui/src/app/sync/actions/model_switch/settings.rs",
-        "fn start_restore",
+        "impl ModelSwitchJob / fn start_restore",
         2,
         "Device Sync remote model switch action workers (sync subsystem; PR 3)",
     ),
@@ -1833,7 +1833,7 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
     (
         "crates/horizon-ui/src/app/sync/actions/model_switch/settings.rs",
-        "fn poll_restore",
+        "impl ModelSwitchJob / fn poll_restore",
         1,
         "single remote model-switch restore timeout",
     ),

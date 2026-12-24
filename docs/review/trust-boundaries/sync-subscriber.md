@@ -954,8 +954,19 @@ and the panel ID are untrusted.
   Command steps require `WaitingForInput`, and Claude Code's `Switch model?`
   answer accepts `WaitingForInput` or `PermissionOpen(Parsed)`. If the state
   changes between steps, or if Stop interrupts the panel, the home stops the
-  switch with zero further bytes, puts saved settings back and returns
-  `Refused` (or `TargetMissing` when the panel closed).
+  switch with zero further bytes and returns `Refused` (or `TargetMissing` when
+  the panel closed). It puts saved settings back only if the agent received a
+  key of the change.
+- **A change that waits gets the same checks when it goes out.** With
+  `SET_AGENT_MODEL_WAIT_WHEN_DONE` the home checks the model and the effort
+  against the catalog, answers `Waiting` and keeps the change in memory
+  (`crates/horizon-ui/src/app/sync/actions/model_switch/waiting.rs`). It keeps one
+  change for each panel, so an away device cannot fill the memory of the home. When
+  the agent was idle for 2 seconds, the home checks the catalog and the live state
+  again, holds the terminal input of away devices and types the command. An away
+  device cannot make the home type while the agent works or a prompt is open. The
+  number of tries at an agent that is done has a limit (`SYNC-194`). A change stays
+  when the device that sent it loses its access later.
 - **The home answers one known question, once.** In a conversation with a
   prompt cache, Claude Code asks `Switch model?` before it changes the model.
   The home sends one Enter only when the screen shows that title and a
@@ -968,7 +979,7 @@ and the panel ID are untrusted.
   panel, and for each settings file, so two Claude Code or two Agy panels never
   overlap. A missing confirmation gives `Refused` with a detail, and a closed
   panel gives `TargetMissing`. In both cases the home first puts the saved
-  settings back.
+  settings back, if the agent received a key.
 - **Other input to the panel waits.** Text, keys and prompt answers that an
   away device sends to the panel after the model change action wait in the
   publisher until the change has an outcome, and then arrive in their order.

@@ -165,6 +165,7 @@ fn sync_open_waiting_questions_is_refused_during_a_paste_and_held_during_a_model
                 panel_id: "p1".into(),
                 model_id: "model-a".into(),
                 effort: "high".into(),
+                ..Default::default()
             },
         )),
     };

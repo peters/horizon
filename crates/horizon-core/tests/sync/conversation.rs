@@ -792,6 +792,7 @@ fn test_model_change_action() -> SyncBoardAction {
             panel_id: "pa-1".into(),
             model_id: "claude-opus-5-5".into(),
             effort: "high".into(),
+            ..Default::default()
         })),
     }
 }

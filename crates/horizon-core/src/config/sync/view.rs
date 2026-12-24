@@ -92,7 +92,7 @@ impl Config {
             if let Some(oc) = r.outcome
                 && seen.insert(r.input_seq)
             {
-                if oc == SyncInputOutcome::Delivered {
+                if matches!(oc, SyncInputOutcome::Delivered | SyncInputOutcome::Waiting) {
                     if !r.detail.trim().is_empty() {
                         out = Some(r.detail.trim().to_owned());
                     }
@@ -112,7 +112,9 @@ impl Config {
                         SyncInputOutcome::NotSubmitted => "the text is in the input field without Enter",
                         SyncInputOutcome::SubmitUnavailable => "the home cannot check the input field now",
                         SyncInputOutcome::SubmitUnsupported => "the home cannot check the input field of this program",
-                        SyncInputOutcome::Unspecified | SyncInputOutcome::Delivered => "rejected",
+                        SyncInputOutcome::Unspecified | SyncInputOutcome::Delivered | SyncInputOutcome::Waiting => {
+                            "rejected"
+                        }
                     }
                 } else {
                     r.detail.trim()

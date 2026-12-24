@@ -157,6 +157,7 @@ fn sync_screen_decisions_do_not_extend_the_home_deadline_during_a_hold() {
             panel_id: "p1".into(),
             model_id: "model-a".into(),
             effort: "high".into(),
+            ..Default::default()
         })),
     };
     held.begin(key.clone(), &model, Instant::now());
