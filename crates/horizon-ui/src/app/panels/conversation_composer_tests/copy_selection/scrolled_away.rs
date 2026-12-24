@@ -5,7 +5,9 @@
 
 use std::fmt::Write as _;
 
-use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, TouchPhase, Vec2, ViewportId};
+use egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase, Vec2, ViewportId,
+};
 use horizon_core::{ConversationSource, PanelId, PanelKind, PanelView};
 
 use super::super::{
@@ -136,6 +138,14 @@ impl Stage {
         stage.select(&output, 1);
         stage.scroll_away(&output);
         stage
+    }
+
+    /// Move the view without the pointer, far below the top of the transcript.
+    fn jump_away(&mut self) {
+        self.view().set_scroll_offset_y(2000.0);
+        for _ in 0..3 {
+            let _ = self.frame(Vec::new());
+        }
     }
 
     fn tap(&mut self, key: Key) {
@@ -340,9 +350,35 @@ fn copy_shortcut_interrupts_after_a_prompt_sent_beside_the_selected_text() {
     let _ = stage.frame(vec![Event::Text("next".into())]);
     stage.tap(Key::Enter);
     assert!(!take_writes(&stage.writes).is_empty(), "the prompt goes to the agent");
-    stage.view().set_scroll_offset_y(2000.0);
-    for _ in 0..3 {
-        let _ = stage.frame(Vec::new());
-    }
+    stage.jump_away();
     stage.assert_interrupts("the old selection is out of sight");
+}
+
+#[test]
+fn a_drag_with_another_button_does_not_count_as_selected_text() {
+    for button in [PointerButton::Middle, PointerButton::Secondary] {
+        let mut stage = Stage::new(60);
+        let output = stage.at_the_top();
+        stage.select(&output, 1);
+        let _ = stage.frame(vec![Event::Text("a".into())]);
+        stage.tap(Key::Backspace);
+        let output = stage.frame(Vec::new());
+        assert!(has_transcript_selection(&stage.ctx), "the selected text is in view");
+        let from = Stage::visible(&output, 1).expect("the text is in view").left_center() + Vec2::new(20.0, 0.0);
+        let to = from + Vec2::new(80.0, 0.0);
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = stage.frame(vec![Event::PointerMoved(from)]);
+        let _ = stage.frame(vec![press(from, true)]);
+        let _ = stage.frame(vec![Event::PointerMoved(to)]);
+        assert!(has_transcript_selection(&stage.ctx), "egui still has a selection");
+        let _ = stage.frame(vec![press(to, false)]);
+        let _ = take_writes(&stage.writes);
+        stage.jump_away();
+        stage.assert_interrupts("the person selected no text after the typed text");
+    }
 }

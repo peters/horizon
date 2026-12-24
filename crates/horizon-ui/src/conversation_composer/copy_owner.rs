@@ -51,10 +51,12 @@ impl egui::Plugin for ChosenText {
 }
 
 /// egui also reports a selection for the caret of a plain click, so the pointer
-/// action tells whether the person selected text.
+/// action tells whether the person selected text. A drag with another button can
+/// leave an old selection in place, so it does not count.
 fn selects_text(input: &InputState) -> bool {
     let pointer = &input.pointer;
-    pointer.is_decidedly_dragging()
+    let primary = pointer.primary_down() || pointer.primary_released();
+    (primary && pointer.is_decidedly_dragging())
         || pointer.button_double_clicked(PointerButton::Primary)
         || pointer.button_triple_clicked(PointerButton::Primary)
         || (pointer.primary_clicked() && input.modifiers.shift)

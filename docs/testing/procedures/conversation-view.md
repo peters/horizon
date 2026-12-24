@@ -4300,7 +4300,8 @@ board for the run before and the run after.
      Result: the receiver gets one `Ctrl+C` byte.
   8. Scroll to the end and drag across the last paragraph. Type a short prompt
      and press `Enter`.
-  9. Let the receiver print 60 more paragraphs. Then press `Ctrl+C`.
+  9. Drag across the reply with the middle button. Let the receiver print
+     60 more paragraphs. Then press `Ctrl+C`.
      Result: the receiver gets one `Ctrl+C` byte.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).

@@ -3456,8 +3456,9 @@ The conversation view has a text field below the conversation.
   that key. After egui dropped the selection, a press of another button also
   ends it. While the selected text stays in view, the shortcut still copies it.
   A drag, a double click, a triple click or a click with `Shift` starts the
-  rule. A plain click does not, so `Ctrl+C` stays an interrupt when no text was
-  selected. Limits: the shortcut copies nothing after the text is out of sight,
+  rule, always with the primary button. A drag with another button does not
+  start it, because it can leave an old selection in place. A plain click does
+  not start it, so `Ctrl+C` stays an interrupt when no text was selected. Limits: the shortcut copies nothing after the text is out of sight,
   and one window has one such memory for all its panels. The checks are the
   tests in `copy_selection::scrolled_away` and step CV-257 of the procedure.
 - While the composer of a focused agent panel has focus and the Horizon window
