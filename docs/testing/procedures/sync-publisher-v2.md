@@ -131,16 +131,23 @@ Equipment:
 
     Result: The agent starts to work. Its input field is empty.
 
-11. Do steps 1 to 10 with Codex.
+11. Wait 10 seconds after the agent stops. Then send a message with two pictures
+    and no words.
 
-    Result: The results are the same.
+    Result: The agent got the two pictures. The away device sent them as one
+    input.
 
-12. Do steps 1 to 10 with Agy.
+12. Do steps 1 to 11 with Codex.
+
+    Result: The results are the same, but the message of step 11 can show the
+    paths of the two pictures.
+
+13. Do steps 1 to 11 with Agy.
 
     Result: The results are the same, but the away device sends the two long
-    messages as two inputs.
+    messages and the two messages with pictures as two inputs.
 
-13. Send a message of one line to OpenCode.
+14. Send a message of one line to OpenCode.
 
     Result: The agent gets the message. The away device sent the text and its
     Enter as two inputs.

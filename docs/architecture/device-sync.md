@@ -2379,6 +2379,16 @@ The first two conditions show that the placeholder is this paste. The number
 shows that the agent got the full text. When the home cannot know the first
 condition, or when the placeholder has no number, the home does not type the text.
 
+**Pictures without words.** An away device writes a message with files as the
+quoted paths of the files. For a message with nothing but pictures, Claude Code
+shows `[Image #1] [Image #2]`, one placeholder for each path. Codex shows the
+placeholder for one path, and the text for more than one path. The home accepts
+the exact text, or as many placeholders as the message has paths and nothing else.
+The number in the placeholder is a counter of the agent, so it shows nothing about
+the picture. An agent also reads a picture before it shows it. So the terminal must
+get no other input in the 10 seconds before this paste, and the home waits up to 10
+seconds for the placeholders.
+
 **Programs and texts without a proof.** The home answers before it types. The
 device waits for each such answer. So the home tells the device when the
 answer is the same for each message of a panel.
@@ -2394,14 +2404,15 @@ answer is the same for each message of a panel.
 - A long text whose placeholder has no number. In Claude Code this is one line of
   more than 800 characters. For Agy the home uses the same answer for a text of
   more than 200 characters or with a line break.
-- A long text less than one second after an earlier input of the terminal.
+- A long text less than one second after an earlier input of the terminal, or
+  pictures without words less than 10 seconds after it.
 - A long text with white space at its start or end, or with a control character.
 - A text with a meaning of its own: a command, a `!` or `#` mode, or an open name
   after `@`.
-- A text with the path of a picture. Codex and Claude Code have one exception:
-  quoted paths at the start, with words behind them on the same line. An away
-  device writes a message with files in this form, and the two programs keep it
-  as text. They can show a path alone as a picture.
+- A text with the path of a picture. Codex and Claude Code have two exceptions.
+  The first one is quoted paths at the start, with words behind them on the same
+  line. The two programs keep this form as text. The second one is pictures
+  without words.
 - A shorter text with a character that the terminal can join with its neighbor or
   change.
 - A shorter text that needs more than one third of the rows of the terminal.
@@ -2425,6 +2436,7 @@ the result, the repeat types the message a second time, as before this decision.
 An agent that does not draw for more than one second can hide a paste of a person
 from the home. If that paste has the same count as the long text of the device, the
 home can take one placeholder for the other. The Enter then sends the two texts.
+The same is possible for a picture that the agent reads for more than 10 seconds.
 The mirror of a desktop still sends two inputs.
 
 ### 32. Dead and silent links on command (`SYNC-185`)
@@ -2904,6 +2916,11 @@ and the scenario for one input in
   `sync_long_message_waits_until_an_earlier_input_is_on_the_screen` cover the time
   before the paste. `sync_long_message_loses_its_enter_to_a_change_after_the_text`
   covers the time after it.
+- Pictures without words:
+  `sync_pictures_without_words_get_their_enter_behind_one_placeholder_each`,
+  `sync_pictures_without_words_stay_without_their_enter_behind_another_field` and
+  `sync_pictures_without_words_wait_until_an_earlier_picture_is_on_the_screen`
+  use the recorded placeholders of the same two programs.
 - No wrong Enter: `sync_submitted_enter_never_reaches_a_prompt_that_opened_after_the_text`,
   `sync_submitted_enter_waits_for_no_prompt_that_only_the_hook_knows`,
   `sync_submitted_enter_stays_out_after_an_input_of_somebody_else`,

@@ -38,6 +38,8 @@ use crate::{PanelAgentState, SYNC_PROMPT_LABEL_INPUT, SyncTerminalHandle, field_
 pub(super) const LOOK_INTERVAL: Duration = Duration::from_millis(50);
 /// An agent shows an input within this time. Until then its field can look empty with a text of somebody in it.
 const DRAW_TIME: Duration = Duration::from_secs(1);
+/// An agent reads a picture before it shows it, so this takes longer.
+const PICTURE_LOAD_TIME: Duration = Duration::from_secs(10);
 /// A field that does not show a paste after this time shows something else.
 const FIELD_SHOW_TIME: Duration = Duration::from_secs(5);
 /// Time for the result on its way. An Enter at the very end of the life of an input would submit a message that its
@@ -201,8 +203,8 @@ fn start(
     if let Some(refusal) = refusal {
         return Err(refusal);
     }
-    let was_empty = *guarded_field == AgentInputField::Empty && is_drawn(terminal, now);
-    if shown == Shown::Placeholder && !was_empty {
+    let was_empty = *guarded_field == AgentInputField::Empty && is_drawn(terminal, now, shown.draw_time());
+    if shown != Shown::Text && !was_empty {
         return Err(Untyped::unavailable(NO_PROOF_TEXT));
     }
     let Some(typed) = terminal.write_input_if_untouched(count, bytes) else {
@@ -224,7 +226,7 @@ fn start(
         prompt_id: prompt.map(|prompt| prompt.prompt_id.clone()),
         questions_waited: matches!(state, PanelAgentState::QuestionOpen(_)),
         not_before: now + PROMPT_SUBMIT_ENTER_DELAY,
-        until: now + life.min(FIELD_SHOW_TIME),
+        until: now + life.min(shown.show_time()),
         seen: None,
     })
 }
@@ -345,17 +347,38 @@ fn shows(field: &AgentInputField, text: &str) -> bool {
 }
 
 /// The screen shows every input that anybody sent before `now`.
-fn is_drawn(terminal: &SyncTerminalHandle, now: Instant) -> bool {
+fn is_drawn(terminal: &SyncTerminalHandle, now: Instant, draw_time: Duration) -> bool {
     terminal
         .last_input_at()
-        .is_none_or(|sent| now.saturating_duration_since(sent) >= DRAW_TIME)
+        .is_none_or(|sent| now.saturating_duration_since(sent) >= draw_time)
 }
 
 /// How an input field shows a paste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shown {
     Text,
+    /// One [`placeholder`] with the count of a long text.
     Placeholder,
+    /// One [`placeholder`] for each picture, or the text.
+    Pictures,
+}
+
+impl Shown {
+    /// The time without an input before the paste. After it, an empty field is empty.
+    const fn draw_time(self) -> Duration {
+        match self {
+            Self::Text | Self::Placeholder => DRAW_TIME,
+            Self::Pictures => PICTURE_LOAD_TIME,
+        }
+    }
+
+    /// The longest wait until the field shows the paste.
+    const fn show_time(self) -> Duration {
+        match self {
+            Self::Text | Self::Placeholder => FIELD_SHOW_TIME,
+            Self::Pictures => PICTURE_LOAD_TIME,
+        }
+    }
 }
 
 /// The longest paste that an agent shows as it is.
@@ -396,22 +419,27 @@ fn expected_form(
     (rows, columns): (usize, usize),
 ) -> Option<Shown> {
     let message = text.trim();
+    let has_only_pictures = placeholder::pictures(kind, text).is_some();
     let words = if unfolded.keeps_paths_before_words {
         words_behind_files(message)
     } else {
         message
     };
-    if has_own_meaning(message) || names_a_picture(words) {
+    if has_own_meaning(message) || (names_a_picture(words) && !has_only_pictures) {
         return None;
     }
     if text.chars().count() > unfolded.characters || text.matches('\n').count() > unfolded.line_breaks {
         // An agent can drop a control character before it counts.
         let is_plain = text.chars().all(|c| matches!(c, '\n' | '\t') || !c.is_control());
         let is_counted = text == message && is_plain && placeholder::count(kind, text).is_some();
-        return is_counted.then_some(Shown::Placeholder);
+        return (is_counted && !has_only_pictures).then_some(Shown::Placeholder);
     }
     let is_shown = text.chars().all(|c| c == '\n' || is_shown_alone(c)) && rows_of(text, columns * 3 / 4) <= rows / 3;
-    is_shown.then_some(Shown::Text)
+    is_shown.then_some(if has_only_pictures {
+        Shown::Pictures
+    } else {
+        Shown::Text
+    })
 }
 
 /// The agent reads more than plain text in it: a command, a mode, the end of a line, or an open list of names or skills
@@ -426,9 +454,8 @@ fn has_own_meaning(text: &str) -> bool {
 
 /// The agent can turn the path of a picture into the picture, and then its field does not show the path.
 fn names_a_picture(text: &str) -> bool {
-    const PICTURES: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
     let lower = text.to_ascii_lowercase();
-    PICTURES.iter().any(|ending| lower.contains(ending))
+    placeholder::PICTURE_ENDINGS.iter().any(|ending| lower.contains(ending))
 }
 
 /// The words of a message with files. An away device writes the path of each file in single quotes before the words.
@@ -549,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_path_of_a_picture_is_provable_only_with_words_behind_it() {
+    fn sync_path_of_a_picture_is_provable_before_words_or_without_other_text() {
         let one = "'/home/sample/inbox/first.png'";
         let two = "'/home/sample/inbox/second.JPG'";
         for text in [
@@ -561,10 +588,22 @@ mod tests {
             assert!(is_provable_in(AgentKind::Codex, &text, SIZE), "{text:?}");
             assert!(!is_provable_in(AgentKind::Agy, &text, SIZE), "{text:?}");
         }
+        for text in [one.to_owned(), format!("{one} {two}")] {
+            assert_eq!(
+                form_in(AgentKind::Claude, &text, SIZE),
+                Some(Shown::Pictures),
+                "{text:?}"
+            );
+            assert_eq!(
+                form_in(AgentKind::Codex, &text, SIZE),
+                Some(Shown::Pictures),
+                "{text:?}"
+            );
+            assert!(!is_provable_in(AgentKind::Agy, &text, SIZE), "{text:?}");
+        }
         for text in [
-            one.to_owned(),
+            [one; 40].join(" "),
             format!("{one} "),
-            format!("{one} {two}"),
             format!("{one} '/home/sample/inbox/list.pdf'"),
             format!("{one}\nCheck the picture"),
             format!("{one} \nCheck the picture"),

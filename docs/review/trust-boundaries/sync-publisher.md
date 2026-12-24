@@ -869,9 +869,11 @@ home`) only when `features.conversation_view` is enabled.
   was empty before the paste, the terminal got no other input in the second
   before it, and none after it. The number in the placeholder must also be the
   count of the text. A placeholder that stood in the field before the paste is
-  no proof, because a person can have pasted it. The home does not type a text
-  that it cannot compare later: an input field that it cannot read now, a long
-  paste without such a number, a text with a meaning of its own for the agent, a
+  no proof, because a person can have pasted it. For pictures without words, the
+  terminal got no other input in the 10 seconds before the paste, and the field
+  shows one placeholder for each quoted path. The home does not type a text that
+  it cannot compare later: an input field that it cannot read now, a long paste
+  without such a number, a text with a meaning of its own for the agent, a
   character that a terminal can change, or a text that is too high for the
   terminal. The device then gets `SubmitUnavailable`. For a panel whose input
   field the home can never read, the device gets `SubmitUnsupported`. The kind

@@ -1,21 +1,34 @@
-//! A long message that the agent shows as a placeholder (SYNC-183).
+//! A message that the agent shows as a placeholder (SYNC-183).
 //!
 //! An agent folds a long paste into one placeholder, such as `[Pasted Content 1100 chars]` or
-//! `[Pasted text #1 +7 lines]`. The input field then does not show the text, so a comparison with the text proves
-//! nothing. A placeholder stands for the text of an input only when all of this is true:
+//! `[Pasted text #1 +7 lines]`, and it can show the path of a picture as `[Image #1]`. The input field then does not
+//! show the text, so a comparison with the text proves nothing. A placeholder stands for the text of an input only when
+//! all of this is true:
 //!
 //! - the input field was empty directly before the paste, and every earlier input was on the screen already;
 //! - nobody else wrote to the terminal since the paste;
-//! - the placeholder is all that the field shows, and its count is the count of the text.
+//! - the field shows nothing else, and the count agrees: the one count of a long text, or one placeholder for each
+//!   picture.
 //!
 //! [`stands_for`] decides about the last point. The caller knows the first two.
 
 use horizon_conversation::AgentKind;
 
-/// Whether `shown`, all that the input field shows, is the one placeholder that `kind` writes for `text`.
+/// The ends of the names of the files that an agent can read as a picture.
+pub(super) const PICTURE_ENDINGS: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
+
+/// Whether `shown`, all that the input field shows, is what `kind` writes in place of `text`.
 pub(super) fn stands_for(kind: AgentKind, shown: &str, text: &str) -> bool {
     // A narrow field wraps the placeholder.
     let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+    let is_number = |number: &str| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    if let Some(pictures) = pictures(kind, text) {
+        return shown
+            .strip_prefix("[Image #")
+            .and_then(|behind| behind.strip_suffix(']'))
+            .map(|numbers| numbers.split("] [Image #").collect::<Vec<_>>())
+            .is_some_and(|numbers| numbers.len() == pictures && numbers.into_iter().all(is_number));
+    }
     match (kind, count(kind, text)) {
         // A number behind the count means that a second paste of the same length stands in the field.
         (AgentKind::Codex, Some(characters)) => shown == format!("[Pasted Content {characters} chars]"),
@@ -24,7 +37,7 @@ pub(super) fn stands_for(kind: AgentKind, shown: &str, text: &str) -> bool {
             shown
                 .strip_prefix("[Pasted text #")
                 .and_then(|behind| behind.strip_suffix(&format!(" +{line_breaks} {unit}]")))
-                .is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+                .is_some_and(is_number)
         }
         _ => false,
     }
@@ -40,11 +53,26 @@ pub(super) fn count(kind: AgentKind, text: &str) -> Option<usize> {
     }
 }
 
+/// The number of pictures in `text`, a message with nothing but their quoted paths. `None`: something else stands in it,
+/// or the form of this agent is not known.
+pub(super) fn pictures(kind: AgentKind, text: &str) -> Option<usize> {
+    if !matches!(kind, AgentKind::Codex | AgentKind::Claude) {
+        return None;
+    }
+    let paths: Vec<&str> = text.strip_prefix("'/")?.strip_suffix('\'')?.split("' '/").collect();
+    let is_picture = |path: &&str| {
+        let name = path.to_ascii_lowercase();
+        !path.contains(|c: char| c == '\'' || c.is_whitespace())
+            && PICTURE_ENDINGS.iter().any(|ending| name.ends_with(ending))
+    };
+    paths.iter().all(is_picture).then_some(paths.len())
+}
+
 #[cfg(test)]
 mod tests {
     use horizon_conversation::AgentKind;
 
-    use super::{count, stands_for};
+    use super::{count, pictures, stands_for};
 
     #[test]
     fn sync_placeholder_stands_only_for_a_text_with_its_count() {
@@ -104,5 +132,62 @@ mod tests {
         );
         assert_eq!(count(AgentKind::Claude, "Blåbær"), None);
         assert_eq!(count(AgentKind::Agy, text), None);
+    }
+
+    #[test]
+    fn sync_pictures_stand_only_for_a_message_with_the_same_number_of_paths() {
+        let one = "'/home/sample/inbox/first.png'";
+        let two = "'/home/sample/inbox/first.png' '/home/sample/inbox/second.JPG'";
+        for (kind, shown, text, expected) in [
+            (AgentKind::Claude, "[Image #1]", one, true),
+            (AgentKind::Claude, "[Image #12]", one, true),
+            (AgentKind::Claude, "[Image #1] [Image #2]", two, true),
+            (AgentKind::Claude, "[Image #1]\n[Image #2] ", two, true),
+            (AgentKind::Codex, "[Image #1]", one, true),
+            (AgentKind::Claude, "[Image #1] [Image #2]", one, false),
+            (AgentKind::Claude, "[Image #1]", two, false),
+            (AgentKind::Claude, "[Image #1] [Image #2] [Image #3]", two, false),
+            (AgentKind::Claude, "[Image #1] and a word", one, false),
+            (AgentKind::Claude, "a word [Image #1]", one, false),
+            (AgentKind::Claude, "[Image #1] and [Image #2]", two, false),
+            (AgentKind::Claude, "[Image #]", one, false),
+            (AgentKind::Claude, "[Image #x]", one, false),
+            (AgentKind::Claude, "[Image #1", one, false),
+            (AgentKind::Claude, "", one, false),
+            (AgentKind::Codex, "[Pasted Content 30 chars]", one, false),
+            (AgentKind::Agy, "[Image #1]", one, false),
+        ] {
+            assert_eq!(stands_for(kind, shown, text), expected, "{kind:?} {shown:?} {text:?}");
+        }
+    }
+
+    #[test]
+    fn sync_message_has_only_pictures_when_every_word_is_the_path_of_one() {
+        let one = "'/home/sample/inbox/first.png'";
+        for kind in [AgentKind::Claude, AgentKind::Codex] {
+            assert_eq!(pictures(kind, one), Some(1));
+            assert_eq!(
+                pictures(kind, &format!("{one} '/home/sample/b.jpeg' '/home/sample/c.WebP'")),
+                Some(3)
+            );
+            for text in [
+                "Check the parcel".to_owned(),
+                "/home/sample/inbox/first.png".to_owned(),
+                "'inbox/first.png'".to_owned(),
+                format!("{one} Check the picture"),
+                format!("{one} '/home/sample/inbox/list.pdf'"),
+                format!("{one}  {one}"),
+                format!("{one}\n{one}"),
+                format!("{one} "),
+                "'/home/sample/my inbox/first.png'".to_owned(),
+                "'/home/sample/it'\\''s.png'".to_owned(),
+                "'/home/sample/first.png.txt'".to_owned(),
+                "'".to_owned(),
+                String::new(),
+            ] {
+                assert_eq!(pictures(kind, &text), None, "{kind:?} {text:?}");
+            }
+        }
+        assert_eq!(pictures(AgentKind::Agy, one), None);
     }
 }

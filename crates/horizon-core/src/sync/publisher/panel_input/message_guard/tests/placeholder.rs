@@ -1,4 +1,4 @@
-//! A long message with its Enter in one input, which the agent shows as a placeholder (SYNC-183).
+//! A message with its Enter in one input, which the agent shows as a placeholder (SYNC-183).
 use super::submit::{
     AGENT_ENDED, CODEX_COMMAND, LONG_AFTER, NO_PROOF_TEXT, NOT_SHOWN, PROMPT_OPENED, SETTLE_TIME, SOMEBODY_TYPED,
     delivered, ended, field, message, not_submitted, paste, paste_and_enter,
@@ -70,6 +70,27 @@ fn folded() -> [Folded; 4] {
     ]
 }
 
+/// Messages with nothing but pictures.
+fn pictures() -> [Folded; 2] {
+    let one = "'/home/sample/inbox/first.png'";
+    [
+        Folded {
+            kind: PanelKind::Claude,
+            before: CLAUDE_EMPTY,
+            after: screen!("claude-2-1-357-field-two-pictures"),
+            placeholder: "[Image #1] [Image #2]",
+            text: format!("{one} '/home/sample/inbox/second.JPG'"),
+        },
+        Folded {
+            kind: PanelKind::Codex,
+            before: CODEX_EMPTY,
+            after: screen!("codex-0-180-0-field-one-picture"),
+            placeholder: "[Image #1]",
+            text: one.to_owned(),
+        },
+    ]
+}
+
 #[test]
 fn sync_long_message_gets_its_enter_behind_the_placeholder_with_its_count() {
     for long in folded() {
@@ -124,7 +145,7 @@ fn sync_long_message_stays_without_its_enter_behind_another_placeholder() {
 #[test]
 fn sync_long_message_goes_only_into_an_empty_input_field() {
     let refused = || Some(ended(InputOutcome::Refused, FIELD_NOT_EMPTY));
-    for long in folded() {
+    for long in folded().into_iter().chain(pictures()) {
         // The same placeholder can be the first try of this message, or a paste of somebody else.
         for shown in [long.after.to_owned(), field(long.kind, "Unsent words")] {
             let mut home = Home::new(long.kind, &shown);
@@ -202,7 +223,7 @@ fn sync_long_message_loses_its_enter_to_a_change_after_the_text() {
             home.show(&prompt.replace("\\x1b", "\x1b"));
         }),
     ];
-    for long in folded() {
+    for long in folded().into_iter().chain(pictures()) {
         for (detail, change) in changes {
             let mut home = long.typed();
             home.show(long.after);
@@ -211,6 +232,69 @@ fn sync_long_message_loses_its_enter_to_a_change_after_the_text() {
             assert_eq!(home.pass(SETTLE_TIME), [not_submitted(detail)], "{}", long.placeholder);
             assert_eq!(home.writes(), paste(&long.text), "{}", long.placeholder);
         }
+    }
+}
+
+/// An agent reads a picture before it shows it. It can also keep the paths as text.
+#[test]
+fn sync_pictures_without_words_get_their_enter_behind_one_placeholder_each() {
+    for sent in pictures() {
+        for shown in [sent.placeholder, &sent.text] {
+            let mut home = sent.typed();
+            assert!(home.pass(Duration::from_secs(8)).is_empty(), "{shown} is not there yet");
+            home.show(&sent.showing(shown));
+            assert_eq!(home.pass(SETTLE_TIME), [delivered()], "{shown}");
+            assert!(home.pass(LONG_AFTER).is_empty(), "{shown} gives one result");
+            assert_eq!(home.writes(), paste_and_enter(&sent.text), "{shown}");
+        }
+    }
+}
+
+#[test]
+fn sync_pictures_without_words_stay_without_their_enter_behind_another_field() {
+    for sent in pictures() {
+        let own = sent.placeholder;
+        for shown in [
+            format!("{own} [Image #3]"),
+            format!("{own} and a word"),
+            own.replacen("[Image #1]", "", 1),
+            own.replacen("[Image #1]", "'/home/sample/inbox/other.png'", 1),
+            "[Pasted text #1 +1 line]".to_owned(),
+            String::new(),
+        ] {
+            let mut home = sent.typed();
+            home.show(&sent.showing(&shown));
+            assert_eq!(
+                home.pass(LONG_AFTER),
+                [not_submitted(NOT_SHOWN)],
+                "{own} is not {shown:?}"
+            );
+            assert_eq!(home.writes(), paste(&sent.text), "{own} is not {shown:?}");
+        }
+    }
+}
+
+/// Somebody can have sent a picture that the agent still reads, and one placeholder looks like another.
+#[test]
+fn sync_pictures_without_words_wait_until_an_earlier_picture_is_on_the_screen() {
+    for sent in pictures() {
+        let mut home = Home::new(sent.kind, sent.before);
+        home.terminal.feed_test_bytes(PASTE_MODE);
+        home.terminal.write_input(b"x");
+        let earlier = home.writes();
+        for _ in 0..2 {
+            assert_eq!(
+                home.submit(&message(&sent.text)),
+                Some(ended(InputOutcome::SubmitUnavailable, NO_PROOF_TEXT)),
+                "{}",
+                sent.placeholder
+            );
+            home.wait(Duration::from_secs(5));
+        }
+        assert_eq!(home.writes(), earlier, "{}", sent.placeholder);
+
+        home.wait(Duration::from_secs(5));
+        assert_eq!(home.submit(&message(&sent.text)), None, "{}", sent.placeholder);
     }
 }
 

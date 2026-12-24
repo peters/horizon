@@ -180,6 +180,8 @@ synthetic and have the length of the recorded names. See `SYNC-183`.
   placeholder of Claude Code with the number of line breaks.
 - `field-paste-1100-chars` has the placeholder of Codex with the number of
   characters.
+- `field-two-pictures` and `field-one-picture` have one placeholder for each
+  picture. The pasted text was the quoted paths of the pictures.
 
 ## Claude Code 2.1.357 long forms
 
