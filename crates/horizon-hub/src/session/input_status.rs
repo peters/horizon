@@ -1,25 +1,48 @@
 use std::time::{Duration, Instant};
 
-use horizon_sync_protocol::{EnvelopePayload, MAX_PENDING_INPUTS_PER_DEVICE, Ping, Pong, SyncEnvelope};
+use horizon_sync_protocol::{EnvelopePayload, InputStatus, MAX_PENDING_INPUTS_PER_DEVICE, Ping, Pong, SyncEnvelope};
 use uuid::Uuid;
 
 use super::env_of;
 use crate::{HubStore, Result, unix_now_ms};
 
 /// One ordered batch per connection. SQLite owns the results across disconnects.
+///
+/// A result without a receipt goes first. The results that had their receipt before this connection go again, because
+/// the device can have lost its copy. They go once, and only while no other result waits.
 #[derive(Default)]
 pub(super) struct InputStatusDelivery {
+    /// The results without a receipt after this sequence wait.
     after: Option<u64>,
+    again: Option<Again>,
     receipt: Option<Receipt>,
+}
+
+/// The confirmed results after `after`, up to and with `last`.
+#[derive(Clone, Copy)]
+struct Again {
+    after: u64,
+    last: u64,
 }
 
 struct Receipt {
     ping: Ping,
     sequences: Vec<u64>,
+    /// Where a batch of confirmed results began.
+    again: Option<Again>,
     sent: Instant,
 }
 
 impl InputStatusDelivery {
+    /// `last_confirmed` is the newest result that had its receipt before this connection.
+    pub(super) fn for_connection(last_confirmed: Option<u64>) -> Self {
+        Self {
+            after: Some(0),
+            again: last_confirmed.map(|last| Again { after: 0, last }),
+            receipt: None,
+        }
+    }
+
     pub(super) fn offer(&mut self, seq: u64) {
         let after = seq.saturating_sub(1);
         self.after = Some(self.after.map_or(after, |cursor| cursor.min(after)));
@@ -37,18 +60,18 @@ impl InputStatusDelivery {
             if receipt.sent.elapsed() < timeout {
                 return Ok(());
             }
-            if let Some(&first) = receipt.sequences.first() {
+            if receipt.again.is_some() {
+                self.again = receipt.again;
+            } else if let Some(&first) = receipt.sequences.first() {
                 self.offer(first);
             }
             self.receipt = None;
         }
-        let Some(after) = self.after else { return Ok(()) };
         let limit = control_space.saturating_sub(1).min(MAX_PENDING_INPUTS_PER_DEVICE);
         if limit == 0 {
             return Ok(());
         }
-        let statuses = store.retained_statuses(device_id, after, limit)?;
-        self.after = statuses.last().filter(|_| statuses.len() == limit).map(|s| s.input_seq);
+        let (statuses, again) = self.next_batch(store, device_id, limit)?;
         if statuses.is_empty() {
             return Ok(());
         }
@@ -62,9 +85,34 @@ impl InputStatusDelivery {
         self.receipt = Some(Receipt {
             ping,
             sequences,
+            again,
             sent: Instant::now(),
         });
         Ok(())
+    }
+
+    /// The next results, and where the batch began if they go again.
+    fn next_batch(
+        &mut self,
+        store: &HubStore,
+        device_id: &str,
+        limit: usize,
+    ) -> Result<(Vec<InputStatus>, Option<Again>)> {
+        // A batch that is not full holds the last result that waits.
+        let more = |batch: &[InputStatus]| batch.last().filter(|_| batch.len() == limit).map(|s| s.input_seq);
+        if let Some(after) = self.after {
+            let batch = store.unconfirmed_statuses(device_id, after, limit)?;
+            self.after = more(&batch);
+            if !batch.is_empty() {
+                return Ok((batch, None));
+            }
+        }
+        let Some(again) = self.again else {
+            return Ok((Vec::new(), None));
+        };
+        let batch = store.confirmed_statuses(device_id, again.after, again.last, limit)?;
+        self.again = more(&batch).map(|after| Again { after, ..again });
+        Ok((batch, Some(again)))
     }
 
     pub(super) fn confirm(&mut self, store: &mut HubStore, device_id: &str, pong: &Pong) -> Result {
@@ -89,6 +137,16 @@ mod tests {
             .collect(store, "away", space, Duration::from_secs(10), &mut frames)
             .expect("collect statuses");
         frames
+    }
+
+    fn insert(store: &HubStore, seq: i64, outcome: InputOutcome, confirmed: bool) {
+        store
+            .conn
+            .execute(
+                "INSERT INTO input_queue VALUES ('away', ?1, 'home', 'shell', 0, 0, X'', ?2, '', ?3)",
+                rusqlite::params![seq, outcome as i32, confirmed],
+            )
+            .expect("fixture input");
     }
 
     fn receipt(frames: &[SyncEnvelope], seqs: &[u64]) -> Pong {
@@ -122,13 +180,12 @@ mod tests {
         let dir = tempfile::tempdir().expect("directory");
         let mut store = HubStore::open(&dir.path().join("hub.sqlite")).expect("store");
         for seq in 1..=4 {
-            store
-                .conn
-                .execute(
-                    "INSERT INTO input_queue VALUES ('away', ?1, 'home', 'shell', 0, 0, X'', ?2, '', 0)",
-                    rusqlite::params![seq, if seq == 2 { 0 } else { InputOutcome::Delivered as i32 }],
-                )
-                .expect("fixture input");
+            let outcome = if seq == 2 {
+                InputOutcome::Unspecified
+            } else {
+                InputOutcome::Delivered
+            };
+            insert(&store, seq, outcome, false);
         }
         let mut delivery = InputStatusDelivery::default();
         delivery.offer(1);
@@ -155,6 +212,39 @@ mod tests {
         assert_eq!(confirmed(&store), vec![1, 3]);
         delivery.confirm(&mut store, "away", &second).expect("second receipt");
         assert_eq!(confirmed(&store), vec![1, 3, 4]);
+    }
+
+    #[test]
+    fn sync_confirmed_results_go_again_after_a_lost_receipt_and_behind_a_new_result() {
+        let dir = tempfile::tempdir().expect("directory");
+        let mut store = HubStore::open(&dir.path().join("hub.sqlite")).expect("store");
+        for seq in 1..=3 {
+            insert(&store, seq, InputOutcome::Delivered, true);
+        }
+        let last = store.last_confirmed_status("away").expect("last confirmed");
+        assert_eq!(last, Some(3));
+        assert_eq!(store.last_confirmed_status("other").expect("no result"), None);
+
+        let mut delivery = InputStatusDelivery::for_connection(last);
+        receipt(&collect(&mut delivery, &store, 3), &[1, 2]);
+        assert_eq!(collect(&mut delivery, &store, 3), Vec::new());
+        insert(&store, 4, InputOutcome::Delivered, false);
+        delivery.offer(4);
+        let no_wait = |delivery: &mut InputStatusDelivery, store: &HubStore| {
+            let mut frames = Vec::new();
+            delivery
+                .collect(store, "away", 3, Duration::ZERO, &mut frames)
+                .expect("collect after the timeout");
+            frames
+        };
+        let new = receipt(&no_wait(&mut delivery, &store), &[4]);
+        delivery.confirm(&mut store, "away", &new).expect("new result");
+        receipt(&no_wait(&mut delivery, &store), &[1, 2]);
+        let first = receipt(&no_wait(&mut delivery, &store), &[1, 2]);
+        delivery.confirm(&mut store, "away", &first).expect("first batch");
+        let second = receipt(&collect(&mut delivery, &store, 3), &[3]);
+        delivery.confirm(&mut store, "away", &second).expect("second batch");
+        assert_eq!(collect(&mut delivery, &store, 3), Vec::new());
     }
 
     #[test]
