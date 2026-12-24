@@ -2628,6 +2628,7 @@ dependencies = [
  "horizon-conversation",
  "horizon-core",
  "horizon-netsim",
+ "horizon-sync-protocol",
  "horizon-wayland",
  "libc",
  "memory-stats",

@@ -65,10 +65,11 @@ pub(super) fn notice(
     source: FirstDocument,
 ) -> Option<Notice> {
     let id = ui.make_persistent_id(("first_conversation_document", panel.0));
-    let source = if active == PanelView::Conversation && fallback == Some(ConversationFallback::NotBuiltYet) {
-        source
-    } else {
-        FirstDocument::Other
+    let source = match (active, fallback) {
+        (PanelView::Conversation, Some(ConversationFallback::NotBuiltYet)) => source,
+        // A conversation kept during a network break also names the lost connection.
+        (PanelView::Conversation, None) if source == FirstDocument::Offline => source,
+        _ => FirstDocument::Other,
     };
     if source != FirstDocument::Waiting {
         ui.ctx().data_mut(|data| data.remove::<Wait>(id));
@@ -187,6 +188,7 @@ mod tests {
         assert_eq!(paint(0.0, opening, waiting), Some(Notice::Quiet));
         assert!(matches!(paint(0.5, opening, waiting), Some(Notice::Loading { .. })));
         assert_eq!(paint(2.0, offline, waiting), Some(Notice::Offline));
+        assert_eq!(paint(3.0, offline, None), Some(Notice::Offline));
         assert_eq!(paint(15.0, opening, waiting), Some(Notice::Quiet));
         for reason in [
             None,

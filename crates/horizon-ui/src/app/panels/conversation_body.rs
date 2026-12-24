@@ -318,7 +318,8 @@ pub(super) fn show_conversation_body(
     } else {
         Some(0)
     };
-    let model_read_only = offline_page || model_read_only || generation.is_none();
+    let read_only = offline_page || composer.home_offline();
+    let model_read_only = read_only || model_read_only || generation.is_none();
     composer.set_question_block(
         question.as_ref().and_then(|_| doc.blocks.last().map(|block| block.id)),
         generation.unwrap_or(0),
@@ -761,7 +762,7 @@ pub(super) fn show_conversation_body(
         )
     };
 
-    if offline_page {
+    if read_only {
         composer_output.actions.retain(input::local_draft_action);
     }
 
@@ -802,7 +803,7 @@ pub(super) fn show_conversation_body(
     let find_has_focus = is_focused && (search_alone || find_pre.bar_has_focus);
     let panel_input_has_focus = composer_has_panel_focus || find_has_focus;
     let terminal_active = is_focused
-        && !offline_page
+        && !read_only
         && !composer.question_holds_keyboard(ui.ctx())
         && !composer_claims_focus
         && !search_alone

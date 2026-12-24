@@ -231,6 +231,11 @@ impl SyncedAway {
 }
 
 pub(super) fn synced_away_claude_panel() -> SyncedAway {
+    synced_away_claude_panel_via(|url| url)
+}
+
+/// `route` gives the address through which the away device reaches the home.
+pub(super) fn synced_away_claude_panel_via(route: impl FnOnce(String) -> String) -> SyncedAway {
     let (home_tmp, home_ctx, mut home_app) = app_with_flag(true);
     let home_dir = home_tmp.path().join("sync-home");
     std::fs::create_dir_all(&home_dir).expect("create sync home dir");
@@ -245,7 +250,7 @@ pub(super) fn synced_away_claude_panel() -> SyncedAway {
     let (hub_url, pairing_code) = {
         let svc = home_svc.lock().expect("home lock");
         let code = svc.create_code(SyncDeviceRole::Full).expect("pairing code");
-        (svc.loopback_ws_url(), code.code().to_owned())
+        (route(svc.loopback_ws_url()), code.code().to_owned())
     };
 
     home_app.template_config.sync.enabled = true;

@@ -11,14 +11,14 @@ use super::super::{
 use super::{read_older_message, snapshot, view};
 use crate::conversation_view::ConversationView;
 
-fn visible_history(fx: &mut AwayMirrorFixture) -> Vec<String> {
+pub(super) fn visible_history(fx: &mut AwayMirrorFixture) -> Vec<String> {
     collect_output_texts(&step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new()))
         .into_iter()
         .filter(|text| text.contains("Basin harbour-"))
         .collect()
 }
 
-fn interrupt(fx: &AwayMirrorFixture, link: &LinkProxy) {
+pub(super) fn interrupt(fx: &AwayMirrorFixture, link: &LinkProxy) {
     // Stopping the home can publish a final offline board before the subscriber disconnects.
     link.set_blackout(true);
     let sub = fx.app.sync.subscriber().expect("subscriber");

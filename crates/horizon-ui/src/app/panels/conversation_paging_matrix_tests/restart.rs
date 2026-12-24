@@ -4,6 +4,7 @@ mod fallback;
 mod late;
 mod off_screen;
 mod offline;
+mod offline_tail;
 
 use std::time::{Duration, Instant};
 

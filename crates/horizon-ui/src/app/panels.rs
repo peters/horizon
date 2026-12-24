@@ -290,6 +290,10 @@ impl HorizonApp {
                             node_id,
                             remote_panel_id,
                         ) {
+                        // The composer and its cards refuse input on the same fact.
+                        if !display.live || self.sync.offline_draft_notice(panel_id, key.as_ref()).is_some() {
+                            first_document = FirstDocument::Offline;
+                        }
                         let snap = display.snapshot;
                         let reason = remote_fallback(snap.as_ref());
                         if reason == Some(ConversationFallback::NotBuiltYet) {
@@ -299,15 +303,12 @@ impl HorizonApp {
                         reason
                     } else {
                         let reason = panel.conversation().fallback_reason();
-                        if reason == Some(ConversationFallback::NotBuiltYet) {
-                            if !self.sync.is_mirror_panel(panel_id) {
-                                first_document = FirstDocument::local(terminal);
-                            } else if key
-                                .as_ref()
-                                .is_none_or(|(node, _)| !self.sync.home_node_reachable(node))
-                            {
-                                first_document = FirstDocument::Offline;
-                            }
+                        if self.sync.offline_draft_notice(panel_id, key.as_ref()).is_some() {
+                            first_document = FirstDocument::Offline;
+                        } else if reason == Some(ConversationFallback::NotBuiltYet)
+                            && !self.sync.is_mirror_panel(panel_id)
+                        {
+                            first_document = FirstDocument::local(terminal);
                         }
                         reason
                     };

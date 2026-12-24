@@ -3354,6 +3354,41 @@ board for the run before and the run after.
      Return to reply 234. Remove the test device from the test home.
      When the away window reports the refusal, the older page must
      disappear. The fallback view can show rows from the terminal mirror.
+- **CV-296** Keep the live tail through short network breaks. Use the
+  isolated home and away window of CV-60a. Stay at the live bottom and do
+  not load an older page.
+  1. Note the last lines and their positions. Break only the test link for
+     five seconds.
+     Result: the Conversation tab stays selected with the same lines at the
+     same positions. The panel shows `Home offline. Check the connection.`
+     The board also shows that the home is offline.
+  2. Connect the link again.
+     Result: the lines do not move. The offline sign goes.
+  3. Do steps 1 and 2 two more times. Then print a new reply at the home.
+     Result: the view follows the new reply.
+  4. Turn the wheel up a small distance and do steps 1 and 2 again.
+     Result: the place stays.
+  5. Open a question at the recipient. Do not click the text field. Break
+     the link and wait two seconds. Then press `1`, `Enter` and `Escape`,
+     and click a choice.
+     Result: at the break, the card does not move and the text field keeps
+     its height. The offline sign shows. The card takes no answer.
+     No key reaches the recipient.
+  6. Connect the link again and wait 10 seconds.
+     Result: no key from step 5 reaches the recipient.
+  7. Press `1`.
+     Result: the recipient gets this answer one time.
+  8. Open a question again. Hold the packets of the test link, press `1`
+     and then break the link. Wait two seconds and press `1` again.
+     Result: the card shows **Sending** during the break and stays at its
+     place. The second press sends nothing.
+  9. Connect the link again.
+     Result: the recipient gets this answer one time. **Sending** goes. If
+     the question stays open, the card takes a new answer.
+  10. Run `cargo nextest run -p horizon-ui -- sync_composer_waits_for_its_own_home sync_offline_`.
+     Result: all tests pass. In a part of them the hub stays connected and
+     only the home of the panel is offline. The offline sign shows, the card
+     takes no answer and the composer holds the draft.
 - **CV-61** Send a message at the home workstation. Result: the away device
   shows the new blocks. The trace of the away device shows only changed
   blocks.

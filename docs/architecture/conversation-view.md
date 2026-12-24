@@ -2485,10 +2485,30 @@ the single S3 scroll-anchor path (`CONV-69`):
 
   A network break can leave the subscriber with more text than the
   terminal mirror. To keep the current paragraph on screen, use the exact
-  loaded page the view painted in this board session. Keep only a weak
-  reference so the view cannot extend the life of a released page. A new
-  connection or a change to the page ends this use. The normal restore
+  document the view painted in this board session. This is the live tail,
+  or the tail with its loaded older pages. Without the tail, each short
+  break builds the conversation again from the mirrored terminal. That
+  text can differ from the text of the home, and the terminal shows when it
+  gives no conversation. Keep only a weak reference so
+  the view cannot extend the life of a released document. A new
+  connection or a change to the document ends this use. The normal restore
   then applies. See [the sync decision](device-sync.md).
+
+  The kept conversation can look live. Thus the panel shows the sign
+  `Home offline. Check the connection.` for the whole break. A narrow
+  panel shows a shorter form. The sign is in the title area and does not
+  move the text. The sign and the refusal of input use the same condition.
+  Thus the sign also shows when the hub stays connected and only the home
+  of this panel is offline.
+  A card stays at its place during the break, but it takes no key and no
+  click. The field below it does not take the keyboard focus.
+  The composer sends no answer, Stop or model choice, and it does not keep
+  one for later: the screen of the agent can be different when the link
+  returns. The draft stays editable. A model choice from an older paint gets
+  the usual refusal. After the return, the card takes an answer if the home
+  still shows the same question. An answer from the time before this device
+  saw the break is a normal input, and the outbox sends it after the return.
+  Input in the Terminal view keeps its replay after a break.
 
   The mirror terminal supplies the process state for the draft, as in
   the fallback view. The local reader may never have started while the
@@ -2560,8 +2580,9 @@ the single S3 scroll-anchor path (`CONV-69`):
   The 90-second limit bounds the search in each epoch if the message
   never returns (`CONV-111`).
 
-  When the connection fails, the panel can show its terminal mirror. This
-  can move the view. Only a scroll by the person during the interruption
+  When the connection fails and the painted document cannot stay, the
+  panel reads the text again from its terminal mirror, or shows that
+  mirror. This can move the view. Only a scroll by the person during the interruption
   clears the reading position. When the mirrored document returns in the
   same epoch, the view restores the message once. An interruption in the
   same epoch does not extend the time limit. The frame that completes a
@@ -6536,6 +6557,30 @@ The test pastes an image, removes its tile and presses Enter while
 offline. The text stays in the field and the agent gets no input.
 Run `sync_composer_tile_on_a_mirror_with_an_offline_home_is_removed_with_the_cause`
 to check the separate upload failure.
+
+Run `sync_away_short_break_keeps_the_live_tail_in_the_conversation` and
+`sync_away_short_break_keeps_a_place_above_the_live_tail` for a view that
+loaded no older page. In two breaks one after the other, each frame has the
+same lines at the same place and the offline sign. The sign goes when the
+link returns. `sync_offline_reader_rejects_a_live_tail_that_the_view_did_not_paint`
+is the failure case: a document with the same text that is not the retained
+document cannot stay. For a card, run
+`sync_offline_card_stays_and_takes_an_answer_only_after_the_return`: keys, a
+click and a late answer send nothing during the break or after it, and the
+card works again after the return. The test does this with the full
+link cut and with only the home offline. The conversation of an away device
+has no permission card, so the test sends a late permission answer instead.
+`sync_offline_card_keeps_the_own_answer_until_the_return` does it for the text
+field, and `sync_offline_model_choice_from_an_older_paint_is_refused_with_a_reason`
+for the model picker. `sync_offline_card_keeps_its_place_and_the_focus_in_each_frame`
+examines each frame for a jump of the card. `sync_offline_card_goes_when_its_question_closed_during_the_break`
+is the failure case: the question is gone at the return.
+`sync_offline_card_shows_sending_until_its_answer_arrives_after_the_return`
+drops the link between an answer and its result: the home gets the answer one
+time. In `sync_offline_card_takes_a_new_answer_when_the_home_did_not_get_the_first`
+the lifetime of the answer ends first, and the card takes a new answer after
+the return. `CV-296` is the
+check in a real window.
 
 For `CONV-111`, the tests use a home service and a mirrored panel. The
 restart tests reconnect to the same address. The same part of the
