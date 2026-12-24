@@ -1819,6 +1819,19 @@ conversation renderer:
   asked for a new layout. The interface rounds each position to 1/32 point.
   Growth of the space of at most 0.1 points in a frame is rounding, not shorter
   text, and the view ignores it. Without this limit the space grew a little in each idle frame.
+- **New text during a press.** A view that follows the end moves all text up when
+  new text arrives. A person who then starts a selection gets a different line
+  (`CONV-260`). While the primary, middle or secondary button is down after a
+  press in the message area, `tail_slack.rs` keeps the text in its place. The free
+  space is then negative: the end of the list is above the new text. Thus each
+  function that goes to the end stays at the held text, and the view continues
+  to follow. The frame of the release also has the held text, because the last
+  position of the pointer is from it. The next frame shows the end. A press
+  outside the message area, for example in the composer, holds nothing. The
+  canvas moves and zooms the layer of a panel, and the pointer has a window
+  position. Thus the view changes that position to its layer first.
+  Limits: after the release the view goes to the end in one step. New text is
+  out of view during the press, and no sign shows it.
 - **The end follows the composer.** The composer gets smaller when the person
   clears the draft or goes to another panel, and a card goes away after its
   answer. The panel gives the upper edge of the composer or the card to the list
@@ -3679,6 +3692,12 @@ The conversation view has a text field below the conversation.
   - The copy is the text at the moment when the person released the button.
     Text that comes later does not change it.
   - A drag continues when the wheel moves the text at its start out of view.
+  - A drag past the upper or lower edge scrolls the transcript and selects the
+    text that comes into view (`CONV-261`). The speed is that of the Terminal
+    view: one step in 16 ms, and a step is the number of lines from the edge to
+    the pointer, from one line to five lines. The view calculates the distance
+    from the frame time, so a slow frame does not change the speed. At the start
+    and at the end of the conversation it asks for no more frames.
   - A second click selects a word and a third click selects a line. A click with
     `Shift` moves the end.
   - Only the primary button selects. A drag with another button changes nothing.
@@ -3712,7 +3731,8 @@ The conversation view has a text field below the conversation.
   Limits: new output that replaces all loaded messages at once ends the
   selection. A new document that has a message equal to an old one can keep the
   selection until the person types or presses a button. A drag on a touch
-  screen scrolls and does not select. The person cannot select labels that are
+  screen scrolls and does not select. A drag past the left or right edge does
+  not scroll a wide code block or table. The person cannot select labels that are
   not text of the reply: the tabs and the key hint of a question card, and the
   language name of a code block.
 - A copy keeps the marks that give a list and a table their meaning
@@ -5616,8 +5636,8 @@ At 200 % text size, copy a heading and one line in both directions.
 The next line must stay outside the selection at both panel heights.
 Only a click on a link character can send the target to the application.
 
-Run `cargo nextest run -p horizon-ui -p horizon-core -- selection copy_text`
-and [CV-257 to CV-259 and CV-262](../testing/procedures/conversation-view.md).
+Run `cargo nextest run -p horizon-ui -p horizon-core -- selection copy_text end_space`
+and [CV-257 to CV-262](../testing/procedures/conversation-view.md).
 `conversation_view::selection::tests::each_painted_word_copies_as_itself` has a
 block of each kind. `each_painted_label_is_a_run_of_its_block` compares all
 labels with the walk of the document, with open and with closed tool calls. It
@@ -5629,6 +5649,12 @@ whose two ends are out of view still copies its full text, and the agent gets no
 byte. Failure case: with no selection, the same shortcut in an empty field gives
 the agent one interrupt. The same result applies when a clear or a new start of
 the agent replaced the document with the selected text (`CONV-262`).
+For `CONV-260`, a line below a pressed pointer keeps its pixel while ten updates
+add text. Boundary cases: a view with a held end asks for no frame, and the hold
+also works in a moved panel at 50 % zoom. Failure case: a press outside the
+message area does not hold the text.
+For `CONV-261`, a drag past an edge scrolls, and the copy has all the text
+that went past. Boundary case: the scroll stops at the start of the conversation.
 
 Run `cargo test -p horizon-conversation --test first_paragraph`.
 A prompt keeps a 65th column and its reply stops at column 64.

@@ -8,6 +8,11 @@
 //! view scrolls again. When the removed rows do not come back, one eased move
 //! removes the space. The composer and the cards are different: the end follows
 //! their upper edge in the same frame, unless a pointer button is down.
+//!
+//! New text moves the text of a view at the end up. While a person presses the
+//! message area, the text stays below the pointer. The space is negative then:
+//! the end of the list is above the new text. After the release, the view goes
+//! to the end.
 
 use egui::Ui;
 use horizon_conversation::ConversationDocument;
@@ -37,12 +42,13 @@ const ROUNDING_PX: f32 = 0.1;
 /// Space below the last block and the text that it holds in place.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct TailSlack {
+    /// Negative while a press holds the text above new text.
     height: f32,
     /// Space that the held text needs, before a move takes a part of it.
     needed: f32,
     /// First visible block of the last painted frame. `None` at the start of
     /// the conversation, where a shorter end moves no text and no older page
-    /// can come in.
+    /// can come in, unless a press holds the text.
     place: Option<ScrollAnchor>,
     panel_height: Option<f32>,
     /// Distance from the top of the panel to the composer or the card below the
@@ -51,6 +57,8 @@ pub(super) struct TailSlack {
     painted_list_end: Option<f32>,
     grown_at: f64,
     closing: Option<Closing>,
+    /// A person presses the message area, or releases it in this frame.
+    pressed: bool,
 }
 
 /// The eased move that removes the space.
@@ -71,6 +79,10 @@ pub(in crate::conversation_view) struct SpaceMotion {
     /// Remaining frame time in seconds until the person is quiet. `None` while a
     /// pointer button is down: the next input wakes the view.
     quiet_in: Option<f64>,
+    /// A pointer button is down since a press on the message area.
+    pressed: bool,
+    /// A pointer button goes up in this frame.
+    released: bool,
     /// The person asked for no animation.
     instant: bool,
 }
@@ -78,13 +90,20 @@ pub(in crate::conversation_view) struct SpaceMotion {
 impl SpaceMotion {
     /// Read the input state. `ui` covers the message area.
     pub(in crate::conversation_view) fn read(ui: &Ui) -> Self {
-        let (now, is_down, still_for) = ui.input(|input| {
+        let area = ui.max_rect();
+        // A panel is in a layer that the canvas moves and zooms.
+        let from_window = ui.ctx().layer_transform_from_global(ui.layer_id()).unwrap_or_default();
+        let (now, is_down, still_for, pressed, released) = ui.input(|input| {
             let pointer = &input.pointer;
-            (input.time, pointer.any_down(), pointer.time_since_last_movement())
+            let is_down = pointer.any_down();
+            let origin = pointer.press_origin().map(|origin| from_window * origin);
+            let pressed = is_down && origin.is_some_and(|origin| area.contains(origin));
+            let still_for = pointer.time_since_last_movement();
+            (input.time, is_down, still_for, pressed, pointer.any_released())
         });
         let quiet_in = if is_down {
             None
-        } else if ui.rect_contains_pointer(ui.max_rect()) {
+        } else if ui.rect_contains_pointer(area) {
             Some(POINTER_QUIET_SECONDS - f64::from(still_for))
         } else {
             Some(0.0)
@@ -92,13 +111,16 @@ impl SpaceMotion {
         Self {
             now,
             quiet_in,
+            pressed,
+            released,
             instant: ui.style().animation_time <= 0.0,
         }
     }
 }
 
 impl VirtualListState {
-    /// Free space below the last block, part of [`Self::total_height`].
+    /// Free space below the last block, part of [`Self::total_height`]. Negative
+    /// while a press holds the end of the list above new text.
     #[must_use]
     pub const fn tail_slack(&self) -> f32 {
         self.tail_slack.height
@@ -179,6 +201,26 @@ impl VirtualListState {
         }
     }
 
+    /// Height of the painted content, without new text below a held end.
+    pub fn height_to_end(&self, painted: f32, content_pad_y: f32) -> f32 {
+        if self.tail_slack.height < 0.0 {
+            painted.min(self.total_height() + content_pad_y)
+        } else {
+            painted
+        }
+    }
+
+    /// Scroll a held end down by at most `distance`, to the new text below it.
+    pub fn scroll_held_end(&mut self, distance: f32) -> bool {
+        let distance = distance.min(-self.tail_slack.height);
+        let moves = self.follow_tail && distance > ROUNDING_PX && self.tail_slack.place.is_some();
+        if moves {
+            self.shift_tail_place(distance);
+            self.pending_scroll_to_bottom = true;
+        }
+        moves
+    }
+
     /// Record the text that the painted frame shows at the top.
     pub fn note_painted_place(&mut self, viewport_height: f32, scroll_pad_top: f32) {
         if let Some(closing) = &mut self.tail_slack.closing {
@@ -187,7 +229,8 @@ impl VirtualListState {
         }
         self.tail_slack.painted_list_end = self.tail_slack.list_end;
         // An older page can come in above text that starts at offset zero.
-        self.tail_slack.place = if self.scroll_offset_y > 0.0 || self.synced_history.has_more_above {
+        let can_move = self.scroll_offset_y > 0.0 || self.synced_history.has_more_above || self.tail_slack.pressed;
+        self.tail_slack.place = if can_move {
             self.premeasure_anchor(self.scroll_offset_y, viewport_height, scroll_pad_top)
         } else {
             None
@@ -219,20 +262,45 @@ impl VirtualListState {
         scroll_pad_top: f32,
         motion: SpaceMotion,
     ) -> Option<f64> {
+        let had_hidden_text = self.tail_slack.height < 0.0;
+        let wait = self.find_tail_slack(viewport_height, content_pad_y, scroll_pad_top, motion);
+        if had_hidden_text && self.tail_slack.height >= 0.0 && self.follow_tail {
+            self.pending_scroll_to_bottom = true;
+        }
+        wait
+    }
+
+    fn find_tail_slack(
+        &mut self,
+        viewport_height: f32,
+        content_pad_y: f32,
+        scroll_pad_top: f32,
+        motion: SpaceMotion,
+    ) -> Option<f64> {
         self.tail_slack.height = 0.0;
         let before = std::mem::take(&mut self.tail_slack.needed);
         let closing = self.tail_slack.closing.take();
+        // The last pointer position of a press belongs to the text of the last frame.
+        let was_pressed = self.tail_slack.pressed && motion.released;
+        self.tail_slack.pressed = motion.pressed || was_pressed;
         let place = self.tail_slack.place?;
         self.find_slot(place.block_id)?;
         let mut wanted = self.restore_anchor(place, scroll_pad_top, super::AnchorRestoreMode::ExactPx);
         // Text that a person selects stays below the pointer.
-        if self.follow_tail && motion.quiet_in.is_some() {
+        if self.follow_tail && motion.quiet_in.is_some() && !was_pressed {
             wanted -= self.list_end_moved_down();
         }
-        if wanted <= 0.0 || viewport_height <= 0.0 {
+        if viewport_height <= 0.0 {
             return None;
         }
         let end = self.total_height() + content_pad_y - viewport_height;
+        if self.follow_tail && self.tail_slack.pressed && end > wanted {
+            self.tail_slack.height = wanted - end;
+            return was_pressed.then_some(0.0);
+        }
+        if wanted <= 0.0 {
+            return None;
+        }
         let slack = (wanted - end).max(0.0);
         let slack = if slack > before && slack <= before + ROUNDING_PX {
             before

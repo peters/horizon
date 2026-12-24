@@ -1,6 +1,7 @@
 //! The copy shortcut and a transcript selection while the composer field has
 //! keyboard focus (CONV-20, CONV-29, CONV-257).
 
+mod drag_past_edge;
 mod scrolled_away;
 
 use egui::{Event, Modifiers, PointerButton, Pos2};
@@ -38,6 +39,17 @@ fn find_clipped_text(output: &egui::FullOutput, needle: &str) -> Option<(egui::R
         }
         _ => None,
     })
+}
+
+/// The text that a frame gives to the clipboard.
+fn copied_text(output: &egui::FullOutput) -> String {
+    let commands = output.platform_output.commands.iter();
+    commands
+        .filter_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -82,21 +94,13 @@ fn copy_shortcut_copies_transcript_selection_and_writes_nothing_while_composer_h
     let copy_events = platform_copy_events(&ctx);
     let copy_output = frame(&ctx, &mut app, copy_events);
     let written = take_writes(&writes);
-    let copied: Vec<&str> = copy_output
-        .platform_output
-        .commands
-        .iter()
-        .filter_map(|cmd| match cmd {
-            egui::OutputCommand::CopyText(text) => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
+    let copied = copied_text(&copy_output);
     assert!(
         written.is_empty(),
         "copy with a transcript selection must write 0 bytes to the agent, wrote {written:?}"
     );
     assert!(
-        copied.iter().any(|text| text.contains("tide table")),
+        copied.contains("tide table"),
         "copy with a transcript selection must copy the selected text, copied {copied:?}"
     );
 }
