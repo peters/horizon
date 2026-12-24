@@ -498,12 +498,13 @@ mod tests {
 
     #[test]
     fn simulated_path_targets_the_first_reachable_address_like_the_direct_path() {
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("bind closed");
-        let closed_addr = closed.local_addr().expect("closed addr");
-        drop(closed);
-        let live = std::net::TcpListener::bind("127.0.0.1:0").expect("bind live");
+        // The system never gives port 1 to a test that binds port 0.
+        let closed_addr: SocketAddr = "127.0.0.1:1".parse().expect("closed addr");
+        let any: SocketAddr = "127.0.0.1:0".parse().expect("loopback");
+        let live = std::net::TcpListener::bind(any).expect("bind live");
         let live_addr = live.local_addr().expect("live addr");
-        let addrs = [closed_addr, live_addr];
+        let later = std::net::TcpListener::bind(any).expect("bind later");
+        let addrs = [closed_addr, live_addr, later.local_addr().expect("later addr")];
         let stream = connect_first_reachable(&addrs, Duration::from_secs(2)).expect("connect");
         assert_eq!(stream.peer_addr().expect("peer"), live_addr);
         assert!(connect_first_reachable(&[closed_addr], Duration::from_secs(2)).is_err());

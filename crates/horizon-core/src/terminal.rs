@@ -302,7 +302,7 @@ impl Terminal {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use std::collections::HashMap;
 
@@ -340,11 +340,15 @@ mod tests {
 
     #[test]
     fn shutdown_with_timeout_waits_for_pty_exit() {
-        let program = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+        // An interactive shell can lose a hangup that arrives while it starts, and
+        // then it never ends. This child reports that its trap is set, and it needs
+        // some time to end, so a shutdown that does not wait is visible.
+        let state = tempfile::tempdir().expect("fixture directory");
+        let script = "trap 'sleep 0.3; exit 0' HUP; : > ready; while :; do sleep 0.01; done";
         let mut terminal = Terminal::spawn(TerminalSpawnOptions {
-            program,
-            args: Vec::new(),
-            cwd: None,
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), script.to_string()],
+            cwd: Some(state.path().to_path_buf()),
             rows: 24,
             cols: 80,
             cell_width: 8,
@@ -356,8 +360,20 @@ mod tests {
             kitty_keyboard: true,
         })
         .expect("terminal should spawn");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !state.path().join("ready").exists() {
+            assert!(Instant::now() < deadline, "the child did not set its trap");
+            std::thread::sleep(Duration::from_millis(2));
+        }
 
-        assert!(terminal.shutdown_with_timeout(Duration::from_secs(2)));
+        assert!(
+            terminal.shutdown_with_timeout(Duration::from_secs(10)),
+            "the child ends on the hangup, so the shutdown must complete"
+        );
+        assert!(
+            terminal.pty_released(),
+            "a complete shutdown must have waited for the child and released the PTY"
+        );
     }
 
     #[test]

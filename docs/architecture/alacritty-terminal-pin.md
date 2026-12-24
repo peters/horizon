@@ -36,6 +36,23 @@ The workspace pins [the parser fix](https://github.com/alacritty/vte/commit/80d9
 This pin applies to the existing transitive dependency. It changes no
 terminal permissions or limits. Use the same parser for live and saved text.
 
+### Close of a terminal at this revision
+
+At this revision, a dropped PTY sends one `SIGHUP` to its child and then waits
+for the child without a limit. The master stays open during this wait. Thus
+`Terminal::shutdown_with_timeout` answers `true` only after the child ended,
+and `false` when the limit passes first.
+
+An interactive `bash` 5.3 can lose a `SIGHUP` that arrives about 2 ms after its
+start. That shell then stays at its prompt. For this reason, a test of the
+close does not start an interactive shell. It starts a child that reports that
+its `SIGHUP` trap is set, and only then closes the terminal.
+
+Known limit: an interactive `bash` can lose a hangup in about the first 2 ms
+after its start, so a panel without a holder that closes in that window leaves
+its shell and one helper thread until Horizon ends. A panel with a holder does
+not have this gap, because its holder sends `SIGTERM` and then `SIGKILL`.
+
 ## Removal criteria
 
 Remove the git pin and switch back to a crates.io version constraint as soon as any release of `alacritty_terminal` strictly newer than `0.26.0` (for example `0.26.1` or `0.27.0`) is published on crates.io containing commit `542147067dd016fc5f49120ef0ba605a98a4e3a7`. Keep the 8200-push replay regression tests in `crates/horizon-core/src/terminal/replay.rs` after removing the pin.
@@ -54,4 +71,11 @@ Run the following checks on Linux and macOS.
 
 ```sh
 cargo test -p horizon-core terminal_reads_keep_text_when_a_multibyte_character_straddles_two_reads
+```
+- Run the command below. The child needs 0.3 seconds to end after the hangup.
+  The shutdown must answer `true`, and the PTY must be released at that time.
+  If the shutdown does not wait for the child, the test fails.
+
+```sh
+cargo test -p horizon-core shutdown_with_timeout_waits_for_pty_exit
 ```

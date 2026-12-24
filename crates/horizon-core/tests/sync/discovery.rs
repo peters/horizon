@@ -101,10 +101,8 @@ fn probe_home_endpoint_distinguishes_valid_hubs_dead_ports_and_never_triggers_ra
     let (hub_alpha, mut pub_alpha) =
         start_hub_with_publisher(any_v4, tmp.path(), "alpha", "", "node-alpha", "Alpha Workstation");
 
-    let dead_addr = {
-        let ephemeral = TcpListener::bind(any_v4).expect("bind ephemeral");
-        ephemeral.local_addr().expect("ephemeral addr")
-    };
+    // The system never gives port 1 to the hub of another test, which binds port 0.
+    let dead_addr: SocketAddr = "127.0.0.1:1".parse().expect("dead addr");
     let (non_http_addr, stop_non_http) = spawn_non_horizon_listener(any_v4, b"SSH-2.0-OpenSSH_9.7\r\n".to_vec());
     let wrong_proto_body = r#"{"horizon_sync_probe":1,"protocol_version":99,"home_name":"X","node_id":""}"#;
     let (wrong_proto_addr, stop_wrong_proto) = spawn_non_horizon_listener(

@@ -45,6 +45,12 @@ Rules and conventions:
   the tests move to `<module>/tests.rs`, as in
   `crates/horizon-hub/src/conversation/outbound/tests.rs`. The test names do not
   change, because the module path is the same.
+- A test that needs an address without a listener uses `127.0.0.1:1`. A test
+  listener binds port 0, and the system never gives it port 1. The system
+  refuses each connection to port 1 immediately. Do not bind a listener, drop it
+  and use its port: another test process can take the port immediately. Do not
+  use a bound socket that does not listen: on macOS, a connection to it ends
+  only at the time limit. This rule is also for unit tests.
 
 Limits and consequences:
 
@@ -67,3 +73,4 @@ Run the following checks on Linux or macOS.
 | SIT-4 | Normal case (module-scoped execution and nested submodules): Individual consolidated suites and nested submodule trees (`home_service::settings::*`, `subscriber_e2e::input_status::*`) run via nextest module filter without compiling separate binaries. | `RUSTFLAGS="-D warnings" cargo nextest run -p horizon-core --test sync -E 'test(home_service::settings::) \| test(subscriber_e2e::input_status::) \| test(panel_file::)'` |
 | SIT-5 | Normal case (netem qualification script): `scripts/qualify-sync-netem.sh --dry-run` emits `--test sync netem_qualification::external_hub_netem_qualification_harness` rather than a retired `--test sync_netem_qualification` target. | `bash scripts/qualify-sync-netem.sh --dry-run \| grep -F -- '--test sync netem_qualification::external_hub_netem_qualification_harness'` |
 | SIT-6 | Boundary case (unit tests in a file of their own): The tests of the hub's conversation queue run under the same names as before the move. | `cargo nextest run -p horizon-hub -E 'test(conversation::outbound::tests::)'` |
+| SIT-7 | Boundary case (an address without a listener): The simulated link connects to the first address that accepts, and a list with only the closed address `127.0.0.1:1` gives an error. The home probe finds no home at that address. | `cargo nextest run -p horizon-core -E 'test(simulated_path_targets_the_first_reachable_address) \| test(probe_home_endpoint_distinguishes_valid_hubs)'` |
