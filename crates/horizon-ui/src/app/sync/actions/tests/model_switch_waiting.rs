@@ -459,6 +459,31 @@ fn model_change_cannot_be_kept_back_after_its_command_started() {
 }
 
 #[test]
+fn model_change_refuses_the_choice_of_the_model_in_use_after_its_command_started() {
+    let mut home = Home::with_agent(&working_screen());
+    home.show(&changed_screen("low"));
+    home.step(Duration::ZERO);
+    home.show(&working_screen());
+    assert_eq!(home.choose("high", SyncSetAgentModelWait::WhenDone), Some(waiting()));
+    assert_eq!(home.choose("low", SyncSetAgentModelWait::WhenDone), Some(delivered()));
+    assert_eq!(home.state(), Some(WaitState::Kept), "the agent uses this model");
+
+    assert_eq!(home.choose("high", SyncSetAgentModelWait::WhenDone), Some(waiting()));
+    home.show(&changed_screen("low"));
+    home.step(Duration::ZERO);
+    home.step(DONE_FOR_SURE);
+    home.step_until("the start", |home| home.state() == Some(WaitState::Changing));
+
+    // The keys are on their way, so the home must not say that the agent keeps this model.
+    let in_flight = Some(refused(ModelSwitchRefusal::SwitchInFlight));
+    assert_eq!(home.choose("low", SyncSetAgentModelWait::WhenDone), in_flight);
+    assert_eq!(home.choose("low", SyncSetAgentModelWait::Now), in_flight);
+    assert_eq!(home.state(), Some(WaitState::Changing));
+    home.complete(COMMAND_HIGH, "high");
+    assert_eq!(home.typed(), "", "the refused choice types nothing");
+}
+
+#[test]
 fn model_change_that_waits_needs_the_hold_of_the_away_input() {
     let mut home = Home::with_agent(&working_screen());
     assert_eq!(home.choose("high", SyncSetAgentModelWait::WhenDone), Some(waiting()));

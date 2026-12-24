@@ -4433,8 +4433,9 @@ Run `cargo nextest run -p horizon-core -p horizon-ui -p horizon-sync-protocol --
 - The choice of the person: `model_change_that_waits_is_replaced_by_the_newest_choice`,
   `model_change_that_waits_ends_when_a_person_keeps_the_model_in_use`,
   `model_change_can_be_kept_back_until_its_first_key`,
-  `model_change_that_waits_is_replaced_during_a_try_that_typed_nothing` and
-  `model_change_cannot_be_kept_back_after_its_command_started`.
+  `model_change_that_waits_is_replaced_during_a_try_that_typed_nothing`,
+  `model_change_cannot_be_kept_back_after_its_command_started` and
+  `model_change_refuses_the_choice_of_the_model_in_use_after_its_command_started`.
 - A Stop: `model_change_that_waits_stays_after_a_stop_before_its_first_key`,
   `model_change_of_an_idle_agent_waits_after_a_stop_before_its_first_key` and
   `model_change_that_waits_stays_after_a_stop_and_a_try_ends_with_it`.
