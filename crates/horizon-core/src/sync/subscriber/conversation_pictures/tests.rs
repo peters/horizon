@@ -1,3 +1,5 @@
+mod limits;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 
@@ -69,23 +71,23 @@ fn late_duplicate_and_wrong_panel_chunks_are_dropped() {
     // Wrong node_id and wrong panel_id chunks must be ignored while keeping request in flight.
     let mut wrong_node = ok_chunk(req_id, "p1", 0, true, 4, vec![1, 2, 3, 4]);
     wrong_node.node_id = "node-other".to_owned();
-    st.apply_chunk(&wrong_node);
+    st.apply_chunk(&wrong_node, Instant::now());
     assert!(rx.try_recv().is_err());
 
     let wrong_panel = ok_chunk(req_id, "p2", 0, true, 4, vec![1, 2, 3, 4]);
-    st.apply_chunk(&wrong_panel);
+    st.apply_chunk(&wrong_panel, Instant::now());
     assert!(rx.try_recv().is_err());
 
     // Valid completion delivers once.
     let valid = ok_chunk(req_id, "p1", 0, true, 4, vec![1, 2, 3, 4]);
-    st.apply_chunk(&valid);
+    st.apply_chunk(&valid, Instant::now());
     let delivery = rx.try_recv().expect("delivered");
     assert_eq!(delivery.request_id, req_id);
     assert_eq!(delivery.correlation_id, 101);
     assert!(matches!(delivery.result, ConversationPictureResult::Ready { .. }));
 
     // Duplicate terminal chunk is silently dropped.
-    st.apply_chunk(&valid);
+    st.apply_chunk(&valid, Instant::now());
     assert!(rx.try_recv().is_err());
 
     // Cancelled request drops late chunk.
@@ -94,7 +96,7 @@ fn late_duplicate_and_wrong_panel_chunks_are_dropped() {
         .request(sample_req("p1", 1, 2), 102, tx2, None, now)
         .expect("accepted");
     assert!(st.cancel(req2));
-    st.apply_chunk(&ok_chunk(req2, "p1", 0, true, 4, vec![9, 9, 9, 9]));
+    st.apply_chunk(&ok_chunk(req2, "p1", 0, true, 4, vec![9, 9, 9, 9]), Instant::now());
     assert!(rx2.try_recv().is_err());
 }
 
@@ -108,7 +110,7 @@ fn assert_malformed_case(
     let req_id = st.request(sample_req("p1", 1, 1), 1, tx, None, now).expect("accepted");
     let _ = st.take_outbound();
     for chunk in make_chunks(req_id) {
-        st.apply_chunk(&chunk);
+        st.apply_chunk(&chunk, Instant::now());
     }
     let delivery = rx
         .try_recv()
@@ -258,9 +260,9 @@ fn panel_unsubscribe_epoch_change_fallback_disconnect_and_timeout_abort_cleanly(
     );
     let _ = st.take_outbound();
 
-    // Timeout aborts id_new after CONVERSATION_PICTURE_REQUEST_TIMEOUT.
-    assert_eq!(st.next_timeout_wait(t0), Some(CONVERSATION_PICTURE_REQUEST_TIMEOUT));
-    let t1 = t0 + CONVERSATION_PICTURE_REQUEST_TIMEOUT;
+    // Timeout aborts id_new after CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT.
+    assert_eq!(st.next_timeout_wait(t0), Some(CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT));
+    let t1 = t0 + CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT;
     assert!(st.has_pending_work(t1));
     st.expire_timed_out(t1);
     assert_eq!(
@@ -399,7 +401,7 @@ proptest! {
                         if bad {
                             c.original_width = 0;
                         }
-                        st.apply_chunk(&c);
+                        st.apply_chunk(&c, Instant::now());
                     }
                 }
                 ModelOp::ErrorOutcome { req_slot, busy } => {
@@ -411,7 +413,7 @@ proptest! {
                         } else {
                             ConversationPictureOutcome::NotFound as i32
                         };
-                        st.apply_chunk(&c);
+                        st.apply_chunk(&c, Instant::now());
                     }
                 }
                 ModelOp::Cancel { req_slot } => {
@@ -744,7 +746,7 @@ fn capacity_full_classifies_distinct_from_final_and_wakes_other_panel_when_slot_
     assert_eq!(wakes_b.load(Ordering::Acquire), 0);
 
     // Panel A's first request completes: panel B's wake fires and its retry succeeds.
-    st.apply_chunk(&ok_chunk(ids_a[0], "p-a", 0, true, 4, vec![1, 2, 3, 4]));
+    st.apply_chunk(&ok_chunk(ids_a[0], "p-a", 0, true, 4, vec![1, 2, 3, 4]), Instant::now());
     assert_eq!(wakes_b.load(Ordering::Acquire), 1);
     let id_b = st
         .try_request(

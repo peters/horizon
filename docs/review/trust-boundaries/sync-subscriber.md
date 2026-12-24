@@ -1214,8 +1214,12 @@ reassemble, and decode conversation picture bytes on an away desktop when
 - **Stated limits and bounded assembly.** `ConversationPictureSubState` bounds
   in-flight wire requests to `CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE`
   (`4`, bounding chunk assembly RAM to `6 MiB`), outbound picture frames to
-  `MAX_OUTBOUND_PICTURE_FRAMES` (`64`), and per-request wait time to
-  `CONVERSATION_PICTURE_REQUEST_TIMEOUT` (`20 s`). `apply_chunk` is the single
+  `MAX_OUTBOUND_PICTURE_FRAMES` (`64`), and the wait time of a request to
+  `CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT` (`100 s` without an accepted chunk of
+  any picture) and `CONVERSATION_PICTURE_CLIENT_TOTAL_TIMEOUT` (`20 min` from the
+  request). Only an accepted `Ok` chunk starts the idle limit again. No chunk
+  changes the total limit, so a peer that sends small chunks cannot hold a slot
+  forever (`SYNC-201`). `apply_chunk` is the single
   wire acceptor: it drops unknown, duplicate, late, or wrong-panel chunks and
   validates `seq < CONVERSATION_PICTURE_MAX_CHUNKS` (`6`),
   `data.len() <= CONVERSATION_PICTURE_CHUNK_BYTES` (`262_144`),

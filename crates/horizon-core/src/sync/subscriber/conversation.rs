@@ -127,8 +127,8 @@ impl ConversationSubState {
         self.pictures.cancel(request_id)
     }
 
-    pub(super) fn apply_picture_chunk(&mut self, chunk: &ConversationPictureChunk) {
-        self.pictures.apply_chunk(chunk);
+    pub(super) fn apply_picture_chunk(&mut self, chunk: &ConversationPictureChunk, now: Instant) {
+        self.pictures.apply_chunk(chunk, now);
     }
 
     pub(super) fn has_pending_outbound(&self, now: Instant) -> bool {
@@ -614,7 +614,7 @@ pub(super) fn apply_conversation_fallback(ctx: &mut SubRun<'_>, msg: &Conversati
 }
 
 pub(super) fn apply_conversation_picture_chunk(ctx: &mut SubRun<'_>, msg: &ConversationPictureChunk) -> bool {
-    ctx.2.lock().conversation.apply_picture_chunk(msg);
+    ctx.2.lock().conversation.apply_picture_chunk(msg, Instant::now());
     true
 }
 

@@ -754,8 +754,12 @@ zero SQLite writes (skipping `touch_node_seen` on `ConversationPictureChunk`).
   or revocation. Panel close (`prune_conversation_state`), stream epoch change,
   and conversation fallback cancel active relays on the home and deliver
   `NotFound` to the away session. Disconnecting an away session cancels its
-  active relays even when no subscriptions remain. Pending requests time out
-  after `15` s during periodic hub ticks (`Busy` to away, cancel to home).
+  active relays even when no subscriptions remain. Periodic hub
+  ticks end a relay after `120` s without an accepted `Ok` chunk from its home, and
+  at `21` min from the request (`Busy` to away, cancel to home). A chunk of one
+  relay starts the idle limit again for each relay of the same home. No chunk
+  changes the total limit, so a home that sends small chunks cannot hold a slot
+  forever (`SYNC-201`).
   When a home node's `control_queue` is full, outbound
   `ConversationPictureCancel` frames are deferred (bounded to
   `MAX_REGISTERED_DEVICES * 4`) and flushed when the home drains. On home node

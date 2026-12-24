@@ -41,8 +41,25 @@ pub const CONVERSATION_PICTURE_RATE_WINDOW_SECS: u64 = 10;
 /// Maximum picture bytes relayed or served per second per authenticated away device (4 MiB/s).
 pub const CONVERSATION_PICTURE_MAX_BYTES_PER_SEC_PER_DEVICE: usize = 4 * 1024 * 1024;
 
-/// Maximum lifetime in seconds of an in-flight conversation picture request on the hub.
-pub const CONVERSATION_PICTURE_REQUEST_TIMEOUT_SECS: u64 = 15;
+/// Seconds without an accepted picture part after which an away device drops a waiting request.
+///
+/// One part has up to 256 KiB, and this time is sufficient for it at 24 kbit/s.
+pub const CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT_SECS: u64 = 100;
+
+/// Maximum lifetime in seconds of a picture request on an away device, also while parts arrive.
+pub const CONVERSATION_PICTURE_CLIENT_TOTAL_TIMEOUT_SECS: u64 = 20 * 60;
+
+/// Seconds without an accepted picture part from the home after which the hub ends a relay.
+pub const CONVERSATION_PICTURE_RELAY_IDLE_TIMEOUT_SECS: u64 = 120;
+
+/// Maximum lifetime in seconds of a picture relay on the hub, also while parts arrive.
+pub const CONVERSATION_PICTURE_RELAY_TOTAL_TIMEOUT_SECS: u64 = 21 * 60;
+
+// The hub must not end a picture that the away device still waits for.
+const _: () = {
+    assert!(CONVERSATION_PICTURE_RELAY_IDLE_TIMEOUT_SECS > CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT_SECS);
+    assert!(CONVERSATION_PICTURE_RELAY_TOTAL_TIMEOUT_SECS > CONVERSATION_PICTURE_CLIENT_TOTAL_TIMEOUT_SECS);
+};
 
 /// Maximum cached re-encoded pictures held in RAM on the home workstation.
 pub const CONVERSATION_PICTURE_CACHE_MAX_ENTRIES: usize = 32;

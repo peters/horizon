@@ -1,16 +1,20 @@
 //! A panel that leaves the screen for a moment keeps its place in the stream.
 
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use horizon_conversation::ConversationDocument;
 use horizon_sync_protocol::{
-    Attention, BoardSummary, ConversationDelta, ConversationFallback, ConversationSubscribe, DeviceRole,
-    EnvelopePayload, NodeSummary, PanelRef, PanelSummary, RetentionPolicy, conversation_full_chunks_from_document,
+    Attention, BoardSummary, CAPABILITY_CONVERSATION_PICTURES_V1, ConversationDelta, ConversationFallback,
+    ConversationPictureChunk, ConversationSubscribe, DeviceRole, EnvelopePayload, NodeSummary, PanelRef, PanelSummary,
+    RetentionPolicy, conversation_full_chunks_from_document,
 };
 
 use super::super::super::{
-    SharedSub, SubscriberMem, SyncSubscriber, SyncSubscriberCache, apply_board_summary, connection,
+    CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT, ConversationPictureAbortReason, ConversationPictureDelivery,
+    ConversationPictureFetchRequest, ConversationPictureResult, SharedSub, SubscriberMem, SyncSubscriber,
+    SyncSubscriberCache, apply_board_summary, connection,
 };
 use super::super::held::{HeldConversations, MAX_HELD_BYTES, MAX_HELD_PANELS};
 use super::{
@@ -178,6 +182,72 @@ fn sync_a_page_request_that_was_open_can_be_asked_again() {
     assert!(st.request_older_page(NODE, PANEL, t0));
     let new = history_requests(&st.take_outbound(t0)).pop().expect("request");
     assert_ne!(new.request_id, old.request_id);
+}
+
+/// A picture that waits when the panel leaves the screen ends at once. After the return, the new
+/// request goes out behind the subscription, and a late part of the old one does not extend it.
+#[test]
+fn sync_a_picture_that_waited_can_be_asked_again_after_the_return() {
+    let t0 = Instant::now();
+    let mut caps = conversation_caps();
+    caps.push(CAPABILITY_CONVERSATION_PICTURES_V1.to_owned());
+    let mut st = ConversationSubState::default();
+    st.connected(true, &caps, false);
+    assert!(st.set_desired(panel()));
+    let _ = st.take_outbound(t0);
+    let full = conversation_full_chunks_from_document(NODE, PANEL, 0, 10, &make_history_doc(1, 50_000)).expect("full");
+    st.apply_full(full[0].clone(), t0);
+
+    let (old, answer) = ask_for_picture(&mut st, t0);
+    assert!(matches!(
+        st.take_outbound(t0).as_slice(),
+        [EnvelopePayload::ConversationPictureRequest(req)] if req.request_id == old
+    ));
+    assert!(st.set_desired(Vec::new()));
+    assert_eq!(
+        answer.try_recv().expect("the request ended").result,
+        ConversationPictureResult::Aborted(ConversationPictureAbortReason::Unsubscribed)
+    );
+    assert!(matches!(
+        st.take_outbound(t0).as_slice(),
+        [EnvelopePayload::ConversationUnsubscribe(_), EnvelopePayload::ConversationPictureCancel(c)]
+            if c.request_id == old
+    ));
+
+    assert!(st.set_desired(panel()));
+    let (new, answer) = ask_for_picture(&mut st, t0);
+    assert!(matches!(
+        st.take_outbound(t0).as_slice(),
+        [EnvelopePayload::ConversationSubscribe(sub), EnvelopePayload::ConversationPictureRequest(req)]
+            if (sub.stream_epoch, sub.last_revision) == (10, 1) && req.request_id == new
+    ));
+    let late = ConversationPictureChunk {
+        node_id: NODE.into(),
+        panel_id: PANEL.into(),
+        request_id: old,
+        ..Default::default()
+    };
+    st.apply_picture_chunk(&late, t0 + Duration::from_secs(50));
+    assert!(answer.try_recv().is_err(), "the new request still waits");
+    assert!(matches!(
+        st.take_outbound(t0 + CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT).as_slice(),
+        [EnvelopePayload::ConversationPictureCancel(c)] if c.request_id == new
+    ));
+}
+
+fn ask_for_picture(st: &mut ConversationSubState, now: Instant) -> (u64, Receiver<ConversationPictureDelivery>) {
+    let (tx, rx) = channel();
+    let req = ConversationPictureFetchRequest {
+        node_id: NODE.into(),
+        panel_id: PANEL.into(),
+        stream_epoch: 10,
+        revision: 1,
+        block_id: 1,
+        embed_index: 0,
+        max_side: 800,
+    };
+    let id = st.try_request_picture(req, 7, tx, None, now).expect("accepted");
+    (id, rx)
 }
 
 #[test]

@@ -162,7 +162,16 @@ work as specified.
    cargo nextest run --locked -p horizon-hub --test conversation_pictures_relay
    ```
 
-   Result: Both hub relay tests pass with zero SQLite writes.
+   Result: All hub relay tests pass with zero SQLite writes.
+
+2. Run the tests of the relay limits:
+
+   ```bash
+   cargo nextest run --locked -p horizon-hub --lib -- conversation::pictures
+   ```
+
+   Result: All tests pass. They include the idle limit, the total limit and small
+   parts that arrive until the total limit (`SYNC-201`).
 
 ### 6.4 CONVO-PIC-04: Automated home-to-away, subscriber, and UI backend checks
 
@@ -362,6 +371,45 @@ The tests in `conversation_assets/tests/places.rs`,
 `sync_conversation_picture_in_another_worktree_loads_and_opens_as_the_original`
 examine the same cases.
 
+### 6.10 CONVO-PIC-10: Large picture on a slow link
+
+Use a disposable Linux computer or a network namespace for the away device.
+
+1. Put a synthetic PNG picture of `1600 x 1000` with random noise in
+   `/home/demo/tide-pool`.
+
+   Result: The encoded picture has up to about 1.2 MB. A narrow panel gets a
+   smaller one.
+
+2. Pair the away device and open the mirrored panel in Conversation view.
+
+   Result: The conversation shows.
+
+> **CAUTION:** SHAPE ONLY THE INTERFACE OF THE DISPOSABLE COMPUTER OR OF THE
+> NETWORK NAMESPACE. If you shape the interface of your own computer, you can lose
+> the connection to it.
+
+3. Shape the traffic to the away device to 100 kbit/s, for example with
+   `tc qdisc` and `netem rate 100kbit`. Write the command in the record of
+   results.
+
+   Result: The away device stays connected.
+
+4. Have the agent name the picture. Measure the time until the picture shows.
+
+   Result: The placeholder keeps the reserved box for more than 20 seconds. Then
+   the picture shows. The away device sends one request for the picture.
+
+5. Name a second large picture. While its placeholder shows, stop all traffic of
+   the away device for 10 seconds, and then start it again.
+
+   Result: The picture shows without a second request, if the connection stayed
+   open.
+
+6. Remove the shape from the interface.
+
+   Result: `tc qdisc show` gives no `netem` line for the interface.
+
 ## 7. Pass criteria
 
 - `CONVO-PIC-01` through `CONVO-PIC-04` pass with zero warnings.
@@ -374,6 +422,7 @@ examine the same cases.
   on both home and away Conversation views, and refuses it in any other panel.
 - `CONVO-PIC-09` shows a picture from another worktree, opens its original, and
   refuses it when the place is refused or the file setting is off.
+- `CONVO-PIC-10` shows a large picture on a slow link after one request.
 
 ## 8. Cleanup
 
