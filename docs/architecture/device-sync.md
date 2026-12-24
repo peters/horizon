@@ -2702,6 +2702,60 @@ more tries before a document is complete. Thus update a separate hub before the
 homes that use it. A new hub with an older home gets chunks of up to 512 KiB and
 works as before.
 
+### 36. Small batches of a catch-up, and each line one time (`SYNC-189`)
+
+An away device counts only a complete message as a sign of life. It ends its
+session after 25 seconds without one. The hub sent the lines that a device
+missed in batches of up to 256 KiB. At 24 kbit/s, one such batch takes 87
+seconds. The device thus ended the session before the batch was complete,
+connected again, and asked for the same lines. It never got them.
+
+**Decision.** The hub divides the lines of a catch-up into small batches, and it
+sends each line one time:
+
+- A read of the store stays as it was: at most 512 lines and 256 KiB for one
+  panel. The hub sends the lines of one read in batches of at most 48 KiB of
+  text (`CATCH_UP_BATCH_BYTES`). A line is never divided. At 24 kbit/s, 48 KiB
+  take 16 seconds. In a private network with encryption, the packet headers add
+  up to 9 percent. A batch of 64 KiB would take 22 to 24 seconds, and one short
+  stop of the link then passes the limit.
+- The batches of one read count as one part of a step, and the screen counts as
+  one part. A step takes no more panels when it holds 12 parts. Thus a step holds
+  the same lines, screens and panels as with one large batch, in the same order.
+- The session keeps two positions for each panel
+  (`crates/horizon-hub/src/session/panel_cursor.rs`): the end of what it sent,
+  and the last position that the client asked from. A client that sees a screen
+  with a later last line asks for the missing lines after each batch. When the
+  new position is after the last one and not after the end, the request only
+  confirms lines, and the session continues. Before this decision, the session
+  went back to that position and sent the batches that were on their way again.
+- Each other request sets the position, as before: the same or an earlier
+  position, a position after the end, and a new subscription. A client drops the
+  lines of a panel that is not on its board. When the hub sends such a board, the
+  next request for that panel also sets the position.
+
+The limits for a received frame and the wire format do not change. A client of an
+older version accepts the small batches, because a batch could always be small.
+
+**Limits.** These messages can still take longer than 25 seconds at 24 kbit/s: a
+page of older lines that the client asks for (up to 256 KiB), a large chunk of a
+document (`SYNC-188`), and a large media frame. A client that waits for the
+receipt of an input ends the session earlier (`SYNC-113`): it sends a `Ping` after
+at most 6 seconds, and it ends the session when no message arrives in 6 seconds
+more. Below about 70 kbit/s, a batch of 48 KiB takes longer than 6 seconds. An
+input during a long history can thus still end the session. With batches of 256
+KiB, this was the case below about 350 kbit/s. After it connects, the client
+sends terminal input again that did not expire.
+
+A step does not become shorter, so an answer to a key waits as long as before.
+When a history needs more than one read of the store, the stored screen can come
+before the last lines, as before. The client then asks for the lines, and it gets
+them.
+
+The rule for a request depends on the client. A client that drops the lines of a
+panel that stays on its board must send a new subscription, or ask two times from
+the same position. The clients of Horizon do not drop lines in this way.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -3233,6 +3287,27 @@ Run `cargo nextest run -p horizon-sync-protocol --test conversation_v1` and
   document that needs 17 chunks.
 - For the time on a slow link, do
   [CONVO-LINK-06](../testing/procedures/sync-conversation-poor-link.md#56-convo-link-06-type-while-a-large-document-loads).
+
+### Small batches of a catch-up, and each line one time (`SYNC-189`)
+
+Run `cargo nextest run -p horizon-hub -E 'test(session::outbound::) + test(queue::) + test(a_long_history)'`.
+
+- Normal case: `a_long_history_has_no_message_above_the_silence_limit_of_a_slow_link`
+  subscribes to a panel with a history of 250 KiB in a real hub. Each line arrives
+  one time and in order. The largest message is smaller than three quarters of the
+  bytes that a link of 24 kbit/s brings in 25 seconds.
+  `one_read_of_the_store_gives_batches_of_48_kib_of_text_and_the_screen` shows the
+  size and the first line number of each batch.
+- The same content of a step:
+  `a_step_holds_as_many_panels_as_with_one_batch_for_each` fills steps with 13
+  panels of 3 batches each.
+- One time: `a_client_that_asks_during_a_catch_up_gets_each_line_once` asks after
+  each batch and counts the lines.
+- Failure and boundary cases: `a_client_that_lost_lines_gets_them_again` asks from
+  the same, an earlier and a later position, and across an epoch.
+  `a_panel_that_comes_back_to_the_board_gets_its_lines_again`,
+  `lines_of_an_old_epoch_never_follow_a_screen_of_a_newer_one` and
+  `a_line_above_the_batch_limit_is_a_group_of_its_own` cover the other limits.
 
 ### Browser scroll overlay and CSS viewport input mapping
 

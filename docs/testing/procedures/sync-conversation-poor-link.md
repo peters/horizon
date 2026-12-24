@@ -95,9 +95,9 @@ This procedure proves that a mirrored conversation on an away device stays usabl
 
    Result: The link is slow, but it works. The hub keeps one session for the 3 minutes. All output arrives, one time and in order. Record the longest time between two arrivals.
 
-7. Do step 6 again on a link of 24 kbit/s. Use a disposable Linux computer or a network namespace, and shape its interface with `tc qdisc` and `netem rate 24kbit`. Write the `tc` command in the record of results.
+7. Do step 6 again on a link of 24 kbit/s. Use a disposable Linux computer or a network namespace, and shape its interface with `tc qdisc` and `netem rate 24kbit`. Write the `tc` command in the record of results. Do not type on the away device during this step.
 
-   Result: The same as in step 6.
+   Result: The same as in step 6. The longest time between two arrivals is less than 25 seconds.
 
 8. On `weak-cell`, send a file of 1 MiB from the away device to an agent panel. Do the steps of [the file drop procedure](sync-mirror-file-drop.md). When the upload starts, stop the `horizon-netsim` process for 10 seconds, and then continue it. One frame of 256 KiB takes about 18 seconds on this link, and about 28 seconds with the stop.
 

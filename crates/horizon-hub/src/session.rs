@@ -1,12 +1,15 @@
 mod client_info;
 mod connection;
 mod input_status;
+mod outbound;
+mod panel_cursor;
 mod ram_only;
 mod replace;
 mod writer;
 
 pub(crate) use self::client_info::SessionClientInfo;
 pub(crate) use self::connection::run_socket;
+pub(crate) use self::panel_cursor::{PanelCursor, PanelCursors, ensure_cursor};
 pub(crate) use self::writer::fatal_error;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -16,9 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use horizon_sync_protocol::{
-    BoardSummary, CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES,
-    PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Pong,
-    ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope,
+    BoardSummary, CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole, EnvelopePayload, Hello, InputAck, PROTOCOL_VERSION,
+    PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncRequest, Pong, ScreenSnapshot, SyncEnvelope, Welcome,
+    decode_and_sanitize_envelope,
 };
 
 use self::writer::{SessionSocket, refuse};
@@ -86,7 +89,7 @@ pub(crate) struct SessionSlot {
     client_run: Option<replace::ClientRun>,
     pub(crate) disconnect: Arc<AtomicBool>,
     pub(crate) visible_panels: HashSet<(String, String)>,
-    pub(crate) cursors: HashMap<(String, String), PanelSyncCursor>,
+    pub(crate) cursors: PanelCursors,
     pub(crate) dispatched_inputs: HashSet<(String, u64)>,
     pub(crate) control_queue: VecDeque<SyncEnvelope>,
     pub(crate) network_control: VecDeque<EnvelopePayload>,
@@ -125,7 +128,7 @@ impl SessionSlot {
             client_run: None,
             disconnect,
             visible_panels: HashSet::new(),
-            cursors: HashMap::new(),
+            cursors: PanelCursors::new(),
             dispatched_inputs: HashSet::new(),
             control_queue: VecDeque::new(),
             network_control: VecDeque::new(),
@@ -169,6 +172,15 @@ impl SessionSlot {
     /// Each summary is the complete board, so a newer one takes the place of one that still waits.
     /// The place in the queue stays, and a full queue does not refuse it.
     pub(crate) fn push_board(&mut self, board: BoardSummary) {
+        for ((node_id, panel_id), cursor) in &mut self.cursors {
+            if !board
+                .panels
+                .iter()
+                .any(|p| p.panel_id == *panel_id && p.node_id == *node_id)
+            {
+                cursor.left_the_board();
+            }
+        }
         let waiting = self.control_queue.iter_mut().find_map(|env| match &mut env.payload {
             Some(EnvelopePayload::BoardSummary(waiting)) => Some(waiting),
             _ => None,
@@ -332,17 +344,6 @@ fn has_outbound_pending(shared: &Arc<SharedHub>, conn_id: u64) -> bool {
     })
 }
 
-pub(crate) fn ensure_cursor<'a>(
-    cursors: &'a mut HashMap<(String, String), PanelSyncCursor>,
-    key: &(String, String),
-) -> &'a mut PanelSyncCursor {
-    cursors.entry(key.clone()).or_insert_with(|| PanelSyncCursor {
-        node_id: key.0.clone(),
-        panel_id: key.1.clone(),
-        ..Default::default()
-    })
-}
-
 fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<SyncEnvelope>> {
     let mut st = shared.lock();
     let mut out = Vec::new();
@@ -396,33 +397,7 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
             out.push(env_of(EnvelopePayload::ScreenSnapshot(snap)));
         }
     }
-    let cursors: Vec<PanelSyncCursor> = slot.cursors.values().cloned().collect();
-    for cur in cursors {
-        if out.len() >= 12 {
-            break;
-        }
-        let key = (cur.node_id.clone(), cur.panel_id.clone());
-        let Some(&head) = st.panel_heads.get(&key) else {
-            continue;
-        };
-        let is_vis = visible.contains(&key);
-        let log_behind = head.log_epoch > 0
-            && (cur.epoch < head.log_epoch || (cur.epoch == head.log_epoch && cur.acked_line_no < head.tail_line_no));
-        let scr_behind =
-            is_vis && head.screen_epoch > 0 && (head.screen_epoch, head.screen_rev) > (cur.epoch, cur.known_screen_rev);
-        if !log_behind && !scr_behind {
-            continue;
-        }
-        if let Ok((batches, maybe_scr, updated)) = st.store.catch_up_from_store(&cur, MAX_BATCH_LINES, is_vis)
-            && let Some(slot) = st.sessions.get_mut(&conn_id)
-        {
-            out.extend(batches.into_iter().map(|b| env_of(EnvelopePayload::LineLogBatch(b))));
-            if let Some(scr) = maybe_scr {
-                out.push(env_of(EnvelopePayload::ScreenSnapshot(scr)));
-            }
-            slot.cursors.insert(key, updated);
-        }
-    }
+    outbound::collect_catch_up(st, conn_id, &mut out);
     let mut flush_resyncs = false;
     if let Some(slot) = st.sessions.get_mut(&conn_id) {
         slot.conversation.drain_outbound(4, &mut out);
