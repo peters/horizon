@@ -120,6 +120,20 @@ impl Away {
             .find_map(|(shown, rect)| (shown == text).then(|| rect.center()))
     }
 
+    /// Take the keyboard out of the field. The field first takes it back from the terminal of the
+    /// frames before the document, and that ends in a frame that starts with the keyboard in the field.
+    fn release_keyboard(&mut self) {
+        let panel = self.pair.away_panel_id;
+        self.pair.away_app.board.focus(panel);
+        run_until(&mut self.pair, "the keyboard in the field", |pair| {
+            let composer = pair.away_app.panel_render_caches.conversation_composers.get(&panel);
+            composer.is_some_and(|composer| composer.has_focus(&pair.away_ctx))
+        });
+        self.send(Vec::new());
+        let ctx = self.pair.away_ctx.clone();
+        self.composer().release_focus(&ctx);
+    }
+
     fn press(&mut self, key: Key, text: Option<&str>) {
         let mut events = vec![key_press(key, Modifiers::NONE)];
         events.extend(text.map(|text| Event::Text(text.into())));
@@ -375,46 +389,47 @@ fn sync_offline_model_choice_from_an_older_paint_is_refused_with_a_reason() {
 
 /// Paint one frame without a change of the focus. The choice must stay in place, and the
 /// field must not take the keyboard: it grows with the keyboard and moves the card.
-fn assert_steady(away: &mut Away, place: Pos2, when: &str) {
+fn assert_steady(away: &mut Away, place: Pos2, by: Break, when: &str) {
     let output = away.send(Vec::new());
     let choice = collect_texts(&output).into_iter().find(|(shown, _)| shown == CHOICE);
     assert_eq!(
         choice.map(|(_, rect)| rect.center()),
         Some(place),
-        "{when}: the card moved"
+        "{by:?}, {when}: the card moved"
     );
     let ctx = away.pair.away_ctx.clone();
-    assert!(!away.composer().has_focus(&ctx), "{when}: the field took the keyboard");
+    assert!(
+        !away.composer().has_focus(&ctx),
+        "{by:?}, {when}: the field took the keyboard"
+    );
 }
 
 #[test]
 fn sync_offline_card_keeps_its_place_and_the_focus_in_each_frame() {
     for by in [Break::Link, Break::HomeOnly] {
         let mut away = Away::with_card(&whole_screen(QUESTION), CHOICE);
-        away.pair.away_app.board.focus(away.pair.away_panel_id);
-        let ctx = away.pair.away_ctx.clone();
-        away.composer().release_focus(&ctx);
+        away.release_keyboard();
         for _ in 0..20 {
             away.send(Vec::new());
         }
         let output = away.send(Vec::new());
         let choice = collect_texts(&output).into_iter().find(|(shown, _)| shown == CHOICE);
-        let place = choice.expect("the live card").1.center();
-        assert_steady(&mut away, place, "before the break");
+        let place = choice.unwrap_or_else(|| panic!("{by:?}: no live card")).1.center();
+        assert_steady(&mut away, place, by, "before the break");
 
         if by == Break::Link {
             away.link.set_blackout(true);
             let until = Instant::now() + Duration::from_secs(8);
             while is_online(&away.pair) {
-                assert!(Instant::now() < until, "waiting for the break");
-                assert_steady(&mut away, place, "at the cut of the link");
+                assert!(Instant::now() < until, "{by:?}: waiting for the break");
+                assert_steady(&mut away, place, by, "at the cut of the link");
                 std::thread::sleep(Duration::from_millis(5));
             }
         } else {
             away.cut(by);
         }
         for _ in 0..20 {
-            assert_steady(&mut away, place, "while the home is offline");
+            assert_steady(&mut away, place, by, "while the home is offline");
             std::thread::sleep(Duration::from_millis(5));
         }
 
@@ -424,14 +439,14 @@ fn sync_offline_card_keeps_its_place_and_the_focus_in_each_frame() {
         }
         let until = Instant::now() + Duration::from_secs(8);
         while !is_online(&away.pair) {
-            assert!(Instant::now() < until, "waiting for the return");
+            assert!(Instant::now() < until, "{by:?}: waiting for the return");
             let _ = frame(&away.pair.home_ctx, &mut away.pair.home_app, Vec::new());
-            assert_steady(&mut away, place, "before the return");
+            assert_steady(&mut away, place, by, "before the return");
             std::thread::sleep(Duration::from_millis(5));
         }
         for _ in 0..50 {
             let _ = frame(&away.pair.home_ctx, &mut away.pair.home_app, Vec::new());
-            assert_steady(&mut away, place, "after the return");
+            assert_steady(&mut away, place, by, "after the return");
             std::thread::sleep(Duration::from_millis(5));
         }
     }
