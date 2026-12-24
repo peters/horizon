@@ -27,7 +27,7 @@ use crate::terminal_widget::stop_guard_now;
 
 pub(in crate::app::sync) use away::PendingAwayModelSwitch;
 use live_line::LineRead;
-use settings::{fail_after_keys, poll_capture, poll_restore, start_restore};
+use settings::{poll_capture, poll_restore, start_restore};
 
 const SCREEN_LINES: usize = 40;
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -43,6 +43,8 @@ pub(in crate::app::sync) struct ModelSwitchJob {
     is_local: bool,
     /// The live input line must still be read before the first key.
     reads_line: bool,
+    /// Whether a key of the change went to the agent. Until then the job leaves the settings file alone.
+    typed: bool,
     /// The settings file that the job puts back; one job at a time may hold it.
     settings_path: Option<PathBuf>,
     steps: std::vec::IntoIter<SwitchStep>,
@@ -117,6 +119,7 @@ impl ModelSwitchJob {
             effort: String::new(),
             is_local: false,
             reads_line: false,
+            typed: false,
             settings_path: None,
             steps: steps.into_iter(),
             baseline: None,
@@ -139,6 +142,7 @@ impl ModelSwitchJob {
         deadline: Instant,
     ) -> Self {
         let mut job = Self::ready_for_test(panel_id, saved.clone(), Vec::new());
+        job.typed = true;
         job.state = JobState::Confirming(PendingConfirm {
             before: ScreenTally::default(),
             step,
@@ -195,7 +199,7 @@ impl HorizonApp {
     ///
     /// If keys have already been sent and a settings backup is held, the job
     /// transitions directly into restoring the backup so no further keys are
-    /// written and the saved default is still put back.
+    /// written and the saved default is still put back. Without a key it ends.
     pub(in crate::app) fn cancel_model_switch_for_panel(&mut self, panel_id: PanelId, now: Instant) {
         if self
             .sync
@@ -213,35 +217,23 @@ impl HorizonApp {
             }
             job.steps = Vec::new().into_iter();
             let failure = (SyncInputOutcome::Refused, "model change cancelled by stop".to_owned());
-            let prev = std::mem::replace(&mut job.state, JobState::Ready(None));
-            match prev {
-                JobState::Restoring(rx, deadline, existing_failure) => {
-                    job.state = JobState::Restoring(rx, deadline, existing_failure.or(Some(failure)));
+            let flow = match std::mem::replace(&mut job.state, JobState::Ready(None)) {
+                JobState::Restoring(rx, deadline, earlier) => {
+                    Flow::Wait(JobState::Restoring(rx, deadline, earlier.or(Some(failure))))
+                }
+                JobState::Pausing(_, saved)
+                | JobState::Ready(saved)
+                | JobState::Confirming(PendingConfirm { saved, .. }) => job.fail(saved, failure, now),
+                JobState::Capturing(..) | JobState::ReadingLine(_) => job.fail(None, failure, now),
+            };
+            match flow {
+                Flow::Next(state) | Flow::Wait(state) => {
+                    job.state = state;
                     true
                 }
-                JobState::Pausing(_, Some(saved))
-                | JobState::Ready(Some(saved))
-                | JobState::Confirming(PendingConfirm { saved: Some(saved), .. }) => {
-                    match start_restore(saved, Some(failure), now) {
-                        Flow::Next(state) | Flow::Wait(state) => {
-                            job.state = state;
-                            true
-                        }
-                        Flow::Done(outcome, detail) => {
-                            if !job.is_local {
-                                remote_cancelled.push((job.device_id.clone(), job.input_seq, outcome, detail));
-                            }
-                            false
-                        }
-                    }
-                }
-                JobState::Capturing(..)
-                | JobState::ReadingLine(_)
-                | JobState::Pausing(_, None)
-                | JobState::Ready(None)
-                | JobState::Confirming(PendingConfirm { saved: None, .. }) => {
+                Flow::Done(outcome, detail) => {
                     if !job.is_local {
-                        remote_cancelled.push((job.device_id.clone(), job.input_seq, failure.0, failure.1));
+                        remote_cancelled.push((job.device_id.clone(), job.input_seq, outcome, detail));
                     }
                     false
                 }
@@ -386,6 +378,7 @@ impl HorizonApp {
             effort: effort.to_owned(),
             is_local,
             reads_line: !is_local,
+            typed: false,
             settings_path,
             steps: plan.steps.into_iter(),
             baseline: None,
@@ -507,7 +500,7 @@ impl HorizonApp {
         job.baseline = Some(match next {
             None => ScreenTally::default(),
             Some(confirmation) => match self.panel_screen(job.panel_id) {
-                Screen::Gone => return fail_after_keys(saved, closed_failure(), now),
+                Screen::Gone => return job.fail(saved, closed_failure(), now),
                 Screen::Busy => return Flow::Wait(JobState::Ready(saved)),
                 Screen::Text(text) => confirmation.tally(&text),
             },
@@ -525,10 +518,10 @@ impl HorizonApp {
         match job.steps.next() {
             Some(SwitchStep::Send(bytes)) => {
                 let Some(live_state) = self.live_panel_agent_state(job.panel_id, now) else {
-                    return fail_after_keys(saved, closed_failure(), now);
+                    return job.fail(saved, closed_failure(), now);
                 };
                 if let Err(reason) = model_switch_step_state_allowed(live_state, false) {
-                    return fail_after_keys(saved, (SyncInputOutcome::Refused, reason.message().into()), now);
+                    return job.fail(saved, (SyncInputOutcome::Refused, reason.message().into()), now);
                 }
                 let current_doc = self.board.panel(job.panel_id).and_then(|p| p.conversation().current());
                 let action = ComposerAction::SelectModel {
@@ -546,12 +539,13 @@ impl HorizonApp {
                         now,
                     },
                 ) {
-                    return fail_after_keys(
+                    return job.fail(
                         saved,
                         (SyncInputOutcome::Refused, "model change write was blocked".into()),
                         now,
                     );
                 }
+                job.typed = true;
                 Flow::Next(JobState::Ready(saved))
             }
             Some(SwitchStep::Pause(wait)) => Flow::Next(JobState::Pausing(now + wait, saved)),
@@ -582,7 +576,7 @@ impl HorizonApp {
     ) -> Flow {
         let panel_id = job.panel_id;
         let text = match self.panel_screen(panel_id) {
-            Screen::Gone => return fail_after_keys(pending.saved, closed_failure(), now),
+            Screen::Gone => return job.fail(pending.saved, closed_failure(), now),
             Screen::Busy => None,
             Screen::Text(text) => Some(text),
         };
@@ -596,16 +590,16 @@ impl HorizonApp {
                 .rejection
                 .filter(|_| tally.rejected > pending.before.rejected)
             {
-                return fail_after_keys(pending.saved, (SyncInputOutcome::Refused, rejection.detail.into()), now);
+                return job.fail(pending.saved, (SyncInputOutcome::Refused, rejection.detail.into()), now);
             }
             if !pending.answered
                 && let Some(keys) = pending.step.question_keys(&text)
             {
                 let Some(live_state) = self.live_panel_agent_state(panel_id, now) else {
-                    return fail_after_keys(pending.saved, closed_failure(), now);
+                    return job.fail(pending.saved, closed_failure(), now);
                 };
                 if let Err(reason) = model_switch_step_state_allowed(live_state, true) {
-                    return fail_after_keys(pending.saved, (SyncInputOutcome::Refused, reason.message().into()), now);
+                    return job.fail(pending.saved, (SyncInputOutcome::Refused, reason.message().into()), now);
                 }
                 let current_doc = self.board.panel(panel_id).and_then(|p| p.conversation().current());
                 let action = ComposerAction::SelectModel {
@@ -623,7 +617,7 @@ impl HorizonApp {
                         now,
                     },
                 ) {
-                    return fail_after_keys(
+                    return job.fail(
                         pending.saved,
                         (
                             SyncInputOutcome::Refused,
@@ -638,7 +632,7 @@ impl HorizonApp {
             }
         }
         if now >= pending.deadline {
-            return fail_after_keys(
+            return job.fail(
                 pending.saved,
                 (SyncInputOutcome::Refused, "the agent did not confirm the change".into()),
                 now,

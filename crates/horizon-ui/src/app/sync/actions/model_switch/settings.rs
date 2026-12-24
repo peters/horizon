@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use horizon_core::sync::{SavedSettings, SyncInputOutcome};
 
-use super::{Failure, Flow, JobState, SETTINGS_TIMEOUT, refused};
+use super::{Failure, Flow, JobState, ModelSwitchJob, SETTINGS_TIMEOUT, refused};
 
 pub(super) fn poll_capture(rx: Receiver<std::io::Result<SavedSettings>>, deadline: Instant, now: Instant) -> Flow {
     match rx.try_recv() {
@@ -16,12 +16,15 @@ pub(super) fn poll_capture(rx: Receiver<std::io::Result<SavedSettings>>, deadlin
     }
 }
 
-/// After a key went to the agent, a failure still puts the saved settings back before the job ends, so that a
-/// half-done change never becomes the default for new sessions.
-pub(super) fn fail_after_keys(saved: Option<SavedSettings>, failure: Failure, now: Instant) -> Flow {
-    match saved {
-        Some(saved) => start_restore(saved, Some(failure), now),
-        None => Flow::Done(failure.0, failure.1),
+impl ModelSwitchJob {
+    /// End the change with `failure`. After a key went to the agent, the saved settings go back first, so that a
+    /// half-done change never becomes the default for new sessions. Without a key the agent saved nothing, and a write
+    /// could only remove what another program saved since the read.
+    pub(super) fn fail(&self, saved: Option<SavedSettings>, failure: Failure, now: Instant) -> Flow {
+        match saved.filter(|_| self.typed) {
+            Some(saved) => start_restore(saved, Some(failure), now),
+            None => Flow::Done(failure.0, failure.1),
+        }
     }
 }
 
