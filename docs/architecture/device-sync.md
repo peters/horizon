@@ -2910,7 +2910,9 @@ and the scenario for one input in
   `sync_submitted_message_gets_its_enter_on_recorded_screens` uses the recorded
   screens of Claude Code, Codex and Agy.
 - Long text: `sync_long_message_gets_its_enter_behind_the_placeholder_with_its_count`
-  uses the recorded placeholders of Claude Code and Codex. With another number, a
+  uses the recorded placeholders of Claude Code and Codex.
+  `sync_long_message_gets_its_enter_above_a_wrapped_status_line` puts the placeholder
+  of Codex on a recorded screen that is 60 columns wide. With another number, a
   second placeholder or a word beside it,
   `sync_long_message_stays_without_its_enter_behind_another_placeholder` shows no
   Enter. `sync_long_message_goes_only_into_an_empty_input_field` and

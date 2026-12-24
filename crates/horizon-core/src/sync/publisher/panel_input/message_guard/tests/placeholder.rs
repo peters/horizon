@@ -114,6 +114,26 @@ fn sync_long_message_gets_its_enter_behind_the_placeholder_with_its_count() {
     }
 }
 
+/// Codex wraps a long status line to two rows while its input field has a text (CONV-192).
+#[test]
+fn sync_long_message_gets_its_enter_above_a_wrapped_status_line() {
+    let [.., long] = folded();
+    let mut home = Home::new(long.kind, &field(long.kind, ""));
+    home.terminal.resize_immediately(60, 60, 8, 16);
+    home.terminal.feed_test_bytes(PASTE_MODE);
+    home.wait(LONG_AFTER_START);
+    assert_eq!(home.submit(&message(&long.text)), None);
+
+    // The placeholder takes the cells of the short text on the recorded screen.
+    let screen = screen!("codex-0-180-0-status-60-columns");
+    let recorded = "Check the sample parcel    ";
+    assert_eq!(screen.matches(recorded).count(), 1);
+    assert_eq!(recorded.len(), long.placeholder.len());
+    home.show(&screen.replace(recorded, long.placeholder));
+    assert_eq!(home.pass(SETTLE_TIME), [delivered()]);
+    assert_eq!(home.writes(), paste_and_enter(&long.text));
+}
+
 #[test]
 fn sync_long_message_stays_without_its_enter_behind_another_placeholder() {
     for long in folded() {
