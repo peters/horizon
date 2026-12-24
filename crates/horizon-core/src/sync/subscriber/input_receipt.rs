@@ -2,7 +2,9 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
-use horizon_sync_protocol::{ClientInputPayload, InputOutcome, MAX_PENDING_INPUTS_PER_DEVICE, is_input_expired};
+use horizon_sync_protocol::{
+    ClientInput, ClientInputPayload, InputOutcome, MAX_PENDING_INPUTS_PER_DEVICE, is_input_expired,
+};
 
 use super::{
     InputKind, PubResult, SharedSub, StagedInput, SyncError, SyncSubscriber, expire_records, now_ms, prepare_input,
@@ -43,6 +45,19 @@ pub(super) fn enqueue_mem_raw_chunks(
     ttl: u32,
     kind: InputKind,
 ) -> PubResult<SyncInputDispatch> {
+    enqueue_marked_chunks(sh, dst, bytes, ttl, |input| {
+        input.direct_terminal_input = kind == InputKind::DirectTerminal;
+    })
+}
+
+/// `mark` sets what each of these inputs says beside its bytes.
+pub(super) fn enqueue_marked_chunks(
+    sh: &SharedSub,
+    dst: (&str, &str),
+    bytes: &[u8],
+    ttl: u32,
+    mark: impl Fn(&mut ClientInput),
+) -> PubResult<SyncInputDispatch> {
     if bytes.is_empty() {
         return Ok(SyncInputDispatch::Untracked);
     }
@@ -63,7 +78,7 @@ pub(super) fn enqueue_mem_raw_chunks(
         let payload = ClientInputPayload::RawBytes(chunk.to_vec());
         let mut clean = prepare_input((&sh.0.0, eff_role, seq, ttl, now), dst, payload)
             .inspect_err(|e| m.outbox.3 = Some(e.to_string()))?;
-        clean.direct_terminal_input = kind == InputKind::DirectTerminal;
+        mark(&mut clean);
         prepared.push(clean);
     }
     let next_seq = base_seq.saturating_add(prepared.len() as u64);

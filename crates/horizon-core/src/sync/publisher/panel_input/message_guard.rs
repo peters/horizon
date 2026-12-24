@@ -260,9 +260,13 @@ pub(super) fn refusal(
             match part {
                 // The Enter after a refused text or Submit-row key would submit or tick what the cursor is on.
                 Part::PlainText | Part::SubmitRowKey => held.refuse_enter_of_plain_text(key, detail.clone(), time),
-                Part::PasteStart { .. } | Part::PasteRest | Part::Enter => {
+                Part::PasteStart { .. } | Part::PasteRest => {
                     held.record_refused_paste(&key.0, &key.1, bytes, detail.clone(), time);
                 }
+                // This Enter ends its message. The next input of the device is not a part of it.
+                Part::Enter => held
+                    .active_pastes
+                    .retain(|panel, paste| *panel != key.0 || paste.device_id != key.1),
                 Part::Digit(_) | Part::Letter => {}
             }
             Some(detail)

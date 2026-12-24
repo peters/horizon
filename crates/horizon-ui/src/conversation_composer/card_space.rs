@@ -626,10 +626,14 @@ impl super::ComposerWidgetState {
     pub(crate) fn can_open_questions(&self, id: BlockId, generation: u64, question: &Question) -> bool {
         !self.opening_questions()
             && self.question_block == Some(QuestionBlock { id, generation })
-            && self
-                .card_measure
-                .as_ref()
-                .is_some_and(|card| card.key == card_key(None, Some(question), self.question_block))
+            && self.last_card_shows(question)
+    }
+
+    /// True when the card that was painted last is the card of `question`.
+    pub(crate) fn last_card_shows(&self, question: &Question) -> bool {
+        self.card_measure
+            .as_ref()
+            .is_some_and(|card| card.key == card_key(None, Some(question), self.question_block))
     }
 
     pub(crate) fn question_generation(&self) -> Option<u64> {

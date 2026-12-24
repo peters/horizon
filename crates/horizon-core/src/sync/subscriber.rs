@@ -14,6 +14,7 @@ use self::input_receipt::enqueue_mem_raw_chunks;
 pub use self::input_receipt::{SyncInputDelivery, SyncInputDispatch, SyncInputReceipt};
 mod offline_history;
 mod panel_files;
+mod question_answer;
 mod queued_questions;
 mod repo_clone;
 mod screen_decision;

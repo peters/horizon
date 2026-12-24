@@ -23,6 +23,7 @@ mod focus_keeps_height;
 mod idle_and_layout;
 mod long_press;
 mod mirror_drop;
+mod mirrored_question;
 mod model_picker;
 mod model_picker_focus;
 mod model_switch_gate;

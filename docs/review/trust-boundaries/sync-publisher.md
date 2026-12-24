@@ -859,7 +859,8 @@ home`) only when `features.conversation_view` is enabled.
   that is not marked as Terminal-view input never reaches an open permission
   prompt, an unknown prompt, a menu or a full-screen program, because it can
   approve a file and all later edits. A refusal
-  writes no byte. The state holds
+  writes no byte. A refused Enter ends its message, and the next key of the device
+  is a single key again. The state holds
   at most 256 open messages. It gives no protection against a device with
   **Full access** that sends single keys or marks its input as Terminal-view
   input: such a device can operate the terminal.

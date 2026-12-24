@@ -211,6 +211,31 @@ fn sync_enter_of_an_earlier_message_never_answers_a_new_prompt() {
     }
 }
 
+/// A refused Enter ends its message. The next key of the person is not a part of that message.
+#[test]
+fn sync_refused_enter_does_not_refuse_the_next_key() {
+    let messages: [&[&[u8]]; 3] = [&[PASTE], &[b"Fig"], &[b"\x1b[200~Fig\x1b[20", b"1~"]];
+    for message in messages {
+        for key in [b"2".as_slice(), b"\x1b[B", b"\r"] {
+            let mut home = Home::new(PanelKind::Codex, IDLE);
+            for part in message {
+                assert_eq!(home.send(part), Ok(()));
+            }
+            home.show(CODEX_FORM);
+            assert_eq!(home.send(b"\r"), refused(CHOOSE));
+            assert_eq!(home.send(key), Ok(()), "{message:?} {key:?}");
+            assert_eq!(home.writes(), [&message.concat(), key].concat());
+        }
+    }
+    let mut home = Home::new(PanelKind::Claude, CLAUDE_MULTI_ROW);
+    assert_eq!(home.send(b"Fig"), Ok(()));
+    home.show(CLAUDE_MULTI_FILLED);
+    assert_eq!(home.send(b"\t"), Ok(()));
+    home.show(CLAUDE_MULTI_LEFT);
+    assert_eq!(home.send(b"\r"), refused(CHANGED));
+    assert_eq!(home.send(b"\x1b[A"), Ok(()));
+}
+
 #[test]
 fn sync_message_without_a_prompt_keeps_its_enter() {
     for message in [PASTE, b"Fig"] {
