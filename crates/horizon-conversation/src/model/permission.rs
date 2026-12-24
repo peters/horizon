@@ -112,6 +112,31 @@ impl PermissionPrompt {
             && self.options.is_empty()
             && self.default_option.is_none()
     }
+
+    /// The label of the plan option that is a text field in Claude Code.
+    pub(crate) const PLAN_CHANGE_LABEL: &str = "tell claude what to change";
+
+    /// Whether the choice of `option` needs the terminal. The last option of a
+    /// Claude Code plan does not answer: it moves the cursor to a text field.
+    /// While the cursor is in that field, each key is text for the field.
+    #[must_use]
+    pub fn choice_needs_terminal(&self, option: usize) -> bool {
+        self.is_plan_change(option) || self.cursor_is_in_plan_change()
+    }
+
+    /// Whether the cursor of the agent program is in the text field of a plan.
+    #[must_use]
+    pub fn cursor_is_in_plan_change(&self) -> bool {
+        self.default_option.is_some_and(|option| self.is_plan_change(option))
+    }
+
+    fn is_plan_change(&self, option: usize) -> bool {
+        self.kind == PermissionPromptKind::Plan
+            && self
+                .options
+                .get(option)
+                .is_some_and(|option| option.label.trim().eq_ignore_ascii_case(Self::PLAN_CHANGE_LABEL))
+    }
 }
 
 /// Whether `ch` is a control, bidi override, or invisible formatting character

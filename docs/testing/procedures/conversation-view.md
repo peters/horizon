@@ -4560,6 +4560,24 @@ board for the run before and the run after.
      60 more paragraphs. Then press `Ctrl+C`.
      Result: the receiver gets one `Ctrl+C` byte.
 
+- **CV-252** Check the option that changes a plan (`CONV-252`).
+  1. Run `cargo nextest run --locked -p horizon-ui -- plan`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code in an empty test folder. Go
+     to plan mode and ask for a plan with two steps.
+     Result: the card shows the plan and its options.
+  3. Press the digit of **Tell Claude what to change**.
+     Result: the panel shows the Terminal view. The cursor is in the text field
+     of that row.
+  4. Without a click, write `use one step` and press `Enter`.
+     Result: Claude Code gets the text and changes the plan.
+  5. Go to **Conversation** and wait for the new card. Do step 3 again. Then go
+     back to **Conversation** without text and click **Yes, manually approve
+     edits**.
+     Result: the panel shows the Terminal view again. The field has no digit.
+  6. In the terminal, go to that option with the arrow keys and press `Enter`.
+     Result: Claude Code starts the work.
+
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
      away mirror, `SYNC-171`) in Conversation view where the agent waits for

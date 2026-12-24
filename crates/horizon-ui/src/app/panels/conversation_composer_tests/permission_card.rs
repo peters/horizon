@@ -346,3 +346,78 @@ fn the_summary_above_an_open_card_is_whole_or_not_shown() {
     }
     assert!(whole > 0 && hidden > 0, "{whole} whole, {hidden} hidden");
 }
+
+/// The plan form of Claude Code 2.1.358. Digit 3 moves its cursor to row 3, which is a text field.
+const CLAUDE_PLAN: &str = concat!(
+    "\x1b[2J\x1b[H\x1b[?2004h● Let me plan.\r\n\r\n",
+    "────────────────────────────────────────────────────────────\r\n",
+    " Ready to code?\r\n Here is Claude's plan:\r\n\r\n",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\r\n",
+    " Survey\r\n\r\n 1. Visit pool 1.\r\n 2. Visit pool 2.\r\n",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\r\n\r\n",
+    "────────────────────────────────────────────────────────────\r\n",
+    " Would you like to proceed?\r\n\r\n",
+    " ❯ 1. Yes, and use auto mode\r\n",
+    "   2. Yes, manually approve edits\r\n",
+    "   3. Tell Claude what to change\r\n",
+    "      shift+tab to approve with this feedback\r\n",
+    " ctrl+g to edit in Vim · ~/.claude/plans/survey.md · esc to cancel",
+);
+
+fn view_after(screen: &str, choose: impl FnOnce(&egui::Context, &mut super::HorizonApp)) -> (PanelView, Vec<Vec<u8>>) {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let (id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        screen.as_bytes(),
+        [40.0, 40.0],
+        [760.0, 620.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, id);
+    let _ = frame(&ctx, &mut app, Vec::new());
+    choose(&ctx, &mut app);
+    (
+        app.board.panel(id).expect("panel").effective_view(true),
+        take_writes(&writes),
+    )
+}
+
+/// The conversation has no field for the change, so the terminal must get the text.
+#[test]
+fn a_plan_change_is_written_in_the_terminal_that_its_option_opens() {
+    let (view, writes) = view_after(CLAUDE_PLAN, |ctx, app| {
+        send_key(ctx, app, Key::Num3, Modifiers::NONE);
+        let _ = frame(ctx, app, Vec::new());
+        let _ = frame(ctx, app, vec![Event::Text("use fewer steps".to_owned())]);
+        send_key(ctx, app, Key::Enter, Modifiers::NONE);
+    });
+    assert_eq!(view, PanelView::Terminal);
+    assert_eq!(writes.concat(), b"3use fewer steps\r");
+
+    let (view, writes) = view_after(CLAUDE_PLAN, |ctx, app| {
+        click_text(ctx, app, "Tell Claude what to change");
+    });
+    assert_eq!((view, writes), (PanelView::Terminal, vec![b"3".to_vec()]));
+}
+
+/// A digit is text for the field while the cursor is in it.
+#[test]
+fn a_choice_with_the_cursor_in_the_plan_field_opens_the_terminal_without_a_key() {
+    let in_field = CLAUDE_PLAN
+        .replace("❯ 1. Yes", "  1. Yes")
+        .replace("  3. Tell", "❯ 3. Tell");
+    for option in [Key::Num2, Key::Num3] {
+        let (view, writes) = view_after(&in_field, |ctx, app| send_key(ctx, app, option, Modifiers::NONE));
+        assert_eq!((view, writes), (PanelView::Terminal, Vec::new()));
+    }
+}
+
+#[test]
+fn the_other_options_of_a_plan_and_a_command_keep_the_conversation() {
+    let (view, writes) = view_after(CLAUDE_PLAN, |ctx, app| send_key(ctx, app, Key::Num2, Modifiers::NONE));
+    assert_eq!((view, writes), (PanelView::Conversation, vec![b"2".to_vec()]));
+
+    let command = String::from_utf8_lossy(CLAUDE_CMD_PERMISSION).replace("3. No", "3. Tell Claude what to change");
+    let (view, writes) = view_after(&command, |ctx, app| send_key(ctx, app, Key::Num3, Modifiers::NONE));
+    assert_eq!((view, writes), (PanelView::Conversation, vec![b"3".to_vec()]));
+}

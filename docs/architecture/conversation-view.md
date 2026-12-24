@@ -4132,6 +4132,18 @@ For `MultiSelect` in Claude Code, `Enter` (empty) and the delayed `\r` of
 **Submit text** first write `\t`. The `\r` goes out only on the checked row
 that [the next section](#submit-of-a-multi-select-question) defines.
 
+The option **Tell Claude what to change** of a Claude Code plan does not answer
+the plan (`CONV-252`). Its digit moves the cursor to a text field of the form.
+The Conversation has no field for this text, and its message field refuses text
+while a choice is open. Therefore the option writes its digit and then shows
+the Terminal view with the keyboard in it. The person writes the change there.
+While the cursor is in that field, a digit is text. Therefore each option of
+that card then shows the Terminal view and writes nothing. The rule needs a
+plan that the reader proves from its frame (`PermissionPromptKind::Plan`) and
+the exact label. The same words in the options of another prompt do not change
+the view. The view stays Terminal until the person changes it. A field for the
+change in the Conversation is a possible later step.
+
 A panel without a conversation document shows Terminal view. A kept draft
 can still occupy the field below it (`CONV-102`). The `Starting` state covers
 the short window where a document exists before the process starts
@@ -5262,6 +5274,12 @@ questions. They expect one answer until the next card is painted, and then
 expect an answer to that card without a wait. They also cover the time limit,
 ticks without a wait, `Escape`, and an away device with a slow link. Then do
 `CV-250` in the test procedure.
+
+For `CONV-252`, run `cargo nextest run -p horizon-ui -- plan`. The tests choose
+the option with a key and with a click and expect the text of the person in the
+terminal. The boundary cases are a cursor that is in the field already, another
+option of the plan, and the same words in the options of a command. Then do
+`CV-252` in the test procedure.
 
 For `CONV-194`, run
 `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- guess`.

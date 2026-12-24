@@ -240,13 +240,7 @@ impl HorizonApp {
                 ComposerAction::AttachImage(data) => {
                     self.handle_composer_attach_action(ctx, panel_id, data);
                 }
-                ComposerAction::SwitchToTerminal => {
-                    if let Some(panel) = self.board.panel_mut(panel_id) {
-                        panel.set_view(PanelView::Terminal);
-                    }
-                    self.sync_composer_focus_for_view(ctx, panel_id, PanelView::Terminal);
-                    ctx.request_repaint();
-                }
+                ComposerAction::SwitchToTerminal => self.show_terminal_view(ctx, panel_id),
                 ComposerAction::InsertNewline | ComposerAction::HistoryPrev | ComposerAction::HistoryNext => {}
                 other => {
                     self.execute_pty_composer_action(ctx, panel_id, &other, agent_state, now);

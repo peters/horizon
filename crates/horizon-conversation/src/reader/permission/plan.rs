@@ -2,6 +2,7 @@
 
 use super::NumberedOption;
 use super::body::is_dashed_rule;
+use crate::model::PermissionPrompt;
 use crate::reader::common::trim_spaces;
 
 /// Match only the structurally proved Claude Code plan-approval forms so body
@@ -44,7 +45,7 @@ fn has_claude_plan_options(options: &[NumberedOption]) -> bool {
             || lower == "yes, manually approve edits"
             || lower == "yes, auto-accept edits"
             || lower == "no, keep planning"
-            || lower == "tell claude what to change"
+            || lower == PermissionPrompt::PLAN_CHANGE_LABEL
             || lower.starts_with("yes, clear context")
             || lower.starts_with("yes, and bypass permissions")
     })

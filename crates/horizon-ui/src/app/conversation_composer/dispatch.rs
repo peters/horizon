@@ -3,12 +3,12 @@
 
 use crate::conversation_composer::ComposerWidgetState;
 use egui::Context;
-use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, SUBMIT_ENTER_BYTES};
+use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, PermissionPrompt, SUBMIT_ENTER_BYTES};
 use horizon_core::PanelId;
 use horizon_core::sync::SyncInputDispatch;
 use horizon_core::{
-    InterruptDecision, OutgoingPanelAction, PanelAgentState, active_question, active_status_text,
-    classify_interrupt_like_action,
+    InterruptDecision, OutgoingPanelAction, PanelAgentState, PanelView, active_permission, active_question,
+    active_status_text, classify_interrupt_like_action,
 };
 use std::path::PathBuf;
 use std::time::Instant;
@@ -89,8 +89,25 @@ impl HorizonApp {
         if !files_are_local && let Some(draft) = draft {
             return self.send_mirrored_paste(write, draft);
         }
-        panel.write_input(write.bytes);
+        let prompt = active_permission(write.current_doc).filter(|prompt| {
+            matches!(write.action, ComposerAction::AnswerPermission { option } if prompt.choice_needs_terminal(*option))
+        });
+        if !prompt.is_some_and(PermissionPrompt::cursor_is_in_plan_change) {
+            panel.write_input(write.bytes);
+        }
+        if let (Some(_), Some(ctx)) = (prompt, ctx) {
+            self.show_terminal_view(ctx, write.panel_id);
+        }
         true
+    }
+
+    /// Show the terminal of the panel, with the keyboard in it.
+    pub(super) fn show_terminal_view(&mut self, ctx: &Context, panel_id: PanelId) {
+        if let Some(panel) = self.board.panel_mut(panel_id) {
+            panel.set_view(PanelView::Terminal);
+        }
+        self.sync_composer_focus_for_view(ctx, panel_id, PanelView::Terminal);
+        ctx.request_repaint();
     }
 
     /// Send the answer of a question card on a mirrored panel with the name of its question. The home can then refuse
