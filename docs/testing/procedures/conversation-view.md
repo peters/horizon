@@ -4647,6 +4647,43 @@ board for the run before and the run after.
      text into a spreadsheet.
      Result: the cells and rows are the same as in the reply.
 
+- **CV-260** Press text at the end while new text arrives (`CONV-260`). Use a
+  test receiver that prints a short paragraph each second, and go to the end of
+  the transcript.
+
+  1. Press the primary button on a word in the middle of the view and hold it.
+     Wait until the receiver prints 10 paragraphs.
+     Result: the word stays below the pointer, and no text moves.
+  2. Drag to the end of the same line and release the button. Copy.
+     Result: the view goes to the newest paragraph. The clipboard has the text
+     of that line.
+  3. Do step 1 again. Then turn the wheel up during the press and release the
+     button.
+     Result: the view stays at the place that you scrolled to.
+  4. Go to the end. Press the primary button in the message field and hold it
+     while the receiver prints 3 paragraphs.
+     Result: the transcript shows each new paragraph.
+  5. Move the canvas, set its zoom to 50 %, and do step 1 again.
+     Result: the word stays below the pointer, and no text moves.
+
+- **CV-261** Drag a selection past an edge (`CONV-261`). Use a synthetic reply
+  of 60 short paragraphs, and scroll to its middle.
+
+  1. Drag from a paragraph to a place just below the lower edge of the
+     transcript. Hold the button and do not move the pointer.
+     Result: the transcript scrolls down. The new paragraphs show the selection.
+  2. Move the pointer 100 points further down.
+     Result: the transcript scrolls faster.
+  3. Move the pointer back into the transcript.
+     Result: the scroll stops.
+  4. Move the pointer below the lower edge again. Hold it there until the
+     transcript is at its end, and release the button. Copy.
+     Result: the clipboard has all the paragraphs from the first place to the
+     end.
+  5. Do steps 1 to 4 with the upper edge.
+     Result: the transcript scrolls to its start. The clipboard has all the
+     paragraphs from the start to the first place.
+
 - **CV-262** Replace the conversation that has a selection (`CONV-262`). Use
   Linux and a test receiver that records its input bytes. Use a synthetic
   session with one prompt and two short paragraphs.

@@ -80,6 +80,38 @@ impl ConversationView {
             content_pad_y,
             metrics.scroll_pad_top,
         );
+        self.scroll_to_dragged_selection(ui, viewport_height, content_pad_y, metrics);
+    }
+
+    /// Scroll while a person drags a selection past the upper or lower edge.
+    fn scroll_to_dragged_selection(
+        &mut self,
+        ui: &Ui,
+        viewport_height: f32,
+        content_pad_y: f32,
+        metrics: &ConversationMetrics,
+    ) {
+        let Some(step) = selection::edge_scroll_step(ui, self.text_view(), metrics.body_line_height) else {
+            return;
+        };
+        let list = &mut self.virtual_list;
+        if list.scroll_held_end(step)
+            || list.scroll_by_page_anchor(
+                step,
+                viewport_height,
+                viewport_height,
+                content_pad_y,
+                metrics.scroll_pad_top,
+                metrics.tail_threshold,
+            )
+        {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The transcript that owns a selection.
+    fn text_view(&self) -> egui::Id {
+        egui::Id::unique(("horizon_conv_text", self.id_salt))
     }
 
     fn paint_find_marks(
@@ -194,9 +226,9 @@ impl ConversationView {
             },
         );
 
-        let scroll_area_id = scroll_out.inner.id;
-        self.last_scroll_area_id = Some(scroll_area_id);
-        let actual_content_height = scroll_out.inner.content_size.y;
+        self.last_scroll_area_id = Some(scroll_out.inner.id);
+        let painted_height = scroll_out.inner.content_size.y;
+        let actual_content_height = self.virtual_list.height_to_end(painted_height, content_pad_y);
         self.paint_find_marks(
             ui,
             scroll_rect,
@@ -206,7 +238,7 @@ impl ConversationView {
         );
         let scrollbar_interacted = options.pointer_interactive
             && (self.virtual_list.is_animating() || self.virtual_list.applied_scroll_to_bottom_this_frame())
-            && vertical_scrollbar_interacted(ui, scroll_area_id);
+            && vertical_scrollbar_interacted(ui, scroll_out.inner.id);
 
         ScrollViewportPassOutput {
             visible_block_count,
@@ -255,10 +287,6 @@ impl ConversationView {
         horizon_core::copied_text(doc, range, options.lane_rows, |block| {
             self.is_tool_run_drawn_expanded(block, options.expand_tool_runs_by_default)
         })
-    }
-
-    fn text_view(&self) -> egui::Id {
-        egui::Id::unique(("horizon_conv_text", self.id_salt))
     }
 
     #[allow(clippy::too_many_arguments)]

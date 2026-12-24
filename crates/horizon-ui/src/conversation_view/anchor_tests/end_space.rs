@@ -1,6 +1,7 @@
 //! A conversation that gets shorter at its end does not pull the text down.
 
-use egui::{Context, Event, Modifiers, PointerButton, Pos2, Vec2};
+use egui::emath::TSTransform;
+use egui::{Context, Event, LayerId, Modifiers, PointerButton, Pos2, Vec2};
 use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Node};
 
 use crate::test_egui::with_theme;
@@ -63,6 +64,13 @@ impl Follower {
 
     fn slack(&self) -> f32 {
         self.view.virtual_list.tail_slack()
+    }
+
+    /// Distance from the view to the end of the last message, without the free space.
+    fn distance_to_end(&self) -> f32 {
+        let layout = self.view.last_layout();
+        let end = layout.actual_content_height - self.slack() - layout.scroll_rect.height();
+        end.max(0.0) - self.view.scroll_offset_y()
     }
 }
 
@@ -439,4 +447,165 @@ fn only_a_cut_reply_loses_the_text_at_the_end() {
         let cut = doc_with_script(lines, "The pier is ready now.", 3);
         assert!(follower.view.loses_tail_text(&cut), "{lines} of 140 lines are left");
     }
+}
+
+/// A view at the end of `doc` in which the person holds the button down on a visible line after a
+/// short drag. Returns the line, its place and the pointer.
+fn follower_with_press(id: u64, doc: &ConversationDocument) -> (Follower, String, f32, Pos2) {
+    follower_with_press_in_layer(id, doc, TSTransform::IDENTITY)
+}
+
+/// The same in a panel that the canvas moves and zooms. The places are window positions.
+fn follower_with_press_in_layer(
+    id: u64,
+    doc: &ConversationDocument,
+    layer: TSTransform,
+) -> (Follower, String, f32, Pos2) {
+    let mut follower = Follower::new(id);
+    follower.ctx.set_transform_layer(LayerId::background(), layer);
+    follower.show(doc);
+    let shown = follower.show(doc);
+    let text_area = layer.mul_rect(follower.view.last_layout().scroll_rect);
+    let (_, tag, y) = pick_visible_marker(&shown.shapes, doc, text_area);
+    let row = find_text_rect(&shown.shapes, &tag).expect("the text is on the screen");
+    let from = row.min + Vec2::new(2.0, 6.0);
+    let to = from + Vec2::new(40.0, 0.0);
+    follower.events = vec![Event::PointerMoved(from), press(from, true)];
+    follower.show(doc);
+    follower.events = vec![Event::PointerMoved(to)];
+    follower.show(doc);
+    (follower, tag, y, to)
+}
+
+#[test]
+fn new_text_at_the_end_does_not_move_a_line_that_a_person_presses() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let (mut follower, tag, y, pointer) = follower_with_press(1401, &doc_with_end(30, 4, 1));
+    for step in 1_u8..=10 {
+        let doc = doc_with_end(30, 4 + 3 * usize::from(step), 1 + u64::from(step));
+        let shown = follower.show(&doc);
+        let now = find_text_y(&shown.shapes, &tag).expect("the pressed line is on the screen");
+        assert_exact_y(now, y, &format!("new text, step {step}"));
+        assert!(shown.output.is_at_bottom, "the view still follows the end");
+    }
+    let last = doc_with_end(30, 34, 11);
+    let options = follower.options();
+    let size = follower.size();
+    let Follower { ctx, clock, view, .. } = &mut follower;
+    assert_idle_zero_repaints(ctx, clock, size, view, &last, options, "while the button is down");
+
+    // The release belongs to the text of the frame before it. Then the view shows the end.
+    follower.events = vec![press(pointer, false)];
+    let shown = follower.show(&last);
+    let now = find_text_y(&shown.shapes, &tag).expect("the pressed line is on the screen");
+    assert_exact_y(now, y, "the frame of the release");
+    assert!(shown.repaint_delay.is_zero(), "the next frame goes to the end");
+    let shown = follower.show(&last);
+    let left = follower.distance_to_end();
+    assert!(shown.output.is_at_bottom && left.abs() < 1.5, "{left} points are left");
+}
+
+#[test]
+fn a_press_holds_a_conversation_that_grows_out_of_the_view() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let (mut follower, tag, y, pointer) = follower_with_press(1403, &doc_with_end(2, 1, 1));
+    for step in 1_u8..=5 {
+        let doc = doc_with_end(2, 10 * usize::from(step), 1 + u64::from(step));
+        let shown = follower.show(&doc);
+        let now = find_text_y(&shown.shapes, &tag).expect("the pressed line is on the screen");
+        assert_exact_y(now, y, &format!("new text, step {step}"));
+    }
+    let last = doc_with_end(2, 50, 6);
+    follower.events = vec![press(pointer, false)];
+    follower.show(&last);
+    follower.show(&last);
+    let left = follower.distance_to_end();
+    assert!(
+        left.abs() < 1.5 && follower.view.scroll_offset_y() > 0.0,
+        "{left} points are left"
+    );
+}
+
+#[test]
+fn a_press_outside_the_text_does_not_hold_the_end() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut follower = Follower::new(1405);
+    follower.composer = 100.0;
+    let doc = doc_with_end(30, 4, 1);
+    follower.show(&doc);
+    follower.show(&doc);
+    let composer = Pos2::new(SIZE.x * 0.5, SIZE.y - 50.0);
+    follower.events = vec![Event::PointerMoved(composer), press(composer, true)];
+    follower.show(&doc);
+    follower.show(&doc_with_end(30, 14, 2));
+    let left = follower.distance_to_end();
+    assert!(left.abs() < 1.5, "{left} points of new text are below the view");
+}
+
+#[test]
+fn a_person_who_scrolls_up_during_a_press_stays_there_after_the_release() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let (mut follower, _, _, pointer) = follower_with_press(1407, &doc_with_end(30, 4, 1));
+    let doc = doc_with_end(30, 24, 2);
+    follower.show(&doc);
+    follower.view.set_scroll_offset_y(200.0);
+    let shown = follower.show(&doc);
+    assert!(!shown.output.is_at_bottom);
+    follower.events = vec![press(pointer, false)];
+    follower.show(&doc);
+    let shown = follower.show(&doc);
+    assert!(!shown.output.is_at_bottom);
+    assert!((follower.view.scroll_offset_y() - 200.0).abs() < 1.0);
+}
+
+#[test]
+fn a_drag_past_the_lower_edge_goes_to_the_new_text_below_a_held_end() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let (mut follower, tag, _, pointer) = follower_with_press(1409, &doc_with_end(30, 4, 1));
+    let doc = doc_with_end(30, 24, 2);
+    let mut last = follower.show(&doc);
+    let mut y = find_text_y(&last.shapes, &tag).expect("the pressed line is on the screen");
+    let hidden = -follower.slack();
+    assert!(hidden > 100.0, "the new text is below the view: {hidden}");
+    follower.events = vec![Event::PointerMoved(Pos2::new(pointer.x, SIZE.y + 30.0))];
+    follower.show(&doc);
+    for _ in 0..200 {
+        last = follower.show(&doc);
+        if let Some(now) = find_text_y(&last.shapes, &tag) {
+            assert!(now <= y + 0.01, "the text goes up in small steps: {y} to {now}");
+            y = now;
+        }
+        if follower.slack() >= 0.0 {
+            break;
+        }
+    }
+    let left = follower.distance_to_end();
+    assert!(last.output.is_at_bottom && left.abs() < 1.5, "{left} points are left");
+    follower.show(&doc);
+    let options = follower.options();
+    let size = follower.size();
+    let Follower { ctx, clock, view, .. } = &mut follower;
+    assert_idle_zero_repaints(ctx, clock, size, view, &doc, options, "a drag below the end");
+}
+
+#[test]
+fn a_press_in_a_moved_and_zoomed_panel_holds_its_line_and_scrolls_past_the_edge() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    // No window position of this panel is in the rectangle that the view has in its layer.
+    let layer = TSTransform::new(Vec2::new(1000.0, 600.0), 0.5);
+    let (mut follower, tag, y, pointer) = follower_with_press_in_layer(1411, &doc_with_end(30, 4, 1), layer);
+    let doc = doc_with_end(30, 24, 2);
+    let shown = follower.show(&doc);
+    let now = find_text_y(&shown.shapes, &tag).expect("the pressed line is on the screen");
+    assert_exact_y(now, y, "new text in a moved panel");
+    assert!(follower.slack() < -100.0, "the new text is below the view");
+
+    let below = layer * Pos2::new(0.0, SIZE.y + 30.0);
+    follower.events = vec![Event::PointerMoved(Pos2::new(pointer.x, below.y))];
+    follower.show(&doc);
+    for _ in 0..200 {
+        follower.show(&doc);
+    }
+    let left = follower.distance_to_end();
+    assert!(left.abs() < 1.5, "{left} points are left");
 }

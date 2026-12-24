@@ -14,7 +14,9 @@ use super::super::{
     CapturedWrites, HorizonApp, add_capturing_panel, app_with_flag, click_at, frame, key_press, key_release,
     take_writes, wait_for_conversation, wait_for_doc,
 };
-use super::{copy_event_forwards_ctrl_c, find_clipped_text, has_selected_text, platform_copy_events, pointer_button};
+use super::{
+    copied_text, copy_event_forwards_ctrl_c, find_clipped_text, has_selected_text, platform_copy_events, pointer_button,
+};
 use crate::input::FrameKeyEvent;
 
 const STATUS_ROW: &str = "\u{273d} Checking the buoys\u{2026} (esc to interrupt)\r\n";
@@ -227,16 +229,7 @@ impl Stage {
             let native = vec![FrameKeyEvent::plain_ctrl_c()];
             self.app.frame_keyboard_events.insert(ViewportId::ROOT, native);
         }
-        let output = self.frame(events);
-        let copied = output
-            .platform_output
-            .commands
-            .iter()
-            .filter_map(|command| match command {
-                egui::OutputCommand::CopyText(text) => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<String>();
+        let copied = copied_text(&self.frame(events));
         (copied, take_writes(&self.writes))
     }
 }

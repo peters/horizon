@@ -46,6 +46,28 @@ pub(super) fn change_document(
     });
 }
 
+/// Frame time in which a drag past an edge scrolls one step. A step is the number of lines to the
+/// pointer, at most [`EDGE_SCROLL_MAX_LINES`]. The Terminal view has the same speed.
+const EDGE_SCROLL_SECONDS: f32 = 0.016;
+const EDGE_SCROLL_MAX_LINES: f32 = 5.0;
+/// A slow frame does not scroll further than this frame time.
+const EDGE_SCROLL_MAX_FRAME_SECONDS: f32 = 0.1;
+
+/// Distance that a drag past the edge of `view` scrolls in this frame. Positive goes to the end.
+pub(super) fn edge_scroll_step(ui: &Ui, view: Id, line_height: f32) -> Option<f32> {
+    let past_edge = with_window(ui.ctx(), |window| {
+        let chosen = window.chosen.as_ref().filter(|chosen| chosen.view == view)?;
+        (chosen.held && chosen.past_edge.abs() > 0.0).then_some(chosen.past_edge)
+    })?;
+    let (is_down, frame_time) = ui.input(|input| (input.pointer.primary_down(), input.stable_dt));
+    if !is_down || line_height <= 0.0 {
+        return None;
+    }
+    let lines = (past_edge.abs() / line_height).ceil().min(EDGE_SCROLL_MAX_LINES);
+    let steps = frame_time.min(EDGE_SCROLL_MAX_FRAME_SECONDS) / EDGE_SCROLL_SECONDS;
+    Some(past_edge.signum() * lines * line_height * steps)
+}
+
 /// Start the pass of the transcript `view`.
 pub(super) fn begin_view(ui: &Ui, view: Id) {
     let button_active = ui.input(|input| input.pointer.primary_down() || input.pointer.primary_pressed());
@@ -91,9 +113,9 @@ pub(super) fn continue_run(ui: &Ui) {
 /// End the pass that [`begin_view`] started. `text_of` gives the text of a range of the document.
 pub(super) fn finish_view(ui: &Ui, text_of: impl Fn(Range<TextPoint>) -> String) {
     let clip = ui.clip_rect();
-    let pointer = pointer_in_layer(ui)
-        .filter(|_| clip.is_positive())
-        .map(|pos| clip.clamp(pos));
+    let pointer = pointer_in_layer(ui).filter(|_| clip.is_positive());
+    let past_edge = pointer.map_or(0.0, |pos| pos.y - pos.y.clamp(clip.top(), clip.bottom()));
+    let pointer = pointer.map(|pos| clip.clamp(pos));
     let (down, dragged, copies) = ui.input(|input| {
         (
             input.pointer.primary_down(),
@@ -129,6 +151,12 @@ pub(super) fn finish_view(ui: &Ui, text_of: impl Fn(Range<TextPoint>) -> String)
             {
                 chosen.head = head;
                 // The labels of this pass still show the last range.
+                ui.ctx().request_repaint();
+            }
+            let past_edge = if down && dragged { past_edge } else { 0.0 };
+            let last = std::mem::replace(&mut chosen.past_edge, past_edge);
+            if (past_edge - last).abs() > 0.0 {
+                // The next frame takes the first step.
                 ui.ctx().request_repaint();
             }
             chosen.held = down;
@@ -234,6 +262,8 @@ struct Chosen {
     unit: Unit,
     /// The pointer still moves the head.
     held: bool,
+    /// Distance of the pointer above (negative) or below the text area.
+    past_edge: f32,
     /// The person typed or sent text after the selection, so it ends when it goes out of view.
     outdated: bool,
     /// What the person selected, from the document of that moment.
@@ -400,6 +430,7 @@ impl Window {
             unit,
             // A drag on a touch screen scrolls.
             held: draggable,
+            past_edge: 0.0,
             outdated: false,
             text: None,
         });
