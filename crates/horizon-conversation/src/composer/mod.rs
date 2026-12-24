@@ -21,7 +21,7 @@ pub use bytes::{
 pub use commands::{
     SlashCommand, filter_slash_commands, is_slash_command, model_command_for_agent, slash_commands_for_agent,
 };
-pub use history::PromptHistory;
+pub use history::{HistoryStep, PromptHistory};
 
 /// Centralized size and count bounds for the conversation composer.
 pub struct ComposerLimits;
@@ -1173,11 +1173,44 @@ mod tests {
 
         let newest = format!("prompt {}", ComposerLimits::MAX_HISTORY_ENTRIES + 4);
         let prev = format!("prompt {}", ComposerLimits::MAX_HISTORY_ENTRIES + 3);
-        assert_eq!(history.step_prev("draft in progress"), Some(newest.as_str()));
-        assert_eq!(history.step_prev("ignored"), Some(prev.as_str()));
-        assert_eq!(history.step_next(), Some(newest.as_str()));
-        assert_eq!(history.step_next(), Some("draft in progress"));
+        assert_eq!(history.step_prev("draft in progress", Some(5)), Some(newest.as_str()));
+        assert_eq!(history.step_prev(&newest, Some(9)), Some(prev.as_str()));
+        assert_eq!(
+            history.step_next(&prev),
+            Some(HistoryStep {
+                text: newest.clone(),
+                caret: None,
+            })
+        );
+        assert_eq!(
+            history.step_next(&newest),
+            Some(HistoryStep {
+                text: "draft in progress".to_owned(),
+                caret: Some(5),
+            })
+        );
         assert!(!history.is_navigating());
+        assert_eq!(history.step_next("draft in progress"), None);
+    }
+
+    #[test]
+    fn a_draft_stays_in_the_history_when_the_recalled_prompt_is_edited_or_sent() {
+        let mut edited = PromptHistory::new();
+        edited.push("first");
+        assert_eq!(edited.step_prev("long draft", None), Some("first"));
+        assert_eq!(edited.step_next("firstx"), None, "Down only moves the caret");
+        assert_eq!(edited.step_prev("firstx", None), Some("long draft"));
+        assert_eq!(
+            edited.step_next("long draft").map(|step| step.text).as_deref(),
+            Some("firstx")
+        );
+
+        let mut sent = PromptHistory::new();
+        sent.push("first");
+        assert_eq!(sent.step_prev("long draft", None), Some("first"));
+        sent.push("first");
+        assert_eq!(sent.step_prev("", None), Some("first"));
+        assert_eq!(sent.step_prev("first", None), Some("long draft"));
     }
 
     #[test]
@@ -1275,7 +1308,7 @@ mod tests {
         assert_eq!(history.len(), 1);
 
         let oversized_current = "日".repeat(100_000);
-        assert_eq!(history.step_prev(&oversized_current), None);
+        assert_eq!(history.step_prev(&oversized_current, None), None);
         assert!(!history.is_navigating());
     }
 }

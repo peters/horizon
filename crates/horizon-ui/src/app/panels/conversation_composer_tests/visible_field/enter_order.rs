@@ -66,6 +66,41 @@ fn text_and_enter_of_one_frame_send_the_complete_message() {
 }
 
 #[test]
+fn an_empty_preedit_does_not_hold_enter_back() {
+    // Wayland repeats an empty preedit after the caret moves, also without a composition.
+    let preedit = || {
+        Event::Ime(egui::ImeEvent::Preedit {
+            text: String::new(),
+            active_range_chars: None,
+        })
+    };
+    let enter = || key_press(Key::Enter, Modifiers::NONE);
+    for events in [vec![enter()], vec![preedit(), enter()], vec![enter(), preedit()]] {
+        let shown = format!("{events:?}");
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let (id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            IDLE_CLAUDE_TRANSCRIPT,
+            [40.0, 40.0],
+            [760.0, 560.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, id);
+        let _ = frame(&ctx, &mut app, vec![]);
+        let _ = frame(&ctx, &mut app, vec![text("tide")]);
+        let _ = frame(&ctx, &mut app, vec![]);
+        let mut input = super::super::raw_input(super::super::VIEWPORT, None);
+        input.events = events;
+        eframe::App::raw_input_hook(&mut app, &ctx, &mut input);
+        let _ = super::super::run_app_frame_with_input(&ctx, &mut app, input);
+        let _ = frame(&ctx, &mut app, vec![]);
+        let form = &app.panel_render_caches.conversation_composers[&id];
+        assert_eq!(form.submit_error(), None, "{shown}");
+        assert_eq!(take_writes(&writes), [b"\x1b[200~tide\x1b[201~".to_vec()], "{shown}");
+    }
+}
+
+#[test]
 fn typing_after_a_refused_command_continues_after_the_kept_text() {
     let (_temp, ctx, mut app) = app_with_flag(true);
     let (id, writes) = add_capturing_panel(

@@ -31,6 +31,7 @@
 mod attachments;
 mod card_space;
 mod card_text;
+mod caret_rows;
 mod choice_confirm;
 pub(crate) mod copy_owner;
 pub(crate) mod delivery;
@@ -52,6 +53,7 @@ mod recovery;
 mod short_panel;
 mod slash_popup;
 mod space_order;
+mod submit;
 #[cfg(test)]
 mod tests;
 mod tray_line;
@@ -60,8 +62,8 @@ mod unsent;
 
 use egui::{Id, Margin, Rect, Ui};
 use horizon_conversation::{
-    AgentKind, AgentState, ComposerAction, ComposerAttachment, ComposerDraft, ComposerError, ImageAttachmentData,
-    PermissionPrompt, PromptHistory, Question,
+    AgentKind, AgentState, ComposerAction, ComposerAttachment, ComposerDraft, ImageAttachmentData, PermissionPrompt,
+    PromptHistory, Question,
 };
 use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{
@@ -95,6 +97,9 @@ use self::paint::{COMPOSER_MARGIN, SECTION_GAP};
 pub use self::recovery::RecoveryStash;
 use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 use self::slash_popup::{SlashPopupState, slash_popup_blocked};
+use self::submit::clear_error_if_valid;
+#[cfg(test)]
+pub(crate) use self::submit::commit_submit;
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ComposerInlineRefusal {
     message: String,
@@ -127,6 +132,8 @@ pub struct ComposerWidgetState {
     last_panel_state: Option<PanelAgentState>,
     /// The app put a draft back. The editor has the caret of the empty field.
     caret_to_end: bool,
+    /// Another draft came into the field, so the undo steps are not its own.
+    draft_replaced: bool,
     /// Clear stale send refusals when a model switch ends.
     last_model_change_pending: bool,
     /// Text and attachments to restore if a submit aborts before all writes finish.
@@ -210,6 +217,7 @@ impl ComposerWidgetState {
             submit_error: None,
             last_panel_state: None,
             caret_to_end: false,
+            draft_replaced: false,
             last_model_change_pending: false,
             last_submitted_draft: None,
             deliveries: delivery::Deliveries::new(),
@@ -424,12 +432,12 @@ impl ComposerWidgetState {
     }
 
     fn apply_recovery_event(&mut self, event: RecoveryEvent) {
-        let was_empty = self.draft.is_empty();
+        let replaces = self.draft.is_empty() || matches!(event, RecoveryEvent::Swap);
         let draft = std::mem::take(&mut self.draft);
         let stash = std::mem::take(&mut self.recovery_stash);
         let outcome = transition_recovery(RecoveryState { draft, stash }, event);
-        self.caret_to_end |= was_empty;
         self.draft = outcome.state.draft;
+        self.draft_replaced |= replaces && !self.draft.is_empty();
         self.recovery_stash = outcome.state.stash;
         for entry in outcome.push_history {
             self.history.push(entry);
@@ -883,6 +891,7 @@ fn show_with_editor(
         enabled,
         was_focused,
         picker_was_open,
+        frame_layout,
         &mut output,
     );
 
@@ -944,46 +953,6 @@ fn show_with_editor(
     output.model_picker_active = picker_was_open || state.model_picker.is_open();
     finalize_composer_frame(ui, state, props, text_edit_id, enabled, &mut output);
     output
-}
-
-pub(super) fn commit_submit(state: &mut ComposerWidgetState, actions: &mut Vec<ComposerAction>) {
-    // Refuse before moving attachments or putting a draft in prompt history.
-    if let Some(hold) = state.submit_hold {
-        if let Some(panel_state) = state.last_panel_state {
-            state.set_send_refusal(hold.message(), panel_state);
-        }
-        return;
-    }
-    if state.submit_pending || actions.iter().any(|a| matches!(a, ComposerAction::Submit { .. })) {
-        if let Some(panel_state) = state.last_panel_state {
-            state.set_send_refusal(ComposerError::SubmitInProgress.to_string(), panel_state);
-        }
-        return;
-    }
-    let snapshot = state.draft.clone();
-    match state.draft.try_take_submit_action() {
-        Ok(action) => {
-            if let ComposerAction::Submit { ref text, .. } = action {
-                state.apply_recovery_event(RecoveryEvent::Send {
-                    submitted_text: text.clone(),
-                });
-            }
-            state.clear_submit_error();
-            state.last_submitted_draft = Some(snapshot);
-            actions.push(action);
-        }
-        Err(err) => {
-            if !state.draft.is_empty() || err != ComposerError::EmptySubmission {
-                state.set_submit_error(err.to_string());
-            }
-        }
-    }
-}
-
-pub(super) fn clear_error_if_valid(state: &mut ComposerWidgetState) {
-    if state.draft.is_empty() || state.draft.validate_submit().is_ok() {
-        state.clear_submit_error();
-    }
 }
 
 /// Minimum composer reservation needed on a short panel so the action row is not clipped.

@@ -6,7 +6,7 @@
 //! repaints.
 
 use egui::{
-    Align, CornerRadius, Event, FontId, Id, Key, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
+    Align, CornerRadius, Event, FontId, Id, Key, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use horizon_conversation::{AgentKind, ComposerDraft, SlashCommand, filter_slash_commands};
 
@@ -36,6 +36,8 @@ const CMD_COL_WIDTH: f32 = 118.0;
 #[derive(Clone, Debug, Default)]
 pub(super) struct SlashPopupState {
     pub(super) selected_index: usize,
+    /// The next frame scrolls the list to the selected row.
+    reveal_selected: bool,
     pub(super) dismissed_text: Option<String>,
     cached_kind: Option<AgentKind>,
     cached_draft: String,
@@ -51,6 +53,7 @@ impl SlashPopupState {
     pub(super) const fn new() -> Self {
         Self {
             selected_index: 0,
+            reveal_selected: false,
             dismissed_text: None,
             cached_kind: None,
             cached_draft: String::new(),
@@ -93,6 +96,7 @@ impl SlashPopupState {
         self.cached_draft.clear();
         self.cached_draft.push_str(draft_text);
         self.cache_valid = true;
+        self.reveal_selected = true;
         #[cfg(test)]
         {
             self.rebuild_count += 1;
@@ -184,11 +188,13 @@ pub(super) fn handle_slash_popup_keys(
                 } else {
                     slash.selected_index - 1
                 };
+                slash.reveal_selected = true;
                 handled = true;
             }
             Key::ArrowDown => {
                 consume_key_event(ctx, key);
                 slash.selected_index = (slash.selected_index + 1) % command_count;
+                slash.reveal_selected = true;
                 handled = true;
             }
             Key::Enter | Key::Tab => {
@@ -218,10 +224,10 @@ pub(super) fn show_floating_slash_popup(
     ui: &mut Ui,
     id_salt: Id,
     composer_rect: Rect,
-    commands: &[SlashCommand],
-    selected_index: &mut usize,
+    slash: &mut SlashPopupState,
     enabled: bool,
 ) -> Option<SlashCommand> {
+    let commands = slash.commands();
     if commands.is_empty() {
         return None;
     }
@@ -253,7 +259,7 @@ pub(super) fn show_floating_slash_popup(
         UiBuilder::new()
             .max_rect(popup_rect)
             .layout(Layout::top_down(Align::Min)),
-        |ui| show_slash_popup(ui, id_salt, commands, selected_index, max_h, enabled),
+        |ui| show_slash_popup(ui, id_salt, slash, max_h, enabled),
     )
     .inner
 }
@@ -262,14 +268,15 @@ pub(super) fn show_floating_slash_popup(
 fn show_slash_popup(
     ui: &mut Ui,
     id_salt: Id,
-    commands: &[SlashCommand],
-    selected_index: &mut usize,
+    slash: &mut SlashPopupState,
     max_height: f32,
     enabled: bool,
 ) -> Option<SlashCommand> {
-    if commands.is_empty() {
-        return None;
-    }
+    let commands = &slash.cached_commands;
+    let selected_index = &mut slash.selected_index;
+    let reveal_selected = std::mem::take(&mut slash.reveal_selected);
+    // A list that opens or scrolls under a resting pointer keeps the row of the keyboard.
+    let pointer_moved = ui.input(|input| input.pointer.delta() != Vec2::ZERO);
     let mut chosen = None;
     let frame = egui::Frame::new()
         .fill(theme::PANEL_BG())
@@ -291,8 +298,11 @@ fn show_slash_popup(
                     vec2(ui.available_width(), ROW_HEIGHT),
                     if enabled { Sense::click() } else { Sense::hover() },
                 );
-                if enabled && response.hovered() {
+                if enabled && pointer_moved && response.hovered() {
                     *selected_index = idx;
+                }
+                if needs_scroll && reveal_selected && is_selected {
+                    ui.scroll_to_rect(rect, None);
                 }
                 if ui.is_rect_visible(rect) {
                     let fill = if is_selected {
@@ -342,6 +352,7 @@ fn show_slash_popup(
             egui::ScrollArea::vertical()
                 .id_salt((id_salt, "slash_popup_scroll"))
                 .max_height(max_height.max(ROW_HEIGHT))
+                .animated(false)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     paint_rows(ui);

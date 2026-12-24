@@ -824,7 +824,6 @@ pub(super) fn show_multiline_field(
     let font_id = FontId::proportional(field_text.size);
     let layout = frame_layout.field;
 
-    let previous_len = state.draft.text.len();
     let mut truncated = false;
     let mut changed = false;
 
@@ -894,9 +893,6 @@ pub(super) fn show_multiline_field(
         });
 
     state.height.record_rendered(frame_layout);
-    if changed && state.draft.text.len() != previous_len {
-        state.history.reset_navigation();
-    }
     if truncated {
         state.set_submit_error(format!(
             "draft length exceeds limit of {} bytes; extra text was not inserted",
@@ -958,7 +954,7 @@ pub(super) fn settle_composer_height_after_frame(
     }
 }
 
-fn draft_layout_job(
+pub(super) fn draft_layout_job(
     text: &str,
     font_id: &FontId,
     line_height: f32,

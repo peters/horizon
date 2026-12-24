@@ -3235,7 +3235,10 @@ The conversation view has a text field below the conversation.
   what the message holds. This rule does not apply while the field gets the
   focus, while a paste is on its way, in a frame with text from an input
   method, or with an empty draft when the panel cannot take a message.
-  There a plain Enter in the frame of an edit still sends nothing. If the
+  There a plain Enter in the frame of an edit still sends nothing. Some
+  platforms send an empty composition text when no composition is active.
+  The editor does nothing with it, so the composer removes it first and it
+  does not hold Enter back (`CONV-276`). If the
   field loses the keyboard first, the waiting text goes into the draft and
   the waiting Enter is dropped. The field that stays docked under the
   terminal has the same order. It also takes the keys that wait from the
@@ -3274,9 +3277,35 @@ The conversation view has a text field below the conversation.
   cannot recover pictures or distinguish identical messages.
   **Swap drafts** brings back the oldest draft and keeps the current
   one at the end of the list. **Restore draft** fills an empty field.
-  While drafts remain, Up on the first line and Down on the last line
+  While drafts remain, Up on the first row and Down on the last row
   move between whole drafts in place of text history. Resume ordinary
   history when the last saved draft returns to an empty field.
+  **Up, Down and the prompt history.** Up opens the history only from the
+  first row of the draft that the field shows, and Down goes to a newer
+  prompt only from the last row. A long line that wraps has more than one
+  row. Earlier, the composer counted line breaks, so Up in the middle of a
+  long paragraph put an old prompt in place of the draft. Now the composer
+  measures the rows with the layout of the field, and only in a frame with
+  Up or Down (`conversation_composer/caret_rows.rs`). The first Up keeps the
+  draft and its caret, and Down after the newest prompt puts both back. If
+  the person changes or sends the recalled prompt, the draft that was kept
+  becomes the newest prompt of the history, so Up finds it (`CONV-272`).
+  Limits: the history holds text and no files, so the files stay with the
+  field. The composer finds the row before it applies the text of the same
+  frame.
+  **Undo stays in one message.** A send and a change of draft clear the undo
+  steps of the field. Earlier, Undo after a send put the sent text back, and
+  Enter then sent it a second time. A step in the history keeps the undo
+  steps (`CONV-273`).
+  **The caret after the composer changes the text.** The `/` button and
+  **Swap into draft** put the caret at the end of the new text. The next
+  character then continues the command or the draft (`CONV-274`).
+  **Keys and pointer in the lists.** In the command list, a pointer that does
+  not move does not select a row. Without this rule, a list that opens below
+  a pointer at rest takes the selection back after each arrow key. A row that
+  an arrow key selects comes into view in the command list and in the model
+  list, because Enter uses that row. Only the frame of the key moves the
+  list, so the wheel can still move it (`CONV-275`).
   Pressing Enter with a history key or releasing Send after a draft
   switch cannot submit either message.
   Wait for pending pictures and file size checks before switching.

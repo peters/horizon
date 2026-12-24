@@ -584,3 +584,61 @@ fn escape_stops_behind_the_waiting_card_and_enter_still_sends() {
         }
     }
 }
+
+#[test]
+fn typing_after_a_swap_continues_at_the_end_of_the_new_draft() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let props = ComposerProps::new("swap_caret");
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let text = |value: &str| RawInput {
+        events: vec![Event::Text(value.to_owned())],
+        ..RawInput::default()
+    };
+    let _ = run_frame(&ctx, text("ab"), &mut state, &props);
+    state.recover_stopped_prompt("a long stopped message".to_owned(), None);
+    assert_eq!(state.draft.text, "ab");
+    state.swap_stashed_stopped_draft();
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert_eq!(state.draft.text, "a long stopped message");
+    let _ = run_frame(&ctx, text("x"), &mut state, &props);
+    assert_eq!(state.draft.text, "a long stopped messagex");
+}
+
+#[test]
+fn undo_after_a_swap_does_not_bring_the_other_draft_back() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let props = ComposerProps::new("swap_undo");
+    let frame = |state: &mut ComposerWidgetState, time: f64, events: Vec<Event>| {
+        let input = RawInput {
+            time: Some(time),
+            events,
+            ..RawInput::default()
+        };
+        let _ = run_frame(&ctx, input, state, &props);
+    };
+    frame(&mut state, 0.0, vec![]);
+    frame(&mut state, 0.1, vec![]);
+    frame(&mut state, 0.2, vec![Event::Text("my draft".into())]);
+    frame(&mut state, 1.5, vec![]);
+    frame(&mut state, 3.0, vec![]);
+    state.recover_stopped_prompt("a stopped message".to_owned(), None);
+    state.swap_stashed_stopped_draft();
+    frame(&mut state, 3.1, vec![]);
+    let undo = Event::Key {
+        key: Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::CTRL | Modifiers::COMMAND,
+    };
+    frame(&mut state, 3.2, vec![undo]);
+    frame(&mut state, 3.3, vec![]);
+    assert_eq!(state.draft.text, "a stopped message");
+    assert_eq!(
+        state.stashed_stopped_draft().map(|draft| draft.text.as_str()),
+        Some("my draft")
+    );
+}

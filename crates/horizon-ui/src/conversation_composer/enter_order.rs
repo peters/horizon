@@ -9,7 +9,7 @@
 //! suggestion, the arrow keys. After text these keys belong to that text, so
 //! they also wait until the draft holds it.
 
-use egui::{Event, Key, Modifiers};
+use egui::{Event, ImeEvent, Key, Modifiers};
 use horizon_conversation::{PermissionPrompt, Question};
 
 use super::ComposerWidgetState;
@@ -210,6 +210,19 @@ impl EnterOrder {
 }
 
 impl ComposerWidgetState {
+    /// Some platforms send an empty preedit while no composition is active. The
+    /// editor ignores it, so it must not hold Enter back as an edit does.
+    pub(crate) fn drop_idle_preedit(&self, events: &mut Vec<Event>) {
+        let empty = |event: &Event| matches!(event, Event::Ime(ImeEvent::Preedit { text, .. }) if text.is_empty());
+        let idle = !self.ime_composing
+            && events
+                .iter()
+                .all(|event| !matches!(event, Event::Ime(_)) || empty(event));
+        if idle {
+            events.retain(|event| !empty(event));
+        }
+    }
+
     /// The field lost the keyboard before the waiting keys had their frame.
     /// Keep their text in the draft and drop their Enter.
     pub(crate) fn keep_waiting_text(&mut self) {
@@ -378,5 +391,30 @@ mod tests {
         let typed = [key(Key::Num7), text("7"), key(Key::Num1), text("1")];
         let (now, later) = after_text(&typed, card);
         assert_eq!((&now[..], &later[..]), typed.split_at(2));
+    }
+
+    #[test]
+    fn an_empty_preedit_that_ends_a_composition_stays() {
+        let preedit = |value: &str| {
+            Event::Ime(ImeEvent::Preedit {
+                text: value.to_owned(),
+                active_range_chars: None,
+            })
+        };
+        let mut state = ComposerWidgetState::new();
+        let dropped = |state: &ComposerWidgetState, mut events: Vec<Event>| {
+            state.drop_idle_preedit(&mut events);
+            events
+        };
+        let idle = vec![preedit(""), enter(Modifiers::NONE)];
+        assert_eq!(dropped(&state, idle.clone()), [enter(Modifiers::NONE)]);
+        let ends = vec![
+            preedit("ti"),
+            preedit(""),
+            Event::Ime(ImeEvent::Commit("春".to_owned())),
+        ];
+        assert_eq!(dropped(&state, ends.clone()), ends);
+        state.ime_composing = true;
+        assert_eq!(dropped(&state, idle.clone()), idle);
     }
 }

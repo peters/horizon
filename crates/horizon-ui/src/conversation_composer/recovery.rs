@@ -333,8 +333,10 @@ mod tests {
     fn all_history_entries(history: &PromptHistory) -> Vec<String> {
         let mut clone = history.clone();
         let mut out = Vec::new();
-        while let Some(entry) = clone.step_prev("") {
-            out.push(entry.to_owned());
+        let mut shown = String::new();
+        while let Some(entry) = clone.step_prev(&shown, None) {
+            shown = entry.to_owned();
+            out.push(shown.clone());
         }
         out
     }
