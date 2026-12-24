@@ -10,7 +10,9 @@ testing, both as a standalone CLI and in-process inside the away
 apply the same nine profiles (`clean`, `mid-haul`, `long-haul`, `satellite`,
 `lossy-mobile`, `blackout`, `train`, `weak-cell`, `geo-satellite`) through Linux `tc netem`. The files live in
 `crates/horizon-netsim/src/lib.rs`, `crates/horizon-netsim/src/profile.rs`,
-`crates/horizon-netsim/src/model.rs`, `crates/horizon-netsim/src/proxy.rs`,
+`crates/horizon-netsim/src/model.rs`, `crates/horizon-netsim/src/path.rs`,
+`crates/horizon-netsim/src/tcp.rs`, `crates/horizon-netsim/src/tcp/`,
+`crates/horizon-netsim/src/proxy.rs`,
 `crates/horizon-netsim/src/proxy/`, `crates/horizon-netsim/src/control.rs`,
 `crates/horizon-netsim/src/main.rs`,
 `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
@@ -26,7 +28,8 @@ untrusted until validated.
 - **The proxy forwards bytes opaquely and parses nothing.** `LinkProxy` never
   parses HTTP, WebSocket, or protobuf frames. It copies byte chunks between
   each accepted client socket and its configured target socket while applying
-  delay, jitter, RTO stalls, rate limits, and periodic gaps.
+  delay, jitter, loss, rate limits, and periodic gaps. A loss is a time in the
+  model of a TCP sender. The proxy never discards a byte of a live connection.
 - **The listener binds to loopback by default and caps connections.**
   `DEFAULT_LISTEN_ADDR` is `127.0.0.1:18787`, and `ProxyConfig::for_target`
   binds `127.0.0.1:0`. If the operator passes a non-loopback `--listen`

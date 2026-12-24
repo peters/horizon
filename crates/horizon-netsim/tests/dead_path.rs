@@ -112,7 +112,10 @@ fn a_freeze_of_five_seconds_keeps_all_bytes_in_order() {
     assert_silent(&server);
     assert_silent(&client);
 
+    // The senders try again 0.2, 0.6, 1.4, 3.0 and 6.2 s after the first time.
     proxy.unfreeze();
+    assert_silent(&server);
+    clock.advance(Duration::from_millis(1_200));
     let mut received = vec![0; sent.len()];
     (&server).read_exact(&mut received).expect("held bytes");
     assert!(received == sent, "the held bytes changed or lost their order");
@@ -149,10 +152,9 @@ fn a_client_that_gave_up_in_a_freeze_never_reaches_the_target() {
     let (proxy, target) = start_proxy(ProfileName::Clean.profile());
     proxy.freeze();
     drop(TcpStream::connect(proxy.local_addr()).expect("connect"));
-    wait_until("the waiting connection", || proxy.connection_counts().live == 1);
     std::thread::sleep(SILENCE);
-    proxy.unfreeze();
     wait_until("the end of the connection", || proxy.connection_counts().live == 0);
+    proxy.unfreeze();
 
     let (client, server) = open_pair(&proxy, &target);
     assert_carries(&client, &server, b"second");
@@ -220,7 +222,7 @@ fn a_sever_closes_a_connection_whose_receiver_does_not_read() {
 #[test]
 fn a_new_profile_changes_open_and_new_connections() {
     let slow = NetworkProfile {
-        delay_ms: 60_000,
+        delay_ms: 1_000,
         ..ProfileName::Clean.profile()
     };
     let (proxy, target) = start_proxy(ProfileName::Clean.profile());

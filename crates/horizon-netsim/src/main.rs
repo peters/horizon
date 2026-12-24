@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_netsim::{
-    DEFAULT_LISTEN_ADDR, DEFAULT_SEED, Direction, LinkProxy, NetSimError, ProfileName, ProxyConfig, answer_line,
-    format_profile_table,
+    DEFAULT_LISTEN_ADDR, DEFAULT_SEED, Direction, LinkProxy, MODEL_VERSION, NetSimError, ProfileName, ProxyConfig,
+    answer_line, format_profile_table,
 };
 
 const DEFAULT_STATS_SECS: u64 = 10;
@@ -44,12 +44,12 @@ Options:
   -h, --help             Show this help
 
 Commands on standard input, one per line, each with one answer line (ok ... or error ...):
-  freeze                 Stop all bytes; no connection closes, and a new one waits
-  unfreeze               Let all held bytes pass, in order
+  freeze                 Lose every packet; no connection closes, and a new one waits
+  unfreeze               Let packets pass; held bytes follow at the next try of their sender
   strand                 Make the present connections silent for ever; new ones work
   sever                  Close the connections that are not stranded
   stats                  Report the counters and the state of the link
-  profile <name>         Use this profile for the data that enters from now on"
+  profile <name>         Use this profile for the packets that leave from now on"
 }
 
 fn run(args: &[String]) -> Result<(), NetSimError> {
@@ -179,7 +179,7 @@ fn run_proxy(args: &[String]) -> Result<(), NetSimError> {
         );
     }
     println!(
-        "horizon-netsim: listening on {bound} -> {target_addr} profile={} seed={seed}",
+        "horizon-netsim: listening on {bound} -> {target_addr} profile={} seed={seed} model={MODEL_VERSION}",
         profile_name.as_str()
     );
 

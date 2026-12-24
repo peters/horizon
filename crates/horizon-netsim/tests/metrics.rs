@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_netsim::{
-    Clock, DelayHistogram, Direction, DirectionMeasurement, DirectionShaper, GapSchedule, LinkMeasurements,
+    ChunkDecision, Clock, DelayHistogram, Direction, DirectionMeasurement, GapSchedule, GapWindow, LinkMeasurements,
     LinkMetrics, LinkMetricsGuard, LinkProxy, LinkStateSnapshot, NetworkProfile, ProfileName, ProxyConfig, SeededRng,
 };
 
@@ -53,15 +53,26 @@ fn attach_gap(clock: Arc<dyn Clock>, gap: Option<GapSchedule>) -> (Arc<LinkMetri
     (metrics, guard)
 }
 
-fn fixed_profile(delay_ms: u64, loss_permille: u16, gap: Option<GapSchedule>) -> NetworkProfile {
+fn fixed_profile(delay_ms: u64, gap: Option<GapSchedule>) -> NetworkProfile {
     NetworkProfile {
         name: ProfileName::Clean,
         delay_ms,
         jitter_ms: 0,
-        loss_permille,
+        loss_permille: 0,
         rate_down_kbit: None,
         rate_up_kbit: None,
         gap,
+    }
+}
+
+/// Data that waited from `sent_ms` to `arrival_ms`.
+const fn arrival(sent_ms: u64, arrival_ms: u64) -> ChunkDecision {
+    ChunkDecision {
+        depart_ns: ms(arrival_ms),
+        applied_delay_ms: arrival_ms - sent_ms,
+        stalled: false,
+        entered_new_gap: false,
+        gap_window: None,
     }
 }
 
@@ -77,30 +88,20 @@ where
 }
 
 #[test]
-fn rate_limited_future_gap_never_drops_earlier_window_or_counts_future() {
+fn a_decision_about_a_future_gap_never_drops_an_earlier_window_or_counts_the_future() {
     // Reported case: gap 0 is [30 s, 35 s), gap 1 is [65 s, 70 s).
-    // A rate-limited up direction schedules a large burst at t = 29 s whose departure lands
-    // inside [65 s, 70 s) before the down direction sees [30 s, 35 s).
+    // Data of the up direction from t = 29 s arrives after gap 1, before the down direction sees gap 0.
     let gap = GapSchedule::new(30_000, 5_000);
-    let mut profile = fixed_profile(100, 0, Some(gap));
-    profile.rate_up_kbit = Some(10); // 1,250 bytes/s -> 64 KiB takes ~38 s past 16 KiB burst.
-
     let clock = Arc::new(SteppedClock::new(0));
     let (metrics, guard) = attach_gap(Arc::clone(&clock) as Arc<dyn Clock>, Some(gap));
-    let mut up = DirectionShaper::new(profile, Direction::Up, 1, Some(gap));
-    let mut down = DirectionShaper::new(profile, Direction::Down, 1, Some(gap));
-
-    // At t = 29 s, up schedules chunks whose departure lands in [65 s, 70 s) -> pushed to 70 s.
-    let mut up_decisions = Vec::new();
-    for _ in 0..4 {
-        up_decisions.push(up.schedule_chunk(ms(29_000), 16_384, false));
-    }
-    let last_up = *up_decisions.last().expect("up decision");
-    assert_eq!(
-        last_up.depart_ns,
-        ms(70_000),
-        "rate-limited burst must land in [65s, 70s)"
-    );
+    let up = ChunkDecision {
+        entered_new_gap: true,
+        gap_window: Some(GapWindow {
+            start_ns: ms(65_000),
+            end_ns: ms(70_000),
+        }),
+        ..arrival(29_000, 70_000)
+    };
 
     // At t = 29 s, NO blackout has elapsed yet and nothing has been delivered yet.
     let at_29s = metrics.snapshot_at(ms(29_000));
@@ -111,19 +112,14 @@ fn rate_limited_future_gap_never_drops_earlier_window_or_counts_future() {
     assert_eq!(at_29s.up.frames_forwarded, 0);
 
     // Down sees [30 s, 35 s) at t = 31 s and delivers at t = 35 s.
-    let down_d = down.schedule_chunk(ms(31_000), 64, false);
-    assert_eq!(down_d.depart_ns, ms(35_000));
-    guard.record_delivered_at(Direction::Down, 64, down_d, down_d.depart_ns);
+    guard.record_delivered_at(Direction::Down, 64, arrival(31_000, 35_000), ms(35_000));
 
     let at_35s = metrics.snapshot_at(ms(35_000));
     assert_eq!(at_35s.blackout_count, 1);
     assert_eq!(at_35s.blackout_total_ms, 5_000);
     assert!(!at_35s.blackout_in_progress);
 
-    // Deliver the rate-limited up chunks at their actual departure times.
-    for d in up_decisions {
-        guard.record_delivered_at(Direction::Up, 16_384, d, d.depart_ns);
-    }
+    guard.record_delivered_at(Direction::Up, 16_384, up, up.depart_ns);
 
     // At t = 70 s, BOTH [30 s, 35 s) and [65 s, 70 s) have elapsed -> 2 windows, 10,000 ms.
     let at_70s = metrics.snapshot_at(ms(70_000));
@@ -397,7 +393,10 @@ fn run_property_trial(rng: &mut SeededRng, trial: u64) {
         g_idle.set_gap_schedule_at(gap, ms(start_ms));
     }
 
-    let mut shapers = build_random_shapers(rng, trial, &segments, &g_traffic);
+    let connections = rng.next_bounded(6);
+    for _ in 0..connections {
+        g_traffic.record_connection();
+    }
     let mut epoch_ms = 0u64;
     if rng.next_bounded(2) == 0 {
         let reset_ms = rng.next_bounded(horizon_ms);
@@ -407,54 +406,17 @@ fn run_property_trial(rng: &mut SeededRng, trial: u64) {
         epoch_ms = reset_ms;
     }
 
-    if !shapers.is_empty() {
-        let num_chunks = rng.next_bounded(40);
-        for _ in 0..num_chunks {
-            let idx = usize::try_from(rng.next_bounded(shapers.len() as u64)).unwrap_or(0);
-            let arrival_ms = epoch_ms + rng.next_bounded(horizon_ms.saturating_sub(epoch_ms).max(1));
+    if connections > 0 {
+        for _ in 0..rng.next_bounded(40) {
+            let direction = [Direction::Up, Direction::Down][usize::from(rng.next_bounded(2) == 0)];
+            let sent_ms = epoch_ms + rng.next_bounded(horizon_ms.saturating_sub(epoch_ms).max(1));
+            let decision = arrival(sent_ms, sent_ms + rng.next_bounded(5_000));
             let bytes = 64 + rng.next_bounded(16_384);
-            let (dir, shaper) = &mut shapers[idx];
-            let d = shaper.schedule_chunk(ms(arrival_ms), bytes, true);
-            g_traffic.record_delivered_at(*dir, bytes, d, d.depart_ns);
+            g_traffic.record_delivered_at(direction, bytes, decision, decision.depart_ns);
         }
     }
 
     assert_random_reads(rng, &segments, &m_traffic, &m_idle, epoch_ms, horizon_ms, 10, trial);
-}
-
-fn build_random_shapers(
-    rng: &mut SeededRng,
-    trial: u64,
-    segments: &[(u64, Option<GapSchedule>)],
-    g_traffic: &LinkMetricsGuard,
-) -> Vec<(Direction, DirectionShaper)> {
-    let num_conns = rng.next_bounded(6);
-    let num_segs = segments.len() as u64;
-    let mut shapers = Vec::new();
-    for conn in 0..num_conns {
-        g_traffic.record_connection();
-        let seg_gap = segments[usize::try_from(rng.next_bounded(num_segs)).unwrap_or(0)].1;
-        let mut prof = fixed_profile(
-            rng.next_bounded(200),
-            u16::try_from(rng.next_bounded(200)).unwrap_or(0),
-            seg_gap,
-        );
-        if rng.next_bounded(2) == 0 {
-            prof.rate_up_kbit = Some(10 + rng.next_bounded(500));
-        }
-        if rng.next_bounded(2) == 0 {
-            prof.rate_down_kbit = Some(10 + rng.next_bounded(500));
-        }
-        shapers.push((
-            Direction::Up,
-            DirectionShaper::new(prof, Direction::Up, trial * 31 + conn, seg_gap),
-        ));
-        shapers.push((
-            Direction::Down,
-            DirectionShaper::new(prof, Direction::Down, trial * 31 + conn, seg_gap),
-        ));
-    }
-    shapers
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -502,8 +464,8 @@ fn traffic_counters_are_recorded_at_delivery_time_never_at_scheduling_time() {
     let clock = Arc::new(SteppedClock::new(0));
     let metrics = Arc::new(LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>));
 
-    // 200 ms fixed delay, 100% loss (400 ms RTO -> 600 ms total delay).
-    let profile = fixed_profile(200, 1_000, None);
+    // 200 ms fixed delay: the connection setup takes 400 ms, then the data arrives 200 ms later.
+    let profile = fixed_profile(200, None);
     let proxy = LinkProxy::start(ProxyConfig::for_target(server.addr, profile).with_metrics(Arc::clone(&metrics)))
         .expect("start proxy");
 
@@ -511,7 +473,7 @@ fn traffic_counters_are_recorded_at_delivery_time_never_at_scheduling_time() {
     client.set_nodelay(true).expect("nodelay");
     client.write_all(&[0xABu8; 64]).expect("send");
 
-    // Wait until the proxy reader has scheduled the chunk at t = 0 (depart_ns = 600 ms).
+    // Wait until the proxy reader has the chunk at t = 0, which arrives at 600 ms.
     wait_until("chunk scheduled", || proxy.scheduled_chunks() == 1);
 
     // At t = 0 (and t = 599 ms), the chunk is queued in flight: ZERO traffic counters may have moved.
@@ -521,9 +483,7 @@ fn traffic_counters_are_recorded_at_delivery_time_never_at_scheduling_time() {
     assert_eq!(in_flight.up, DirectionMeasurement::default());
     assert_eq!(in_flight.down, DirectionMeasurement::default());
     assert_eq!(in_flight.first_frame_after_reconnect_ms, None);
-    let stats_in_flight = proxy.stats();
-    assert_eq!(stats_in_flight.bytes_up, 0);
-    assert_eq!(stats_in_flight.stalls_up, 0);
+    assert_eq!(proxy.stats().bytes_up, 0);
 
     // Advance to t = 600 ms -> up chunk delivers!
     clock.set_ms(600);
@@ -531,21 +491,18 @@ fn traffic_counters_are_recorded_at_delivery_time_never_at_scheduling_time() {
     let after_up = metrics.snapshot();
     assert_eq!(after_up.up.bytes_forwarded, 64);
     assert_eq!(after_up.up.frames_forwarded, 1);
-    assert_eq!(after_up.up.frames_dropped_by_loss, 1);
     assert_eq!(after_up.up.frames_delayed, 1);
     assert_eq!(after_up.up.delay_max_ms, 600);
     assert_eq!(after_up.first_frame_after_reconnect_ms, Some(600));
-    assert_eq!(proxy.stats().stalls_up, 1);
 
-    // Wait for echo reply to be scheduled at t = 600 ms (depart_ns = 1_200 ms), then shut down
-    // the proxy BEFORE t = 1_200 ms: the undelivered down chunk must NEVER be counted.
+    // The echo reply starts at t = 600 ms and arrives at 800 ms. Shut down the proxy before: the undelivered down chunk must NEVER be counted.
     wait_until("down chunk scheduled", || proxy.scheduled_chunks() == 2);
     assert_eq!(metrics.snapshot().down, DirectionMeasurement::default());
     proxy.shutdown();
     clock.set_ms(2_000);
     std::thread::sleep(Duration::from_millis(10));
     assert_eq!(metrics.snapshot().down, DirectionMeasurement::default());
-    assert_eq!(proxy.stats().stalls_down, 0);
+    assert_eq!(proxy.stats().bytes_down, 0);
 }
 
 #[test]
@@ -595,23 +552,13 @@ fn elapsed_ms_reconnects_and_first_frame_stay_consistent_across_blackout_scenari
 fn delay_percentiles_and_direction_counters_reflect_delivered_chunks_only() {
     let clock = Arc::new(SteppedClock::new(0));
     let gap = GapSchedule::new(30_000, 5_000);
-    let profile = fixed_profile(20, 0, Some(gap));
     let (metrics, guard) = attach_gap(Arc::clone(&clock) as Arc<dyn Clock>, Some(gap));
 
-    let mut up = DirectionShaper::new(profile, Direction::Up, 1, Some(gap));
-    let mut down = DirectionShaper::new(profile, Direction::Down, 1, Some(gap));
-
-    let up_first = up.schedule_chunk(ms(1_000), 64, true);
-    let down_first = down.schedule_chunk(ms(1_000), 96, true);
-    let up_second = up.schedule_chunk(ms(31_000), 64, true); // 4_000 ms delay
-    let up_third = up.schedule_chunk(ms(32_000), 64, true); // 3_000 ms delay
-    let down_second = down.schedule_chunk(ms(31_000), 96, true); // 4_000 ms delay
-
-    for (d, bytes) in [(up_first, 64), (up_second, 64), (up_third, 64)] {
-        guard.record_delivered_at(Direction::Up, bytes, d, d.depart_ns);
+    for (sent_ms, arrival_ms) in [(1_000, 1_020), (31_000, 35_000), (32_000, 35_000)] {
+        guard.record_delivered_at(Direction::Up, 64, arrival(sent_ms, arrival_ms), ms(arrival_ms));
     }
-    for (d, bytes) in [(down_first, 96), (down_second, 96)] {
-        guard.record_delivered_at(Direction::Down, bytes, d, d.depart_ns);
+    for (sent_ms, arrival_ms) in [(1_000, 1_020), (31_000, 35_000)] {
+        guard.record_delivered_at(Direction::Down, 96, arrival(sent_ms, arrival_ms), ms(arrival_ms));
     }
 
     let expected_up = DelayHistogram::new();
@@ -648,10 +595,6 @@ struct EchoServer {
 
 impl EchoServer {
     fn start() -> Self {
-        Self::start_with_req_size(64)
-    }
-
-    fn start_with_req_size(req_size: usize) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind upstream");
         let addr = listener.local_addr().expect("upstream addr");
         listener.set_nonblocking(true).expect("nonblocking");
@@ -665,7 +608,7 @@ impl EchoServer {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_nodelay(true);
                         workers.push(std::thread::spawn(move || {
-                            let mut req = vec![0u8; req_size];
+                            let mut req = [0u8; 64];
                             let reply = [0x5Au8; 96];
                             while stream.read_exact(&mut req).is_ok() {
                                 if stream.write_all(&reply).is_err() || stream.flush().is_err() {
@@ -701,287 +644,137 @@ impl Drop for EchoServer {
     }
 }
 
-fn run_step1_script(upstream_addr: std::net::SocketAddr, clock: &SteppedClock, metrics: &Arc<LinkMetrics>) {
-    // Step 1: 100 ms fixed delay, 0% loss, 10 s open / 5 s gap -> gap 0 is [10_000, 15_000).
-    let step1_profile = fixed_profile(100, 0, Some(GapSchedule::new(10_000, 5_000)));
-    let proxy1 =
-        LinkProxy::start(ProxyConfig::for_target(upstream_addr, step1_profile).with_metrics(Arc::clone(metrics)))
-            .expect("start proxy1");
-
-    // Exchange 1: Conn 1 in open window at t = 0 ms.
-    let mut c1 = TcpStream::connect(proxy1.local_addr()).expect("connect c1");
-    c1.set_nodelay(true).expect("nodelay c1");
-    c1.write_all(&[1u8; 64]).expect("c1 send 1");
-    wait_until("ex1 up queued", || proxy1.scheduled_chunks() == 1);
-    assert_eq!(
-        metrics.snapshot().up.frames_delayed,
-        0,
-        "must not count at scheduling time"
-    );
-    clock.set_ms(100);
-    wait_until("ex1 up delivered and down queued", || {
-        metrics.snapshot().up.frames_forwarded == 1 && proxy1.scheduled_chunks() == 2
-    });
-    assert_eq!(
-        metrics.snapshot().down.frames_delayed,
-        0,
-        "must not count at scheduling time"
-    );
-    clock.set_ms(200);
-    let mut reply = [0u8; 96];
-    c1.read_exact(&mut reply).expect("c1 recv 1");
-    wait_until("ex1 down delivered", || metrics.snapshot().down.frames_forwarded == 1);
-
-    // Exchange 2 & 3: Conn 1 and Conn 2 both send inside gap 0 [10_000, 15_000).
-    clock.set_ms(11_000);
-    c1.write_all(&[2u8; 64]).expect("c1 send 2");
-    wait_until("ex2 up queued", || proxy1.scheduled_chunks() == 3);
-    // Mid-window read at 11 s: 1_000 ms elapsed in [10s, 15s), in progress = true.
-    let mid_gap0 = metrics.snapshot();
-    assert_eq!(mid_gap0.blackout_count, 1);
-    assert_eq!(mid_gap0.blackout_total_ms, 1_000);
-    assert!(mid_gap0.blackout_in_progress);
-    assert_eq!(mid_gap0.up.frames_delayed, 1);
-
-    clock.set_ms(12_000);
-    let mut c2 = TcpStream::connect(proxy1.local_addr()).expect("connect c2");
-    c2.set_nodelay(true).expect("nodelay c2");
-    wait_until("c2 accepted", || metrics.snapshot().reconnects_seen == 1);
-    c2.write_all(&[3u8; 64]).expect("c2 send 1");
-    wait_until("ex3 up queued", || proxy1.scheduled_chunks() == 4);
-
-    // Release gap 0 at t = 15_000 ms; both connections forward up at 15_000 and down at 15_100.
-    clock.set_ms(15_000);
-    wait_until("ex2+3 up delivered and down queued", || {
-        metrics.snapshot().up.frames_forwarded == 3 && proxy1.scheduled_chunks() == 6
-    });
-    clock.set_ms(15_100);
-    c1.read_exact(&mut reply).expect("c1 recv 2");
-    c2.read_exact(&mut reply).expect("c2 recv 1");
-    wait_until("ex2+3 down delivered", || metrics.snapshot().down.frames_forwarded == 3);
+/// A client that sends requests of 64 bytes to an [`EchoServer`] through a proxy.
+struct Client<'a> {
+    socket: TcpStream,
+    proxy: &'a LinkProxy,
 }
 
-fn run_step2_phase1(
-    upstream_addr: std::net::SocketAddr,
-    step2_profile: NetworkProfile,
-    clock: &SteppedClock,
-    metrics: &Arc<LinkMetrics>,
-) -> (LinkProxy, TcpStream) {
-    clock.set_ms(20_000);
-    let proxy2 =
-        LinkProxy::start(ProxyConfig::for_target(upstream_addr, step2_profile).with_metrics(Arc::clone(metrics)))
-            .expect("start proxy2");
+impl<'a> Client<'a> {
+    fn connect(proxy: &'a LinkProxy) -> Self {
+        let socket = TcpStream::connect(proxy.local_addr()).expect("connect");
+        socket.set_nodelay(true).expect("nodelay");
+        Self { socket, proxy }
+    }
 
-    // Exchange 4: Conn 3 sends 64 bytes inside step 2's gap [22_000, 24_000) at t = 22_500 ms.
-    clock.set_ms(22_500);
-    let mut c3 = TcpStream::connect(proxy2.local_addr()).expect("connect c3");
-    c3.set_nodelay(true).expect("nodelay c3");
-    wait_until("c3 accepted", || metrics.snapshot().reconnects_seen == 2);
-    c3.write_all(&[4u8; 64]).expect("c3 send 1");
-    wait_until("ex4 up queued", || proxy2.scheduled_chunks() == 1);
+    fn send(&mut self) {
+        let queued = self.proxy.scheduled_chunks();
+        self.socket.write_all(&[1; 64]).expect("send");
+        wait_until("the proxy has the request", || {
+            self.proxy.scheduled_chunks() == queued + 1
+        });
+    }
 
-    clock.set_ms(24_000);
-    wait_until("ex4 up delivered and down queued", || {
-        metrics.snapshot().up.frames_forwarded == 4 && proxy2.scheduled_chunks() == 2
-    });
-    clock.set_ms(24_250);
-    let mut reply = [0u8; 96];
-    c3.read_exact(&mut reply).expect("c3 recv 1");
-    wait_until("all 4 exchanges forwarded", || {
-        let s = metrics.snapshot();
-        s.up.frames_forwarded == 4 && s.down.frames_forwarded == 4
-    });
+    /// Steps the clock to the arrival of the request and then to the arrival of its answer.
+    fn exchange(&mut self, clock: &SteppedClock, request_ms: u64, answer_ms: u64) {
+        let queued = self.proxy.scheduled_chunks();
+        let before = self.proxy.measurements();
+        clock.set_ms(request_ms - 1);
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(self.proxy.measurements().up, before.up, "early at {request_ms} ms");
+        clock.set_ms(request_ms);
+        wait_until("the proxy has the answer", || {
+            self.proxy.scheduled_chunks() == queued + 1
+        });
+        clock.set_ms(answer_ms);
+        self.socket.read_exact(&mut [0; 96]).expect("answer");
+        wait_until("the answer counts", || {
+            self.proxy.measurements().down.frames_forwarded == before.down.frames_forwarded + 1
+        });
+    }
+}
 
-    clock.set_ms(25_000);
-    let expected_phase1 = LinkMeasurements {
-        elapsed_ms: 25_000,
-        up: DirectionMeasurement {
-            bytes_forwarded: 4 * 64,
-            frames_forwarded: 4,
-            frames_dropped_by_loss: 1,
-            frames_delayed: 4,
-            delay_p50_ms: 1_540,
-            delay_p95_ms: 4_000,
-            delay_max_ms: 4_000,
-        },
-        down: DirectionMeasurement {
-            bytes_forwarded: 4 * 96,
-            frames_forwarded: 4,
-            frames_dropped_by_loss: 1,
-            frames_delayed: 4,
-            delay_p50_ms: 100,
-            delay_p95_ms: 250,
-            delay_max_ms: 250,
-        },
-        blackout_count: 2,
-        blackout_total_ms: 7_000,
-        blackout_in_progress: false,
-        reconnects_seen: 2,
-        first_frame_after_reconnect_ms: Some(24_000),
+fn counters(frames: u64, bytes: u64, delays_ms: &[u64]) -> DirectionMeasurement {
+    let delays = DelayHistogram::new();
+    for delay_ms in delays_ms {
+        delays.record(*delay_ms);
+    }
+    let (delay_p50_ms, delay_p95_ms, delay_max_ms) = delays.percentiles();
+    DirectionMeasurement {
+        bytes_forwarded: frames * bytes,
+        frames_forwarded: frames,
+        frames_dropped_by_loss: 0,
+        frames_delayed: frames,
+        delay_p50_ms,
+        delay_p95_ms,
+        delay_max_ms,
+    }
+}
+
+#[test]
+fn a_script_through_two_proxies_gives_the_calculated_measurements() {
+    let server = EchoServer::start();
+    let clock = Arc::new(SteppedClock::new(0));
+    let metrics = Arc::new(LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>));
+    let start = |profile| {
+        LinkProxy::start(ProxyConfig::for_target(server.addr, profile).with_metrics(Arc::clone(&metrics)))
+            .expect("start proxy")
     };
-    assert_eq!(proxy2.measurements(), expected_phase1);
-    (proxy2, c3)
-}
 
-fn run_step2_phase2_reset(proxy2: &LinkProxy, c3: &mut TcpStream, clock: &SteppedClock, metrics: &Arc<LinkMetrics>) {
-    // Phase 2: Reset at t = 34_500 ms inside step 2's gap [34_000, 36_000).
-    clock.set_ms(34_500);
+    // The first link is down from 10 to 15 s and from 25 to 30 s. It sends again after 400 ms.
+    let proxy = start(fixed_profile(100, Some(GapSchedule::new(10_000, 5_000))));
+    let mut first = Client::connect(&proxy);
+    first.send();
+    first.exchange(&clock, 300, 400);
+
+    // The request tries at 11.0, 11.4, 12.2, 13.8 and 17.0 s.
+    clock.set_ms(11_000);
+    first.send();
+    let in_gap = metrics.snapshot();
+    assert_eq!((in_gap.blackout_count, in_gap.blackout_total_ms), (1, 1_000));
+    assert!(in_gap.blackout_in_progress);
+    // The setup of another connection tries at 12, 13, 14 and 15 s.
+    clock.set_ms(12_000);
+    let mut second = Client::connect(&proxy);
+    second.send();
+    second.exchange(&clock, 15_300, 15_400);
+    first.exchange(&clock, 17_100, 17_200);
+    clock.set_ms(20_000);
+    assert_eq!(
+        proxy.measurements(),
+        LinkMeasurements {
+            elapsed_ms: 20_000,
+            up: counters(3, 64, &[300, 3_300, 6_100]),
+            down: counters(3, 96, &[100, 100, 100]),
+            blackout_count: 1,
+            blackout_total_ms: 5_000,
+            blackout_in_progress: false,
+            reconnects_seen: 1,
+            first_frame_after_reconnect_ms: Some(15_300),
+        }
+    );
+    drop((first, second));
+    drop(proxy);
+
+    // The second link sends again after 300 ms.
+    let proxy = start(fixed_profile(50, Some(GapSchedule::new(10_000, 5_000))));
+    let mut third = Client::connect(&proxy);
+    third.send();
+    third.exchange(&clock, 20_150, 20_200);
+    assert_eq!(proxy.measurements().reconnects_seen, 2);
+
+    // A reset in the gap starts a new measurement. The request tries at 26.0, 26.3, 26.9, 28.1
+    // and 30.5 s.
+    clock.set_ms(26_000);
     metrics.reset();
     assert_eq!(
-        proxy2.measurements(),
+        proxy.measurements(),
         LinkMeasurements {
             blackout_in_progress: true,
             ..LinkMeasurements::default()
         }
     );
-
-    c3.write_all(&[5u8; 64]).expect("c3 send 2");
-    wait_until("post-reset up queued", || proxy2.scheduled_chunks() == 3);
-    clock.set_ms(35_000);
-    let mid_post_reset = proxy2.measurements();
-    assert_eq!(mid_post_reset.elapsed_ms, 500);
-    assert_eq!(mid_post_reset.blackout_count, 1);
-    assert_eq!(mid_post_reset.blackout_total_ms, 500);
-    assert!(mid_post_reset.blackout_in_progress);
-    assert_eq!(mid_post_reset.up.frames_forwarded, 0);
-
-    clock.set_ms(36_000);
-    wait_until("post-reset up delivered and down queued", || {
-        metrics.snapshot().up.frames_forwarded == 1 && proxy2.scheduled_chunks() == 4
-    });
-    clock.set_ms(36_250);
-    let mut reply = [0u8; 96];
-    c3.read_exact(&mut reply).expect("c3 recv 2");
-    wait_until("post-reset forwarded", || {
-        let s = metrics.snapshot();
-        s.up.frames_forwarded == 1 && s.down.frames_forwarded == 1
-    });
-
-    let expected_phase2 = LinkMeasurements {
-        elapsed_ms: 1_750,
-        up: DirectionMeasurement {
-            bytes_forwarded: 64,
-            frames_forwarded: 1,
-            frames_dropped_by_loss: 1,
-            frames_delayed: 1,
-            delay_p50_ms: 1_500,
-            delay_p95_ms: 1_500,
-            delay_max_ms: 1_500,
-        },
-        down: DirectionMeasurement {
-            bytes_forwarded: 96,
-            frames_forwarded: 1,
-            frames_dropped_by_loss: 1,
-            frames_delayed: 1,
-            delay_p50_ms: 250,
-            delay_p95_ms: 250,
-            delay_max_ms: 250,
-        },
-        blackout_count: 1,
-        blackout_total_ms: 1_500,
-        blackout_in_progress: false,
-        reconnects_seen: 0,
-        first_frame_after_reconnect_ms: None,
-    };
-    assert_eq!(proxy2.measurements(), expected_phase2);
-}
-
-fn run_rate_limited_phase3_script(step2_profile: NetworkProfile, clock: &SteppedClock, metrics: &Arc<LinkMetrics>) {
-    // Phase 3: Rate-limited traffic on up (10 kbit/s = 1,250 B/s, 16,384 B burst) using a
-    // 12,800-byte request -> 96-byte ack server on the same shared LinkMetrics and clock.
-    let batch_len: usize = 12_800;
-    let batch_len_u64 = batch_len as u64;
-    let burst_server = EchoServer::start_with_req_size(batch_len);
-    let mut reply = [0u8; 96];
-
-    clock.set_ms(39_000);
-    let proxy3 =
-        LinkProxy::start(ProxyConfig::for_target(burst_server.addr, step2_profile).with_metrics(Arc::clone(metrics)))
-            .expect("start proxy3");
-    let mut c4 = TcpStream::connect(proxy3.local_addr()).expect("connect c4");
-    c4.set_nodelay(true).expect("nodelay c4");
-    wait_until("c4 accepted", || metrics.snapshot().reconnects_seen == 1);
-
-    c4.write_all(&vec![6u8; batch_len]).expect("c4 batch 1");
-    wait_until("batch 1 up queued", || proxy3.scheduled_bytes() == batch_len_u64);
-    clock.set_ms(39_250);
-    wait_until("batch 1 up delivered", || {
-        metrics.snapshot().up.bytes_forwarded == 64 + batch_len_u64
-    });
-    let up_frames_after_b1 = metrics.snapshot().up.frames_forwarded - 1;
-    wait_until("batch 1 ack queued on down", || {
-        proxy3.scheduled_chunks() == up_frames_after_b1 + 1
-    });
-    clock.set_ms(39_500);
-    c4.read_exact(&mut reply).expect("c4 recv batch 1 ack");
-    wait_until("batch 1 ack delivered", || {
-        metrics.snapshot().down.bytes_forwarded == 192
-    });
-
-    // Batch 2 at t = 39_500 ms (12,800 B): lands inside gap [46_000, 48_000) -> 48,000 ms.
-    let scheduled_before_b2 = proxy3.scheduled_bytes();
-    c4.write_all(&vec![7u8; batch_len]).expect("c4 batch 2");
-    wait_until("batch 2 up queued", || {
-        proxy3.scheduled_bytes() == scheduled_before_b2 + batch_len_u64
-    });
-
-    let at_39_5s = proxy3.measurements();
-    assert_eq!(at_39_5s.blackout_count, 1);
-    assert_eq!(at_39_5s.blackout_total_ms, 1_500);
-    assert!(!at_39_5s.blackout_in_progress);
-    assert_eq!(at_39_5s.up.bytes_forwarded, 64 + batch_len_u64);
-
-    clock.set_ms(47_000);
-    let at_47s = proxy3.measurements();
-    assert_eq!(at_47s.blackout_count, 2);
-    assert_eq!(at_47s.blackout_total_ms, 2_500);
-    assert!(at_47s.blackout_in_progress);
-
-    let expected_up_bytes = 64 + 2 * batch_len_u64;
-    clock.set_ms(48_000);
-    wait_until("batch 2 up delivered", || {
-        metrics.snapshot().up.bytes_forwarded == expected_up_bytes
-    });
-    let up_frames_after_b2 = metrics.snapshot().up.frames_forwarded - 1;
-    wait_until("batch 2 ack queued on down", || {
-        proxy3.scheduled_chunks() == up_frames_after_b2 + 2
-    });
-    clock.set_ms(48_250);
-    c4.read_exact(&mut reply).expect("c4 recv batch 2 ack");
-    wait_until("batch 2 ack delivered", || {
-        metrics.snapshot().down.bytes_forwarded == 288
-    });
-
-    clock.set_ms(49_000);
-    let at_49s = proxy3.measurements();
-    assert_eq!(at_49s.elapsed_ms, 14_500);
-    assert_eq!(at_49s.blackout_count, 2);
-    assert_eq!(at_49s.blackout_total_ms, 3_500);
-    assert!(!at_49s.blackout_in_progress);
-    assert_eq!(at_49s.up.bytes_forwarded, expected_up_bytes);
-    assert_eq!(at_49s.down.bytes_forwarded, 288);
-    assert_eq!(at_49s.reconnects_seen, 1);
-    assert_eq!(at_49s.first_frame_after_reconnect_ms, Some(4_750));
-    assert!(
-        at_49s.up.delay_max_ms >= 8_500,
-        "rate-limited batch pushed past [46s, 48s) must have >= 8.5s delay, got {}",
-        at_49s.up.delay_max_ms
+    third.send();
+    third.exchange(&clock, 30_550, 30_600);
+    assert_eq!(
+        proxy.measurements(),
+        LinkMeasurements {
+            elapsed_ms: 4_600,
+            up: counters(1, 64, &[4_550]),
+            down: counters(1, 96, &[50]),
+            blackout_count: 1,
+            blackout_total_ms: 4_000,
+            ..LinkMeasurements::default()
+        }
     );
-}
-
-#[test]
-fn end_to_end_scripted_stream_through_real_proxy_matches_independent_calculation() {
-    let server = EchoServer::start();
-    let clock = Arc::new(SteppedClock::new(0));
-    let metrics = Arc::new(LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>));
-
-    run_step1_script(server.addr, &clock, &metrics);
-
-    let mut step2_profile = fixed_profile(50, 1_000, Some(GapSchedule::new(10_000, 2_000)));
-    step2_profile.rate_up_kbit = Some(10);
-    let (proxy2, mut c3) = run_step2_phase1(server.addr, step2_profile, &clock, &metrics);
-    run_step2_phase2_reset(&proxy2, &mut c3, &clock, &metrics);
-    drop(c3);
-    drop(proxy2);
-    run_rate_limited_phase3_script(step2_profile, &clock, &metrics);
 }

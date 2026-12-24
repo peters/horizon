@@ -2,14 +2,15 @@
 
 use std::collections::HashMap;
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::connection::Connection;
 use super::{ConnectionCounts, LinkStats, ProxyConfig};
 use crate::NetSimError;
-use crate::model::{ChunkDecision, Clock, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot};
-use crate::profile::{Direction, GapSchedule, NetworkProfile};
+use crate::model::{ChunkDecision, Clock, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot, SeededRng};
+use crate::path::Conditions;
+use crate::profile::{Direction, NetworkProfile};
 
 #[derive(Default)]
 struct TrafficCounters {
@@ -23,11 +24,9 @@ struct TrafficCounters {
 
 /// Connections of the proxy, and the state that a new one starts with.
 struct Table {
-    profile: NetworkProfile,
-    gap: Option<GapSchedule>,
+    conditions: Conditions,
     blackout: bool,
     stopped: bool,
-    next_id: u64,
     connections: HashMap<u64, Arc<Connection>>,
 }
 
@@ -36,8 +35,6 @@ pub(super) struct Link {
     pub(super) metrics: LinkMetricsGuard,
     seed: u64,
     max_connections: usize,
-    stalls_enabled: AtomicBool,
-    frozen: AtomicBool,
     scheduled_chunks: AtomicU64,
     scheduled_bytes: AtomicU64,
     traffic: TrafficCounters,
@@ -57,17 +54,18 @@ impl Link {
             metrics,
             seed: config.seed,
             max_connections: config.max_connections.max(1),
-            stalls_enabled: AtomicBool::new(true),
-            frozen: AtomicBool::new(false),
             scheduled_chunks: AtomicU64::new(0),
             scheduled_bytes: AtomicU64::new(0),
             traffic: TrafficCounters::default(),
             table: Mutex::new(Table {
-                profile: config.profile,
-                gap: config.gap,
+                conditions: Conditions {
+                    profile: config.profile,
+                    gap: config.gap,
+                    frozen: false,
+                    losses: true,
+                },
                 blackout: false,
                 stopped: false,
-                next_id: 0,
                 connections: HashMap::new(),
             }),
         })
@@ -83,10 +81,10 @@ impl Link {
         if table.stopped || table.blackout || table.counts().live >= self.max_connections {
             return None;
         }
-        let id = table.next_id;
-        table.next_id += 1;
-        let seed = self.seed.wrapping_add(id.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let connection = Arc::new(Connection::new(client, table.profile, seed, table.gap));
+        // The number also counts the connections of earlier proxies with the same collector.
+        let id = self.metrics.next_connection_number();
+        let seed = self.seed ^ SeededRng::new(id).next_u64();
+        let connection = Arc::new(Connection::new(client, table.conditions, seed, self.clock.now_ns()));
         table.connections.insert(id, Arc::clone(&connection));
         Some((id, connection))
     }
@@ -100,15 +98,33 @@ impl Link {
         self.table().counts()
     }
 
-    pub(super) fn is_frozen(&self) -> bool {
-        self.frozen.load(Ordering::Acquire)
+    pub(super) fn conditions(&self) -> Conditions {
+        self.table().conditions
+    }
+
+    /// Changes the link for all connections and for each new one.
+    fn change(&self, change: impl FnOnce(&mut Conditions)) {
+        let mut table = self.table();
+        change(&mut table.conditions);
+        for connection in table.connections.values() {
+            connection.change(&self.clock, table.conditions);
+        }
     }
 
     pub(super) fn set_frozen(&self, frozen: bool) {
-        self.frozen.store(frozen, Ordering::Release);
-        for connection in self.table().connections.values() {
-            connection.wake();
-        }
+        self.change(|conditions| conditions.frozen = frozen);
+    }
+
+    pub(super) fn set_stalls_enabled(&self, enabled: bool) {
+        self.change(|conditions| conditions.losses = enabled);
+    }
+
+    pub(super) fn set_profile(&self, profile: NetworkProfile) {
+        self.change(|conditions| {
+            conditions.profile = profile;
+            conditions.gap = profile.gap;
+            self.metrics.set_gap_schedule(profile.gap);
+        });
     }
 
     pub(super) fn strand_all(&self) {
@@ -135,19 +151,6 @@ impl Link {
         }
     }
 
-    pub(super) fn set_profile(&self, profile: NetworkProfile) {
-        let mut table = self.table();
-        if table.stopped {
-            return;
-        }
-        table.profile = profile;
-        table.gap = profile.gap;
-        self.metrics.set_gap_schedule(profile.gap);
-        for connection in table.connections.values() {
-            connection.set_profile(profile, profile.gap);
-        }
-    }
-
     /// Refuses new connections and closes all sockets, also those of stranded connections.
     /// Returns `false` when the link was stopped before.
     pub(super) fn stop(&self) -> bool {
@@ -161,20 +164,8 @@ impl Link {
         true
     }
 
-    pub(super) fn profile(&self) -> NetworkProfile {
-        self.table().profile
-    }
-
     pub(super) fn is_stopped(&self) -> bool {
         self.table().stopped
-    }
-
-    pub(super) fn stalls_enabled(&self) -> bool {
-        self.stalls_enabled.load(Ordering::Relaxed)
-    }
-
-    pub(super) fn set_stalls_enabled(&self, enabled: bool) {
-        self.stalls_enabled.store(enabled, Ordering::Relaxed);
     }
 
     pub(super) fn record_open(&self) {
