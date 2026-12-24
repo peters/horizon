@@ -19,12 +19,15 @@ use horizon_sync_protocol::{
     InputStatus, PromptDecision, evaluate_node_input,
 };
 
+use self::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL};
 use super::{SessionCtx, send_payload};
 use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
+mod delayed_enter;
 mod message_guard;
 mod permission_guard;
+mod text_submit;
 mod waiting_questions;
 
 /// The longest time that a model change holds the input of its panel. A model change ends in about 40 seconds at
@@ -40,7 +43,7 @@ pub(super) const MAX_HELD_PER_PANEL: usize = 64;
 pub(super) const PASTE_ENTER_GRACE: Duration = Duration::from_millis(1_000);
 /// How long a refused paste can still pair with a part that the network held back. The clock of the sender must then
 /// put that part within [`PASTE_ENTER_GRACE`].
-const REFUSED_PASTE_KEPT: Duration = Duration::from_secs(30);
+const REFUSED_PASTE_KEPT: Duration = Duration::from_secs(60);
 const MAX_REFUSED_PASTES: usize = 256;
 pub(super) const HOLD_FULL_DETAIL: &str = "the home is changing the model of this agent; send again in a moment";
 
@@ -153,6 +156,8 @@ pub(super) struct HeldPanelInputs {
     deferred_board_actions: Vec<DeferredBoardAction>,
     /// Composer messages whose next part must still match the live screen.
     messages: message_guard::OpenMessages,
+    /// Texts that stand in an input field and wait for their Enter.
+    delayed_enters: Vec<DelayedEnter>,
 }
 
 impl HeldPanelInputs {
@@ -176,7 +181,7 @@ impl HeldPanelInputs {
         self.purge_expired_pastes(now);
         self.begin(key, &item.action, now);
         if let Some(BoardActionKind::SetAgentModel(change)) = &item.action.action
-            && self.active_pastes.contains_key(&change.panel_id)
+            && (self.active_pastes.contains_key(&change.panel_id) || self.waits_for_enter(&change.panel_id))
         {
             self.deferred_board_actions.push(DeferredBoardAction {
                 panel_id: change.panel_id.clone(),
@@ -250,6 +255,9 @@ impl HeldPanelInputs {
         self.purge_expired_pastes(now);
         let panel = input.target_panel_id.clone();
 
+        if self.passes_waiting_enter(&input) {
+            return Hold::Deliver(input);
+        }
         if self.release_ready.contains_key(&panel) {
             return self.enqueue_into_release_ready(&panel, input, now);
         }
@@ -356,10 +364,10 @@ impl HeldPanelInputs {
             .iter()
             .filter_map(|action| self.active_pastes.get(&action.panel_id).map(|p| p.expires_at))
             .min();
-        match (release_due, paste_due) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [release_due, paste_due, self.next_enter_look()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn enqueue_released(&mut self, released: Vec<HeldInput>, now: Instant) {
@@ -392,7 +400,7 @@ impl HeldPanelInputs {
     }
 
     fn is_panel_held(&self, panel: &str) -> bool {
-        self.switches.values().any(|(switching, _)| switching == panel)
+        self.waits_for_enter(panel) || self.switches.values().any(|(switching, _)| switching == panel)
     }
 
     fn panel_queued_len(&self, panel: &str) -> usize {
@@ -401,7 +409,8 @@ impl HeldPanelInputs {
 
     fn is_duplicate(&self, panel: &str, input: &ClientInput) -> bool {
         let same = |h: &HeldInput| h.input.device_id == input.device_id && h.input.input_seq == input.input_seq;
-        self.held.get(panel).is_some_and(|q| q.iter().any(same))
+        self.is_waiting_for_enter(input)
+            || self.held.get(panel).is_some_and(|q| q.iter().any(same))
             || self.release_ready.get(panel).is_some_and(|r| r.inputs.iter().any(same))
     }
 
@@ -679,8 +688,8 @@ impl HeldPanelInputs {
     fn drain_ready_board_actions(&mut self) -> Vec<(SyncInboundBoardAction, u64)> {
         let mut ready = Vec::new();
         let mut still_waiting = Vec::new();
-        for action in self.deferred_board_actions.drain(..) {
-            if self.active_pastes.contains_key(&action.panel_id) {
+        for action in std::mem::take(&mut self.deferred_board_actions) {
+            if self.active_pastes.contains_key(&action.panel_id) || self.waits_for_enter(&action.panel_id) {
                 still_waiting.push(action);
             } else {
                 ready.push((action.item, action.expires_at_ms));
@@ -765,7 +774,8 @@ fn is_paste_followed_by_enter(prev: &ClientInput, next: &ClientInput) -> bool {
 pub(super) struct PanelInputEvaluation {
     pub(super) outcome: InputOutcome,
     pub(super) detail: Option<String>,
-    pub(super) delayed_submit: Option<(String, crate::SyncTerminalHandle, Vec<u8>)>,
+    /// The text went out and waits for its Enter. The result of the input follows after that.
+    pub(super) delayed_submit: Option<DelayedEnter>,
 }
 
 impl PanelInputEvaluation {
@@ -779,7 +789,7 @@ impl PanelInputEvaluation {
 }
 
 /// Deliver one terminal, browser or device input to `panel`, checked against the home time `now_ms`. Returns the
-/// outcome, any refusal detail, and for a prompt answer that ends with Enter, the Enter to send later.
+/// outcome, any refusal detail, and for a text with an Enter behind it, the Enter to send later.
 pub(super) fn evaluate_panel_input(
     inp: &ClientInput,
     panel: Option<&SyncPanelRegistration>,
@@ -847,6 +857,9 @@ pub(super) fn evaluate_panel_input(
             delayed_submit: None,
         };
     }
+    if oc == InputOutcome::Delivered && inp.submit {
+        return text_submit::type_message(inp, panel, now_ms, held_inputs, now);
+    }
     if oc == InputOutcome::Delivered
         && let Some(detail) = message_guard::refusal(inp, panel, term, held_inputs, now)
     {
@@ -866,9 +879,12 @@ pub(super) fn evaluate_panel_input(
         match (term, bytes) {
             (Some(t), Some(b)) if is_prompt_action => {
                 let (head, tail) = split_prompt_submit_bytes(&b);
+                if tail.is_some() && held_inputs.enters_full() {
+                    return PanelInputEvaluation::refused(LIST_FULL_DETAIL.to_owned());
+                }
                 if t.write_input(head) {
                     if let (Some(tail), Some(prompt_id)) = (tail, pid) {
-                        delayed_submit = Some((prompt_id.to_owned(), t.clone(), tail.to_vec()));
+                        delayed_submit = Some(DelayedEnter::for_reply(inp, prompt_id, t.clone(), tail, now));
                     }
                 } else {
                     oc = InputOutcome::TargetMissing;
@@ -933,39 +949,27 @@ pub(super) fn resolve_input_bytes(inp: &ClientInput, prompt: Option<&SyncActiveP
 }
 
 /// Write one terminal, browser or device input to its panel, checked against the home time `at_ms`, and report
-/// the outcome to the sender.
+/// the outcome to the sender. A text that waits for its Enter has no outcome yet: [`HeldPanelInputs`] reports it.
 pub(super) fn deliver_panel_input(ctx: &mut SessionCtx<'_>, inp: ClientInput, at_ms: u64) -> bool {
     let cat = ctx.slot.catalog_lock().clone();
     let panel = cat
         .as_ref()
         .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
     let now = Instant::now();
-    let pending_submit = matches!(
-        inp.payload,
-        Some(ClientInputPayload::PromptAction(_) | ClientInputPayload::OpenWaitingQuestions(_))
-    ) && ctx
-        .rt
-        .pending_prompt_submits
-        .iter()
-        .any(|entry| entry.panel_id == inp.target_panel_id);
+    let pending_submit = ctx.rt.held_inputs.waits_for_enter(&inp.target_panel_id);
     let eval = evaluate_panel_input(&inp, panel, at_ms, &mut ctx.rt.held_inputs, pending_submit, now);
-    if eval.outcome == InputOutcome::Delivered {
-        for ready in ctx.rt.held_inputs.note_delivered(&inp, Instant::now()) {
-            ctx.slot.board_actions_lock().push_back(ready);
-        }
-    } else {
-        for ready in ctx.rt.held_inputs.take_ready_board_actions(now) {
-            ctx.slot.board_actions_lock().push_back(ready);
-        }
+    let waits_for_enter = eval.delayed_submit.is_some();
+    if let Some(enter) = eval.delayed_submit {
+        ctx.rt.held_inputs.wait_for_enter(enter);
     }
-    if let Some((prompt_id, terminal, bytes)) = eval.delayed_submit {
-        ctx.rt.queue_prompt_submit(
-            inp.target_panel_id.clone(),
-            prompt_id,
-            terminal,
-            Instant::now() + PROMPT_SUBMIT_ENTER_DELAY,
-            bytes,
-        );
+    let ready = if eval.outcome == InputOutcome::Delivered && !inp.submit {
+        ctx.rt.held_inputs.note_delivered(&inp, Instant::now())
+    } else {
+        ctx.rt.held_inputs.take_ready_board_actions(now)
+    };
+    ctx.slot.board_actions_lock().extend(ready);
+    if waits_for_enter {
+        return true;
     }
     let mut status = InputStatus::default();
     (status.device_id, status.input_seq, status.outcome) = (inp.device_id.clone(), inp.input_seq, eval.outcome as i32);

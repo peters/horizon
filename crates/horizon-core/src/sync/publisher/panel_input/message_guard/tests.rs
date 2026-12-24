@@ -20,7 +20,9 @@ macro_rules! screen {
     };
 }
 
+mod enter_list;
 mod permission;
+mod submit;
 
 /// Three options with the cursor on the first one. `4` is the own-answer row.
 const CODEX_FORM: &str = screen!("codex-0-179-0-form");
@@ -117,6 +119,8 @@ impl Home {
         let rows = screen.trim_end().replace('\n', "\r\n");
         self.terminal
             .feed_test_bytes(format!("\x1b[0m\x1b[2J\x1b[3J\x1b[H{rows}").as_bytes());
+        // The event loop of a terminal counts each output after it was parsed.
+        self.terminal.sync_handle().output_wake.bump_generation();
     }
 
     fn wait(&mut self, time: Duration) {

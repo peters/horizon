@@ -70,7 +70,9 @@ fn sync_submit_survives_the_wire_on_raw_bytes_and_replaces_the_direct_mark() {
 
 #[test]
 fn sync_submit_is_cleared_on_other_payloads() {
-    let clean = sanitized(message(ClientInputPayload::PromptAction(PromptAction::approve("prompt-1"))));
+    let clean = sanitized(message(ClientInputPayload::PromptAction(PromptAction::approve(
+        "prompt-1",
+    ))));
     assert!(!clean.submit, "only raw_bytes hold a message");
     assert!(matches!(clean.payload, Some(ClientInputPayload::PromptAction(_))));
 }
