@@ -607,6 +607,14 @@ mod tests {
     };
     use egui::{Event, Key, Modifiers, RawInput};
 
+    impl FrameKeyEvent {
+        /// The native key event that comes with `Event::Copy` for `Ctrl+C`.
+        pub(crate) fn plain_ctrl_c() -> Self {
+            let key = Key::C;
+            frame_key(KeyboardOutputKind::Copy, key, Some(key), true, Modifiers::CTRL, None)
+        }
+    }
+
     fn frame_key(
         kind: KeyboardOutputKind,
         key: Key,

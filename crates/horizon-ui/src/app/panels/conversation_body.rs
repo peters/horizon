@@ -31,6 +31,7 @@ use super::super::sync::file_download::{
 use super::super::{HorizonApp, conversation_composer::native_paste_pending};
 use super::conversation_find::{self, ConversationFindState, FindPaintSummary, FindPreShowInput};
 use super::conversation_why::{PreparedConversationDoc, WhyFrameInput, WhyGoalFrame, show_why_strip_row};
+use crate::conversation_composer::copy_owner::owns_copy_shortcut;
 use crate::conversation_composer::{self, ComposerLayoutInput, ComposerWidgetState, FieldText};
 use crate::conversation_view::style::{ViewColumns, ViewPlacement};
 use crate::conversation_view::why_strip::SUMMARY_LINE;
@@ -772,11 +773,7 @@ pub(super) fn show_conversation_body(
         ui.memory_mut(|memory| memory.request_focus(composer_kbd_id));
     }
 
-    let preserve_copy = ui
-        .ctx()
-        .plugin::<egui::text_selection::LabelSelectionState>()
-        .lock()
-        .has_selection();
+    let preserve_copy = owns_copy_shortcut(ui.ctx());
 
     let composer_claims_focus = composer_output.has_focus
         || composer_output.model_picker_active
