@@ -2118,9 +2118,10 @@ clock: the times come in as arguments.
   One lost packet thus does not keep a large file at a small size. When a try
   fails, the next try needs two times as many good chunks, at most 64. When a
   try holds for 8 chunks, the number is 8 again.
-- The home does not use a time that another message can change. A document, a
-  change, a history page or a picture of `16 KiB` or more to the same subscriber
-  makes the rule ignore the chunk in flight and the chunk after it.
+- The home does not use a time that other messages can change. When the documents,
+  changes, history pages and pictures of one step have together `16 KiB` or more
+  for the same subscriber, the rule ignores the chunk in flight and the chunk after
+  it. The sum is necessary because a large change goes in small parts (`SYNC-203`).
 - A file has at most `1_024` chunks. No chunk is smaller than an equal part of
   the bytes that remain, also on a slow link.
 - Small chunks use more of a slow link for waiting. After one minute, the home
@@ -3898,8 +3899,9 @@ Run `cargo nextest run -p horizon-core -- sync_file_part`.
   and `sync_file_part_size_counts_only_large_conversation_messages_with_a_subscriber`.
 - The rule in the publisher, with real file reads:
   `sync_file_parts_follow_the_time_of_their_acknowledgements`,
-  `sync_file_parts_do_not_use_the_time_beside_a_large_document_of_the_same_subscriber`
-  and `sync_file_parts_ignore_a_large_document_of_another_subscriber`.
+  `sync_file_parts_do_not_use_the_time_beside_a_large_document_of_the_same_subscriber`,
+  `sync_file_parts_do_not_use_the_time_beside_a_large_change_in_parts` and
+  `sync_file_parts_ignore_a_large_document_of_another_subscriber`.
 - For the delay of a text on a slow link, do CONVO-FILE-08 of
   [the procedure](../testing/procedures/sync-conversation-files.md#58-convo-file-08-text-while-a-large-file-arrives).
 

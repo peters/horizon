@@ -27,7 +27,7 @@ use rustix::process::getuid;
 use self::open::{OpenFileParams, open_and_read_first_chunk, read_exact_bounded};
 #[cfg(test)]
 pub(crate) use self::open::{refused_canonical_path_group, uid_matches};
-use self::part_size::{PartSize, is_late, large_message_subscriber};
+use self::part_size::{PartSize, is_late, large_message_subscribers};
 use crate::conversation_assets::ConversationAssetRoots;
 use crate::panel::conversation::RepaintHook;
 
@@ -432,7 +432,7 @@ impl ConversationFileService {
         if self.active.is_empty() {
             return;
         }
-        for subscriber_id in sent.iter().filter_map(large_message_subscriber) {
+        for subscriber_id in large_message_subscribers(sent) {
             for transfer in self.active.values_mut().filter(|t| t.subscriber_id == subscriber_id) {
                 transfer.part_size.note_large_message();
             }

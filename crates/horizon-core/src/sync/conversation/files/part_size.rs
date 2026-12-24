@@ -4,6 +4,7 @@
 //! it is through. The home cannot see that link. It sees only the time from a part to its
 //! acknowledgement, and it keeps the parts small while that time says that they are slow.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use horizon_sync_protocol::{EnvelopePayload, MAX_CONVERSATION_FILE_CHUNK_BYTES, MAX_CONVERSATION_FILE_CHUNKS};
@@ -19,7 +20,7 @@ const SMALL_FILE_FIRST_PART_BYTES: usize = 64 * 1024;
 /// Largest file that counts as small.
 const SMALL_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Smallest message of the home that can change the time of a part on a slow link.
+/// Fewest bytes of other messages in one step that can change the time of a part on a slow link.
 const LARGE_MESSAGE_BYTES: usize = 16 * 1024;
 
 /// A part is slow when it needs this much longer than the quickest part of the same file.
@@ -153,20 +154,29 @@ pub(super) fn is_late(sent: u64, remaining: u64, used: Duration, limit: Duration
     used >= FIRST_PACE_AFTER && used.as_millis() * total * 5 > limit.as_millis() * u128::from(sent) * 4
 }
 
-/// The subscriber of a conversation message that is large enough to change the time of a part.
+/// The subscribers whose conversation messages of one step can change the time of a part.
 ///
-/// Terminal, browser and device frames name no subscriber, so the home cannot know that they share
-/// the link. If they counted, a busy home would keep each file at the smallest size. Parts of other
-/// files do not count, because the hub admits one file at a time for each device.
-pub(super) fn large_message_subscriber(payload: &EnvelopePayload) -> Option<u64> {
-    let subscriber_id = match payload {
-        EnvelopePayload::ConversationFull(msg) => msg.subscriber_id,
-        EnvelopePayload::ConversationDelta(msg) => msg.subscriber_id,
-        EnvelopePayload::ConversationHistoryPage(msg) => msg.subscriber_id,
-        EnvelopePayload::ConversationPictureChunk(msg) => msg.subscriber_id,
-        _ => return None,
-    };
-    (payload.encoded_len() >= LARGE_MESSAGE_BYTES).then_some(subscriber_id)
+/// The messages to one subscriber count together, because a large change of a document goes in
+/// several small messages. Terminal, browser and device frames name no subscriber, so
+/// the home cannot know that they share the link. If they counted, a busy home would keep each file
+/// at the smallest size. Parts of other files do not count, because the hub admits one file at a
+/// time for each device.
+pub(super) fn large_message_subscribers(sent: &[EnvelopePayload]) -> impl Iterator<Item = u64> {
+    let mut bytes: HashMap<u64, usize> = HashMap::new();
+    for payload in sent {
+        let subscriber_id = match payload {
+            EnvelopePayload::ConversationFull(msg) => msg.subscriber_id,
+            EnvelopePayload::ConversationDelta(msg) => msg.subscriber_id,
+            EnvelopePayload::ConversationHistoryPage(msg) => msg.subscriber_id,
+            EnvelopePayload::ConversationPictureChunk(msg) => msg.subscriber_id,
+            _ => continue,
+        };
+        *bytes.entry(subscriber_id).or_default() += payload.encoded_len();
+    }
+    bytes
+        .into_iter()
+        .filter(|(_, bytes)| *bytes >= LARGE_MESSAGE_BYTES)
+        .map(|(id, _)| id)
 }
 
 #[cfg(test)]
