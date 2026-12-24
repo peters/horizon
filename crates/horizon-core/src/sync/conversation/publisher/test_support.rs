@@ -49,6 +49,10 @@ impl ConversationPublisher {
         self.panels.get(panel_id).map(|st| st.stream_epoch)
     }
 
+    pub(crate) fn panel_published_revision(&self, panel_id: &str) -> Option<u64> {
+        self.panels.get(panel_id).map(|st| st.published_revision)
+    }
+
     /// Number of held panels and their estimated size in bytes.
     pub(crate) fn held_panels(&self) -> (usize, usize) {
         self.held.held_bytes()

@@ -1,6 +1,7 @@
 mod approval;
 mod divider;
 mod history;
+mod join;
 mod property;
 
 use std::collections::{HashMap, HashSet};

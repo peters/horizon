@@ -3,14 +3,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use horizon_sync_protocol::{
     ConversationDelta, ConversationFallback, ConversationFull, EnvelopePayload, MAX_CONVERSATION_FULL_BYTES,
     MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION,
-    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, SyncEnvelope,
+    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, SyncEnvelope, join_conversation_deltas,
 };
 use prost::Message as _;
 
 pub(crate) type PanelKey = (String, String);
 
-/// Maximum queued deltas buffered per `(receiver session, panel)` before the hub drops
-/// that panel's queued deltas and requests a fresh `ConversationFull` from the home.
+/// Maximum queued deltas buffered per `(receiver session, panel)`. The hub joins each later delta
+/// with the last one that waits.
 ///
 /// Keeping this well below [`MAX_CONVERSATION_OUTBOUND_FRAMES_PER_SESSION`] prevents one
 /// noisy panel from filling the session queue or starving other panels.
@@ -43,6 +43,13 @@ struct QueuedChunk {
 struct QueuedDelta {
     msg: ConversationDelta,
     bytes: usize,
+}
+
+impl QueuedDelta {
+    fn new(msg: ConversationDelta) -> Self {
+        let bytes = msg.encoded_len();
+        Self { msg, bytes }
+    }
 }
 
 enum PanelOutbound {
@@ -139,9 +146,12 @@ impl Default for OutboundLimits {
 ///   never evicted by overflow from any panel.
 /// - A new `ConversationFull` (`chunk_index == 0`) replaces older full chunks, deltas,
 ///   fallbacks, or resync markers for that panel.
+/// - A delta without room is joined with the last waiting delta of its panel. A waiting delta has
+///   not begun to go out, so the receiver gets one delta with the same result.
 /// - Deltas or full chunks are dropped only for the overflowing panel itself, and only by
 ///   transitioning that panel to `NeedsResync`, never silently and never by evicting another
-///   panel.
+///   panel. That occurs when a delta does not continue the chain of its panel, when the joined
+///   delta is too large for one message, or when the session has no room for it.
 /// - A complete document that began to go out goes out to its end. Changes that do not fit
 ///   after it move the panel to `NeedsResync` when the last chunk is gone, not before.
 /// - Total queued data frames, encoded bytes, and tracked panels stay within `limits`.
@@ -337,10 +347,8 @@ impl ConversationOutboundQueue {
     /// Returns `true` if `key` transitioned into `NeedsResync { resync_sent: false }` and the
     /// caller should attempt to flush a `ConversationResync` to the home node.
     pub(crate) fn enqueue_delta(&mut self, key: &PanelKey, msg: ConversationDelta) -> bool {
-        let bytes = msg.encoded_len();
-        let fits_session = self.total_frames.saturating_add(1) <= self.limits.frames
-            && self.total_bytes.saturating_add(bytes) <= self.limits.bytes;
-
+        let limits = self.limits;
+        let totals = (&mut self.total_frames, &mut self.total_bytes);
         match self.panels.get_mut(key) {
             Some(PanelOutbound::NeedsResync { .. }) => false,
             Some(PanelOutbound::Fallback(_)) => self.transition_to_needs_resync(key),
@@ -360,14 +368,10 @@ impl ConversationOutboundQueue {
                 if *next_expected_chunk < *chunk_count
                     || *stream_epoch != msg.stream_epoch
                     || msg.base_revision != expected_base
-                    || trailing_deltas.len() >= self.limits.deltas_per_panel
-                    || !fits_session
+                    || !push_or_join(trailing_deltas, msg, limits, totals)
                 {
                     return self.resync_after_begun_full(key);
                 }
-                trailing_deltas.push_back(QueuedDelta { msg, bytes });
-                self.total_frames = self.total_frames.saturating_add(1);
-                self.total_bytes = self.total_bytes.saturating_add(bytes);
                 self.schedule_ready_back(key.clone());
                 false
             }
@@ -375,23 +379,17 @@ impl ConversationOutboundQueue {
                 let continuous = deltas
                     .back()
                     .is_none_or(|d| d.msg.stream_epoch == msg.stream_epoch && d.msg.revision == msg.base_revision);
-                if !continuous || deltas.len() >= self.limits.deltas_per_panel || !fits_session {
+                if !continuous || !push_or_join(deltas, msg, limits, totals) {
                     return self.transition_to_needs_resync(key);
                 }
-                deltas.push_back(QueuedDelta { msg, bytes });
-                self.total_frames = self.total_frames.saturating_add(1);
-                self.total_bytes = self.total_bytes.saturating_add(bytes);
                 self.schedule_ready_back(key.clone());
                 false
             }
             None => {
-                if !fits_session || self.panels.len() >= self.limits.panels {
+                let mut deltas = VecDeque::with_capacity(1);
+                if self.panels.len() >= limits.panels || !push_or_join(&mut deltas, msg, limits, totals) {
                     return self.transition_to_needs_resync(key);
                 }
-                let mut deltas = VecDeque::with_capacity(1);
-                deltas.push_back(QueuedDelta { msg, bytes });
-                self.total_frames = self.total_frames.saturating_add(1);
-                self.total_bytes = self.total_bytes.saturating_add(bytes);
                 self.panels.insert(key.clone(), PanelOutbound::Deltas(deltas));
                 self.schedule_ready_back(key.clone());
                 false
@@ -531,8 +529,8 @@ impl ConversationOutboundQueue {
         }
     }
 
-    /// Changes for the document of `key` do not fit. A slow receiver needs more time for a large
-    /// document than a busy home needs for eight changes, so a document that began is completed
+    /// A change for the document of `key` is lost. A slow receiver needs more time for a large
+    /// document than a busy home needs for the next loss, so a document that began is completed
     /// first. If it was dropped instead, that receiver would never get a complete one.
     fn resync_after_begun_full(&mut self, key: &PanelKey) -> bool {
         if let Some(PanelOutbound::Full {
@@ -602,6 +600,41 @@ impl ConversationOutboundQueue {
             self.ready_order.retain(|k| k != key);
         }
     }
+}
+
+/// Puts `msg` after the `waiting` deltas that it continues. Without room it is joined with the last
+/// one. `totals` are the frames and bytes of the session.
+///
+/// Returns `false` when there is no room for a joined delta either. The last waiting delta can be
+/// gone then, so the caller must ask for a complete document.
+fn push_or_join(
+    waiting: &mut VecDeque<QueuedDelta>,
+    msg: ConversationDelta,
+    limits: OutboundLimits,
+    (frames, bytes): (&mut usize, &mut usize),
+) -> bool {
+    let mut next = QueuedDelta::new(msg);
+    if waiting.len() >= limits.deltas_per_panel
+        || *frames >= limits.frames
+        || bytes.saturating_add(next.bytes) > limits.bytes
+    {
+        let Some(last) = waiting.pop_back() else {
+            return false;
+        };
+        *frames = frames.saturating_sub(1);
+        *bytes = bytes.saturating_sub(last.bytes);
+        let Some(joined) = join_conversation_deltas(last.msg, next.msg) else {
+            return false;
+        };
+        next = QueuedDelta::new(joined);
+        if bytes.saturating_add(next.bytes) > limits.bytes {
+            return false;
+        }
+    }
+    *frames = frames.saturating_add(1);
+    *bytes = bytes.saturating_add(next.bytes);
+    waiting.push_back(next);
+    true
 }
 
 #[cfg(test)]

@@ -73,8 +73,8 @@ cargo nextest run --locked -p horizon-hub --test conversation_relay
 cargo nextest run --locked -p horizon-hub --lib conversation
 ```
 
-Confirm all 12 tests pass (7 integration tests in `tests/conversation_relay.rs`
-and 5 unit/property tests in `src/conversation/outbound.rs`):
+Confirm that all tests pass (integration tests in `tests/conversation_relay.rs`,
+and unit and property tests in `src/conversation/`):
 
 - Full, delta, and resync relay between a home node and an away device
   (including `View & approve` role), with immediate `ConversationUnsubscribe`
@@ -83,12 +83,13 @@ and 5 unit/property tests in `src/conversation/outbound.rs`):
   (replying `ConversationFallback::Unavailable`) and fatal `policy_violation`
   on wrong-direction frames.
 - Per-panel bounded outbound state (`8` deltas per panel, `512` data frames,
-  `8 MiB`, and `128` tracked panels per session): overflow on a noisy panel
-  keeps an idle panel's delta and `ConversationFallback::PanelClosed` intact,
-  emits one `ConversationResync` (`last_revision = 0`) for the overflowing
-  panel, never delivers a later chunk of an old full assembly after chunk `0`
-  of a new one, and resumes a consistent state after the home sends a fresh
-  full document.
+  `8 MiB`, and `128` tracked panels per session): the hub joins a delta without
+  room with the last waiting one of its panel and sends no
+  `ConversationResync`. A lost delta on a noisy panel keeps an idle panel's
+  delta and `ConversationFallback::PanelClosed` intact, emits one
+  `ConversationResync` (`last_revision = 0`) for that panel, never delivers a
+  later chunk of an old full assembly after chunk `0` of a new one, and resumes
+  a consistent state after the home sends a fresh full document.
 - Randomized property test across interleavings of full documents, deltas,
   fallbacks, closes, and slow/fast drains asserting zero silent gaps,
   convergence to the home's latest state (or explicit resync/fallback), and

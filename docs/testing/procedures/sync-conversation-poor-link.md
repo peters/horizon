@@ -133,9 +133,32 @@ Do this task with a home on Linux. On macOS the order is the same, but the send 
 
    Result: The time of the candidate is at most 5 percent longer.
 
+### 5.8 CONVO-LINK-08: Stop the link while an agent writes
+
+1. Run the tests for changes that wait:
+
+   ```bash
+   cargo nextest run --locked -p horizon-sync-protocol -p horizon-core -p horizon-hub -E 'test(join::) + test(joined_)'
+   ```
+
+   Result: All tests pass.
+
+2. Prepare an agent panel with a conversation of 300 KB or more. Connect an away device through `horizon-netsim --profile lossy-mobile --seed 1`, and subscribe to the panel. Wait until the document is complete.
+3. Let the agent write a long answer on the home. During the answer, stop the `horizon-netsim` process for 5 seconds with `kill -STOP <pid>`, and then continue it with `kill -CONT <pid>`. Do this three times, with 10 seconds between the stops. Record the bytes that `horizon-netsim` sent to the away device.
+
+   Result: After each stop, the answer on the away device continues and matches the home. The device does not load the complete document again: the bytes after a stop are much less than the size of the document.
+
+4. Do steps 2 and 3 again with the profile `long-haul`.
+
+   Result: The same as in step 3.
+
+5. While the link stands still, clear the conversation of the agent, and let the agent write a new answer.
+
+   Result: The away device shows the new conversation and no block of the old one.
+
 ## 6. Pass criteria
 
-- `CONVO-LINK-01` through `CONVO-LINK-07` pass.
+- `CONVO-LINK-01` through `CONVO-LINK-08` pass.
 - All `SYNC-01` through `SYNC-134` (and new conversation-link rows) remain `Pass`.
 - No private host names, IP addresses, or credentials appear in logs or reports.
 
