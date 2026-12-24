@@ -9,7 +9,7 @@ use crate::model::AgentKind;
 use crate::reader::claude::history::{
     all_visible_runs_match, is_muted_fg, is_proved_claude_person_prompt_line, run_at_byte,
 };
-use crate::reader::claude::{drop_input_box_end, parse_result_hook};
+use crate::reader::claude::{drop_input_box_end, is_reply_that_starts_with_call, parse_result_hook};
 use crate::reader::common::{parse_tool_call, trim_right, trim_spaces, update_fence};
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines};
 use crate::reader::layout::collapsed_tool;
@@ -194,7 +194,7 @@ fn match_tool_interrupted(
         if !is_interrupted_prompt_text(&joined) {
             return None;
         }
-        if !has_preceding_tool_context(plain_slice, hook_idx) {
+        if !has_preceding_tool_context(plain_slice, terminal_slice, hook_idx) {
             return None;
         }
         return Some(InterruptMarker {
@@ -276,7 +276,7 @@ fn match_question_declined(
     None
 }
 
-fn has_preceding_tool_context(plain_slice: &[String], hook_idx: usize) -> bool {
+fn has_preceding_tool_context(plain_slice: &[String], terminal_slice: &[TerminalLine], hook_idx: usize) -> bool {
     let min_scan = hook_idx.saturating_sub(MAX_CONTEXT_LOOKBACK);
     for idx in (min_scan..hook_idx).rev() {
         let plain = &plain_slice[idx];
@@ -290,7 +290,9 @@ fn has_preceding_tool_context(plain_slice: &[String], hook_idx: usize) -> bool {
             return true;
         }
         if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
-            return parse_tool_call(rest).is_some() || rest.starts_with("Ran (");
+            return (parse_tool_call(rest).is_some()
+                && !is_reply_that_starts_with_call(&plain_slice[idx..], &terminal_slice[idx]))
+                || rest.starts_with("Ran (");
         }
     }
     false

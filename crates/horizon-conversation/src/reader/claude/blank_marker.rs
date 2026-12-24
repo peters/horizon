@@ -4,7 +4,10 @@ use crate::reader::common::{
     ActiveBlock, is_border, is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, trim_spaces,
 };
 
+use super::marker::settle_call_marker;
+use super::tool_paint::has_paint;
 use super::{ClaudeMarker, detect_marker, is_result_hook};
+use crate::reader::input::TerminalLine;
 
 const KNOWN_TOOL_NAMES: &[&str] = &[
     "Agent",
@@ -32,7 +35,17 @@ const KNOWN_TOOL_NAMES: &[&str] = &[
     "Write",
 ];
 
-pub(crate) fn promote_indented_tool_calls(plain_slice: &mut [String], body_end: usize) {
+/// Put the marker back into a tool row that lost it and its paint.
+///
+/// A code example in a reply has the same text as such a row (CONV-231). A
+/// result below the call is the proof. Without one, only a known name counts,
+/// and only in rows without paint.
+pub(crate) fn promote_indented_tool_calls(
+    plain_slice: &mut [String],
+    terminal_slice: &[TerminalLine],
+    body_end: usize,
+) {
+    let painted = has_paint(terminal_slice);
     for i in 1..body_end.max(1) {
         if i >= body_end {
             break;
@@ -51,7 +64,9 @@ pub(crate) fn promote_indented_tool_calls(plain_slice: &mut [String], body_end: 
                 ""
             };
             let next = trim_spaces(next_raw);
-            if parse_tool_call(rest).is_some() && (is_result_hook(next_raw) || (next.is_empty() && last.ends_with(')')))
+            if let Some((name, ..)) = parse_tool_call(rest)
+                && (is_result_hook(next_raw)
+                    || (!painted && next.is_empty() && last.ends_with(')') && is_known_tool_name(&name)))
             {
                 plain_slice[i] = format!("● {rest}");
             }
@@ -76,7 +91,12 @@ pub(crate) fn is_blank_marker_candidate(plain: &str) -> bool {
 }
 
 #[must_use]
-pub(crate) fn find_blank_marker_index(lines: &[String], body_start: usize, body_end: usize) -> Option<usize> {
+pub(crate) fn find_blank_marker_index(
+    lines: &[String],
+    terminal_slice: &[TerminalLine],
+    body_start: usize,
+    body_end: usize,
+) -> Option<usize> {
     if body_end <= body_start {
         return None;
     }
@@ -104,7 +124,7 @@ pub(crate) fn find_blank_marker_index(lines: &[String], body_start: usize, body_
             continue;
         }
         if let Some(marker) = detect_marker(plain, true) {
-            last_marker = Some((i, marker));
+            last_marker = Some((i, settle_call_marker(marker, &lines[i..body_end], &terminal_slice[i])));
             break;
         }
     }
@@ -176,8 +196,10 @@ pub(crate) fn find_blank_marker_index(lines: &[String], body_start: usize, body_
     }
 }
 
+/// Read a tail row that can have lost its marker. In a reply with paint, the
+/// blank frame of a tool is already restored, so the row is a code example.
 #[must_use]
-pub(crate) fn detect_blank_marker(plain: &str, active: Option<&ActiveBlock>) -> Option<ClaudeMarker> {
+pub(crate) fn detect_blank_marker(plain: &str, active: Option<&ActiveBlock>, painted: bool) -> Option<ClaudeMarker> {
     if !is_blank_marker_candidate(plain) {
         return None;
     }
@@ -186,7 +208,7 @@ pub(crate) fn detect_blank_marker(plain: &str, active: Option<&ActiveBlock>) -> 
         match active {
             ActiveBlock::PreMarker(_) => return None,
             ActiveBlock::Prose { new_para, .. } => {
-                if !*new_para {
+                if painted || !*new_para {
                     return None;
                 }
                 let (name, arg, closed) = parse_tool_call(rest)?;

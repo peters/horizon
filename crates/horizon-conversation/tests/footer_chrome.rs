@@ -1451,6 +1451,14 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Smoke,
+        file: "claude-call-text.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::SyntheticUnitFixture,
+        forbidden_chrome: &[],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Smoke,
         file: "claude-images.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::SyntheticUnitFixture,

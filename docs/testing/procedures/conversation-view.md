@@ -4227,6 +4227,26 @@ board for the run before and the run after.
      Result: the notice is one quiet row or a part of a tool group. No reply of
      the agent contains the text `Background command`.
 
+- **CV-230** Check a reply that starts with a call (`CONV-230`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_marker_paint`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/claude-call-text.txt`.
+     Result: the first reply starts with `build_order() now returns the total.`.
+     It also has the text `It adds tax first` and `Two tests cover it.`.
+     There is no tool row between the prompt and this reply.
+- **CV-231** Check a code example with one call (`CONV-231`). Use the panel of
+  `CV-230`.
+  1. Look at the reply that starts with `Use this view:`.
+     Result: the reply shows `Text("Hello")` and then `It shows the title in the
+     default font.` in one message. There is no tool row in the reply.
+- **CV-232** Check a command with a row that ends with a bracket (`CONV-232`).
+  Use the panel of `CV-230`.
+  1. Click the row `2 tool calls` below `Run the tests`.
+     Result: the `Bash` call shows `cd $(git rev-parse --show-toplevel)` and
+     also `cargo test --workspace`. The `Measure` call, which has a name that
+     Horizon does not know, is a tool call with its result.
+
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`
      away mirror, `SYNC-171`) in Conversation view where the agent waits for

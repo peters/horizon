@@ -89,7 +89,7 @@ fn joined_argument<'a>(rows: &'a [TerminalLine], name: &str, mut text: &str) -> 
     let line = &rows.first()?.text;
     let body = line.strip_prefix("⏺ ").or_else(|| line.strip_prefix("● "))?;
     let first = trim_spaces(body.strip_prefix(name)?.strip_prefix('(')?);
-    if first.ends_with(')') || (first.len() >= text.len() && !separate_close(rows, 0)) {
+    if first.len() >= text.len() && !separate_close(rows, 0) {
         return None;
     }
     let mut parts = Vec::new();
@@ -98,11 +98,19 @@ fn joined_argument<'a>(rows: &'a [TerminalLine], name: &str, mut text: &str) -> 
         if index == 0 && visible.is_empty() && row.wrapped_message().is_none() {
             continue;
         }
-        let prefix = visible.strip_suffix(')').unwrap_or(visible);
+        // Only the last ')' closes the call. One in an earlier row is code.
+        let whole = text
+            .strip_prefix(visible)
+            .filter(|rest| rest.starts_with(' ') || separate_close(rows, index));
+        let (prefix, rest) = if let Some(rest) = whole {
+            (visible, rest)
+        } else {
+            let prefix = visible.strip_suffix(')').unwrap_or(visible);
+            (prefix, text.strip_prefix(prefix)?)
+        };
         if prefix.is_empty() {
             return None;
         }
-        let rest = text.strip_prefix(prefix)?;
         let last = rest.is_empty();
         // A separate closing row leaves the last ')' in the code.
         let enclosed = last && !separate_close(rows, index);
@@ -110,7 +118,7 @@ fn joined_argument<'a>(rows: &'a [TerminalLine], name: &str, mut text: &str) -> 
         if last {
             return Some(parts);
         }
-        if visible.ends_with(')') {
+        if prefix.len() < visible.len() {
             return None;
         }
         text = rest.strip_prefix(' ')?;
@@ -209,5 +217,30 @@ mod tests {
         assert!(joined_argument(rows, "Other", "read first last").is_none());
         let before_next = source_rows(&input, 21, Some(23));
         assert!(joined_argument(before_next, "Bash", "read first last").is_none());
+    }
+
+    #[test]
+    fn a_bracket_at_the_end_of_an_earlier_row_is_part_of_the_argument() {
+        let rows = |rows: &[&str]| rows.iter().map(|row| TerminalLine::from_raw(row)).collect::<Vec<_>>();
+        let prefixes = |rows: &[TerminalLine], text| {
+            joined_argument(rows, "Bash", text).map(|parts| {
+                parts
+                    .iter()
+                    .map(|part| (part.prefix.to_owned(), part.enclosed))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let part = |text: &str, enclosed| (text.to_owned(), enclosed);
+        let two = rows(&["● Bash(cd $(pwd)", "      cargo test $(names))"]);
+        assert_eq!(
+            prefixes(&two, "cd $(pwd) cargo test $(names)"),
+            Some(vec![part("cd $(pwd)", false), part("cargo test $(names)", true)])
+        );
+        assert_eq!(prefixes(&two, "cd $(pwd cargo test $(names)"), None);
+        let close = rows(&["● Bash((cd beds", "      ls)", "      )"]);
+        assert_eq!(
+            prefixes(&close, "(cd beds ls)"),
+            Some(vec![part("(cd beds", false), part("ls)", false)])
+        );
     }
 }
