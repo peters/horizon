@@ -1048,8 +1048,8 @@ have no result from that publisher. The hub keeps them open and sends them
 to the next connection of the home, or reports them as expired. The hold does
 not stop a person who types at the home, and it does not examine text that
 already stands in the input field of the agent. When the program of a panel
-ends by itself and the panel stays open, the terminal still accepts input, and
-the result is `Delivered`. This is the same with and without a hold.
+ended and the panel stays open, the input that waited gets `TargetMissing`
+(section 43).
 
 Each `PanelSummary` of a Claude Code or Codex panel also carries the model ID
 and the effort level of the agent's last request: `agent_model` (field `27`)
@@ -3273,6 +3273,44 @@ change in an agent version that the reader does not know.
 
 The model picker on the desktop of the home still uses the stored line.
 
+### 43. No input to a program that ended (`SYNC-196`)
+
+A panel can stay open after its program ended. The home examined only if Horizon
+had stopped the terminal. The event loop of the terminal ends with the program,
+but its queue still accepts input. Thus the home answered `Delivered` for text
+that no program read.
+
+**Decision.** The home answers `TargetMissing` and types nothing when the program
+of the panel ended.
+
+- The event loop reports the end of the program, of a program in a holder, and of
+  a lost link to a holder. The listener of the terminal stores this end at once
+  (`OutputWakeState::note_program_end`). It does not wait for a window that reads
+  the events.
+- `SyncTerminalHandle::is_live` is false after the end. All checks that use it get
+  the new answer: input, the Enter behind a text, the digit of a question, and an
+  approval. When a text was typed and the agent ended before its Enter, the result
+  stays `NotSubmitted`.
+- The home examines the end again directly before the write, in the step that
+  counts the input.
+- The program of a panel is the process that Horizon started. When that process is
+  a shell, and an agent ended in it, the shell still takes input.
+- A restart makes a new terminal, which takes input.
+
+A client already shows `TargetMissing` as not delivered. A new value would tell an
+older client nothing.
+
+**Limits.**
+
+- The program can end after the write and before it reads the input. The result is
+  then `Delivered`. The home cannot know if the program read the text.
+- There is a short time between the end of the process and the report of the event
+  loop. An input in this time is also `Delivered`.
+- When the event loop stops because of a read or write error, it reports no end.
+  The window of the home then also shows no end.
+- An away desktop shows `remote panel closed` for `TargetMissing`, also when the
+  panel is still open.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -4060,6 +4098,26 @@ Run `cargo nextest run -p horizon-core --lib -E 'test(slow_history::) + test(awa
   seconds, and a request that stops after one part.
 - For a slow link, do
   [CONVO-LINK-10](../testing/procedures/sync-conversation-poor-link.md#510-convo-link-10-load-older-pages-on-a-slow-link).
+
+### No input to a program that ended (`SYNC-196`)
+
+Run `cargo nextest run -p horizon-core -E 'test(ended_program_input::) + test(ansi_export::) + test(panel_holder::) + test(home_input_hold::)'`.
+
+- Normal case: `a_shell_that_runs_on_after_the_agent_ended_still_takes_input` ends
+  a program in a shell of a real terminal. The next line of the away device is
+  `Delivered`, and the shell runs it.
+- Failure case:
+  `input_for_a_panel_whose_program_ended_is_not_delivered_until_a_restart` ends the
+  program of the panel. No window reads the events of the terminal. The next lines
+  get `TargetMissing`. A new terminal in the same panel takes input again.
+- Boundary case: `input_that_waits_while_the_program_ends_does_not_go_out` lets the
+  program end between the first check and the write.
+- With a hold of the home:
+  `input_that_waits_while_the_program_of_the_panel_ends_is_answered_as_not_delivered`
+  ends the program while an input waits. The input gets `TargetMissing`.
+- With a holder: `the_end_of_the_program_of_a_holder_reaches_the_terminal_with_its_status`
+  and `the_end_of_a_holder_with_no_exit_frame_ends_the_terminal_without_spinning`
+  send an input after the end. The terminal refuses it.
 
 ### Browser scroll overlay and CSS viewport input mapping
 

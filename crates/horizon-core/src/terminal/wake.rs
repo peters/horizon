@@ -50,6 +50,7 @@ pub(crate) struct OutputWakeState {
     events: AtomicU8,
     generation: AtomicU64,
     exports: AtomicU64,
+    program_ended: AtomicBool,
     inputs: Mutex<Inputs>,
     callback: OnceLock<OutputWake>,
     has_sync_wake: AtomicBool,
@@ -124,6 +125,16 @@ impl OutputWakeState {
         inputs.count = inputs.count.wrapping_add(1);
         inputs.last_at = Instant::now();
         Some(inputs.count)
+    }
+
+    /// The event loop of the terminal reported the end of the program, or lost the link to its holder. Nothing takes
+    /// input after that, although the channel of the loop still accepts it.
+    pub(crate) fn note_program_end(&self) {
+        self.program_ended.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn program_ended(&self) -> bool {
+        self.program_ended.load(Ordering::Acquire)
     }
 
     pub(crate) fn record_export(&self) {

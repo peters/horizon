@@ -184,6 +184,10 @@ input.
   and takes the key from the open permission prompt. Without such a prompt, or
   without an option that permits only this request, it returns
   `InputOutcome::Refused` and writes nothing (`SYNC-28`).
+  A terminal is live until Horizon stops it or its event loop reports the end of
+  the program. The home examines this again directly before the write. An input
+  can still be `Delivered` when the program ends before it reads the input
+  (`SYNC-196`).
   When a validated `PromptAction` resolves to non-empty bytes with a trailing
   `\r` (such as a reply), the publisher writes the prefix to
   the PTY at once and queues the trailing `\r` in a bounded

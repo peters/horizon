@@ -253,6 +253,21 @@ fn input_that_waits_for_a_closed_panel_or_a_stopped_terminal_is_answered_as_not_
 }
 
 #[test]
+fn input_that_waits_while_the_program_of_the_panel_ends_is_answered_as_not_delivered() {
+    let mut lab = Lab::start();
+    let hold = lab.hold();
+    let input = lab.send("FIRST-MARK");
+    lab.shell.write_input(b"exit\n");
+    wait_until("the program ends", || {
+        lab.shell.process_events();
+        lab.shell.child_exited()
+    });
+    lab.assert_waits(&[input], &["FIRST-MARK"]);
+    drop(hold);
+    lab.assert_all(&[input], SyncInputOutcome::TargetMissing);
+}
+
+#[test]
 fn input_that_expires_during_a_hold_never_reaches_the_panel() {
     let mut lab = Lab::start();
     let hold = lab.hold();
