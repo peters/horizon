@@ -1441,6 +1441,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: the panel releases the older replies. The last reply stays in view.
   7. Repeat steps 4 and 5. Then print replies on the home until they fill the away panel.
      Result: the away panel follows the last reply.
+- **CV-301** Check the first scroll up from a short reply in a tall away panel.
+  1. Do steps 1 to 3 of **CV-297**. Do not scroll before the next step.
+  2. Turn the wheel up by one step. Wait two seconds.
+     Result: reply 300 and the replies directly before it show above the last
+     reply. The view does not show a much older part of the conversation.
+  3. Turn the wheel down by one step.
+     Result: the last reply is at its first position.
+  4. Close the **Conversation** panel on the away device and open it again.
+     Click the middle of the scroll bar.
+     Result: the panel shows the middle of the conversation when the older
+     replies are loaded. It does not go back to the last reply.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
   16, 17, 18 and 18 points. The text column is 431, 652, 689, 882 and 1,447
