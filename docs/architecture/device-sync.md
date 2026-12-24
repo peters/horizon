@@ -2175,9 +2175,15 @@ handshake and a new catch-up, on the link that is already slow.
 - The session takes the next output from its queues only when the writer is
   empty. The order of the frames stays the same. The latest screen replaces an
   older one in the queue until the last moment.
-- A peer that sends nothing for the silence limit (25 seconds) loses its
-  session, as before. A dead link ends in this way, because each client sends
-  a `Ping` every 10 seconds.
+- A peer from which no byte arrives for the silence limit (25 seconds) loses its
+  session. Each byte that arrives is a sign of life, also when its frame is not
+  complete. On a slow link, a frame of 256 KiB can take longer than the limit.
+  Before this decision only a complete frame counted, and the hub ended an
+  upload that still moved.
+- A dead link ends by the silence limit, because each client sends a `Ping`
+  every 10 seconds. The away desktop and the node connection of a home send it
+  on their own timer. They do not wait for a frame of the hub, and they send it
+  also while they receive a long frame.
 - A peer that still sends loses its session only when the socket accepts no
   byte for 10 minutes while bytes wait. The limit counts bytes and not frames,
   because a large frame can take a long time on a slow link that works.
@@ -2200,7 +2206,11 @@ gives the longest such time in tests with full buffers:
 | 3 KiB/s | 48 s | 174 s |
 
 With a limit of 25 seconds for the two rules, a peer that reads 3 KiB/s loses a
-session that works.
+session that works. This occurs with a home on Linux and with a home on macOS. A
+slow network that confirms the data in large bursts gives the same effect, also
+when the peer reads immediately. On a link of 24 kbit/s, a home on Linux ended
+such sessions after 78 and 80 seconds. With small, steady confirmations at the
+same speed, the longest pause was 0.5 seconds.
 
 A second thread for the writes would also keep the reads free. It would need a
 lock around the WebSocket, because an answer to a WebSocket ping is a write of
@@ -2211,7 +2221,11 @@ session holds at most 2 MiB. Output that waits stays in the queues of the
 session with their own limits. As before, the hub drops more replies when the
 control queue is full (512 entries), and it ends the session when the queue of
 a network share is full (256 entries). A peer that sends and does not read keeps
-one of the 64 session places for 10 minutes. A peer that reads less than about
+one of the 64 session places for 10 minutes. An authenticated peer that sends one
+byte in each 25 seconds keeps its session. This is not new, because a `Ping` has
+the same effect. The two clients count only complete frames of the hub as a sign
+of life, so a frame of the hub that takes longer than 25 seconds still ends the
+session from their side. A peer that reads less than about
 1 KiB/s can still lose its session when its receive queue is full. The bytes
 that the operating system accepted before a revoke can still arrive. During the
 handshake the socket blocks, with the handshake time limit. The wire format does
@@ -2524,7 +2538,12 @@ real link with gaps, do
   `a_slow_reader_keeps_its_session` has a frame that takes longer than the
   silence limit. `a_full_receive_queue_does_not_end_a_session_whose_peer_sends`
   stops the bytes to the peer for two silence limits, and then each page arrives.
+  `a_frame_that_arrives_slowly_keeps_the_session` sends one frame for longer than
+  two silence limits, and then the frame is in the store of the home.
 - Failure and boundary cases:
+  `a_silent_client_ends_after_the_silence_limit_while_output_waits` and
+  `a_client_that_stops_in_a_frame_ends_after_the_silence_limit` show the end one
+  silence limit after the last byte.
   `a_client_that_never_reads_ends_after_the_write_stall_limit` shows the limit for
   a peer that sends pings and does not read.
   `revoke_ends_a_session_whose_write_waits`,

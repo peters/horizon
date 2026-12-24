@@ -25,25 +25,40 @@ pub(super) fn session_config() -> WebSocketConfig {
 }
 
 /// Counts the bytes that the socket accepts. The count is in the stream because
-/// `WebSocket::read` can write too.
+/// `WebSocket::read` can write too. The stream also sees the bytes of a frame
+/// that is not complete, which `WebSocket::read` does not report.
 pub(super) struct CountedStream<S> {
     inner: S,
     accepted: u64,
+    last_arrival: Instant,
 }
 
 impl<S> CountedStream<S> {
     pub(super) fn new(inner: S) -> Self {
-        Self { inner, accepted: 0 }
+        Self {
+            inner,
+            accepted: 0,
+            last_arrival: Instant::now(),
+        }
     }
 
     pub(super) fn inner(&self) -> &S {
         &self.inner
     }
+
+    /// The time when the last bytes of the peer arrived.
+    pub(super) fn last_arrival(&self) -> Instant {
+        self.last_arrival
+    }
 }
 
 impl<S: Read> Read for CountedStream<S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.inner.read(buf)
+        let read = self.inner.read(buf)?;
+        if read > 0 {
+            self.last_arrival = Instant::now();
+        }
+        Ok(read)
     }
 }
 

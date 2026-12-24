@@ -91,6 +91,18 @@ This procedure proves that a mirrored conversation on an away device stays usabl
 
    Result: The hub ends the session after the silence limit of 25 seconds. The away device connects again and matches the home document.
 
+6. Keep output waiting on the home, for example with a command that prints lines without a pause. Keep the away device on `weak-cell` for 3 minutes. Do this with a home on Linux and with a home on macOS.
+
+   Result: The link is slow, but it works. The hub keeps one session for the 3 minutes. All output arrives, one time and in order. Record the longest time between two arrivals.
+
+7. Do step 6 again on a link of 24 kbit/s. Use a disposable Linux computer or a network namespace, and shape its interface with `tc qdisc` and `netem rate 24kbit`. Write the `tc` command in the record of results.
+
+   Result: The same as in step 6.
+
+8. On `weak-cell`, send a file of 1 MiB from the away device to an agent panel. Do the steps of [the file drop procedure](sync-mirror-file-drop.md). When the upload starts, stop the `horizon-netsim` process for 10 seconds, and then continue it. One frame of 256 KiB takes about 18 seconds on this link, and about 28 seconds with the stop.
+
+   Result: The hub keeps the session, and the file arrives complete. If the session ends, record the side that ended it.
+
 ## 6. Pass criteria
 
 - `CONVO-LINK-01` through `CONVO-LINK-05` pass.

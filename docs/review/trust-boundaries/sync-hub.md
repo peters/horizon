@@ -167,8 +167,12 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   peer decides when it reads, so each write of a session can wait
   ([decision 26](../../architecture/device-sync.md#26-back-pressure-in-a-session-of-the-hub-sync-179)).
   When the socket accepts no byte for `write_stall_timeout` (10 minutes) while
-  bytes wait, the session ends, also when the peer continues to send. A peer that
-  sends nothing ends after `silence_timeout`. `SessionWriter` holds one
+  bytes wait, the session ends, also when the peer continues to send. A peer from
+  which no byte arrives ends after `silence_timeout`. The bytes of an incomplete
+  frame count, so an authenticated peer that sends one byte in each 25 seconds
+  keeps its session. This is not new, because a `Ping` has the same effect. The
+  size limit of a WebSocket frame (`MAX_FRAME_BYTES` and 4 KiB) also applies to a
+  frame that is not complete. `SessionWriter` holds one
   collected step, and the WebSocket buffer holds at most 2 MiB, with the answers
   to the WebSocket pings of the peer. The queues of the `SessionSlot` keep their
   limits. A session that ends after a revoke, a stop or a refused frame drops the

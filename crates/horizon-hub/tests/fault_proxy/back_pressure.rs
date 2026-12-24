@@ -1,6 +1,8 @@
 //! A link that stands still for some seconds does not end a session, and the
 //! hub reads from a client while it still has bytes to write to it.
 
+use std::sync::{Condvar, PoisonError};
+
 use horizon_hub::HubHandle;
 use horizon_sync_protocol::{ClientInput, ClientInputPayload, Ping};
 use tempfile::TempDir;
@@ -15,6 +17,34 @@ const PAGES: u64 = 64;
 const LINK_FULL_AFTER: Duration = Duration::from_millis(500);
 const HANDLED_WITHIN: Duration = Duration::from_secs(1);
 
+/// `cargo test` runs all tests in one process. Each hub with its proxy and its
+/// peers needs about 25 open files, and macOS permits 256 in one process.
+const HUBS_AT_ONE_TIME: usize = 6;
+static FREE_PLACES: (Mutex<usize>, Condvar) = (Mutex::new(HUBS_AT_ONE_TIME), Condvar::new());
+
+/// The permission to run one hub. It must be the last field, because fields drop in order.
+struct Place;
+
+impl Place {
+    fn wait() -> Self {
+        let (free, changed) = &FREE_PLACES;
+        let free = free.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut free = changed
+            .wait_while(free, |free| *free == 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        *free -= 1;
+        Self
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let (free, changed) = &FREE_PLACES;
+        *free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        changed.notify_one();
+    }
+}
+
 struct BusyLink {
     hub: HubHandle,
     proxy: FaultProxy,
@@ -23,6 +53,7 @@ struct BusyLink {
     lines: Vec<String>,
     pings: u64,
     _tmp: TempDir,
+    _place: Place,
 }
 
 impl BusyLink {
@@ -31,6 +62,7 @@ impl BusyLink {
     }
 
     fn start_with(configure: impl FnOnce(&mut HubConfig)) -> Self {
+        let place = Place::wait();
         let tmp = tempfile::tempdir().expect("tempdir");
         let mut cfg = fast_hub_config(tmp.path().join("hub.sqlite"));
         configure(&mut cfg);
@@ -44,23 +76,12 @@ impl BusyLink {
             &mut node,
             EnvelopePayload::NodePublish(sample_publish("node-a", "ws-a", &["pa-1"], 1)),
         );
-        let lines: Vec<String> = (0..PAGE_LINES)
-            .map(|i| format!("{i:08}{}", "x".repeat(LINE_BYTES - 8)))
-            .collect();
-        let batch = LineLogBatch {
-            node_id: "node-a".into(),
-            panel_id: "pa-1".into(),
-            epoch: 1,
-            base_line_no: 0,
-            start_line_no: 0,
-            lines: lines.clone(),
-        };
-        send_payload(&mut node, EnvelopePayload::LineLogBatch(batch));
-        let stored = recv_until(&mut node, Duration::from_secs(5), |p| {
-            matches!(p, EnvelopePayload::PanelSyncRequest(r)
-                if r.cursors.iter().any(|c| c.acked_line_no == u64::from(PAGE_LINES)))
-        });
-        assert!(stored.is_some(), "the hub must store the lines");
+        let lines = page_lines();
+        send_payload(&mut node, line_log(&lines));
+        assert!(
+            lines_are_stored(&mut node, Duration::from_secs(5)),
+            "the hub must store the lines"
+        );
 
         let (viewer, _) = connect_peer(proxy.listen_addr, &tok_v, "dev-v", DeviceRole::Full, "");
         // Shorter than the delay of a slow link: a read must not wait for a complete page,
@@ -77,6 +98,7 @@ impl BusyLink {
             lines,
             pings: 0,
             _tmp: tmp,
+            _place: place,
         }
     }
 
@@ -171,6 +193,91 @@ impl BusyLink {
 
 fn page_ids(count: u64) -> Vec<u64> {
     (1..=count).collect()
+}
+
+fn page_lines() -> Vec<String> {
+    (0..PAGE_LINES)
+        .map(|i| format!("{i:08}{}", "x".repeat(LINE_BYTES - 8)))
+        .collect()
+}
+
+/// One frame of 250 KiB.
+fn line_log(lines: &[String]) -> EnvelopePayload {
+    EnvelopePayload::LineLogBatch(LineLogBatch {
+        node_id: "node-a".into(),
+        panel_id: "pa-1".into(),
+        epoch: 1,
+        base_line_no: 0,
+        start_line_no: 0,
+        lines: lines.to_vec(),
+    })
+}
+
+/// The hub confirms the last line only after the complete frame.
+fn lines_are_stored(node: &mut WebSocket<TcpStream>, limit: Duration) -> bool {
+    let stored = recv_until(node, limit, |p| {
+        matches!(p, EnvelopePayload::PanelSyncRequest(r)
+            if r.cursors.iter().any(|c| c.acked_line_no == u64::from(PAGE_LINES)))
+    });
+    stored.is_some()
+}
+
+/// Checks that the session of a silent device ends at the silence limit, not before and not long after.
+fn assert_ends_by_silence(hub: &HubHandle, device_id: &str, last_byte_at: Instant, silence: Duration) {
+    let online = || {
+        let devices = hub.devices().expect("devices");
+        devices.iter().any(|d| d.device_id == device_id && d.online)
+    };
+    assert!(online(), "the session must be there at the start");
+    let latest = silence + Duration::from_secs(2);
+    while online() {
+        assert!(
+            last_byte_at.elapsed() < latest,
+            "the session must end after {silence:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after = last_byte_at.elapsed();
+    assert!(
+        after >= silence.saturating_sub(Duration::from_millis(200)),
+        "the session ended after {after:?}, before the limit"
+    );
+}
+
+/// A node that sends one frame of 250 KiB, 8 KiB for each 150 ms. This takes more than 4 seconds.
+struct SlowUpload {
+    hub: HubHandle,
+    proxy: FaultProxy,
+    node: WebSocket<TcpStream>,
+    _tmp: TempDir,
+    _place: Place,
+}
+
+impl SlowUpload {
+    fn start(silence: Duration) -> Self {
+        let place = Place::wait();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut cfg = fast_hub_config(tmp.path().join("hub.sqlite"));
+        cfg.silence_timeout = silence;
+        cfg.retention = RetentionPolicy::new(PAGE_LINES as usize, 1024 * 1024);
+        let hub = start_hub(&cfg).expect("start hub");
+        let proxy = FaultProxy::start(hub.local_addr());
+        let (tok_a, _, _) = issue_trio(&hub);
+        let (mut node, _) = connect_peer(proxy.listen_addr, &tok_a, "dev-a", DeviceRole::Full, "node-a");
+        send_payload(
+            &mut node,
+            EnvelopePayload::NodePublish(sample_publish("node-a", "ws-a", &["pa-1"], 1)),
+        );
+        proxy.ctrl.delay_ms.store(150, Ordering::Relaxed);
+        send_payload(&mut node, line_log(&page_lines()));
+        Self {
+            hub,
+            proxy,
+            node,
+            _tmp: tmp,
+            _place: place,
+        }
+    }
 }
 
 #[test]
@@ -307,4 +414,37 @@ fn a_slow_reader_keeps_its_session() {
     link.proxy.ctrl.delay_ms.store(0, Ordering::Relaxed);
     link.read_pages(&mut ids, Duration::from_secs(15));
     assert_eq!(ids, page_ids(PAGES), "each page must arrive one time and in order");
+}
+
+#[test]
+fn a_silent_client_ends_after_the_silence_limit_while_output_waits() {
+    let silence = Duration::from_secs(2);
+    let mut link = BusyLink::start(silence);
+    link.stall_until_full();
+    // The last ping of `stall_until_full` was the last byte of this client.
+    assert_ends_by_silence(&link.hub, "dev-v", Instant::now(), silence);
+}
+
+#[test]
+fn a_frame_that_arrives_slowly_keeps_the_session() {
+    let silence = Duration::from_secs(2);
+    let mut upload = SlowUpload::start(silence);
+    let started = Instant::now();
+    assert!(
+        lines_are_stored(&mut upload.node, Duration::from_secs(20)),
+        "the frame must arrive complete in the same session"
+    );
+    assert!(
+        started.elapsed() > 2 * silence,
+        "the frame must take longer than the limit"
+    );
+}
+
+#[test]
+fn a_client_that_stops_in_a_frame_ends_after_the_silence_limit() {
+    let silence = Duration::from_secs(2);
+    let upload = SlowUpload::start(silence);
+    std::thread::sleep(Duration::from_millis(1_500));
+    upload.proxy.ctrl.stall_upstream.store(true, Ordering::Release);
+    assert_ends_by_silence(&upload.hub, "dev-a", Instant::now(), silence);
 }

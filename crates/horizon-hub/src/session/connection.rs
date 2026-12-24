@@ -133,7 +133,9 @@ impl ConnCtx<'_> {
 
     /// Writes what the socket accepts, reads what arrived, and waits when neither is possible.
     fn turn(&mut self) -> SessionFlow {
-        if self.last_rx.elapsed() >= self.silence_to {
+        // A large frame can arrive for longer than the limit, and a complete one can wait for its turn.
+        let last_sign_of_life = self.last_rx.max(self.ws.get_ref().last_arrival());
+        if last_sign_of_life.elapsed() >= self.silence_to {
             return ControlFlow::Break(None);
         }
         // The next step stays in the bounded queues of the slot until nothing waits here.
