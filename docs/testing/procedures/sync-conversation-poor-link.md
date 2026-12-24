@@ -16,7 +16,7 @@ This procedure proves that a mirrored conversation on an away device stays usabl
 
 ## 2. Applicability
 
-- Candidate: builds that change `crates/horizon-netsim/**`, `crates/horizon-sync-protocol/src/conversation/**`, `crates/horizon-hub/src/conversation/**`, `crates/horizon-hub/src/session.rs`, `crates/horizon-core/src/sync/conversation/**`, or `crates/horizon-core/src/sync/subscriber/conversation.rs`.
+- Candidate: builds that change `crates/horizon-netsim/**`, `crates/horizon-sync-protocol/src/conversation/**`, `crates/horizon-hub/src/conversation/**`, `crates/horizon-hub/src/session.rs`, `crates/horizon-hub/src/session/**`, `crates/horizon-core/src/sync/conversation/**`, or `crates/horizon-core/src/sync/subscriber/conversation.rs`.
 - Platforms: Linux and macOS.
 - This procedure does not test: TLS termination or tailnet ACL rules.
 
@@ -68,9 +68,44 @@ This procedure proves that a mirrored conversation on an away device stays usabl
 
    Result: The impaired away device does not slow the home UI or the direct away device. Both away devices converge to match the home document on every panel.
 
+### 5.5 CONVO-LINK-05: Keep one session through short gaps
+
+1. Run the tests of the hub session with a link that stands still or is slow:
+
+   ```bash
+   cargo nextest run --locked -p horizon-hub -E 'test(back_pressure::) + test(session::writer::) + test(session::connection::)'
+   ```
+
+   Result: All tests pass. A stop of 5 seconds does not end the session, and each frame arrives complete, one time and in order.
+
+2. Connect an away device through `horizon-netsim --profile weak-cell --seed 1`. Subscribe to an agent panel that streams a long answer.
+3. Stop the `horizon-netsim` process for 10 seconds with `kill -STOP <pid>`, and then continue it with `kill -CONT <pid>`. Do this three times, with 30 seconds between the stops.
+
+   Result: The log of the hub shows no new session of the away device. After each stop, the output continues and matches the home document.
+
+4. Type a message on the away device immediately after a stop, while the hub still sends the output that waited.
+
+   Result: The message arrives at the agent one time. It does not wait until all output is on the away device.
+
+5. Stop the `horizon-netsim` process for 40 seconds, and then continue it.
+
+   Result: The hub ends the session after the silence limit of 25 seconds. The away device connects again and matches the home document.
+
+6. Keep output waiting on the home, for example with a command that prints lines without a pause. Keep the away device on `weak-cell` for 3 minutes. Do this with a home on Linux and with a home on macOS.
+
+   Result: The link is slow, but it works. The hub keeps one session for the 3 minutes. All output arrives, one time and in order. Record the longest time between two arrivals.
+
+7. Do step 6 again on a link of 24 kbit/s. Use a disposable Linux computer or a network namespace, and shape its interface with `tc qdisc` and `netem rate 24kbit`. Write the `tc` command in the record of results.
+
+   Result: The same as in step 6.
+
+8. On `weak-cell`, send a file of 1 MiB from the away device to an agent panel. Do the steps of [the file drop procedure](sync-mirror-file-drop.md). When the upload starts, stop the `horizon-netsim` process for 10 seconds, and then continue it. One frame of 256 KiB takes about 18 seconds on this link, and about 28 seconds with the stop.
+
+   Result: The hub keeps the session, and the file arrives complete. If the session ends, record the side that ended it.
+
 ## 6. Pass criteria
 
-- `CONVO-LINK-01` through `CONVO-LINK-04` pass.
+- `CONVO-LINK-01` through `CONVO-LINK-05` pass.
 - All `SYNC-01` through `SYNC-134` (and new conversation-link rows) remain `Pass`.
 - No private host names, IP addresses, or credentials appear in logs or reports.
 

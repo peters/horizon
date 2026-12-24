@@ -1,11 +1,9 @@
-use std::net::TcpStream;
 use std::sync::MutexGuard;
 
 use horizon_sync_protocol::{DeviceSelfRevokeResult, EnvelopePayload};
-use tungstenite::WebSocket;
 
 use crate::server::{HubState, SharedHub, revoke_device_locked};
-use crate::session::{send_envelope, send_fatal_error};
+use crate::session::fatal_error;
 
 /// Reserved `device_id` used by an in-process home's local loopback publisher.
 pub const HOME_LOCAL_DEVICE_ID: &str = "__horizon_home_local__";
@@ -23,25 +21,19 @@ pub(crate) fn is_self_revoke_allowed(device_id: &str, has_node_grant: bool, sess
     session_node_id.is_none() && !has_node_grant && !is_internal_home_publisher(device_id)
 }
 
-/// Revoke the authenticated away device of `conn_id`, send `DeviceSelfRevokeResult`,
-/// and disconnect every session of that device. Always returns `false` so the caller's
-/// session loop exits and closes the socket.
+/// Revoke the authenticated away device of `conn_id` and disconnect every session of that
+/// device. The caller's session ends with the returned payload as its last frame.
 pub(crate) fn handle_device_self_revoke(
-    ws: &mut WebSocket<TcpStream>,
     shared: &SharedHub,
     mut st: MutexGuard<'_, HubState>,
     conn_id: u64,
     now_ms: u64,
-) -> bool {
-    let Some(slot) = st.sessions.get(&conn_id) else {
-        return false;
-    };
+) -> Option<EnvelopePayload> {
+    let slot = st.sessions.get(&conn_id)?;
     let (dev_id, has_node_grant, session_node_id) = (slot.device_id.clone(), slot.has_node_grant, slot.node_id.clone());
 
     if !is_self_revoke_allowed(&dev_id, has_node_grant, session_node_id.as_deref()) {
-        drop(st);
-        send_fatal_error(ws, "policy_violation", "publisher device cannot self-revoke");
-        return false;
+        return Some(fatal_error("policy_violation", "publisher device cannot self-revoke"));
     }
 
     match revoke_device_locked(&mut st, shared, &dev_id, now_ms) {
@@ -51,12 +43,9 @@ pub(crate) fn handle_device_self_revoke(
                 revoked,
                 "away device revoked its own pairing"
             );
-            drop(st);
-            let _ = send_envelope(
-                ws,
-                EnvelopePayload::DeviceSelfRevokeResult(DeviceSelfRevokeResult { revoked }),
-            );
-            let _ = ws.flush();
+            Some(EnvelopePayload::DeviceSelfRevokeResult(DeviceSelfRevokeResult {
+                revoked,
+            }))
         }
         Err(err) => {
             tracing::warn!(
@@ -64,11 +53,9 @@ pub(crate) fn handle_device_self_revoke(
                 error = %err,
                 "failed to revoke away device on self-revoke"
             );
-            drop(st);
-            send_fatal_error(ws, "internal_error", "failed to revoke device");
+            Some(fatal_error("internal_error", "failed to revoke device"))
         }
     }
-    false
 }
 
 #[cfg(test)]

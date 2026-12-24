@@ -1,26 +1,27 @@
 mod client_info;
+mod connection;
 mod input_status;
 mod ram_only;
+mod writer;
 
 pub(crate) use self::client_info::SessionClientInfo;
+pub(crate) use self::connection::run_socket;
+pub(crate) use self::writer::fatal_error;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::ErrorKind;
-use std::net::{Shutdown, TcpStream};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use horizon_sync_protocol::{
     CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES,
-    PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong,
-    ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
-    encode_envelope,
+    PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Pong,
+    ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope,
 };
-use socket2::{SockRef, TcpKeepalive};
-use tungstenite::{Message, WebSocket};
 
-use crate::auth::{AuthenticatedDevice, UpgradeCallback};
+use self::writer::{SessionSocket, refuse};
+use crate::auth::AuthenticatedDevice;
 use crate::browser::{
     BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, collect_slot_ready_browser_frames,
     flush_deferred_browser_key_frame_requests, ingest_browser_frame, on_browser_ack_timeout, on_node_disconnect,
@@ -63,13 +64,10 @@ use crate::server::{
     dispatch_pending_inputs_to_node, flush_and_distribute, offer_status_to_device, refresh_panel_heads,
     stage_line_batch, stage_screen_snapshot,
 };
-use crate::{DeviceInfo, Result, unix_now_ms, ws_transport_config};
+use crate::{Result, unix_now_ms};
 
 const MAX_CONTROL_QUEUE: usize = 512;
 pub(crate) const MAX_NETWORK_CONTROL_QUEUE: usize = 256;
-const POLL_READ_TIMEOUT: Duration = Duration::from_millis(15);
-const CONN_SOCK_TOKEN: mio::Token = mio::Token(0);
-const CONN_WAKE_TOKEN: mio::Token = mio::Token(1);
 
 const fn env_of(payload: EnvelopePayload) -> SyncEnvelope {
     SyncEnvelope { payload: Some(payload) }
@@ -182,123 +180,8 @@ impl SessionSlot {
     }
 }
 
-struct ConnCtx<'a> {
-    ws: WebSocket<TcpStream>,
-    poll: mio::Poll,
-    _mio_stream: mio::net::TcpStream,
-    shared: &'a Arc<SharedHub>,
-    conn_id: u64,
-    disconnect: Arc<AtomicBool>,
-    stop: &'a AtomicBool,
-    ping_iv: Duration,
-    silence_to: Duration,
-}
-
-pub(crate) fn run_socket(mut stream: TcpStream, shared: &Arc<SharedHub>, stop: &AtomicBool) {
-    let (hello_to, ping_iv, silence_to) = {
-        let st = shared.lock();
-        (
-            st.config.hello_timeout,
-            st.config.ping_interval,
-            st.config.silence_timeout,
-        )
-    };
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(hello_to));
-    let _ = stream.set_write_timeout(Some(hello_to));
-    let ka = TcpKeepalive::new()
-        .with_time(Duration::from_secs(15))
-        .with_interval(Duration::from_secs(5));
-    let _ = SockRef::from(&stream).set_tcp_keepalive(&ka);
-
-    if crate::probe::try_serve_probe(&mut stream, shared.as_ref(), hello_to) {
-        return;
-    }
-
-    let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
-    let mut auth_dev = None;
-    let cb = UpgradeCallback {
-        shared: shared.as_ref(),
-        peer_ip,
-        authenticated: &mut auth_dev,
-    };
-    let Ok(mut ws) = tungstenite::accept_hdr_with_config(stream, cb, Some(ws_transport_config())) else {
-        return;
-    };
-    let Some(auth) = auth_dev else { return };
-    let Some(hello) = read_verified_hello(&mut ws, &auth.info) else {
-        return;
-    };
-
-    let Ok(poll) = mio::Poll::new() else { return };
-    let Ok(waker) = mio::Waker::new(poll.registry(), CONN_WAKE_TOKEN).map(Arc::new) else {
-        return;
-    };
-    let Ok(cloned_sock) = ws.get_ref().try_clone() else {
-        return;
-    };
-    let mut mio_stream = mio::net::TcpStream::from_std(cloned_sock);
-    if poll
-        .registry()
-        .register(&mut mio_stream, CONN_SOCK_TOKEN, mio::Interest::READABLE)
-        .is_err()
-    {
-        return;
-    }
-
-    let disconnect = Arc::new(AtomicBool::new(false));
-    let Some(conn_id) = register_session(shared, &auth, &hello, Arc::clone(&disconnect), waker, &mut ws) else {
-        return;
-    };
-    let _ = ws.get_ref().set_read_timeout(Some(POLL_READ_TIMEOUT));
-    let _ = ws
-        .get_ref()
-        .set_write_timeout(Some(silence_to.min(Duration::from_secs(2))));
-
-    let mut ctx = ConnCtx {
-        ws,
-        poll,
-        _mio_stream: mio_stream,
-        shared,
-        conn_id,
-        disconnect,
-        stop,
-        ping_iv,
-        silence_to,
-    };
-    ctx.io_loop();
-    let _ = ctx.ws.get_ref().set_nonblocking(false);
-    unregister_session(shared, conn_id);
-    let _ = ctx.ws.close(None);
-    let _ = ctx.ws.flush();
-    let _ = ctx.ws.get_ref().shutdown(Shutdown::Both);
-}
-
-fn read_verified_hello(ws: &mut WebSocket<TcpStream>, dev: &DeviceInfo) -> Option<Hello> {
-    let Message::Binary(bytes) = ws.read().ok()? else {
-        send_fatal_error(ws, "binary_required", "expected binary Hello frame");
-        return None;
-    };
-    let hello = match decode_hello_frame(&bytes) {
-        Ok(h) => h,
-        Err(err) => {
-            send_fatal_error(ws, "invalid_hello", &err.to_string());
-            return None;
-        }
-    };
-    let node_ok = hello.node_id == dev.node_id
-        || (dev.role == DeviceRole::Full && !dev.node_id.is_empty() && hello.node_id.is_empty());
-    if DeviceRole::try_from(hello.role).ok() != Some(dev.role) || hello.device_id != dev.device_id || !node_ok {
-        send_fatal_error(
-            ws,
-            "identity_mismatch",
-            "Hello device_id, node_id, or role violates token grant",
-        );
-        return None;
-    }
-    Some(hello)
-}
+/// Goes on, or ends the session with an optional last frame for the peer.
+type SessionFlow<T = ()> = ControlFlow<Option<EnvelopePayload>, T>;
 
 fn register_session(
     shared: &Arc<SharedHub>,
@@ -306,7 +189,7 @@ fn register_session(
     hello: &Hello,
     disconnect: Arc<AtomicBool>,
     waker: Arc<mio::Waker>,
-    ws: &mut WebSocket<TcpStream>,
+    ws: &mut SessionSocket,
 ) -> Option<u64> {
     let dev = &auth.info;
     let now_ms = unix_now_ms();
@@ -326,7 +209,7 @@ fn register_session(
                 .register_node_online(nid, &dev.device_id, &hello.display_name, hello.color_idx, now_ms)
     {
         drop(st);
-        send_fatal_error(ws, "node_identity_conflict", &err.to_string());
+        refuse(ws, "node_identity_conflict", &err.to_string());
         return None;
     }
     let conn_id = st.next_conn_id;
@@ -407,88 +290,6 @@ fn register_session(
         sync_node_conversation_subscriptions(&mut st, nid);
     }
     Some(conn_id)
-}
-
-impl ConnCtx<'_> {
-    fn io_loop(&mut self) {
-        let (mut last_rx, mut last_ping, mut ping_seq) = (Instant::now(), Instant::now(), 0u64);
-        let mut events = mio::Events::with_capacity(8);
-        while !self.stop.load(Ordering::Acquire) && !self.disconnect.load(Ordering::Acquire) {
-            if last_rx.elapsed() >= self.silence_to {
-                break;
-            }
-            if last_ping.elapsed() >= self.ping_iv {
-                (ping_seq, last_ping) = (ping_seq.saturating_add(1), Instant::now());
-                if send_envelope(
-                    &mut self.ws,
-                    EnvelopePayload::Ping(Ping {
-                        seq: ping_seq,
-                        sent_at_ms: unix_now_ms(),
-                    }),
-                )
-                .is_err()
-                {
-                    break;
-                }
-            }
-            let Ok(out) = collect_outbound_step(self.shared, self.conn_id) else {
-                break;
-            };
-            let sent_any = !out.is_empty();
-            if sent_any {
-                let _ = self.ws.get_ref().set_nonblocking(false);
-                for env in out {
-                    let Ok(bytes) = encode_envelope(&env) else { return };
-                    if self.ws.send(Message::Binary(bytes.into())).is_err() {
-                        return;
-                    }
-                }
-            }
-            let _ = self.ws.get_ref().set_nonblocking(true);
-            let mut hit_would_block = false;
-            for _ in 0..16 {
-                match self.ws.read() {
-                    Ok(Message::Binary(b)) => {
-                        last_rx = Instant::now();
-                        if !handle_inbound_binary(&mut self.ws, self.shared, self.conn_id, &b) {
-                            return;
-                        }
-                        let _ = self.ws.get_ref().set_nonblocking(true);
-                    }
-                    Ok(Message::Ping(_)) => {
-                        last_rx = Instant::now();
-                        touch_session_device(self.shared, self.conn_id);
-                        let _ = self.ws.get_ref().set_nonblocking(false);
-                        let _ = self.ws.flush();
-                        let _ = self.ws.get_ref().set_nonblocking(true);
-                    }
-                    Ok(Message::Pong(_)) => {
-                        last_rx = Instant::now();
-                        touch_session_device(self.shared, self.conn_id);
-                    }
-                    Ok(Message::Text(_)) => {
-                        send_fatal_error(
-                            &mut self.ws,
-                            "binary_required",
-                            "text WebSocket frames are not permitted",
-                        );
-                        return;
-                    }
-                    Ok(Message::Frame(_)) => {}
-                    Err(tungstenite::Error::Io(ref e))
-                        if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-                    {
-                        hit_would_block = true;
-                        break;
-                    }
-                    Ok(Message::Close(_)) | Err(_) => return,
-                }
-            }
-            if hit_would_block && !sent_any && !has_outbound_pending(self.shared, self.conn_id) {
-                let _ = self.poll.poll(&mut events, Some(POLL_READ_TIMEOUT));
-            }
-        }
-    }
 }
 
 fn has_outbound_pending(shared: &Arc<SharedHub>, conn_id: u64) -> bool {
@@ -660,20 +461,19 @@ fn collect_media_lane(st: &mut HubState, conn_id: u64, out: &mut Vec<SyncEnvelop
     }
 }
 
-fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) -> bool {
+fn handle_inbound_binary(shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) -> SessionFlow {
     let env = match decode_and_sanitize_envelope(bytes) {
         Ok(e) => e,
-        Err(err) => {
-            send_fatal_error(ws, "invalid_frame", &err.to_string());
-            return false;
-        }
+        Err(err) => return ControlFlow::Break(Some(fatal_error("invalid_frame", &err.to_string()))),
     };
-    let Some(payload) = env.payload else { return false };
+    let Some(payload) = env.payload else {
+        return ControlFlow::Break(None);
+    };
     let now_ms = unix_now_ms();
     let accepted = {
         let mut st = shared.lock();
         let Some(s) = st.sessions.get(&conn_id) else {
-            return false;
+            return ControlFlow::Break(None);
         };
         let (dev_id, token_sha256, role, node_id, closing) = (
             s.device_id.clone(),
@@ -684,34 +484,36 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         );
         // A revoke or a later pairing of the device ID ends the token of this session.
         if closing || !st.store.holds_credential(&dev_id, &token_sha256).unwrap_or(false) {
-            return false;
+            return ControlFlow::Break(None);
         }
         if let EnvelopePayload::HomeSettingsRequest(request) = payload {
-            return crate::home_settings::dispatch(&mut st, conn_id, request);
+            return go_on_if(crate::home_settings::dispatch(&mut st, conn_id, request));
         }
         if let EnvelopePayload::PushTargetRegister(request) = payload {
-            return crate::push_target::dispatch(
+            return go_on_if(crate::push_target::dispatch(
                 &mut st,
                 conn_id,
                 crate::push_target::PushTargetRequest::Register(request),
-            );
+            ));
         }
         if let EnvelopePayload::PushTargetClear(request) = payload {
-            return crate::push_target::dispatch(
+            return go_on_if(crate::push_target::dispatch(
                 &mut st,
                 conn_id,
                 crate::push_target::PushTargetRequest::Clear(request),
-            );
+            ));
         }
         if let EnvelopePayload::PushAlertCommand(request) = payload {
-            return crate::push_target::dispatch(
+            return go_on_if(crate::push_target::dispatch(
                 &mut st,
                 conn_id,
                 crate::push_target::PushTargetRequest::Command(request),
-            );
+            ));
         }
         if matches!(payload, EnvelopePayload::DeviceSelfRevoke(_)) {
-            return crate::self_revoke::handle_device_self_revoke(ws, shared, st, conn_id, now_ms);
+            return ControlFlow::Break(crate::self_revoke::handle_device_self_revoke(
+                shared, st, conn_id, now_ms,
+            ));
         }
         if let EnvelopePayload::InputStatus(query) = &payload
             && node_id.is_none()
@@ -720,17 +522,18 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
             && query.outcome == 0
             && query.detail.is_empty()
         {
-            let pruned = st.store.input_status_pruned(&dev_id, query.input_seq);
-            drop(st);
-            return match pruned {
+            return go_on_if(match st.store.input_status_pruned(&dev_id, query.input_seq) {
                 Ok(false) => true,
                 Ok(true) => {
                     let mut reply = query.clone();
                     reply.detail = PRUNED_INPUT_STATUS_DETAIL.into();
-                    send_envelope(ws, EnvelopePayload::InputStatus(reply)).is_ok()
+                    st.sessions.get_mut(&conn_id).is_some_and(|slot| {
+                        slot.push_control(EnvelopePayload::InputStatus(reply));
+                        true
+                    })
                 }
                 Err(_) => false,
-            };
+            });
         }
         if matches!(payload, EnvelopePayload::Ping(_) | EnvelopePayload::Pong(_)) {
             let _ = st.store.touch_device_seen(&dev_id, now_ms);
@@ -742,10 +545,19 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         }
         dispatch_payload(&mut st, conn_id, &dev_id, role, node_id.as_deref(), payload, now_ms)
     };
-    if !accepted {
-        send_fatal_error(ws, "policy_violation", "frame rejected by hub policy");
+    if accepted {
+        ControlFlow::Continue(())
+    } else {
+        ControlFlow::Break(Some(fatal_error("policy_violation", "frame rejected by hub policy")))
     }
-    accepted
+}
+
+const fn go_on_if(accepted: bool) -> SessionFlow {
+    if accepted {
+        ControlFlow::Continue(())
+    } else {
+        ControlFlow::Break(None)
+    }
 }
 
 fn dispatch_payload(
@@ -972,22 +784,4 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
             broadcast_board_summary(&mut st);
         }
     }
-}
-
-pub(crate) fn send_envelope(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> Result {
-    let _ = ws.get_ref().set_nonblocking(false);
-    let bytes = encode_envelope(&env_of(payload))?;
-    ws.send(Message::Binary(bytes.into())).map_err(Box::new)?;
-    Ok(())
-}
-
-pub(crate) fn send_fatal_error(ws: &mut WebSocket<TcpStream>, code: &str, msg: &str) {
-    let _ = ws.get_ref().set_nonblocking(false);
-    let err = ProtocolError {
-        code: code.into(),
-        message: msg.into(),
-        fatal: true,
-    };
-    let _ = send_envelope(ws, EnvelopePayload::Error(err));
-    let _ = ws.close(None);
 }

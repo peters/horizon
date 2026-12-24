@@ -133,7 +133,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   presence and `devices.last_seen_ms` updates, atomic pairing-code cancellation
   on `HubHandle::create_pairing_code`, batched SQLite flushes, `Ping`/`Pong`
   silence timeouts, one-slot coalesced screen delivery, and lower-priority
-  browser frame forwarding. `src/session/input_status.rs` tracks the input results
+  browser frame forwarding. `src/session/connection.rs` owns the handshake, the
+  loop and the end of one connection. `src/session/writer.rs` owns the bytes that
+  the peer did not accept yet. `src/session/input_status.rs` tracks the input results
   and the receipt for each subscriber connection.
   `deploy/horizon-hub/` holds the loopback `horizon-hub.service` `systemd` unit,
   TLS `443` `/sync` `Caddyfile`, idempotent `install-hub.sh`, and `--dry-run`

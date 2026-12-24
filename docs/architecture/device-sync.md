@@ -2158,6 +2158,80 @@ A copy is lost when the home stops. When GitHub changes the host of its uploads,
 the reply is `NONE` until Horizon knows the new host. When no quality gives a
 file within the limit, the reply is `FAILED`.
 
+### 26. Back pressure in a session of the hub (`SYNC-179`)
+
+Each session of the hub has one thread that writes and reads. Before this
+decision, a write waited for the peer. During that time the hub read nothing
+from the peer. When the link stood still for some seconds, the write failed and
+the session ended, although the link came back. A new session costs a new
+handshake and a new catch-up, on the link that is already slow.
+
+**Decision.** The session thread never waits for the peer in a write:
+
+- After the handshake the socket does not block. `SessionWriter`
+  (`crates/horizon-hub/src/session/writer.rs`) holds the frames that the socket
+  did not accept yet. A socket that accepts no more bytes is not an error. The
+  session tries again on each turn of its loop, and it reads between the tries.
+- The session takes the next output from its queues only when the writer is
+  empty. The order of the frames stays the same. The latest screen replaces an
+  older one in the queue until the last moment.
+- A peer from which no byte arrives for the silence limit (25 seconds) loses its
+  session. Each byte that arrives is a sign of life, also when its frame is not
+  complete. On a slow link, a frame of 256 KiB can take longer than the limit.
+  Before this decision only a complete frame counted, and the hub ended an
+  upload that still moved.
+- A dead link ends by the silence limit, because each client sends a `Ping`
+  every 10 seconds. The away desktop and the node connection of a home send it
+  on their own timer. They do not wait for a frame of the hub, and they send it
+  also while they receive a long frame.
+- A peer that still sends loses its session only when the socket accepts no
+  byte for 10 minutes while bytes wait. The limit counts bytes and not frames,
+  because a large frame can take a long time on a slow link that works.
+- A `Ping` that is due during a blocked write goes out one time after it.
+- A session that ends drops the frames that did not start. It then has
+  250 milliseconds to complete the frame that started, to send the last frame
+  and to close. A peer that does not read cannot delay a revoke or a stop.
+
+The second time limit is much longer than the first, because the hub cannot see
+that a slow peer reads. When a peer reads more slowly than the data arrives, its
+receive queue becomes full. Its operating system then accepts new bytes only
+after the peer has read a large part of the queue. During that time the socket
+of the hub accepts nothing, although the peer reads without a pause. This table
+gives the longest such time in tests with full buffers:
+
+| The peer reads | Linux | macOS |
+|---|---|---|
+| 100 KiB/s | 2.8 s | 5.1 s |
+| 25 KiB/s | 5.3 s | 22.7 s |
+| 3 KiB/s | 48 s | 174 s |
+
+With a limit of 25 seconds for the two rules, a peer that reads 3 KiB/s loses a
+session that works. This occurs with a home on Linux and with a home on macOS. A
+slow network that confirms the data in large bursts gives the same effect, also
+when the peer reads immediately. On a link of 24 kbit/s, a home on Linux ended
+such sessions after 78 and 80 seconds. With small, steady confirmations at the
+same speed, the longest pause was 0.5 seconds.
+
+A second thread for the writes would also keep the reads free. It would need a
+lock around the WebSocket, because an answer to a WebSocket ping is a write of
+the read side.
+
+**Limits.** The writer holds one collected step. The socket buffer of the
+session holds at most 2 MiB. Output that waits stays in the queues of the
+session with their own limits. A full control queue (512 entries) drops more
+replies and keeps the session. A second request for the settings of a home gets
+a busy reply while the reply to the first one waits, and it keeps the session
+too. As before, a full queue of a network share (256 entries) ends the session.
+A peer that sends and does not read keeps one of the 64 session places for 10
+minutes. An authenticated peer that sends one byte in each 25 seconds keeps its
+session. This is not new, because a `Ping` has the same effect. The two clients
+count only complete frames of the hub as a sign of life, so a frame of the hub
+that takes longer than 25 seconds still ends the session from their side. A peer
+that reads less than about 1 KiB/s can still lose its session when its receive
+queue is full. The bytes that the operating system accepted before a revoke can
+still arrive. During the handshake the socket blocks, with the handshake time
+limit. The wire format does not change.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -2450,6 +2524,42 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
   `sync_pull_requests_node_picture_errors_do_not_contain_the_signed_address`
   examines the text of a failure.
   `sync_pull_requests_node_picture_copy_is_small_and_opaque` shows the size limit.
+
+### Back pressure in a session of the hub (`SYNC-179`)
+
+Run `cargo nextest run -p horizon-hub -E 'test(back_pressure::) + test(session::writer::) + test(session::connection::) + test(home_settings::)'`.
+The tests in `back_pressure` use a proxy that stops or delays the bytes. For a
+real link with gaps, do
+[CONVO-LINK-05](../testing/procedures/sync-conversation-poor-link.md#55-convo-link-05-keep-one-session-through-short-gaps).
+
+- Normal case: `a_stalled_link_keeps_the_session_and_each_frame` stops the link
+  for 5 seconds. The session stays, and each page arrives one time and in order.
+  `the_hub_reads_input_and_pings_while_its_write_waits` shows that input gets to
+  the home within 1 second during a blocked write.
+  `a_slow_reader_keeps_its_session` has a frame that takes longer than the
+  silence limit. `a_full_receive_queue_does_not_end_a_session_whose_peer_sends`
+  stops the bytes to the peer for two silence limits, and then each page arrives.
+  `a_frame_that_arrives_slowly_keeps_the_session` sends one frame for longer than
+  two silence limits, and then the frame is in the store of the home.
+- Failure and boundary cases:
+  `a_silent_client_ends_after_the_silence_limit_while_output_waits` and
+  `a_client_that_stops_in_a_frame_ends_after_the_silence_limit` show the end one
+  silence limit after the last byte.
+  `a_client_that_never_reads_ends_after_the_write_stall_limit` shows the limit for
+  a peer that sends pings and does not read.
+  `revoke_ends_a_session_whose_write_waits`,
+  `stop_ends_a_session_whose_write_waits` and
+  `a_refused_frame_ends_a_session_whose_write_waits` show the short end.
+  `a_full_control_queue_drops_a_reply_and_keeps_the_session` fills the queue
+  during a blocked write. The session stays, and a new query gets its reply after
+  the peer reads again. `sync_home_settings_busy_reply_never_ends_the_session`
+  shows the same for the busy reply to a settings request, and that a late reply
+  keeps the ID of its own request.
+  `a_session_with_a_blocked_write_waits_in_the_poll` counts the turns of the
+  loop, so that a blocked write does not use the processor.
+  `a_websocket_keeps_a_frame_that_the_socket_did_not_accept` and
+  `a_websocket_does_not_keep_a_frame_above_its_buffer_limit` fix the rules of
+  the WebSocket library that the writer needs.
 
 ### Browser scroll overlay and CSS viewport input mapping
 

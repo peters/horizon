@@ -58,6 +58,8 @@ pub const SYNC_PROBE_PATH: &str = "/sync/probe";
 pub const SYNC_PROBE_VERSION: u32 = 1;
 pub const DEFAULT_HOME_NAME: &str = "Horizon Home";
 pub const DEFAULT_FLUSH_INTERVAL_MS: u64 = 120;
+/// Longer than the time that a slow peer needs to empty a full receive queue.
+pub const DEFAULT_WRITE_STALL_TIMEOUT_MS: u64 = 600_000;
 pub const DEFAULT_PAIRING_TTL_MS: u64 = 600_000;
 pub const MAX_PAIRING_TTL_MS: u64 = 3_600_000;
 pub const MAX_ACTIVE_PAIRING_CODES: usize = 32;
@@ -116,6 +118,8 @@ pub struct HubConfig {
     pub home_name: String,
     pub ping_interval: Duration,
     pub silence_timeout: Duration,
+    /// Ends a session whose peer still sends, but whose socket accepts no byte.
+    pub write_stall_timeout: Duration,
     pub hello_timeout: Duration,
     pub flush_interval: Duration,
     pub retention: RetentionPolicy,
@@ -147,6 +151,7 @@ impl HubConfig {
             home_name: String::new(),
             ping_interval: Duration::from_millis(PING_INTERVAL_MS),
             silence_timeout: Duration::from_millis(SILENCE_TIMEOUT_MS),
+            write_stall_timeout: Duration::from_millis(DEFAULT_WRITE_STALL_TIMEOUT_MS),
             hello_timeout: Duration::from_millis(HELLO_TIMEOUT_MS),
             flush_interval: Duration::from_millis(DEFAULT_FLUSH_INTERVAL_MS),
             retention: RetentionPolicy::default(),
@@ -201,6 +206,7 @@ impl HubConfig {
     /// Returns [`HubError::Config`] if timing intervals are zero or `silence_timeout <= ping_interval`.
     pub fn validate(&self) -> Result {
         if self.ping_interval.is_zero()
+            || self.write_stall_timeout.is_zero()
             || self.hello_timeout.is_zero()
             || self.flush_interval.is_zero()
             || self.panel_file_timeout.is_zero()

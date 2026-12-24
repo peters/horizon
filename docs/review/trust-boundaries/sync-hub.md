@@ -18,7 +18,9 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
 `crates/horizon-hub/src/self_revoke.rs`,
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
+`crates/horizon-hub/src/session/connection.rs`,
 `crates/horizon-hub/src/session/input_status.rs`,
+`crates/horizon-hub/src/session/writer.rs`,
 `deploy/horizon-hub/horizon-hub.service`,
 `deploy/horizon-hub/Caddyfile`, `deploy/horizon-hub/install-hub.sh`, and
 `deploy/horizon-hub/provision-hetzner.sh`. In `crates/horizon-core/src/sync/home.rs`,
@@ -161,6 +163,24 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `HubHandle::revoke_device`), sends `DeviceSelfRevokeResult` (field `71`), and
   closes every session of that `device_id`. A second request or a request after
   a home revoke closes cleanly with no side effect.
+- **A peer that does not read cannot hold a session or fill the memory.** The
+  peer decides when it reads, so each write of a session can wait
+  ([decision 26](../../architecture/device-sync.md#26-back-pressure-in-a-session-of-the-hub-sync-179)).
+  When the socket accepts no byte for `write_stall_timeout` (10 minutes) while
+  bytes wait, the session ends, also when the peer continues to send. A peer from
+  which no byte arrives ends after `silence_timeout`. The bytes of an incomplete
+  frame count, so an authenticated peer that sends one byte in each 25 seconds
+  keeps its session. This is not new, because a `Ping` has the same effect. The
+  size limit of a WebSocket frame (`MAX_FRAME_BYTES` and 4 KiB) also applies to a
+  frame that is not complete. `SessionWriter` holds one
+  collected step, and the WebSocket buffer holds at most 2 MiB, with the answers
+  to the WebSocket pings of the peer. The queues of the `SessionSlot` keep their
+  limits. A session that ends after a revoke, a stop or a refused frame drops the
+  frames that did not start, and it closes within 250 ms. This does not remove
+  the bytes that the operating system accepted before the revoke: they can still
+  arrive. A paired peer that sends and does not read keeps one of the
+  `MAX_CONCURRENT_SESSIONS` places for 10 minutes. This is not more than an active
+  peer can keep, and a revoke ends it immediately.
 
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
@@ -843,6 +863,8 @@ and the node of the internal home publisher. Publishers and devices with a
 node grant cannot use the handler.
 
 Request IDs increase on each connection. Each connection has one reply slot.
+A request that arrives while a reply waits gets a busy response. It does not
+end the session.
 The home queue holds at most four requests. A request expires after ten
 seconds before execution. A disconnect cancels a request that still waits.
 An action that already started can finish after a disconnect. The reply

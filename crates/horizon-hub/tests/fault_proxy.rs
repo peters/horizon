@@ -11,8 +11,15 @@ use horizon_sync_protocol::{
     ScrollbackPageRequest, SetSubscription, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope,
     encode_envelope,
 };
+use socket2::{Domain, Socket, Type};
 use tungstenite::client::client_with_config;
 use tungstenite::{Message, WebSocket};
+
+#[path = "fault_proxy/back_pressure.rs"]
+mod back_pressure;
+
+/// Small, so that a stalled link fills after few bytes on each platform.
+const PROXY_RECEIVE_BUFFER: usize = 64 * 1024;
 
 #[derive(Default)]
 struct ProxyControl {
@@ -20,7 +27,8 @@ struct ProxyControl {
     stall_downstream: AtomicBool,
     delay_ms: AtomicU64,
     stop: AtomicBool,
-    held_sockets: Mutex<Vec<TcpStream>>,
+    hub_closed: AtomicBool,
+    held_sockets: Mutex<Vec<Arc<TcpStream>>>,
 }
 
 struct FaultProxy {
@@ -39,18 +47,16 @@ impl FaultProxy {
                 if bg.stop.load(Ordering::Acquire) {
                     break;
                 }
-                let (Ok(c), Ok(u)) = (incoming, TcpStream::connect(target)) else {
+                let (Ok(c), Ok(u)) = (incoming, connect_with_small_buffer(target)) else {
                     continue;
                 };
-                let (Ok(cr), Ok(cw), Ok(ur), Ok(uw)) = (c.try_clone(), c.try_clone(), u.try_clone(), u.try_clone())
-                else {
-                    continue;
-                };
+                // Shared and not cloned: a process on macOS can have only 256 open files.
+                let (c, u) = (Arc::new(c), Arc::new(u));
                 if let Ok(mut g) = bg.held_sockets.lock() {
-                    g.extend([c, u]);
+                    g.extend([Arc::clone(&c), Arc::clone(&u)]);
                 }
-                spawn_pipe(cr, uw, Arc::clone(&bg), true);
-                spawn_pipe(ur, cw, Arc::clone(&bg), false);
+                spawn_pipe(Arc::clone(&c), Arc::clone(&u), Arc::clone(&bg), true);
+                spawn_pipe(u, c, Arc::clone(&bg), false);
             }
         });
         Self { listen_addr, ctrl }
@@ -78,10 +84,18 @@ impl Drop for FaultProxy {
     }
 }
 
-fn spawn_pipe(mut rx: TcpStream, mut tx: TcpStream, ctrl: Arc<ProxyControl>, upstream: bool) {
+fn connect_with_small_buffer(target: SocketAddr) -> std::io::Result<TcpStream> {
+    let socket = Socket::new(Domain::for_address(target), Type::STREAM, None)?;
+    socket.set_recv_buffer_size(PROXY_RECEIVE_BUFFER)?;
+    socket.connect(&target.into())?;
+    Ok(socket.into())
+}
+
+fn spawn_pipe(rx: Arc<TcpStream>, tx: Arc<TcpStream>, ctrl: Arc<ProxyControl>, upstream: bool) {
     let _ = rx.set_read_timeout(Some(Duration::from_millis(15)));
     let _ = tx.set_nodelay(true);
     std::thread::spawn(move || {
+        let (mut rx, mut tx) = (&*rx, &*tx);
         let stall = if upstream {
             &ctrl.stall_upstream
         } else {
@@ -98,18 +112,27 @@ fn spawn_pipe(mut rx: TcpStream, mut tx: TcpStream, ctrl: Arc<ProxyControl>, ups
                     let _ = tx.shutdown(std::net::Shutdown::Both);
                     break;
                 }
-                Ok(n) if !stall.load(Ordering::Acquire) => {
+                Ok(n) => {
+                    // A link that stands still keeps the bytes that are on the way.
+                    while stall.load(Ordering::Acquire) && !ctrl.stop.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
                     let d = ctrl.delay_ms.load(Ordering::Relaxed);
                     if d > 0 {
                         std::thread::sleep(Duration::from_millis(d));
                     }
                     if tx.write_all(&buf[..n]).is_err() || tx.flush().is_err() {
+                        if upstream {
+                            ctrl.hub_closed.store(true, Ordering::Release);
+                        }
                         break;
                     }
                 }
-                Ok(_) => {}
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(_) => break,
+                Err(_) => {
+                    let _ = tx.shutdown(std::net::Shutdown::Both);
+                    break;
+                }
             }
         }
     });
