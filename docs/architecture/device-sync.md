@@ -2602,6 +2602,15 @@ An agent marks the own upload of the panel, the upload of another panel and
 a file in `.cache/horizon/other` as sent files. The home serves the own
 upload with `Ok` and its bytes. The other two are `Refused` with no data.
 
+### A home that sends a file chunk too early (`SYNC-155`)
+
+Run `cargo nextest run -p horizon-core --test sync -- hostile_home_pacing`.
+A home sends the chunks 0 and 1 and does not wait for the acknowledgement
+of chunk 0. The hub closes the session of that home, and the away device
+gets `Refused`. The test reads the transfer only after the home session
+ended. If the away device takes chunk 0 earlier, it acknowledges that
+chunk, and chunk 1 can then be correct.
+
 ### A new agent panel from an away device
 
 Run step 8 of the [board action procedure](../testing/procedures/sync-board-actions.md)

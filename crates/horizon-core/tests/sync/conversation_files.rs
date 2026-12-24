@@ -636,10 +636,12 @@ fn sync_conversation_files_hostile_home_pacing_wrong_total_and_disconnect() {
     // Case A: Home breaks pacing (seq 0 and seq 1 without waiting for ack) -> Refused.
     let (mut ws_a, h_a, rid_a, sid_a) =
         raw_home_start_request(&ws_url, &home_tok, &caps, &subscriber, true, req.clone());
-    // Both chunks leave in one socket write, so the acknowledgement of seq 0 cannot arrive between them.
     let _ = ws_a.write(raw_chunk_message(rid_a, sid_a, 0, vec![1, 2, 3, 4], false, 8));
     let _ = ws_a.write(raw_chunk_message(rid_a, sid_a, 1, vec![5, 6, 7, 8], true, 8));
     let _ = ws_a.flush();
+    // The hub ends the home session at seq 1. The transfer is read after that, because reading seq 0
+    // acknowledges it, and an acknowledged seq 0 makes seq 1 valid.
+    read_until_payload(&mut ws_a, Duration::from_secs(5), |_| false);
     assert_eq!(collect_transfer(&h_a), Err(ConversationFileFetchError::Refused));
     drop(ws_a);
 
