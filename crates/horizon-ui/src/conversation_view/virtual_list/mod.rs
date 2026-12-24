@@ -164,6 +164,9 @@ pub struct VirtualListState {
     stalled_scroll_clamp: Option<StalledScrollClamp>,
     user_scrolled_up_this_frame: bool,
     user_moved_scroll_this_frame: bool,
+    /// The wheel or the trackpad set the current place, not the scroll bar or a jump.
+    placed_by_wheel: bool,
+    scroll_bar_used: bool,
     offsets_dirty: bool,
     active_pin: Option<ScrollPin>,
     scroll_anim: ScrollAnimation,
@@ -201,6 +204,8 @@ impl Default for VirtualListState {
             stalled_scroll_clamp: None,
             user_scrolled_up_this_frame: false,
             user_moved_scroll_this_frame: false,
+            placed_by_wheel: false,
+            scroll_bar_used: false,
             offsets_dirty: false,
             active_pin: None,
             scroll_anim: ScrollAnimation::default(),

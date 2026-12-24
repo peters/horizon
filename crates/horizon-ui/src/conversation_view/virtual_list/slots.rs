@@ -6,7 +6,7 @@ use horizon_conversation::{AssetRef, BlockBody, BlockId, ConversationDocument};
 use super::super::cache::{LayoutInputs, hash_block_body_meta};
 use super::super::style::ConversationMetrics;
 use super::estimate::{estimate_block_height, height_after_change};
-use super::{AnchorRestoreMode, BlockSlot, ScrollPin, VirtualListState};
+use super::{AnchorRestoreMode, BlockSlot, ScrollAnchor, ScrollPin, VirtualListState};
 
 /// Height delta threshold (in logical points) below which an already-measured
 /// slot ignores floating-point jitter. Unmeasured slots always accept their
@@ -29,7 +29,8 @@ impl VirtualListState {
                 anchor: if geometry_changed {
                     self.capture_layout_anchor(scroll_pad_top)?
                 } else {
-                    self.capture_anchor(scroll_pad_top)?
+                    self.capture_anchor(scroll_pad_top)
+                        .or_else(|| self.anchor_below_view(scroll_pad_top))?
                 },
                 mode: AnchorRestoreMode::ExactPx,
             },
@@ -41,6 +42,22 @@ impl VirtualListState {
             },
             pin => pin,
         })
+    }
+
+    /// The first loaded message, for a view that shows only the space of the
+    /// history that is not loaded.
+    ///
+    /// A wheel movement can take a short live tail out of the view before the
+    /// first older page arrives. The distance to the tail is then the reading
+    /// position. A place from the scroll bar is a part of the whole history, and
+    /// the top edge is its start, so both keep their offset.
+    fn anchor_below_view(&self, scroll_pad_top: f32) -> Option<ScrollAnchor> {
+        if !self.placed_by_wheel || self.scroll_offset_y <= 0.5 {
+            return None;
+        }
+        let first = self.slots.iter().find(|slot| slot.height > 0.0)?;
+        let anchor = self.anchor_for_slot(first, self.scroll_offset_y, scroll_pad_top);
+        (anchor.within_px < 0.0).then_some(anchor)
     }
 
     /// Synchronize slot metadata with `doc` and the staged paged-history extent,

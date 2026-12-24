@@ -236,9 +236,7 @@ impl ConversationView {
             metrics.scroll_pad_top,
             actual_content_height,
         );
-        let scrollbar_interacted = options.pointer_interactive
-            && (self.virtual_list.is_animating() || self.virtual_list.applied_scroll_to_bottom_this_frame())
-            && vertical_scrollbar_interacted(ui, scroll_out.inner.id);
+        let scrollbar_interacted = self.record_scroll_bar_use(ui, options, scroll_out.inner.id);
 
         ScrollViewportPassOutput {
             visible_block_count,
@@ -252,6 +250,14 @@ impl ConversationView {
             actual_content_height,
             scrollbar_interacted,
         }
+    }
+
+    /// Record whether the person uses the scroll bar in this pass. Return whether that use must
+    /// stop an animation or a jump to the live end.
+    fn record_scroll_bar_use(&mut self, ui: &Ui, options: ConversationViewOptions, scroll_area_id: egui::Id) -> bool {
+        let used = options.pointer_interactive && vertical_scrollbar_interacted(ui, scroll_area_id);
+        self.virtual_list.set_scroll_bar_used(used);
+        used && (self.virtual_list.is_animating() || self.virtual_list.applied_scroll_to_bottom_this_frame())
     }
 
     fn finish_selection(
@@ -860,10 +866,9 @@ pub(super) fn build_vertical_scroll_area(
 fn vertical_scrollbar_interacted(ui: &Ui, scroll_area_id: egui::Id) -> bool {
     let v_bar_id = scroll_area_id.with(1usize);
     ui.ctx().is_being_dragged(v_bar_id)
-        || ui
-            .ctx()
-            .read_response(v_bar_id)
-            .is_some_and(|resp| resp.is_pointer_button_down_on() || resp.dragged() || resp.clicked())
+        || ui.ctx().read_response(v_bar_id).is_some_and(|resp| {
+            resp.is_pointer_button_down_on() || resp.dragged() || resp.drag_stopped() || resp.clicked()
+        })
 }
 
 fn prime_find_paint(find_paint: Option<&mut FindPaint<'_>>, list_viewport_rect: Rect, em_px: f32) {

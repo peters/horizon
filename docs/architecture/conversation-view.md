@@ -2358,12 +2358,24 @@ the single S3 scroll-anchor path (`CONV-69`):
   `virtual_list::scroll_state`) decides anchor existence and
   `visible_line_range`: whenever at least one loaded block is visible on screen
   (including when a short top reserve is visible at `scroll_offset_y = 0`), an
-  anchor exists; no anchor is allowed only when no loaded block is on screen. A
+  anchor exists. When no loaded block is on screen, only a view that the wheel
+  moved has an anchor (see the next rule). A
   page that arrives moves zero visible pixels (0.0 px screen-Y shift under
   `ScrollAnchor` whenever the post-page offset stays within scroll bounds), and
   the scrollbar thumb fraction changes by less than the measured bound (0.00000
   on uniform density; at most 0.021 on 24,000 lines with bimodal code-to-prose
   shifts and at most 0.075 on 6,000-line extreme density shifts).
+- **A wheel movement past the tail (`CONV-301`).** In a high away panel, a short
+  live tail can go out of view before the first older page arrives. The view then
+  shows only the reserve. When the page joins, the measured height of its
+  messages replaces a part of the estimated reserve. An offset that does not
+  change is thus a different place in the text: the first step of the wheel
+  landed 40 to 100 replies above the last reply. The first loaded message below
+  the view is therefore the anchor (`anchor_below_view` in
+  `virtual_list::slots`), and the view moves only by the distance of the wheel.
+  Limits: the scroll bar shows a part of the whole history, so a place from the
+  scroll bar keeps its offset. The top edge is the start of the history and keeps
+  its offset too. A page key does not go into the reserve.
 - **Live-tail isolation and composite key.** Local panels render
   `ConversationSource::history_view()` when older history is loaded and the live
   tail (`current()`) otherwise. Synced away mirror panels render the remote
@@ -6085,6 +6097,13 @@ tail. After a scroll back to the end, the older text stays and the view
 asks for no page. A longer tail and a jump to live release the page. See
 [CV-297](../testing/procedures/conversation-view.md) for the same check in
 a real window.
+
+For `CONV-301`, run
+`cargo nextest run -p horizon-ui -- compact::tall first_page_joins parked_at_top_with_reserve`
+and [CV-301](../testing/procedures/conversation-view.md). A short and a long
+wheel movement must keep their distance to the last reply when the first page
+arrives. As the boundary case, a click and a drag on the scroll bar must keep
+their offset.
 
 For `CONV-124`, run
 `cargo test -p horizon-conversation --test hidden_prompt_lines` and

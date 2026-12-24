@@ -18,6 +18,11 @@ pub struct ScrollFrameFinish {
 }
 
 impl VirtualListState {
+    /// Record whether the person uses the scroll bar in this frame.
+    pub fn set_scroll_bar_used(&mut self, used: bool) {
+        self.scroll_bar_used = used;
+    }
+
     /// Return the half-open index range of loaded slots with positive height
     /// intersecting `[scroll_offset_y, scroll_offset_y + viewport_height)` (or
     /// `[scroll_offset_y, +inf)` when `viewport_height <= 0.0`, before a
@@ -335,6 +340,7 @@ impl VirtualListState {
         let clamped = offset.max(0.0);
         self.cancel_scroll_animation();
         self.release_reading_row();
+        self.placed_by_wheel = false;
         self.follow_tail = false;
         self.scroll_offset_y = clamped;
         self.pending_scroll_offset = Some(clamped);
@@ -517,6 +523,7 @@ impl VirtualListState {
         let moved_down = actual_scroll_y > prev_scroll + 0.5;
         self.user_moved_scroll_this_frame = user_scrolled_up || scrollbar_interacted || moved_up || moved_down;
         if self.user_moved_scroll_this_frame {
+            self.placed_by_wheel = !self.scroll_bar_used;
             self.release_reading_row();
         }
 
