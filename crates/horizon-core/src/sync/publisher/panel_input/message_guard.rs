@@ -264,7 +264,9 @@ pub(super) fn refusal(
                     held.record_refused_paste(&key.0, &key.1, bytes, detail.clone(), time);
                 }
                 // This Enter ends its message. The next input of the device is not a part of it.
-                Part::Enter => held.active_pastes.retain(|panel, paste| *panel != key.0 || paste.device_id != key.1),
+                Part::Enter => held
+                    .active_pastes
+                    .retain(|panel, paste| *panel != key.0 || paste.device_id != key.1),
                 Part::Digit(_) | Part::Letter => {}
             }
             Some(detail)
