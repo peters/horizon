@@ -156,7 +156,7 @@ impl CustomLinkParams {
         })
     }
 
-    /// Converts these custom parameters into a [`NetworkProfile`] for [`crate::DirectionShaper`].
+    /// Converts these custom parameters into a [`NetworkProfile`] for the simulated link.
     #[must_use]
     pub const fn as_network_profile(self) -> NetworkProfile {
         NetworkProfile {
@@ -492,9 +492,9 @@ pub struct NetworkProfile {
     pub gap: Option<GapSchedule>,
 }
 
-/// Minimum TCP retransmission timeout modeled by the userspace loss-to-stall shaper,
-/// matching Linux `TCP_RTO_MIN` (200 ms).
-pub const MIN_RTO_STALL_MS: u64 = 200;
+/// Least time that a sender waits longer than one round trip before it sends again, as
+/// `TCP_RTO_MIN` in Linux.
+pub const MIN_TIMEOUT_MARGIN_MS: u64 = 200;
 
 impl NetworkProfile {
     /// Returns all canonical profiles in table order.
@@ -522,26 +522,19 @@ impl NetworkProfile {
         }
     }
 
-    /// Computes the RTO-like stall duration in milliseconds for a simulated loss event.
+    /// Returns how long a TCP sender waits for an acknowledgement before it sends again.
     ///
-    /// Userspace TCP cannot drop individual IP packets. The shaper draws the loss once
-    /// for each 1448-byte segment that a chunk spans, and a chunk with any lost segment
-    /// stalls by `max(200 ms, 2 * delay_ms + 2 * jitter_ms)`
-    /// (approximately one RTT plus two jitter margins, floored at Linux `TCP_RTO_MIN`).
+    /// Two one-way delays, and four times the jitter or the usual floor of 200 ms. Each further
+    /// timeout doubles the time.
     #[must_use]
-    pub const fn rto_stall_ms(self) -> u64 {
-        if self.loss_permille == 0 {
-            return 0;
-        }
-        let rtt_plus_var = self
-            .delay_ms
-            .saturating_mul(2)
-            .saturating_add(self.jitter_ms.saturating_mul(2));
-        if rtt_plus_var < MIN_RTO_STALL_MS {
-            MIN_RTO_STALL_MS
+    pub const fn retransmission_timeout_ms(self) -> u64 {
+        let variation_ms = self.jitter_ms.saturating_mul(4);
+        let margin_ms = if variation_ms < MIN_TIMEOUT_MARGIN_MS {
+            MIN_TIMEOUT_MARGIN_MS
         } else {
-            rtt_plus_var
-        }
+            variation_ms
+        };
+        self.delay_ms.saturating_mul(2).saturating_add(margin_ms)
     }
 
     /// Formats the loss percentage string (for example `0%`, `0.5%`, `2%`, `4%`).
@@ -656,7 +649,7 @@ pub fn format_profile_table() -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "{:<14} {:<16} {:<8} {:<18} {:<14} RTO STALL",
+        "{:<14} {:<16} {:<8} {:<18} {:<14} RETRY AFTER",
         "PROFILE", "ONE-WAY DELAY", "LOSS", "RATE (DOWN/UP)", "GAP"
     );
     for p in NetworkProfile::all() {
@@ -676,20 +669,15 @@ pub fn format_profile_table() -> String {
             Some(g) => format!("{}s / {}s", g.duration_ms / 1_000, g.interval_ms / 1_000),
             None => "none".to_owned(),
         };
-        let rto = if p.rto_stall_ms() == 0 {
-            "0 ms".to_owned()
-        } else {
-            format!("{} ms", p.rto_stall_ms())
-        };
         let _ = writeln!(
             out,
-            "{:<14} {:<16} {:<8} {:<18} {:<14} {}",
+            "{:<14} {:<16} {:<8} {:<18} {:<14} {} ms",
             p.name.as_str(),
             delay,
             loss,
             rate,
             gap,
-            rto
+            p.retransmission_timeout_ms()
         );
     }
     out
@@ -715,14 +703,14 @@ mod tests {
         assert_eq!(clean.delay_ms, 0);
         assert_eq!(clean.jitter_ms, 0);
         assert_eq!(clean.loss_permille, 0);
-        assert_eq!(clean.rto_stall_ms(), 0);
+        assert_eq!(clean.retransmission_timeout_ms(), 200);
         assert_eq!(clean.tc_netem_args(Direction::Up), "delay 0ms");
 
         let mh = ProfileName::MidHaul.profile();
         assert_eq!((mh.delay_ms, mh.jitter_ms, mh.loss_permille), (50, 10, 5));
         assert_eq!(mh.tc_netem_args(Direction::Up), "delay 50ms 10ms loss 0.5%");
         assert_eq!(mh.tc_netem_args(Direction::Down), "delay 50ms 10ms loss 0.5%");
-        assert_eq!(mh.rto_stall_ms(), 200);
+        assert_eq!(mh.retransmission_timeout_ms(), 300);
         assert!(mh.rate_down_kbit.is_none());
         assert!(mh.rate_up_kbit.is_none());
         assert!(mh.gap.is_none());
@@ -730,20 +718,20 @@ mod tests {
         let lh = ProfileName::LongHaul.profile();
         assert_eq!((lh.delay_ms, lh.jitter_ms, lh.loss_permille), (150, 20, 5));
         assert_eq!(lh.tc_netem_args(Direction::Up), "delay 150ms 20ms loss 0.5%");
-        assert_eq!(lh.rto_stall_ms(), 340);
+        assert_eq!(lh.retransmission_timeout_ms(), 500);
         assert!(lh.gap.is_none());
 
         let sat = ProfileName::Satellite.profile();
         assert_eq!((sat.delay_ms, sat.jitter_ms, sat.loss_permille), (25, 15, 10));
         assert_eq!(sat.gap, Some(GapSchedule::new(15_000, 1_000)));
-        assert_eq!(sat.rto_stall_ms(), 200);
+        assert_eq!(sat.retransmission_timeout_ms(), 250);
         assert_eq!(sat.tc_netem_args(Direction::Up), "delay 25ms 15ms loss 1%");
 
         let mob = ProfileName::LossyMobile.profile();
         assert_eq!((mob.delay_ms, mob.jitter_ms, mob.loss_permille), (150, 50, 40));
         assert_eq!((mob.rate_down_kbit, mob.rate_up_kbit), (Some(3_000), Some(1_000)));
         assert_eq!(mob.gap, Some(GapSchedule::new(60_000, 3_000)));
-        assert_eq!(mob.rto_stall_ms(), 400);
+        assert_eq!(mob.retransmission_timeout_ms(), 500);
         assert_eq!(
             mob.tc_netem_args(Direction::Up),
             "delay 150ms 50ms loss 4% rate 1000kbit"
@@ -762,7 +750,7 @@ mod tests {
         assert_eq!((trn.delay_ms, trn.jitter_ms, trn.loss_permille), (180, 100, 35));
         assert_eq!((trn.rate_down_kbit, trn.rate_up_kbit), (Some(1_500), Some(500)));
         assert_eq!(trn.gap, Some(GapSchedule::new(30_000, 5_000)));
-        assert_eq!(trn.rto_stall_ms(), 560);
+        assert_eq!(trn.retransmission_timeout_ms(), 760);
         assert_eq!(
             trn.tc_netem_args(Direction::Up),
             "delay 180ms 100ms loss 3.5% rate 500kbit"
@@ -776,7 +764,7 @@ mod tests {
         assert_eq!((wc.delay_ms, wc.jitter_ms, wc.loss_permille), (200, 30, 30));
         assert_eq!((wc.rate_down_kbit, wc.rate_up_kbit), (Some(200), Some(120)));
         assert!(wc.gap.is_none());
-        assert_eq!(wc.rto_stall_ms(), 460);
+        assert_eq!(wc.retransmission_timeout_ms(), 600);
         assert_eq!(wc.tc_netem_args(Direction::Up), "delay 200ms 30ms loss 3% rate 120kbit");
         assert_eq!(
             wc.tc_netem_args(Direction::Down),
@@ -788,7 +776,7 @@ mod tests {
         assert!(geo.rate_down_kbit.is_none());
         assert!(geo.rate_up_kbit.is_none());
         assert!(geo.gap.is_none());
-        assert_eq!(geo.rto_stall_ms(), 750);
+        assert_eq!(geo.retransmission_timeout_ms(), 900);
         assert_eq!(geo.tc_netem_args(Direction::Up), "delay 350ms 25ms loss 1%");
     }
 

@@ -8,11 +8,13 @@ use std::time::Duration;
 
 use socket2::SockRef;
 
-use super::lane::{Lane, MAX_PIECE_BYTES, Parcel, Step};
+use super::lane::{Lane, MAX_PIECE_BYTES, Step};
 use super::link::Link;
 use super::sockets;
-use crate::model::ns_to_duration;
-use crate::profile::{Direction, GapSchedule, NetworkProfile};
+use crate::model::{Clock, ns_to_duration};
+use crate::path::Conditions;
+use crate::profile::Direction;
+use crate::tcp::{Parcel, Payload};
 
 /// Longest time that a thread waits in one socket call before it looks at the link again.
 const SOCKET_SLICE: Duration = Duration::from_millis(250);
@@ -58,9 +60,9 @@ pub(super) struct Connection {
 }
 
 impl Connection {
-    pub(super) fn new(client: TcpStream, profile: NetworkProfile, seed: u64, gap: Option<GapSchedule>) -> Self {
-        let _ = sockets::size_buffers(&SockRef::from(&client), profile);
-        let lane = |direction| SharedLane::new(Lane::new(profile, direction, seed, gap));
+    pub(super) fn new(client: TcpStream, conditions: Conditions, seed: u64, now_ns: u64) -> Self {
+        let _ = sockets::size_buffers(&SockRef::from(&client), conditions.profile);
+        let lane = |direction| SharedLane::new(Lane::new(conditions, direction, seed, now_ns));
         Self {
             client,
             upstream: OnceLock::new(),
@@ -77,18 +79,17 @@ impl Connection {
         }
     }
 
-    /// Wakes every thread of the connection after a change of the link.
-    pub(super) fn wake(&self) {
+    fn wake(&self) {
         self.up.update(|_| ());
         self.down.update(|_| ());
     }
 
-    pub(super) fn set_profile(&self, profile: NetworkProfile, gap: Option<GapSchedule>) {
+    pub(super) fn change(&self, clock: &Arc<dyn Clock>, conditions: Conditions) {
         for socket in [Some(&self.client), self.upstream.get()].into_iter().flatten() {
-            let _ = sockets::size_buffers(&SockRef::from(socket), profile);
+            let _ = sockets::size_buffers(&SockRef::from(socket), conditions.profile);
         }
-        self.up.update(|lane| lane.set_profile(profile, gap));
-        self.down.update(|lane| lane.set_profile(profile, gap));
+        self.up.update(|lane| lane.change(clock.now_ns(), conditions));
+        self.down.update(|lane| lane.change(clock.now_ns(), conditions));
     }
 
     /// Leaves the connection open and silent. Its buffers fill, as on a real dead path.
@@ -174,21 +175,22 @@ impl Connection {
         });
     }
 
-    /// Connects to the target when the link carries data.
+    /// Connects to the target when the setup of the client arrives there.
     fn open_upstream(&self, link: &Link, target: SocketAddr) -> Option<&TcpStream> {
-        let mut was_frozen = false;
-        let client_left = self.wait_for(link, Direction::Up, |lane, _| {
-            if link.is_frozen() {
-                was_frozen = true;
-                return Step::Wait(None);
+        let arrived = self.wait_for(link, Direction::Up, |lane, now_ns| {
+            // No packet of a client that gave up before its connection was open reaches the target.
+            if lane.is_given_up() {
+                return Step::Ready(false);
             }
-            Step::Ready(was_frozen && lane.holds_end())
+            match lane.next_due(now_ns) {
+                Step::Ready(_) => Step::Ready(true),
+                Step::Wait(at_ns) => Step::Wait(at_ns),
+            }
         })?;
-        // No packet of a client that gave up in an outage ever reaches the target.
-        if client_left {
+        if !arrived {
             return None;
         }
-        let upstream = sockets::connect(target, link.profile()).ok()?;
+        let upstream = sockets::connect(target, link.conditions().profile).ok()?;
         let _ = upstream.set_nodelay(true);
         set_slices(&upstream);
         Some(self.upstream.get_or_init(|| upstream))
@@ -202,16 +204,16 @@ impl Connection {
                 Ok(0) => Shutdown::Write,
                 Ok(len) => {
                     let bytes = buf[..len].to_vec();
-                    let now_ns = link.clock.now_ns();
                     self.lane(direction)
-                        .update(|lane| lane.push_data(now_ns, bytes, link.stalls_enabled()));
+                        .update(|lane| lane.push_data(link.clock.now_ns(), bytes));
                     link.record_scheduled(len);
                     continue;
                 }
                 Err(err) if is_slice_end(&err) => continue,
                 Err(_) => Shutdown::Both,
             };
-            self.lane(direction).update(|lane| lane.push_end(end));
+            self.lane(direction)
+                .update(|lane| lane.push_end(link.clock.now_ns(), end));
             return;
         }
     }
@@ -219,15 +221,12 @@ impl Connection {
     /// Writes one lane to its receiver, and then the end of the stream.
     fn write_to(&self, link: &Link, direction: Direction, receiver: &TcpStream) {
         let end = loop {
-            let next = self.wait_for(link, direction, |lane, now_ns| {
-                if link.is_frozen() {
-                    Step::Wait(None)
-                } else {
-                    lane.next_due(now_ns)
-                }
-            });
-            match next {
-                Some(Parcel::Data { bytes, decision }) => {
+            let Some(Parcel { payload, decision }) = self.wait_for(link, direction, Lane::next_due) else {
+                break Shutdown::Both;
+            };
+            match payload {
+                Payload::Open => {}
+                Payload::Data(bytes) => {
                     if !self.write_all(link, direction, receiver, &bytes) {
                         break Shutdown::Both;
                     }
@@ -235,8 +234,7 @@ impl Connection {
                     // The lane has room again.
                     self.lane(direction).changed.notify_all();
                 }
-                Some(Parcel::End(how)) => break how,
-                None => break Shutdown::Both,
+                Payload::End(how) => break how,
             }
         };
         if !self.is_stranded() {
@@ -248,8 +246,8 @@ impl Connection {
     /// Writes one piece in slices, because a receiver that does not read must not hide an outage.
     fn write_all(&self, link: &Link, direction: Direction, mut receiver: &TcpStream, mut bytes: &[u8]) -> bool {
         while !bytes.is_empty() {
-            let open = self.wait_for(link, direction, |_, _| {
-                if link.is_frozen() {
+            let open = self.wait_for(link, direction, |lane, _| {
+                if lane.is_frozen() {
                     Step::Wait(None)
                 } else {
                     Step::Ready(())

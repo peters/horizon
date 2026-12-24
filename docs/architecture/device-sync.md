@@ -2441,8 +2441,8 @@ link looked fast to the sender.
 standard input of the program have the same commands: `freeze`, `unfreeze`,
 `strand`, `sever`, `stats` and `profile`.
 
-- A freeze passes no byte and closes nothing. A new connection waits. The end of
-  the freeze passes all held bytes in order.
+- A freeze passes no byte and closes nothing. A new connection waits. After
+  the freeze, the sender tries again and all held bytes arrive in order.
 - A strand makes the present connections silent until the proxy stops. The proxy
   never passes data on them again, because a stream with a hole is worse than a
   silent one. New connections work.
@@ -2465,11 +2465,11 @@ standard input of the program have the same commands: `freeze`, `unfreeze`,
 
 **Limits.**
 
-- The held bytes leave at the end of a freeze, and not at the next TCP retry.
 - The kernel of the proxy acknowledges bytes until the buffers are full. It also
   answers keepalive probes. A program that reads the TCP state sees a live link.
 - The connect to the proxy always succeeds. A target gets no connection from a
-  client that closed during a freeze.
+  client that ended during a freeze before its connection was open. Decision 33
+  has the full rule.
 - `sever` sends a normal close, and not a reset.
 - One piece that is on its way to the socket can still arrive after a freeze or
   a strand.
@@ -2482,6 +2482,72 @@ standard input of the program have the same commands: `freeze`, `unfreeze`,
   on Linux. Use Linux to measure back pressure.
 - Small socket buffers limit a peer that has a long delay to the proxy. Put the
   proxy near its two peers.
+
+### 33. The link model is a TCP sender on virtual time (`SYNC-186`)
+
+The proxy carries bytes over TCP, so it cannot lose a packet. The first model
+delayed each piece of bytes and added a stall for a loss. It was too fast in
+three cases. Data that waited in a gap left at the end of the gap, but a real
+sender waits for its next try. A stall with other data behind it cost almost
+nothing. Nothing limited the data on the way, but at 4 % loss and 300 ms a real
+sender gets 30 to 45 kB/s on a link of 3000 kbit/s.
+
+**Decision.** Each direction of a connection has one TCP sender on virtual time.
+It cuts the stream into segments of 1448 bytes and gives each segment to the
+path. The path takes a segment, or gives it a time of arrival. This is the only
+model, because an option would make two results with one profile name.
+
+- The rate passes one packet at a time, with 66 bytes of headers. There is no
+  burst.
+- A lost segment holds all data behind it. The sender sends it again when three
+  later segments arrive, or at its timer. The timer is the round trip time and
+  the larger of 200 ms and four times the jitter. It doubles after each timeout,
+  to a maximum of 120 s.
+- An outage takes each packet that is on its way. After a gap or a freeze, the
+  data leaves at the next try of the sender. A packet after a freeze does not
+  wait for the packets that the freeze took.
+- A new connection starts with ten segments, and its window doubles in each
+  round trip. A loss makes the window 0.7 times as large. Growth after a loss is
+  linear. A timeout starts again from one segment. An idle connection goes back
+  to ten segments.
+- The setup of a connection takes one and a half round trips before the proxy
+  connects to the target. A lost setup packet costs 1 s.
+- The end of a stream goes through the same path as its data.
+- A client is gone in two cases only, and then the target never gets its
+  connection. It ends while the link is frozen on command, or it resets the
+  connection. In both cases, the connection is not open yet: its setup has no
+  answer.
+- Each other half-close waits for the next try of the setup. The target gets the
+  connection, the data and then the end. A client that sends a request and then a
+  half-close is a normal client, and a planned gap must not lose its request.
+- The seed and the number of a connection start its random sequence. Thus one
+  connection does not change the losses of another one.
+- To compare two versions of a program on a profile with random loss, use at least
+  8 seeds, and the same seeds for each version. The median of 3 seeds can be
+  wrong by a factor of 2.
+- `MODEL_VERSION` changes when the same profile and seed give other times. The
+  first line of the program and each `stats` answer have `model=<version>`. Do not
+  compare results of two versions.
+
+**Limits.** The model does not contain these parts:
+
+- a comparison with `tc netem`. The tests compare the model with calculated
+  times and with the known rate of TCP at a given loss.
+- a queue that discards packets when it is full. The byte limit of `SYNC-185`
+  bounds the queue.
+- a random loss or a jitter of an acknowledgement, and its share of the rate.
+- a probe for a lost last segment, a cubic window, a receive window and a second
+  stream.
+- the round trips of TLS or of a VPN.
+- a sender that stops after too many tries.
+- a reset after the setup. The proxy sends it as a close behind the data.
+- a difference between a complete close and a half-close of a client. The proxy
+  reads the same end of the stream for both. Thus a client that calls `close()`
+  in a planned gap can give the target one short, late connection after the gap.
+
+The segments and their timers also have a cost for tests. A gap that comes often
+can meet each try of a sender, as on a real link. In a test with a short cycle,
+keep the gap and one round trip together below a third of the cycle.
 
 ### 34. A new connection replaces the older one of the same run (`SYNC-187`)
 
@@ -2955,6 +3021,41 @@ Run `cargo nextest run -p horizon-netsim` and `NETSIM-05` of
 - `sync_dead_link_probe_reconnects_on_blackhole_without_losing_or_repeating_input`
   uses a strand below a real hub, home and away device.
 - No test makes a failure of the accept call that lasts.
+
+### Time of data on a simulated link (`SYNC-186`)
+
+Run `cargo nextest run -p horizon-netsim` and `NETSIM-06` of
+[the procedure](../testing/procedures/sync-link-simulator.md).
+
+- Normal case: `a_new_connection_needs_the_round_trips_of_slow_start` and
+  `a_rate_limit_spaces_the_segments_of_a_message` compare the arrival with
+  calculated times.
+- Loss: `random_loss_limits_the_rate_as_in_the_square_root_rule` permits a
+  difference of 20 % at 0.5 %, 1 % and 2 % loss.
+  `a_lost_segment_without_followers_waits_for_the_timer_that_doubles` and
+  `a_lost_segment_with_followers_costs_one_round_trip` examine one loss.
+- Outage: `data_waits_after_an_outage_for_the_next_retry`,
+  `an_outage_takes_the_data_that_is_on_its_way` and
+  `a_connection_setup_in_an_outage_tries_again_after_one_second`.
+  `a_packet_after_a_freeze_does_not_wait_for_packets_that_the_freeze_took` fills
+  the link, freezes it and compares the next arrival with that of an empty link.
+- End of a client, normal case:
+  `a_half_close_in_a_planned_gap_reaches_the_target_after_the_gap` and
+  `a_half_close_outside_a_freeze_reaches_the_target_after_the_freeze` get the
+  connection, the request and the end at the calculated time of the next try. The
+  second test ends the client before the freeze and after it.
+  `a_request_with_a_half_close_after_a_freeze_reaches_the_target` uses sockets.
+  The target reads the full request and its end, and the client gets the answer.
+- End of a client, boundary cases:
+  `a_client_that_leaves_in_a_freeze_never_opened_its_connection` shows that the
+  client is gone. Without the freeze, its request arrives.
+  `a_reset_before_the_connection_is_open_never_reaches_the_target` resets before,
+  in and after a planned gap, and the client is gone each time. After the answer
+  to the setup, a reset does not make the client gone.
+- Boundary cases: `the_receiver_gets_each_byte_in_order_and_then_the_end` uses
+  random sizes, losses and gaps. `the_seed_decides_the_arrivals` compares two runs.
+- `pty_typing_converges_over_long_haul_satellite_and_lossy_mobile_profiles` sends
+  input through a real hub during gaps.
 
 ### A new connection replaces the older one of the same run (`SYNC-187`)
 

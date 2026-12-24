@@ -38,7 +38,7 @@ pub struct ProxyConfig {
     pub target_addr: String,
     /// Network impairment profile applied to each connection.
     pub profile: NetworkProfile,
-    /// Seed for deterministic jitter and loss-stall decisions.
+    /// Seed for the deterministic jitter and loss of all connections.
     pub seed: u64,
     /// Periodic gap schedule (defaults to `profile.gap`; set to `None` to disable gaps).
     pub gap: Option<GapSchedule>,
@@ -110,7 +110,7 @@ pub struct LinkStats {
     ///
     /// - Basis: traffic.
     /// - Unit: accepted proxied TCP connections.
-    /// - When recorded: at TCP accept time, after upstream connect succeeds.
+    /// - When recorded: when the upstream connect succeeds, after the simulated connection setup.
     pub connections: u64,
     /// Bytes forwarded from client to target.
     ///
@@ -124,22 +124,22 @@ pub struct LinkStats {
     /// - Unit: payload bytes.
     /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub bytes_down: u64,
-    /// Simulated RTO stalls in the client -> target direction.
+    /// Segments that arrived after a simulated random loss, client -> target.
     ///
     /// - Basis: traffic.
-    /// - Unit: stalled chunks delivered.
+    /// - Unit: delivered segments that the sender sent again because of the loss.
     /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub stalls_up: u64,
-    /// Simulated RTO stalls in the target -> client direction.
+    /// Segments that arrived after a simulated random loss, target -> client.
     ///
     /// - Basis: traffic.
-    /// - Unit: stalled chunks delivered.
+    /// - Unit: delivered segments that the sender sent again because of the loss.
     /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub stalls_down: u64,
     /// Periodic gap windows encountered by delivered traffic on this proxy.
     ///
     /// - Basis: traffic.
-    /// - Unit: per-shaper gap entries delivered.
+    /// - Unit: gap windows for each direction of each connection that took a delivered segment.
     /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub gaps: u64,
 }
@@ -151,7 +151,7 @@ impl LinkStats {
         self.bytes_up.saturating_add(self.bytes_down)
     }
 
-    /// Total simulated RTO stalls across both directions.
+    /// Segments that arrived after a simulated random loss, across both directions.
     #[must_use]
     pub const fn total_stalls(self) -> u64 {
         self.stalls_up.saturating_add(self.stalls_down)
@@ -272,26 +272,27 @@ impl LinkProxy {
         self.link.metrics.collector()
     }
 
-    /// Returns the number of chunks read and enqueued for scheduled delivery (for deterministic test synchronization).
+    /// Returns the number of blocks read from the sockets and queued for scheduled delivery (for deterministic test synchronization).
     #[must_use]
     pub fn scheduled_chunks(&self) -> u64 {
         self.link.scheduled_chunks()
     }
 
-    /// Returns the number of bytes in the chunks of [`Self::scheduled_chunks`].
+    /// Returns the number of bytes in the blocks of [`Self::scheduled_chunks`].
     #[must_use]
     pub fn scheduled_bytes(&self) -> u64 {
         self.link.scheduled_bytes()
     }
 
-    /// Stops all bytes in both directions. No connection closes, and a new one waits.
+    /// Loses every packet in both directions. No connection closes, and a new one waits.
     ///
     /// The metrics count no blackout for a freeze: only its owner knows that the link is dead.
     pub fn freeze(&self) {
         self.link.set_frozen(true);
     }
 
-    /// Ends a [`Self::freeze`]: the held bytes leave in order.
+    /// Ends a [`Self::freeze`]. The held bytes leave in order when their sender tries again, up to
+    /// one retransmission timeout after this call. The timeout doubles with each try.
     pub fn unfreeze(&self) {
         self.link.set_frozen(false);
     }
@@ -299,7 +300,7 @@ impl LinkProxy {
     /// Returns whether a [`Self::freeze`] holds the link now.
     #[must_use]
     pub fn is_frozen(&self) -> bool {
-        self.link.is_frozen()
+        self.link.conditions().frozen
     }
 
     /// Makes the present connections silent for ever, as after a change of the network path.
@@ -310,7 +311,7 @@ impl LinkProxy {
         self.link.strand_all();
     }
 
-    /// Changes the profile and its gap schedule for the data that enters from now on.
+    /// Changes the profile and its gap schedule for the packets that leave from now on.
     pub fn set_profile(&self, profile: NetworkProfile) {
         self.link.set_profile(profile);
     }
@@ -325,7 +326,7 @@ impl LinkProxy {
         self.link.sever_all();
     }
 
-    /// Enables or disables simulated RTO retransmission stalls at runtime.
+    /// Enables or disables the random loss of the profile at runtime.
     pub fn set_stalls_enabled(&self, enabled: bool) {
         self.link.set_stalls_enabled(enabled);
     }

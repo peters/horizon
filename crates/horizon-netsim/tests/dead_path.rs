@@ -1,7 +1,7 @@
 //! Behavior of a link that a caller makes dead, silent or different while it runs.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -112,7 +112,10 @@ fn a_freeze_of_five_seconds_keeps_all_bytes_in_order() {
     assert_silent(&server);
     assert_silent(&client);
 
+    // The senders try again 0.2, 0.6, 1.4, 3.0 and 6.2 s after the first time.
     proxy.unfreeze();
+    assert_silent(&server);
+    clock.advance(Duration::from_millis(1_200));
     let mut received = vec![0; sent.len()];
     (&server).read_exact(&mut received).expect("held bytes");
     assert!(received == sent, "the held bytes changed or lost their order");
@@ -149,14 +152,45 @@ fn a_client_that_gave_up_in_a_freeze_never_reaches_the_target() {
     let (proxy, target) = start_proxy(ProfileName::Clean.profile());
     proxy.freeze();
     drop(TcpStream::connect(proxy.local_addr()).expect("connect"));
-    wait_until("the waiting connection", || proxy.connection_counts().live == 1);
     std::thread::sleep(SILENCE);
-    proxy.unfreeze();
     wait_until("the end of the connection", || proxy.connection_counts().live == 0);
+    proxy.unfreeze();
 
     let (client, server) = open_pair(&proxy, &target);
     assert_carries(&client, &server, b"second");
     assert_eq!(proxy.stats().connections, 1);
+}
+
+#[test]
+fn a_request_with_a_half_close_after_a_freeze_reaches_the_target() {
+    let (proxy, target) = start_proxy(ProfileName::Clean.profile());
+    proxy.freeze();
+    let mut client = TcpStream::connect(proxy.local_addr()).expect("connect");
+    wait_until("the connection", || proxy.connection_counts().live == 1);
+    proxy.unfreeze();
+    client.write_all(b"request").expect("send");
+    client.shutdown(Shutdown::Write).expect("half-close");
+
+    client.set_read_timeout(Some(SOON)).expect("read timeout");
+    let answer = std::thread::spawn(move || {
+        let mut answer = Vec::new();
+        client.read_to_end(&mut answer).map(|_| answer)
+    });
+    target.set_nonblocking(true).expect("nonblocking");
+    let mut accepted = None;
+    wait_until("the target", || {
+        accepted = target.accept().ok();
+        accepted.is_some()
+    });
+    let (mut server, _) = accepted.expect("accepted");
+    server.set_nonblocking(false).expect("blocking");
+    server.set_read_timeout(Some(SOON)).expect("read timeout");
+    let mut request = Vec::new();
+    server.read_to_end(&mut request).expect("receive");
+    assert_eq!(request, b"request");
+    server.write_all(b"answer").expect("send");
+    drop(server);
+    assert_eq!(answer.join().expect("client").expect("receive"), b"answer");
 }
 
 #[test]
@@ -220,7 +254,7 @@ fn a_sever_closes_a_connection_whose_receiver_does_not_read() {
 #[test]
 fn a_new_profile_changes_open_and_new_connections() {
     let slow = NetworkProfile {
-        delay_ms: 60_000,
+        delay_ms: 1_000,
         ..ProfileName::Clean.profile()
     };
     let (proxy, target) = start_proxy(ProfileName::Clean.profile());

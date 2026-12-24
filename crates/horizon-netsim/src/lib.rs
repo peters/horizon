@@ -6,9 +6,9 @@
 //! - One profile table (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`,
 //!   `train`, `weak-cell`, `geo-satellite`)
 //!   shared between tests, the `horizon-netsim` CLI, and `tc netem` shell scripts.
-//! - A deterministic per-direction shaper that models one-way delay, jitter without
-//!   reordering, RTO-like retransmission stalls for packet loss, token-bucket rate
-//!   limits, and periodic radio-style gaps.
+//! - A deterministic model of a TCP connection over the link: one-way delay, jitter without
+//!   reordering, packet loss with its retransmissions, the growth of the window, a rate limit
+//!   and periodic radio-style gaps.
 //! - A userspace TCP proxy ([`LinkProxy`]) that requires no root privileges and binds
 //!   to loopback by default.
 //! - Commands ([`ControlCommand`]) that make a running link dead, silent or different.
@@ -16,20 +16,26 @@
 pub mod control;
 pub mod metrics;
 pub mod model;
+mod path;
 pub mod profile;
 pub mod proxy;
+mod tcp;
 
 use std::io;
 
 use thiserror::Error;
 
+/// Version of the model that decides when data arrives. Results of two versions do not compare.
+///
+/// - 1: a fixed delay for each block that the proxy read, and one fixed stall for a loss.
+/// - 2: a TCP sender with segments, a window and retransmissions, and a connection setup.
+pub const MODEL_VERSION: u32 = 2;
+
 pub use control::{ControlCommand, answer_line};
 pub use metrics::{
     DelayHistogram, DirectionMeasurement, LinkMeasurements, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot,
 };
-pub use model::{
-    ChunkDecision, Clock, DirectionShaper, GapWindow, ScheduleOutcome, SeededRng, SystemClock, TokenBucket,
-};
+pub use model::{ChunkDecision, Clock, GapWindow, SeededRng, SystemClock};
 pub use profile::{
     CustomLinkParams, CustomParamError, Direction, GapSchedule, LinkSpec, MAX_BLACKOUT_EVERY_SECS,
     MAX_BLACKOUT_FOR_SECS, MAX_CUSTOM_DELAY_MS, MAX_CUSTOM_JITTER_MS, MAX_CUSTOM_LOSS_PERCENT, MAX_CUSTOM_RATE_KBIT,

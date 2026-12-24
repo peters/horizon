@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{LinkProxy, NetSimError, ProfileName};
+use crate::{LinkProxy, MODEL_VERSION, NetSimError, ProfileName};
 
 /// One command for a running [`LinkProxy`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,7 @@ impl ControlCommand {
             Self::Stats => {
                 let counts = proxy.connection_counts();
                 return format!(
-                    "ok stats {} live={} stranded={} frozen={}",
+                    "ok stats {} live={} stranded={} frozen={} model={MODEL_VERSION}",
                     proxy.stats(),
                     counts.live,
                     counts.stranded,

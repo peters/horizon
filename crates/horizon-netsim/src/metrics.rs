@@ -172,11 +172,11 @@ pub struct DirectionMeasurement {
     /// Forwarded chunks/frames in this direction.
     ///
     /// - Basis: traffic.
-    /// - Unit: TCP read chunks.
+    /// - Unit: segments of at most 1448 bytes.
     /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     /// - Reset: zeroed to `0`.
     pub frames_forwarded: u64,
-    /// Chunks/frames that experienced simulated packet loss (modeled as RTO stalls on TCP).
+    /// Segments that arrived after a simulated random loss.
     ///
     /// - Basis: traffic.
     /// - Unit: chunks with `ChunkDecision::stalled == true`.
@@ -274,7 +274,8 @@ pub struct LinkMeasurements {
     ///
     /// - Basis: traffic.
     /// - Unit: accepted proxied TCP connections after connection #1 of this [`LinkMetrics`] lifetime.
-    /// - When recorded: at TCP accept time (`record_connection`), after upstream connect succeeds.
+    /// - When recorded: when the upstream connect succeeds (`record_connection`), after the
+    ///   simulated connection setup.
     /// - Reset: zeroed to `0` while keeping the record that connection #1 already occurred.
     pub reconnects_seen: u64,
     /// Milliseconds from start (or last reset) to the first forwarded frame after the latest
@@ -402,6 +403,11 @@ impl LinkMetricsGuard {
         timeline.set_manual_blackout(self.owner_id, active, now_ns);
     }
 
+    /// Counts the connections of all proxies that used this collector. A reset does not restart it.
+    pub(crate) fn next_connection_number(&self) -> u64 {
+        self.metrics.connection_numbers.fetch_add(1, Ordering::Relaxed)
+    }
+
     /// Records a newly accepted proxied TCP connection without disturbing blackout accounting.
     /// No-op once detached.
     pub fn record_connection(&self) {
@@ -482,6 +488,7 @@ pub struct LinkMetrics {
     down: DirectionMetrics,
     has_initial_connection: AtomicBool,
     reconnects_seen: AtomicU64,
+    connection_numbers: AtomicU64,
     awaiting_first_frame: AtomicBool,
     first_frame_after_reconnect_ms: AtomicU64,
     blackout_timeline: Mutex<BlackoutTimeline>,
@@ -526,6 +533,7 @@ impl LinkMetrics {
             down: DirectionMetrics::default(),
             has_initial_connection: AtomicBool::new(false),
             reconnects_seen: AtomicU64::new(0),
+            connection_numbers: AtomicU64::new(0),
             awaiting_first_frame: AtomicBool::new(false),
             first_frame_after_reconnect_ms: AtomicU64::new(NO_SAMPLE),
             blackout_timeline: Mutex::new(BlackoutTimeline::new(start_ns)),

@@ -154,8 +154,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `src/profile.rs` holds the single source of truth for profile parameters,
   `tc netem` arguments, and shell assignments (tested against the fallback table
   in `scripts/netsim-profiles.sh`). `src/model.rs` holds the deterministic
-  SplitMix64 PRNG, `Clock` trait, exact nanosecond-credit `TokenBucket`,
-  periodic gap schedule, and FIFO-ordered RTO loss-to-stall `DirectionShaper`.
+  SplitMix64 PRNG, `Clock` trait, periodic gap schedule and the measurements.
+  `src/path.rs` decides what happens to one packet: rate, delay, loss or outage.
+  `src/tcp.rs` is the TCP sender above it on virtual time, with its congestion
+  window in `tcp/window.rs`.
   `src/proxy.rs` has the public `LinkProxy` and its accept loop. Below it,
   `proxy/link.rs` holds the state that all connections share, `proxy/connection.rs`
   the threads of one connection, `proxy/lane.rs` the queue of one direction on

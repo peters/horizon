@@ -55,7 +55,7 @@ simulate slow and unstable links repeatably between a home and an away device.
 
    Result: The table lists all nine canonical profiles (`clean`, `mid-haul`,
    `long-haul`, `satellite`, `lossy-mobile`, `blackout`, `train`, `weak-cell`,
-   and `geo-satellite`) with delay, loss, rate, gap, and RTO stall columns.
+   and `geo-satellite`) with delay, loss, rate, gap, and retry time columns.
 
 2. Print the `tc netem` arguments for `lossy-mobile` in both directions:
 
@@ -82,7 +82,7 @@ simulate slow and unstable links repeatably between a home and an away device.
    horizon-netsim --listen 127.0.0.1:18787 --target 127.0.0.1:8787 --profile long-haul --seed 1 --stats-secs 5
    ```
 
-   Result: The simulator prints `listening on 127.0.0.1:18787 -> 127.0.0.1:8787 profile=long-haul seed=1`.
+   Result: The simulator prints `listening on 127.0.0.1:18787 -> 127.0.0.1:8787 profile=long-haul seed=1 model=2`.
 
 3. Connect an away device to `ws://127.0.0.1:18787/sync` and type ten commands
    in a mirrored terminal panel.
@@ -115,8 +115,8 @@ simulate slow and unstable links repeatably between a home and an away device.
 2. Point the away device sync URL at `ws://127.0.0.1:18787/sync` and work in a
    mirrored terminal for 20 seconds.
 
-   Result: Traffic pauses for about 1 second at the 15-second handover gap while
-   the TCP connection stays open, then resumes with no lost keystrokes.
+   Result: Traffic pauses for 1 to 2 seconds at the 15-second handover gap while
+   the TCP connection stays open. Then it continues with no lost keystrokes.
 
 3. Press `Ctrl+C` in the `horizon-netsim` terminal.
 
@@ -131,7 +131,7 @@ simulate slow and unstable links repeatably between a home and an away device.
    ```
 
    Result: All unit tests pass, including profile table checks, gap schedule,
-   RTO stall model, token-bucket rate limit, and shell fallback agreement. The
+   TCP sender model, rate limit, and shell fallback agreement. The
    tests of a dead path and of back pressure pass too.
 
 2. Run the Sync qualification suite over `blackout`, `long-haul`, `satellite`,
@@ -232,7 +232,8 @@ simulate slow and unstable links repeatably between a home and an away device.
 
 4. Type `unfreeze` in the simulator terminal.
 
-   Result: The simulator prints `ok unfreeze`, and `two` comes back.
+   Result: The simulator prints `ok unfreeze`. The text `two` comes back at the
+   next try of the sender. This wait is not longer than the freeze and 1 second.
 
 5. Type `strand` in the simulator terminal. Then type `three` in the second
    terminal. Wait 5 seconds.
@@ -247,7 +248,7 @@ simulate slow and unstable links repeatably between a home and an away device.
 7. Type `stats` in the simulator terminal.
 
    Result: The answer starts with `ok stats` and ends with
-   `live=1 stranded=1 frozen=false`.
+   `live=1 stranded=1 frozen=false model=2`.
 
 8. Type `profile no-such-link` in the simulator terminal.
 
@@ -258,9 +259,50 @@ simulate slow and unstable links repeatably between a home and an away device.
 
    Result: Both `nc` programs stop.
 
+### 6.6 NETSIM-06: Measure the time of data on a slow link
+
+1. Start a server that sends 16 KiB, and the simulator, in one terminal:
+
+   ```bash
+   python3 -c "
+   import socket
+   s = socket.create_server(('127.0.0.1', 18800))
+   while True:
+       s.accept()[0].sendall(bytes(16384))
+   " &
+   horizon-netsim --listen 127.0.0.1:18801 --target 127.0.0.1:18800 --profile weak-cell --seed 1 --stats-secs 0
+   ```
+
+   Result: The first line of the simulator ends with `model=2`.
+
+2. In a second terminal, measure nine connections:
+
+   ```bash
+   python3 -c "
+   import socket, time
+   times = []
+   for _ in range(9):
+       start = time.monotonic()
+       with socket.create_connection(('127.0.0.1', 18801)) as c:
+           left = 16384
+           while left > 0:
+               left -= len(c.recv(left))
+       times.append(round((time.monotonic() - start) * 1000))
+   print(sorted(times))
+   "
+   ```
+
+   Result: The middle value is 1400 to 2100 ms. This includes 600 ms for the
+   connection setup, 690 ms for the rate and 200 ms for the delay. A lost packet
+   makes some values larger.
+
+3. Press `Ctrl+C` in the simulator terminal and stop the server with `kill %1`.
+
+   Result: Both programs stop.
+
 ## 7. Pass criteria
 
-- `NETSIM-01`, `NETSIM-03` and `NETSIM-05` pass on Linux and macOS without root.
+- `NETSIM-01`, `NETSIM-03`, `NETSIM-05` and `NETSIM-06` pass on Linux and macOS without root.
 - `NETSIM-04` step 1 (`--dry-run`) passes without root.
 - `NETSIM-04` steps 2 to 4 pass on a Linux host with `CAP_NET_ADMIN`.
 - No keystroke is lost or duplicated under any profile.

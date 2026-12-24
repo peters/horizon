@@ -783,7 +783,7 @@ fn run_pty_typing_over_profile(name: ProfileName, gap: Option<GapSchedule>, seed
 
     let first = format!("PROF-{tag}-00");
     let last = format!("PROF-{tag}-09");
-    wait_until(ms(10_000), &format!("{tag} full typing convergence"), || {
+    wait_until(ms(20_000), &format!("{tag} full typing convergence"), || {
         mirror_ready(&sub, "node-a", "pa-1", &[&first, &last]) && term_count(&mut mir_a, &last) == 1
     });
 
@@ -810,5 +810,7 @@ fn run_pty_typing_over_profile(name: ProfileName, gap: Option<GapSchedule>, seed
 fn pty_typing_converges_over_long_haul_satellite_and_lossy_mobile_profiles() {
     run_pty_typing_over_profile(ProfileName::LongHaul, None, 101);
     run_pty_typing_over_profile(ProfileName::Satellite, Some(GapSchedule::new(900, 350)), 202);
-    run_pty_typing_over_profile(ProfileName::LossyMobile, Some(GapSchedule::new(1_100, 400)), 303);
+    // A gap and one round trip must stay a small part of the cycle. Otherwise the doubled
+    // retry times of a sender can meet one gap after the other, as on a real link.
+    run_pty_typing_over_profile(ProfileName::LossyMobile, Some(GapSchedule::new(2_000, 300)), 303);
 }

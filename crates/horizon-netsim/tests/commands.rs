@@ -47,7 +47,7 @@ fn each_command_has_one_answer_and_the_end_of_input_stops_nothing() {
         ("profile clean", "ok profile clean"),
         (
             "\nstats",
-            "ok stats conns=0 bytes=0 (up=0 down=0) stalls=0 (up=0 down=0) gaps=0 live=0 stranded=0 frozen=false",
+            "ok stats conns=0 bytes=0 (up=0 down=0) stalls=0 (up=0 down=0) gaps=0 live=0 stranded=0 frozen=false model=2",
         ),
     ] {
         writeln!(input, "{command}").expect("send a command");
