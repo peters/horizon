@@ -130,6 +130,32 @@ impl ReadingPosition {
         }
         best.filter(|_| !has_more_above).map(|(_, target)| target)
     }
+
+    /// Find the matches that `part` cannot confirm because a saved neighbour is outside it.
+    ///
+    /// `part` holds consecutive messages, with more messages above and below it. A match with a
+    /// loaded neighbour that is different is a copy, so it is not in the result. The result
+    /// holds indices of `part` in their order.
+    pub fn undecided_matches<'a>(&'a self, part: &'a [Block]) -> impl Iterator<Item = usize> + 'a {
+        let differs = |saved: u64, index: Option<usize>| {
+            index
+                .and_then(|index| part.get(index))
+                .is_some_and(|block| saved != 0 && fingerprint(block) != saved)
+        };
+        // At most two messages at the start and one at the end can miss a saved neighbour.
+        (0..part.len())
+            .filter(move |&index| {
+                (index == 0 && self.before != 0)
+                    || (index < 2 && self.earlier != 0)
+                    || (index + 1 == part.len() && self.after != 0)
+            })
+            .filter(move |&index| {
+                fingerprint(&part[index]) == self.message
+                    && !differs(self.before, index.checked_sub(1))
+                    && !differs(self.earlier, index.checked_sub(2))
+                    && !differs(self.after, Some(index + 1))
+            })
+    }
 }
 
 fn offset_thousandths(fraction: f32) -> u16 {

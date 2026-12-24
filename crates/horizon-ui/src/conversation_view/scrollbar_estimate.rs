@@ -129,7 +129,8 @@ pub(crate) struct RemoteRestoreState {
     /// Block of the message in the document that the restore searched last.
     pub(crate) found: Option<BlockId>,
     /// Contiguous lines that the restore searched without a match up to the live end.
-    /// A match in the live tail clears this range until the next search.
+    /// A match in the live tail clears this range until the next search. A match with a saved
+    /// neighbour outside the loaded part is not in this range.
     pub(crate) searched_lines: Option<(u64, u64)>,
     /// Time when the new epoch started. The restore stops after a fixed time from here.
     pub(crate) started: std::time::Instant,

@@ -404,3 +404,26 @@ fn either_neighbour_can_distinguish_an_otherwise_repeated_exchange() {
         assert_eq!(position.resolve(&history).expect("match").block_id, BlockId::new(2));
     }
 }
+
+#[test]
+fn a_match_with_a_neighbour_outside_the_part_is_undecided() {
+    let texts = ["Tide table.", "Harbour gauge.", "Done.", "Pilot plan.", "Return ferry."];
+    let blocks: Vec<Block> = (0..).zip(texts).map(|(id, text)| agent(id, text)).collect();
+    let whole = doc(blocks.clone(), 1);
+    let position = ReadingPosition::capture(&whole, BlockId::new(2), 0.5).expect("block is in the doc");
+    let undecided = |part: &[Block]| position.undecided_matches(part).collect::<Vec<_>>();
+
+    assert!(undecided(&blocks).is_empty(), "all neighbours are in the part");
+    assert_eq!(undecided(&blocks[2..]), [0], "both messages above are missing");
+    assert_eq!(undecided(&blocks[1..]), [1], "one message above is missing");
+    assert_eq!(undecided(&blocks[..3]), [2], "the message below is missing");
+    assert_eq!(undecided(&blocks[2..3]), [0]);
+    assert!(undecided(&blocks[3..]).is_empty(), "the message is not in the part");
+    assert!(undecided(&[]).is_empty());
+
+    let other = agent(9, "Second gauge.");
+    let copy = [blocks[2].clone(), other.clone()];
+    assert!(undecided(&copy).is_empty(), "a different message below proves a copy");
+    let copy = [other, blocks[2].clone(), blocks[3].clone()];
+    assert!(undecided(&copy).is_empty(), "a different message above proves a copy");
+}

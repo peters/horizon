@@ -5,6 +5,7 @@ mod late;
 mod off_screen;
 mod offline;
 mod offline_tail;
+mod tail_edge;
 
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, Vec2};
 
 use horizon_conversation::{BlockId, CONVERSATION_HISTORY_PAGE_LINES, MAX_LOADED_HISTORY_PAGES};
 use horizon_core::sync::RemoteConversationSnapshot;
-use horizon_core::{Terminal, TerminalSpawnOptions};
+use horizon_core::{ReadingPosition, Terminal, TerminalSpawnOptions};
 
 use crate::conversation_view::{ConversationView, RemoteReading};
 
@@ -301,8 +302,11 @@ fn assert_restored(fx: &mut AwayMirrorFixture, before: RemoteReading) {
         }),
         "paging stopped before the recorded message"
     );
+    // The live tail can move on after the restore. The gap then starts directly below the
+    // message, so another block follows it.
+    let after = before.position.after;
     assert_eq!(
-        reading(fx).map(|r| r.position),
+        reading(fx).map(|r| ReadingPosition { after, ..r.position }),
         Some(before.position),
         "the same part of the same message must be at the top without input"
     );

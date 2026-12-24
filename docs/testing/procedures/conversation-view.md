@@ -4176,6 +4176,23 @@ board for the run before and the run after.
   that depend on the order of the messages. An empty reply to a request
   made before the tail moved must leave the new history available. A
   reply for a line the view did not request must leave the request open.
+- **CV-304** Check the place after a restart when the live tail starts at
+  the message (`CONV-304`).
+  1. Run `cargo nextest run -p horizon-core -p horizon-ui -- tail_edge a_match_with_a_neighbour_outside_the_part searches_a_gap_again ruled_out`.
+     Result: six tests pass. In the first `tail_edge` test, the live tail
+     starts at the recorded message and then moves on. In the second test,
+     the message is gone. In the third test, only a copy of the message is
+     at that place.
+  2. Use a home and an away device with a synthetic conversation of 600
+     turns. Open the mirror panel in Conversation view. Turn the mouse
+     wheel up until the view shows an older page. Record the message at
+     the top and the part that shows.
+  3. Stop the home. Start it again. Let the agent print the same
+     conversation in small groups of turns. Give the panel no input.
+     Result: when the agent has printed the conversation, the recorded
+     message is at the top and the same part shows. **Jump to live** shows.
+  4. Do step 3 four more times.
+     Result: the result is the same each time.
 - **CV-127** Start an agent program in a Conversation view panel. Send
   `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
   Result: the sentences show as normal text with the file names as inline
