@@ -2,7 +2,7 @@
 //! tail chrome trimming.
 
 use crate::reader::agent_common::full_row_band_bg;
-use crate::reader::common::{is_border, is_empty_prompt_line, is_hint_line, trim_spaces};
+use crate::reader::common::{is_border, is_drawn_empty_prompt, is_drawn_rule, is_hint_line, trim_spaces};
 use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::live_status::{parse_claude_completed_status, parse_claude_live_status};
 use crate::reader::permission::is_prompt_option_line_in_list;
@@ -19,7 +19,7 @@ const MAX_INPUT_BOX_FOOTER_SCAN_LINES: usize = 24;
 /// prompt, or hint).
 #[must_use]
 pub(super) fn is_input_box_line(plain: &str) -> bool {
-    is_border(plain) || is_empty_prompt_line(plain) || is_hint_line(plain, detect_marker(plain, true).is_some())
+    is_drawn_rule(plain) || is_drawn_empty_prompt(plain) || is_hint_line(plain, detect_marker(plain, true).is_some())
 }
 
 /// A submitted prompt can keep the number of omitted lines inside a rule.
@@ -129,7 +129,7 @@ pub(crate) fn input_box_span(lines: &[String], terminal_slice: &[TerminalLine]) 
         non_empty_end -= 1;
     }
     let min_lower = non_empty_end.saturating_sub(MAX_INPUT_BOX_FOOTER_SCAN_LINES);
-    let lower = (min_lower..non_empty_end).rev().find(|&i| is_border(&lines[i]))?;
+    let lower = (min_lower..non_empty_end).rev().find(|&i| is_drawn_rule(&lines[i]))?;
     if lower < 2 {
         return None;
     }
@@ -146,7 +146,7 @@ pub(crate) fn input_box_span(lines: &[String], terminal_slice: &[TerminalLine]) 
     }
     let min_upper = lower.saturating_sub(MAX_INPUT_BOX_SCAN_LINES);
     for upper in (min_upper..=(lower - 2)).rev() {
-        if is_border(&lines[upper]) {
+        if is_drawn_rule(&lines[upper]) {
             let draft = &lines[(upper + 1)..lower];
             let first_is_active_prompt = draft.first().is_some_and(|l| l.starts_with('❯'))
                 && (has_composer_marker(&lines[upper + 1])
@@ -162,7 +162,7 @@ pub(crate) fn input_box_span(lines: &[String], terminal_slice: &[TerminalLine]) 
 }
 
 fn trim_borders_and_blanks_above(lines: &[String], mut end: usize, wrap: &WrapInfo) -> usize {
-    while end > 0 && (lines[end - 1].is_empty() || (!wrap.is_wrapped(end - 1) && is_border(&lines[end - 1]))) {
+    while end > 0 && (lines[end - 1].is_empty() || (!wrap.is_wrapped(end - 1) && is_drawn_rule(&lines[end - 1]))) {
         end -= 1;
     }
     end
@@ -177,7 +177,7 @@ pub(super) fn unclosed_input_box_start(lines: &[String], terminal_slice: &[Termi
     }
     let min_upper = tail.saturating_sub(MAX_INPUT_BOX_SCAN_LINES);
     for upper in (min_upper..(tail - 1)).rev() {
-        if !is_border(&lines[upper]) {
+        if !is_drawn_rule(&lines[upper]) {
             continue;
         }
         let lower_rule = lines[upper].to_lowercase();
@@ -209,7 +209,7 @@ fn strip_trailing_footer_after_border(lines: &[String], tail: usize, wrap: &Wrap
     let lower = tail.saturating_sub(4);
     let mut border_idx = None;
     for scan in (lower..tail).rev() {
-        if !wrap.is_wrapped(scan) && is_border(&lines[scan]) {
+        if !wrap.is_wrapped(scan) && is_drawn_rule(&lines[scan]) {
             border_idx = Some(scan);
             break;
         }
@@ -223,7 +223,7 @@ fn strip_trailing_footer_after_border(lines: &[String], tail: usize, wrap: &Wrap
     let above_low = b.saturating_sub(6);
     for scan in (above_low..b).rev() {
         let line = &lines[scan];
-        if (!wrap.is_wrapped(scan) && is_border(line)) || is_empty_prompt_line(line) {
+        if (!wrap.is_wrapped(scan) && is_drawn_rule(line)) || is_drawn_empty_prompt(line) {
             let floor = tail.saturating_sub(MAX_INPUT_BOX_SCAN_LINES);
             if crate::reader::layout::tables::has_aligned_record(&lines[floor..tail], b - floor) {
                 return tail;

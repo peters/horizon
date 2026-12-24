@@ -1060,6 +1060,14 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   agent that colors all of its code: there, an uncolored row is text.
   `tests/code_groups.rs` examines 40 blocks from the real program, text that
   touches code, and colored sentences that must stay text.
+- The column of a rule decides if it is content (`CONV-235`). The programs
+  draw their rules, the borders of the input box and the empty prompt from
+  the left edge. Two or more spaces before the row put it in the text column.
+  Keep a titled rule and a lone `>` there. The text of the row alone is not
+  sufficient evidence, because a section comment in code can look the same as
+  a titled border. Claude Code also draws separators in the text column, for
+  example around a notice. Thus an indented row that starts with a rule sign
+  stays in a Claude Code message only in an explicit fence or a tool result.
 - A row with only inline code looks like a row of code, and a row of YAML or
   of a diff looks like a list item. The color of one row cannot separate
   them. Thus the reader uses the form of each program (`CONV-152`). Codex
@@ -5137,6 +5145,13 @@ For `CONV-124`, run
 [CV-129](../testing/procedures/conversation-view.md#62-reader-with-real-agents).
 The person must see the count between the excerpts in both live and
 older messages. An ordinary horizontal rule must stay out of the text.
+
+For `CONV-235`, run
+`cargo nextest run -p horizon-conversation --test section_rules --test code_groups --test codex_tool_rows`
+and [CV-235](../testing/procedures/conversation-view.md#62-reader-with-real-agents).
+Code, results and sent messages must keep their section rules and a row with
+only `>`. The control tests must still remove the empty prompt, the
+separators and the borders of the input box, at 30 and at 120 columns.
 
 For `CONV-123`, run
 `cargo test -p horizon-conversation --test list_depth` and

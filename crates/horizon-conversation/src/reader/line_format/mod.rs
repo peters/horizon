@@ -24,7 +24,7 @@ use crate::reader::agent_common::{
 };
 use crate::reader::claude::is_known_tool_name;
 use crate::reader::common::{
-    ActiveBlock, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, parse_tool_call,
+    ActiveBlock, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, is_in_text_column, parse_tool_call,
     skip_leading_banner, strip_embedded_banners, strip_left, trim_right, trim_spaces,
 };
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
@@ -732,7 +732,9 @@ fn is_line_format_chrome(
     body_end: usize,
     kind: AgentKind,
 ) -> bool {
-    if is_border(plain) || is_agent_empty_prompt(plain) {
+    // Codex and Agy draw nothing of this kind in the text column.
+    let is_text = matches!(kind, AgentKind::Codex | AgentKind::Agy) && is_in_text_column(plain);
+    if !is_text && (is_border(plain) || is_agent_empty_prompt(plain)) {
         return true;
     }
     let indent = plain.bytes().take_while(|&b| b == b' ').count();

@@ -210,6 +210,28 @@ pub(crate) fn is_empty_prompt_line(plain: &str) -> bool {
     t == "❯" || t == ">"
 }
 
+/// Return `true` when the row stands in the text column of an agent or of a
+/// submitted message. The programs draw their own rules and their empty prompt
+/// at the left edge.
+#[must_use]
+pub(crate) fn is_in_text_column(plain: &str) -> bool {
+    plain.starts_with("  ")
+}
+
+/// Return `true` when `plain` is a rule that Claude Code draws, and not a row
+/// of code or text that contains a rule, such as `# Helpers ────────`.
+#[must_use]
+pub(crate) fn is_drawn_rule(plain: &str) -> bool {
+    is_border(plain) && (!is_in_text_column(plain) || trim_spaces(plain).starts_with(['\u{2500}', '\u{2501}']))
+}
+
+/// Return `true` when `plain` is an empty prompt that Claude Code draws, and
+/// not a row of code with only `>`.
+#[must_use]
+pub(crate) fn is_drawn_empty_prompt(plain: &str) -> bool {
+    is_empty_prompt_line(plain) && !is_in_text_column(plain)
+}
+
 /// Return `true` when `plain` is a footer shortcut or mode hint line.
 #[must_use]
 pub(crate) fn is_hint_line(plain: &str, has_marker: bool) -> bool {

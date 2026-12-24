@@ -4112,6 +4112,23 @@ board for the run before and the run after.
      prompt or the reply.
   3. Make the panel 50 columns wide.
      Result: the tool rows do not change.
+- **CV-235** Check rows that look like a rule or an empty prompt (`CONV-235`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test section_rules --test code_groups --test codex_tool_rows`.
+     Result: all tests pass.
+  2. In an isolated test panel of 120 columns, ask Claude Code for a code
+     block with the row `# Helpers ──────────` and for an HTML tag with its
+     last `>` on a row of its own. Look at Conversation.
+     Result: each code block is complete. It has the two rows, and it is one
+     block.
+  3. Send a message of three rows to Codex and to Agy. The second row is
+     `# ──────────`.
+     Result: the three rows are in the message of the person. No row of the
+     message is in the reply.
+  4. Look at the end of the conversation with an empty input box, and again
+     with a draft that has the row `# Helpers ──────────`. Do this at 120
+     columns and at 50 columns.
+     Result: no border, no empty prompt and no row of the draft is in the
+     conversation.
 - **CV-183** Check the conversation after the answer to a long plan (`CONV-183`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_answered_plan`.
      Result: all tests pass.
