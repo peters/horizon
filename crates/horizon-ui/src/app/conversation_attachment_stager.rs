@@ -20,16 +20,10 @@ use horizon_core::PanelId;
 use self::stat_pool::{AttachmentStatFn, StatLimits, StatPool, StatRequest};
 use crate::conversation_composer::ComposerWidgetState;
 
-#[derive(Clone, Copy)]
-enum AttachmentSequence {
-    File(u64),
-    PastedImage(u64),
-}
-
 /// Result of off-UI-thread attachment sizing for one dropped or picked file.
 pub(in crate::app) struct StagedAttachmentResult {
     pub(in crate::app) panel_id: PanelId,
-    seq: AttachmentSequence,
+    seq: u64,
     path: PathBuf,
     outcome: Result<usize, String>,
 }
@@ -89,9 +83,9 @@ impl ComposerAttachmentStager {
         seq
     }
 
-    pub(in crate::app) fn reserve_image(&mut self, ctx: &Context, state: &mut ComposerWidgetState) -> u64 {
+    pub(in crate::app) fn reserve(&mut self, ctx: &Context, state: &mut ComposerWidgetState) -> u64 {
         let seq = self.allocate_seq();
-        state.expect_image(ctx, seq);
+        state.expect_attachment(ctx, seq);
         seq
     }
 
@@ -104,20 +98,27 @@ impl ComposerAttachmentStager {
         path: Option<PathBuf>,
     ) {
         if let Some(path) = path {
-            if state.expects_image(seq) {
-                self.check(ctx, panel_id, path, AttachmentSequence::PastedImage(seq));
+            if state.expects_attachment(seq) {
+                self.check(ctx, panel_id, path, seq);
             }
-        } else if state.finish_image_paste(seq) {
+        } else if state.finish_attachment(seq) {
             state.set_submit_error("Could not save the pasted image. Check the draft before sending.");
         }
     }
 
-    pub(in crate::app) fn enqueue(&mut self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
-        let seq = self.allocate_seq();
-        self.check(ctx, panel_id, path, AttachmentSequence::File(seq));
+    /// Check a file in the place of the draft that it was given to.
+    pub(in crate::app) fn enqueue(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        state: &mut ComposerWidgetState,
+        path: PathBuf,
+    ) {
+        let seq = self.reserve(ctx, state);
+        self.check(ctx, panel_id, path, seq);
     }
 
-    fn check(&self, ctx: &Context, panel_id: PanelId, path: PathBuf, seq: AttachmentSequence) {
+    fn check(&self, ctx: &Context, panel_id: PanelId, path: PathBuf, seq: u64) {
         stat_pool::submit(
             &self.pool,
             StatRequest {
@@ -134,14 +135,12 @@ impl ComposerAttachmentStager {
     }
 
     pub(in crate::app) fn apply_result(&mut self, result: StagedAttachmentResult, state: &mut ComposerWidgetState) {
-        let seq = match result.seq {
-            AttachmentSequence::File(seq) => seq,
-            AttachmentSequence::PastedImage(seq) if state.finish_image_paste(seq) => seq,
-            AttachmentSequence::PastedImage(_) => return,
-        };
+        if !state.finish_attachment(result.seq) {
+            return;
+        }
         match result.outcome {
             Ok(byte_size) => {
-                let _ = self.stage_at_seq(result.panel_id, seq, state, &result.path, byte_size);
+                let _ = self.stage_at_seq(result.panel_id, result.seq, state, &result.path, byte_size);
             }
             Err(message) => {
                 state.set_submit_error(message);
@@ -157,6 +156,7 @@ impl ComposerAttachmentStager {
         byte_size: usize,
     ) -> Result<(), ComposerError> {
         let seq = self.allocate_seq();
+        state.clear_submit_error();
         self.stage_at_seq(panel_id, seq, state, path, byte_size)
     }
 
@@ -258,6 +258,5 @@ fn stage_ready_attachment_at(
         state.set_submit_error(err.to_string());
         return Err(err);
     }
-    state.clear_submit_error();
     Ok(())
 }

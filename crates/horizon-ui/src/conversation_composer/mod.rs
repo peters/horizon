@@ -120,7 +120,7 @@ pub struct ComposerWidgetState {
     pub(crate) submit_pending: bool,
     /// Refuse a send before taking text or attachments out of the draft.
     submit_hold: Option<input::SubmitHold>,
-    image_pastes: Vec<input::PendingImage>,
+    pending_attachments: Vec<input::PendingAttachment>,
     /// Active inline refusal or validation error displayed by the widget, if any.
     submit_error: Option<ComposerInlineRefusal>,
     /// A state transition clears stale refusals.
@@ -206,7 +206,7 @@ impl ComposerWidgetState {
             history: PromptHistory::new(),
             submit_pending: false,
             submit_hold: None,
-            image_pastes: Vec::new(),
+            pending_attachments: Vec::new(),
             submit_error: None,
             last_panel_state: None,
             caret_to_end: false,

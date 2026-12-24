@@ -110,6 +110,40 @@ fn send_during_paste(click: bool) {
 }
 
 #[test]
+fn enter_cannot_split_a_file_that_is_being_checked_from_its_text() {
+    let (temp, ctx, mut app) = app_with_flag(true);
+    let mut timer = TestClock::new(&ctx);
+    let (id, writes) = with_text(&ctx, &mut app);
+    let path = temp.path().join("notes.txt");
+    std::fs::write(&path, "tide").expect("file");
+    assert!(app.deliver_files_to_conversation_composer(&ctx, id, &[super::dropped_file(path)], true));
+    // Keep the reply of the size check outside the next frames, as on a slow folder.
+    let checking = std::mem::replace(
+        &mut app.composer_attachments,
+        crate::app::conversation_attachment_stager::ComposerAttachmentStager::new(),
+    );
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let _ = frame(&ctx, &mut app, vec![key_release(Key::Enter, Modifiers::NONE)]);
+    app.poll_delayed_composer_writes_at(&ctx, timer.advance(PROMPT_SUBMIT_ENTER_DELAY));
+    let sent = take_writes(&writes);
+    app.composer_attachments = checking;
+    wait_for_attachment_count(&ctx, &mut app, id, 1);
+    let form = &app.panel_render_caches.conversation_composers[&id];
+    assert_eq!(
+        sent,
+        Vec::<Vec<u8>>::new(),
+        "sent without the file, next draft {:?}",
+        form.draft
+    );
+    assert_eq!(form.draft.text, "East");
+    let whole = form.draft.validate_submit().expect("valid draft").initial;
+    let _ = frame(&ctx, &mut app, vec![]);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    app.poll_delayed_composer_writes_at(&ctx, timer.advance(PROMPT_SUBMIT_ENTER_DELAY));
+    assert_eq!(take_writes(&writes), [whole, b"\r".to_vec()]);
+}
+
+#[test]
 fn enter_cannot_split_a_pasted_image_from_its_text() {
     send_during_paste(false);
 }
@@ -223,7 +257,7 @@ fn the_size_check_keeps_the_hold_and_a_late_result_cannot_enter_a_new_draft() {
     let file = temp.path().join("photo.png");
     std::fs::write(&file, b"example").expect("temporary picture");
     let field = app.panel_render_caches.conversation_composers.get_mut(&id).unwrap();
-    let seq = app.composer_attachments.reserve_image(&ctx, field);
+    let seq = app.composer_attachments.reserve(&ctx, field);
     app.composer_attachments
         .picture_written(&ctx, field, id, seq, Some(file));
     field.update_submit_hold(None, false);
@@ -237,7 +271,7 @@ fn the_size_check_keeps_the_hold_and_a_late_result_cannot_enter_a_new_draft() {
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     };
-    field.expire_image_pastes_at(Instant::now() + Duration::from_secs(15));
+    field.expire_attachments_at(Instant::now() + Duration::from_secs(15));
     assert!(field.submit_error().is_some_and(|s| s.contains("timed out")));
     field.update_submit_hold(None, false);
     assert!(!field.waiting_for_paste());
@@ -253,7 +287,7 @@ fn a_failed_image_write_keeps_the_text_and_releases_the_hold() {
     let (_temp, ctx, mut app) = app_with_flag(true);
     let (id, writes) = with_text(&ctx, &mut app);
     let field = app.panel_render_caches.conversation_composers.get_mut(&id).unwrap();
-    let seq = app.composer_attachments.reserve_image(&ctx, field);
+    let seq = app.composer_attachments.reserve(&ctx, field);
     app.composer_attachments.picture_written(&ctx, field, id, seq, None);
     assert_eq!(field.draft.text, "East");
     assert!(field.submit_error().is_some_and(|s| s.contains("save")));
@@ -267,13 +301,13 @@ fn a_stale_writer_cannot_finish_a_paste_on_a_reused_panel() {
     let (_temp, ctx, mut app) = app_with_flag(true);
     let (id, writes) = with_text(&ctx, &mut app);
     let field = app.panel_render_caches.conversation_composers.get_mut(&id).unwrap();
-    let old = app.composer_attachments.reserve_image(&ctx, field);
+    let old = app.composer_attachments.reserve(&ctx, field);
     app.composer_attachments.clear_panel(id);
     *field = crate::conversation_composer::ComposerWidgetState::default();
     field.draft.text = "West".into();
-    let new = app.composer_attachments.reserve_image(&ctx, field);
+    let new = app.composer_attachments.reserve(&ctx, field);
     app.composer_attachments.picture_written(&ctx, field, id, old, None);
-    assert!(field.expects_image(new));
+    assert!(field.expects_attachment(new));
     assert!(field.submit_error().is_none());
     assert_eq!(field.draft.text, "West");
     assert_eq!(take_writes(&writes), Vec::<Vec<u8>>::new());

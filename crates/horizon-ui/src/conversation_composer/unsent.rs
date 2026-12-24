@@ -70,7 +70,12 @@ impl ComposerWidgetState {
         }
         // The delayed writer polls before the editor sees this frame's input.
         let editing = self.ime_composing || (self.has_focus(ctx) && incoming_edit(ctx));
-        if editing || pasting || self.waiting_for_paste() || !self.image_pastes.is_empty() || !self.draft.is_empty() {
+        if editing
+            || pasting
+            || self.waiting_for_paste()
+            || !self.pending_attachments.is_empty()
+            || !self.draft.is_empty()
+        {
             // Each submit reserves one place before the paste. No other event adds a draft.
             self.unsent.0.push_back(draft);
         } else {
@@ -102,7 +107,7 @@ impl ComposerWidgetState {
                 && !self.ime_composing
                 && !self.model_picker.is_open()
                 && !self.waiting_for_paste()
-                && self.image_pastes.is_empty()
+                && self.pending_attachments.is_empty()
                 && !self.draft.has_pending_upload(),
         }
     }
@@ -276,11 +281,11 @@ mod tests {
     fn canceled_enter_does_not_mix_an_earlier_picture_with_an_incoming_paste() {
         let ctx = Context::default();
         let mut state = ComposerWidgetState::new();
-        state.expect_image(&ctx, 17);
+        state.expect_attachment(&ctx, 17);
         state.keep_after_canceled_enter(&ctx, false, draft("North"));
         assert!(state.draft.is_empty());
         assert!(!state.draft_button(true).enabled);
-        assert!(state.finish_image_paste(17));
+        assert!(state.finish_attachment(17));
         state.draft = draft("East");
         state.update_submit_hold(None, true);
         assert!(!state.draft_button(true).enabled);

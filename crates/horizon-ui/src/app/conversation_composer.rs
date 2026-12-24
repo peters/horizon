@@ -651,7 +651,7 @@ impl HorizonApp {
                 if let Some(image) = rgba_to_color_image(width, height, &pixels)
                     && let Some(field) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
                 {
-                    let seq = self.composer_attachments.reserve_image(ctx, field);
+                    let seq = self.composer_attachments.reserve(ctx, field);
                     self.clipboard_images
                         .persist(ctx, panel_id, image, PasteDestination::Draft(seq));
                 }
@@ -805,14 +805,7 @@ impl HorizonApp {
 
     fn check_draft_file(&mut self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
         let field = self.panel_render_caches.attachment_editor(panel_id);
-        if field.has_unsent_drafts() || self.delayed_composer_writes.has_pending_for_panel(panel_id) {
-            // Keep a delayed size check with its draft, just like a pasted picture.
-            let seq = self.composer_attachments.reserve_image(ctx, field);
-            self.composer_attachments
-                .picture_written(ctx, field, panel_id, seq, Some(path));
-        } else {
-            self.composer_attachments.enqueue(ctx, panel_id, path);
-        }
+        self.composer_attachments.enqueue(ctx, panel_id, field, path);
     }
 
     pub(in crate::app) fn deliver_files_to_conversation_composer(

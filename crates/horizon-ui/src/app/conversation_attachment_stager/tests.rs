@@ -151,7 +151,7 @@ fn staged_attachments_commit_in_drop_order_for_every_completion_order() {
         let mut composer = ComposerWidgetState::new();
 
         for name in files {
-            stager.enqueue(&ctx, panel, PathBuf::from(format!("/home/demo/{name}")));
+            stager.enqueue(&ctx, panel, &mut composer, PathBuf::from(format!("/home/demo/{name}")));
         }
 
         // All three stats run concurrently; none blocks behind another.
@@ -204,15 +204,15 @@ fn hung_stat_does_not_block_sibling_files_or_other_composers() {
     let mut composer_a = ComposerWidgetState::new();
     let mut composer_b = ComposerWidgetState::new();
 
-    stager.enqueue(&ctx, panel_a, PathBuf::from("/home/demo/hung.png"));
+    stager.enqueue(&ctx, panel_a, &mut composer_a, PathBuf::from("/home/demo/hung.png"));
     hung_started_rx
         .recv_timeout(TEST_TIMEOUT)
         .expect("hung stat must enter worker");
 
-    stager.enqueue(&ctx, panel_a, PathBuf::from("/home/demo/second.png"));
-    stager.enqueue(&ctx, panel_a, PathBuf::from("/home/demo/third.pdf"));
-    stager.enqueue(&ctx, panel_b, PathBuf::from("/home/demo/other-1.png"));
-    stager.enqueue(&ctx, panel_b, PathBuf::from("/home/demo/other-2.pdf"));
+    stager.enqueue(&ctx, panel_a, &mut composer_a, PathBuf::from("/home/demo/second.png"));
+    stager.enqueue(&ctx, panel_a, &mut composer_a, PathBuf::from("/home/demo/third.pdf"));
+    stager.enqueue(&ctx, panel_b, &mut composer_b, PathBuf::from("/home/demo/other-1.png"));
+    stager.enqueue(&ctx, panel_b, &mut composer_b, PathBuf::from("/home/demo/other-2.pdf"));
 
     for _ in 0..4 {
         let result = stager.recv_next_for_test(TEST_TIMEOUT);
@@ -278,7 +278,12 @@ fn concurrent_stat_threads_stay_within_bound_and_drain_overflow() {
     let mut composer = ComposerWidgetState::new();
 
     for i in 0..total {
-        stager.enqueue(&ctx, panel, PathBuf::from(format!("/home/demo/file-{i}.png")));
+        stager.enqueue(
+            &ctx,
+            panel,
+            &mut composer,
+            PathBuf::from(format!("/home/demo/file-{i}.png")),
+        );
     }
 
     // Exactly `limit` workers start; the remaining `total - limit` wait in pending.
@@ -351,10 +356,10 @@ fn more_hung_stats_than_worker_slots_do_not_block_healthy_files_in_any_composer(
 
     let hung_names: Vec<String> = (0..hung_total).map(|i| format!("hung-{i}.png")).collect();
     for name in &hung_names {
-        stager.enqueue(&ctx, panel_a, demo_path(name));
+        stager.enqueue(&ctx, panel_a, &mut composer_a, demo_path(name));
     }
-    stager.enqueue(&ctx, panel_a, demo_path("same-composer.png"));
-    stager.enqueue(&ctx, panel_b, demo_path("other-composer.pdf"));
+    stager.enqueue(&ctx, panel_a, &mut composer_a, demo_path("same-composer.png"));
+    stager.enqueue(&ctx, panel_b, &mut composer_b, demo_path("other-composer.pdf"));
 
     // Every worker slot holds a hung stat, and more hung stats wait before
     // the two healthy files. Both healthy files still commit.
@@ -405,7 +410,7 @@ fn hung_stat_is_reported_at_the_deadline_and_its_late_result_is_dropped() {
     let mut composer = ComposerWidgetState::new();
 
     for i in 0..hung_total {
-        stager.enqueue(&ctx, panel, demo_path(&format!("hung-{i}.png")));
+        stager.enqueue(&ctx, panel, &mut composer, demo_path(&format!("hung-{i}.png")));
     }
     for _ in 0..hung_total {
         let result = stager.recv_next_for_test(TEST_TIMEOUT);
@@ -431,7 +436,7 @@ fn hung_stat_is_reported_at_the_deadline_and_its_late_result_is_dropped() {
                 watchdog_running: false,
             }
     });
-    stager.enqueue(&ctx, panel, demo_path("healthy.png"));
+    stager.enqueue(&ctx, panel, &mut composer, demo_path("healthy.png"));
     let result = stager.recv_next_for_test(TEST_TIMEOUT);
     stager.apply_result(result, &mut composer);
     assert_eq!(attachment_names(&composer), vec!["healthy.png"]);
@@ -467,7 +472,7 @@ fn stuck_cap_fails_queued_and_new_files_at_once_and_recovers() {
 
     // Three hung stats reach the cap; the two files behind them fail.
     for i in 0..5 {
-        stager.enqueue(&ctx, panel_a, demo_path(&format!("hung-{i}.png")));
+        stager.enqueue(&ctx, panel_a, &mut composer_a, demo_path(&format!("hung-{i}.png")));
     }
     for _ in 0..2 {
         let result = stager.recv_next_for_test(TEST_TIMEOUT);
@@ -478,7 +483,7 @@ fn stuck_cap_fails_queued_and_new_files_at_once_and_recovers() {
     assert_eq!((counts.active, counts.pending), (0, 0));
 
     // At the cap a new file in another composer fails at once: it does not wait.
-    stager.enqueue(&ctx, panel_b, demo_path("healthy.png"));
+    stager.enqueue(&ctx, panel_b, &mut composer_b, demo_path("healthy.png"));
     let result = stager.recv_next_for_test(TEST_TIMEOUT);
     assert_eq!(result.panel_id, panel_b);
     stager.apply_result(result, &mut composer_b);
@@ -496,10 +501,47 @@ fn stuck_cap_fails_queued_and_new_files_at_once_and_recovers() {
         vec!["hung-0.png", "hung-1.png", "hung-2.png"]
     );
     wait_until_no_thread_remains(&stager);
-    stager.enqueue(&ctx, panel_b, demo_path("healthy.png"));
+    stager.enqueue(&ctx, panel_b, &mut composer_b, demo_path("healthy.png"));
     let result = stager.recv_next_for_test(TEST_TIMEOUT);
     stager.apply_result(result, &mut composer_b);
     assert_eq!(attachment_names(&composer_b), vec!["healthy.png"]);
     assert_eq!(composer_b.submit_error(), None);
     wait_until_no_thread_remains(&stager);
+}
+
+#[test]
+fn a_refused_file_keeps_its_reason_when_a_file_of_the_same_drop_is_accepted_after_it() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let large = temp.path().join("survey.csv");
+    let small = temp.path().join("hung-notes.txt");
+    let limit = u64::try_from(horizon_conversation::ComposerLimits::MAX_ATTACHMENT_BYTES).expect("limit");
+    std::fs::File::create(&large)
+        .and_then(|file| file.set_len(limit + 1))
+        .expect("large file");
+    std::fs::write(&small, "tide").expect("small file");
+
+    let mount = HungMount::new();
+    let _answer = AnswerOnDrop(mount.clone());
+    let hold = mount.stat_fn();
+    let stat_fn: AttachmentStatFn = Arc::new(move |path: &Path| {
+        let _ = hold(path);
+        super::validate_attachment_file(path)
+    });
+    let mut stager = ComposerAttachmentStager::with_stat_fn_and_limits(stat_fn, patient_limits(8));
+    let ctx = Context::default();
+    let mut composer = ComposerWidgetState::default();
+    let panel = PanelId(1);
+    stager.enqueue(&ctx, panel, &mut composer, small);
+    stager.enqueue(&ctx, panel, &mut composer, large);
+
+    let refused = stager.recv_next_for_test(TEST_TIMEOUT);
+    stager.apply_result(refused, &mut composer);
+    let reason = composer.submit_error().map(str::to_owned);
+    assert!(reason.is_some());
+
+    mount.answer();
+    let accepted = stager.recv_next_for_test(TEST_TIMEOUT);
+    stager.apply_result(accepted, &mut composer);
+    assert_eq!(attachment_names(&composer), vec!["hung-notes.txt"]);
+    assert_eq!(composer.submit_error().map(str::to_owned), reason);
 }
