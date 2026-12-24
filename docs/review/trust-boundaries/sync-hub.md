@@ -361,9 +361,9 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `submit` needs `CAPABILITY_INPUT_SUBMIT_V1` (`"input-submit-v1"`) on the node session. An
   older home does not know the mark. It would type the text, write no Enter and report
   `Delivered`. For such a node, the hub does not forward the input. It records
-  `InputOutcome::SubmitUnavailable` with detail
+  `InputOutcome::SubmitUnsupported` with detail
   `"home does not take a message and its Enter in one input"`, so the device knows that
-  nothing was typed and sends the text and the Enter as two inputs.
+  nothing was typed. It then sends each text and its Enter as two inputs.
 - **The hub keeps input results until the subscriber confirms receipt.**
   On upgrade, the hub clears the delivery flags that the earlier hub set on enqueue.
   On reconnect, it offers retained results for the authenticated device in sequence order.

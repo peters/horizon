@@ -110,7 +110,8 @@ impl Config {
                         SyncInputOutcome::TargetMissing => "remote panel closed",
                         SyncInputOutcome::Refused => "the home refused it",
                         SyncInputOutcome::NotSubmitted => "the text is in the input field without Enter",
-                        SyncInputOutcome::SubmitUnavailable => "the home cannot check the input field",
+                        SyncInputOutcome::SubmitUnavailable => "the home cannot check the input field now",
+                        SyncInputOutcome::SubmitUnsupported => "the home cannot check the input field of this program",
                         SyncInputOutcome::Unspecified | SyncInputOutcome::Delivered => "rejected",
                     }
                 } else {

@@ -58,9 +58,12 @@ enum InputOutcome {
   // The home wrote no Enter for a `ClientInput` with `submit`, and the text can stand in the input field: the home typed
   // it, or it stood there already. `detail` says why. Only an input with `submit` gets this outcome.
   INPUT_OUTCOME_NOT_SUBMITTED = 7;
-  // Nothing was typed. This home cannot check the input field of this panel for this text, so the device sends the
-  // text and its Enter as two inputs. Only an input with `submit` gets this outcome.
+  // Nothing was typed. The home cannot check the input field for this text, or cannot check it now. The device sends the
+  // text and the Enter of this message as two inputs. Only an input with `submit` gets this outcome.
   INPUT_OUTCOME_SUBMIT_UNAVAILABLE = 8;
+  // Nothing was typed. The home can never submit a message in this panel. The device sends two inputs for each message
+  // of the panel and asks again only after its next connection. Only an input with `submit` gets this outcome.
+  INPUT_OUTCOME_SUBMIT_UNSUPPORTED = 9;
 }
 
 // Delivery outcome carried on `PanelFileChunk`.

@@ -2338,7 +2338,8 @@ Enter:
 |---|---|
 | `Delivered` | The text and the Enter went to the agent. |
 | `NotSubmitted` (`7`) | The text can stand in the input field without its Enter. `detail` gives the reason. |
-| `SubmitUnavailable` (`8`) | The home typed nothing, because it cannot prove the field for this program or this text. The device sends the text and its Enter as two inputs. |
+| `SubmitUnavailable` (`8`) | The home typed nothing, because it cannot prove the field for this text or at this moment. The device sends the text and the Enter of this message as two inputs. |
+| `SubmitUnsupported` (`9`) | The home typed nothing, because it can never prove the field of this panel. The device sends two inputs for each message of the panel. It asks again only after its next connection. |
 | `Refused`, `Expired`, `TargetMissing` | Nothing was typed, as for each other input. |
 
 - The Enter of a message and the Enter of a prompt reply wait in one list of at
@@ -2355,13 +2356,20 @@ Enter:
 - `input-submit-v1` is in the `Hello` of a home and in the `Welcome` of the hub.
   An older home does not know the mark. It would type the text and report it as
   delivered. The hub gives such a home no marked input, and the device gets
-  `SubmitUnavailable`. A device without the mark keeps its two inputs.
+  `SubmitUnsupported`. A device without the mark keeps its two inputs.
 
-**Programs and texts without a proof.** The home gives `SubmitUnavailable` before
-it types in these cases:
+**Programs and texts without a proof.** The home answers before it types. The
+device waits for each such answer. So the home tells the device when the
+answer is the same for each message of a panel.
+
+`SubmitUnsupported` is the answer for these panels in each state:
 
 - OpenCode, KiloCode, Pi and Grok. The home cannot read a text in their input
   field.
+- A panel without an agent.
+
+`SubmitUnavailable` is the answer for one message in these cases:
+
 - A paste that the agent can fold into a placeholder. For Codex this is a text of
   more than 1000 characters. For Claude Code it is more than 800 characters or
   more than two line breaks. For Agy it is more than 200 characters or one line
@@ -2372,6 +2380,7 @@ it types in these cases:
 - A text that needs more than one third of the rows of the terminal.
 - A text with a line break for a program that did not ask for bracketed paste.
 - A hook prompt that waits for an answer.
+- An input field that the home cannot read at this moment.
 
 A placeholder does not prove the text behind it, so the home does not accept it
 as the text.

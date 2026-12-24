@@ -901,7 +901,7 @@ fn required_node_capability(inp: &ClientInput) -> Option<NodeRequirement> {
         Some(ClientInputPayload::RawBytes(_)) if inp.submit => {
             return Some(NodeRequirement {
                 capability: CAPABILITY_INPUT_SUBMIT_V1,
-                outcome: InputOutcome::SubmitUnavailable,
+                outcome: InputOutcome::SubmitUnsupported,
                 detail: UNSUPPORTED_INPUT_SUBMIT_DETAIL,
             });
         }

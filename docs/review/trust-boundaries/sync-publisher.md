@@ -864,10 +864,12 @@ home`) only when `features.conversation_view` is enabled.
   of its own keyboard and of all devices, and it compares the count and writes
   the Enter under one lock. When one fact is not true or stays unknown, no Enter
   goes out and the device gets `NotSubmitted`. The home does not type a text that
-  it cannot compare later: an unreadable input field, a paste that the agent can
-  show as a placeholder, a text with a meaning of its own for the agent, a
-  character that a terminal can change, or a text that is too high for the
-  terminal. The device then gets `SubmitUnavailable`. While a text waits for its
+  it cannot compare later: an input field that it cannot read now, a paste that
+  the agent can show as a placeholder, a text with a meaning of its own for the
+  agent, a character that a terminal can change, or a text that is too high for
+  the terminal. The device then gets `SubmitUnavailable`. For a panel whose input
+  field the home can never read, the device gets `SubmitUnsupported`. The kind of
+  the panel alone decides this result. While a text waits for its
   Enter, the later inputs of the panel wait in the queue of the model hold, with
   the same limit and the same check for expiry, and a model change waits for the
   Enter. Direct terminal input goes to the terminal at once and ends the wait

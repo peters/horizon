@@ -13,6 +13,7 @@ const LONG_AFTER: Duration = Duration::from_secs(60);
 const CLAUDE_STATUS: &str = screen!("terminal/claude-status-overlay");
 const CODEX_COMMAND: &str = screen!("terminal/codex-perm-command-open");
 
+const NO_FIELD: &str = "the home cannot read a message in the input field of this program; nothing was typed";
 const NO_PROOF_SCREEN: &str = "the home cannot read the input field of this program now; nothing was typed";
 const NO_PROOF_TEXT: &str = "the home cannot compare this text with the input field; nothing was typed";
 const AGENT_ENDED: &str = "the agent ended before the Enter";
@@ -452,10 +453,20 @@ fn sync_program_without_a_readable_field_gets_no_submitted_message() {
         (PanelKind::Shell, "$ "),
     ] {
         let mut home = Home::new(kind, &recorded(screen));
+        let unsupported = Some(ended(InputOutcome::SubmitUnsupported, NO_FIELD));
+        assert_eq!(home.submit(&message(TEXT)), unsupported, "{kind:?}");
+
+        // The device asks only one time, so a state that passes must not change the answer.
+        home.panel.active_prompt = Some(prompt("hook-1", SYNC_PROMPT_LABEL_PERMISSION));
+        assert_eq!(home.submit(&message(TEXT)), unsupported, "{kind:?} with a prompt");
+        let almost_over = ClientInput {
+            ttl_ms: 1_000,
+            ..message(TEXT)
+        };
         assert_eq!(
-            home.submit(&message(TEXT)),
-            Some(ended(InputOutcome::SubmitUnavailable, NO_PROOF_SCREEN)),
-            "{kind:?}"
+            home.submit(&almost_over),
+            unsupported,
+            "{kind:?} at the end of its life"
         );
         assert!(home.writes().is_empty(), "{kind:?}");
     }

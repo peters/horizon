@@ -203,8 +203,8 @@ input.
   other payload. An input with `submit` loses `direct_terminal_input`, because a
   message always has the guard. An older peer drops the field and reads a text
   without its Enter, so a sender uses it only with the capability
-  `input-submit-v1`. The outcomes `NotSubmitted` (`7`) and `SubmitUnavailable`
-  (`8`) go only to a device that sent the field.
+  `input-submit-v1`. The outcomes `NotSubmitted` (`7`), `SubmitUnavailable` (`8`)
+  and `SubmitUnsupported` (`9`) go only to a device that sent the field.
 - **The cursor row of a question is a hint, not authority.**
   `ConversationQuestion.focus` (field `9`) tells an away device which row of
   the question the home terminal has the cursor on. An unknown or missing

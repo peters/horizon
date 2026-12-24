@@ -675,13 +675,13 @@ fn sync_hub_sends_a_message_with_its_enter_only_to_a_home_that_submits_it() {
     send_text(&mut ws_away, 1, true);
     let mut ws_home_old = connect_ws(hub.local_addr(), &node_tok);
     send_hello(&mut ws_home_old, "dev-home", "node-home", DeviceRole::Full);
-    let unavailable = recv_matching(&mut ws_away, |p| match p {
+    let unsupported = recv_matching(&mut ws_away, |p| match p {
         EnvelopePayload::InputStatus(s) if s.input_seq == 1 => Some(s),
         _ => None,
     });
-    assert_eq!(unavailable.outcome, InputOutcome::SubmitUnavailable as i32);
+    assert_eq!(unsupported.outcome, InputOutcome::SubmitUnsupported as i32);
     assert_eq!(
-        unavailable.detail,
+        unsupported.detail,
         "home does not take a message and its Enter in one input"
     );
     send_text(&mut ws_away, 2, false);

@@ -12,9 +12,12 @@
 //! - the same program still runs in the same terminal;
 //! - nobody else wrote to the terminal since.
 //!
-//! When one of these is not known, no Enter goes out and the result says that the text stands in the field. Some
-//! agents and some texts never give this proof, for example a long paste that the agent folds into a placeholder. For
-//! these the home types nothing and answers [`InputOutcome::SubmitUnavailable`], and the device sends two inputs.
+//! When one of these is not known, no Enter goes out and the result says that the text stands in the field.
+//!
+//! Some messages cannot give this proof, for example a long paste that the agent folds into a placeholder. For these the
+//! home types nothing and answers [`InputOutcome::SubmitUnavailable`], and the device sends two inputs. Some panels never
+//! give it. Each question costs the device the wait for an answer, so [`InputOutcome::SubmitUnsupported`] tells it not to
+//! ask again for this panel.
 
 use std::time::{Duration, Instant};
 
@@ -28,6 +31,7 @@ use horizon_sync_protocol::{ClientInput, ClientInputPayload, InputOutcome, effec
 use super::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL, Look};
 use super::{HeldPanelInputs, PanelInputEvaluation, message_guard};
 use crate::sync::SyncPanelRegistration;
+use crate::sync::conversation::agent_kind_from_sync_panel;
 use crate::{PanelAgentState, SYNC_PROMPT_LABEL_INPUT, SyncTerminalHandle, field_text_matches_sent};
 
 /// Time between two looks at a field that does not show the text yet.
@@ -45,6 +49,7 @@ const OTHER_TEXT: &str = "another text is on its way to this input field; send a
 const SAME_MOMENT: &str = "somebody typed in this terminal at the same moment; send again";
 const LAST_MESSAGE_SHOWN: &str = "the input field still shows the last message; send again in a moment";
 
+const NO_FIELD: &str = "the home cannot read a message in the input field of this program; nothing was typed";
 const NO_PROOF_SCREEN: &str = "the home cannot read the input field of this program now; nothing was typed";
 const NO_PROOF_TEXT: &str = "the home cannot compare this text with the input field; nothing was typed";
 const PROMPT_ACTIVE: &str = "a prompt waits for an answer; nothing was typed";
@@ -86,10 +91,19 @@ impl Untyped {
         }
     }
 
+    /// Not this message, or not now.
     fn unavailable(detail: &str) -> Self {
         Self {
             outcome: InputOutcome::SubmitUnavailable,
             detail: Some(detail.to_owned()),
+        }
+    }
+
+    /// No message of this panel, in no state.
+    fn unsupported() -> Self {
+        Self {
+            outcome: InputOutcome::SubmitUnsupported,
+            detail: Some(NO_FIELD.to_owned()),
         }
     }
 
@@ -131,6 +145,9 @@ fn start(
     let (panel, terminal) = panel
         .and_then(|panel| Some((panel, panel.terminal.as_ref()?)))
         .ok_or_else(|| Untyped::bare(InputOutcome::TargetMissing))?;
+    let unfolded = agent_kind_from_sync_panel(panel.summary.kind)
+        .and_then(unfolded_paste)
+        .ok_or_else(Untyped::unsupported)?;
     let life = time_left(input, now_ms)
         .checked_sub(EXPIRY_MARGIN)
         .filter(|life| *life >= SHORTEST_WAIT)
@@ -145,8 +162,7 @@ fn start(
 
     // The count comes before the screen, so an input that the screen does not show yet stops the text.
     let count = terminal.input_count();
-    let (kind, state, field) =
-        message_guard::live_screen(panel, terminal).ok_or_else(|| Untyped::unavailable(NO_PROOF_SCREEN))?;
+    let (kind, state, field) = message_guard::live_screen(panel, terminal).ok_or_else(Untyped::unsupported)?;
     let guarded_field = if held.messages.field_can_be_old(&input.target_panel_id, now) {
         &AgentInputField::Unavailable
     } else {
@@ -160,9 +176,9 @@ fn start(
     if prompt.is_some_and(|prompt| prompt.label != SYNC_PROMPT_LABEL_INPUT) {
         return Err(Untyped::unavailable(PROMPT_ACTIVE));
     }
-    let Some(unfolded) = unfolded_paste(kind).filter(|_| field != AgentInputField::Unavailable) else {
+    if field == AgentInputField::Unavailable {
         return Err(Untyped::unavailable(NO_PROOF_SCREEN));
-    };
+    }
     let key = (input.target_panel_id.clone(), input.device_id.clone());
     if shows(&field, text) {
         if held.messages.field_can_be_old(&key.0, now) {

@@ -90,7 +90,12 @@ fn sync_submit_is_lost_at_an_older_peer_and_absent_from_an_older_client() {
 
 #[test]
 fn sync_submit_outcomes_survive_the_wire_with_their_detail() {
-    for outcome in [InputOutcome::NotSubmitted, InputOutcome::SubmitUnavailable] {
+    for (outcome, number) in [
+        (InputOutcome::NotSubmitted, 7),
+        (InputOutcome::SubmitUnavailable, 8),
+        (InputOutcome::SubmitUnsupported, 9),
+    ] {
+        assert_eq!(outcome as i32, number);
         let sent = InputStatus {
             device_id: "away-1".into(),
             input_seq: 7,
