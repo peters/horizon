@@ -4124,6 +4124,8 @@ board for the run before and the run after.
      `# ──────────`.
      Result: the three rows are in the message of the person. No row of the
      message is in the reply.
+     Then ask each program for a code block with the first row
+     `# Helpers ──────────`. Result: that row is the first row of the block.
   4. Look at the end of the conversation with an empty input box, and again
      with a draft that has the row `# Helpers ──────────`. Do this at 120
      columns and at 50 columns.

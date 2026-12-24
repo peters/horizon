@@ -200,7 +200,8 @@ pub(crate) fn is_border(plain: &str) -> bool {
         return false;
     };
     let head_str = first.to_string();
-    !["❯", "●", "⏺", "⎿", "|", "-"].contains(&head_str.as_str()) && !STATUS_GLYPHS.contains(&head_str.as_str())
+    !["❯", "›", ">", "●", "⏺", "•", "⎿", "|", "-"].contains(&head_str.as_str())
+        && !STATUS_GLYPHS.contains(&head_str.as_str())
 }
 
 /// Return `true` when `plain` is an empty prompt line (`❯` or `>`).

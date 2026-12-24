@@ -1068,6 +1068,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   a titled border. Claude Code also draws separators in the text column, for
   example around a notice. Thus an indented row that starts with a rule sign
   stays in a Claude Code message only in an explicit fence or a tool result.
+  The first row of a message starts at the left edge with the marker of the
+  program, such as `•`, `›` or `>`. A row that starts with a marker is never a
+  drawn rule, because a program starts its rules with a rule sign.
 - A row with only inline code looks like a row of code, and a row of YAML or
   of a diff looks like a list item. The color of one row cannot separate
   them. Thus the reader uses the form of each program (`CONV-152`). Codex
@@ -5150,7 +5153,8 @@ For `CONV-235`, run
 `cargo nextest run -p horizon-conversation --test section_rules --test code_groups --test codex_tool_rows`
 and [CV-235](../testing/procedures/conversation-view.md#62-reader-with-real-agents).
 Code, results and sent messages must keep their section rules and a row with
-only `>`. The control tests must still remove the empty prompt, the
+only `>`, also when the section rule is the first row, after the marker of the
+message. The control tests must still remove the empty prompt, the
 separators and the borders of the input box, at 30 and at 120 columns.
 
 For `CONV-123`, run

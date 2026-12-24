@@ -207,3 +207,48 @@ fn the_rules_of_codex_and_agy_are_not_content() {
         assert_eq!(persons(&agy), 1, "{:?}", agy.blocks);
     }
 }
+
+#[test]
+fn a_marker_row_with_a_section_rule_is_content() {
+    let text = "# Helpers ──────────";
+    let codex = owned(&[
+        &format!("\x1b[1;2m› \x1b[0m{text}"),
+        "",
+        &format!("\x1b[2m• \x1b[0m\x1b[38;2;147;153;178m{text}\x1b[39m"),
+        "  \x1b[38;2;205;214;244mtotal \x1b[38;2;148;226;213m=\x1b[38;2;205;214;244m \x1b[38;2;250;179;135m1\x1b[39m",
+        "",
+        "  The block is complete.",
+        "",
+        "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m",
+        "",
+        "  GPT-6-Luna medium · /home/demo/tide-pool",
+    ]);
+    let rule = "─".repeat(WIDE);
+    let agy = owned(&[
+        &format!("> {text}"),
+        "",
+        "  The reply.",
+        "",
+        &rule,
+        ">",
+        &rule,
+        "? for shortcuts",
+    ]);
+    for (kind, rows, reply) in [
+        (
+            AgentKind::Codex,
+            codex,
+            vec![
+                format!("code:{text}\ntotal = 1"),
+                "text:The block is complete.".to_owned(),
+            ],
+        ),
+        (AgentKind::Agy, agy, vec!["text:The reply.".to_owned()]),
+    ] {
+        let document = read(kind, &rows);
+        assert_eq!(outline(&document), reply, "{kind:?}");
+        assert_eq!(persons(&document), 1, "{kind:?}");
+        let person = format!("{:?}", document.blocks[0].body);
+        assert!(person.contains(text), "{kind:?} {person}");
+    }
+}
