@@ -4,22 +4,87 @@
 //! answer to the question that it shows then. A home without the field reads the digit as an ordinary key.
 
 use horizon_conversation::Question;
-use horizon_sync_protocol::{DEFAULT_INPUT_TTL_MS, QuestionAnswer};
+use horizon_sync_protocol::{DEFAULT_INPUT_TTL_MS, InputOutcome, QuestionAnswer, is_input_expired};
 
-use super::SyncSubscriber;
-use super::input_receipt::{SyncInputDispatch, enqueue_marked_chunks};
+use super::input_receipt::{SyncInputDispatch, SyncInputReceipt, enqueue_marked_chunks};
+use super::{SyncInputRecord, SyncSubscriber, now_ms};
+
+/// What this device knows about the keys of one answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SyncAnswerResult {
+    Pending,
+    Delivered,
+    /// The home typed nothing. The text is its reason, as it came.
+    Refused(String),
+    /// The home typed nothing, because it does not wait for this answer now. The text is its reason, as it came.
+    Stale(String),
+    /// The keys can have reached the terminal, or a part of them did.
+    Unknown,
+}
 
 impl SyncSubscriber {
-    /// Queue `keys`, which choose `option` of `question`, and name both. `false`: nothing was queued.
+    /// Queue `keys`, which choose `option` of `question`, and name both. `None`: nothing was queued.
     #[must_use]
-    pub fn answer_question(&self, node: &str, panel: &str, question: &Question, option: usize, keys: &[u8]) -> bool {
-        let Some(name) = name_of(question, option) else {
-            return false;
-        };
+    pub fn answer_question(
+        &self,
+        node: &str,
+        panel: &str,
+        question: &Question,
+        option: usize,
+        keys: &[u8],
+    ) -> Option<SyncInputReceipt> {
+        let name = name_of(question, option)?;
         let queued = enqueue_marked_chunks(&self.0, (node, panel), keys, DEFAULT_INPUT_TTL_MS, |input| {
             input.question_answer = Some(name.clone());
         });
-        matches!(queued, Ok(SyncInputDispatch::Tracked(_)))
+        match queued {
+            Ok(SyncInputDispatch::Tracked(receipt)) => Some(receipt),
+            Ok(_) | Err(_) => None,
+        }
+    }
+
+    /// The result of the keys of one answer. An expired input is `Unknown`: this device or the home stopped the
+    /// wait, and neither proves that no key was typed. A later result of the home replaces `Unknown`.
+    #[must_use]
+    pub fn answer_result(&self, receipt: &SyncInputReceipt, node: &str, panel: &str) -> SyncAnswerResult {
+        let mem = self.0.lock();
+        let now = now_ms();
+        receipt
+            .records(&mem, &self.0.0.0, (node, panel))
+            .and_then(|records| records.iter().map(|record| result_of(record, now)).reduce(join))
+            .unwrap_or(SyncAnswerResult::Unknown)
+    }
+
+    /// The home compares the name of an answer with its own question. A hub from before `input-submit-v1` surely
+    /// drops the name: it has the older capability of the two. The answer is then an ordinary key.
+    #[must_use]
+    pub fn hub_reads_answers(&self) -> bool {
+        self.0.lock().hub_reads_answers
+    }
+}
+
+fn result_of(record: &SyncInputRecord, now: u64) -> SyncAnswerResult {
+    let reason = || record.detail.clone();
+    match record.outcome {
+        Some(InputOutcome::Delivered) => SyncAnswerResult::Delivered,
+        Some(InputOutcome::PromptStale) => SyncAnswerResult::Stale(reason()),
+        Some(InputOutcome::Refused | InputOutcome::RoleDenied | InputOutcome::TargetMissing) => {
+            SyncAnswerResult::Refused(reason())
+        }
+        None if !is_input_expired(record.created_at_ms, record.ttl_ms, now) => SyncAnswerResult::Pending,
+        Some(_) | None => SyncAnswerResult::Unknown,
+    }
+}
+
+/// The result of two chunks of one answer. A typed chunk beside one that was not typed is no clear result.
+fn join(first: SyncAnswerResult, second: SyncAnswerResult) -> SyncAnswerResult {
+    use SyncAnswerResult::{Delivered, Pending, Unknown};
+    match (first, second) {
+        (Unknown, _) | (_, Unknown) => Unknown,
+        (Pending, _) | (_, Pending) => Pending,
+        (Delivered, Delivered) => Delivered,
+        (Delivered, _) | (_, Delivered) => Unknown,
+        (first, _) => first,
     }
 }
 
@@ -98,7 +163,10 @@ mod tests {
             assert!(mirrored.options.len() > 1, "{screen}");
             for (option, shown) in published.options.iter().enumerate() {
                 let digit = [b"123456789"[option]];
-                assert!(sub.answer_question("home", "panel", &mirrored, option, &digit));
+                assert!(
+                    sub.answer_question("home", "panel", &mirrored, option, &digit)
+                        .is_some()
+                );
                 let input = take_input(&sub).expect("the answer");
                 assert_eq!(input.payload, Some(ClientInputPayload::RawBytes(digit.to_vec())));
                 assert_eq!((&*input.target_node_id, &*input.target_panel_id), ("home", "panel"));
@@ -125,11 +193,11 @@ mod tests {
         let mut cache = SyncSubscriberCache::open(&dir.path().join("away.sqlite"), "desk", RetentionPolicy::default())
             .expect("cache");
         let sub = subscriber();
-        assert!(sub.answer_question("home", "panel", &question, 1, b"2"));
+        assert!(sub.answer_question("home", "panel", &question, 1, b"2").is_some());
         // The longest question that a mirror takes has a name that the home takes.
         question.title.clone_from(&longest);
         question.options[0].label = longest;
-        assert!(sub.answer_question("home", "panel", &question, 0, b"\x1b[A1"));
+        assert!(sub.answer_question("home", "panel", &question, 0, b"\x1b[A1").is_some());
         let staged: Vec<_> = sub.0.lock().outbox.1.drain(..).collect();
         let now = staged[0].input.created_at_ms;
         cache.persist_inputs(&staged, now).expect("store the answers");
@@ -145,11 +213,80 @@ mod tests {
     fn sync_card_answer_is_not_queued_without_a_name_or_a_right_to_write() {
         let sub = subscriber();
         let (_, question) = question(AgentKind::Claude, CLAUDE_QUESTION);
-        assert!(!sub.answer_question("home", "panel", &question, question.options.len(), b"9"));
-        assert!(!sub.answer_question("home", "panel", &question, 0, b""));
+        assert!(
+            sub.answer_question("home", "panel", &question, question.options.len(), b"9")
+                .is_none()
+        );
+        assert!(sub.answer_question("home", "panel", &question, 0, b"").is_none());
         sub.0.lock().granted_role = Some(DeviceRole::ViewAndApprove);
-        assert!(!sub.answer_question("home", "panel", &question, 0, b"1"));
+        assert!(sub.answer_question("home", "panel", &question, 0, b"1").is_none());
         assert_eq!(take_input(&sub), None);
         assert_eq!(sub.input_records(), []);
+    }
+
+    fn set_result(sub: &SyncSubscriber, index: usize, outcome: InputOutcome, detail: &str) {
+        let mut mem = sub.0.lock();
+        let record = &mut mem.outbox.2[index];
+        (record.outcome, record.detail) = (Some(outcome), detail.to_owned());
+    }
+
+    #[test]
+    fn sync_answer_result_keeps_a_refusal_apart_from_a_lost_answer() {
+        let sub = subscriber();
+        let (_, question) = question(AgentKind::Claude, CLAUDE_QUESTION);
+        let receipt = sub
+            .answer_question("home", "panel", &question, 0, b"1")
+            .expect("queued");
+        let result = || sub.answer_result(&receipt, "home", "panel");
+        assert_eq!(result(), SyncAnswerResult::Pending);
+        for (outcome, expected) in [
+            (InputOutcome::Delivered, SyncAnswerResult::Delivered),
+            (InputOutcome::Refused, SyncAnswerResult::Refused("why".into())),
+            (InputOutcome::RoleDenied, SyncAnswerResult::Refused("why".into())),
+            (InputOutcome::TargetMissing, SyncAnswerResult::Refused("why".into())),
+            (InputOutcome::PromptStale, SyncAnswerResult::Stale("why".into())),
+            (InputOutcome::Expired, SyncAnswerResult::Unknown),
+            (InputOutcome::Unspecified, SyncAnswerResult::Unknown),
+            (InputOutcome::NotSubmitted, SyncAnswerResult::Unknown),
+            // An answer never asks for these three.
+            (InputOutcome::Waiting, SyncAnswerResult::Unknown),
+            (InputOutcome::SubmitUnavailable, SyncAnswerResult::Unknown),
+            (InputOutcome::SubmitUnsupported, SyncAnswerResult::Unknown),
+        ] {
+            set_result(&sub, 0, outcome, "why");
+            assert_eq!(result(), expected, "{outcome:?}");
+        }
+        assert_eq!(sub.answer_result(&receipt, "home", "other"), SyncAnswerResult::Unknown);
+    }
+
+    #[test]
+    fn sync_answer_without_a_result_is_lost_after_its_time_and_a_late_result_counts() {
+        let sub = subscriber();
+        let (_, question) = question(AgentKind::Claude, CLAUDE_QUESTION);
+        let receipt = sub
+            .answer_question("home", "panel", &question, 0, b"1")
+            .expect("queued");
+        sub.0.lock().outbox.2[0].created_at_ms -= u64::from(DEFAULT_INPUT_TTL_MS) + 1;
+        let result = || sub.answer_result(&receipt, "home", "panel");
+        assert_eq!(result(), SyncAnswerResult::Unknown);
+        set_result(&sub, 0, InputOutcome::Delivered, "");
+        assert_eq!(result(), SyncAnswerResult::Delivered);
+    }
+
+    #[test]
+    fn sync_answer_in_two_chunks_has_one_result() {
+        use SyncAnswerResult::{Delivered, Pending, Refused, Unknown};
+        let refused = || Refused("why".to_owned());
+        for (first, second, both) in [
+            (Delivered, Delivered, Delivered),
+            (Delivered, Pending, Pending),
+            (refused(), Pending, Pending),
+            (refused(), Refused("later".into()), refused()),
+            (Delivered, refused(), Unknown),
+            (refused(), Delivered, Unknown),
+            (Pending, Unknown, Unknown),
+        ] {
+            assert_eq!(join(first.clone(), second.clone()), both, "{first:?} {second:?}");
+        }
     }
 }

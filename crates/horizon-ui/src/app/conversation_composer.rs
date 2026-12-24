@@ -414,7 +414,7 @@ impl HorizonApp {
             })
             .map(|(draft, enter)| OutgoingMessage { draft, enter, kind });
         if matches!(action, ComposerAction::Submit { .. }) {
-            self.cancel_delivery(panel_id);
+            self.forget_older_input(panel_id);
         }
         let sent = self.dispatch_composer_bytes(
             Some(ctx),
@@ -451,6 +451,9 @@ impl HorizonApp {
             && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
         {
             composer.note_card_answer(now);
+            if plan.follow_up.is_some() && !matches!(action, ComposerAction::Submit { .. }) {
+                composer.expect_answer_enter(now);
+            }
             ctx.request_repaint();
         } else if matches!(action, ComposerAction::Submit { .. }) && sent != Dispatched::WithEnter {
             self.show_sent_message(panel_id);
@@ -466,7 +469,7 @@ impl HorizonApp {
         }
         if is_interrupt {
             self.delayed_composer_writes.cancel_panel(panel_id);
-            self.cancel_delivery(panel_id);
+            self.forget_older_input(panel_id);
             self.cancel_model_switch_for_panel(panel_id, now);
             let recovery = self.stop_prompt_recoveries.entry(panel_id).or_default();
             recovery.note_interrupt_in_state(agent_state, now);

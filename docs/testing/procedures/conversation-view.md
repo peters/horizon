@@ -3443,10 +3443,10 @@ board for the run before and the run after.
      Result: the recipient gets this answer one time.
   8. Open a question again. Hold the packets of the test link, press `1`
      and then break the link. Wait two seconds and press `1` again.
-     Result: the card shows **Sending** during the break and stays at its
-     place. The second press sends nothing.
+     Result: the card shows **Waiting for network** during the break and
+     stays at its place. The second press sends nothing.
   9. Connect the link again.
-     Result: the recipient gets this answer one time. **Sending** goes. If
+     Result: the recipient gets this answer one time. The badge goes. If
      the question stays open, the card takes a new answer.
   10. Run `cargo nextest run -p horizon-ui -- sync_composer_waits_for_its_own_home sync_offline_`.
      Result: all tests pass. In a part of them the hub stays connected and
@@ -4674,6 +4674,46 @@ board for the run before and the run after.
      Result: the answer goes out without a wait.
   7. If an away device is available, do steps 5 and 6 there.
      Result: the same, and the card can show **Sending** before **Sent**.
+
+- **CV-305** Check the sign of an answer that got lost (`CONV-305`).
+  Use an isolated test home and an isolated away desktop with **Full access**.
+  Put a test proxy that can hold the packets between them.
+  1. Run `cargo nextest run --locked -p horizon-core -p horizon-ui -- answer_sign two_key_answer lost_action sync_answer mirrored_question sync_offline_card`.
+     Result: all tests pass.
+  2. Ask the test agent for one question with three options. Open its
+     Conversation on the away desktop. Hold the packets. Press `1`.
+     Result: the card shows **Sending**. After 5 seconds it shows **Still
+     sending**, the options are dimmed, and the sentence "No answer from the
+     other device yet." is below the field. The card keeps its height. If the
+     desktop finds the lost link first, the badge is **Waiting for network**,
+     there is no sentence below the field, and the card does not move.
+  3. Press `2` and click an option.
+     Result: no second answer leaves the away desktop.
+  4. Hold the packets until 35 seconds after step 2. Then release them.
+     Result: the card shows **No result** and tells you to check the card. The
+     options are not dimmed.
+  5. Press `1`.
+     Result: the agent gets this answer one time, and the sign goes.
+  6. Open a question again. Hold the packets and immediately press `1` on the
+     away desktop. Answer the question on the home so that the agent asks a
+     different question. Release the packets less than 20 seconds after the key.
+     Result: the agent does not get the old answer for the new question. The
+     card shows the new question, **Not accepted** and "The question changed.
+     Read it before you answer."
+  7. Make the panel so low that it shows the card without the field. Do step 2
+     again and put the pointer on the badge.
+     Result: the badge does not cover the first option. Its hover text is the
+     sentence.
+  8. Do step 2 in the light theme.
+     Result: you can read the badge, the sentence and the dimmed options.
+  9. Ask Claude Code for one question that takes more than one choice. On the
+     away desktop, set one tick and press **Submit** with a working link.
+     Result: the agent gets the answer one time, and the card shows no sign of a
+     failure.
+  10. Ask the same question again. Set one tick. Hold the packets, press
+     **Submit** and wait 5 seconds.
+     Result: the badge is **Not sent**, and the sentence is "Answer not sent. Try
+     again." Release the packets. The question is still open at the home.
 
 - **CV-195** Check that a picture path without a file makes no card
   (`CONV-194`).

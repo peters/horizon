@@ -294,6 +294,7 @@ pub(super) fn show_active_card(
                 actions,
             )
         } else {
+            let enabled = enabled && !state.card_answer_waits(key);
             show_question_card(ui, card, props.agent_kind, question, enabled, card_notice, actions)
         };
         measure.key = key;
@@ -302,7 +303,8 @@ pub(super) fn show_active_card(
     }
     if let Some(measure) = &state.card_measure {
         let card = Rect::from_min_size(card_top, vec2(ui.available_width(), measure.height));
-        state.paint_card_answer(ui, card, key);
+        let first_choice = measure.choice_rects.first().map(|choice| choice.outer);
+        state.paint_card_answer(ui, card, key, first_choice, layout.card_owns_body);
     }
     // The keys of this frame came before the card and can be refused here, so
     // the card's own actions are kept apart from them.

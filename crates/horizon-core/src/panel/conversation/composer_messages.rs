@@ -35,14 +35,16 @@ pub enum ComposerLastSendResult {
 /// Complete set of visible guidance and status messages across the active card,
 /// inline refusal slot, action-row hint, and input placeholder for one state.
 ///
-/// Produced by [`plan_composer_messages`] so at most one guidance or refusal
-/// message is visible at once and no two visible strings repeat each other.
+/// Produced by [`plan_composer_messages`] so no two visible strings repeat each
+/// other. At most one guidance or refusal message is visible at once, but a
+/// question card keeps its key help beside a refused action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComposerVisibleMessages {
     /// Guidance or warning line rendered inside the active permission or question card.
     pub card_notice: Option<(&'static str, CardNoticeTone)>,
     /// Whether the red inline refusal/error line in the composer is shown.
-    /// When `true`, it replaces any card notice and action-row hint.
+    /// When `true`, it replaces the action-row hint, and the card notice unless
+    /// a question card shows its key help beside a refused action.
     pub show_inline_refusal: bool,
     /// Guidance for the action row. A busy editor can show it just above the buttons.
     pub action_row_hint: Option<&'static str>,
@@ -55,15 +57,17 @@ pub struct ComposerVisibleMessages {
 ///
 /// Invariants:
 /// - At most one of `card_notice`, `show_inline_refusal`, and `action_row_hint`
-///   is active in any state.
+///   is active in any state, with one exception: an open question keeps its
+///   `card_notice` beside a [`ComposerLastSendResult::RefusedAction`]. The card
+///   then has the same height before and after the refusal of an answer.
 /// - With [`ComposerLastSendResult::None`], `show_inline_refusal` is `false`
 ///   in every state.
 /// - With [`ComposerLastSendResult::RefusedSend`], `show_inline_refusal` is
 ///   `true` only when `has_non_whitespace_draft` is `true` and `state` is
 ///   neither [`PanelAgentState::Starting`] nor [`PanelAgentState::Exited`];
 ///   with an empty field there is never a send refusal in any state.
-/// - When `show_inline_refusal` is `true`, the red inline refusal replaces
-///   both `card_notice` and `action_row_hint`.
+/// - When `show_inline_refusal` is `true`, the inline refusal replaces
+///   `action_row_hint` and, outside that exception, `card_notice`.
 /// - When a permission or question card is open with non-whitespace draft text
 ///   and no active refusal, the single notice lives on the card next to the
 ///   option keys it explains, and the composer action row shows no duplicate.
@@ -83,8 +87,14 @@ pub const fn plan_composer_messages(
         ComposerLastSendResult::RefusedAction => !matches!(state, PanelAgentState::Starting | PanelAgentState::Exited),
     };
     if show_inline_refusal {
+        let card_notice = match (state, last_send_result) {
+            (PanelAgentState::QuestionOpen(form), ComposerLastSendResult::RefusedAction) => {
+                question_card_messages(form, has_non_whitespace_draft).0
+            }
+            _ => None,
+        };
         return ComposerVisibleMessages {
-            card_notice: None,
+            card_notice,
             show_inline_refusal: true,
             action_row_hint: None,
             placeholder,

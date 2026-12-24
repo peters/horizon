@@ -65,14 +65,14 @@ fn layout_option(
     index: usize,
     label: &str,
     description: Option<&str>,
-    text_color: Color32,
+    (text_color, soft_color): (Color32, Color32),
     width: f32,
 ) -> OptionLayout {
     let badge = (index < BADGE_COUNT).then(|| {
         ui.painter().layout_no_wrap(
             (index + 1).to_string(),
             FontId::monospace(card_size(ui, 10.0)),
-            theme::FG_SOFT(),
+            soft_color,
         )
     });
     // The badge column is reserved in each option, also in an option without
@@ -80,7 +80,7 @@ fn layout_option(
     let badge_width = badge.as_ref().map_or_else(
         || {
             ui.painter()
-                .layout_no_wrap("0".to_owned(), FontId::monospace(card_size(ui, 10.0)), theme::FG_SOFT())
+                .layout_no_wrap("0".to_owned(), FontId::monospace(card_size(ui, 10.0)), soft_color)
                 .size()
                 .x
         },
@@ -91,7 +91,7 @@ fn layout_option(
     let label = wrapped(ui, label, card_size(ui, 12.5), text_color, text_width);
     let description = description
         .filter(|text| !text.is_empty())
-        .map(|text| wrapped(ui, text, card_size(ui, 11.0), theme::FG_SOFT(), text_width));
+        .map(|text| wrapped(ui, text, card_size(ui, 11.0), soft_color, text_width));
     let mut layout = OptionLayout {
         label,
         description,
@@ -127,8 +127,12 @@ pub(super) fn show_question_option(
         marked,
     } = look;
     let width = ui.available_width();
-    let text_color = if enabled { theme::FG() } else { theme::FG_DIM() };
-    let layout = layout_option(ui, index, label, description, text_color, width);
+    let (text_color, soft_color, selected_color) = if enabled {
+        (theme::FG(), theme::FG_SOFT(), theme::ACCENT())
+    } else {
+        (theme::FG_DIM(), theme::FG_DIM(), theme::FG_DIM())
+    };
+    let layout = layout_option(ui, index, label, description, (text_color, soft_color), width);
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, layout.height),
         if enabled { Sense::click() } else { Sense::hover() },
@@ -140,7 +144,7 @@ pub(super) fn show_question_option(
     let origin = pos2(text_left, text_top);
     let choice = ChoiceRect::measured(rect, origin, &layout.label);
     if ui.is_rect_visible(rect) {
-        let base = if selected {
+        let base = if selected && enabled {
             theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.14)
         } else {
             theme::PANEL_BG_ALT()
@@ -152,10 +156,10 @@ pub(super) fn show_question_option(
         } else {
             base
         };
-        let border = if selected {
-            theme::ACCENT()
-        } else {
-            theme::BORDER_SUBTLE()
+        let border = match (selected, enabled) {
+            (true, true) => theme::ACCENT(),
+            (true, false) => theme::BORDER_STRONG(),
+            (false, _) => theme::BORDER_SUBTLE(),
         };
         let painter = ui.painter();
         painter.rect(
@@ -174,6 +178,7 @@ pub(super) fn show_question_option(
             scale,
             selected,
             multi_select,
+            selected_color,
         );
 
         let label_height = layout.label.size().y;
@@ -182,7 +187,7 @@ pub(super) fn show_question_option(
             painter.galley(
                 pos2(text_left, text_top + label_height + LABEL_DESCRIPTION_GAP),
                 description,
-                theme::FG_SOFT(),
+                soft_color,
             );
         }
 
@@ -202,7 +207,7 @@ pub(super) fn show_question_option(
                 Stroke::new(1.0, theme::BORDER_SUBTLE()),
                 StrokeKind::Inside,
             );
-            painter.galley(badge_rect.center() - badge.size() * 0.5, badge, theme::FG_SOFT());
+            painter.galley(badge_rect.center() - badge.size() * 0.5, badge, soft_color);
         }
     }
 

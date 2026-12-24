@@ -4246,6 +4246,57 @@ than one second to show a different prompt can get the second answer for that
 prompt. An away device has cards for questions only. It answers a permission in
 the prompt bar, which names its prompt.
 
+#### The card shows an answer that got lost (CONV-305)
+
+An away device sends the answer of a question card over a link. The home can
+refuse the answer, and the link can lose it or its result. The card said
+**Sending** and then became open again without a sign. The person could think
+that the agent had the answer. A second press could also send a second answer
+while the first one was on its way.
+
+**Decision.** The away device keeps the receipt of each answer that it sent from
+a card, and the card shows its state.
+
+| State | Badge | Sentence | The card takes an answer |
+| --- | --- | --- | --- |
+| No result after 5 seconds | **Still sending** | No answer from the other device yet. | No |
+| The link or the home goes offline after the press | **Waiting for network** | The answer is sent if the link comes back soon. | No |
+| This device did not send the answer | **Not sent** | Answer not sent. Try again. | At once |
+| The home refused it, and the same question is still open here | **Not accepted** | Answer not accepted: and the reason of the home | At once |
+| The home has a different question or none | **Not accepted** | The question changed. Read it before you answer. | At once |
+| No result after 30 seconds | **No result** | The answer may be lost. Check the card, then answer again. | At once |
+
+- The answer can still arrive in the first two states, so a second press sends
+  nothing. The options are dimmed.
+- An answer without a result is not a proof that the agent did not get it. The
+  home compares an answer that names its question with the open question
+  (`SYNC-190`). An old hub does not know this field, and **Submit** and **Skip**
+  are keys without a name. In these cases the sentence is "The answer may be
+  lost. Check the terminal before you answer again."
+- The home gives one result for two cases: its question changed, or other input
+  went to the terminal before the answer. The away device does not read the
+  English reason to find the case. It compares the question of the answer with
+  the newest question that it has.
+- A late result replaces **No result**. A late "delivered" removes the sign.
+- The reason of the home is untrusted text. The card shows it as one line of
+  plain text without control characters, with a maximum of 200 characters.
+- The sentence is below the composer field, so the card has the same height in
+  each state. A panel without room for the field has the sentence as the hover
+  text of the badge. **Waiting for network** has only the badge and its hover
+  text, because the panel shows already that the home is offline and the card
+  must stay at its place (`SYNC-198`).
+- **Submit** of a card with more than one choice can be two keys: a key to the
+  submit row, and then Enter when the screen shows that row. The first key alone
+  answers nothing, so its "delivered" does not remove the sign. The result of
+  Enter decides. If the submit row does not show in 3 seconds, the device does
+  not send Enter, and the badge is **Not sent**.
+- The sign stays until the next press or until a different card is painted.
+
+**Limits.** A tick has no sign in the first 5 seconds, and it does not block the
+card in this time. An own answer has no such sign. A permission has no card on
+an away device, and the panel notice reports its refusal. The wire format does
+not change.
+
 `card_space/answered.rs` holds the state. `answers_card` and `completes_card`
 in `question_plan.rs` tell which actions wait and which actions start the wait.
 
@@ -5654,6 +5705,21 @@ questions. They expect one answer until the next card is painted, and then
 expect an answer to that card without a wait. They also cover the time limit,
 ticks without a wait, `Escape`, and an away device with a slow link. Then do
 `CV-250` in the test procedure.
+
+For `CONV-305`, run
+`cargo nextest run -p horizon-core -p horizon-ui -- answer_sign two_key_answer lost_action sync_answer mirrored_question sync_offline_card`.
+There is one test for each row of the table. In the normal case, a delivered
+answer leaves no sign. The failure cases are a link that carries nothing, a
+refusal of the home, a refusal of this device, and an answer that expires while
+the link is down. They expect the sign and count the inputs that leave the
+device: a second press sends nothing while the first answer can arrive. The
+boundary cases are a late result, a changed question, the same question with
+other ticks, a reason with control characters, and a short panel. The layout
+tests expect the same card height in each state and the badge above the first
+option. The tests in `two_key_answer` press **Submit** on a card with more than
+one choice. In the normal case the home gets both keys and there is no sign. In
+the failure cases the submit row does not show, or this device refuses Enter.
+They expect **Not sent**. Then do `CV-305` in the test procedure.
 
 For `CONV-252`, run `cargo nextest run -p horizon-ui -- plan`. The tests choose
 the option with a key and with a click and expect the text of the person in the

@@ -17,20 +17,20 @@ use super::space_order::{Flex, SpaceDemand, SpacePlan, TrayMode, plan_space};
 use super::tray_line::{TRAY_LINE_HEIGHT, show_tray_line};
 use super::{AttachmentTileCacheState, ComposerAction, ComposerWidgetState};
 
-fn notice_text(text: &str) -> egui::WidgetText {
-    egui::RichText::new(text)
-        .size(11.5)
-        .color(crate::theme::PALETTE_RED())
-        .into()
+fn notice_text(text: &str, color: egui::Color32) -> egui::WidgetText {
+    egui::RichText::new(text).size(11.5).color(color).into()
 }
 
-fn inline_notice(ui: &Ui, text: &str, width: f32) -> std::sync::Arc<egui::Galley> {
-    notice_text(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body)
+fn inline_notice(ui: &Ui, (text, color): (&str, egui::Color32), width: f32) -> std::sync::Arc<egui::Galley> {
+    notice_text(text, color).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body)
 }
 
 impl ComposerFrameLayout {
     fn notice_height(&self, ui: &Ui, refusal: Option<&str>) -> Option<f32> {
-        refusal.map(|text| inline_notice(ui, text, self.wrap_width).size().y)
+        refusal.map(|text| {
+            let color = crate::theme::PALETTE_RED();
+            inline_notice(ui, (text, color), self.wrap_width).size().y
+        })
     }
 
     /// Keep the full frame until a refusal arrives. Then protect the measured
@@ -108,9 +108,9 @@ pub(super) fn show_field_notice(
         messages.action_row_hint = Some("Commands wait for the agent");
     }
     if messages.show_inline_refusal
-        && let Some(text) = state.submit_error()
+        && let Some(notice) = state.inline_notice()
     {
-        show_inline_notice(ui, text, plain_editor);
+        show_inline_notice(ui, notice, plain_editor);
     } else if working_draft {
         if let Some(hint) = messages.action_row_hint.take().filter(|_| has_draft) {
             let text = egui::RichText::new(hint)
@@ -130,12 +130,13 @@ pub(super) fn show_field_notice(
     messages
 }
 
-fn show_inline_notice(ui: &mut Ui, text: &str, fit: bool) {
+fn show_inline_notice(ui: &mut Ui, notice: (&str, egui::Color32), fit: bool) {
+    let (text, color) = notice;
     if !fit {
-        ui.label(notice_text(text));
+        ui.label(notice_text(text, color));
         return;
     }
-    let label = inline_notice(ui, text, ui.available_width());
+    let label = inline_notice(ui, notice, ui.available_width());
     let room = (ui.available_height() - CTRL_SIZE - ui.spacing().item_spacing.y).max(0.0);
     if label.size().y > room {
         ScrollArea::vertical()

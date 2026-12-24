@@ -5,10 +5,12 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Context, CornerRadius, FontId, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Context, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use horizon_conversation::Question;
 
 use super::card_size;
 use crate::conversation_composer::ComposerWidgetState;
+use crate::conversation_composer::delivery::Target;
 use crate::theme;
 
 /// The agent did not take the key, or its next prompt has the same content.
@@ -34,14 +36,23 @@ impl ComposerWidgetState {
         });
     }
 
-    /// `on_its_way` tells if an input for this panel still waits for its result.
-    /// The time limit starts after that result: on a slow link the keys can
-    /// arrive long after the press.
-    pub(crate) fn refresh_card_answer(&mut self, ctx: &Context, now: Instant, on_its_way: impl FnOnce() -> bool) {
+    /// `question` is the newest one, and `target` is the panel of a mirror on
+    /// its home. While an input for it waits for its result, or its Enter waits
+    /// for the Submit row, the time limit does not start: on a slow link the
+    /// keys can arrive long after the press.
+    pub(crate) fn refresh_card_answer(
+        &mut self,
+        ctx: &Context,
+        now: Instant,
+        question: Option<&Question>,
+        target: Option<Target<'_>>,
+    ) {
+        self.refresh_answer_sign(ctx, now, question, target);
+        let enter_waits = self.submit_pending;
         let Some(answer) = &mut self.deliveries.answered else {
             return;
         };
-        answer.on_its_way = on_its_way();
+        answer.on_its_way = target.is_some_and(|(sub, node, panel)| enter_waits || sub.input_on_its_way(node, panel));
         if answer.on_its_way {
             answer.until = now + ANSWER_LIMIT;
         } else if now >= answer.until {
@@ -51,9 +62,20 @@ impl ComposerWidgetState {
         ctx.request_repaint_after(answer.until - now);
     }
 
-    /// True until the card after the answered one is painted.
+    /// True until the card after the answered one is painted, and while an
+    /// answer to the painted card can still arrive.
     pub(crate) fn card_is_answered(&self) -> bool {
-        self.deliveries.answered.is_some()
+        self.deliveries.answered.is_some() || self.deliveries.card_answers.blocks_card()
+    }
+
+    /// The other device did not take or refuse the answer yet. The options of
+    /// the card `key` look disabled then.
+    pub(in crate::conversation_composer) fn card_answer_waits(&self, key: u64) -> bool {
+        self.deliveries.card_answers.blocks_card()
+            || self
+                .deliveries
+                .answered
+                .is_some_and(|answer| answer.key == key && answer.on_its_way)
     }
 
     /// `painted` is the card of the last frame. Another card, or no card, ends
@@ -70,20 +92,33 @@ impl ComposerWidgetState {
     }
 
     /// The state of the answer of the card `key`. It lies on the top right
-    /// corner of the card and moves nothing.
-    pub(in crate::conversation_composer) fn paint_card_answer(&self, ui: &Ui, card: Rect, key: u64) {
-        let Some(answer) = self.deliveries.answered.filter(|answer| answer.key == key) else {
+    /// corner of the card, above `first_choice`, and moves nothing. `alone`:
+    /// the card has the panel body alone. The badge holds the sentence when the
+    /// composer does not show it.
+    pub(in crate::conversation_composer) fn paint_card_answer(
+        &self,
+        ui: &Ui,
+        card: Rect,
+        key: u64,
+        first_choice: Option<Rect>,
+        alone: bool,
+    ) {
+        let answers = &self.deliveries.card_answers;
+        let answered = self.deliveries.answered.filter(|answer| answer.key == key);
+        let Some((text, color)) = answers.badge().or_else(|| {
+            answered.map(|answer| {
+                let text = if answer.on_its_way { "Sending" } else { "Sent" };
+                (text, theme::FG_SOFT())
+            })
+        }) else {
             return;
         };
-        let text = if answer.on_its_way { "Sending" } else { "Sent" };
         let painter = ui.painter();
-        let galley = painter.layout_no_wrap(
-            text.to_owned(),
-            FontId::proportional(card_size(ui, 11.5)),
-            theme::FG_SOFT(),
-        );
+        let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(card_size(ui, 11.5)), color);
         let size = galley.size() + vec2(12.0, 4.0);
-        let badge = Align2::RIGHT_TOP.anchor_size(pos2(card.right() - 8.0, card.top() + 8.0), size);
+        let lowest = first_choice.map_or(f32::INFINITY, |choice| choice.top() - size.y - 1.0);
+        let top = (card.top() + 8.0).min(lowest).max(card.top() + 1.0);
+        let badge = Align2::RIGHT_TOP.anchor_size(pos2(card.right() - 8.0, top), size);
         painter.rect(
             badge,
             CornerRadius::same(6),
@@ -91,6 +126,10 @@ impl ComposerWidgetState {
             Stroke::new(1.0, theme::BORDER_SUBTLE()),
             StrokeKind::Inside,
         );
-        painter.galley(badge.min + vec2(6.0, 2.0), galley, theme::FG_SOFT());
+        painter.galley(badge.min + vec2(6.0, 2.0), galley, color);
+        if let Some((line, _)) = answers.line().filter(|_| alone || answers.field_line().is_none()) {
+            ui.interact(badge, ui.scope_id().with("card_answer_sign"), Sense::hover())
+                .on_hover_text(line);
+        }
     }
 }
