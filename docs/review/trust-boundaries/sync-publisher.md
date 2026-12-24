@@ -799,9 +799,10 @@ home`) only when `features.conversation_view` is enabled.
   `MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL` (`64`) (returning
   `ConversationFallback::Unavailable` above either cap and releasing counts on
   unsubscribe, panel close, and session reset). Each subscribed panel retains at
-  most `MAX_CONVERSATION_REVISION_HISTORY` (`16`) recent document changes and at
-  most `MAX_REVISION_HISTORY_BYTES` (16 MiB, the newest change always stays) in
-  RAM. It emits at most `MAX_CONVERSATION_UPDATES_PER_SEC` (`10`) updates per
+  most `MAX_CONVERSATION_REVISION_HISTORY` (`16`) recent documents, where the
+  old document of a change in parts also counts, and at most
+  `MAX_REVISION_HISTORY_BYTES` (16 MiB, the newest change always stays) in RAM.
+  It emits at most `MAX_CONVERSATION_UPDATES_PER_SEC` (`10`) updates per
   second per `(panel, subscriber)` with newest-state coalescing, round-robin
   panel order, fallbacks emitted ahead of data frames, and immediate full
   document replies to `ConversationResync`. A subscribe that names the current

@@ -355,6 +355,37 @@ fn sync_a_block_that_grows_while_its_older_form_waits_ends_in_its_last_form() {
 }
 
 #[test]
+fn sync_a_removed_block_stays_until_the_part_that_passes_it_while_a_later_block_grows() {
+    let half = PART_BYTES / 2;
+    let blocks = |form, bytes| {
+        [10, 20, 30, 40, 50, 60, 70]
+            .map(|id| block_of(id, form, bytes))
+            .to_vec()
+    };
+    let old = document(1, blocks("old", 300));
+    let mut new = document(2, blocks("new", half));
+    // The rows of block 40 now belong to block 30, and block 60 is larger than one part.
+    new.blocks.remove(3);
+    new.blocks[4] = block_of(60, "new", 2 * PART_BYTES);
+
+    let shows = |document: &ConversationDocument, id: u64| {
+        let mut blocks = document.blocks.iter().filter(move |block| block.id.line() == id);
+        blocks.next().map(|block| format!("{block:?}"))
+    };
+    let (removed, long) = (shows(&old, 40), shows(&new, 60));
+    let documents = between(&old, &new);
+    let mut order = Vec::new();
+    for document in &documents {
+        let rows_moved = shows(document, 30) == shows(&new, 30);
+        assert_eq!(shows(document, 40), if rows_moved { None } else { removed.clone() });
+        order.push((rows_moved, shows(document, 60) == long));
+    }
+    assert!(order.is_sorted(), "a block went back to its old form: {order:?}");
+    order.dedup();
+    assert_eq!(order, [(false, false), (true, false), (true, true)]);
+}
+
+#[test]
 fn sync_two_devices_share_the_parts_of_one_change() {
     let (old, new) = large_change();
     let mut home = Home::new(old);

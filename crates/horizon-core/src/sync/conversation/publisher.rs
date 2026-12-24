@@ -42,8 +42,9 @@ use crate::panel::conversation::{
 };
 use crate::sync::{PanelFilePolicy, SyncPanelRegistration};
 
-/// Number of recent [`ConversationDocument`] revisions retained per subscribed panel
-/// so reconnecting away devices can resume with a delta instead of a full resend.
+/// Most recent [`ConversationDocument`]s retained per subscribed panel so reconnecting away devices
+/// can resume with a delta instead of a full resend. The base of a change in parts also counts, so
+/// the history can have fewer changes than this.
 pub const MAX_CONVERSATION_REVISION_HISTORY: usize = 16;
 
 /// Minimum interval between conversation messages sent to one `(panel, subscriber)`.

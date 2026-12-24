@@ -1533,10 +1533,10 @@ reset, terminal or agent restart, a restart of the block line numbers (clear of
 the scrollback, terminal reset, or a reflow that does not keep the coordinates),
 and panel ID reuse. Subscribing away devices
 share one panel source while keeping independent per-subscriber send state
-(`last_sent_revision`, a resume history of `16` changes matched only within the
+(`last_sent_revision`, a resume history of `16` documents matched only within the
 active `stream_epoch`, and a `10` updates per second rate limit on every send
 path including resync replies where the newest state wins). A large change goes
-in parts, which count as one change (`SYNC-203`). The source builds
+in parts, which count as one update (`SYNC-203`). The source builds
 for subscribed panels even when hidden on the home screen, when the home uses
 Terminal view, or when running headless. It stops when no subscriber remains.
 The home then holds the published revisions for a limited time, as described next.
@@ -3709,12 +3709,34 @@ follow these rules:
 - A queued message leaves the queue in the part that shows it in the conversation.
 - A permission prompt is not in a delta. It is a fallback, as before.
 
-**The history of revisions.** The home keeps `16` changes, not `16` parts. One entry has
-the new document, the old document and the cuts. The home makes the document between two
-parts again when a cursor or a picture request names its revision. All entries of one live panel use at
-most 16 MiB (`MAX_REVISION_HISTORY_BYTES`). The oldest go first, and the newest stays,
-also when it alone is larger. There was no limit in bytes before. The limit of `10`
+**The history of revisions.** One entry is one change, not one part. It has the new
+document, the old document and the cuts. The home makes the document between two parts
+again when a cursor or a picture request names its revision. The old document is usually
+the new document of the entry before it, and then it counts one time. The limit of `10`
 updates per second counts changes.
+
+**The memory of the history.** The history of one live panel has at most `16` documents
+(`MAX_CONVERSATION_REVISION_HISTORY`), as before, and now also at most 16 MiB
+(`MAX_REVISION_HISTORY_BYTES`). The oldest entries go first. The newest change stays with
+its old document, also when these two alone are larger. The sizes are estimates of the
+heap data, as for the held panels (`SYNC-184`).
+
+The old document of a change counts as a document. Thus, a history with parts can have
+fewer than `16` changes. When each change starts at the new document of the change before
+it, the history has 15 changes. When each change starts at a state between two parts, no
+document is there two times, and the history has 8 changes. A device whose revision is not
+in the history gets the full document, as before.
+
+| History in memory | Before | Now |
+| --- | --- | --- |
+| One panel with a document of 0.5 MiB | 8 MiB | 8 MiB |
+| One panel with the largest document (8 MiB) | 128 MiB | 16 MiB |
+| One home, 64 live panels of 0.5 MiB | 512 MiB | 512 MiB |
+| One home, 256 live panels (`MAX_SYNC_TOTAL_PANELS`), largest documents | 32 GiB | 4 GiB |
+
+The number of documents did not increase, so no home keeps more than before. The table has
+the sizes on the wire. A panel without a device is not in the table: all of
+them together keep at most 16 MiB (`MAX_HELD_BYTES`).
 
 These alternatives were examined:
 
@@ -4734,6 +4756,8 @@ The tests use the real publisher and the real state of an away device.
   `sync_two_devices_share_the_parts_of_one_change` has two devices.
 - A new change while parts wait:
   `sync_a_block_that_grows_while_its_older_form_waits_ends_in_its_last_form`.
+- A block goes away in the middle while a later block grows:
+  `sync_a_removed_block_stays_until_the_part_that_passes_it_while_a_later_block_grows`.
 - States between two parts: `sync_the_end_of_the_work_comes_with_the_last_part`,
   `sync_a_suggestion_for_the_next_message_comes_with_the_last_part`,
   `sync_no_part_ends_at_a_question`,
@@ -4744,9 +4768,11 @@ The tests use the real publisher and the real state of an away device.
 - Boundary cases: `sync_a_document_between_two_parts_keeps_the_limits_of_a_document`,
   `sync_a_long_queue_does_not_repeat_in_each_part` and
   `sync_a_change_goes_whole_when_the_revisions_run_out` give one message.
-- Memory: `sync_the_history_counts_changes_and_not_parts` sends 16 large changes and then
+- Memory: `sync_the_history_counts_changes_and_not_parts` sends 15 large changes and then
   answers the oldest cursor with a delta.
-  `sync_the_history_keeps_changes_up_to_its_byte_limit` examines the limit of 16 MiB.
+  `sync_the_history_keeps_as_many_documents_with_parts_as_without` examines the limit of
+  `16` documents, and `sync_the_history_keeps_changes_up_to_its_byte_limit` the limit of
+  16 MiB.
 - For a slow link, do
   [CONVO-LINK-11](../testing/procedures/sync-conversation-poor-link.md#511-convo-link-11-a-large-change-on-a-slow-link).
 

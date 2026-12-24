@@ -49,25 +49,25 @@ impl RevisionHistory {
             divided,
             sent: false,
         });
-        if self.0.len() > MAX_CONVERSATION_REVISION_HISTORY {
-            self.0.pop_front();
-        }
         self.trim(MAX_REVISION_HISTORY_BYTES);
     }
 
-    /// Drop the oldest changes until the rest needs at most `limit` bytes, and return its size.
+    /// Drop the oldest changes until the rest has at most `limit` bytes and
+    /// [`MAX_CONVERSATION_REVISION_HISTORY`] documents, and return its bytes.
     pub(super) fn trim(&mut self, limit: usize) -> usize {
         loop {
-            let bytes = self.bytes();
-            if bytes <= limit || self.0.len() <= 1 {
+            let (documents, bytes) = self.size();
+            let fits = documents <= MAX_CONVERSATION_REVISION_HISTORY && bytes <= limit;
+            if fits || self.0.len() <= 1 {
                 return bytes;
             }
             self.0.pop_front();
         }
     }
 
-    /// The base of a change is most often the document of the change before it: count it once.
-    fn bytes(&self) -> usize {
+    /// The number of documents and their bytes. The base of a change is most often the document of
+    /// the change before it: count it once.
+    fn size(&self) -> (usize, usize) {
         let mut counted = Vec::with_capacity(2 * self.0.len());
         let mut total = 0;
         let bases = self.0.iter().filter_map(|change| change.divided.as_ref());
@@ -83,7 +83,7 @@ impl RevisionHistory {
                 total += bytes;
             }
         }
-        total
+        (counted.len(), total)
     }
 
     pub(super) fn mark_newest_sent(&mut self) {
