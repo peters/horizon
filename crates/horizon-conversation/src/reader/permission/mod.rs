@@ -556,9 +556,7 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
     let (kind, target, description, fields, code) =
         classify_claude_prompt(title_text, body_before_title, term_before_title, &options);
     join_wrapped_labels(&mut options, tail, term_tail);
-    if kind == PermissionPromptKind::Plan {
-        name_change_field(&mut options, tail);
-    }
+    name_change_field(&mut options, tail);
     let (prompt_options, default_option) = build_numbered_prompt_options(&options);
 
     Some((

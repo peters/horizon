@@ -82,7 +82,7 @@ pub(super) fn join_wrapped_labels(options: &mut [NumberedOption], tail: &[String
     }
 }
 
-fn label_column(line: &str) -> Option<usize> {
+pub(super) fn label_column(line: &str) -> Option<usize> {
     let marker = line.find(". ")?;
     Some(display_width(&line[..marker]) + 2)
 }

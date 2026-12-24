@@ -4580,8 +4580,16 @@ board for the run before and the run after.
      **Conversation** and press `2`.
      Result: the option still has the name **Tell Claude what to change**. The
      panel shows the Terminal view. The field has only `keep it short`.
-  7. In the terminal, press `Ctrl+U` to remove the text. Go to **Yes, manually
-     approve edits** with the arrow keys and press `Enter`.
+  7. Make the panel narrow, so that the row `shift+tab to approve with this
+     feedback` wraps below the field. Do step 6 again with the text that is
+     in the field.
+     Result: the result is the same as in step 6.
+  8. Make the panel wide, and so low that the first rows of the plan are not
+     visible. Do step 6 again with the text that is in the field.
+     Result: the result is the same as in step 6.
+  9. Make the panel high again. In the terminal, press `Ctrl+U` to remove the
+     text. Go to **Yes, manually approve edits** with the arrow keys and press
+     `Enter`.
      Result: Claude Code starts the work.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).

@@ -407,12 +407,30 @@ fn a_choice_with_the_cursor_in_the_plan_field_opens_the_terminal_without_a_key()
         .replace("❯ 1. Yes", "  1. Yes")
         .replace("  3. Tell", "❯ 3. Tell");
     let with_text = in_field.replace("Tell Claude what to change", "use fewer steps");
-    for screen in [in_field, with_text] {
+    // A short terminal does not show the top of the form.
+    let (_, below_the_top) = with_text
+        .split_once(" 1. Visit pool 1.")
+        .expect("the first step of the plan");
+    let short = format!("\x1b[2J\x1b[H\x1b[?2004h{below_the_top}");
+    for screen in [in_field, with_text, short] {
         for option in [Key::Num2, Key::Num3] {
             let (view, writes) = view_after(&screen, |ctx, app| send_key(ctx, app, option, Modifiers::NONE));
             assert_eq!((view, writes), (PanelView::Terminal, Vec::new()), "{screen}");
         }
     }
+}
+
+/// The digit of an option that the reader cannot name can mean text or an answer, so only the person can send it.
+#[test]
+fn a_last_plan_option_without_a_known_name_opens_the_terminal_without_a_key() {
+    let unnamed = CLAUDE_PLAN
+        .replace("Tell Claude what to change", "use fewer steps")
+        .replace("      shift+tab to approve with this feedback\r\n", "");
+    let (view, writes) = view_after(&unnamed, |ctx, app| send_key(ctx, app, Key::Num3, Modifiers::NONE));
+    assert_eq!((view, writes), (PanelView::Terminal, Vec::new()));
+
+    let (view, writes) = view_after(&unnamed, |ctx, app| send_key(ctx, app, Key::Num2, Modifiers::NONE));
+    assert_eq!((view, writes), (PanelView::Conversation, vec![b"2".to_vec()]));
 }
 
 #[test]

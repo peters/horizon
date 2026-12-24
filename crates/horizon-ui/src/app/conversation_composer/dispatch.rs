@@ -3,7 +3,7 @@
 
 use crate::conversation_composer::ComposerWidgetState;
 use egui::Context;
-use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, PermissionPrompt, SUBMIT_ENTER_BYTES};
+use horizon_conversation::{ComposerAction, ComposerDraft, ComposerError, SUBMIT_ENTER_BYTES};
 use horizon_core::PanelId;
 use horizon_core::sync::SyncInputDispatch;
 use horizon_core::{
@@ -89,13 +89,16 @@ impl HorizonApp {
         if !files_are_local && let Some(draft) = draft {
             return self.send_mirrored_paste(write, draft);
         }
-        let prompt = active_permission(write.current_doc).filter(|prompt| {
-            matches!(write.action, ComposerAction::AnswerPermission { option } if prompt.choice_needs_terminal(*option))
-        });
-        if !prompt.is_some_and(PermissionPrompt::cursor_is_in_plan_change) {
+        let plan_field = match write.action {
+            ComposerAction::AnswerPermission { option } => active_permission(write.current_doc)
+                .filter(|prompt| prompt.choice_needs_terminal(*option))
+                .map(|prompt| prompt.choice_writes_no_key(*option)),
+            _ => None,
+        };
+        if plan_field != Some(true) {
             panel.write_input(write.bytes);
         }
-        if let (Some(_), Some(ctx)) = (prompt, ctx) {
+        if let (Some(_), Some(ctx)) = (plan_field, ctx) {
             self.show_terminal_view(ctx, write.panel_id);
         }
         true
