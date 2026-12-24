@@ -1533,9 +1533,10 @@ reset, terminal or agent restart, a restart of the block line numbers (clear of
 the scrollback, terminal reset, or a reflow that does not keep the coordinates),
 and panel ID reuse. Subscribing away devices
 share one panel source while keeping independent per-subscriber send state
-(`last_sent_revision`, `16`-revision resume history matched only within the
+(`last_sent_revision`, a resume history of `16` changes matched only within the
 active `stream_epoch`, and a `10` updates per second rate limit on every send
-path including resync replies where the newest state wins). The source builds
+path including resync replies where the newest state wins). A large change goes
+in parts, which count as one change (`SYNC-203`). The source builds
 for subscribed panels even when hidden on the home screen, when the home uses
 Terminal view, or when running headless. It stops when no subscriber remains.
 The home then holds the published revisions for a limited time, as described next.
@@ -1560,6 +1561,7 @@ revision (its cursor). The answer is:
 |---|---|
 | The last revision, and no change in the terminal | A delta with no blocks |
 | A revision in the held history | A delta with only the changed blocks |
+| A part of a large change in the held history (`SYNC-203`) | The parts after it, or a delta from that part to the newest document |
 | A revision that left the history | A full document in the same epoch, with a higher revision |
 | Zero, or another epoch | A full document in the held epoch. The history stays for a second subscriber. |
 | Above the last published revision | A new epoch and a full document |
@@ -1594,7 +1596,7 @@ revision (its cursor). The answer is:
   applies here, so repeated subscribes cannot push the history out.
 - **Limits.** All held panels together use at most 16 MiB (`MAX_HELD_BYTES`),
   and the oldest panel goes first. One panel uses at most 4 MiB
-  (`MAX_HELD_PANEL_BYTES`): its oldest revisions go first. The last revision
+  (`MAX_HELD_PANEL_BYTES`): its oldest changes go first. The last change
   stays, also when it alone is larger than 4 MiB. Only the limit for all panels
   removes it. The size is an estimate of the documents and the cached rows. An
   expired panel goes away at the next publisher step, at most about 1 second
@@ -1604,7 +1606,7 @@ revision (its cursor). The answer is:
   on a fallback or that sent older pages with files or pictures. More output
   during the pause than one snapshot reads (`conversation_lock_row_budget`, 833
   rows at 120 columns and 500 rows at 200 columns) also starts a new epoch,
-  because the block lines are then unknown. More than `16` new revisions while
+  because the block lines are then unknown. More than `16` new changes while
   the earlier session is still connected push the cursor out of the history.
 
 **A panel leaves the screen of an away device and comes back (`SYNC-197`).** An
@@ -3660,6 +3662,99 @@ a change without `wait`, the home knows the new model only after the next reques
 choice of the earlier model in that time can count as the model in use. The model picker
 on the desktop of the home does not wait. It refuses a working agent as before.
 
+### 50. A large change goes in parts (`SYNC-203`)
+
+A change of a conversation was one message of at most 512 KiB. The hub sends a
+complete message before the next one of the same session. At 24 kbit/s, a change of
+512 KiB needs about 3 minutes, and each other message waits behind it: the receipt of
+a key, the echo of a shell, the state of another panel. When the away device sends a
+key in that time, it hears no complete message and ends the session (`SYNC-113`). The
+change then starts again from its first byte.
+
+**Decision.** The home divides a change that is larger than 8 KiB (`PART_BYTES` in
+`crates/horizon-core/src/sync/conversation/publisher/parts.rs`):
+
+- A part is an ordinary `ConversationDelta` with a revision of its own. The parts
+  follow each other, and the last one gives the new document. The home sends them
+  directly one after the other, as it sends the chunks of a document.
+- The wire format, the hub and the away device do not change. An older away device
+  sees some changes one after the other. An older hub relays them, and it joins them
+  when more than 8 wait (`SYNC-192`).
+- A device that comes back names the last part that it has. It gets only the next
+  parts, with the same revisions. This is also true after a pause of the panel
+  (`SYNC-184`) and for a panel that was off the screen (`SYNC-197`). A change that
+  occurs in the meantime starts from that part.
+- A change of 8 KiB or less keeps its one message with the same bytes. A change of
+  more than 512 KiB is still a full document.
+
+**The document between two parts.** It is the new document before a line, the cut, and
+the old document from that line on. A person sees it, and a reader of the conversation
+uses it. The home divides only at a line where that document is correct:
+
+- The old document has a block that starts at the cut. Else a row of the terminal
+  would be there two times or not at all. After the end of the old document, a cut is
+  possible when the new blocks are at least as large as the block that they replace.
+- The document does not end in a question, because the last block is an open question.
+  An answered question thus does not open again, and a new one opens with the last part.
+- All files that the agent sent for the first time are in the first part. An away
+  desktop compares with the first change after a return (`SYNC-159`).
+- The document is not above the limits for blocks and files.
+
+When no line is safe, the change goes in one message. The fields that are not blocks
+follow these rules:
+
+- The status of a working agent goes with the first part. The end of the work goes
+  with the last part.
+- The prompt suggestion goes with the last part.
+- A queued message leaves the queue in the part that shows it in the conversation.
+- A permission prompt is not in a delta. It is a fallback, as before.
+
+**The history of revisions.** The home keeps `16` changes, not `16` parts. One entry has
+the new document, the old document and the cuts. The home makes the document between two
+parts again when a cursor or a picture request names its revision. All entries of one live panel use at
+most 16 MiB (`MAX_REVISION_HISTORY_BYTES`). The oldest go first, and the newest stays,
+also when it alone is larger. There was no limit in bytes before. The limit of `10`
+updates per second counts changes.
+
+These alternatives were examined:
+
+- *The chunks of a document for each large change.* A document can be much larger than
+  the change, and a device drops an incomplete document when its session ends.
+- *A delta with a part number.* The change would show at one time, and one block could
+  go in parts. It needs a new capability in the home, the hub and each away device.
+- *Another part size.* With parts of 4 KiB, a change of 128 KiB with small blocks
+  (1,000 characters) arrived after 61 seconds in place of 85 seconds at 24 kbit/s.
+  On `weak-cell` (120 kbit/s), 480 KiB arrived after 42 seconds in place of 37 seconds.
+  With blocks of 8 KB and on a good link, the two sizes were equal. The larger size
+  makes half as many messages, and each one repeats the status and the queue.
+  In an earlier test with 2 runs for each case, parts of 16 KiB and 32 KiB were slower
+  at 24 kbit/s.
+
+**Measurements.** The link simulator `horizon-netsim` (model 2) ran with the real
+publisher, the real hub and the real away device, 8 runs for each case, with a limit
+of 10 minutes. A person typed in a terminal at the same time. Each time is a median.
+
+- At 24 kbit/s, a change of 512 KiB arrived in 5 of 24 runs as one message, and in 24
+  of 24 runs in parts, after about 270 seconds. A change of 128 KiB arrived in each
+  run. It needed 149 to 280 seconds as one message and 82 to 87 seconds in parts. The
+  first text showed after 3 seconds. Before, nothing showed until the end.
+- With one key each second and 128 KiB, the away device refused 26 % of the keys
+  before and none now.
+- On `weak-cell`, 512 KiB needed 94 to 123 seconds as one message and 37 to 39 seconds
+  in parts.
+- On the good link `long-haul`, the times differed by at most 0.2 seconds.
+- An older page of 1,600 KiB on `lossy-mobile`, with a change of 128 KiB each minute,
+  did not become slower.
+
+A part of the gain comes from the history. A return makes a new revision, and the home
+keeps 4 MiB for a panel without a device. With one complete document for each revision,
+a few returns removed the revision that the away device had. The home then sent the full
+document again in each session.
+
+**Limits.** One block is not divided. A tool run of 32 KiB still goes in one message.
+A person on a slow link sees a large change arrive in steps, from the top to the bottom.
+The numbers come from the link simulator, not from a real network.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -4622,6 +4717,38 @@ Run `cargo nextest run -p horizon-core -p horizon-hub -- picture`.
   the old request, the order of the new messages and a late part of the old request.
 - For a slow link, do
   [CONVO-PIC-10](../testing/procedures/sync-conversation-pictures.md#610-convo-pic-10-large-picture-on-a-slow-link).
+
+### A large change goes in parts (`SYNC-203`)
+
+Run `cargo nextest run -p horizon-core --lib -E 'test(conversation::tests::parts::) + test(revisions::tests::)'`.
+The tests use the real publisher and the real state of an away device.
+
+- Normal case: `sync_a_large_change_goes_in_parts_and_each_part_gives_a_correct_document`
+  examines the document after each part. Each part is at most 8 KiB.
+  `sync_random_changes_in_parts_give_correct_documents` does this for random changes, also
+  with returns between two parts.
+- Small change: `sync_a_change_of_one_part_or_less_keeps_its_message` compares the bytes
+  with the message without parts.
+- Return: `sync_a_return_between_two_parts_gets_the_next_part` returns after each part, with
+  a live and with a held panel, and without a cursor.
+  `sync_two_devices_share_the_parts_of_one_change` has two devices.
+- A new change while parts wait:
+  `sync_a_block_that_grows_while_its_older_form_waits_ends_in_its_last_form`.
+- States between two parts: `sync_the_end_of_the_work_comes_with_the_last_part`,
+  `sync_a_suggestion_for_the_next_message_comes_with_the_last_part`,
+  `sync_no_part_ends_at_a_question`,
+  `sync_a_queued_message_leaves_the_queue_with_the_part_that_shows_it`,
+  `sync_new_files_come_with_the_first_part_and_each_block_keeps_its_files`,
+  `sync_the_text_at_the_end_does_not_go_away_between_two_parts` and
+  `sync_a_part_after_a_clear_divider_has_no_older_history`.
+- Boundary cases: `sync_a_document_between_two_parts_keeps_the_limits_of_a_document`,
+  `sync_a_long_queue_does_not_repeat_in_each_part` and
+  `sync_a_change_goes_whole_when_the_revisions_run_out` give one message.
+- Memory: `sync_the_history_counts_changes_and_not_parts` sends 16 large changes and then
+  answers the oldest cursor with a delta.
+  `sync_the_history_keeps_changes_up_to_its_byte_limit` examines the limit of 16 MiB.
+- For a slow link, do
+  [CONVO-LINK-11](../testing/procedures/sync-conversation-poor-link.md#511-convo-link-11-a-large-change-on-a-slow-link).
 
 ### Browser scroll overlay and CSS viewport input mapping
 

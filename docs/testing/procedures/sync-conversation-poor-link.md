@@ -207,9 +207,37 @@ Do this task with a home on Linux. On macOS the order is the same, but the send 
 
    Result: The older messages show without an action of the person.
 
+### 5.11 CONVO-LINK-11: A large change on a slow link
+
+1. Run the tests for a change that goes in parts:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core --lib -E 'test(conversation::tests::parts::) + test(revisions::tests::)'
+   ```
+
+   Result: All tests pass.
+
+2. Prepare a synthetic agent panel with a short conversation, and a terminal panel with a shell. Use a disposable Linux computer or a network namespace for the away device. Shape the traffic in the two directions with `tc qdisc` and `netem rate 24kbit delay 200ms`. Write the `tc` commands in the record of results.
+3. Connect the away device. Open the terminal panel, subscribe to the agent panel, and wait until the document is complete.
+4. Add 125 paragraphs of 1,000 characters to the conversation of the synthetic agent in one step (about 128 KB). Do not type on the away device.
+
+   Result: The first new paragraphs show after some seconds, and more follow in steps from the top to the bottom. After about one minute, the text matches the home. Each paragraph shows one time.
+
+5. Do step 4 again. While the text arrives, type one key each second in the terminal panel.
+
+   Result: Each character is on the screen one time. If the away device ends the session, the paragraphs that arrived stay, and the next ones follow. The text does not start again. At the end, it matches the home.
+
+6. Do step 4 again. While the text arrives, disconnect the away device for 60 seconds, and connect it again.
+
+   Result: The paragraphs that arrived stay on the screen. The next ones follow, and the text matches the home.
+
+7. Do step 4 again with a text that ends with a question of the agent, and answer the question on the home while the text arrives.
+
+   Result: The away device shows no open question that already has its answer. At the end, it matches the home.
+
 ## 6. Pass criteria
 
-- `CONVO-LINK-01` through `CONVO-LINK-10` pass.
+- `CONVO-LINK-01` through `CONVO-LINK-11` pass.
 - All `SYNC-01` through `SYNC-134` (and new conversation-link rows) remain `Pass`.
 - No private host names, IP addresses, or credentials appear in logs or reports.
 

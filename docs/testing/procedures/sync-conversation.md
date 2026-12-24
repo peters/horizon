@@ -152,7 +152,7 @@ names, tailnet names, IP addresses, or local paths in any report.
 2. Restore the network link on the away device.
 3. Confirm that the away device reconnects, sends `ConversationSubscribe` with
    its last applied revision, receives a `ConversationDelta` (without a full
-   document resend when within the 16-revision window), and matches the home
+   document resend when the revision is in the history of 16 changes), and matches the home
    document.
 4. Repeat with a large conversation that splits across 3 or more
    `ConversationFull` chunks: drop the network link on the away device after

@@ -11,7 +11,7 @@ use horizon_sync_protocol::{
     find_embed_index_in_block,
 };
 
-use super::super::{CONVERSATION_MIN_UPDATE_INTERVAL, SyntheticPanelState};
+use super::super::{CONVERSATION_MIN_UPDATE_INTERVAL, SyntheticPanelState, text_block};
 use super::{
     NODE_ID, claude_turns, request_page, spawn_transcript, subscribe, wait_for_assembled_page, wait_for_full_document,
 };
@@ -403,4 +403,26 @@ fn check_streaming_reader(
         fetch(publisher, reg, &in_transit, *now).outcome,
         ConversationFileOutcome::NotFound as i32
     );
+
+    // A long answer goes out in parts. The reader asks while it shows the first of them.
+    let end = tail.blocks.last().map_or(0, |block| block.id.line());
+    tail.blocks
+        .extend((1..=20).map(|at| text_block(end + at, &"x".repeat(1_000))));
+    tail.revision += 1;
+    let live = HashMap::from([(PANEL.to_owned(), SyntheticPanelState::Doc(Arc::new(tail)))]);
+    *now += CONVERSATION_MIN_UPDATE_INTERVAL;
+    let (sent, _) = publisher.step_synthetic(NODE_ID, &live, *now);
+    let parts: Vec<u64> = sent
+        .iter()
+        .filter_map(|frame| match frame {
+            EnvelopePayload::ConversationDelta(delta) if delta.subscriber_id == READER => Some(delta.revision),
+            _ => None,
+        })
+        .collect();
+    assert!(parts.len() > 1, "{parts:?}");
+    for revision in parts {
+        in_transit.request_id += 1;
+        in_transit.revision = revision;
+        assert_eq!(fetch(publisher, reg, &in_transit, *now).data, pdf);
+    }
 }

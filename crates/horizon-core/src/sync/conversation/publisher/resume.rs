@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 use horizon_conversation::AgentKind;
 use horizon_sync_protocol::ConversationSubscribe;
 
-use super::super::document_size::document_bytes;
 use super::{
     CONVERSATION_MIN_UPDATE_INTERVAL, ConversationPublisher, PanelConversationState, PanelHistoryState, SentFallback,
 };
@@ -34,8 +33,8 @@ pub(super) const RESUME_LIMIT: Duration = Duration::from_mins(30);
 /// Limit for the held state of all panels together. The oldest state goes first.
 pub(super) const MAX_HELD_BYTES: usize = 16 * 1024 * 1024;
 
-/// Limit for the held state of one panel. Its oldest revisions go first. The last one stays, also
-/// when it alone is larger than this limit.
+/// Limit for the held state of one panel. Its oldest revisions go first. The last change stays,
+/// also when it alone is larger than this limit.
 pub(super) const MAX_HELD_PANEL_BYTES: usize = 4 * 1024 * 1024;
 
 /// A new history worker cannot answer an older file or picture request until
@@ -153,7 +152,7 @@ impl PanelConversationState {
     /// Drop what must not outlive the subscription and return the size of the rest. `None` when
     /// a client that comes back cannot use this state as a base.
     fn prepare_to_hold(&mut self) -> Option<usize> {
-        let last = self.history.back()?;
+        let last = self.history.newest()?;
         if self.alternate_screen
             || SentFallback::for_document(last).is_some()
             || matches!(self.older_history.served, ServedPages::WithAssets)
@@ -168,16 +167,8 @@ impl PanelConversationState {
         self.older_history = PanelHistoryState::default();
         self.older_history.served = served;
 
-        let sizes: Vec<usize> = self.history.iter().map(|doc| document_bytes(doc)).collect();
-        let mut bytes = size_of::<HeldPanel>() + self.scroll_tracker.retained_bytes() + sizes.iter().sum::<usize>();
-        for size in &sizes[..sizes.len() - 1] {
-            if bytes <= MAX_HELD_PANEL_BYTES {
-                break;
-            }
-            self.history.pop_front();
-            bytes -= size;
-        }
-        Some(bytes)
+        let other = size_of::<HeldPanel>() + self.scroll_tracker.retained_bytes();
+        Some(other + self.history.trim(MAX_HELD_PANEL_BYTES.saturating_sub(other)))
     }
 
     /// Whether the terminal still has the rows that the next snapshot takes from this state.

@@ -12,12 +12,12 @@ use horizon_conversation::{
 };
 use horizon_sync_protocol::{
     CONVERSATION_HISTORY_MAX_ROWS, ConversationDelta, ConversationFull, ConversationHistoryOutcome,
-    ConversationHistoryRequest, EnvelopePayload, conversation_delta_with_prompt_suggestion,
-    conversation_full_chunks_with_prompt_suggestion, conversation_history_error_page,
-    conversation_history_page_chunks_from_blocks,
+    ConversationHistoryRequest, EnvelopePayload, conversation_full_chunks_with_prompt_suggestion,
+    conversation_history_error_page, conversation_history_page_chunks_from_blocks,
 };
 
 use super::super::pictures::without_guesses;
+use super::parts::DeltaFrame;
 use super::resume::ServedPages;
 use super::{ConversationPublisher, PanelConversationState};
 use crate::panel::conversation::{
@@ -63,7 +63,12 @@ impl TailHistoryExtent {
 
     #[must_use]
     pub(super) fn effective_for_doc(self, doc: &ConversationDocument) -> Self {
-        if !self.has_more_above || doc.has_clear_divider() {
+        self.effective(doc.has_clear_divider())
+    }
+
+    #[must_use]
+    pub(super) fn effective(self, has_clear_divider: bool) -> Self {
+        if !self.has_more_above || has_clear_divider {
             return Self {
                 has_more_above: false,
                 unloaded_older_rows: 0,
@@ -659,40 +664,39 @@ pub(super) fn effective_prompt_suggestion(doc: &ConversationDocument, raw: Optio
     Some(suggestion)
 }
 
-pub(super) fn try_build_delta(
+/// The messages that bring a client from `base` to the current document. A large change goes in
+/// parts, which gives the current document a new revision (SYNC-203).
+pub(super) fn build_delta(
     node_id: &str,
     panel_id: &str,
     subscriber_id: u64,
     base: Option<(u64, u64)>,
     force_reply: bool,
-    state: &PanelConversationState,
-    doc: &ConversationDocument,
+    state: &mut PanelConversationState,
 ) -> Option<Vec<EnvelopePayload>> {
     let (base_epoch, base_rev) = base?;
     if base_epoch != state.stream_epoch {
         return None;
     }
+    let doc = state.current_doc.as_ref()?;
     if base_rev == doc.revision {
         return (!force_reply).then(Vec::new);
     }
     if base_rev > doc.revision || !super::blocks_are_strictly_ascending(doc) {
         return None;
     }
-    let base_doc = state.find_history(base_rev)?;
-    let diff = changed_blocks(base_doc, doc);
-    let mut wire_delta = conversation_delta_with_prompt_suggestion(
-        node_id,
-        panel_id,
-        subscriber_id,
-        state.stream_epoch,
-        base_doc,
-        doc,
-        &diff,
-        state.prompt_suggestion.as_deref(),
-    )
-    .ok()??;
-    state.tail_extent.effective_for_doc(doc).stamp_delta(&mut wire_delta);
-    Some(vec![EnvelopePayload::ConversationDelta(wire_delta)])
+    if state.history.newest_in_parts(base_rev).is_none() {
+        let base_doc = state.history.find(base_rev)?;
+        let diff = changed_blocks(&base_doc, doc);
+        let frame = DeltaFrame::new(node_id, panel_id, subscriber_id, state);
+        let whole = frame.whole(&base_doc, doc, &diff)?;
+        let cuts = frame.cuts(&base_doc, doc, &diff, &whole);
+        if cuts.is_empty() || !state.commit_in_parts(base_doc, cuts) {
+            return Some(vec![EnvelopePayload::ConversationDelta(whole)]);
+        }
+    }
+    let (change, done) = state.history.newest_in_parts(base_rev)?;
+    DeltaFrame::new(node_id, panel_id, subscriber_id, state).parts(change, state.current_doc.as_ref()?, done)
 }
 
 pub(super) fn build_full_payloads(
@@ -700,8 +704,8 @@ pub(super) fn build_full_payloads(
     panel_id: &str,
     subscriber_id: u64,
     state: &PanelConversationState,
-    doc: &ConversationDocument,
 ) -> Option<Vec<EnvelopePayload>> {
+    let doc = state.current_doc.as_ref()?;
     let mut chunks = conversation_full_chunks_with_prompt_suggestion(
         node_id,
         panel_id,
