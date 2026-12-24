@@ -3389,6 +3389,11 @@ board for the run before and the run after.
      Result: all tests pass. In a part of them the hub stays connected and
      only the home of the panel is offline. The offline sign shows, the card
      takes no answer and the composer holds the draft.
+  11. Open a full-screen program in the terminal of the home panel. Wait until
+     the away panel shows the terminal below the Conversation tab. Break the
+     link.
+     Result: the panel shows `Home offline. Check the connection.` in place of
+     `Full-screen app`. Connect the link again: `Full-screen app` returns.
 - **CV-61** Send a message at the home workstation. Result: the away device
   shows the new blocks. The trace of the away device shows only changed
   blocks.

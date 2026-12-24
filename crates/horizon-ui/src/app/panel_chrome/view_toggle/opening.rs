@@ -66,9 +66,9 @@ pub(super) fn notice(
 ) -> Option<Notice> {
     let id = ui.make_persistent_id(("first_conversation_document", panel.0));
     let source = match (active, fallback) {
+        // The lost connection comes before each other reason: a kept conversation and the terminal can look live.
+        (PanelView::Conversation, _) if source == FirstDocument::Offline => source,
         (PanelView::Conversation, Some(ConversationFallback::NotBuiltYet)) => source,
-        // A conversation kept during a network break also names the lost connection.
-        (PanelView::Conversation, None) if source == FirstDocument::Offline => source,
         _ => FirstDocument::Other,
     };
     if source != FirstDocument::Waiting {
@@ -199,6 +199,7 @@ mod tests {
             Some(ConversationFallback::AgentExited),
         ] {
             assert_eq!(paint(16.0, opening, reason), None);
+            assert_eq!(paint(16.0, offline, reason), Some(Notice::Offline));
         }
         snap.status = RemoteConversationStatus::Fallback(SyncConversationFallbackReason::PanelClosed);
         let closed = FirstDocument::remote(Some(&snap), true);

@@ -3430,7 +3430,9 @@ That text can differ from the text of the home. When it gives no conversation,
 the terminal replaces it. The live tail now uses the rule
 of a loaded page (`SYNC-156`): the subscriber supplies the exact document that
 the view painted last, read only. The panel shows `Home offline` for the whole
-break, because the kept conversation can look live. The sign and the refusal of
+break, because the kept conversation can look live. In the Conversation view,
+this sign also replaces the reason for a raw terminal, such as an open approval
+or a full-screen program. The sign and the refusal of
 input use the same condition. Thus the sign also shows when the hub stays
 connected and only the home of this panel is offline.
 
