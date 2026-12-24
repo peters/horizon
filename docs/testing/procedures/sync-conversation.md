@@ -414,7 +414,10 @@ All tests must pass. Then do this check with a home, an away desktop with
     Result: `Fig` does not go to the agent as a message. The away desktop shows
     that somebody typed in this terminal before the Enter.
 13. On the away desktop, call `sync_simulated_link` with
-    `{"operation": "start", "custom": {"delay_ms": 2000}, "duration_secs": 900}`.
+    `{"operation": "start", "custom": {"delay_ms": 1000}, "duration_secs": 900}`.
+    Do not use a delay of 1250 or more. With such a delay, the start of a
+    connection takes longer than its limit of 5 seconds, and the away desktop does
+    not connect again.
     On the home, ask Claude Code for one question with three options. Wait until
     the away desktop shows the card. Answer the question in the terminal of the
     home. Less than one second later, click an option on the old card of the away
