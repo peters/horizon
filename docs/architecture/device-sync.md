@@ -1702,9 +1702,10 @@ is treated as a normal bare Enter), and `PromptDecision::ReplyText` (refused by
 the total rule for `PermissionOpen`), returning `InputOutcome::Refused` with
 zero PTY bytes. All other raw input (option digits, bare Enter not paired with
 a refused or in-flight paste, Escape, arrow keys, and typed characters in the
-terminal mirror) still reaches the panel. A hook-based
-`PromptAction::Approve` or `PromptAction::Reject` gets its key from the live
-screen, as described below.
+terminal mirror) still reaches the panel. One key is different: the home
+refuses one time an Enter that comes directly after one character without a
+name (`SYNC-172`). A hook-based `PromptAction::Approve` or
+`PromptAction::Reject` gets its key from the live screen, as described below.
 
 **Keys of Deny and Allow with a permission hook (`SYNC-28`).** The home used
 to write `n` and Enter for **Deny**. Claude Code ignores `n`, and Enter then
@@ -1826,15 +1827,51 @@ a reply to a hook prompt.
   look there. A refused Enter ends its message. The next key of the device is
   not a part of that message, so the home does not refuse the key with it.
 
+One character without a name (`SYNC-190`) can be a key or a complete message.
+The home cannot see the difference. An older device sends the message `1` as this
+digit and an Enter, in two inputs without paste marks. Before this rule, the digit
+answered the open question of the agent. The Enter then chose the first option of
+the next question, or it approved a command that nobody saw. Two taps of a person
+look the same, because a slow link can deliver them together. So the character
+always goes to the terminal, as before. The home then decides about the next key of
+this device for this panel (`panel_input/message_guard/one_character.rs`):
+
+- When the home accepts a message at the time of the character, an Enter has the
+  rules of that message. The home looks at the terminal again. The same is true for
+  a character on an own-answer row that takes text.
+- The home refuses the Enter one time when a question, a permission prompt or a menu
+  was open at the character. The start of the agent and other text in the input
+  field have the same result. The reason says that the Enter was not sent and that a
+  second press sends it.
+- In a question with more than one answer, a digit ticks an option and the Enter is
+  a second key. The Enter passes when it submits the ticks of the same question. In
+  Agy it does this from each option, in Claude Code only on the `Submit` row. On an
+  option of Claude Code the Enter removes the tick, so the home refuses it there.
+- Each other key ends the pair, for example Tab or an arrow. The pair also ends
+  after 60 seconds. When the home cannot read the screen of the agent, the Enter
+  passes as before.
+- An older away desktop sends the keys of its Terminal view one by one, without the
+  mark of `SYNC-167`. The second key of a line then finds the first one in the input
+  field. The home knows for 60 seconds that this text came from the device, so the
+  line keeps its Enter.
+- The home applies these rules when it writes an input, not when the input arrives.
+  An input that waits behind a model change does not end a pair before its write.
+
 Limits: after **Stop**, an agent can put the stopped message back in its
 field. Then the next message from an away device is refused until a person
 clears the field in the Terminal view. One digit as an own answer from such a
 device is the same input as a tick, so the home cannot refuse its Tab. A message
 that arrives directly after the number of an option can find the old question on
-the screen. It is then refused, and the person can send it again. One character without a paste mark is
-a key, because the home cannot know its purpose. Only a digit that names its question has a check
-(`SYNC-190`, decision 30). Escape, arrows, Tab (not Shift+Tab), Enter without a message and
-Terminal-view input (`SYNC-167`) also stay direct input. The home cannot see a
+the screen. It is then refused, and the person can send it again. One character
+without a paste mark has no check before its write. A digit without a name can
+still answer a question or a permission prompt that the person did not see. It can
+also change the ticks of a question with more than one answer, and its Enter submits
+them. Only a digit that names its question has a check (`SYNC-190`, decision 30). A
+person who presses a character and then Enter as two keys, while a prompt is open,
+gets the refusal one time. An older Terminal view without the mark gets it for a
+line in a field that already had other text. A pause of more than 60 seconds in a
+line has the same result. Escape, arrows, Tab (not Shift+Tab), Enter without a
+message and Terminal-view input (`SYNC-167`) stay direct input. The home cannot see a
 prompt that the agent did not paint yet. The waiting Codex notice is not an
 open question, so messages continue to pass there. A peer that does not mark
 its Terminal-view input gets the refusal of Shift+Tab there too. It can use
@@ -1853,6 +1890,18 @@ normal case. `sync_shift_tab_from_the_conversation_never_approves_an_edit` and
 sends the keys of a released device to an old cursor row: no Enter goes out.
 `sync_multi_select_with_its_own_answer_is_submitted` and
 `sync_multi_select_of_ticks_alone_is_submitted` show the complete answers.
+The tests for one character are in `message_guard/tests/one_character.rs`.
+`sync_message_of_one_character_keeps_its_enter` is the normal case.
+`sync_enter_behind_a_digit_never_answers_the_next_question` and
+`sync_enter_behind_one_character_never_approves_a_command` send an Enter directly
+after the character. The home refuses it, and the second Enter passes.
+`sync_enter_submits_the_ticks_of_agy` and
+`sync_enter_behind_a_tick_of_claude_submits_only_on_the_submit_row` show the ticks.
+`sync_line_typed_key_by_key_keeps_its_enter` shows an older Terminal view, and
+`sync_held_character_and_its_enter_are_judged_at_their_write` holds the two inputs
+behind a model change.
+`sync_conversation_permission_prompt_falls_back_and_refuses_only_composer_submit`
+sends the two inputs from a device to a home while a permission prompt is open.
 `sync_message_never_joins_the_text_of_the_home_field` shows the
 refusal for a used field and the send after a person cleared it. In
 `message_guard/tests/reply.rs`, one test for each kind of question shows that a

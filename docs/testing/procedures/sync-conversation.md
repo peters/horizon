@@ -434,3 +434,22 @@ All tests must pass. Then do this check with a home, an away desktop with
     Result: the agent gets the second option for the first question and the third
     option for the second question. The away desktop shows no reason for a refusal.
     Do this step again with Codex and with Agy.
+15. This step sends one character and an Enter as two inputs without a name. An
+    older away device sends a message of one character in this form. An away desktop
+    does not do this. Use an away device with an older version, or a test client that
+    sends the two inputs less than 0.1 seconds apart.
+    CAUTION: Use a test folder without private data. Before this rule, the Enter
+    approved the command of the agent.
+    a. Ask Claude Code for two questions in one request. Send `1` and an Enter.
+       Result: the first question gets the first option. The second question stays
+       open. The device shows that Enter was not sent. Send one more Enter: it
+       selects the option under the cursor.
+    b. Ask Claude Code to run `touch digit-test`, and wait for the permission
+       prompt. Send `0` and an Enter.
+       Result: the prompt stays open and the file does not exist. Press `Escape`.
+    c. Ask Agy for a question with more than one answer. Send `1` and an Enter.
+       Result: Agy receives the first option.
+    d. Wait until the agent is idle and its input field is empty. Send `1` and an
+       Enter.
+       Result: the agent receives the message `1` one time.
+    Do a, b and d with Codex and with Agy too.

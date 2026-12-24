@@ -869,7 +869,13 @@ home`) only when `features.conversation_view` is enabled.
   prompt, an unknown prompt, a menu or a full-screen program, because it can
   approve a file and all later edits. A refusal
   writes no byte. A refused Enter ends its message, and the next key of the device
-  is a single key again. The state holds
+  is a single key again. One character without a name goes to the terminal without a
+  check, because it can be a key. An Enter directly after it does not answer a
+  question, a permission prompt or a menu. The home refuses it one time, and the
+  person can press Enter again. The Enter that submits the ticks of the same open
+  question passes. The home reads the terminal at each of the two writes. A program
+  that forges the screen can only cause a refusal or let the Enter pass to itself. The
+  state holds
   at most 256 open messages. It gives no protection against a device with
   **Full access** that sends single keys or marks its input as Terminal-view
   input: such a device can operate the terminal.
@@ -934,7 +940,9 @@ home`) only when `features.conversation_view` is enabled.
   returning `InputOutcome::Refused` with zero PTY bytes. Direct terminal input
   (option digits, bare Enter not paired with a paste, Escape, arrow keys, and
   typed characters in the terminal mirror) and hook-based `PromptAction`
-  decisions retain their existing keys. `RawBytes` with
+  decisions retain their existing keys. One key is different: the home refuses
+  one time an Enter that comes directly after one character without a name
+  (`SYNC-172`). `RawBytes` with
   `ClientInput.direct_terminal_input` (`SYNC-167`) came from typing or a
   paste in the Terminal view of a Full mirror: the home writes it as direct
   terminal input and does not pair a later Enter with it. The mark gives no
