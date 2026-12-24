@@ -2,7 +2,39 @@
 
 use super::NumberedOption;
 use super::body::is_dashed_rule;
+use super::rows::label_column;
+use crate::model::PermissionPrompt;
 use crate::reader::common::trim_spaces;
+
+/// The hint that Claude Code draws directly below the text field of a plan.
+const CHANGE_FIELD_HINT: &str = "shift+tab to approve with this feedback";
+
+/// Gives the text field of a plan its name back. Claude Code draws the text of
+/// the person in the place of the name, so only the hint below it is constant.
+/// The text and the hint wrap to rows that start at the column of the label.
+/// The first option proves the form also when the terminal is too short for the
+/// rows above it.
+pub(super) fn name_change_field(options: &mut [NumberedOption], tail: &[String]) {
+    let [first, .., field] = options else {
+        return;
+    };
+    if !PermissionPrompt::is_plan_answer(&first.label) {
+        return;
+    }
+    let Some(column) = label_column(&tail[field.line_idx]) else {
+        return;
+    };
+    let indent = " ".repeat(column);
+    let below: Vec<&str> = tail[field.line_idx + 1..]
+        .iter()
+        .map_while(|row| row.strip_prefix(&indent))
+        .map(trim_spaces)
+        .take_while(|row| !row.is_empty())
+        .collect();
+    if (0..below.len()).any(|row| below[row..].join(" ") == CHANGE_FIELD_HINT) {
+        PermissionPrompt::PLAN_CHANGE_LABEL.clone_into(&mut field.label);
+    }
+}
 
 /// Match only the structurally proved Claude Code plan-approval forms so body
 /// text inside a Bash command, diff, or tool payload can never reclassify the
@@ -38,14 +70,7 @@ fn has_claude_plan_options(options: &[NumberedOption]) -> bool {
     if options.len() < 2 {
         return false;
     }
-    options.iter().any(|opt| {
-        let lower = trim_spaces(&opt.label).to_lowercase();
-        lower == "yes, and use auto mode"
-            || lower == "yes, manually approve edits"
-            || lower == "yes, auto-accept edits"
-            || lower == "no, keep planning"
-            || lower == "tell claude what to change"
-            || lower.starts_with("yes, clear context")
-            || lower.starts_with("yes, and bypass permissions")
+    options.iter().any(|option| {
+        PermissionPrompt::is_plan_answer(&option.label) || PermissionPrompt::is_plan_change(&option.label)
     })
 }

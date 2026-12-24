@@ -112,6 +112,59 @@ impl PermissionPrompt {
             && self.options.is_empty()
             && self.default_option.is_none()
     }
+
+    /// The label of the plan option that is a text field in Claude Code.
+    pub(crate) const PLAN_CHANGE_LABEL: &str = "Tell Claude what to change";
+
+    /// Whether the choice of `option` needs the terminal. The last option of a
+    /// Claude Code plan does not answer: it moves the cursor to a text field.
+    #[must_use]
+    pub fn choice_needs_terminal(&self, option: usize) -> bool {
+        self.plan_label(option).is_some_and(Self::is_plan_change) || self.choice_writes_no_key(option)
+    }
+
+    /// Whether the choice of `option` writes no key. While the cursor is in the
+    /// text field of a plan, each key is text for the field. An option without
+    /// a known name can be that field with the text of the person in it.
+    #[must_use]
+    pub fn choice_writes_no_key(&self, option: usize) -> bool {
+        let is_last = option + 1 == self.options.len();
+        (is_last && self.plan_label(option).is_some_and(Self::is_unnamed_in_plan))
+            || self
+                .default_option
+                .and_then(|cursor| self.plan_label(cursor))
+                .is_some_and(|label| Self::is_plan_change(label) || Self::is_unnamed_in_plan(label))
+    }
+
+    /// The label of `option` in the form of a Claude Code plan. The kind alone
+    /// does not find each form: a short terminal does not show the first rows
+    /// that prove a plan. The first option of the form always answers the plan.
+    fn plan_label(&self, option: usize) -> Option<&str> {
+        let first = self.options.first()?;
+        (self.kind == PermissionPromptKind::Plan || Self::is_plan_answer(&first.label))
+            .then(|| self.options.get(option))
+            .flatten()
+            .map(|option| option.label.as_str())
+    }
+
+    /// Whether `label` is an option that answers a Claude Code plan.
+    pub(crate) fn is_plan_answer(label: &str) -> bool {
+        let label = label.trim().to_lowercase();
+        matches!(
+            label.as_str(),
+            "yes, and use auto mode" | "yes, manually approve edits" | "yes, auto-accept edits" | "no, keep planning"
+        ) || label.starts_with("yes, clear context")
+            || label.starts_with("yes, and bypass permissions")
+    }
+
+    /// Whether `label` is the option of a Claude Code plan with the text field.
+    pub(crate) fn is_plan_change(label: &str) -> bool {
+        label.trim().eq_ignore_ascii_case(Self::PLAN_CHANGE_LABEL)
+    }
+
+    fn is_unnamed_in_plan(label: &str) -> bool {
+        !Self::is_plan_answer(label) && !Self::is_plan_change(label)
+    }
 }
 
 /// Whether `ch` is a control, bidi override, or invisible formatting character

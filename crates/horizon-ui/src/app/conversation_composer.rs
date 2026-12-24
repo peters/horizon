@@ -240,13 +240,7 @@ impl HorizonApp {
                 ComposerAction::AttachImage(data) => {
                     self.handle_composer_attach_action(ctx, panel_id, data);
                 }
-                ComposerAction::SwitchToTerminal => {
-                    if let Some(panel) = self.board.panel_mut(panel_id) {
-                        panel.set_view(PanelView::Terminal);
-                    }
-                    self.sync_composer_focus_for_view(ctx, panel_id, PanelView::Terminal);
-                    ctx.request_repaint();
-                }
+                ComposerAction::SwitchToTerminal => self.show_terminal_view(ctx, panel_id),
                 ComposerAction::InsertNewline | ComposerAction::HistoryPrev | ComposerAction::HistoryNext => {}
                 other => {
                     self.execute_pty_composer_action(ctx, panel_id, &other, agent_state, now);
@@ -472,6 +466,7 @@ impl HorizonApp {
             return;
         }
         if completes_card(action, agent_state)
+            && dispatch::choice_in_terminal(action, current_doc).is_none()
             && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
         {
             composer.note_card_answer(now);

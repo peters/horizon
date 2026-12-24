@@ -4247,6 +4247,34 @@ For `MultiSelect` in Claude Code, `Enter` (empty) and the delayed `\r` of
 **Submit text** first write `\t`. The `\r` goes out only on the checked row
 that [the next section](#submit-of-a-multi-select-question) defines.
 
+The option **Tell Claude what to change** of a Claude Code plan does not answer
+the plan (`CONV-252`). Its digit moves the cursor to a text field of the form.
+The Conversation has no field for this text, and its message field refuses text
+while a choice is open. Therefore the option writes its digit and then shows
+the Terminal view with the keyboard in it. The person writes the change there.
+While the cursor is in that field, a digit is text. Therefore each option of
+that card then shows the Terminal view and writes nothing. The rule needs the
+exact label and a form of a plan: a plan that the reader proves from its frame
+(`PermissionPromptKind::Plan`), or a first option that is a known answer to a
+plan. A short terminal does not show the first rows of the frame, and then only
+the options prove the form. Limit: if a short terminal hides the top of the
+form and the reader does not know the first option, it cannot tell the plan
+from another prompt. The option then writes its digit, as in another prompt.
+Claude Code draws the text of the person in the place of that label. Therefore the reader gives the last option of a plan its
+label back when the row `shift+tab to approve with this feedback` is directly
+below it. The text and this row wrap in a narrow terminal, so the reader joins
+the rows that start at the column of the label. An empty row, a row further to
+the left and the text of the plan do not count. If the reader finds no such row
+and does not know the label as an answer to a plan, it cannot tell the text
+field from an answer. That option then shows the Terminal view and writes
+nothing. If the cursor is on that option, each option of the card does this.
+The card does not show the text that the reader replaced. The same words in the
+options of another prompt do not change the view. The view stays Terminal until
+the person changes it. A choice that shows the Terminal view is not an answer.
+Therefore the card does not show **Sent** (`CONV-250`) when the person goes
+back to the Conversation, and it takes the next choice at once. A field for the
+change in the Conversation is a possible later step.
+
 A panel without a conversation document shows Terminal view. A kept draft
 can still occupy the field below it (`CONV-102`). The `Starting` state covers
 the short window where a document exists before the process starts
@@ -5389,6 +5417,18 @@ questions. They expect one answer until the next card is painted, and then
 expect an answer to that card without a wait. They also cover the time limit,
 ticks without a wait, `Escape`, and an away device with a slow link. Then do
 `CV-250` in the test procedure.
+
+For `CONV-252`, run `cargo nextest run -p horizon-ui -- plan`. The tests choose
+the option with a key and with a click and expect the text of the person in the
+terminal. The boundary cases are a cursor that is in the field already, another
+option of the plan, and the same words in the options of a command. One test
+goes back to the Conversation without a change and expects a card without
+**Sent** that takes another choice at once. Run
+`cargo nextest run -p horizon-conversation --test prompt_rows` for the field
+with text, also when the text and the row below it wrap, for a terminal that
+does not show the top of the form, and for a plan without a field. The boundary
+case is a last option that the reader cannot name, also when the plan has the
+words of that row in another place. Then do `CV-252` in the test procedure.
 
 For `CONV-194`, run
 `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- guess`.

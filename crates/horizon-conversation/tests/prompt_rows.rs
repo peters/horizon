@@ -228,3 +228,165 @@ fn a_space_in_the_code_colour_stays_outside_the_code_of_a_plan() {
         Some("Add a `hello.sh` script and run `sh hello.sh` once.\n`ls` first")
     );
 }
+
+/// The plan form of Claude Code 2.1.358. `rows` are its options and all rows below them.
+fn claude_plan(columns: usize, rows: &str) -> String {
+    let (border, rule) = ("─".repeat(columns), "╌".repeat(columns));
+    format!(
+        "❯ Plan the pools.\n\n● Updated plan\n  ⎿  /plan to preview\n\n{border}\n Ready to code?\n \
+         Here is Claude's plan:\n\n{rule}\n 1. Visit pool 1.\n 2. Visit pool 2.\n{rule}\n\n{border}\n \
+         Would you like to proceed?\n\n{rows}\n\n ctrl+g to edit in Vim ·\n esc to cancel"
+    )
+}
+
+const PLAN_CHOICES: &str = "   1. Yes, and use auto mode\n   2. Yes, manually approve edits\n";
+
+/// Claude Code shows the text of the person in the place of the name of the option.
+#[test]
+fn the_text_field_of_a_plan_keeps_its_name_when_it_has_text() {
+    const FIRST: &str = "   \x1b[38;5;248m1. \x1b[39mYes, and use auto mode\n";
+    const CURSOR: &str = "\x1b[38;5;153m❯\x1b[39m";
+    const HINT: &str = "\n      \x1b[38;5;248mshift+tab to approve with this feedback\x1b[39m";
+    const HINT_40: &str = "\n      shift+tab to approve with this\n      feedback";
+    const HINT_30: &str = "\n      shift+tab to approve\n      with this feedback";
+    let second = "   \x1b[38;5;248m2. \x1b[39mYes, manually approve edits\n";
+    let second_30 = "   2. Yes, manually approve\n      edits\n";
+    let wrapped = "use fewer steps, and give the reason for each\n      of the steps that stay in the plan";
+    let wrapped_30 = "use fewer steps and\n      explain each line";
+    for (columns, rows, in_field) in [
+        (
+            60,
+            format!("{FIRST}{second} {CURSOR} 3. Tell Claude what to change{HINT}"),
+            true,
+        ),
+        (60, format!("{FIRST}{second} {CURSOR} 3. use fewer steps{HINT}"), true),
+        (60, format!("{FIRST}{second} {CURSOR} 3. 2{HINT}"), true),
+        (60, format!("{FIRST}{second} {CURSOR} 3. {wrapped}{HINT}"), true),
+        (
+            60,
+            format!("{FIRST} {CURSOR} 2. Yes, manually approve edits\n   3. use fewer steps{HINT}"),
+            false,
+        ),
+        // The hint wraps in a narrow terminal, and a short one writes the count of the hidden rows below it.
+        (
+            40,
+            format!("{FIRST}{second} {CURSOR} 3. use fewer steps{HINT_40}"),
+            true,
+        ),
+        (
+            30,
+            format!("{FIRST}{second_30} {CURSOR} 3. use fewer steps{HINT_30}"),
+            true,
+        ),
+        (
+            30,
+            format!("{FIRST}{second_30} {CURSOR} 3. {wrapped_30}{HINT_30}\n ↑ 5 more lines"),
+            true,
+        ),
+        (
+            30,
+            format!(" {CURSOR} 1. Yes, and use auto mode\n{second_30}   3. use fewer steps{HINT_30}"),
+            false,
+        ),
+    ] {
+        let doc = read(AgentKind::Claude, &claude_plan(columns, &rows));
+        let plan = prompt(&doc);
+        assert_eq!(plan.kind, PermissionPromptKind::Plan, "{rows}");
+        let labels: Vec<&str> = plan.options.iter().map(|option| option.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Yes, and use auto mode",
+                "Yes, manually approve edits",
+                "Tell Claude what to change"
+            ],
+            "{rows}"
+        );
+        for option in 0..3 {
+            assert_eq!(plan.choice_needs_terminal(option), in_field || option == 2, "{rows}");
+            assert_eq!(plan.choice_writes_no_key(option), in_field, "{rows}");
+        }
+    }
+}
+
+/// A short terminal does not show the first rows of the form, so the reader cannot prove its frame. A very narrow one
+/// also wraps the question and the name of the field.
+#[test]
+fn the_text_field_of_a_plan_keeps_its_name_in_a_terminal_that_hides_the_top_of_the_form() {
+    let short = format!(
+        " 2. Visit pool 2.\n{}\n\n{}\n Would you like to proceed?\n\n{PLAN_CHOICES}",
+        "╌".repeat(60),
+        "─".repeat(60)
+    );
+    let narrow = format!(
+        "{}\n Would you like to\n proceed?\n\n   1. Yes, and use auto\n      mode\n   2. Yes, manually\n      approve edits\n",
+        "─".repeat(24)
+    );
+    let hint = "      shift+tab to approve with this feedback\n ↑ 13 more lines\n esc to cancel";
+    let narrow_hint = "      shift+tab to\n      approve with this\n      feedback\n ↑ 7 more lines\n esc to cancel";
+    for (screen, named) in [
+        (format!("{short} ❯ 3. use fewer steps\n{hint}"), true),
+        (format!("{short} ❯ 3. use fewer steps\n esc to cancel"), false),
+        (format!("{narrow} ❯ 3. use fewer steps\n{narrow_hint}"), true),
+        (
+            format!("{narrow} ❯ 3. Tell Claude what\n      to change\n{narrow_hint}"),
+            true,
+        ),
+    ] {
+        let doc = read(AgentKind::Claude, &screen);
+        let plan = prompt(&doc);
+        assert_eq!(plan.options.len(), 3, "{screen}");
+        assert_eq!(plan.options[2].label == "Tell Claude what to change", named, "{screen}");
+        for option in 0..3 {
+            assert!(plan.choice_needs_terminal(option), "{screen}");
+            assert!(plan.choice_writes_no_key(option), "{screen}");
+        }
+    }
+}
+
+/// The text of the plan can have the words of the hint, so only the rows directly below the option count.
+#[test]
+fn a_last_plan_option_that_the_reader_cannot_name_gets_no_key() {
+    let hint = "shift+tab to approve with this feedback";
+    for (below, in_field) in [
+        ("", true),
+        ("", false),
+        (&*format!("\n\n {hint}"), true),
+        (&*format!("\n\n      {hint}"), false),
+        (&*format!("\n {hint}"), true),
+        ("\n      shift+tab to go on", false),
+        // The program can read a row of the text as an option of its own.
+        ("\n      4. and a last check", true),
+    ] {
+        let rows = if in_field {
+            format!("{PLAN_CHOICES} ❯ 3. use fewer steps{below}")
+        } else {
+            format!("{}   3. use fewer steps{below}", PLAN_CHOICES.replace("   2.", " ❯ 2."))
+        };
+        let doc = read(AgentKind::Claude, &claude_plan(60, &rows));
+        let plan = prompt(&doc);
+        assert_eq!(plan.kind, PermissionPromptKind::Plan, "{rows}");
+        assert_eq!(plan.options[2].label, "use fewer steps", "{rows}");
+        for option in 0..3 {
+            let field = in_field || option == 2;
+            assert_eq!(plan.choice_needs_terminal(option), field, "{rows}");
+            assert_eq!(plan.choice_writes_no_key(option), field, "{rows}");
+        }
+    }
+}
+
+#[test]
+fn a_last_plan_option_with_a_known_answer_keeps_its_label_and_its_key() {
+    for last in ["No, keep planning", "Yes, and bypass permissions"] {
+        for rows in [
+            format!("{PLAN_CHOICES} ❯ 3. {last}"),
+            format!("{PLAN_CHOICES} ❯ 3. {last}\n\n shift+tab to approve with this feedback"),
+        ] {
+            let doc = read(AgentKind::Claude, &claude_plan(60, &rows));
+            let plan = prompt(&doc);
+            assert_eq!(plan.kind, PermissionPromptKind::Plan);
+            assert_eq!(plan.options[2].label, last);
+            assert!((0..3).all(|option| !plan.choice_needs_terminal(option) && !plan.choice_writes_no_key(option)));
+        }
+    }
+}
