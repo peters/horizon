@@ -11,10 +11,11 @@ use horizon_sync_protocol::{DeviceRole, EnvelopePayload, Hello, Ping, decode_hel
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::Message;
 
+use super::outbound::collect_outbound_step;
 use super::writer::{CountedStream, SessionSocket, SessionWriter, fatal_error, refuse, session_config, would_block};
 use super::{
-    SessionFlow, collect_outbound_step, env_of, handle_inbound_binary, has_outbound_pending, register_session,
-    touch_session_device, unregister_session,
+    SessionFlow, env_of, handle_inbound_binary, has_outbound_pending, register_session, touch_session_device,
+    unregister_session,
 };
 use crate::auth::UpgradeCallback;
 use crate::server::SharedHub;
@@ -23,6 +24,9 @@ use crate::{DeviceInfo, Result, unix_now_ms};
 const POLL_READ_TIMEOUT: Duration = Duration::from_millis(15);
 /// A session that ends waits at most this time for a peer that does not read.
 const LAST_WRITE_LIMIT: Duration = Duration::from_millis(250);
+/// Data that the kernel holds for a client before it sends it. An urgent message waits behind it.
+#[cfg(target_os = "linux")]
+const UNSENT_LIMIT: u32 = 32 * 1024;
 const CONN_SOCK_TOKEN: mio::Token = mio::Token(0);
 const CONN_WAKE_TOKEN: mio::Token = mio::Token(1);
 
@@ -87,6 +91,9 @@ fn open_session<'a>(mut stream: TcpStream, shared: &'a Arc<SharedHub>, stop: &'a
     let mut ws = tungstenite::accept_hdr_with_config(CountedStream::new(stream), cb, Some(session_config())).ok()?;
     let auth = auth_dev?;
     let hello = read_verified_hello(&mut ws, &auth.info)?;
+    if hello.node_id.is_empty() {
+        limit_unsent_data(ws.get_ref().inner());
+    }
 
     let poll = mio::Poll::new().ok()?;
     let waker = mio::Waker::new(poll.registry(), CONN_WAKE_TOKEN).map(Arc::new).ok()?;
@@ -120,6 +127,18 @@ fn open_session<'a>(mut stream: TcpStream, shared: &'a Arc<SharedHub>, stop: &'a
         ping_seq: 0,
     })
 }
+
+/// Keeps the data that waits for a slow link in the queues of the hub, where an urgent message
+/// can pass it. The socket works without the limit, but then the send buffer holds more.
+#[cfg(target_os = "linux")]
+fn limit_unsent_data(stream: &TcpStream) {
+    if let Err(error) = SockRef::from(stream).set_tcp_notsent_lowat(UNSENT_LIMIT) {
+        tracing::debug!(%error, "the system refused the limit for unsent data");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn limit_unsent_data(_stream: &TcpStream) {}
 
 impl ConnCtx<'_> {
     fn io_loop(&mut self) -> Option<EnvelopePayload> {

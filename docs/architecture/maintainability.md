@@ -135,12 +135,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   on `HubHandle::create_pairing_code`, batched SQLite flushes, `Ping`/`Pong`
   silence timeouts, one-slot coalesced screen delivery, and lower-priority
   browser frame forwarding. `src/session/connection.rs` owns the handshake, the
-  loop and the end of one connection. `src/session/outbound.rs` reads the lines
-  and screens that a client misses. `src/session/panel_cursor.rs` owns the position
-  of a client in each panel. `src/session/writer.rs` owns the bytes that the peer
-  did not accept yet. `src/session/replace.rs` owns the end of an older connection
-  of the same client run. `src/session/input_status.rs` tracks the input results
-  and the receipt for each subscriber connection.
+  loop and the end of one connection. `src/session/outbound.rs` chooses the next
+  step of a connection: urgent messages, then the bulk lanes in turn.
+  `src/session/panel_cursor.rs` owns the position of a client in each panel.
+  `src/session/writer.rs` owns the bytes that the peer did not accept yet.
+  `src/session/replace.rs` owns the end of an older connection of the same client
+  run. `src/session/input_status.rs` tracks the input results and the receipt for
+  each subscriber connection.
   `deploy/horizon-hub/` holds the loopback `horizon-hub.service` `systemd` unit,
   TLS `443` `/sync` `Caddyfile`, idempotent `install-hub.sh`, and `--dry-run`
   `provision-hetzner.sh` helper, while `scripts/qualify-sync-netem.sh` and

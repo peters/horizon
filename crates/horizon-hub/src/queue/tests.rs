@@ -10,7 +10,8 @@ use rusqlite::{Connection, params};
 use tempfile::tempdir;
 
 use super::{
-    STMT_STATS, StmtStats, apply_batch_tx, exec_cached, panel_exists, query_row_opt, read_log_meta, split_lines,
+    SQL_LINES_ASC, STMT_STATS, StmtStats, apply_batch_tx, exec_cached, panel_exists, query_row_opt, read_lines,
+    read_log_meta,
 };
 use crate::Result;
 use crate::store::{HubStore, query_vec, sql_i64};
@@ -778,12 +779,32 @@ proptest! {
     }
 }
 
+/// The lines of each batch, the revision of the screen that came with it, and the end.
+fn catch_up_in_batches(store: &HubStore, max_chunk: usize) -> Vec<(usize, Option<u64>)> {
+    let mut cursor = PanelSyncCursor {
+        node_id: "node-a".into(),
+        panel_id: "p-1".into(),
+        ..Default::default()
+    };
+    let mut steps = Vec::new();
+    loop {
+        let (batches, screen, next) = store.catch_up_from_store(&cursor, max_chunk, true).expect("catch up");
+        if batches.is_empty() && screen.is_none() {
+            return steps;
+        }
+        let lines = batches.iter().map(|batch| batch.lines.len()).sum();
+        steps.push((lines, screen.map(|screen| screen.screen_rev)));
+        cursor = next;
+    }
+}
+
 #[test]
-fn one_read_of_the_store_gives_batches_of_48_kib_of_text_and_the_screen() {
+fn a_catch_up_batch_holds_48_kib_of_text_and_the_screen_waits_for_the_last_line() {
     let dir = tempdir().expect("tempdir");
     let mut store = open_seeded_store(&dir.path().join("hub.sqlite"), &["p-1"]);
     let mut lines = vec!["x".repeat(1024); 150];
     lines.push("last".into());
+    let batch = make_batch("p-1", 1, 0, 0, lines);
     let screen = ScreenSnapshot {
         node_id: "node-a".into(),
         panel_id: "p-1".into(),
@@ -797,41 +818,49 @@ fn one_read_of_the_store_gives_batches_of_48_kib_of_text_and_the_screen() {
     };
     let screens = HashMap::from([(("node-a".into(), "p-1".into()), screen)]);
     store
-        .flush_staged_terminal_state(
-            &[make_batch("p-1", 1, 0, 0, lines)],
-            &screens,
-            RetentionPolicy::default(),
-        )
+        .flush_staged_terminal_state(&[batch], &screens, RetentionPolicy::default())
         .expect("flush");
 
-    let start = PanelSyncCursor {
-        node_id: "node-a".into(),
-        panel_id: "p-1".into(),
-        ..PanelSyncCursor::default()
-    };
-    let (batches, screen, next) = store.catch_up_from_store(&start, 512, true).expect("catch up");
-    let parts: Vec<_> = batches.iter().map(|b| (b.start_line_no, b.lines.len())).collect();
-    assert_eq!(parts, [(0, 48), (48, 48), (96, 48), (144, 7)]);
-    assert!(batches.iter().all(|b| (b.epoch, b.base_line_no) == (1, 0)));
-    assert_eq!(screen.map(|screen| screen.screen_rev), Some(9));
-    assert_eq!((next.epoch, next.acked_line_no, next.known_screen_rev), (1, 151, 9));
+    assert_eq!(
+        catch_up_in_batches(&store, 512),
+        [(48, None), (48, None), (48, None), (7, Some(9))]
+    );
+    // The screen does not wait for a history that needs more than one full batch of lines.
+    assert_eq!(catch_up_in_batches(&store, 100)[0], (48, Some(9)));
 
     // The client learns about a new epoch from one empty batch when the epoch has no lines yet.
+    let new_epoch = make_batch("p-1", 2, 0, 0, Vec::new());
     store
         .flush_staged_terminal_state(
-            &[make_batch("p-1", 2, 0, 0, Vec::new())],
+            std::slice::from_ref(&new_epoch),
             &HashMap::new(),
             RetentionPolicy::default(),
         )
         .expect("flush");
-    let (batches, _, next) = store.catch_up_from_store(&next, 512, true).expect("catch up");
-    assert_eq!(batches, [make_batch("p-1", 2, 0, 0, Vec::new())]);
+    let end = PanelSyncCursor {
+        node_id: "node-a".into(),
+        panel_id: "p-1".into(),
+        epoch: 1,
+        acked_line_no: 151,
+        known_screen_rev: 9,
+        ..Default::default()
+    };
+    let (batches, _, next) = store.catch_up_from_store(&end, 512, true).expect("catch up");
+    assert_eq!(batches, [new_epoch]);
     assert_eq!((next.epoch, next.acked_line_no), (2, 0));
 }
 
 #[test]
-fn a_line_above_the_batch_limit_is_a_group_of_its_own() {
-    let lines = svec(&["aa", "bb", "cccccc", "d", "eee"]);
-    let groups = split_lines(lines, 4);
-    assert_eq!(groups, [svec(&["aa", "bb"]), svec(&["cccccc"]), svec(&["d", "eee"])]);
+fn a_line_above_the_batch_limit_is_a_batch_of_its_own() {
+    let dir = tempdir().expect("tempdir");
+    let mut store = open_seeded_store(&dir.path().join("hub.sqlite"), &["p-1"]);
+    let batch = make_batch("p-1", 1, 0, 0, svec(&["aa", "bb", "cccccc", "d", "eee"]));
+    store
+        .flush_staged_terminal_state(&[batch], &HashMap::new(), RetentionPolicy::default())
+        .expect("flush");
+    let batch_from =
+        |line: i64| read_lines(&store.conn, SQL_LINES_ASC, params!["node-a", "p-1", 1, line, 512], 4).expect("read");
+    assert_eq!(batch_from(0), ["aa", "bb"]);
+    assert_eq!(batch_from(2), ["cccccc"]);
+    assert_eq!(batch_from(3), ["d", "eee"]);
 }

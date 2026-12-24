@@ -830,6 +830,7 @@ mod tests {
             .get_mut(&2)
             .expect("away")
             .conversation
+            .pictures
             .drain_outbound(128, &mut out);
         out.into_iter()
             .filter_map(|e| match e.payload {

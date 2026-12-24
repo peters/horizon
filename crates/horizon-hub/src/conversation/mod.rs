@@ -177,7 +177,8 @@ impl ConversationSlotState {
         self.subscriptions.values().any(|e| e.needs_home_subscribe)
     }
 
-    pub(crate) fn drain_outbound(&mut self, max: usize, out: &mut Vec<SyncEnvelope>) {
+    /// Documents and changes. Pictures and files have queues of their own.
+    pub(crate) fn drain_text(&mut self, max: usize, out: &mut Vec<SyncEnvelope>) {
         let delivered = self.outbound.drain_outbound(max, out);
         for (key, epoch, rev) in delivered {
             if let Some(entry) = self.subscriptions.get_mut(&key) {
@@ -185,8 +186,6 @@ impl ConversationSlotState {
                 entry.last_revision = rev;
             }
         }
-        self.pictures.drain_outbound(max, out);
-        self.files.drain_outbound(max, out);
     }
 
     pub(crate) fn take_subscriptions(&mut self) -> Vec<PanelKey> {

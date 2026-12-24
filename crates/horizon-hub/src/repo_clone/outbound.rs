@@ -188,4 +188,54 @@ mod tests {
         assert_eq!(out.len(), MAX_QUEUED_STARTED_EVENTS);
         assert!(!q.has_outbound());
     }
+
+    #[test]
+    fn events_leave_in_the_order_they_came() {
+        let mut q = RepoCloneSlotOutbound::default();
+        q.enqueue_event(
+            mk_event(RepoCloneState::Started, RepoClonePhase::Unspecified, None),
+            false,
+            true,
+        );
+        let mut out = Vec::new();
+        for percent in [10, 20] {
+            q.enqueue_event(
+                mk_event(
+                    RepoCloneState::Progress,
+                    RepoClonePhase::ReceivingObjects,
+                    Some(percent),
+                ),
+                false,
+                true,
+            );
+        }
+        q.drain_outbound(2, &mut out);
+        let mut failed = mk_event(RepoCloneState::Failed, RepoClonePhase::Unspecified, None);
+        failed.request_id = 43;
+        q.enqueue_event(failed, false, true);
+        q.enqueue_event(
+            mk_event(RepoCloneState::Done, RepoClonePhase::Unspecified, None),
+            false,
+            true,
+        );
+        q.drain_outbound(8, &mut out);
+
+        let sent: Vec<_> = out
+            .into_iter()
+            .map(|envelope| match envelope.payload {
+                Some(EnvelopePayload::RepoCloneEvent(event)) => (event.request_id, event.state, event.percent),
+                other => panic!("unexpected frame {other:?}"),
+            })
+            .collect();
+        let expected = [
+            (42, RepoCloneState::Started, None),
+            (42, RepoCloneState::Progress, Some(10)),
+            (43, RepoCloneState::Failed, None),
+            (42, RepoCloneState::Done, None),
+        ];
+        assert_eq!(
+            sent,
+            expected.map(|(request, state, percent)| (request, state as i32, percent))
+        );
+    }
 }

@@ -1,23 +1,31 @@
-use std::sync::Arc;
+use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 
 use horizon_sync_protocol::{
-    BoardSummary, DeviceRole, LineLogBatch, NodePublish, PanelKind, PanelSummary, RetentionPolicy, ScreenSnapshot,
-    WorkspaceSummary,
+    BoardSummary, BrowserFrame, BrowserFrameFormat, BrowserWatch, BrowserWatchTarget, CAPABILITY_BROWSER_VIDEO_V1,
+    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_VIDEO_V1, ConversationBlock,
+    ConversationBlockKind, ConversationDelta, ConversationFileChunk, ConversationFull, ConversationFullReassembler,
+    ConversationInline, ConversationNode, ConversationNodeKind, ConversationPictureChunk, ConversationSubscribe,
+    DeviceFrame, DeviceFrameFormat, DeviceRole, DeviceWatch, DeviceWatchTarget, LineLogBatch, NetworkStreamClose,
+    NodePublish, PanelFileChunk, PanelKind, PanelSummary, Pong, RepoCloneEvent, RepoCloneState, RetentionPolicy,
+    ScreenSnapshot, ScrollbackPageResponse, WorkspaceSummary,
 };
 
 mod lines;
 
 use super::*;
 use crate::auth::AuthenticatedDevice;
-use crate::session::{SessionClientInfo, SessionSlot, collect_outbound_step, ensure_cursor};
+use crate::browser::{apply_browser_watch, ingest_browser_frame};
+use crate::conversation::{handle_conversation_delta, handle_conversation_full, handle_conversation_subscribe};
+use crate::device::{apply_device_watch, ingest_device_frame};
+use crate::session::SessionClientInfo;
 use crate::{DeviceInfo, HubConfig, HubHandle, start_hub};
 
-type PanelKey = (String, String);
-
 const NODE: &str = "node-a";
-const PANELS: usize = 13;
+const PANELS: [&str; 3] = ["p-1", "p-2", "p-3"];
 const CLIENT: u64 = 1_000;
+/// Two of these fill a step.
+const LARGE: usize = 40 * 1024;
 
 /// A hub with one home, and a client session without a socket. The test takes the steps.
 struct Fixture {
@@ -48,11 +56,17 @@ fn fixture() -> Fixture {
         },
         token_sha256: [0; 32],
     };
+    let capabilities = [
+        CAPABILITY_CONVERSATION_V1,
+        CAPABILITY_CONVERSATION_EPOCH_V1,
+        CAPABILITY_BROWSER_VIDEO_V1,
+        CAPABILITY_DEVICE_VIDEO_V1,
+    ];
     let slot = SessionSlot::new(
         &auth,
         "away".into(),
         None,
-        [].into(),
+        capabilities.map(String::from).into(),
         SessionClientInfo::unknown(),
         Arc::new(AtomicBool::new(false)),
         waker,
@@ -74,7 +88,7 @@ fn fixture() -> Fixture {
                 name: "work".into(),
                 ..Default::default()
             }],
-            panels: (1..=PANELS).map(|number| panel_summary(&panel(number))).collect(),
+            panels: PANELS.map(panel_summary).into(),
             ..Default::default()
         };
         st.store.apply_node_publish(&publish, 1_001).expect("publish");
@@ -86,10 +100,6 @@ fn fixture() -> Fixture {
         _poll: poll,
         _dir: dir,
     }
-}
-
-fn panel(number: usize) -> String {
-    format!("p-{number}")
 }
 
 fn panel_summary(panel: &str) -> PanelSummary {
@@ -158,6 +168,160 @@ impl Fixture {
     fn live_screen(&self, screen: ScreenSnapshot) {
         self.slot(|slot| slot.coalesced_screens.insert(key(&screen.panel_id), screen));
     }
+
+    fn pong(&self, seq: u64) {
+        assert!(self.slot(|slot| slot.try_push_control(pong(seq))));
+    }
+
+    fn picture(&self, request_id: u64, len: usize) {
+        let chunk = ConversationPictureChunk {
+            request_id,
+            data: vec![1; len],
+            ..Default::default()
+        };
+        assert!(self.slot(|slot| slot.conversation.pictures.try_enqueue_data_chunk(chunk)));
+    }
+
+    fn panel_file(&self, len: usize) {
+        self.slot(|slot| {
+            slot.pending_file_chunk = Some(PanelFileChunk {
+                data: vec![1; len],
+                ..Default::default()
+            });
+        });
+    }
+
+    fn subscribe(&self, panel: &str, last_revision: u64) {
+        let subscribe = ConversationSubscribe {
+            node_id: NODE.into(),
+            panel_id: panel.into(),
+            stream_epoch: 1,
+            last_revision,
+            ..Default::default()
+        };
+        assert!(self.state(|st| handle_conversation_subscribe(st, CLIENT, subscribe, Instant::now())));
+    }
+
+    fn document(&self, panel: &str, chunks: u32, len: usize) {
+        self.subscribe(panel, 0);
+        self.state(|st| {
+            for index in 0..chunks {
+                assert!(handle_conversation_full(
+                    st,
+                    Some(NODE),
+                    document_chunk(panel, index, chunks, len)
+                ));
+            }
+        });
+    }
+
+    fn delta(&self, panel: &str, revision: u64) {
+        let delta = ConversationDelta {
+            node_id: NODE.into(),
+            panel_id: panel.into(),
+            subscriber_id: CLIENT,
+            stream_epoch: 1,
+            base_revision: revision - 1,
+            revision,
+            ..Default::default()
+        };
+        assert!(self.state(|st| handle_conversation_delta(st, Some(NODE), delta)));
+    }
+
+    /// One small frame in each bulk lane, in no special order.
+    fn fill_each_lane(&self) {
+        self.slot(|slot| {
+            assert!(
+                slot.push_network_control(EnvelopePayload::NetworkStreamClose(NetworkStreamClose { stream_id: 1 }))
+            );
+            slot.repo_clone.enqueue_event(
+                RepoCloneEvent {
+                    node_id: NODE.into(),
+                    state: RepoCloneState::Progress as i32,
+                    ..Default::default()
+                },
+                false,
+                true,
+            );
+            slot.conversation.files.set_data_chunk(ConversationFileChunk {
+                data: vec![1; 10],
+                ..Default::default()
+            });
+        });
+        self.panel_file(10);
+        self.device_frames(1);
+        self.browser_frames(1);
+        self.picture(1, 10);
+        self.document("p-1", 1, 10);
+        self.store_log("p-2", 1, 3, 10);
+        self.follow("p-2");
+    }
+
+    fn browser_frames(&self, count: u64) {
+        let watch = BrowserWatch {
+            targets: vec![BrowserWatchTarget {
+                node_id: NODE.into(),
+                panel_id: "p-1".into(),
+                preferred_format: BrowserFrameFormat::H264 as i32,
+                ..Default::default()
+            }],
+        };
+        self.state(|st| {
+            apply_browser_watch(st, CLIENT, watch, Instant::now());
+            for rev in 1..=count {
+                let frame = BrowserFrame {
+                    node_id: NODE.into(),
+                    panel_id: "p-1".into(),
+                    frame_rev: rev,
+                    viewport_width: 800,
+                    viewport_height: 600,
+                    format: BrowserFrameFormat::H264 as i32,
+                    data: video_data(rev == 1),
+                    key_frame: rev == 1,
+                    stream_id: 1,
+                    ..Default::default()
+                };
+                assert!(ingest_browser_frame(st, Some(NODE), frame, Instant::now()));
+            }
+        });
+    }
+
+    fn device_frames(&self, count: u64) {
+        let watch = DeviceWatch {
+            targets: vec![DeviceWatchTarget {
+                node_id: NODE.into(),
+                panel_id: "p-1".into(),
+                preferred_format: DeviceFrameFormat::H264 as i32,
+                ..Default::default()
+            }],
+        };
+        self.state(|st| {
+            apply_device_watch(st, CLIENT, watch, Instant::now());
+            for rev in 1..=count {
+                let frame = DeviceFrame {
+                    node_id: NODE.into(),
+                    panel_id: "p-1".into(),
+                    frame_rev: rev,
+                    format: DeviceFrameFormat::H264 as i32,
+                    data: video_data(rev == 1),
+                    key_frame: rev == 1,
+                    stream_id: 1,
+                    ..Default::default()
+                };
+                assert!(ingest_device_frame(st, Some(NODE), frame, Instant::now()));
+            }
+        });
+    }
+}
+
+fn video_data(key_frame: bool) -> Vec<u8> {
+    let mut data = vec![0, 0, 0, 1, if key_frame { 0x65 } else { 0x41 }];
+    data.resize(64, 0x33);
+    data
+}
+
+fn pong(seq: u64) -> EnvelopePayload {
+    EnvelopePayload::Pong(Pong { seq, sent_at_ms: 1 })
 }
 
 fn screen(panel: &str, epoch: u64, screen_rev: u64, tail_line_no: u64) -> ScreenSnapshot {
@@ -172,4 +336,241 @@ fn screen(panel: &str, epoch: u64, screen_rev: u64, tail_line_no: u64) -> Screen
         lines: vec!["$".into()],
         ..Default::default()
     }
+}
+
+fn document_chunk(panel: &str, chunk_index: u32, chunk_count: u32, len: usize) -> ConversationFull {
+    ConversationFull {
+        node_id: NODE.into(),
+        panel_id: panel.into(),
+        subscriber_id: CLIENT,
+        stream_epoch: 1,
+        revision: 1,
+        chunk_index,
+        chunk_count,
+        has_conversation_form: true,
+        blocks: vec![ConversationBlock {
+            id: u64::from(chunk_index) + 1,
+            kind: ConversationBlockKind::Agent as i32,
+            nodes: vec![ConversationNode {
+                kind: ConversationNodeKind::Paragraph as i32,
+                inlines: vec![ConversationInline {
+                    text: "x".repeat(len),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+fn page(request_id: u64, len: usize) -> EnvelopePayload {
+    EnvelopePayload::ScrollbackPageResponse(ScrollbackPageResponse {
+        node_id: NODE.into(),
+        panel_id: "p-1".into(),
+        lines: vec!["x".repeat(len)],
+        request_id,
+        ..Default::default()
+    })
+}
+
+fn name(payload: &EnvelopePayload) -> &'static str {
+    match payload {
+        EnvelopePayload::Pong(_) | EnvelopePayload::ScrollbackPageResponse(_) => "control",
+        EnvelopePayload::ScreenSnapshot(_) => "screen",
+        EnvelopePayload::LineLogBatch(_) => "log",
+        EnvelopePayload::ConversationFull(_) | EnvelopePayload::ConversationDelta(_) => "conversation",
+        EnvelopePayload::ConversationPictureChunk(_) => "picture",
+        EnvelopePayload::ConversationFileChunk(_) => "sent file",
+        EnvelopePayload::RepoCloneEvent(_) => "clone",
+        EnvelopePayload::BrowserFrame(_) => "browser",
+        EnvelopePayload::DeviceFrame(_) => "device",
+        EnvelopePayload::PanelFileChunk(_) => "panel file",
+        EnvelopePayload::NetworkStreamClose(_) => "network share",
+        _ => "other",
+    }
+}
+
+fn names(step: &[EnvelopePayload]) -> Vec<&'static str> {
+    step.iter().map(name).collect()
+}
+
+fn bytes(step: &[EnvelopePayload]) -> usize {
+    step.iter()
+        .map(|payload| env_of(payload.clone()).encoded_len())
+        .sum::<usize>()
+}
+
+#[test]
+fn a_step_holds_the_urgent_messages_and_then_one_frame_of_each_lane() {
+    let client = fixture();
+    client.fill_each_lane();
+    client.see("p-3");
+    client.live_screen(screen("p-3", 1, 7, 0));
+    client.pong(1);
+
+    let step = client.step();
+    assert_eq!(
+        names(&step),
+        [
+            "control",
+            "screen",
+            "log",
+            "conversation",
+            "picture",
+            "sent file",
+            "clone",
+            "browser",
+            "device",
+            "panel file",
+            "network share",
+        ]
+    );
+    assert_eq!(names(&client.step()), [""; 0]);
+}
+
+#[test]
+fn an_urgent_message_waits_for_one_step_at_most() {
+    let client = fixture();
+    for request_id in 1..=8 {
+        client.picture(request_id, LARGE);
+    }
+    client.document("p-1", 8, LARGE);
+
+    let mut longest_step = 0;
+    for seq in 1..=4 {
+        client.pong(seq);
+        let step = client.step();
+        assert_eq!(step[0], pong(seq), "an urgent message goes first");
+        assert!(step.len() > 1, "bulk goes in each step");
+        longest_step = longest_step.max(bytes(&step));
+    }
+    assert!(
+        longest_step < STEP_BYTES + LARGE + 1024,
+        "{longest_step} bytes in one step"
+    );
+}
+
+#[test]
+fn each_lane_gets_its_turn_when_others_have_much_to_send() {
+    let client = fixture();
+    for request_id in 1..=12 {
+        client.picture(request_id, LARGE);
+    }
+    client.document("p-1", 12, LARGE);
+    client.store_log("p-2", 1, 4_000, 200);
+    client.follow("p-2");
+    client.step();
+    client.panel_file(LARGE);
+
+    let mut served = HashSet::new();
+    for _ in 0..3 {
+        served.extend(names(&client.step()));
+    }
+    assert_eq!(served, HashSet::from(["log", "conversation", "picture", "panel file"]));
+}
+
+#[test]
+fn large_replies_count_and_leave_bulk_a_frame_in_each_second_step() {
+    let client = fixture();
+    for request_id in 1..=6 {
+        client.slot(|slot| slot.push_control(page(request_id, LARGE)));
+        client.picture(request_id, LARGE);
+    }
+    let steps: Vec<_> = (0..4).map(|_| names(&client.step())).collect();
+    assert_eq!(
+        steps,
+        [
+            vec!["control", "control"],
+            vec!["control", "control", "picture"],
+            vec!["control", "control"],
+            vec!["picture", "picture"],
+        ]
+    );
+}
+
+#[test]
+fn control_messages_leave_in_the_order_they_came() {
+    let client = fixture();
+    client.picture(1, LARGE);
+    for seq in 1..=20 {
+        client.pong(seq);
+    }
+    let sent: Vec<_> = client
+        .all_steps()
+        .into_iter()
+        .flatten()
+        .filter(|payload| name(payload) == "control")
+        .collect();
+    assert_eq!(sent, (1..=20).map(pong).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_delta_waits_for_all_chunks_of_its_document() {
+    let client = fixture();
+    client.document("p-1", 6, LARGE);
+    client.document("p-2", 6, LARGE);
+    client.delta("p-1", 2);
+    client.delta("p-2", 2);
+    client.delta("p-1", 3);
+
+    let mut documents = PANELS.map(|_| ConversationFullReassembler::new());
+    let mut revisions = [0; 3];
+    for payload in client.all_steps().into_iter().flatten() {
+        let panel = |panel: &str| PANELS.iter().position(|known| *known == panel).expect("panel");
+        match payload {
+            EnvelopePayload::ConversationFull(chunk) => {
+                let panel = panel(&chunk.panel_id);
+                let whole = documents[panel].push(chunk).expect("the client takes each chunk");
+                if let Some(whole) = whole {
+                    revisions[panel] = whole.revision;
+                }
+            }
+            EnvelopePayload::ConversationDelta(delta) => {
+                let panel = panel(&delta.panel_id);
+                assert_eq!(
+                    revisions[panel], delta.base_revision,
+                    "the client has the base of a delta"
+                );
+                revisions[panel] = delta.revision;
+            }
+            other => panic!("unexpected {}", name(&other)),
+        }
+    }
+    assert_eq!(revisions, [3, 2, 0]);
+}
+
+#[test]
+fn a_delta_from_a_held_cursor_takes_a_bulk_turn_and_never_passes_its_document() {
+    let client = fixture();
+    client.document("p-2", 4, LARGE);
+    client.picture(1, LARGE);
+    client.picture(2, LARGE);
+    client.subscribe("p-1", 7);
+    client.delta("p-1", 8);
+    client.pong(1);
+    let first = client.step();
+    assert_eq!(names(&first), ["control", "conversation", "picture"]);
+
+    client.subscribe("p-2", 7);
+    client.delta("p-2", 8);
+    client.pong(2);
+    let second = client.step();
+    assert_eq!(names(&second), ["control", "conversation", "picture", "conversation"]);
+
+    let mut order = Vec::new();
+    for payload in [first, second].into_iter().chain(client.all_steps()).flatten() {
+        match payload {
+            EnvelopePayload::ConversationFull(chunk) => order.push((chunk.panel_id, chunk.chunk_index)),
+            EnvelopePayload::ConversationDelta(delta) => order.push((delta.panel_id, u32::MAX)),
+            _ => {}
+        }
+    }
+    let expected = [("p-2", 0), ("p-1", u32::MAX), ("p-2", 1), ("p-2", 2), ("p-2", 3)];
+    assert_eq!(order, expected.map(|(panel, frame)| (panel.to_owned(), frame)));
+    assert!(
+        client.slot(|slot| slot.conversation.has_pending_resyncs()),
+        "the hub asks for a new document of p-2"
+    );
 }

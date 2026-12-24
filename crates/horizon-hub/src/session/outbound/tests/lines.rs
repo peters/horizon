@@ -64,28 +64,41 @@ fn mirror(steps: &[Vec<EnvelopePayload>], panel: &str) -> PanelMirrorState {
 fn lines_come_in_order_and_the_stored_screen_after_them() {
     let client = fixture();
     client.store_log("p-1", 1, 500, 500);
+    client.store_log("p-2", 1, 500, 500);
     client.see("p-1");
+    client.follow("p-2");
+    client.document("p-3", 6, LARGE);
 
     let steps = client.all_steps();
+    assert!(steps.len() > 4, "{} steps", steps.len());
     let seen = mirror(&steps, "p-1");
     assert_eq!((seen.tail_line_no(), seen.known_screen_rev()), (500, 1));
-    let batches = batches(&steps, "p-1");
+    let batches = batches(&steps, "p-2");
     assert_eq!(batches.len(), 6, "a batch holds 48 KiB of text at most");
-    assert_eq!(steps.len(), 1, "a step holds the lines of one complete read");
 }
 
-/// Six panels, each with its lines and its screen, fill a step. Three batches of lines count as one part.
+/// A step ends after two batches, so the turns of the panels go on in the next step.
 #[test]
-fn a_step_holds_as_many_panels_as_with_one_batch_for_each() {
+fn panels_with_long_histories_take_turns() {
     let client = fixture();
-    for number in 1..=PANELS {
-        client.store_log(&panel(number), 1, 100, 1_024);
-        client.see(&panel(number));
+    for panel in PANELS {
+        client.store_log(panel, 1, 500, 500);
+        client.follow(panel);
     }
+
     let steps = client.all_steps();
-    assert_eq!(steps.iter().map(Vec::len).collect::<Vec<_>>(), [24, 24, 4]);
-    for number in 1..=PANELS {
-        assert_eq!(mirror(&steps, &panel(number)).tail_line_no(), 100);
+    let turns: Vec<&str> = steps
+        .iter()
+        .flatten()
+        .filter_map(|payload| match payload {
+            EnvelopePayload::LineLogBatch(batch) => Some(batch.panel_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(steps.len() > PANELS.len(), "{} steps", steps.len());
+    assert_eq!(turns.len(), 18);
+    for round in turns.chunks(PANELS.len()) {
+        assert_eq!(round, PANELS);
     }
 }
 
@@ -96,7 +109,7 @@ fn lines_of_an_old_epoch_never_follow_a_screen_of_a_newer_one() {
     client.follow("p-1");
     let mut steps = vec![client.step()];
     let sent: usize = batches(&steps, "p-1").iter().map(|batch| batch.lines.len()).sum();
-    assert_eq!(sent, 512, "the next step has the rest");
+    assert!(sent < 800, "the next steps have the rest");
     client.see("p-1");
 
     client.live_screen(screen("p-1", 2, 1, 0));

@@ -24,25 +24,23 @@ use horizon_sync_protocol::{
     decode_and_sanitize_envelope,
 };
 
+use self::outbound::BulkTurns;
 use self::writer::{SessionSocket, refuse};
 use crate::auth::AuthenticatedDevice;
 use crate::browser::{
-    BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, collect_slot_ready_browser_frames,
-    flush_deferred_browser_key_frame_requests, ingest_browser_frame, on_browser_ack_timeout, on_node_disconnect,
+    BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, ingest_browser_frame, on_node_disconnect,
     recompute_browser_demands, slot_has_ready_browser_frames, sync_node_browser_demands,
 };
 use crate::conversation::{
-    ConversationSlotState, flush_pending_node_control, flush_pending_resyncs_for_session, handle_conversation_delta,
-    handle_conversation_fallback, handle_conversation_file_cancel, handle_conversation_file_chunk,
-    handle_conversation_file_chunk_ack, handle_conversation_file_request, handle_conversation_full,
-    handle_conversation_picture_cancel, handle_conversation_picture_chunk, handle_conversation_picture_request,
-    handle_conversation_resync, handle_conversation_subscribe, handle_conversation_unsubscribe,
-    on_client_disconnect as on_conversation_client_disconnect, on_node_disconnect as on_conversation_node_disconnect,
-    sync_node_conversation_subscriptions,
+    ConversationSlotState, handle_conversation_delta, handle_conversation_fallback, handle_conversation_file_cancel,
+    handle_conversation_file_chunk, handle_conversation_file_chunk_ack, handle_conversation_file_request,
+    handle_conversation_full, handle_conversation_picture_cancel, handle_conversation_picture_chunk,
+    handle_conversation_picture_request, handle_conversation_resync, handle_conversation_subscribe,
+    handle_conversation_unsubscribe, on_client_disconnect as on_conversation_client_disconnect,
+    on_node_disconnect as on_conversation_node_disconnect, sync_node_conversation_subscriptions,
 };
 use crate::device::{
-    DeviceSlotState, apply_device_frame_ack, apply_device_watch, collect_slot_ready_frames,
-    flush_deferred_key_frame_requests, ingest_device_frame, on_device_ack_timeout, on_node_device_disconnect,
+    DeviceSlotState, apply_device_frame_ack, apply_device_watch, ingest_device_frame, on_node_device_disconnect,
     recompute_device_demands, slot_has_ready_frames, sync_node_device_demands,
 };
 use crate::folder_list::{
@@ -50,9 +48,8 @@ use crate::folder_list::{
     on_node_disconnect as on_folder_list_node_disconnect,
 };
 use crate::network_share::{
-    collect_network_share_outbound, handle_network_share_offer, handle_network_stream_close,
-    handle_network_stream_data, handle_network_stream_result, handle_network_stream_window,
-    on_client_disconnect as on_network_share_client_disconnect,
+    handle_network_share_offer, handle_network_stream_close, handle_network_stream_data, handle_network_stream_result,
+    handle_network_stream_window, on_client_disconnect as on_network_share_client_disconnect,
 };
 use crate::panel_file::{
     FileOperation, handle_discard, handle_discard_reply, handle_panel_file_chunk, handle_panel_file_chunk_ack,
@@ -60,15 +57,15 @@ use crate::panel_file::{
     on_client_disconnect as on_panel_file_client_disconnect, on_node_disconnect as on_panel_file_node_disconnect,
 };
 use crate::repo_clone::{
-    RepoCloneSlotOutbound, dispatch_repo_clone_payload, flush_pending_cancels_for_node,
-    on_client_disconnect as on_repo_clone_client_disconnect, on_node_disconnect as on_repo_clone_node_disconnect,
+    RepoCloneSlotOutbound, dispatch_repo_clone_payload, on_client_disconnect as on_repo_clone_client_disconnect,
+    on_node_disconnect as on_repo_clone_node_disconnect,
 };
 use crate::server::{
     HubState, SharedHub, apply_panel_sync_request, apply_subscription, broadcast_board_summary,
     dispatch_pending_inputs_to_node, flush_and_distribute, offer_status_to_device, refresh_panel_heads,
     send_board_summary, stage_line_batch, stage_screen_snapshot,
 };
-use crate::{Result, unix_now_ms};
+use crate::unix_now_ms;
 
 const MAX_CONTROL_QUEUE: usize = 512;
 pub(crate) const MAX_NETWORK_CONTROL_QUEUE: usize = 256;
@@ -101,6 +98,7 @@ pub(crate) struct SessionSlot {
     pub(crate) repo_clone: RepoCloneSlotOutbound,
     pub(crate) pending_file_chunk: Option<PanelFileChunk>,
     pub(crate) outbound_paused: bool,
+    bulk: BulkTurns,
     waker: Arc<mio::Waker>,
     pub(crate) settings: crate::home_settings::SettingsSlot,
     pub(crate) push_target: crate::push_target::PushTargetSlot,
@@ -140,6 +138,7 @@ impl SessionSlot {
             repo_clone: RepoCloneSlotOutbound::default(),
             pending_file_chunk: None,
             outbound_paused: false,
+            bulk: BulkTurns::default(),
             settings: crate::home_settings::SettingsSlot::new(Arc::clone(&waker)),
             push_target: crate::push_target::PushTargetSlot::new(Arc::clone(&waker)),
             waker,
@@ -342,123 +341,6 @@ fn has_outbound_pending(shared: &Arc<SharedHub>, conn_id: u64) -> bool {
                 || slot_has_ready_browser_frames(slot, &st.browser_frames, Instant::now())
                 || slot_has_ready_frames(slot, &st.device_frames, Instant::now()))
     })
-}
-
-fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<SyncEnvelope>> {
-    let mut st = shared.lock();
-    let mut out = Vec::new();
-    let st = &mut *st;
-    let Some(slot) = st.sessions.get_mut(&conn_id) else {
-        return Ok(out);
-    };
-    if slot.outbound_paused {
-        return Ok(out);
-    }
-    if let Some(reply) = slot.settings.take_reply() {
-        out.push(env_of(EnvelopePayload::HomeSettingsReply(reply)));
-    }
-    crate::push_target::retry_snapshot_if_needed(slot, st.config.push_target.as_ref());
-    if let Some(state) = slot.push_target.take_outbound() {
-        out.push(env_of(crate::push_target::wrap_state(state)));
-    }
-    let drained_node_id = slot.node_id.clone();
-    let mut drained_control = false;
-    for _ in 0..8 {
-        let Some(env) = slot.control_queue.pop_front() else {
-            break;
-        };
-        drained_control = true;
-        if st.panel_files.permits_queued(env.payload.as_ref())
-            && st.folder_lists.permits_queued(env.payload.as_ref())
-            && st.repo_clones.permits_queued(env.payload.as_ref())
-        {
-            out.push(env);
-        }
-    }
-    slot.input_status.collect(
-        &st.store,
-        &slot.device_id,
-        MAX_CONTROL_QUEUE - slot.control_queue.len(),
-        st.config.silence_timeout,
-        &mut out,
-    )?;
-    let visible: Vec<(String, String)> = slot.visible_panels.iter().cloned().collect();
-    for key in &visible {
-        if let Some(snap) = slot.coalesced_screens.remove(key) {
-            let cur = ensure_cursor(&mut slot.cursors, key);
-            if snap.epoch < cur.epoch {
-                continue;
-            }
-            if snap.epoch > cur.epoch {
-                (cur.epoch, cur.acked_line_no, cur.known_screen_rev) = (snap.epoch, 0, snap.screen_rev);
-            } else {
-                cur.known_screen_rev = cur.known_screen_rev.max(snap.screen_rev);
-            }
-            out.push(env_of(EnvelopePayload::ScreenSnapshot(snap)));
-        }
-    }
-    outbound::collect_catch_up(st, conn_id, &mut out);
-    let mut flush_resyncs = false;
-    if let Some(slot) = st.sessions.get_mut(&conn_id) {
-        slot.conversation.drain_outbound(4, &mut out);
-        slot.repo_clone.drain_outbound(4, &mut out);
-        flush_resyncs = slot.conversation.has_pending_resyncs();
-    }
-    if flush_resyncs {
-        flush_pending_resyncs_for_session(st, conn_id);
-    }
-    if drained_control && let Some(nid) = drained_node_id {
-        flush_pending_node_control(st, &nid);
-        flush_pending_cancels_for_node(st, &nid);
-    }
-    if out.is_empty() {
-        collect_media_lane(st, conn_id, &mut out);
-    }
-    collect_network_share_outbound(st, conn_id, &mut out);
-    Ok(out)
-}
-
-fn collect_media_lane(st: &mut HubState, conn_id: u64, out: &mut Vec<SyncEnvelope>) {
-    let now = Instant::now();
-    let (browser_out, timed_out_browser_keys, device_out, timed_out_device_keys, file_chunk) = {
-        let HubState {
-            sessions,
-            browser_frames,
-            device_frames,
-            ..
-        } = &mut *st;
-        sessions.get_mut(&conn_id).map_or_else(
-            || (Vec::new(), Vec::new(), Vec::new(), Vec::new(), None),
-            |slot| {
-                let (br_frames, timed_out_br) = collect_slot_ready_browser_frames(slot, browser_frames, now);
-                let (dev_frames, timed_out_dev) = collect_slot_ready_frames(slot, device_frames, now);
-                (
-                    br_frames,
-                    timed_out_br,
-                    dev_frames,
-                    timed_out_dev,
-                    slot.pending_file_chunk.take(),
-                )
-            },
-        )
-    };
-    for key in timed_out_browser_keys {
-        on_browser_ack_timeout(st, &key, now);
-    }
-    for key in timed_out_device_keys {
-        on_device_ack_timeout(st, &key, now);
-    }
-    flush_deferred_browser_key_frame_requests(st, now);
-    flush_deferred_key_frame_requests(st, now);
-    out.extend(
-        browser_out
-            .into_iter()
-            .map(|f| env_of(EnvelopePayload::BrowserFrame(f))),
-    );
-    out.extend(device_out.into_iter().map(|f| env_of(EnvelopePayload::DeviceFrame(f))));
-    if let Some(chunk) = file_chunk {
-        out.push(env_of(EnvelopePayload::PanelFileChunk(chunk)));
-    }
 }
 
 fn handle_inbound_binary(shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) -> SessionFlow {

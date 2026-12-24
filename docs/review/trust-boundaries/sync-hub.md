@@ -193,6 +193,14 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   revoked device cannot end a session. `ClientRun` has no `Debug`, and the hub
   does not write the instance into a log, a reply or its store.
 
+- **No peer can stop the other traffic of a session.** A step that holds 64 KiB
+  takes no more bulk frames
+  ([decision 28](../../architecture/device-sync.md#28-urgent-messages-before-bulk-data-sync-181)).
+  A home that publishes much bulk data cannot hold back an answer of the hub for
+  longer than one step, and the bulk lanes take turns. Urgent messages that fill
+  each step leave one bulk frame in each second step. The size limits for a
+  received frame stay, so a frame of a peer can still be as large as before.
+
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
 - **Each node owns only its granted `node_id`.** `Hello` must match the exact
@@ -286,8 +294,8 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   subscriber's cursor when a group is cached and reaches the node only when no
   group is cached. Node disconnect, takeover reconnect, and panel prune clear
   groups, key-frame state, and subscriber cursors, and `BrowserFrame` and
-  `DeviceFrame` payloads emit only on the lower-priority media lane after
-  control, live screen, and terminal scrollback traffic. `enqueue_client_input`
+  `DeviceFrame` payloads emit only in the bulk part of a step, after control
+  and screen traffic and in turn with the other bulk lanes (`SYNC-181`). `enqueue_client_input`
   clamps `BrowserAction` and `DeviceAction` inputs to `5_000` ms
   (`BROWSER_ACTION_MAX_TTL_MS` / `MAX_DEVICE_ACTION_TTL_MS`) and rejects them
   from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`.

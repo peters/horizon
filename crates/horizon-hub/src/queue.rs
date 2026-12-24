@@ -121,7 +121,7 @@ impl HubStore {
         max_chunk: usize,
         include_screen: bool,
     ) -> Result<(Vec<LineLogBatch>, Option<ScreenSnapshot>, PanelSyncCursor)> {
-        let (mut next, mut batches) = (cur.clone(), Vec::new());
+        let (mut next, mut batches, mut cut) = (cur.clone(), Vec::new(), false);
         if let Some(meta) = read_log_meta(&self.conn, &cur.node_id, &cur.panel_id)?
             && meta.epoch >= cur.epoch
         {
@@ -136,32 +136,34 @@ impl HubStore {
             };
             let eff_base = if capped { start } else { base };
             let lines = if start < tail {
-                let cap_i = sql_i64(max_chunk.clamp(1, MAX_BATCH_LINES) as u64)?;
-                let raw = query_vec(
+                let max_lines = max_chunk.clamp(1, MAX_BATCH_LINES) as u64;
+                let lines = read_lines(
                     &self.conn,
                     SQL_LINES_ASC,
-                    params![cur.node_id, cur.panel_id, sql_i64(ep)?, sql_i64(start)?, cap_i],
-                    |r| r.get(0),
+                    params![
+                        cur.node_id,
+                        cur.panel_id,
+                        sql_i64(ep)?,
+                        sql_i64(start)?,
+                        sql_i64(max_lines)?
+                    ],
+                    CATCH_UP_BATCH_BYTES,
                 )?;
-                cap_batch_bytes(raw)
+                cut = tail - start <= max_lines && (lines.len() as u64) < tail - start;
+                lines
             } else {
                 Vec::new()
             };
             let new_ack = start.saturating_add(lines.len() as u64);
             if !lines.is_empty() || cur.epoch != ep {
-                let mut start_line_no = start;
-                for lines in split_lines(lines, CATCH_UP_BATCH_BYTES) {
-                    let count = lines.len() as u64;
-                    batches.push(LineLogBatch {
-                        node_id: cur.node_id.clone(),
-                        panel_id: cur.panel_id.clone(),
-                        epoch: ep,
-                        base_line_no: eff_base,
-                        start_line_no,
-                        lines,
-                    });
-                    start_line_no = start_line_no.saturating_add(count);
-                }
+                batches.push(LineLogBatch {
+                    node_id: cur.node_id.clone(),
+                    panel_id: cur.panel_id.clone(),
+                    epoch: ep,
+                    base_line_no: eff_base,
+                    start_line_no: start,
+                    lines,
+                });
             }
             if ep > next.epoch {
                 next.known_screen_rev = 0;
@@ -169,7 +171,10 @@ impl HubStore {
             (next.epoch, next.acked_line_no, next.max_catchup_lines) = (ep, new_ack, 0);
         }
         let screen = if include_screen {
+            // A client that gets a screen ahead of its lines asks for them again. When the size
+            // alone cut the batch, the screen waits for the rest of the lines.
             self.latest_screen_after(&cur.node_id, &cur.panel_id, (next.epoch, next.known_screen_rev))?
+                .filter(|screen| !cut || screen.epoch > next.epoch)
         } else {
             None
         };
@@ -195,7 +200,7 @@ impl HubStore {
         }
         let end = req.end_line_no_exclusive.min(tail).max(base);
         let lim_i = sql_i64(u64::from(req.limit.clamp(1, MAX_SCROLLBACK_PAGE_LIMIT)))?;
-        let raw = query_vec(
+        let mut lines = read_lines(
             &self.conn,
             SQL_LINES_DESC,
             params![
@@ -206,9 +211,8 @@ impl HubStore {
                 sql_i64(end)?,
                 lim_i
             ],
-            |r| r.get(0),
+            MAX_BATCH_ANSI_BYTES,
         )?;
-        let mut lines = cap_batch_bytes(raw);
         lines.reverse();
         let start = end.saturating_sub(lines.len() as u64);
         Ok(Some(ScrollbackPageResponse {
@@ -387,32 +391,20 @@ fn max_input_seq(conn: &Connection, id: &str) -> Result<u64> {
     .map_err(Into::into)
 }
 
-fn cap_batch_bytes(raw: Vec<String>) -> Vec<String> {
-    let (mut out, mut bytes) = (Vec::with_capacity(raw.len()), 0usize);
-    for line in raw {
-        if !out.is_empty() && bytes.saturating_add(line.len()) > MAX_BATCH_ANSI_BYTES {
+/// The first lines of the query that hold `max_bytes` together, and always one line.
+fn read_lines(conn: &Connection, sql: &str, params: impl Params, max_bytes: usize) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(sql)?;
+    let mut rows = stmt.query(params)?;
+    let (mut lines, mut bytes) = (Vec::new(), 0usize);
+    while let Some(row) = rows.next()? {
+        let line: String = row.get(0)?;
+        bytes = bytes.saturating_add(line.len());
+        if !lines.is_empty() && bytes > max_bytes {
             break;
         }
-        bytes = bytes.saturating_add(line.len());
-        out.push(line);
+        lines.push(line);
     }
-    out
-}
-
-/// The same lines in groups of `max_bytes` at most. A longer line is a group of its own, and
-/// no lines are one empty group.
-fn split_lines(lines: Vec<String>, max_bytes: usize) -> Vec<Vec<String>> {
-    let (mut groups, mut group, mut bytes) = (Vec::new(), Vec::new(), 0usize);
-    for line in lines {
-        if !group.is_empty() && bytes.saturating_add(line.len()) > max_bytes {
-            groups.push(std::mem::take(&mut group));
-            bytes = 0;
-        }
-        bytes = bytes.saturating_add(line.len());
-        group.push(line);
-    }
-    groups.push(group);
-    groups
+    Ok(lines)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

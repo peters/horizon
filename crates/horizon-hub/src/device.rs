@@ -8,9 +8,7 @@ use horizon_sync_protocol::{
 };
 
 pub(crate) use crate::frame_relay::PanelKeyFrameState;
-use crate::frame_relay::{
-    FrameCache, FramePacer, H264_IN_FLIGHT_WINDOW, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys,
-};
+use crate::frame_relay::{FrameCache, FramePacer, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys};
 use crate::server::HubState;
 use crate::session::SessionSlot;
 
@@ -141,12 +139,13 @@ pub(crate) fn collect_slot_ready_frames(
     slot: &mut SessionSlot,
     cache: &mut DeviceFrameCache,
     now: Instant,
+    max_frames: usize,
 ) -> (Vec<DeviceFrame>, Vec<PanelKey>) {
     slot.device.collect_ready_frames(
         cache,
         slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1),
         now,
-        H264_IN_FLIGHT_WINDOW,
+        max_frames,
     )
 }
 

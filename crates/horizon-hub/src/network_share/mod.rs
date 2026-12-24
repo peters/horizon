@@ -20,8 +20,7 @@ use crate::session::MAX_NETWORK_CONTROL_QUEUE;
 pub use self::stream::{NetworkStream, NetworkStreamOpenError};
 use self::stream::{StreamRx, StreamTx};
 
-const MAX_CONTROL_FRAMES_PER_STEP: usize = 16;
-const MAX_DATA_FRAMES_PER_STEP: usize = 8;
+const MAX_CONTROL_FRAMES_PER_TURN: usize = 16;
 
 /// Snapshot of the currently active away-device network share, if any.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -311,9 +310,10 @@ pub(crate) fn handle_network_stream_close(st: &mut HubState, cid: u64, close: Ne
     true
 }
 
-pub(crate) fn collect_network_share_outbound(st: &mut HubState, cid: u64, out: &mut Vec<SyncEnvelope>) {
+/// Control messages that wait, and the next data of one stream.
+pub(crate) fn collect_network_share_turn(st: &mut HubState, cid: u64, out: &mut Vec<SyncEnvelope>) {
     if let Some(slot) = st.sessions.get_mut(&cid) {
-        for _ in 0..MAX_CONTROL_FRAMES_PER_STEP {
+        for _ in 0..MAX_CONTROL_FRAMES_PER_TURN {
             let Some(payload) = slot.network_control.pop_front() else {
                 break;
             };
@@ -340,46 +340,34 @@ pub(crate) fn collect_network_share_outbound(st: &mut HubState, cid: u64, out: &
     let start_idx = open_ids.partition_point(|&id| id <= share.round_robin_cursor);
     open_ids.rotate_left(start_idx);
 
-    let mut sent_data_frames = 0usize;
     let mut finished_streams = Vec::new();
-    let mut last_served = share.round_robin_cursor;
-
-    while sent_data_frames < MAX_DATA_FRAMES_PER_STEP {
-        let mut progressed = false;
-        for &stream_id in &open_ids {
-            if sent_data_frames >= MAX_DATA_FRAMES_PER_STEP {
-                break;
-            }
-            let Some(entry) = share.streams.get_mut(&stream_id) else {
-                continue;
-            };
-            let max_bytes = (entry.hub_send_window as usize).min(MAX_NETWORK_STREAM_DATA_BYTES);
-            let (chunk, drain_done) = entry.tx.pop_chunk(max_bytes);
-            if !chunk.is_empty() {
-                let len = chunk.len();
-                let len_u32 = u32::try_from(len).unwrap_or(u32::MAX);
-                entry.hub_send_window = entry.hub_send_window.saturating_sub(len_u32);
-                entry.bytes_to_device = entry.bytes_to_device.saturating_add(len as u64);
-                share.total_bytes_to_device = share.total_bytes_to_device.saturating_add(len as u64);
-                out.push(SyncEnvelope {
-                    payload: Some(EnvelopePayload::NetworkStreamData(NetworkStreamData {
-                        stream_id,
-                        data: chunk,
-                    })),
-                });
-                sent_data_frames += 1;
-                last_served = stream_id;
-                progressed = true;
-            }
-            if drain_done && !finished_streams.contains(&stream_id) {
-                finished_streams.push(stream_id);
-            }
+    for stream_id in open_ids {
+        let Some(entry) = share.streams.get_mut(&stream_id) else {
+            continue;
+        };
+        let max_bytes = (entry.hub_send_window as usize).min(MAX_NETWORK_STREAM_DATA_BYTES);
+        let (chunk, drain_done) = entry.tx.pop_chunk(max_bytes);
+        if drain_done {
+            finished_streams.push(stream_id);
         }
-        if !progressed {
-            break;
+        if chunk.is_empty() {
+            continue;
         }
+        let len = chunk.len();
+        entry.hub_send_window = entry
+            .hub_send_window
+            .saturating_sub(u32::try_from(len).unwrap_or(u32::MAX));
+        entry.bytes_to_device = entry.bytes_to_device.saturating_add(len as u64);
+        share.total_bytes_to_device = share.total_bytes_to_device.saturating_add(len as u64);
+        share.round_robin_cursor = stream_id;
+        out.push(SyncEnvelope {
+            payload: Some(EnvelopePayload::NetworkStreamData(NetworkStreamData {
+                stream_id,
+                data: chunk,
+            })),
+        });
+        break;
     }
-    share.round_robin_cursor = last_served;
 
     for stream_id in finished_streams {
         if let Some(mut removed) = share.streams.remove(&stream_id) {
