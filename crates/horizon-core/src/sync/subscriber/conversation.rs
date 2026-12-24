@@ -1,14 +1,17 @@
+mod held;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    ConversationDelta, ConversationFallback, ConversationFileChunk, ConversationFull, ConversationHistoryPage,
-    ConversationPictureChunk, ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
-    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelRef, conversation_history_usable_on_connection,
-    conversation_usable_on_connection, validate_sync_id,
+    BoardSummary, ConversationDelta, ConversationFallback, ConversationFileChunk, ConversationFull,
+    ConversationHistoryPage, ConversationPictureChunk, ConversationResync, ConversationSubscribe,
+    ConversationUnsubscribe, EnvelopePayload, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelRef,
+    conversation_history_usable_on_connection, conversation_usable_on_connection, validate_sync_id,
 };
 
+use self::held::HeldConversations;
 use super::conversation_file_client::{
     ConversationFileFetchError, ConversationFileFetchHandle, ConversationFileFetchRequest, ConversationFileWake,
 };
@@ -61,7 +64,9 @@ pub(super) struct ConversationSubState {
     desired: Vec<PanelRef>,
     sent: HashSet<PanelKey>,
     dirty: bool,
+    /// States of the panels in `desired`. The state of a panel that left it goes to `held`.
     states: HashMap<PanelKey, RemoteConversationState>,
+    held: HeldConversations,
     pub(super) waiting_groups: HashMap<PanelKey, super::queued_questions::WaitingGroup>,
     /// Deduplicated per-panel resync queue (`key -> (stream_epoch, last_revision)`), strictly
     /// bounded by `MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE` so one noisy panel can never evict another.
@@ -173,6 +178,7 @@ impl ConversationSubState {
             conversation_history_usable_on_connection(local_enabled, caps),
             &mut self.states,
         );
+        self.held.clear();
         if store_changed {
             self.states.clear();
         } else {
@@ -191,6 +197,7 @@ impl ConversationSubState {
         self.sent.clear();
         self.clear_pending_resyncs();
         self.history.reset(false, &mut self.states);
+        self.held.clear();
         for state in self.states.values_mut() {
             state.reset_connection();
         }
@@ -201,22 +208,51 @@ impl ConversationSubState {
             return false;
         }
         let wanted: HashSet<PanelKey> = clean.iter().map(|r| (r.node_id.clone(), r.panel_id.clone())).collect();
-        for r in &self.desired {
-            let key = (r.node_id.clone(), r.panel_id.clone());
+        let now = Instant::now();
+        for r in std::mem::replace(&mut self.desired, clean) {
+            let key = (r.node_id, r.panel_id);
             if !wanted.contains(&key) {
                 self.pictures.on_panel_unsubscribed(&key.0, &key.1);
                 self.files.on_panel_unsubscribed(&key.0, &key.1);
+                self.hold_state(key, now);
             }
         }
-        self.states.retain(|k, _| wanted.contains(k));
+        for key in &wanted {
+            if !self.states.contains_key(key) {
+                // A panel can come back before its unsubscribe goes out. Messages of the old
+                // subscription can be lost, so the panel needs a new one with its cursor.
+                self.sent.remove(key);
+                if let Some(state) = self.held.take(key, now) {
+                    self.states.insert(key.clone(), state);
+                }
+            }
+        }
         self.waiting_groups.retain(|k, _| wanted.contains(k));
         self.pending_resyncs.retain(|k, _| wanted.contains(k));
         self.resync_order.retain(|k| wanted.contains(k));
         self.in_flight_resyncs.retain(|k, _| wanted.contains(k));
         self.history.retain_panels(&wanted);
-        self.desired = clean;
         self.dirty = true;
         true
+    }
+
+    /// Keep the state of a panel that left the screen for a return on this connection.
+    fn hold_state(&mut self, key: PanelKey, now: Instant) {
+        let had_request = self.history.cancel_panel(&key);
+        let Some(mut state) = self.states.remove(&key) else {
+            return;
+        };
+        if had_request {
+            state.note_history_request_dropped();
+        }
+        if self.hub_supported {
+            self.held.hold(key, state, now);
+        }
+    }
+
+    /// Drop the held state of each panel that is not live on the board.
+    pub(super) fn retain_live_held(&mut self, board: &BoardSummary) {
+        self.held.retain_live(board, Instant::now());
     }
 
     pub(super) fn take_outbound(&mut self, now: Instant) -> Vec<EnvelopePayload> {
@@ -356,7 +392,9 @@ impl ConversationSubState {
         if !self.sent.contains(&key) {
             return;
         }
-        let entry = self.states.entry(key.clone()).or_default();
+        let Some(entry) = self.states.get_mut(&key) else {
+            return;
+        };
         let prev_epoch = entry.stream_epoch();
         match entry.apply_full(msg) {
             Ok(true) => {
@@ -386,7 +424,9 @@ impl ConversationSubState {
         if !self.sent.contains(&key) {
             return;
         }
-        let entry = self.states.entry(key.clone()).or_default();
+        let Some(entry) = self.states.get_mut(&key) else {
+            return;
+        };
         let prev_epoch = entry.stream_epoch();
         match entry.apply_delta(msg) {
             Ok(DeltaApplyOutcome::NeedsResync {
@@ -423,7 +463,10 @@ impl ConversationSubState {
         if !self.sent.contains(&key) {
             return;
         }
-        self.states.entry(key.clone()).or_default().apply_wire_fallback(msg);
+        let Some(state) = self.states.get_mut(&key) else {
+            return;
+        };
+        state.apply_wire_fallback(msg);
         self.waiting_groups.remove(&key);
         self.pictures.on_panel_fallback(&key.0, &key.1);
         let _ = self.history.cancel_panel(&key);
@@ -577,6 +620,7 @@ pub(super) fn apply_conversation_history_page(ctx: &mut SubRun<'_>, msg: Convers
 
 #[cfg(test)]
 mod tests {
+    mod off_screen;
     mod offline;
     mod slow_history;
 
@@ -1755,7 +1799,8 @@ mod tests {
         assert!(st.set_desired(vec![panel()]));
         let _ = st.take_outbound(t1);
 
-        // The home keeps stream epoch 50 and sends a full document with a later revision.
+        // The home keeps stream epoch 50. It can answer the held cursor with a full document, for
+        // example after its own limit. `off_screen.rs` has the answer with a delta.
         st.apply_full(full(15), t1);
         let after = st.snapshot("node-home", "pa-1").expect("snapshot");
         assert_eq!(after.stream_epoch, before.stream_epoch);

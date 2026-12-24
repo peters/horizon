@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use horizon_conversation::{
-    AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, MAX_LOADED_HISTORY_PAGES, Node,
+    AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, MAX_LOADED_HISTORY_PAGES,
 };
 use horizon_sync_protocol::{
     ConversationDelta, ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationFullReassembler,
@@ -13,13 +13,17 @@ use horizon_sync_protocol::{
     conversation_status_into_model, sanitize_conversation_delta,
 };
 
+use super::document_size::count_block_embeds;
+
+mod hold;
+
 /// Label of the divider that the receiver puts where lines between the loaded older pages and the
 /// live tail are in no loaded part.
 pub const CONVERSATION_HISTORY_HOLE_LABEL: &str = "Some messages are not loaded here";
 /// Source of [`RemoteConversationSnapshot::full_generation`] values.
 ///
-/// The counter is process-wide because the subscriber drops the state of a panel on an
-/// unsubscribe or a store change and makes a new one, while the home keeps the stream epoch.
+/// The counter is process-wide because the subscriber can drop the state of a panel, for example
+/// on a store change, and make a new one, while the home keeps the stream epoch.
 /// A view that remembers a generation must not see that value again for a later full document.
 static NEXT_FULL_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -55,8 +59,9 @@ pub struct RemoteConversationSnapshot {
     pub loaded_history_rows: usize,
     /// Whether an older-history page request is currently in flight for this panel.
     pub loading_older: bool,
-    /// Identity of the latest accepted full document: `0` before the first one, and a value
-    /// that no other full document of this process has, also across receiver states.
+    /// Identity of the latest accepted baseline: `0` before the first one, and a value that no
+    /// other baseline of this process has, also across receiver states. A baseline is a full
+    /// document, or the first delta after the panel was off the screen.
     pub full_generation: u64,
     /// `true` while the fallback says that the agent asks for an approval.
     pub approval_open: bool,
@@ -135,6 +140,8 @@ pub struct RemoteConversationState {
     approval_open: bool,
     prompt_suggestion: Option<String>,
     unobserved_since: Option<Instant>,
+    /// The panel was off the screen, and the home did not answer its subscription yet.
+    returned: bool,
 }
 
 impl Default for RemoteConversationState {
@@ -167,6 +174,7 @@ impl RemoteConversationState {
             approval_open: false,
             prompt_suggestion: None,
             unobserved_since: None,
+            returned: false,
         }
     }
 
@@ -591,8 +599,13 @@ impl RemoteConversationState {
         } else {
             self.apply_tail_extent_to_older_pages();
         }
-        self.full_generation = NEXT_FULL_GENERATION.fetch_add(1, Ordering::Relaxed);
+        self.start_new_baseline();
         Ok(true)
+    }
+
+    fn start_new_baseline(&mut self) {
+        self.full_generation = NEXT_FULL_GENERATION.fetch_add(1, Ordering::Relaxed);
+        self.returned = false;
     }
 
     /// Apply an incremental [`ConversationDelta`] onto the currently held document.
@@ -701,6 +714,10 @@ impl RemoteConversationState {
         self.total_embeds = next_embeds;
         self.clear_partial_full();
         self.needs_resync = false;
+        if self.returned {
+            // This delta has all that happened while nobody looked, so none of it is live.
+            self.start_new_baseline();
+        }
         Ok(DeltaApplyOutcome::Applied)
     }
 
@@ -738,6 +755,7 @@ impl RemoteConversationState {
         self.unloaded_older_rows = 0;
         self.history_generation = self.history_generation.saturating_add(1);
         self.unobserved_since = None;
+        self.returned = false;
         self.approval_open = false;
         self.prompt_suggestion = None;
         self.status = RemoteConversationStatus::Fallback(reason);
@@ -971,36 +989,12 @@ fn merge_blocks_cloned(
     merged
 }
 
-fn count_block_embeds(block: &Block) -> usize {
-    match &block.body {
-        BlockBody::Person(nodes) | BlockBody::Agent(nodes) => count_nodes_embeds(nodes),
-        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => 0,
-    }
-}
-
-fn count_nodes_embeds(nodes: &[Node]) -> usize {
-    let mut total = 0usize;
-    for node in nodes {
-        match node {
-            Node::Embed(_) => total = total.saturating_add(1),
-            Node::Quote(children) => total = total.saturating_add(count_nodes_embeds(children)),
-            Node::List { items, .. } => {
-                for item in items {
-                    total = total.saturating_add(count_nodes_embeds(&item.nodes));
-                }
-            }
-            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
-        }
-    }
-    total
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use horizon_conversation::{BlockDelta, Embed, EmbedKind, Inline, InlineStyle, StatusLine};
+    use horizon_conversation::{BlockDelta, Embed, EmbedKind, Inline, InlineStyle, Node, StatusLine};
     use horizon_sync_protocol::{
         ConversationBlock, ConversationBlockKind, ConversationInline, ConversationNode, ConversationNodeKind,
         MAX_CONVERSATION_MESSAGE_BYTES, conversation_delta_from_diff, conversation_full_chunks_from_document,

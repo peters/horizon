@@ -11,8 +11,6 @@
 //! snapshot followed the output in the meantime. A request for a file or picture can name a held
 //! revision. It gets the access checks of that moment, as in a live panel.
 
-mod size;
-
 use std::collections::{HashSet, VecDeque};
 use std::mem::size_of;
 use std::sync::{Arc, mpsc};
@@ -21,6 +19,7 @@ use std::time::{Duration, Instant};
 use horizon_conversation::AgentKind;
 use horizon_sync_protocol::ConversationSubscribe;
 
+use super::super::document_size::document_bytes;
 use super::{
     CONVERSATION_MIN_UPDATE_INTERVAL, ConversationPublisher, PanelConversationState, PanelHistoryState, SentFallback,
 };
@@ -169,7 +168,7 @@ impl PanelConversationState {
         self.older_history = PanelHistoryState::default();
         self.older_history.served = served;
 
-        let sizes: Vec<usize> = self.history.iter().map(|doc| size::document_bytes(doc)).collect();
+        let sizes: Vec<usize> = self.history.iter().map(|doc| document_bytes(doc)).collect();
         let mut bytes = size_of::<HeldPanel>() + self.scroll_tracker.retained_bytes() + sizes.iter().sum::<usize>();
         for size in &sizes[..sizes.len() - 1] {
             if bytes <= MAX_HELD_PANEL_BYTES {

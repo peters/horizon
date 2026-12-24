@@ -473,7 +473,7 @@ impl HorizonApp {
         changed
     }
 
-    pub(super) fn sync_visible_and_paged_mirrors(&mut self) {
+    pub(in crate::app) fn sync_visible_and_paged_mirrors(&mut self) {
         let Some(sub) = &self.sync.pub_sub.1 else { return };
         let (mut vis_in, mut pages, mut next_br, mut next_dev, mut next_convo) = (
             Vec::with_capacity(self.sync.panels.len()),

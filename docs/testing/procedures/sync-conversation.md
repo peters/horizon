@@ -209,6 +209,35 @@ the panel.
 
     Result: The two away devices and the home show the same reply one time.
 
+Do this part for `SYNC-197`. Use one away device and an agent panel in
+Conversation view with at least 600 turns.
+
+15. Run `cargo nextest run -p horizon-core -p horizon-ui -- off_screen back_on_screen`.
+
+    Result: All the tests pass. They cover the held cursor, the limits of time,
+    count and size, a new connection, and a panel that closed.
+16. On the away device, scroll up until one older page loads. Record the message
+    at the top of the view.
+17. Move the canvas until the panel is fully off the screen. Let the agent write
+    one reply. After 10 seconds, move the canvas back.
+
+    Result: The recorded message is at the top of the view immediately. The older
+    page does not load again. The terminal can show for one frame.
+18. Scroll to the end of the conversation.
+
+    Result: The new reply shows one time.
+19. Move the canvas until the panel is off the screen again. Clear the
+    conversation in the agent on the home workstation. After 10 seconds, move the
+    canvas back.
+
+    Result: The view shows the cleared conversation after the home answers. No
+    earlier message stays on the screen.
+20. Move the canvas until the panel is off the screen again. Disconnect the
+    network link for 5 seconds and connect it again. Then move the canvas back.
+
+    Result: The away device gets the complete document again, and the
+    conversation is correct.
+
 ### CONVO-SYNC-05: Capability off and fallback states
 
 1. On the home workstation, enter an alternate-screen program in the agent
