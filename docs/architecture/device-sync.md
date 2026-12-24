@@ -2754,6 +2754,13 @@ sends each line one time:
   position, a position after the end, and a new subscription. A client drops the
   lines of a panel that is not on its board. When the hub sends such a board, the
   next request for that panel also sets the position.
+- A request from line 0 with a window confirms only when no more than that window
+  is left to send. When more is left, it sets the position. A terminal starts a new
+  epoch when its size changes, and then sends its complete history. The live screen
+  of the new epoch goes out before the lines. A client that is near sees the screen
+  and asks for its window before the lines went out. The session does not know the
+  window before that request. If the request only confirmed, the client would get
+  all lines that the hub keeps, up to 256 KiB, and not only the last ones.
 
 The limits for a received frame and the wire format do not change. A client of an
 older version accepts the small batches, because a batch could always be small.
@@ -3324,7 +3331,7 @@ Run `cargo nextest run -p horizon-sync-protocol --test conversation_v1` and
 
 ### Small batches of a catch-up, and each line one time (`SYNC-189`)
 
-Run `cargo nextest run -p horizon-hub -E 'test(session::outbound::) + test(queue::) + test(a_long_history)'`.
+Run `cargo nextest run -p horizon-hub -E 'test(session::outbound::) + test(queue::) + test(a_long_history) + test(new_epoch)'`.
 
 - Normal case: `a_long_history_has_no_message_above_the_silence_limit_of_a_slow_link`
   subscribes to a panel with a history of 250 KiB in a real hub. Each line arrives
@@ -3337,6 +3344,15 @@ Run `cargo nextest run -p horizon-hub -E 'test(session::outbound::) + test(queue
   panels of 3 batches each.
 - One time: `a_client_that_asks_during_a_catch_up_gets_each_line_once` asks after
   each batch and counts the lines.
+- A window: `a_new_epoch_with_a_long_history_keeps_the_window_of_the_client` asks
+  before the first line of the new epoch goes out, and after the first lines.
+  `a_request_for_a_window_that_is_on_its_way_sends_no_line_again` is the opposite
+  case. In a real hub,
+  `a_new_epoch_sends_only_the_window_to_a_client_that_answers_at_once` and
+  `a_new_epoch_sends_only_the_window_to_a_client_that_answers_after_50_ms` give the
+  last 256 of 2,900 lines.
+  `a_new_epoch_sends_no_line_twice_to_a_client_that_answers_after_200_ms` answers
+  after the lines went out.
 - Failure and boundary cases: `a_client_that_lost_lines_gets_them_again` asks from
   the same, an earlier and a later position, and across an epoch.
   `a_panel_that_comes_back_to_the_board_gets_its_lines_again`,
