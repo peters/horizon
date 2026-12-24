@@ -3169,6 +3169,63 @@ link that stands still for longer than the limit in the middle of a message ends
 the session, and the message starts again. Each read has one more system call. The
 wire format does not change.
 
+### 41. A slow older page keeps its request (`SYNC-199`)
+
+An away device asks the home for one older page of a conversation
+(`SYNC-156`). It waited 15 seconds for the complete answer and then sent a new
+request. The hub keeps one request for each panel, so it dropped the rest of the
+first answer. The new request started the same page from its first byte. A page that
+needs more than 15 seconds thus never arrived, and the row that loads stayed on the
+screen. The copies that already waited at the hub still used the link.
+
+**Decision.** `ConversationHistorySubState`
+(`crates/horizon-core/src/sync/subscriber/conversation_history.rs`) has these rules:
+
+- Each accepted part of a page starts the answer time again.
+- When the answer time ends, the subscriber waits for the backoff of `SYNC-156`
+  (1 second, doubled for each attempt to at most 30 seconds). Then it sends a new
+  request. A late answer still counts until then.
+- After a request without an answer, the answer time doubles: 15, 30 and then 60
+  seconds. The connection keeps this time for the next pages of all panels. Without
+  this rule, a link that needs 25 seconds for each page would load each page two
+  times. A new connection starts with 15 seconds again.
+- Only the subscriber sends a request again. The view asks only for a panel that has
+  no request, so it cannot stop an answer that is on its way.
+- A part counts one time, in order, and only for the request that waits. A part of an
+  old request changes nothing.
+
+**A dead request.** A page has at most 16 parts. A request without an answer ends at
+most 90 seconds after its last accepted part: 60 seconds and a backoff of 30 seconds.
+It does not stop the live tail or the requests of other panels.
+
+A fixed answer time of 60 seconds was the alternative. It needs less code, and no page
+loads two times. But the home can lose a request, because the hub forgets the request
+when the connection of the home ends. A person would then wait 61 seconds in place of
+16 seconds, also on a fast link.
+
+**Numbers.** The link simulator had a real hub, a real away device and a stand-in home
+that answers at once. Each run asked for 6 pages for each panel, one after the other,
+for at most 10 minutes. Each row has 8 runs (seeds 1 through 8).
+
+| Link | Panels | Page | Pages, before | Requests, before | Pages, after | Requests, after | Time, after (median, worst) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `weak-cell` | 1 | 200 KiB | 48 of 48 | 48 | 48 of 48 | 48 | 60 s, 67 s |
+| `weak-cell` | 1 | 400 KiB | 0 of 48 | 320 | 48 of 48 | 56 | 140 s, 145 s |
+| `weak-cell` | 1 | 800 KiB | 0 of 48 | 320 | 48 of 48 | 64 | 316 s, 329 s |
+| `weak-cell` | 3 | 200 KiB | 8 of 144 | 968 | 144 of 144 | 187 | 229 s, 245 s |
+| `lossy-mobile` | 1 | 400 KiB | 41 of 48 | 201 | 48 of 48 | 54 | 92 s, 109 s |
+| `lossy-mobile` | 1 | 1600 KiB | 0 of 48 | 320 | 43 of 48 | 75 | 600 s, 600 s |
+| `lossy-mobile` | 3 | 800 KiB | 3 of 144 | 963 | 7 of 144 | 223 | 600 s, 600 s |
+
+**Limits.** The numbers come from the link simulator, not from a real network. When the
+first part of an answer needs more than about 60 seconds, the page can still fail to
+arrive. The hub sends one part of at most 512 KiB as one message, and the parts of other
+panels go out between them. The parts of an old request that wait at the hub also use
+the link. The last two rows of the table show this limit. The first page on a slow
+link can still go out two times, because the answer time grows only after a request
+without an answer. The answer time does not become shorter in the same connection. After
+a slow answer, a lost request is thus sent again later than on a new connection.
+
 ### 42. The live input line decides a model change (`SYNC-195`)
 
 The model command starts with Ctrl-U, which removes the text in the input line of
@@ -3983,6 +4040,26 @@ Run `cargo nextest run -p horizon-core -p horizon-ui -- live_line`.
   `live_line_is_current_until_its_terminal_shows_something_or_is_another_one`.
 - With a real Claude Code, do MODEL-06 of
   [the procedure](../testing/procedures/sync-agent-models.md).
+
+### A slow older page keeps its request (`SYNC-199`)
+
+Run `cargo nextest run -p horizon-core --lib -E 'test(slow_history::) + test(away_history_)'`.
+
+- Normal case: `sync_page_whose_parts_still_arrive_is_not_requested_again` gets the last
+  part 42 seconds after the request, with one request.
+  `sync_steady_slow_answer_loads_each_next_page_with_one_request` has answers that need
+  25 seconds. The first page needs two requests and each next page needs one. A new
+  connection starts with 15 seconds again.
+- `sync_late_page_still_counts_until_the_next_request` gives the answer during the
+  backoff. The page loads, and the view cannot send a request before that.
+- `sync_new_document_does_not_repeat_a_page_whose_parts_arrive` gives a new document
+  between two parts.
+- Failure and boundary cases: `sync_part_of_an_old_request_does_not_change_the_new_page`
+  mixes the parts of two requests. The old parts change neither the page nor the wait.
+  `sync_request_without_an_answer_ends_after_a_bounded_time` examines each wait up to 90
+  seconds, and a request that stops after one part.
+- For a slow link, do
+  [CONVO-LINK-10](../testing/procedures/sync-conversation-poor-link.md#510-convo-link-10-load-older-pages-on-a-slow-link).
 
 ### Browser scroll overlay and CSS viewport input mapping
 

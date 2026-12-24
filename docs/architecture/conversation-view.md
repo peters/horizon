@@ -2182,9 +2182,11 @@ the single S3 scroll-anchor path (`CONV-69`):
   person or a return to the bottom cancels the restore. If the coordinates
   change, `jump_to_latest()` shows the newest messages.
 - **Away retry rule.** On an away panel, a history request that the home
-  answers with `Unavailable` or `StaleEpoch`, or does not answer in 15 seconds,
-  stays alive in `SyncSubscriber`. The subscriber sends it again by itself
-  after a backoff of 1 second that doubles to at most 30 seconds, and the
+  answers with `Unavailable` or `StaleEpoch`, or does not answer in time, stays
+  alive in `SyncSubscriber`. The time is 15 seconds. It starts again with each
+  part of the page and is longer on a slow link
+  ([Device Sync decision 41](device-sync.md#41-a-slow-older-page-keeps-its-request-sync-199)).
+  The subscriber sends it again by itself after a backoff of 1 second that doubles to at most 30 seconds, and the
   panel shows `"Loading earlier messages…"` during that time. The view sends
   zero requests and zero repaint requests while it waits, and a temporary
   cause never ends the paging. A reconnect, a new stream epoch, a fallback and

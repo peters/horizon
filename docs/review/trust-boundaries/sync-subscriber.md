@@ -133,6 +133,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   it is complete. The size limit of a WebSocket frame also applies to a frame that
   is not complete. A byte counts one time, when `WsPoll::read` takes it from the
   socket. An error or the end of the connection does not count.
+- **A slow answer keeps one page request (`SYNC-199`).** A hub or a home that sends
+  the parts of an older page slowly keeps the request of that panel open. The limit
+  is the number of parts: a page has at most `16` ordered parts, each part counts one
+  time, and each wait is at most 90 seconds (60 seconds and the backoff). A part that
+  is not the next one of the request that waits starts no new wait. A hub that does
+  not answer can only raise the answer time to 60 seconds, and only for the current
+  connection. The request holds one place in the state of its own panel. It does not
+  stop the live tail or the requests of other panels.
 - **Configuration, credential handling, and transport bounds run before traffic.**
   `SyncSubscriberConfig::validate` checks the `ws://` hub URL, refuses
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`

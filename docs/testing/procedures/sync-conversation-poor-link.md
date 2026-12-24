@@ -16,7 +16,7 @@ This procedure proves that a mirrored conversation on an away device stays usabl
 
 ## 2. Applicability
 
-- Candidate: builds that change `crates/horizon-netsim/**`, `crates/horizon-sync-protocol/src/conversation/**`, `crates/horizon-hub/src/conversation/**`, `crates/horizon-hub/src/session.rs`, `crates/horizon-hub/src/session/**`, `crates/horizon-core/src/sync/conversation/**`, `crates/horizon-core/src/sync/subscriber/conversation.rs`, or `crates/horizon-core/src/sync/ws_poll.rs`.
+- Candidate: builds that change `crates/horizon-netsim/**`, `crates/horizon-sync-protocol/src/conversation/**`, `crates/horizon-hub/src/conversation/**`, `crates/horizon-hub/src/session.rs`, `crates/horizon-hub/src/session/**`, `crates/horizon-core/src/sync/conversation/**`, `crates/horizon-core/src/sync/subscriber/conversation.rs`, `crates/horizon-core/src/sync/subscriber/conversation_history.rs`, or `crates/horizon-core/src/sync/ws_poll.rs`.
 - Platforms: Linux and macOS.
 - This procedure does not test: TLS termination or tailnet ACL rules.
 
@@ -180,9 +180,35 @@ Do this task with a home on Linux. On macOS the order is the same, but the send 
 
    Result: The away device ends the session 25 seconds after the last byte. It connects again and matches the home.
 
+### 5.10 CONVO-LINK-10: Load older pages on a slow link
+
+1. Run the tests for an older page that arrives slowly:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core --lib -E 'test(slow_history::) + test(away_history_)'
+   ```
+
+   Result: All tests pass.
+
+2. Run the measurement. It has 56 simulated links at the same time and needs about 10 minutes. Use a computer that does no other work.
+
+   ```bash
+   cargo test --locked -p horizon-core --test sync -- --ignored --nocapture sync_older_pages_load_on_a_slow_link
+   ```
+
+   Result: The test passes and prints one table row for each scenario. All pages load in each scenario, except in the two rows `lossy-mobile` with 1600 KiB and `lossy-mobile` with 3 panels. These two rows are above the longest answer time. Record their numbers.
+
+3. Prepare a synthetic agent panel with a conversation of 3,000 or more lines. Connect an away device through `horizon-netsim --profile weak-cell --seed 1`. Scroll up in the conversation until the row for earlier messages shows.
+
+   Result: The older messages show. Each older message shows one time and in order.
+
+4. Scroll up again. While the row shows, stop the `horizon-netsim` process for 20 seconds with `kill -STOP <pid>`, and then continue it with `kill -CONT <pid>`.
+
+   Result: The older messages show without an action of the person.
+
 ## 6. Pass criteria
 
-- `CONVO-LINK-01` through `CONVO-LINK-09` pass.
+- `CONVO-LINK-01` through `CONVO-LINK-10` pass.
 - All `SYNC-01` through `SYNC-134` (and new conversation-link rows) remain `Pass`.
 - No private host names, IP addresses, or credentials appear in logs or reports.
 

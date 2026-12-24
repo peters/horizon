@@ -4,6 +4,10 @@
 //! outcome (`Unavailable`, `StaleEpoch`), with a page that cannot be applied, or with no answer
 //! stays alive: the subscriber sends it again after a bounded backoff, so a temporary cause never
 //! ends the paging and the view does not have to ask again.
+//!
+//! A new request replaces the old one at the hub, so the answer to the old one is lost. Thus a
+//! request waits longer while its parts arrive, and after a request without an answer the next
+//! ones wait longer.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -23,7 +27,12 @@ pub(super) const CONVERSATION_HISTORY_RETRY_INITIAL_BACKOFF: Duration = Duration
 /// cause stays, so this value is also the steady request rate of a panel that cannot be answered.
 pub(super) const CONVERSATION_HISTORY_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(30);
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS);
+/// How many times the answer time can double: 15, 30 and 60 seconds.
+const MAX_ANSWER_TIME_DOUBLINGS: u32 = 2;
+
+fn answer_time(doublings: u32) -> Duration {
+    Duration::from_secs(CONVERSATION_HISTORY_REQUEST_TIMEOUT_SECS << doublings.min(MAX_ANSWER_TIME_DOUBLINGS))
+}
 
 fn retry_backoff_for_attempt(attempt: u32) -> Duration {
     let shift = attempt.saturating_sub(1).min(16);
@@ -41,14 +50,28 @@ struct HistoryWait {
     attempts: u32,
     /// `true` while the newest request can still be answered; `false` during a retry backoff.
     awaiting_answer: bool,
-    /// The answer timeout while `awaiting_answer`, otherwise the end of the backoff.
+    /// Doublings of the answer time of this request.
+    doublings: u32,
+    /// When the next request goes out: at the end of the backoff, which follows the answer time
+    /// while `awaiting_answer`. Until then, a late answer still counts.
     due_at: Instant,
+}
+
+impl HistoryWait {
+    /// The request was sent, or a part of its answer arrived. A page has a limited number of parts
+    /// and each part counts one time, so a request cannot wait for ever.
+    fn wait_for_answer(&mut self, now: Instant) {
+        self.due_at = now + answer_time(self.doublings) + retry_backoff_for_attempt(self.attempts);
+    }
 }
 
 #[derive(Default)]
 pub(super) struct ConversationHistorySubState {
     supported: bool,
     next_request_id: u64,
+    /// Doublings of the answer time that this connection needs. Kept for the next pages, so a
+    /// steady slow link does not load each page two times.
+    doublings: u32,
     pending: VecDeque<ConversationHistoryRequest>,
     waits: HashMap<PanelKey, HistoryWait>,
 }
@@ -62,6 +85,7 @@ impl ConversationHistorySubState {
     /// request gets a new history generation, so the view asks again on the next connection.
     pub(super) fn reset(&mut self, supported: bool, states: &mut HashMap<PanelKey, RemoteConversationState>) {
         self.supported = supported;
+        self.doublings = 0;
         self.pending.clear();
         for (key, _) in self.waits.drain() {
             if let Some(state) = states.get_mut(&key) {
@@ -113,23 +137,15 @@ impl ConversationHistorySubState {
             .min()
     }
 
-    /// The view asks for one older page. Returns `false` while a request waits for its answer or
-    /// for the end of its backoff.
+    /// The view asks for one older page. Returns `false` while the panel has a request:
+    /// [`Self::take_outbound`] alone sends it again.
     pub(super) fn request(
         &mut self,
         key: &PanelKey,
         states: &mut HashMap<PanelKey, RemoteConversationState>,
         now: Instant,
     ) -> bool {
-        if !self.supported {
-            return false;
-        }
-        let attempts = match self.waits.get(key) {
-            Some(wait) if !wait.awaiting_answer || now < wait.due_at => return false,
-            Some(wait) => wait.attempts,
-            None => 0,
-        };
-        self.send(key, attempts, states, now)
+        self.supported && !self.waits.contains_key(key) && self.send(key, 0, states, now)
     }
 
     /// Queue one request built from the current panel state. Ends the episode when the state has
@@ -155,17 +171,17 @@ impl ConversationHistorySubState {
         };
         self.next_request_id = self.next_request_id.saturating_add(1).max(1);
         let request_id = self.next_request_id;
-        self.waits.insert(
-            key.clone(),
-            HistoryWait {
-                request_id,
-                stream_epoch,
-                before_line,
-                attempts: earlier_attempts.saturating_add(1),
-                awaiting_answer: true,
-                due_at: now + REQUEST_TIMEOUT,
-            },
-        );
+        let mut wait = HistoryWait {
+            request_id,
+            stream_epoch,
+            before_line,
+            attempts: earlier_attempts.saturating_add(1),
+            awaiting_answer: true,
+            doublings: self.doublings,
+            due_at: now,
+        };
+        wait.wait_for_answer(now);
+        self.waits.insert(key.clone(), wait);
         self.pending.push_back(ConversationHistoryRequest {
             node_id: key.0.clone(),
             panel_id: key.1.clone(),
@@ -177,7 +193,7 @@ impl ConversationHistorySubState {
         true
     }
 
-    /// Send again each request whose backoff or answer timeout ended, then drain the queue.
+    /// Send again each request whose backoff ended, then drain the queue.
     pub(super) fn take_outbound(
         &mut self,
         states: &mut HashMap<PanelKey, RemoteConversationState>,
@@ -186,12 +202,14 @@ impl ConversationHistorySubState {
         out: &mut Vec<EnvelopePayload>,
     ) {
         if self.supported {
-            let mut due: Vec<(PanelKey, u32)> = self
-                .waits
-                .iter()
-                .filter(|(_, wait)| now >= wait.due_at)
-                .map(|(key, wait)| (key.clone(), wait.attempts))
-                .collect();
+            let mut due = Vec::new();
+            for (key, wait) in self.waits.iter().filter(|(_, wait)| now >= wait.due_at) {
+                if wait.awaiting_answer {
+                    let longer = wait.doublings.saturating_add(1).min(MAX_ANSWER_TIME_DOUBLINGS);
+                    self.doublings = self.doublings.max(longer);
+                }
+                due.push((key.clone(), wait.attempts));
+            }
             due.sort();
             for (key, attempts) in due {
                 self.send(&key, attempts, states, now);
@@ -226,7 +244,7 @@ impl ConversationHistorySubState {
             return;
         };
         match state.apply_history_page(msg) {
-            Ok(None) => {}
+            Ok(None) => wait.wait_for_answer(now),
             Ok(Some(ConversationHistoryOutcome::Ok | ConversationHistoryOutcome::NoMoreHistory)) => {
                 self.waits.remove(&key);
             }
