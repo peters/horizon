@@ -1,5 +1,7 @@
 //! The copy shortcut and a transcript selection while the composer field has
-//! keyboard focus (CONV-20, CONV-29).
+//! keyboard focus (CONV-20, CONV-29, CONV-257).
+
+mod scrolled_away;
 
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use horizon_core::{PanelKind, PanelView};
@@ -31,6 +33,16 @@ fn pointer_button(pos: Pos2, pressed: bool) -> Event {
         pressed,
         modifiers: Modifiers::NONE,
     }
+}
+
+/// The rectangle of a painted text and its clip rectangle, both on the screen.
+fn find_clipped_text(output: &egui::FullOutput, needle: &str) -> Option<(egui::Rect, egui::Rect)> {
+    output.shapes.iter().find_map(|clipped| match &clipped.shape {
+        egui::Shape::Text(text) if text.galley.text().contains(needle) => {
+            Some((text.visual_bounding_rect(), clipped.clip_rect))
+        }
+        _ => None,
+    })
 }
 
 #[test]

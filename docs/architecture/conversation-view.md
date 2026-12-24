@@ -3483,6 +3483,22 @@ The conversation view has a text field below the conversation.
   text clears the selection. The check is
   `copy_shortcut_copies_transcript_selection_and_writes_nothing_while_composer_has_focus`
   and step CV-26 of the procedure.
+- A selection that goes out of sight keeps the copy shortcut away from the
+  agent (`CONV-257`). egui drops a selection when the text at one of its ends
+  is not painted, for example after a scroll or when new text moves it up. The
+  person did not end that selection. On Linux the next `Ctrl+C` is then a copy
+  that finds no text, not a request to stop the agent. Horizon thus remembers
+  that the person selected text, and it writes zero bytes for each copy
+  shortcut until the person ends the selection. A press of the primary button,
+  `Esc`, typed text, a paste or `Enter` ends it, also when the composer handles
+  that key. After egui dropped the selection, a press of another button also
+  ends it. While the selected text stays in view, the shortcut still copies it.
+  A drag, a double click, a triple click or a click with `Shift` starts the
+  rule, always with the primary button. A drag with another button does not
+  start it, because it can leave an old selection in place. A plain click does
+  not start it, so `Ctrl+C` stays an interrupt when no text was selected. Limits: the shortcut copies nothing after the text is out of sight,
+  and one window has one such memory for all its panels. The checks are the
+  tests in `copy_selection::scrolled_away` and step CV-257 of the procedure.
 - While the composer of a focused agent panel has focus and the Horizon window
   is focused, Horizon reports the panel terminal as focused once on focus
   entry and emits zero repeated `ESC[O` / `ESC[I` focus bytes across frames.

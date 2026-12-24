@@ -4327,6 +4327,28 @@ board for the run before and the run after.
      Result: the `Bash` call shows `cd $(git rev-parse --show-toplevel)` and
      also `cargo test --workspace`. The `Measure` call, which has a name that
      Horizon does not know, is a tool call with its result.
+- **CV-257** Check the copy shortcut after selected text went out of sight
+  (`CONV-257`). Use Linux and a test receiver that records its input bytes.
+  Use a synthetic reply of 60 short paragraphs, and keep the agent at work.
+
+  1. Click the empty composer field and scroll to the top of the reply.
+  2. Drag across the first paragraph. Then turn the wheel until that paragraph
+     is far out of sight.
+  3. Press `Ctrl+C` two times.
+     Result: the receiver gets zero bytes and the agent continues its work.
+  4. Scroll to the end. Drag across the last paragraph.
+  5. Let the receiver print 12 more paragraphs. Then press `Ctrl+C`.
+     Result: the receiver gets zero bytes.
+  6. Click the empty composer field and press `Ctrl+C`.
+     Result: the receiver gets one `Ctrl+C` byte (`0x03`).
+  7. Click one word in the reply, but do not select it. Scroll far away and
+     press `Ctrl+C`.
+     Result: the receiver gets one `Ctrl+C` byte.
+  8. Scroll to the end and drag across the last paragraph. Type a short prompt
+     and press `Enter`.
+  9. Drag across the reply with the middle button. Let the receiver print
+     60 more paragraphs. Then press `Ctrl+C`.
+     Result: the receiver gets one `Ctrl+C` byte.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`

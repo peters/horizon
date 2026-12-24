@@ -14,11 +14,12 @@ use horizon_core::{
 };
 
 use super::card_space::key_needs_shown_composer;
+use super::copy_owner::owns_copy_shortcut;
 use super::input::{
     ComposerFrameEvent, active_prompt_suggestion, collect_composer_frame_events, consume_copy_event, consume_key_event,
     consume_leading_whitespace_events, consume_one_key_event, consume_one_text_event, consume_text_event,
-    cursor_line_flags, has_text_selection, has_transcript_selection, insert_newline_at_cursor,
-    is_plain_ctrl_c_modifiers, map_egui_key, set_cursor_to_end,
+    cursor_line_flags, has_text_selection, insert_newline_at_cursor, is_plain_ctrl_c_modifiers, map_egui_key,
+    set_cursor_to_end,
 };
 use super::prompt_card::permission_option_for_key;
 use super::{
@@ -353,7 +354,7 @@ fn handle_plain_ctrl_c_copy(
 ) {
     // A selection owns the copy shortcut. The event stays in the frame so
     // that egui copies the selected text, and the agent gets no interrupt.
-    if frame_ctx.selection_active || has_transcript_selection(ctx) {
+    if frame_ctx.selection_active || owns_copy_shortcut(ctx) {
         return;
     }
     let key_input = KeyInput {

@@ -32,6 +32,7 @@ mod attachments;
 mod card_space;
 mod card_text;
 mod choice_confirm;
+pub(crate) mod copy_owner;
 pub(crate) mod delivery;
 mod drops;
 pub(crate) mod enter_order;
