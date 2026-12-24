@@ -30,6 +30,19 @@ fn working_group(summary: &str, file: &str) -> Vec<String> {
     ]
 }
 
+/// The summary row of a working group in each frame that Claude Code paints
+/// while the marker blinks: the glyph, and the forms of the blank frame.
+fn blink_frames(summary: &str) -> [String; 5] {
+    let row = format!("{summary}… {MUTED}{HINT}\x1b[39m");
+    [
+        format!("{MUTED}● \x1b[39m{row}"),
+        format!("{MUTED}●\x1b[39m {row}"),
+        format!("{MUTED} \x1b[39m {row}"),
+        format!(" {MUTED} \x1b[39m{row}"),
+        format!("  {row}"),
+    ]
+}
+
 fn screen(parts: &[Vec<String>]) -> TerminalLines {
     let mut lines = vec![PROMPT.to_owned(), String::new()];
     lines.extend(parts.iter().flatten().cloned());
@@ -78,6 +91,43 @@ fn file_of_the_moment_below_a_working_group_makes_no_picture() {
         let working = screen(&[tool("Bash", "ls notes", "tide.md"), working_group(summary, file)]);
         assert_eq!(read(&working), [], "{summary}: {file}");
     }
+}
+
+#[test]
+fn blinking_marker_below_a_tool_result_keeps_the_picture_away() {
+    let file = format!("  {MUTED}⎿  /home/demo/out/tide.png\x1b[39m");
+    for summary in ["Reading 1 file", "Reading \x1b[1m1 \x1b[0mfile"] {
+        let [first, others @ ..] = blink_frames(summary).map(|row| {
+            let input = screen(&[
+                tool("Bash", "ls notes", "tide.md"),
+                vec![row, file.clone(), String::new()],
+            ]);
+            assert_eq!(read(&input), []);
+            build(AgentKind::Claude, &input, None).blocks
+        });
+        for (frame, blocks) in others.into_iter().enumerate() {
+            assert_eq!(blocks, first, "{summary}: frame {frame}");
+        }
+    }
+}
+
+#[test]
+fn result_text_with_the_words_of_a_group_stays_in_the_result() {
+    let call = tool("Bash", "cat log", "Wrote out/tide.png");
+    let calls = |row: String| {
+        let mut part = call.clone();
+        part.insert(2, row);
+        build(AgentKind::Claude, &screen(&[part]), None)
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.body {
+                BlockBody::ToolRun(calls) => Some(calls.len()),
+                _ => None,
+            })
+            .sum::<usize>()
+    };
+    assert_eq!(calls(format!("     Reading 1 file… {MUTED}{HINT}\x1b[39m")), 1);
+    assert_eq!(calls(format!("  Reading 1 file… {HINT}")), 1);
 }
 
 #[test]

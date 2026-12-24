@@ -2384,7 +2384,13 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   moment below the summary row (`Reading 2 files…`), and removes that line
   after a moment. The reader made a picture from the line. The document now
   makes no picture from a tool group whose verb says that it still works. The
-  line stays in the result text of the call. Second, the block with the
+  line stays in the result text of the call. This rule must know the summary
+  row in each frame of its blinking marker. Below a tool result, the reader did
+  not know the row in the blank frame. The line with the file then became a
+  part of the call above, and the picture came and went with the marker. The
+  reader now takes a row with an indent of two spaces and a muted key hint as
+  the row of the group (`reader/claude/collapsed_row.rs`). A row of a result
+  has a deeper indent and stays in the result. Second, the block with the
   pictures of a tool run had the line of the last call of the run as its id.
   Each new call changed the id, and a client loaded the picture again. The id
   is now the line of the call that names the first picture. If that call opens
@@ -2406,7 +2412,7 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   (`reader/claude/tool_paint.rs`, `CONV-149`).** The marker of a reply has the
   color of reply text. The marker of a tool is muted while the tool waits or
   runs, and it blinks. In the blank frame the program paints a muted space in
-  the first column. A continuation row of a reply starts with unpainted spaces.
+  the first or the second column. A continuation row of a reply starts with unpainted spaces.
   The reader used the words of the row and the block above it. Thus one row
   changed between a tool call, reply text and a preview row while the agent
   worked, and the content below it moved. The reader now puts the marker back
@@ -4688,7 +4694,13 @@ the line below the working row, also in a shell command and after `Wrote `.
 `working_group_keeps_the_picture_of_the_call_before_it` and
 `picture_keeps_its_block_while_the_tool_run_grows` check that a picture of an
 earlier call keeps its block id and its position while more calls come, also
-when a later call adds a second picture. Boundary case:
+when a later call adds a second picture.
+`blinking_marker_below_a_tool_result_keeps_the_picture_away` checks that five
+paints of the working row, with the marker glyph and in the blank frame, give
+the same blocks and no picture. Boundary cases:
+`result_text_with_the_words_of_a_group_stays_in_the_result` checks that a
+result row with a deeper indent, and a row without a muted key hint, add no
+call.
 `completed_read_call_keeps_its_picture` checks that an expanded `Read` call
 still shows its picture. Each check compares the full, the incremental and the
 paged build.

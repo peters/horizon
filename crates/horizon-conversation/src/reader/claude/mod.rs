@@ -48,7 +48,7 @@ use crate::reader::{OpenReply, ParseWindow};
 pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index, promote_indented_tool_calls};
 pub(crate) use collapsed_row::is_working_group_verb;
-use collapsed_row::promote_collapsed_tool_row;
+use collapsed_row::{is_program_row_below_result, promote_collapsed_tool_row};
 pub(crate) use earlier_form::ends_earlier_form;
 use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
@@ -610,7 +610,8 @@ impl ClaudeParserState {
         let colors = ctx.colors;
         if !is_wrapped
             && (!self.active.as_ref().is_some_and(ActiveBlock::is_result)
-                || activity_row::has_activity_paint(terminal_line))
+                || activity_row::has_activity_paint(terminal_line)
+                || is_program_row_below_result(plain, terminal_line))
             && let Some((name, arg)) = collapsed_tool(plain)
         {
             self.flush();

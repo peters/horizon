@@ -4145,6 +4145,21 @@ board for the run before and the run after.
   6. Send a message that starts with `Planning: notes.md`.
      Result: Conversation shows the full message.
 
+- **CV-184** Check that a picture does not come and go while Claude Code works
+  (`CONV-184`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_tool_pictures`.
+     Result: all tests pass.
+  2. Put two generic pictures, `a.png` and `b.png`, in a test folder. In an
+     isolated test panel, start Claude Code in a different folder and give it
+     access to the test folder.
+  3. Ask it to run `sleep 5` and to read `a.png` with its full path in the same
+     step, then to run `sleep 5` two times, and then to read `b.png`.
+     Result: the terminal shows `Reading 1 file…` with a marker that blinks and
+     the path below it.
+  4. Look at Conversation until the agent is done.
+     Result: no picture comes and goes. The number of tool calls does not
+     become smaller, and the content does not move up and down with the marker.
+
 - **CV-185** Check the notice of a long background command (`CONV-185`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test program_notices`.
      Result: all tests pass.
