@@ -90,7 +90,9 @@ pub(super) fn run_idle_step(
     clock: &mut f64,
     viewport_focused: bool,
 ) -> Duration {
-    *clock += 0.25;
+    // The frames that wait for a worker also move the time of egui. Never set it back: an
+    // animation with a start in the future does not end.
+    *clock = clock.max(ctx.input(|i| i.time)) + 0.25;
     let mut input = raw_input(VIEWPORT, None);
     input.time = Some(*clock);
     input.focused = viewport_focused;
@@ -99,6 +101,11 @@ pub(super) fn run_idle_step(
     out.viewport_output
         .get(&egui::ViewportId::ROOT)
         .map_or(Duration::MAX, |vp| vp.repaint_delay)
+}
+
+pub(super) fn hold_image_clock(app: &mut HorizonApp, panel_id: PanelId) {
+    let caches = &mut app.panel_render_caches.conversation_image_caches;
+    caches.get_mut(&panel_id).expect("picture cache").hold_clock();
 }
 
 pub(super) fn assert_list_above_composer(app: &HorizonApp, panel_id: PanelId, context: &str) {

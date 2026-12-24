@@ -891,7 +891,7 @@ fn pump_panel_images_until(
 #[test]
 fn picture_placeholder_settles_to_zero_idle_repaints_through_shared_settle_helpers() {
     use super::focus_height::{
-        assert_idle_steps_quiet, quiet_conversation_app, run_idle_step, wait_for_panels_settled,
+        assert_idle_steps_quiet, hold_image_clock, quiet_conversation_app, run_idle_step, wait_for_panels_settled,
     };
     use horizon_conversation::AssetRef;
 
@@ -905,6 +905,7 @@ fn picture_placeholder_settles_to_zero_idle_repaints_through_shared_settle_helpe
         [760.0, 640.0],
     );
     wait_for_panels_settled(&ctx, &mut app, &[panel_id]);
+    hold_image_clock(&mut app, panel_id);
 
     let doc = app
         .board

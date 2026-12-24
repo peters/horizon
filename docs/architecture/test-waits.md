@@ -23,6 +23,13 @@ random on a slow machine, although the application is correct.
   arrives. The line end of a prompt is a separate, later write.
 - A limit of two seconds for a group of frames measures the load of the
   computer, not a frame that waits for a lock.
+- A test of a quiet view gives each frame a synthetic time, 0.25 seconds after
+  the last one. Other parts of the application use the real clock. A missing
+  picture is probed again after 2, 4, 8 and 16 real seconds. On a slow computer
+  the 30 quiet frames take longer than that, and the probe wakes the view.
+- The frames that wait for a worker move the time of egui by 1/60 second each.
+  On a slow computer they pass the synthetic time of the test. The next quiet
+  frame then set the time back, and an animation did not end.
 
 ## Decision
 
@@ -40,6 +47,11 @@ a wakeup from another value that the program shows first.
 - For a view that must be quiet, first wait for each result that can still
   change it. For a movement on the clock of the frames, run frames for longer
   than the movement.
+- Do not mix two clocks. Hold the real clock of a retry when the frames have a
+  synthetic time, and never set the time of egui back. The retry rule has its own
+  tests with its own clock.
+- A limit for the start of the application only stops a test that hangs. Make it
+  much longer than the start takes on a busy computer.
 - To prove that a frame does not wait for a lock, hold the lock for much longer
   than all frames can take, and examine that it is still held after them.
 - For the number of wakeups, wait until the worker is idle, then examine the
@@ -64,5 +76,8 @@ sends a wakeup.
 | Normal case, probe and clone in a fixed order | The probe finds a free folder and the clone completes. | `cargo nextest run -p horizon-core -- sync_repo_clone_publisher_wire_roundtrip_probe_start_and_done` |
 | Boundary case, a slow probe: for this check only, add a sleep of 300 ms before `check_destination` in `run_probe_worker` | The test passes. | the same command |
 | Normal case, a view that must be quiet, and a prompt with its line end | All tests pass. | `cargo nextest run -p horizon-ui -- twelve_queued_pictures_settle sync_home_mode_contended_lock copy_shortcut_interrupts_after_a_prompt_sent` |
+| Normal case, a missing picture and a narrower panel | All tests pass. | `cargo nextest run -p horizon-ui -- picture_placeholder_settles scroll_anchor_transitions_settle` |
+| Boundary case, quiet frames that take 9 seconds: for this check only, add a sleep of 300 ms at the start of `run_idle_step` | All tests pass. | the same command |
+| Boundary case, a long wait for a worker: for this check only, run 120 more frames at the end of `wait_for_panels_settled` | All tests pass. | the same command |
 | Boundary case, a busy computer: run the full group of tests while 350 busy loops run | All tests pass. | `cargo nextest run -p horizon-ui -j 32 -- conversation_composer_tests` |
 | Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |

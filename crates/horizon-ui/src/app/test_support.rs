@@ -135,6 +135,10 @@ pub(in crate::app) fn enter_idle_rest(app: &mut HorizonApp) {
     app.frame_stats = FrameStats::default();
 }
 
+/// Stops a test that hangs. It is no measure of speed: on a busy computer one frame can take
+/// some hundred milliseconds, and the workers wait for a free processor too.
+const SETTLE_LIMIT: Duration = Duration::from_secs(180);
+
 /// Pumps frames via `step_frame` until every startup background worker on `app`
 /// and every conversation panel in `conversation_panels` has settled, including
 /// trailing `ConversationWorker` and `AttentionState` repaint hooks and queued
@@ -144,7 +148,7 @@ pub(in crate::app) fn settle_startup_background_work(
     conversation_panels: &[PanelId],
     mut step_frame: impl FnMut(&mut HorizonApp),
 ) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + SETTLE_LIMIT;
     let mut gate_checked_at_settings_req: Option<u64> = None;
     loop {
         step_frame(app);
