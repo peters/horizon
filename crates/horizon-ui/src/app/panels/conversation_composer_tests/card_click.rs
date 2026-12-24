@@ -12,6 +12,7 @@ use super::{
     CapturedWrites, HorizonApp, IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, click_at, find_text_rect,
     frame, key_press, key_release, take_writes, wait_for_doc,
 };
+use crate::conversation_view::selection::has_selected_text;
 
 const QUESTION: &str = "Which storage backend";
 const TRANSCRIPT: &str = "I have two short questions";
@@ -163,8 +164,7 @@ fn a_text_selection_that_ends_on_the_card_stays() {
     let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(to)]);
     let _ = frame(&ctx, &mut app, vec![button(to, false)]);
     let _ = frame(&ctx, &mut app, Vec::new());
-    let selection = ctx.plugin::<egui::text_selection::LabelSelectionState>();
-    assert!(selection.lock().has_selection());
+    assert!(has_selected_text(&ctx));
     assert!(take_writes(&writes).is_empty());
 }
 
