@@ -58,6 +58,17 @@ pub(crate) fn is_working_group_verb(name: &str) -> bool {
     name.ends_with("ing") && COLLAPSED_TOOL_VERBS.contains(&name)
 }
 
+/// Return `true` for a collapsed row without the glyph that is not a row of the
+/// tool result above it: a result row has a deeper indent, and the program
+/// gives the key hint the muted color.
+#[must_use]
+pub(super) fn is_program_row_below_result(plain: &str, terminal_line: &TerminalLine) -> bool {
+    plain
+        .strip_prefix("  ")
+        .is_some_and(|rest| !rest.starts_with([' ', '⎿']))
+        && has_muted_hint(plain, terminal_line)
+}
+
 /// Return `true` when the marker glyph or the complete key hint is muted.
 /// Claude Code gives the text of a reply and its marker the prose color.
 fn has_program_row_style(plain: &str, terminal_line: &TerminalLine) -> bool {
@@ -67,9 +78,14 @@ fn has_program_row_style(plain: &str, terminal_line: &TerminalLine) -> bool {
     if run_at_byte(terminal_line, 0).is_some_and(|run| is_muted_fg(run.fg, run.attributes)) {
         return true;
     }
-    plain.rfind(EXPAND_HINT).is_some_and(|hint_start| {
-        all_visible_runs_match(terminal_line, hint_start, hint_start + EXPAND_HINT.len(), |run| {
-            is_muted_fg(run.fg, run.attributes)
+    has_muted_hint(plain, terminal_line)
+}
+
+fn has_muted_hint(plain: &str, terminal_line: &TerminalLine) -> bool {
+    terminal_line.has_ansi()
+        && plain.rfind(EXPAND_HINT).is_some_and(|hint_start| {
+            all_visible_runs_match(terminal_line, hint_start, hint_start + EXPAND_HINT.len(), |run| {
+                is_muted_fg(run.fg, run.attributes)
+            })
         })
-    })
 }

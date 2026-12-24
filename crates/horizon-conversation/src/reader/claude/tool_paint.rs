@@ -2,9 +2,9 @@
 //!
 //! The marker of a reply has the color of reply text. The marker of a tool is
 //! muted while the tool waits or runs, and has a hue after it. While a tool
-//! runs, the marker blinks: in the blank frame a painted space is in the first
-//! column. A continuation row of a reply starts with unpainted spaces, so the
-//! painted space is the proof of a tool row.
+//! runs, the marker blinks: in the blank frame a painted space is in the first or
+//! the second column. A continuation row of a reply starts with unpainted
+//! spaces, so the painted space is the proof of a tool row.
 
 use super::history::{all_visible_runs_match, is_claude_accent_fg, is_muted_fg, run_at_byte};
 use crate::reader::common::parse_tool_call;
@@ -51,10 +51,10 @@ fn is_blank_marker_frame(line: &TerminalLine) -> bool {
         return false;
     };
     !rest.starts_with(' ')
-        && run_at_byte(line, 0).is_some_and(|run| {
-            (run.start, run.end) == (0, 1)
-                && run.bg == TerminalColor::DefaultBackground
-                && is_muted_fg(run.fg, run.attributes)
+        && [0, 1].into_iter().any(|column| {
+            run_at_byte(line, column).is_some_and(|run| {
+                run.end <= 2 && run.bg == TerminalColor::DefaultBackground && is_muted_fg(run.fg, run.attributes)
+            })
         })
 }
 
