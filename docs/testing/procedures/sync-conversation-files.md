@@ -193,9 +193,10 @@ transfer of such a file from a home to an away device.
    cargo nextest run --locked -p horizon-core -- sync_file_part
    ```
 
-   Result: Twelve tests run and all pass. They show a slow link, a small file, a
+   Result: 13 tests run and all pass. They show a slow link, a small file, a
    fast link with a long delay, one slow chunk, repeated failed tries, the limit
-   of 1,024 chunks, the time limit and large messages at the same time.
+   of 1,024 chunks, the time limit, and large messages and a large change in parts
+   at the same time.
 
 2. Do steps 3 to 6 on a task-owned isolated desktop, with a home and an away
    device that have private state. Follow
@@ -226,7 +227,7 @@ transfer of such a file from a home to an away device.
 
 - Each test of task 5.1 to task 5.8 passes.
 - The six tests of task 5.1, the 14 tests of task 5.3, the 24 tests
-  (25 on macOS) of task 5.7, and the 12 tests of task 5.8 are in the output.
+  (25 on macOS) of task 5.7, and the 13 tests of task 5.8 are in the output.
 - In task 5.8, each file is complete and equal to the file on the home.
 
 ## 7. Cleanup

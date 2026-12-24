@@ -799,14 +799,24 @@ home`) only when `features.conversation_view` is enabled.
   `MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL` (`64`) (returning
   `ConversationFallback::Unavailable` above either cap and releasing counts on
   unsubscribe, panel close, and session reset). Each subscribed panel retains at
-  most `MAX_CONVERSATION_REVISION_HISTORY` (`16`) recent document revisions in
-  RAM and emits at most `MAX_CONVERSATION_UPDATES_PER_SEC` (`10`) updates per
+  most `MAX_CONVERSATION_REVISION_HISTORY` (`16`) recent documents, where the
+  old document of a change in parts also counts, and at most
+  `MAX_REVISION_HISTORY_BYTES` (16 MiB, the newest change always stays) in RAM.
+  It emits at most `MAX_CONVERSATION_UPDATES_PER_SEC` (`10`) updates per
   second per `(panel, subscriber)` with newest-state coalescing, round-robin
   panel order, fallbacks emitted ahead of data frames, and immediate full
   document replies to `ConversationResync`. A subscribe that names the current
   revision gets one new revision with no blocks. This answer obeys the same rate
   limit, so repeated subscribes cannot push the revisions of another subscriber
   out of the history.
+- **A large change in parts (`SYNC-203`).** A change of more than 8 KiB goes as
+  some deltas in one step. They count as one update and as one entry of the
+  history, and together they are not larger than one delta can be plus the
+  repeated fields of each part. A subscriber can name each part as its cursor or in
+  a picture or file request. The home makes the document of that part again from
+  the change that it holds. It has only blocks that the subscriber already got or
+  that go to it in that change, and the list of sent files of the two documents.
+  A cursor that names a part does not add an entry when the document is the same.
 - **Untrusted subscribes held before the first catalog.** Each
   `ConversationSubscribe` from an away device is untrusted input. Before the
   home publishes its first catalog, `handle_conversation_subscribe` holds valid

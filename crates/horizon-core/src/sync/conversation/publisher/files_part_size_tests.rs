@@ -37,6 +37,17 @@ fn live_terminal(dir: &Path) -> Terminal {
     .expect("spawn test terminal")
 }
 
+fn text_block(line: u64, text: &str) -> Block {
+    Block {
+        id: BlockId::new(line),
+        body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+            text: text.to_owned(),
+            style: InlineStyle::NONE,
+            link: None,
+        }])]),
+    }
+}
+
 impl Transfer {
     fn start(text: &str) -> Self {
         let tmp = TempDir::new().expect("tempdir");
@@ -51,14 +62,7 @@ impl Transfer {
             vec![AssetRef::new("large.bin")],
         );
         let mut doc = (*sent_file).clone();
-        doc.blocks.push(Block {
-            id: BlockId::new(11),
-            body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
-                text: text.to_owned(),
-                style: InlineStyle::NONE,
-                link: None,
-            }])]),
-        });
+        doc.blocks.push(text_block(11, text));
         let (mut publisher, epoch) = make_publisher_with_doc(&home, 256 * KIB, vec![Arc::new(doc)]);
 
         let terminal = live_terminal(&work);
@@ -83,6 +87,12 @@ impl Transfer {
             _terminal: terminal,
             _home: tmp,
         }
+    }
+
+    /// The messages of one step of the publisher.
+    fn step(&mut self) -> Vec<EnvelopePayload> {
+        let wake: RepaintHook = Arc::new(|| {});
+        self.publisher.step(NODE, &[&self.registration], &wake, self.now).0
     }
 
     /// Acknowledge the part in flight after `elapsed`. Returns the size of the next part.
@@ -130,16 +140,35 @@ fn sync_file_parts_do_not_use_the_time_beside_a_large_document_of_the_same_subsc
 
     let panel = transfer.publisher.panels.get_mut(PANEL).expect("panel");
     panel.subscribers.get_mut(&SUB).expect("subscriber").needs_full = true;
-    let wake: RepaintHook = Arc::new(|| {});
-    let (sent, _) = transfer
-        .publisher
-        .step(NODE, &[&transfer.registration], &wake, transfer.now);
+    let sent = transfer.step();
     assert!(
         sent.iter().any(|p| matches!(p, EnvelopePayload::ConversationFull(_))),
         "the step must send the document"
     );
 
     // The part in flight and the next part change nothing. The part after them counts again.
+    assert_eq!(transfer.ack_after(Duration::from_secs(5)), 128 * KIB);
+    assert_eq!(transfer.ack_after(Duration::from_secs(5)), 128 * KIB);
+    assert_eq!(transfer.ack_after(quick), 256 * KIB);
+}
+
+#[test]
+fn sync_file_parts_do_not_use_the_time_beside_a_large_change_in_parts() {
+    let quick = Duration::from_millis(300);
+    let mut transfer = Transfer::start("short");
+    transfer.step();
+    assert_eq!(transfer.ack_after(quick), 128 * KIB);
+
+    let panel = transfer.publisher.panels.get_mut(PANEL).expect("panel");
+    let mut doc = (**panel.current_doc.as_ref().expect("document")).clone();
+    doc.revision += 1;
+    doc.blocks
+        .extend((12..36).map(|line| text_block(line, &"text ".repeat(KIB / 5))));
+    panel.record_source_document(Arc::new(doc), None, None);
+    let sent = transfer.step();
+    assert!(sent.len() > 1, "the change must go in parts");
+    assert!(sent.iter().all(|part| part.encoded_len() < 16 * KIB));
+
     assert_eq!(transfer.ack_after(Duration::from_secs(5)), 128 * KIB);
     assert_eq!(transfer.ack_after(Duration::from_secs(5)), 128 * KIB);
     assert_eq!(transfer.ack_after(quick), 256 * KIB);

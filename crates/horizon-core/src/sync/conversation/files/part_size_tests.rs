@@ -4,7 +4,7 @@ use horizon_sync_protocol::{ConversationDelta, ConversationFileChunk, Conversati
 
 use super::{
     FIRST_PART_BYTES, LARGE_MESSAGE_BYTES, MAX_CONVERSATION_FILE_CHUNK_BYTES, MAX_CONVERSATION_FILE_CHUNKS, PartSize,
-    is_late, large_message_subscriber,
+    is_late, large_message_subscribers,
 };
 
 const KIB: usize = 1024;
@@ -210,27 +210,34 @@ fn sync_file_part_size_does_not_use_the_time_of_a_disturbed_part() {
 
 #[test]
 fn sync_file_part_size_counts_only_large_conversation_messages_with_a_subscriber() {
-    let picture = |bytes: usize| {
+    let subscribers = |sent: &[EnvelopePayload]| -> Vec<u64> { large_message_subscribers(sent).collect() };
+    let picture = |subscriber_id: u64, bytes: usize| {
         EnvelopePayload::ConversationPictureChunk(ConversationPictureChunk {
-            subscriber_id: 7,
+            subscriber_id,
             data: vec![0; bytes],
             ..Default::default()
         })
     };
-    assert_eq!(large_message_subscriber(&picture(LARGE_MESSAGE_BYTES)), Some(7));
-    assert_eq!(large_message_subscriber(&picture(LARGE_MESSAGE_BYTES / 2)), None);
+    assert_eq!(subscribers(&[picture(7, LARGE_MESSAGE_BYTES)]), [7]);
+    // Several small messages of one step count together, but only those to the same subscriber.
+    let half = LARGE_MESSAGE_BYTES / 2;
+    assert!(subscribers(&[picture(7, half)]).is_empty());
+    assert_eq!(
+        subscribers(&[picture(7, half), picture(8, half), picture(7, half)]),
+        [7]
+    );
 
     let delta = EnvelopePayload::ConversationDelta(ConversationDelta {
         subscriber_id: 7,
         queued_previews: vec!["x".repeat(LARGE_MESSAGE_BYTES)],
         ..Default::default()
     });
-    assert_eq!(large_message_subscriber(&delta), Some(7));
+    assert_eq!(subscribers(&[delta]), [7]);
 
     let other_file = EnvelopePayload::ConversationFileChunk(ConversationFileChunk {
         subscriber_id: 7,
         data: vec![0; LARGE_MESSAGE_BYTES],
         ..Default::default()
     });
-    assert_eq!(large_message_subscriber(&other_file), None);
+    assert!(subscribers(&[other_file]).is_empty());
 }

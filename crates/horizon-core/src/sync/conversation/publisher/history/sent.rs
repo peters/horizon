@@ -169,17 +169,18 @@ impl PanelConversationState {
             .current_doc
             .as_ref()
             .filter(|d| d.revision == revision)
-            .or_else(|| self.find_history(revision))?;
+            .cloned()
+            .or_else(|| self.history.find(revision))?;
         if revision_doc.blocks.first().is_none_or(|first| line >= first.id.line()) {
             return Some(EmbedDocument {
-                document: Arc::clone(revision_doc),
+                document: revision_doc,
                 attachment_only: false,
             });
         }
         let sub = self.subscribers.get(&subscriber)?;
-        if !sub.history_bases.contains(&revision)
+        if !sub.history_bases.contains(&self.history.end_of_change(revision))
             || sub.last_sent_fallback.is_some()
-            || !self.tail_extent.effective_for_doc(revision_doc).has_more_above
+            || !self.tail_extent.effective_for_doc(&revision_doc).has_more_above
             || self.older_history.feed != SourceFeed::Live
         {
             return None;

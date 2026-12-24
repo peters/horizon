@@ -53,6 +53,24 @@ impl ConversationPublisher {
         self.panels.get(panel_id).map(|st| st.published_revision)
     }
 
+    /// The terminal has `rows` more rows above the live tail.
+    pub(crate) fn set_tail_extent_synthetic(&mut self, panel_id: &str, rows: u32) {
+        if let Some(state) = self.panels.get_mut(panel_id) {
+            state.tail_extent = super::TailHistoryExtent {
+                has_more_above: rows > 0,
+                unloaded_older_rows: rows,
+                loaded_history_rows: 0,
+            };
+        }
+    }
+
+    /// The next synthetic documents come with this suggestion.
+    pub(crate) fn set_prompt_suggestion_synthetic(&mut self, panel_id: &str, text: &str) {
+        if let Some(state) = self.panels.get_mut(panel_id) {
+            state.prompt_suggestion = Some(text.to_owned());
+        }
+    }
+
     /// Number of held panels and their estimated size in bytes.
     pub(crate) fn held_panels(&self) -> (usize, usize) {
         self.held.held_bytes()
@@ -123,7 +141,8 @@ impl ConversationPublisher {
                 }
                 SyntheticPanelState::Doc(doc) => {
                     state.alternate_screen = false;
-                    state.record_source_document(Arc::clone(doc), None, None);
+                    let suggestion = state.prompt_suggestion.clone();
+                    state.record_source_document(Arc::clone(doc), None, suggestion);
                     state.answer_current_cursor(now);
                     if let Some(current) = state.current_doc.clone() {
                         emit_panel_document(

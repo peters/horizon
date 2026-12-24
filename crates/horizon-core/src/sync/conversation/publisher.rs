@@ -2,8 +2,10 @@ mod deferred;
 mod fallback;
 mod files;
 mod history;
+mod parts;
 mod pictures;
 mod resume;
+mod revisions;
 #[cfg(test)]
 mod test_support;
 
@@ -24,10 +26,10 @@ use self::fallback::{SentFallback, fallback_payload};
 use self::files::HomeFileAccess;
 #[cfg(test)]
 pub(crate) use self::files::tests::sent_file_fixture;
-use self::history::{
-    PanelHistoryState, TailHistoryExtent, build_full_payloads, generate_stream_epoch, try_build_delta,
-};
+use self::history::{PanelHistoryState, TailHistoryExtent, build_delta, build_full_payloads, generate_stream_epoch};
+use self::parts::DividedChange;
 use self::pictures::PictureStampInput;
+use self::revisions::RevisionHistory;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
 use super::files::{ConversationFilePolicy, ConversationFileService};
@@ -40,8 +42,9 @@ use crate::panel::conversation::{
 };
 use crate::sync::{PanelFilePolicy, SyncPanelRegistration};
 
-/// Number of recent [`ConversationDocument`] revisions retained per subscribed panel
-/// so reconnecting away devices can resume with a delta instead of a full resend.
+/// Most recent [`ConversationDocument`]s retained per subscribed panel so reconnecting away devices
+/// can resume with a delta instead of a full resend. The base of a change in parts also counts, so
+/// the history can have fewer changes than this.
 pub const MAX_CONVERSATION_REVISION_HISTORY: usize = 16;
 
 /// Minimum interval between conversation messages sent to one `(panel, subscriber)`.
@@ -124,7 +127,7 @@ struct PanelConversationState {
     /// the guesses that were found.
     source_doc: Option<Arc<ConversationDocument>>,
     prompt_suggestion: Option<String>,
-    history: VecDeque<Arc<ConversationDocument>>,
+    history: RevisionHistory,
     reply_tx: Sender<BuildOutcome>,
     reply_rx: Receiver<BuildOutcome>,
     subscribers: HashMap<u64, SubscriberSendState>,
@@ -154,7 +157,7 @@ impl PanelConversationState {
             current_doc: None,
             source_doc: None,
             prompt_suggestion: None,
-            history: VecDeque::new(),
+            history: RevisionHistory::default(),
             reply_tx,
             reply_rx,
             subscribers: HashMap::new(),
@@ -221,11 +224,24 @@ impl PanelConversationState {
         if !self.tail_extent.effective_for_doc(&doc).has_more_above {
             self.clear_history_access();
         }
-        if self.history.len() >= MAX_CONVERSATION_REVISION_HISTORY {
-            self.history.pop_front();
-        }
-        self.history.push_back(Arc::clone(&doc));
+        self.history.push(Arc::clone(&doc));
         self.current_doc = Some(doc);
+    }
+
+    /// Give the current document the revision of the last part, so that each part of its change
+    /// from `base` has a revision of its own. `false` when the change cannot go in parts.
+    fn commit_in_parts(&mut self, base: Arc<ConversationDocument>, cuts: Vec<u64>) -> bool {
+        let Some(change) = DividedChange::after(self.published_revision, base, cuts) else {
+            return false;
+        };
+        let Some(mut doc) = self.current_doc.take() else {
+            return false;
+        };
+        self.published_revision = change.last_revision();
+        Arc::make_mut(&mut doc).revision = self.published_revision;
+        self.history.push_divided(Arc::clone(&doc), change);
+        self.current_doc = Some(doc);
+        true
     }
 
     /// Commit a new worker output as the next published revision.
@@ -322,10 +338,6 @@ impl PanelConversationState {
                 );
             }
         }
-    }
-
-    fn find_history(&self, revision: u64) -> Option<&Arc<ConversationDocument>> {
-        self.history.iter().find(|doc| doc.revision == revision)
     }
 }
 
@@ -788,7 +800,7 @@ fn emit_panel_document(
         emit_fallback_to_all(node_id, pid, state, fallback, now, fallbacks_out, next_wake);
         return;
     }
-    emit_document_updates(node_id, pid, state, doc, now, fallbacks_out, data_out, next_wake);
+    emit_document_updates(node_id, pid, state, now, fallbacks_out, data_out, next_wake);
 }
 
 fn submit_panel_build_if_due(
@@ -895,12 +907,10 @@ fn emit_fallback_to_all(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_document_updates(
     node_id: &str,
     panel_id: &str,
     state: &mut PanelConversationState,
-    doc: &ConversationDocument,
     now: Instant,
     fallbacks_out: &mut Vec<EnvelopePayload>,
     data_out: &mut Vec<EnvelopePayload>,
@@ -909,7 +919,7 @@ fn emit_document_updates(
     let mut sub_ids: Vec<u64> = state.subscribers.keys().copied().collect();
     sub_ids.sort_unstable();
     for subscriber_id in sub_ids {
-        let Some(sub) = state.subscribers.get(&subscriber_id) else {
+        let (Some(sub), Some(doc)) = (state.subscribers.get(&subscriber_id), &state.current_doc) else {
             continue;
         };
         let needs_send = sub.needs_full
@@ -936,13 +946,15 @@ fn emit_document_updates(
                 .or_else(|| (sub.last_sent_revision > 0).then_some((state.stream_epoch, sub.last_sent_revision)))
         };
 
-        let sent = try_build_delta(node_id, panel_id, subscriber_id, base_rev, force_reply, state, doc)
-            .or_else(|| build_full_payloads(node_id, panel_id, subscriber_id, state, doc));
+        let sent = build_delta(node_id, panel_id, subscriber_id, base_rev, force_reply, state)
+            .or_else(|| build_full_payloads(node_id, panel_id, subscriber_id, state));
 
         if let Some(payloads) = sent {
             let emitted = !payloads.is_empty();
             data_out.extend(payloads);
-            if let Some(sub_mut) = state.subscribers.get_mut(&subscriber_id) {
+            state.history.mark_newest_sent();
+            // A change that went in parts gave the document a new revision.
+            if let (Some(sub_mut), Some(doc)) = (state.subscribers.get_mut(&subscriber_id), &state.current_doc) {
                 sub_mut.last_sent_revision = doc.revision;
                 sub_mut.last_sent_fallback = None;
                 sub_mut.needs_full = false;
