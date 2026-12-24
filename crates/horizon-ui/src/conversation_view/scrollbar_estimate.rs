@@ -11,6 +11,7 @@ use horizon_conversation::BlockId;
 use horizon_core::{HistoryViewKey, ReadingPosition, ReadingTarget};
 
 use super::cache::LayoutInputs;
+pub(crate) use super::virtual_list::SeenPlace;
 
 /// Maximum virtual height (logical points) reserved above loaded blocks for
 /// unloaded older scrollback.
@@ -107,12 +108,14 @@ pub(crate) struct ReflowRestoreState {
 }
 
 /// Reading position of a mirrored panel, recorded while the view is off the live bottom.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RemoteReading {
     /// Live revision, history generation and top-visible block of the capture.
     pub(crate) key: (HistoryViewKey, BlockId),
     /// Message at the top of the view, by content.
     pub(crate) position: ReadingPosition,
+    /// Exact place of that message on the screen.
+    pub(crate) place: SeenPlace,
     /// Latest full document at capture, only for a message in an older page.
     pub(crate) older_page_full: Option<u64>,
 }
@@ -120,10 +123,12 @@ pub(crate) struct RemoteReading {
 /// Restore state armed when a new stream epoch replaces the document of a mirrored panel, or
 /// when the mirrored document shows again after an interruption, while the view is off the
 /// live bottom.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RemoteRestoreState {
     /// Message that was at the top of the view in the old epoch.
     pub(crate) position: ReadingPosition,
+    /// Exact place of that message on the screen.
+    pub(crate) place: SeenPlace,
     /// Last search inputs. Paging can end without changing the displayed blocks.
     pub(crate) searched: Option<(usize, u64, usize, bool)>,
     /// Block of the message in the document that the restore searched last.

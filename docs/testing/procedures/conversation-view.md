@@ -4301,6 +4301,22 @@ board for the run before and the run after.
      message is at the top and the same part shows. **Jump to live** shows.
   4. Do step 3 four more times.
      Result: the result is the same each time.
+- **CV-307** Check the height of the text after a home restart (`CONV-307`).
+  1. Run `cargo nextest run -p horizon-ui -- return_place seen_place`.
+     Result: all tests pass.
+  2. Use a home and an away device with a synthetic conversation of 600
+     turns. Open the mirror panel in Conversation view. Turn the mouse wheel
+     up until the view shows an older page. Stop at a place where a message
+     starts a short distance below the top edge of the conversation.
+  3. Make a screenshot. Stop the home and start it again with the same
+     conversation. Give the panel no input. Wait until the recorded message
+     shows again. Make a second screenshot.
+     Result: the text is at the same height in the two screenshots.
+  4. Turn the wheel by one step and do step 3 again. Do this four times.
+     Result: the text is at the same height each time.
+  5. Do step 2 again. Stop the home, make the panel narrower and start the home.
+     Result: the recorded message starts near the top edge, and its first row
+     shows.
 - **CV-127** Start an agent program in a Conversation view panel. Send
   `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
   Result: the sentences show as normal text with the file names as inline

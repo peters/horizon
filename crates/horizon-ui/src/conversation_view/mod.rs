@@ -145,7 +145,7 @@ pub use scroll_anim::{
 pub use scrollbar_estimate::HistoryExtentInput;
 #[allow(unused_imports)]
 pub(crate) use scrollbar_estimate::{
-    ConversationPagingState, PrefetchTarget, ReflowRestoreState, RemoteReading, RemoteRestoreState,
+    ConversationPagingState, PrefetchTarget, ReflowRestoreState, RemoteReading, RemoteRestoreState, SeenPlace,
 };
 #[cfg(test)]
 pub(crate) use tests::metrics_for_test;

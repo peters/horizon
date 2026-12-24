@@ -25,7 +25,9 @@ use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus, S
 use horizon_core::{HistoryViewKey, ReadingPosition};
 
 use super::request_older_remote_page;
-use crate::conversation_view::{ConversationView, ConversationViewOutput, RemoteReading, RemoteRestoreState};
+use crate::conversation_view::{
+    ConversationView, ConversationViewOutput, RemoteReading, RemoteRestoreState, SeenPlace,
+};
 
 /// Longest time that a restore waits for its message after the new epoch starts.
 const RESTORE_LIMIT: Duration = Duration::from_secs(90);
@@ -49,6 +51,7 @@ pub(super) fn drive(
     // The restore itself moves the view only with a pin, so an animated scroll is a jump that
     // the person started.
     let person_took_over = output.user_scrolled_this_frame || view.is_scroll_animating();
+    let seen = view.seen_place();
     let state = view.paging_state_mut();
     // A frame that did not show the mirrored document can show another document, for example
     // the terminal mirror while the connection is lost. That document moves the scroll
@@ -87,7 +90,7 @@ pub(super) fn drive(
         // Only a frame of a live connection with a stream epoch can move the reading
         // position.
         if epoch != 0 && remote.0.is_online() {
-            state.remote_reading = record(state.remote_reading, render_doc, snap, output);
+            state.remote_reading = record(state.remote_reading, render_doc, snap, output, seen);
         }
         return false;
     };
@@ -125,11 +128,14 @@ pub(super) fn drive(
     }
     view.paging_state_mut().remote_restore = Some(restore);
     // A replay can put the right message at the top with the wrong part visible.
-    // Correct its fraction once per document: a shorter layout can clamp the result.
-    let pin_offset = new_document && restore.position.with_fraction(output.first_visible_fraction) != restore.position;
+    // Correct its place once per document: a shorter layout can clamp the result.
+    let needs_pin = |block_id| {
+        (new_document || output.first_visible_block != Some(block_id))
+            && !view.is_at_seen_place(block_id, restore.place)
+    };
     match restore.found {
-        Some(block_id) if output.first_visible_block != Some(block_id) || pin_offset => {
-            view.restore_reading_position(block_id, restore.position.fraction());
+        Some(block_id) if needs_pin(block_id) => {
+            view.restore_seen_place(block_id, restore.place);
             if new_document {
                 ui.ctx().request_repaint();
             }
@@ -140,7 +146,7 @@ pub(super) fn drive(
         Some(block_id) if !restore.new_epoch || in_kept_older_page(snap, block_id) => {
             // The cached document can finish a restore one frame before the new epoch arrives.
             let state = view.paging_state_mut();
-            state.remote_reading = record(None, render_doc, snap, output);
+            state.remote_reading = record(None, render_doc, snap, output, seen);
             state.remote_restore = None;
         }
         // Keep paging toward older messages across a gap that the restore already ruled out.
@@ -178,18 +184,19 @@ fn restore_to_start(
     reading: Option<RemoteReading>,
     new_epoch: bool,
 ) -> Option<RemoteRestoreState> {
-    let position = match active {
+    let (position, place) = match active {
         Some(restore) if !new_epoch => {
             return Some(RemoteRestoreState {
                 searched: None,
                 ..restore
             });
         }
-        Some(restore) => restore.position,
-        None => reading?.position,
+        Some(restore) => (restore.position, restore.place),
+        None => reading.map(|reading| (reading.position, reading.place))?,
     };
     Some(RemoteRestoreState {
         position,
+        place,
         searched: None,
         found: None,
         searched_lines: None,
@@ -290,6 +297,7 @@ fn record(
     render_doc: &ConversationDocument,
     snap: &RemoteConversationSnapshot,
     output: &ConversationViewOutput,
+    place: SeenPlace,
 ) -> Option<RemoteReading> {
     if output.is_at_bottom {
         return None;
@@ -308,6 +316,7 @@ fn record(
     Some(RemoteReading {
         key,
         position,
+        place,
         older_page_full: in_kept_older_page(snap, block_id).then_some(snap.full_generation),
     })
 }
@@ -332,7 +341,7 @@ mod tests {
             first_visible_fraction: 0.5,
             ..Default::default()
         };
-        let first = record(None, &doc, &snap, &output).expect("at the page boundary");
+        let first = record(None, &doc, &snap, &output, SeenPlace::default()).expect("at the page boundary");
         assert_eq!((first.position.before, first.position.earlier), (0, 0));
         doc.blocks.splice(0..0, [block(1), block(2)]);
         snap.history_generation += 1;
@@ -343,7 +352,7 @@ mod tests {
             .expect("known following block");
         assert_eq!(restored.block_id, BlockId::new(3));
         assert_eq!(first.position.with_fraction(restored.fraction).offset, 500);
-        let next = record(Some(first), &doc, &snap, &output).expect("after prefetch");
+        let next = record(Some(first), &doc, &snap, &output, SeenPlace::default()).expect("after prefetch");
         assert_ne!(next.position.before, 0);
         assert_ne!(next.position.earlier, 0);
         assert_ne!(first.position.after, 0);
@@ -371,12 +380,13 @@ mod tests {
             first_visible_block: Some(BlockId::new(10)),
             ..Default::default()
         };
-        let older = record(None, &loaded, &snap, &output).expect("reading the older page");
+        let older = record(None, &loaded, &snap, &output, SeenPlace::default()).expect("reading the older page");
 
         // A regular full retains the page. A release alone does not replace the full.
         snap.full_generation += 1;
         assert!(!lost_older_page(older, &snap, &loaded));
-        let retained = record(Some(older), &loaded, &snap, &output).expect("same line and revision");
+        let retained =
+            record(Some(older), &loaded, &snap, &output, SeenPlace::default()).expect("same line and revision");
         snap.history_document = None;
         assert!(!lost_older_page(retained, &snap, &tail));
 
@@ -391,13 +401,13 @@ mod tests {
         assert!(!lost_older_page(retained, &snap, &tail), "a clear ends history");
 
         output.first_visible_block = Some(BlockId::new(20));
-        let live = record(None, &tail, &snap, &output).expect("reading a message in the tail");
+        let live = record(None, &tail, &snap, &output, SeenPlace::default()).expect("reading a message in the tail");
         snap.has_more_above = true;
         snap.full_generation += 1;
         tail.blocks[0] = block(30);
         assert!(!lost_older_page(live, &snap, &tail));
         output.is_at_bottom = true;
-        assert!(record(Some(live), &tail, &snap, &output).is_none());
+        assert!(record(Some(live), &tail, &snap, &output, SeenPlace::default()).is_none());
     }
 
     fn block(line: u64) -> Block {

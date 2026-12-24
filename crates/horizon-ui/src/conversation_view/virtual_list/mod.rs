@@ -30,11 +30,13 @@ mod estimate;
 mod reading_row;
 mod scroll_pins;
 mod scroll_state;
+mod seen_place;
 mod slots;
 mod surviving_anchor;
 mod tail_slack;
 
 pub use scroll_state::ScrollFrameFinish;
+pub(crate) use seen_place::SeenPlace;
 pub use surviving_anchor::PlaceFit;
 pub(super) use tail_slack::{REDRAW_SECONDS, SpaceMotion};
 

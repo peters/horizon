@@ -1479,7 +1479,8 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   home that moves its tail from copy to copy can repeat this only until
   the 90 seconds end. The view keeps the fingerprints of the message
   and its predecessor in memory, including on the frame that completes a
-  restore. It never sends them to the home or writes them to a file.
+  restore. It also keeps the height of the message on the screen (`CONV-307`).
+  It never sends these values to the home or writes them to a file.
   A fallback between frames can remove the page that held the message.
   In the same epoch, a fresh full document must have at least the saved
   revision and still report earlier history for this search to start.
