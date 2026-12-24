@@ -279,6 +279,8 @@ fn model_change_waits_for_a_working_agent_and_goes_out_when_it_is_done() {
     home.step(Duration::ZERO);
     home.show(&changed_screen("high"));
     home.step(Duration::ZERO);
+    assert_eq!(home.state(), Some(WaitState::Done), "each device shows the end");
+    home.pass(Duration::from_secs(10));
     assert_eq!(home.published(), None);
     assert_eq!(home.typed(), "", "one change types one command");
 }

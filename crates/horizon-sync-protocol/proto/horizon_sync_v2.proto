@@ -354,7 +354,7 @@ enum AgentModelWaitState {
   AGENT_MODEL_WAIT_STATE_UNSPECIFIED = 0;
   AGENT_MODEL_WAIT_STATE_WAITING = 1; // the home carries the change out when the agent is done
   AGENT_MODEL_WAIT_STATE_CHANGING = 2; // the home types the command of the change
-  AGENT_MODEL_WAIT_STATE_DONE = 3; // the agent confirmed the change and did not send a request with it yet
+  AGENT_MODEL_WAIT_STATE_DONE = 3; // the agent confirmed the change; `agent_model` can still name the earlier model
   AGENT_MODEL_WAIT_STATE_FAILED = 4; // the home does not try again; `detail` says why
   AGENT_MODEL_WAIT_STATE_KEPT = 5; // a person chose to keep the model in use
 }

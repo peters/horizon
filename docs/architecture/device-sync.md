@@ -3572,9 +3572,10 @@ rule of the waiting change is in `panel/conversation/model_switch_wait.rs` in
   a different ID, also after a restart of the home, so a device can show the end of one
   change one time. The state is `CHANGING` only from the first key of the command, so a try
   that types nothing does not make the state change to and fro. The home removes a
-  completed change when the model in use says the same, but shows it for 10 seconds or
-  more. It also removes it after the next full turn that it sees, because an agent can
-  give its model another name.
+  completed change when the model in use says the same, or after the next full turn that
+  it sees, because an agent can give its model another name. In each case it shows the
+  change for 10 seconds or more. After a short turn the home can still know the earlier
+  model only, and a device must not show that model again.
 - **Stop.** A change that waits stays after a Stop. A person often stops an agent so that
   the next request goes to another model. A Stop after the first key of the command ends
   the change with a failure.

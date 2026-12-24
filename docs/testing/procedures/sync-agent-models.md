@@ -353,8 +353,8 @@ able to send `wait` in `SetAgentModelAction` and to show
 
    Result: `agent_model_wait` has the state `DONE` and the chosen model, or it is
    absent because `agent_model` has the new model for more than 10 seconds. After
-   the next prompt and its answer, the field is absent and `agent_model` has the
-   new model.
+   the next prompt and its answer, and 10 seconds or more after the state `DONE`
+   started, the field is absent and `agent_model` has the new model.
 
 4. Send the prompt of step 1 again. During the first command, send a change with
    one model, then a change with another model.

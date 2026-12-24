@@ -211,14 +211,15 @@ impl WaitingModelChange {
         until.checked_duration_since(now).filter(|left| !left.is_zero())
     }
 
-    /// Whether a completed change says nothing more: the agent names the new model itself, or it worked for a full turn
-    /// with it. The home can miss a short turn, and an agent can give its model another name, so either one is enough.
+    /// Whether a completed change says nothing more: each device had the time to show it, and the agent names the new
+    /// model itself or worked for a full turn with it. The home can miss a short turn, and an agent can give its model
+    /// another name, so either one is enough. After a short turn the home can still know the earlier model only.
     pub fn is_used(&mut self, turn: AgentTurn, names_new_model: bool, now: Instant) -> bool {
         if self.phase != ModelWaitPhase::Done {
             return false;
         }
         self.worked_after_done |= turn == AgentTurn::Open;
-        (names_new_model && self.done_time_left(now).is_none()) || (self.worked_after_done && turn == AgentTurn::Idle)
+        self.done_time_left(now).is_none() && (names_new_model || (self.worked_after_done && turn == AgentTurn::Idle))
     }
 }
 
@@ -369,7 +370,12 @@ mod tests {
             "no turn yet"
         );
         assert!(!change.is_used(AgentTurn::Open, false, now));
-        assert!(change.is_used(AgentTurn::Idle, false, now));
+        assert!(
+            !change.is_used(AgentTurn::Idle, false, now + seconds(4)),
+            "after a short turn the agent still names the earlier model"
+        );
+        assert!(!change.is_used(AgentTurn::Open, false, now + MODEL_WAIT_DONE_TIME));
+        assert!(change.is_used(AgentTurn::Idle, false, now + MODEL_WAIT_DONE_TIME));
     }
 
     #[test]
