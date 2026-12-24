@@ -1122,6 +1122,7 @@ mod tests {
                 "new default panel must defer instead of racing the closing browser lock"
             );
             assert!(reopened.session.is_none());
+            assert!(!reopened.handoff.has_driver());
             assert!(!reopened.retry_ready());
         }
 
@@ -1141,7 +1142,12 @@ mod tests {
                 .and_then(crate::Panel::browser)
                 .expect("reopened browser");
             assert!(reopened.pending_relaunch.is_none());
-            assert!(reopened.session.is_some());
+            // The start leaves this handle on the panel. The session itself can be gone
+            // already: the same tick applies the report about the missing executable.
+            assert!(
+                reopened.handoff.has_driver(),
+                "the deferred panel must start its browser once the teardown is complete"
+            );
         }
 
         let progress = board.begin_async_shutdown();
