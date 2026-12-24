@@ -162,8 +162,10 @@ Equipment:
 
 Equipment:
 
-- A home of this build with one panel of Claude Code and one panel of OpenCode.
-  Each agent runs in its own empty folder.
+- A home of this build with one panel of Claude Code and one panel of Pi. Each
+  agent runs in its own empty folder. Set `"tuiMode": "regular"` in the settings of
+  Pi. In its full-screen mode, and for OpenCode, a desktop shows only the Terminal
+  view, and that view has no composer.
 - An away desktop of this build with **Full access** and the Conversation view.
 - An away desktop of this build that uses an older hub without `input-submit-v1`.
 
@@ -187,12 +189,12 @@ Equipment:
 
    Result: The agent got the message one time and started to work.
 
-5. Send a message to OpenCode.
+5. Send a message to Pi from the composer.
 
    Result: The agent gets the message one time. The away desktop shows no banner
    about an input that was not delivered.
 
-6. Send a second message to OpenCode.
+6. Send a second message to Pi from the composer.
 
    Result: The agent gets the message one time.
 

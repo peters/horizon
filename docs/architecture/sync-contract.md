@@ -84,7 +84,7 @@ The slow older page checks for `SYNC-199` use the candidate based on `c9fa95890`
 The checks of one character and its Enter for `SYNC-172` use the candidate based on `93281fe80`.
 The checks for `SYNC-194` use the candidate based on `d65d9229c`.
 The checks for a large change in parts for `SYNC-203` use the candidate based on `c66c00eea`.
-The checks for `SYNC-204` use the candidate based on `e575ec2ca`.
+The checks for `SYNC-204` use the candidate based on `ef2f8e592`.
 
 ## Check values
 

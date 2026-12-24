@@ -1140,8 +1140,9 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: The view stays at the place of the second scroll.
   7. Do step 6 without the second scroll while the agent at the home shows a
      permission card that the away device does not show yet.
-     Result: The message comes back into the composer with a reason. The view
-     does not move.
+     Result: The message comes back into the composer with a reason. The panel
+     shows **Terminal** while the card is open. Close the card at the home.
+     **Conversation** then shows the same place as before the message.
 - **CV-25a** From the bottom of a long streaming session, scroll up with one
   mouse-wheel notch and with small touchpad pixel deltas (under 16 points per
   step) while new lines arrive and the 2,000-line parse window slides forward.
