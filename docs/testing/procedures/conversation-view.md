@@ -4537,28 +4537,68 @@ board for the run before and the run after.
      Result: the `Bash` call shows `cd $(git rev-parse --show-toplevel)` and
      also `cargo test --workspace`. The `Measure` call, which has a name that
      Horizon does not know, is a tool call with its result.
-- **CV-257** Check the copy shortcut after selected text went out of sight
-  (`CONV-257`). Use Linux and a test receiver that records its input bytes.
-  Use a synthetic reply of 60 short paragraphs, and keep the agent at work.
+- **CV-257** Copy selected text that is out of sight (`CONV-257`). Use Linux and
+  a test receiver that records its input bytes. Use a synthetic reply of 60
+  short paragraphs, and keep the agent at work.
 
   1. Click the empty composer field and scroll to the top of the reply.
   2. Drag across the first paragraph. Then turn the wheel until that paragraph
      is far out of sight.
   3. Press `Ctrl+C` two times.
-     Result: the receiver gets zero bytes and the agent continues its work.
-  4. Scroll to the end. Drag across the last paragraph.
-  5. Let the receiver print 12 more paragraphs. Then press `Ctrl+C`.
-     Result: the receiver gets zero bytes.
-  6. Click the empty composer field and press `Ctrl+C`.
+     Result: the clipboard has the first paragraph. The receiver gets zero bytes
+     and the agent continues its work.
+  4. Scroll to the top again.
+     Result: the first paragraph still shows the selection.
+  5. Drag the scroll bar to the end. Press `Ctrl+C`.
+     Result: the clipboard has the first paragraph.
+  6. Drag across the last paragraph. Let the receiver print 12 more paragraphs.
+     Then press `Ctrl+C`.
+     Result: the clipboard has the paragraph that you selected. The receiver
+     gets zero bytes.
+  7. Scroll to the top. Press the primary button in the first paragraph and hold
+     it. Turn the wheel until 20 paragraphs go past, and release the button
+     above a later paragraph. Press `Ctrl+C`.
+     Result: the clipboard has all the paragraphs between the two places.
+  8. Click the empty composer field and press `Ctrl+C`.
      Result: the receiver gets one `Ctrl+C` byte (`0x03`).
-  7. Click one word in the reply, but do not select it. Scroll far away and
+  9. Click one word in the reply, but do not select it. Scroll far away and
      press `Ctrl+C`.
      Result: the receiver gets one `Ctrl+C` byte.
-  8. Scroll to the end and drag across the last paragraph. Type a short prompt
-     and press `Enter`.
-  9. Drag across the reply with the middle button. Let the receiver print
-     60 more paragraphs. Then press `Ctrl+C`.
-     Result: the receiver gets one `Ctrl+C` byte.
+  10. Scroll to the end and drag across the last paragraph. Type a short prompt
+      and press `Enter`.
+  11. Drag across the reply with the middle button. Let the receiver print
+      60 more paragraphs. Then press `Ctrl+C`.
+      Result: the receiver gets one `Ctrl+C` byte.
+
+- **CV-258** Select words, lines and larger parts (`CONV-258`). Use a reply with
+  a heading, two paragraphs of two lines, a quote and a code block.
+
+  1. Click a word two times. Copy.
+     Result: the word shows the selection, and the clipboard has that word.
+  2. Click the same word three times. Copy.
+     Result: the clipboard has that line of the paragraph.
+  3. Hold `Shift` and click a word in the code block. Copy.
+     Result: the clipboard has the text from the line to the click.
+     The language name of the code block is not in the text.
+  4. Click an empty part of the panel.
+     Result: no text shows a selection.
+  5. Click a tool row to open it. Drag from its first line into the reply below
+     it. Copy.
+     Result: the clipboard has the same lines, in the same order.
+
+- **CV-259** Copy a list and a table (`CONV-259`). Use a reply with a numbered
+  list of three items, a task list with one item done and one item open, and a
+  table with two columns and three rows.
+
+  1. Drag from the first word of the numbered list to its last word. Copy, and
+     paste the text into an editor.
+     Result: each line starts with its number, for example `2. `.
+  2. Do step 1 with the task list.
+     Result: the item that is done starts with `- [x] `. The open item starts
+     with `- [ ] `.
+  3. Drag from the first cell of the table to the last cell. Copy, and paste the
+     text into a spreadsheet.
+     Result: the cells and rows are the same as in the reply.
 
 - **CV-149** Check the agent prompt suggestion in the composer (`CONV-148`).
   1. Open a local Claude Code, Codex, or Agy panel (or a live `conversation-v1`

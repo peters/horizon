@@ -522,21 +522,6 @@ fn text_format_for_inline(
     fmt
 }
 
-// A collapsed selection copies the entire label. Keep the extra reply
-// width for drags, but let a plain click there clear the selection.
-fn clicked_reply_margin(ui: &Ui, galley: &Galley, role: horizon_core::FindRole) -> bool {
-    if role != horizon_core::FindRole::Agent
-        || !ui.layout().cross_justify
-        || !ui.input(|i| i.pointer.primary_clicked() && !i.modifiers.shift)
-    {
-        return false;
-    }
-    let mut margin = ui.available_rect_before_wrap();
-    margin.set_height(galley.size().y);
-    margin.min.x += galley.size().x;
-    ui.rect_contains_pointer(margin)
-}
-
 /// Paint a cached text galley as a selectable label and return any clicked web address.
 pub fn paint_selectable_galley(ui: &mut Ui, cached: &CachedTextGalley) -> (Response, Option<String>) {
     paint_selectable_galley_with_find(ui, cached, horizon_core::FindRole::Agent, None)
@@ -563,8 +548,7 @@ pub fn paint_selectable_galley_with_find_reveal(
     find: Option<&mut super::find::FindPaint<'_>>,
 ) -> (Response, Option<String>) {
     let response = super::find::paint_galley_with_find(ui, &cached.galley, role, horizontal_reveal, find, |ui| {
-        let selectable = !clicked_reply_margin(ui, &cached.galley, role);
-        let resp = super::selection::paint_label(ui, &cached.galley, selectable);
+        let resp = super::selection::paint_label(ui, &cached.galley);
         if cached
             .galley
             .job

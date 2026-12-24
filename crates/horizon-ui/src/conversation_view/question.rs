@@ -1,6 +1,8 @@
 //! Interactive question card renderer with radio and multi-select options.
 
-use egui::{FontId, Frame, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use std::sync::Arc;
+
+use egui::{FontId, Frame, Label, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use horizon_conversation::{Question, QuestionOption};
 
 use crate::theme;
@@ -65,7 +67,7 @@ pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRen
         for item in &question.review {
             ui.add_space(gap);
             let review_font = FontId::proportional(12.0 * ctx.metrics.zoom);
-            let review_line = format!("{}: {}", item.question, item.answer);
+            let review_line = item.line();
             let review_cached = ctx.pool.next_or_layout(ui, || {
                 let mut job = egui::text::LayoutJob::single_section(
                     review_line.clone(),
@@ -133,7 +135,7 @@ fn render_question_tabs(
         job.wrap.max_width = inner_w;
         (job, Vec::new())
     });
-    paint_selectable_galley(ui, &tab_cached);
+    ui.add(Label::new(Arc::clone(&tab_cached.galley)).selectable(false));
     ui.add_space(gap);
 }
 
@@ -176,7 +178,7 @@ fn render_question_hint(
         job.wrap.max_width = inner_w;
         (job, Vec::new())
     });
-    paint_selectable_galley(ui, &hint_cached);
+    ui.add(Label::new(Arc::clone(&hint_cached.galley)).selectable(false));
 }
 
 fn render_question_option(

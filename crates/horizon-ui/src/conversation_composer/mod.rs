@@ -33,7 +33,6 @@ mod card_space;
 mod card_text;
 mod caret_rows;
 mod choice_confirm;
-pub(crate) mod copy_owner;
 pub(crate) mod delivery;
 mod drops;
 pub(crate) mod enter_order;
@@ -641,6 +640,8 @@ pub struct ComposerProps<'a> {
     pub agent_state: AgentState,
     /// The agent works behind the card of waiting questions: Stop shows beside Send.
     pub stop_behind_card: bool,
+    /// Whether text of a transcript is selected and thus owns the copy shortcut.
+    pub transcript_selected: bool,
     /// Whether the panel's write rule allows the slash-command popup to open.
     pub slash_popup_allowed: bool,
     /// Observed lifecycle of the underlying agent program.
@@ -683,9 +684,8 @@ pub struct ComposerProps<'a> {
     /// cooldown window so a trailing pointer click at the Stop coordinate
     /// cannot fire Send after Stop flips to Send.
     pub send_click_blocked: bool,
-    /// Whether `Enter` submission is temporarily blocked during the post-Stop
-    /// cooldown window because Stop restored the stopped prompt into the
-    /// composer.
+    /// Whether `Enter` submission is blocked for a moment after a Stop that
+    /// restored the stopped prompt into the composer.
     pub enter_submit_blocked: bool,
     /// Height of the enclosing panel body in logical points, used to clamp the
     /// text field to [`MAX_PANEL_HEIGHT_SHARE`] of the panel. When `None`,
@@ -713,6 +713,7 @@ impl<'a> ComposerProps<'a> {
             agent_kind: None,
             agent_state: AgentState::Idle,
             stop_behind_card: false,
+            transcript_selected: false,
             slash_popup_allowed: true,
             process_life: horizon_core::AgentProcessLife::Alive,
             remote_fallback: None,

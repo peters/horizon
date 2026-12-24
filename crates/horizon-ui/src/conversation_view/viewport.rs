@@ -14,6 +14,7 @@ use super::chrome::lookup_or_layout_status_galley;
 use super::find::{FindPaint, ScrollbarFindMarks, paint_scrollbar_find_marks};
 use super::frame;
 use super::inline::GalleyPool;
+use super::selection;
 use super::style::{ConversationMetrics, muted_text};
 use super::top_status::{TopStatus, TopStatusInput, top_status};
 use super::unfound_guess::only_unfound_guesses;
@@ -160,7 +161,7 @@ impl ConversationView {
                     scroll_override,
                 );
                 prime_find_paint(find_paint.as_deref_mut(), scroll_rect, metrics.body_size);
-                scroll.show_viewport(ui, |ui, viewport| {
+                let scroll_out = scroll.show_viewport(ui, |ui, viewport| {
                     let vp = self.render_visible_viewport(
                         ui,
                         viewport,
@@ -184,7 +185,9 @@ impl ConversationView {
                         loading_row_rect = vp.loading_row_rect;
                     }
                     self.reconcile_post_viewport_scroll_intent(ui, rects);
-                })
+                });
+                self.finish_selection(ui, doc, options, scroll_out.id);
+                scroll_out
             },
         );
 
@@ -216,6 +219,23 @@ impl ConversationView {
         }
     }
 
+    fn finish_selection(
+        &self,
+        ui: &Ui,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        scroll_area: egui::Id,
+    ) {
+        selection::finish_view(ui, |range| {
+            horizon_core::copied_text(doc, range, options.lane_rows, |block| {
+                self.is_tool_run_drawn_expanded(block, options.expand_tool_runs_by_default)
+            })
+        });
+        if vertical_scrollbar_interacted(ui, scroll_area) {
+            selection::keep_for_this_press(ui);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_visible_viewport(
         &mut self,
@@ -233,6 +253,7 @@ impl ConversationView {
         actions: &mut Vec<ConversationAction>,
         mut find_paint: Option<&mut FindPaint<'_>>,
     ) -> ViewportRenderOutcome {
+        selection::begin_view(ui, egui::Id::unique(("horizon_conv_text", self.id_salt)));
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let top_reserve = self.virtual_list.top_reserve_height();
         let loaded_height = self.virtual_list.loaded_height();
@@ -465,7 +486,9 @@ impl ConversationView {
                     actions,
                     find: find_paint.as_deref_mut(),
                 };
+                selection::begin_block(ui, block.id);
                 render_block(ui, block, &mut render_ctx);
+                selection::finish_block(ui);
                 if let Some(fp) = find_paint {
                     fp.finish_block();
                 }

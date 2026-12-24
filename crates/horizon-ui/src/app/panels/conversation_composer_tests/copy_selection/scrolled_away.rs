@@ -1,7 +1,7 @@
 //! The copy shortcut after a transcript selection went out of sight (CONV-257).
 //!
-//! egui drops the selection when its text is not painted. The shortcut then
-//! has nothing to copy, but it must not become an interrupt for the agent.
+//! The selection is a part of the document, so the shortcut still copies the
+//! text, and it does not become an interrupt for the agent.
 
 use std::fmt::Write as _;
 
@@ -14,17 +14,18 @@ use super::super::{
     CapturedWrites, HorizonApp, add_capturing_panel, app_with_flag, click_at, frame, key_press, key_release,
     take_writes, wait_for_conversation, wait_for_doc,
 };
-use super::{
-    copy_event_forwards_ctrl_c, find_clipped_text, has_transcript_selection, platform_copy_events, pointer_button,
-};
-use crate::conversation_composer::copy_owner::owns_copy_shortcut;
+use super::{copy_event_forwards_ctrl_c, find_clipped_text, has_selected_text, platform_copy_events, pointer_button};
 use crate::input::FrameKeyEvent;
 
 const STATUS_ROW: &str = "\u{273d} Checking the buoys\u{2026} (esc to interrupt)\r\n";
 
+fn paragraph(n: usize) -> String {
+    format!("Paragraph {n:03} names buoy {n:03} of the harbour.")
+}
+
 fn paragraphs(range: std::ops::RangeInclusive<usize>) -> String {
     range.fold(String::new(), |mut out, n| {
-        let _ = write!(out, "  Paragraph {n:03} names buoy {n:03} of the harbour.\r\n\r\n");
+        let _ = write!(out, "  {}\r\n\r\n", paragraph(n));
         out
     })
 }
@@ -109,11 +110,11 @@ impl Stage {
     fn select(&mut self, output: &egui::FullOutput, number: usize) {
         let rect = Self::visible(output, number).expect("the paragraph is on the screen");
         let from = Pos2::new(rect.left() + 2.0, rect.center().y);
-        let to = Pos2::new(rect.right() - 2.0, rect.center().y);
+        let to = Pos2::new(rect.right() + 2.0, rect.center().y);
         let _ = self.frame(vec![Event::PointerMoved(from), pointer_button(from, true)]);
         let _ = self.frame(vec![Event::PointerMoved(to)]);
         let _ = self.frame(vec![pointer_button(to, false)]);
-        assert!(has_transcript_selection(&self.ctx), "the drag selects transcript text");
+        assert!(has_selected_text(&self.ctx), "the drag selects transcript text");
         assert!(take_writes(&self.writes).is_empty());
     }
 
@@ -179,6 +180,13 @@ impl Stage {
         assert_eq!(written, expected, "{label}");
     }
 
+    /// The copy shortcut copies `expected` and the agent gets no bytes.
+    fn assert_copies(&mut self, expected: &str, label: &str) {
+        let (copied, written) = self.copy();
+        assert_eq!(copied, expected, "{label}");
+        assert!(written.is_empty(), "{label} wrote {written:?}");
+    }
+
     /// The agent replaces its status row with one more paragraph.
     fn add_paragraph(&mut self, number: usize) {
         let more = format!("\x1b[1A\x1b[2K{}{STATUS_ROW}", paragraphs(number..=number));
@@ -221,10 +229,8 @@ impl Stage {
 #[test]
 fn copy_after_a_scroll_past_the_selection_does_not_interrupt_the_agent() {
     let mut stage = Stage::with_selection_out_of_sight();
-    // A person who sees no copy presses the shortcut again.
     for press in 1..=2 {
-        let (_, written) = stage.copy();
-        assert!(written.is_empty(), "press {press} wrote {written:?}");
+        stage.assert_copies(&paragraph(1), &format!("press {press}"));
     }
 }
 
@@ -235,8 +241,7 @@ fn copy_after_the_selection_left_does_not_interrupt_from_the_hidden_terminal() {
     stage.hand_keyboard_to_terminal();
     stage.select(&output, 1);
     stage.scroll_away(&output);
-    let (_, written) = stage.copy();
-    assert!(written.is_empty(), "wrote {written:?}");
+    stage.assert_copies(&paragraph(1), "from the hidden terminal");
 }
 
 #[test]
@@ -258,12 +263,11 @@ fn copy_after_new_text_moved_the_selection_away_does_not_interrupt_the_agent() {
         "the selected text went away at the top"
     );
     let _ = take_writes(&stage.writes);
-    let (_, written) = stage.copy();
-    assert!(written.is_empty(), "wrote {written:?}");
+    stage.assert_copies(&paragraph(58), "after new text");
 }
 
 #[test]
-fn copy_after_the_wheel_moved_the_start_of_a_drag_away_does_not_interrupt_the_agent() {
+fn a_drag_with_the_wheel_copies_all_the_text_between_its_ends() {
     let mut stage = Stage::new(60);
     let output = stage.at_the_top();
     let first = Stage::visible(&output, 1).expect("the first paragraph is on the screen");
@@ -271,15 +275,27 @@ fn copy_after_the_wheel_moved_the_start_of_a_drag_away_does_not_interrupt_the_ag
     let hold = Pos2::new(from.x + 60.0, Stage::center(&output).y);
     let _ = stage.frame(vec![Event::PointerMoved(from), pointer_button(from, true)]);
     let _ = stage.frame(vec![Event::PointerMoved(hold)]);
-    assert!(has_transcript_selection(&stage.ctx));
+    assert!(has_selected_text(&stage.ctx));
     for _ in 0..30 {
         let _ = stage.wheel(hold, -40.0);
     }
     let output = stage.frame(vec![pointer_button(hold, false)]);
     assert!(Stage::visible(&output, 1).is_none(), "the start of the drag went away");
     let _ = take_writes(&stage.writes);
-    let (_, written) = stage.copy();
+    let (copied, written) = stage.copy();
     assert!(written.is_empty(), "wrote {written:?}");
+    let lines: Vec<&str> = copied.split("\n\n").collect();
+    let whole: Vec<String> = (1..lines.len()).map(paragraph).collect();
+    assert!(
+        whole.len() > 10,
+        "the wheel moves the view by many paragraphs: {copied}"
+    );
+    assert_eq!(lines[..whole.len()], whole, "no paragraph is missing");
+    let last = paragraph(lines.len());
+    assert!(
+        last.starts_with(lines[whole.len()]),
+        "the pointer is in {last}: {copied}"
+    );
 }
 
 #[test]
@@ -291,8 +307,12 @@ fn copy_after_a_double_clicked_word_left_does_not_interrupt_the_agent() {
         let _ = click_at(&stage.ctx, &mut stage.app, word.center());
     }
     stage.scroll_away(&output);
-    let (_, written) = stage.copy();
+    let (copied, written) = stage.copy();
     assert!(written.is_empty(), "wrote {written:?}");
+    assert!(
+        paragraph(1).split(' ').any(|word| word == copied),
+        "one word: {copied:?}"
+    );
 }
 
 #[test]
@@ -305,12 +325,14 @@ fn copy_shortcut_interrupts_when_no_text_was_selected() {
     let output = stage.at_the_top();
     let text = Stage::visible(&output, 1).expect("the first paragraph is on the screen");
     let _ = click_at(&stage.ctx, &mut stage.app, text.center());
-    stage.scroll_away(&output);
+    let _ = take_writes(&stage.writes);
     stage.assert_interrupts("a click selects no text");
+    stage.scroll_away(&output);
+    stage.assert_interrupts("a click on text that went away");
 }
 
 #[test]
-fn copy_shortcut_interrupts_after_the_person_ended_the_lost_selection() {
+fn copy_shortcut_interrupts_after_the_person_ended_the_selection() {
     let mut stage = Stage::with_selection_out_of_sight();
     let output = stage.frame(Vec::new());
     let center = Stage::center(&output);
@@ -332,14 +354,14 @@ fn copy_shortcut_interrupts_after_the_person_ended_the_lost_selection() {
     stage.assert_interrupts("typed text that is gone again");
 
     let mut stage = Stage::with_selection_out_of_sight();
-    assert!(owns_copy_shortcut(&stage.ctx));
+    assert!(has_selected_text(&stage.ctx));
     stage.tap(Key::Escape);
     assert_eq!(
         take_writes(&stage.writes),
         [b"\x1b".to_vec()],
         "Escape goes to the agent"
     );
-    assert!(!owns_copy_shortcut(&stage.ctx), "Escape");
+    assert!(!has_selected_text(&stage.ctx), "Escape");
 }
 
 #[test]
@@ -348,6 +370,7 @@ fn copy_shortcut_interrupts_after_a_prompt_sent_beside_the_selected_text() {
     let output = stage.at_the_top();
     stage.select(&output, 1);
     let _ = stage.frame(vec![Event::Text("next".into())]);
+    stage.assert_copies(&paragraph(1), "the selected text is in view");
     stage.tap(Key::Enter);
     assert!(!take_writes(&stage.writes).is_empty(), "the prompt goes to the agent");
     stage.jump_away();
@@ -363,7 +386,7 @@ fn a_drag_with_another_button_does_not_count_as_selected_text() {
         let _ = stage.frame(vec![Event::Text("a".into())]);
         stage.tap(Key::Backspace);
         let output = stage.frame(Vec::new());
-        assert!(has_transcript_selection(&stage.ctx), "the selected text is in view");
+        assert!(has_selected_text(&stage.ctx), "the selected text is in view");
         let from = Stage::visible(&output, 1).expect("the text is in view").left_center() + Vec2::new(20.0, 0.0);
         let to = from + Vec2::new(80.0, 0.0);
         let press = |pos, pressed| Event::PointerButton {
@@ -375,7 +398,7 @@ fn a_drag_with_another_button_does_not_count_as_selected_text() {
         let _ = stage.frame(vec![Event::PointerMoved(from)]);
         let _ = stage.frame(vec![press(from, true)]);
         let _ = stage.frame(vec![Event::PointerMoved(to)]);
-        assert!(has_transcript_selection(&stage.ctx), "egui still has a selection");
+        assert!(has_selected_text(&stage.ctx), "the drag changes nothing");
         let _ = stage.frame(vec![press(to, false)]);
         let _ = take_writes(&stage.writes);
         stage.jump_away();

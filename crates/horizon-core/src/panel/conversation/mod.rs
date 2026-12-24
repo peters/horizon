@@ -10,6 +10,7 @@ mod anchors;
 pub mod composer;
 pub mod composer_keys;
 pub mod composer_messages;
+mod copy_text;
 mod covered_rows;
 mod extract;
 mod find;
@@ -333,6 +334,7 @@ pub use composer::{
     question_submit_refusal, strip_bracketed_paste, validate_delayed_submit_write, validate_remote_raw_bytes,
     validate_remote_raw_bytes_with_input_field, validate_step,
 };
+pub use copy_text::{TextPoint, TextRun, block_text_runs, copied_text};
 pub use extract::{
     CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,
     CONVERSATION_MAX_LINKS_PER_SNAPSHOT, CONVERSATION_MAX_LOCK_CELLS, CONVERSATION_MAX_SNAPSHOT_ROWS,

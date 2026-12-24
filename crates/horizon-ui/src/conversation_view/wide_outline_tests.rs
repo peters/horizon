@@ -504,11 +504,7 @@ fn outline_drag_does_not_start_transcript_selection() {
             }],
         ),
     );
-    let has_selection = ctx
-        .plugin::<egui::text_selection::LabelSelectionState>()
-        .lock()
-        .has_selection();
-    assert!(!has_selection);
+    assert!(!super::selection::has_selected_text(&ctx));
 }
 
 #[test]

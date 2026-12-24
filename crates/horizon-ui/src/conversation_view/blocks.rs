@@ -473,22 +473,14 @@ fn render_paragraph(
         if chunk_count > 1 {
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                for _ in 0..chunk_count {
+                for index in 0..chunk_count {
                     if let Some(cached) = ctx.pool.next_hit_galley() {
-                        let (_, clicked) =
-                            paint_selectable_galley_with_find(ui, &cached, layout.find_role, ctx.find.as_deref_mut());
-                        if let Some(url) = clicked {
-                            ctx.actions.push(ConversationAction::LinkClicked(url));
-                        }
+                        paint_paragraph_chunk(ui, index, &cached, layout, ctx);
                     }
                 }
             });
         } else if let Some(cached) = ctx.pool.next_hit_galley() {
-            let (_, clicked) =
-                paint_selectable_galley_with_find(ui, &cached, layout.find_role, ctx.find.as_deref_mut());
-            if let Some(url) = clicked {
-                ctx.actions.push(ConversationAction::LinkClicked(url));
-            }
+            paint_paragraph_chunk(ui, 0, &cached, layout, ctx);
         }
         return;
     }
@@ -499,13 +491,15 @@ fn render_paragraph(
         let start_idx = ctx.pool.miss_len();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
-            for chunk in &chunks {
-                render_paragraph_chunk(ui, chunk, &font, layout, ctx, false);
+            for (index, chunk) in chunks.iter().enumerate() {
+                let cached = shape_paragraph_chunk(ui, chunk, &font, layout, ctx, false);
+                paint_paragraph_chunk(ui, index, &cached, layout, ctx);
             }
         });
         ctx.pool.set_chunk_count_at(start_idx, chunks.len());
     } else {
-        render_paragraph_chunk(ui, inlines, &font, layout, ctx, true);
+        let cached = shape_paragraph_chunk(ui, inlines, &font, layout, ctx, true);
+        paint_paragraph_chunk(ui, 0, &cached, layout, ctx);
     }
 }
 
@@ -553,16 +547,17 @@ fn shape_paragraph_chunk(
     )
 }
 
-fn render_paragraph_chunk(
+fn paint_paragraph_chunk(
     ui: &mut Ui,
-    inlines: &[horizon_conversation::Inline],
-    font: &egui::FontId,
+    index: usize,
+    cached: &super::cache::CachedTextGalley,
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_, '_>,
-    whole_paragraph: bool,
 ) {
-    let cached = shape_paragraph_chunk(ui, inlines, font, layout, ctx, whole_paragraph);
-    let (_, clicked) = paint_selectable_galley_with_find(ui, &cached, layout.find_role, ctx.find.as_deref_mut());
+    if index > 0 {
+        super::selection::continue_run(ui);
+    }
+    let (_, clicked) = paint_selectable_galley_with_find(ui, cached, layout.find_role, ctx.find.as_deref_mut());
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
     }

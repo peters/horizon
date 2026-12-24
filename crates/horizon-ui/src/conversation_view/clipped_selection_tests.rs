@@ -2,15 +2,19 @@
 
 use egui::emath::TSTransform;
 use egui::{
-    Align, Color32, Context, Event, FontId, Layout, Modifiers, OutputCommand, PointerButton, Pos2, RawInput, Rect,
+    Align, Color32, Context, Event, FontId, Id, Layout, Modifiers, OutputCommand, PointerButton, Pos2, RawInput, Rect,
     Shape, UiBuilder, pos2, vec2,
 };
+use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Node};
 
 use super::cache::{CachedTextGalley, LinkSpan};
 use super::inline::paint_selectable_galley;
+use super::selection;
+use super::tests::plain;
 use crate::test_egui::DiscardTextures as _;
 
 const TARGET: &str = "https://example.org/tide";
+const TEXTS: [(&str, f32); 3] = [("High tide", 502.0), ("First stop.", 585.0), ("Spring", 670.0)];
 
 struct Scene {
     ctx: Context,
@@ -34,13 +38,21 @@ impl Scene {
             ..RawInput::default()
         };
         let mut clicked = Vec::new();
+        let paragraphs = TEXTS.map(|(text, _)| Node::Paragraph(vec![plain(text)]));
+        let block = Block {
+            id: BlockId::new(1),
+            body: BlockBody::Agent(paragraphs.into()),
+        };
+        let doc = ConversationDocument::from_parts(true, vec![block], None, 1, Vec::new());
         let full = self
             .ctx
             .run_ui(input, |ui| {
                 ui.ctx().set_transform_layer(ui.layer_id(), self.layer);
                 let local_clip = self.layer.inverse() * self.clip;
                 ui.set_clip_rect(local_clip);
-                for (text, y) in [("High tide", 502.0), ("First stop.", 585.0), ("Spring", 670.0)] {
+                selection::begin_view(ui, Id::unique("scene"));
+                selection::begin_block(ui, BlockId::new(1));
+                for (text, y) in TEXTS {
                     let font = FontId::proportional(26.0 / self.layer.scaling);
                     let galley = ui.painter().layout_no_wrap(text.into(), font, Color32::WHITE);
                     let origin = self.layer.inverse() * pos2(328.0, y);
@@ -73,6 +85,8 @@ impl Scene {
                     assert_eq!(label.clip_rect(), local_clip);
                     assert_eq!(response.interact_rect, response.rect.intersect(local_clip));
                 }
+                selection::finish_block(ui);
+                selection::finish_view(ui, |range| horizon_core::copied_text(&doc, range, false, |_| false));
             })
             .discard_textures();
         let mut visible = 0;

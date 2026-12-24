@@ -1,0 +1,388 @@
+//! What a copy gives for each kind of transcript text, and what ends a selection.
+
+use std::time::Duration;
+
+use egui::{
+    Context, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2, ViewportId, pos2,
+};
+use horizon_conversation::{
+    Block, BlockBody, BlockId, ConversationDocument, ListItem, Node, Question, QuestionFocus, QuestionReviewAnswer,
+    ToolCall,
+};
+
+use super::super::tests::{plain, test_ctx};
+use super::super::{ConversationView, ConversationViewOptions};
+use super::has_selected_text;
+use crate::test_egui::{DiscardTextures as _, with_theme};
+use crate::theme::ResolvedTheme;
+
+struct Scene {
+    ctx: Context,
+    view: ConversationView,
+    doc: ConversationDocument,
+    options: ConversationViewOptions,
+    size: Vec2,
+}
+
+impl Scene {
+    fn new(bodies: Vec<BlockBody>, options: ConversationViewOptions) -> Self {
+        let blocks = (1..).zip(bodies).map(|(id, body)| Block {
+            id: BlockId::new(id),
+            body,
+        });
+        let mut scene = Self {
+            ctx: test_ctx(),
+            view: ConversationView::new(521),
+            doc: ConversationDocument::from_parts(true, blocks.collect(), None, 1, Vec::new()),
+            options,
+            size: Vec2::new(936.0, 1800.0),
+        };
+        for _ in 0..3 {
+            scene.frame(Vec::new());
+        }
+        scene
+    }
+
+    fn agent(nodes: Vec<Node>) -> Self {
+        Self::new(vec![BlockBody::Agent(nodes)], ConversationViewOptions::default())
+    }
+
+    fn frame(&mut self, mut events: Vec<Event>) -> FullOutput {
+        let modifiers = events
+            .iter()
+            .find_map(|event| match event {
+                Event::PointerButton { modifiers, .. } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or_default();
+        if !events.is_empty() {
+            events.insert(0, Event::ModifiersChanged(modifiers));
+        }
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            events,
+            ..RawInput::default()
+        };
+        self.ctx
+            .run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let output = self.view.show(ui, &self.doc, self.options);
+                    assert!(output.actions.is_empty(), "a selection asks for no action");
+                });
+            })
+            .discard_textures()
+    }
+
+    /// Place of `words` on the screen.
+    fn rect_of(&mut self, words: &str) -> Rect {
+        let output = self.frame(Vec::new());
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| painted_words(&clipped.shape, words))
+            .unwrap_or_else(|| panic!("{words:?} is not on the screen"))
+    }
+
+    fn press(&mut self, pos: Pos2, modifiers: Modifiers) {
+        self.frame(vec![Event::PointerMoved(pos), button(pos, true, modifiers)]);
+    }
+
+    fn release(&mut self, pos: Pos2) {
+        self.frame(vec![button(pos, false, Modifiers::NONE)]);
+    }
+
+    fn click(&mut self, pos: Pos2, modifiers: Modifiers) {
+        self.press(pos, modifiers);
+        self.release(pos);
+    }
+
+    /// Select from the start of `first` to the end of `last`.
+    fn select(&mut self, first: &str, last: &str) {
+        let (first, last) = (self.rect_of(first), self.rect_of(last));
+        let end = pos2(last.right() - 0.5, last.center().y);
+        self.press(pos2(first.left() + 0.5, first.center().y), Modifiers::NONE);
+        self.frame(vec![Event::PointerMoved(end)]);
+        self.release(end);
+    }
+
+    fn copy(&mut self) -> Option<String> {
+        let commands = self.frame(vec![Event::Copy]).platform_output.commands;
+        commands.into_iter().find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text),
+            _ => None,
+        })
+    }
+
+    fn copy_between(&mut self, first: &str, last: &str) -> String {
+        self.select(first, last);
+        self.copy().expect("the selection copies its text")
+    }
+}
+
+fn button(pos: Pos2, pressed: bool, modifiers: Modifiers) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers,
+    }
+}
+
+fn painted_words(shape: &Shape, words: &str) -> Option<Rect> {
+    match shape {
+        Shape::Vec(children) => children.iter().find_map(|child| painted_words(child, words)),
+        Shape::Text(text) => {
+            let painted = text.galley.text();
+            let byte = painted.find(words)?;
+            let start = painted[..byte].chars().count();
+            let cursor = |chars: usize| text.galley.pos_from_cursor(egui::text::CCursor::new(chars));
+            let rect = cursor(start).union(cursor(start + words.chars().count()));
+            Some(rect.translate(text.pos.to_vec2()))
+        }
+        _ => None,
+    }
+}
+
+fn paragraph(text: &str) -> Node {
+    Node::Paragraph(vec![plain(text)])
+}
+
+fn item(task: Option<bool>, nodes: Vec<Node>) -> ListItem {
+    ListItem { task, nodes }
+}
+
+fn list(ordered: bool, items: Vec<ListItem>) -> Node {
+    Node::List {
+        ordered,
+        start: 1,
+        items,
+    }
+}
+
+fn table(head: &[&str], rows: &[&[&str]]) -> Node {
+    let cells = |row: &[&str]| row.iter().map(|cell| vec![plain(cell)]).collect::<Vec<_>>();
+    Node::Table {
+        head: cells(head),
+        rows: rows.iter().map(|row| cells(row)).collect(),
+    }
+}
+
+/// One block of each kind. Each text run has words that no other run has.
+fn every_kind_of_block() -> Vec<BlockBody> {
+    vec![
+        BlockBody::Person(vec![paragraph("anchor")]),
+        BlockBody::Agent(vec![
+            Node::Heading {
+                level: 2,
+                text: vec![plain("beacon")],
+            },
+            paragraph("capstan"),
+            list(
+                true,
+                vec![
+                    item(
+                        None,
+                        vec![
+                            paragraph("dinghy"),
+                            list(false, vec![item(None, vec![paragraph("estuary")])]),
+                        ],
+                    ),
+                    item(Some(true), vec![paragraph("foghorn")]),
+                ],
+            ),
+            Node::Quote(vec![paragraph("gangway")]),
+            Node::Code {
+                language: Some("text".to_owned()),
+                text: "harbour\nislet".to_owned(),
+                tokens: Vec::new(),
+            },
+            table(&["jetty", "keel"], &[&["lagoon"], &["mooring", "nautical"]]),
+            paragraph("oar"),
+        ]),
+        BlockBody::ToolRun(vec![
+            ToolCall {
+                name: "Bash".to_owned(),
+                argument: "pier".to_owned(),
+                preview: vec!["quay".to_owned(), "rudder".to_owned()],
+            },
+            ToolCall {
+                name: "Read".to_owned(),
+                argument: "sextant".to_owned(),
+                preview: Vec::new(),
+            },
+        ]),
+        BlockBody::Question(Question {
+            title: "tidal".to_owned(),
+            prompt: Some("upwind".to_owned()),
+            options: Vec::new(),
+            multi_select: false,
+            tabs: Vec::new(),
+            active_tab: None,
+            review: vec![QuestionReviewAnswer {
+                question: "vessel".to_owned(),
+                answer: "wharf".to_owned(),
+            }],
+            allow_free_text: false,
+            focus: QuestionFocus::Choice,
+            cursor: None,
+        }),
+        BlockBody::Agent(vec![
+            paragraph("[lane buoy] working | title: yawl"),
+            paragraph("zephyr"),
+        ]),
+    ]
+}
+
+/// The view counts the labels that it paints, and the copy walks the document.
+/// A label that only one of them knows moves every later word of its block.
+#[test]
+fn each_painted_word_copies_as_itself() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let always = [
+        "anchor", "beacon", "capstan", "dinghy", "estuary", "foghorn", "gangway", "harbour", "islet", "jetty", "keel",
+        "lagoon", "mooring", "nautical", "oar", "tidal", "upwind", "vessel", "wharf", "yawl", "zephyr",
+    ];
+    let in_open_runs = ["pier", "quay", "rudder", "sextant"];
+    for (open, lane_rows) in [(true, true), (false, false)] {
+        let options = ConversationViewOptions {
+            expand_tool_runs_by_default: open,
+            lane_rows,
+            ..ConversationViewOptions::default()
+        };
+        let mut scene = Scene::new(every_kind_of_block(), options);
+        for word in always.iter().chain(in_open_runs.iter().filter(|_| open)) {
+            let center = scene.rect_of(word).center();
+            scene.click(center, Modifiers::NONE);
+            scene.click(center, Modifiers::NONE);
+            assert_eq!(
+                scene.copy().as_deref(),
+                Some(*word),
+                "open {open}, lane rows {lane_rows}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_paragraph_in_many_pieces_is_one_text() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let lines: Vec<String> = (10..60).map(|n| format!("sounding {n}")).collect();
+    let mut scene = Scene::agent(vec![paragraph(&lines.join("\n")), paragraph("Next stop.")]);
+    // The second round paints from the cache.
+    for _ in 0..2 {
+        assert_eq!(
+            scene.copy_between("sounding 12", "sounding 55"),
+            lines[2..=45].join("\n")
+        );
+    }
+    assert_eq!(
+        scene.copy_between("sounding 58", "Next"),
+        "sounding 58\nsounding 59\n\nNext"
+    );
+}
+
+#[test]
+fn copied_lists_keep_their_numbers_and_check_marks() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let copied = |ordered, [first, second]: [Option<bool>; 2]| {
+        let items = vec![
+            item(first, vec![paragraph("Stop the job")]),
+            item(second, vec![paragraph("Copy the file")]),
+        ];
+        Scene::agent(vec![list(ordered, items)]).copy_between("Stop the job", "Copy the file")
+    };
+    assert_eq!(copied(true, [None; 2]), "1. Stop the job\n2. Copy the file");
+    assert_eq!(copied(false, [None; 2]), "- Stop the job\n- Copy the file");
+    assert_eq!(
+        copied(false, [Some(true), Some(false)]),
+        "- [x] Stop the job\n- [ ] Copy the file"
+    );
+}
+
+#[test]
+fn copied_table_cells_stay_apart() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut scene = Scene::agent(vec![table(
+        &["Name", "Place"],
+        &[&["Tide gauge", "North pier"], &["Buoy", "Bay"]],
+    )]);
+    assert_eq!(scene.copy_between("Tide gauge", "North pier"), "Tide gauge\tNorth pier");
+    assert_eq!(
+        scene.copy_between("Place", "Buoy"),
+        "Place\nTide gauge\tNorth pier\nBuoy"
+    );
+}
+
+#[test]
+fn three_clicks_select_a_line_and_shift_moves_the_end() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut scene = Scene::agent(vec![
+        paragraph("High tide today\nLow tide at six"),
+        paragraph("Next stop."),
+    ]);
+    let low = scene.rect_of("Low").center();
+    for _ in 0..3 {
+        scene.click(low, Modifiers::NONE);
+    }
+    assert_eq!(scene.copy().as_deref(), Some("Low tide at six"));
+
+    scene.select("High", "High");
+    let end = scene.rect_of("Next");
+    scene.click(pos2(end.right() - 0.5, end.center().y), Modifiers::SHIFT);
+    assert_eq!(
+        scene.copy().as_deref(),
+        Some("High tide today\nLow tide at six\n\nNext")
+    );
+}
+
+#[test]
+fn a_click_and_escape_end_the_selection() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut scene = Scene::agent(vec![paragraph("High tide today"), paragraph("Next stop.")]);
+    let on_text = scene.rect_of("Next").center();
+    let beside_text = pos2(3.0, on_text.y + 300.0);
+    for pos in [on_text, beside_text] {
+        scene.select("High", "today");
+        assert!(has_selected_text(&scene.ctx));
+        scene.click(pos, Modifiers::NONE);
+        assert!(!has_selected_text(&scene.ctx), "a click at {pos:?}");
+        assert_eq!(scene.copy(), None, "a click at {pos:?}");
+    }
+    scene.select("High", "today");
+    scene.frame(vec![Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert_eq!(scene.copy(), None, "after Escape");
+}
+
+#[test]
+fn a_selection_at_rest_asks_for_no_frame() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let mut scene = Scene::agent(vec![paragraph("High tide today")]);
+    scene.select("High", "today");
+    let mut delay = Duration::ZERO;
+    for _ in 0..60 {
+        delay = scene.frame(Vec::new()).viewport_output[&ViewportId::ROOT].repaint_delay;
+    }
+    assert_eq!(delay, Duration::MAX);
+    assert_eq!(scene.copy().as_deref(), Some("High tide today"));
+}
+
+#[test]
+fn the_scroll_bar_keeps_the_selection() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let nodes = (100..200).map(|n| paragraph(&format!("sounding {n}"))).collect();
+    let mut scene = Scene::agent(nodes);
+    scene.select("sounding 190", "sounding 191");
+    let right = scene.view.last_scroll_rect().right();
+    let grip = pos2(right - 3.0, 1700.0);
+    scene.press(grip, Modifiers::NONE);
+    scene.frame(vec![Event::PointerMoved(pos2(grip.x, 200.0))]);
+    scene.release(pos2(grip.x, 200.0));
+    scene.rect_of("sounding 120");
+    assert_eq!(scene.copy().as_deref(), Some("sounding 190\n\nsounding 191"));
+}
