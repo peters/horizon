@@ -130,6 +130,27 @@ fn withdrawn_session_start_drops_nothing() {
 }
 
 #[test]
+fn session_start_ends_messages_and_lanes_that_are_still_in_the_input() {
+    let older = || vec![person(1, "Write the report"), agent(5, PLAN)];
+    let mut reader = Reader::default();
+    let mut blocks = older();
+    let summary = reader.read(0, Some(8), blocks.clone());
+    assert_eq!((asks(&summary), plan(&summary)), (Vec::new(), None));
+    blocks.extend([person(9, "Another task"), agent(12, "[lane tide] working | 1 done")]);
+    let summary = reader.read(0, Some(8), blocks);
+    assert_eq!(
+        (asks(&summary), plan(&summary)),
+        (vec!["Another task"], Some(("tide", 0, 0)))
+    );
+    // The notice of a compaction withdraws the start.
+    let summary = reader.read(0, None, older());
+    assert_eq!(
+        (asks(&summary), plan(&summary)),
+        (vec!["Write the report"], Some(("tide", 0, 3)))
+    );
+}
+
+#[test]
 fn clear_divider_drops_what_is_above_it() {
     let mut reader = Reader::default();
     let _ = reader.read(0, None, vec![person(1, "Write the report"), agent(5, PLAN)]);

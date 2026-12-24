@@ -287,8 +287,8 @@ pub fn derive_lane_summary(doc: &ConversationDocument) -> Option<LaneSummary> {
 }
 
 /// [`derive_lane_summary`] for a document whose earlier lane lines are in
-/// `kept`, from line `session_start` on. `newest_ask_above` is the newest
-/// person message above the document.
+/// `kept`. Reads both from line `session_start` on. `newest_ask_above` is the
+/// newest person message above the document.
 pub(crate) fn derive_lane_after(
     doc: &ConversationDocument,
     kept: &KeptLanes,
@@ -299,7 +299,8 @@ pub(crate) fn derive_lane_after(
     let mut newest_block: Option<BlockId> = None;
     let mut saw_person_after_newest = false;
 
-    for block in doc.blocks.iter().rev().take(LANE_MAX_SCAN_BLOCKS) {
+    let of_session = doc.blocks.iter().rev().take_while(|block| block.id.0 >= session_start);
+    for block in of_session.take(LANE_MAX_SCAN_BLOCKS) {
         match &block.body {
             BlockBody::Divider(label) => {
                 if label == CONVERSATION_CLEARED_LABEL {

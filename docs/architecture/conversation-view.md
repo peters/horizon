@@ -2474,22 +2474,27 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     an empty memory.
   - The reader of the model name already finds the start of a session. It now
     also gives the line of that start: a start banner, a start of the agent
-    below a shell prompt, `/clear`, `/resume` or a resume notice. The memory
-    drops what is above that line. Claude Code draws its banner again when it
-    compacts a session. The notice of the compaction then shows that the
-    session goes on, and the memory stays.
-  - Messages above a session start that are still in the reader input stay in
-    the summary, as before. The memory adds only messages of the newest
-    session.
+    below a shell prompt, `/clear` or a resume notice. The summary ends at that
+    line, also for rows that are still in the reader input: Claude Code draws
+    only its banner after `/clear`, with no row for the command. The document
+    itself still shows the older rows.
+  - Claude Code draws its banner again when it compacts a session. The notice
+    of the compaction then shows that the session goes on, and the memory
+    stays.
+  - A person can cancel `/resume`. Claude Code and Codex draw their banner when
+    a session starts again, so for these two the banner is the start and the
+    command row is not. For the other programs, the command row is the start.
   - Limits: the first read of an already long turn has no earlier messages, and
     a new width of the terminal starts an empty memory. A program without a
     start banner starts a new session without a sign when the shell prompt does
     not end with `$ `. Its older messages can then stay until 9 newer messages
     replace them. A mirrored panel makes the strip from its own document, which
-    can hold less than the document of the home.
+    can hold less than the document of the home. It does not know the start
+    banner, so it can show a message of an older session until the next message.
   - Verification: `why::memory::tests` (rules and limits),
     `conversation::tests::why_long_turn` (a terminal with 2,400 lines of tool
-    calls, a new session, `/clear`, a terminal restart and a compaction) and
+    calls, a new session, `/clear`, `/resume`, a terminal restart and a
+    compaction) and
     `CV-291`.
 - **Attached file paths are not part of an ask (`why/attachments.rs`,
   `CONV-145`).** A person often attaches a picture before the question. The

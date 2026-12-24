@@ -29,7 +29,8 @@ pub struct WhyMemory {
     lanes: KeptLanes,
     /// Newest session start that left the reader input.
     passed_start: u64,
-    /// Newest session start of the last tail. The next tail can withdraw it:
+    /// Newest session start of the last tail. `asks` keeps what is above it,
+    /// because the next tail can withdraw it:
     /// a banner is no new session when the notice of a compaction follows it.
     tail_start: u64,
     settled_end: u64,
@@ -93,11 +94,8 @@ impl WhyMemory {
         self.asks.clone_from(asks);
         self.asks.extend(above);
         self.asks.truncate(WHY_MAX_ASKS);
-        let in_document = asks.len();
-        let of_session = self.asks[in_document..]
-            .iter()
-            .filter(|ask| ask.block.0 >= session_start);
-        asks.extend(of_session.cloned());
+        let of_session = self.asks.iter().filter(|ask| ask.block.0 >= session_start);
+        *asks = of_session.cloned().collect();
     }
 }
 

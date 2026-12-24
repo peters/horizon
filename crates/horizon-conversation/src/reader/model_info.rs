@@ -431,10 +431,14 @@ fn detect_invalidation(
             !line.starts_with(' ')
         };
         if valid_slash_position {
-            if cmd.eq_ignore_ascii_case("/resume") || cmd.eq_ignore_ascii_case("/clear") {
+            let is_resume = cmd.eq_ignore_ascii_case("/resume");
+            // These two draw their banner for the session that the person
+            // selects. The command alone can end with no selection.
+            let banner_proves_resume = matches!(kind, AgentKind::Claude | AgentKind::Codex);
+            if cmd.eq_ignore_ascii_case("/clear") || (is_resume && !banner_proves_resume) {
                 return Some(Invalidation::SessionStart);
             }
-            if cmd.eq_ignore_ascii_case("/model") {
+            if is_resume || cmd.eq_ignore_ascii_case("/model") {
                 return Some(Invalidation::ModelAndEffort);
             }
             if cmd.eq_ignore_ascii_case("/effort") {

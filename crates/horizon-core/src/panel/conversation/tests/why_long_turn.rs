@@ -194,6 +194,45 @@ fn message_and_plan_do_not_come_back_after_clear() {
     assert_eq!((session.asks(), session.steps()), (1, None));
 }
 
+/// Claude Code 2.1.358 draws only its banner after `/clear`: no command row and
+/// no divider.
+#[test]
+fn a_banner_ends_the_message_and_plan_that_are_still_in_the_reader_input() {
+    let mut session = Session::new(23_019);
+    session.write(&BANNER);
+    session.write(&["❯ Write the tide report", "", &format!("● {PLAN}"), ""]);
+    assert_eq!((session.asks(), session.steps()), (1, Some((0, 3))));
+    session.write(&BANNER);
+    assert_eq!((session.asks(), session.steps()), (0, None), "empty new session");
+    session.write(&["❯ Draw a map", "", "● The map is ready."]);
+    let newest = Some("Draw a map".to_owned());
+    assert_eq!(
+        (session.asks(), session.steps(), session.newest_ask()),
+        (1, None, newest)
+    );
+}
+
+#[test]
+fn message_and_plan_stay_after_a_cancelled_resume_and_end_at_the_banner_of_a_resumed_session() {
+    let mut session = session_with_a_long_turn(23_020);
+    let resume = "\x1b[48;5;236;38;5;248m❯ \x1b[38;5;231m/resume\x1b[39m          \x1b[0m";
+    session.write(&["", resume, "  ⎿  Resume cancelled", ""]);
+    assert_eq!((session.asks(), session.steps()), (1, Some((0, 3))));
+    session.write_tool_calls(2_200);
+    assert_eq!(
+        (session.asks(), session.steps()),
+        (1, Some((0, 3))),
+        "the command is above"
+    );
+    session.write(&BANNER);
+    session.write(&["❯ Draw a map", "", "● The map is ready."]);
+    let newest = Some("Draw a map".to_owned());
+    assert_eq!(
+        (session.asks(), session.steps(), session.newest_ask()),
+        (1, None, newest)
+    );
+}
+
 #[test]
 fn message_and_plan_do_not_come_back_after_a_terminal_restart() {
     let mut session = session_with_a_long_turn(23_016);
