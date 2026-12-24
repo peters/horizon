@@ -74,6 +74,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             question: None,
             divider: false,
             waiting_questions: 0,
+            run: 0,
         },
         BlockBody::Agent(nodes) => ConversationBlock {
             id: block.id.line(),
@@ -83,6 +84,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             question: None,
             divider: false,
             waiting_questions: 0,
+            run: 0,
         },
         BlockBody::ToolRun(calls) => tool_run_block(block.id, calls),
         BlockBody::Question(q) => ConversationBlock {
@@ -93,6 +95,7 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             question: Some(question_from_model(q)),
             divider: false,
             waiting_questions: 0,
+            run: 0,
         },
         BlockBody::Divider(label) => divider_block(block.id, label.clone(), 0),
         BlockBody::QuestionsWaiting(count) => {
@@ -117,6 +120,7 @@ fn tool_run_block(id: BlockId, calls: &[ToolCall]) -> ConversationBlock {
         question: None,
         divider: false,
         waiting_questions: 0,
+        run: 0,
     }
 }
 
@@ -143,6 +147,7 @@ fn divider_block(id: BlockId, label: String, waiting_questions: u32) -> Conversa
         question: None,
         divider: true,
         waiting_questions,
+        run: 0,
     }
 }
 

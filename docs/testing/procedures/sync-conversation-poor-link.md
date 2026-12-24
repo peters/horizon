@@ -235,9 +235,20 @@ Do this task with a home on Linux. On macOS the order is the same, but the send 
 
    Result: The away device shows no open question that already has its answer. At the end, it matches the home.
 
+### 5.12 CONVO-LINK-12: A tool run in pieces
+
+1. Run the tests for a tool run that comes in pieces:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core --lib -E 'test(conversation::tests::run_pieces::)'
+   cargo nextest run --locked -p horizon-sync-protocol --test conversation_tool_run_pieces
+   ```
+
+   Result: All tests pass.
+
 ## 6. Pass criteria
 
-- `CONVO-LINK-01` through `CONVO-LINK-11` pass.
+- `CONVO-LINK-01` through `CONVO-LINK-12` pass.
 - All `SYNC-01` through `SYNC-134` (and new conversation-link rows) remain `Pass`.
 - No private host names, IP addresses, or credentials appear in logs or reports.
 

@@ -379,6 +379,7 @@ fn golden_full_payload() -> EnvelopePayload {
             question: None,
             divider: false,
             waiting_questions: 0,
+            run: 0,
         }],
         status: Some(ConversationStatusLine { text: "ok".into() }),
         stream_epoch: 7,

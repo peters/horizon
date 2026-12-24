@@ -440,6 +440,14 @@ action.
 The count grants nothing. The home checks the live terminal before it writes
 the one fixed key (see the publisher boundary).
 
+## Number of a tool run
+
+`ConversationBlock.run` (field `8`) is an untrusted number. `sanitize_block` keeps each
+value on each kind of block, because the number cannot change the text of the block. `0`
+means no number. The receiver compares the number with the blocks that it has, and a
+number that does not fit has no effect (see the subscriber boundary). A peer that does
+not know field `8` shows each block as a tool run of its own.
+
 ## Prompt detail
 
 `PanelSummary.prompt_detail` (field `32`), `PanelSummary.prompt_tool` (field
