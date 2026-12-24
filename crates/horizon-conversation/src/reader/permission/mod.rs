@@ -23,6 +23,7 @@ use crate::reader::claude::history::ClaudeLinePositions;
 use crate::reader::claude::{ends_earlier_form, input_box_span};
 use crate::reader::common::{STATUS_GLYPHS, is_border, is_hint_line, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
+use crate::reader::line_format::is_proved_agy_person_line;
 
 use body::{
     build_bounded_code, extract_codex_edit_metadata, extract_codex_permission_metadata,
@@ -182,20 +183,23 @@ pub(crate) fn strip_embedded_prompt_menus(plain_slice: &mut [String], body_end: 
     strip_embedded_prompt_menus_impl(None, plain_slice, body_end)
 }
 
-/// Same as [`strip_embedded_prompt_menus`], preserving proved styled Codex
-/// submitted person turns whose first line happens to start with `1. `.
+/// Same as [`strip_embedded_prompt_menus`] for a line-format agent. The style
+/// of the rows tells a menu of Codex and Agy from text with numbers: a
+/// submitted prompt that starts with `1. ` is not a menu, and a key hint
+/// without a cursor on an option does not make a list a menu.
 pub(crate) fn strip_embedded_prompt_menus_for_kind(
     kind: AgentKind,
     terminal_slice: &[TerminalLine],
     plain_slice: &mut [String],
     body_end: usize,
 ) -> Option<usize> {
-    let codex_terminal = (kind == AgentKind::Codex).then_some(terminal_slice);
-    strip_embedded_prompt_menus_impl(codex_terminal, plain_slice, body_end)
+    let is_styled =
+        matches!(kind, AgentKind::Codex | AgentKind::Agy) && terminal_slice.iter().any(TerminalLine::has_ansi);
+    strip_embedded_prompt_menus_impl(is_styled.then_some((kind, terminal_slice)), plain_slice, body_end)
 }
 
 fn strip_embedded_prompt_menus_impl(
-    codex_terminal: Option<&[TerminalLine]>,
+    styled: Option<(AgentKind, &[TerminalLine])>,
     plain_slice: &mut [String],
     body_end: usize,
 ) -> Option<usize> {
@@ -203,10 +207,7 @@ fn strip_embedded_prompt_menus_impl(
     let mut unstripped_tail_menu: Option<usize> = None;
     let mut idx = 0usize;
     while idx < body_end {
-        if let Some(term_slice) = codex_terminal
-            && term_slice[idx].has_ansi()
-            && is_proved_codex_person_line(&plain_slice[idx], &term_slice[idx])
-        {
+        if styled.is_some_and(|(kind, rows)| is_styled_person_row(kind, &plain_slice[idx], &rows[idx])) {
             idx += 1;
             continue;
         }
@@ -266,7 +267,7 @@ fn strip_embedded_prompt_menus_impl(
         }
         let has_later_content =
             ((menu_end + 1)..body_end).any(|j| !plain_slice[j].trim().is_empty() && !is_border(&plain_slice[j]));
-        if (has_cursor || has_footer) && has_later_content {
+        if (has_cursor || (has_footer && styled.is_none())) && has_later_content {
             let menu_start = find_embedded_prompt_heading_start(plain_slice, idx);
             for line in &mut plain_slice[menu_start..=menu_end] {
                 line.clear();
@@ -281,6 +282,14 @@ fn strip_embedded_prompt_menus_impl(
         }
     }
     unstripped_tail_menu
+}
+
+fn is_styled_person_row(kind: AgentKind, plain: &str, line: &TerminalLine) -> bool {
+    match kind {
+        AgentKind::Codex => line.has_ansi() && is_proved_codex_person_line(plain, line),
+        AgentKind::Agy => is_proved_agy_person_line(plain, line),
+        _ => false,
+    }
 }
 
 fn find_embedded_prompt_heading_start(plain_slice: &[String], first_option_idx: usize) -> usize {

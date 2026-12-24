@@ -8,8 +8,10 @@ mod agy_screen;
 mod tail_card;
 mod unknown_prompt;
 
+pub(in crate::reader) use agy_rows::is_proved_agy_person_line;
 use agy_rows::{
-    agy_question_text, agy_tool, is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips, strip_agy_dot,
+    agy_person, agy_question_text, agy_tool, is_agy_blink_frame, is_agy_person_start, strip_agy_dismiss_tips,
+    strip_agy_dot,
 };
 
 use crate::model::AgentKind;
@@ -55,6 +57,7 @@ mod hook_notice;
 pub use agy_covered::AgyCoveredRows;
 use codex_queue::QuestionTail;
 pub(in crate::reader) use codex_replay::replay_start;
+use codex_tool_header::codex_called_tool;
 use codex_tool_rows::codex_tool_header;
 pub(crate) use tail_card::TailCard;
 
@@ -416,6 +419,10 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         }
         if self.try_codex_tool_row(plain, terminal_line, line_no) {
             return true;
+        }
+        if self.kind == AgentKind::Codex && codex_rows::is_warning_row(plain, terminal_line) {
+            self.builder.flush();
+            return false;
         }
         if matches!(self.builder.active, Some(ActiveBlock::Tool { closed: false, .. }))
             && parse_result_hook(plain).is_none()
@@ -829,15 +836,7 @@ fn parse_line_person(
         return Some(body.to_owned());
     }
     if kind == AgentKind::Agy {
-        if !is_agy_person_start(plain) || is_prompt_option_line_in_list(plain_slice, idx, body_end, &['>', '❯', '›'])
-        {
-            return None;
-        }
-        let rest = plain
-            .strip_prefix("> ")
-            .or_else(|| plain.strip_prefix(">\u{00A0}"))
-            .unwrap_or("");
-        return Some(trim_spaces(rest).to_owned());
+        return agy_person(plain, terminal_line, plain_slice, idx, body_end).map(str::to_owned);
     }
     let lead = strip_left(plain, 2);
     if let Some(rest) = lead.strip_prefix("❯ ").or_else(|| lead.strip_prefix("❯\u{00A0}")) {
@@ -908,21 +907,8 @@ fn parse_line_bullet(
         return None;
     }
     if kind == AgentKind::Codex {
-        for prefix in ["Called ", "Calling "] {
-            if let Some(after) = rest.strip_prefix(prefix) {
-                let tail = trim_spaces(after);
-                let (name, arg, closed) =
-                    parse_tool_call(tail).unwrap_or_else(|| (prefix.trim_end().to_owned(), tail.to_owned(), true));
-                return Some(LineBullet {
-                    tool_name: Some(name),
-                    text: arg,
-                    closed,
-                    has_rail: false,
-                });
-            }
-        }
-        if let Some((name, arg, closed)) = parse_tool_call(rest)
-            && is_known_tool_name(&name)
+        if let Some((name, arg, closed)) = codex_called_tool(rest, terminal_line)
+            .or_else(|| parse_tool_call(rest).filter(|(name, _, _)| is_known_tool_name(name)))
         {
             return Some(LineBullet {
                 tool_name: Some(name),

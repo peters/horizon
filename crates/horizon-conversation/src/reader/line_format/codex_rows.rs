@@ -4,7 +4,7 @@
 use super::LineFormatState;
 use super::codex_queue::is_terminal_note;
 use crate::model::AgentKind;
-use crate::reader::agent_common::TranscriptBuilder;
+use crate::reader::agent_common::{TranscriptBuilder, has_bold_text};
 use crate::reader::claude::history::CONVERSATION_COMPACTED_LABEL;
 use crate::reader::common::trim_spaces;
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine};
@@ -139,6 +139,12 @@ fn is_restored_clock_row(plain: &str) -> bool {
 /// the empty rows.
 pub(super) fn is_dim_note_row(plain: &str) -> bool {
     is_restored_clock_row(plain) || plain.strip_prefix(CLOCK_ROW_INDENT).is_some_and(is_terminal_note)
+}
+
+/// A warning that Codex writes into the history, such as a usage notice. It is
+/// bold and starts in the first column. Codex indents the output of a tool.
+pub(super) fn is_warning_row(plain: &str, line: &TerminalLine) -> bool {
+    plain.starts_with("⚠ ") && has_bold_text(line)
 }
 
 fn has_prefix_words(plain: &str, prefix: &str) -> bool {

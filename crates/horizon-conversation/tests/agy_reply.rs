@@ -136,6 +136,72 @@ fn a_prompt_goes_on_after_a_sentence_end() {
     assert_eq!(outline(&doc), ["text:Det er gjort."]);
 }
 
+/// Agy 1.6.2 draws a sent prompt bold and blue. The cursor of its menus is
+/// bright blue and not bold.
+#[test]
+fn a_prompt_that_is_a_numbered_list_is_a_person_turn() {
+    let prompt = "\u{1b}[1;34m> 1. Fix the tests\u{1b}[m\n\u{1b}[1;34m  2. Update the docs\u{1b}[m\n";
+    let doc = read(&format!("{prompt}\n  Done.\n"));
+    assert_eq!(persons(&doc), 1, "{:?}", doc.blocks);
+    let person = format!("{:?}", doc.blocks[0].body);
+    assert!(
+        person.contains("Fix the tests") && person.contains("Update the docs"),
+        "{person}"
+    );
+    assert_eq!(outline(&doc), ["text:Done."]);
+}
+
+#[test]
+fn an_answered_menu_is_not_a_person_turn() {
+    let menu = "\u{1b}[94m> 1. Yes, run command\u{1b}[39m\n  2. No\n";
+    let doc = read(&format!("> Kjør den.\n\n{menu}\n  Ferdig.\n"));
+    assert_eq!(persons(&doc), 1, "{:?}", doc.blocks);
+    assert_eq!(outline(&doc), ["text:Ferdig."]);
+}
+
+/// The composer and the footer of Agy below `rows`.
+fn with_composer(rows: &str) -> String {
+    let rule = "─".repeat(60);
+    format!("{rows}\n{rule}\n>\n{rule}\n? for shortcuts\n")
+}
+
+#[test]
+fn a_numbered_prompt_without_a_reply_is_a_person_turn() {
+    let prompt = "\u{1b}[1;34m> 1. Fix the tests\u{1b}[m\n\u{1b}[1;34m  2. Update the docs\u{1b}[m\n";
+    let doc = read(&with_composer(prompt));
+    assert_eq!(persons(&doc), 1, "{:?}", doc.blocks);
+    assert!(doc.permission_prompt.is_none(), "{:?}", doc.permission_prompt);
+}
+
+#[test]
+fn a_numbered_list_above_a_key_hint_stays_in_the_reply() {
+    let person = "\u{1b}[1;34m> How do I change the model?\u{1b}[m\n\n";
+    let rows = "  1. Open the menu.\n  2. Pick a model.\n\n  Then press Enter to confirm.\n\n  More text.\n";
+    let all = [
+        "text:Open the menu.",
+        "text:Pick a model.",
+        "text:Then press Enter to confirm.",
+        "text:More text.",
+    ];
+    assert_eq!(outline(&read(&format!("{person}{rows}"))), all);
+}
+
+/// The key hint below the options is in the menu, and the cursor proves it.
+#[test]
+fn an_answered_menu_with_a_key_hint_is_not_text() {
+    let menu = "\u{1b}[94m> 1. Yes, run command\u{1b}[39m\n  2. No\n\n  enter to select · esc to cancel\n";
+    let doc = read(&format!("\u{1b}[1;34m> Kjør den.\u{1b}[m\n\n{menu}\n  Ferdig.\n"));
+    assert_eq!(persons(&doc), 1, "{:?}", doc.blocks);
+    assert_eq!(outline(&doc), ["text:Ferdig."]);
+}
+
+/// Without any style on the screen, the key hint is the only evidence.
+#[test]
+fn an_unstyled_list_above_a_key_hint_is_a_menu() {
+    let rows = "  1. Yes\n  2. No\n\n  Press Enter to confirm.\n\n  Ferdig.\n";
+    assert_eq!(reply(rows), ["text:Ferdig."]);
+}
+
 #[test]
 fn a_wrapped_cell_continues_its_record() {
     assert_eq!(

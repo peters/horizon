@@ -1,6 +1,29 @@
 //! The styled header row of a Codex tool call.
 
+use crate::reader::common::{parse_tool_call, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, is_zero_width};
+
+/// Read `Called …` or `Calling …`, the header of a call to an MCP tool, and
+/// return the name, the argument and whether the argument is complete. Codex
+/// draws the verb in bold. A row with styles and a plain verb is a reply.
+pub(super) fn codex_called_tool(rest: &str, line: &TerminalLine) -> Option<(String, String, bool)> {
+    let (verb, tail) = rest
+        .split_once(' ')
+        .filter(|(verb, _)| matches!(*verb, "Called" | "Calling"))?;
+    if line.has_ansi() && !starts_bold(line, verb) {
+        return None;
+    }
+    let tail = trim_spaces(tail);
+    Some(parse_tool_call(tail).unwrap_or_else(|| (verb.to_owned(), tail.to_owned(), true)))
+}
+
+/// Return `true` when the first `text` in `line` starts in bold.
+fn starts_bold(line: &TerminalLine, text: &str) -> bool {
+    line.text.find(text).is_some_and(|at| {
+        let run = line.runs.iter().find(|run| (run.start..run.end).contains(&at));
+        run.is_some_and(|run| run.attributes.contains(CellAttributes::BOLD))
+    })
+}
 
 /// Return `true` when a hookless Codex bullet line matches the recorded styled
 /// tool-header form (for example `• Running echo "low tide" > scratch.txt` in

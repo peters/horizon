@@ -1,9 +1,10 @@
 //! Row marks that only Agy draws.
 
 use crate::model::{AgentKind, PERSON_SHELL_TOOL_NAME};
-use crate::reader::agent_common::is_heavy_rail;
+use crate::reader::agent_common::{has_bold_text, is_heavy_rail};
 use crate::reader::common::trim_spaces;
 use crate::reader::input::{CellAttributes, TerminalLine};
+use crate::reader::permission::is_prompt_option_line_in_list;
 
 /// Agy draws a running tool with a dot that blinks between `●` and `○`.
 const BLINK_FRAME: &str = "○ ";
@@ -69,11 +70,33 @@ pub(super) fn agy_question_text<'a>(kind: AgentKind, plain: &'a str, line: &Term
     (line.has_ansi() && has_bold_mark && !text.is_empty()).then_some(text)
 }
 
+fn agy_person_text(plain: &str) -> Option<&str> {
+    let rest = plain.strip_prefix("> ").or_else(|| plain.strip_prefix(">\u{00A0}"))?;
+    Some(trim_spaces(rest)).filter(|text| !text.is_empty())
+}
+
 pub(super) fn is_agy_person_start(plain: &str) -> bool {
-    plain
-        .strip_prefix("> ")
-        .or_else(|| plain.strip_prefix(">\u{00A0}"))
-        .is_some_and(|rest| !trim_spaces(rest).is_empty())
+    agy_person_text(plain).is_some()
+}
+
+/// Agy draws a sent prompt in bold. The cursor of its menus has the same mark
+/// and is not bold, so the style tells `> 1. …` of a prompt from an option.
+pub(in crate::reader) fn is_proved_agy_person_line(plain: &str, line: &TerminalLine) -> bool {
+    is_agy_person_start(plain) && has_bold_text(line)
+}
+
+/// The text of a sent prompt on row `idx`. Without the style of a prompt, a
+/// row in a list of options is not one.
+pub(super) fn agy_person<'a>(
+    plain: &'a str,
+    line: &TerminalLine,
+    plain_slice: &[String],
+    idx: usize,
+    body_end: usize,
+) -> Option<&'a str> {
+    let text = agy_person_text(plain)?;
+    (has_bold_text(line) || !is_prompt_option_line_in_list(plain_slice, idx, body_end, &['>', '❯', '›']))
+        .then_some(text)
 }
 
 pub(super) fn strip_agy_dismiss_tips(plain_slice: &mut [String], body_end: usize) -> Option<usize> {
