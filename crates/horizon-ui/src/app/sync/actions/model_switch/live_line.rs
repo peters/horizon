@@ -104,7 +104,10 @@ impl HorizonApp {
         let live = self.board.panel(job.panel_id).and_then(|panel| {
             let kind = panel.kind.conversation_agent_kind()?;
             let terminal = panel.terminal()?;
-            Some(((kind, AgentProcessLife::from_terminal(terminal)), terminal.sync_handle()))
+            Some((
+                (kind, AgentProcessLife::from_terminal(terminal)),
+                terminal.sync_handle(),
+            ))
         });
         let Some((agent, terminal)) = live else {
             let (outcome, detail) = closed_failure();
