@@ -2122,13 +2122,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Watch the preview above the editor and repeat with a full transcript.
      Watch the first frame with the next draft. The preview must occur
      only once. Run `first_keystroke_in_a_full_transcript_does_not_repeat_the_delivery_preview`.
-     **Sending** stays until both writes have results. **Sent to terminal**
-     appears briefly. The text below the status remains editable. Confirm
+     **Sending** stays until each input of the message has a result. A home
+     that submits a message itself gives one result (`ONE-INPUT-03` in
+     [the publisher procedure](sync-publisher-v2.md)). An older home gives
+     two. **Sent to terminal** appears briefly. The text below the status remains editable. Confirm
      the same last line position before and after the notice disappears.
   10. Disconnect after the test program receives the paste, before it
       receives Enter. Keep the link down for 20 seconds, then reconnect.
-      Look for **Waiting for network**. Only an exact result for both
-      writes can confirm delivery. Check the original receiver count
+      Look for **Waiting for network**. Only an exact result for each
+      input of the message can confirm delivery. Check the original receiver count
       and the new draft. The status adds no retries. Run
       `sync_delayed_receipts_distinguish_equal_prompts_and_keep_unknown_separate`
       to check slow, failed and late outcomes. Trigger a model switch
