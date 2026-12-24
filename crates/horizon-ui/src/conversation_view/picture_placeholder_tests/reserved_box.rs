@@ -20,22 +20,22 @@ use super::{
     image_embed, push_outcome, run_view_frame,
 };
 
-const BELOW: &str = "BELOW_PICTURE_ANCHOR_LINE";
+pub(super) const BELOW: &str = "BELOW_PICTURE_ANCHOR_LINE";
 const NATURAL: [u32; 2] = [1200, 800];
 const VIEWPORT: Vec2 = Vec2::new(760.0, 900.0);
 
 /// A manual cache with a clock that the test moves.
-struct Rig {
+pub(super) struct Rig {
     ctx: Context,
     view: ConversationView,
     cache: ConversationImageCache,
-    script: Arc<Mutex<ManualScript>>,
+    pub(super) script: Arc<Mutex<ManualScript>>,
     clock: Arc<Mutex<Instant>>,
     frame_time: f64,
 }
 
 impl Rig {
-    fn new(view_id: u64) -> Self {
+    pub(super) fn new(view_id: u64) -> Self {
         let script = Arc::new(Mutex::new(ManualScript::default()));
         let clock = Arc::new(Mutex::new(Instant::now()));
         let cache_clock = Arc::clone(&clock);
@@ -58,13 +58,13 @@ impl Rig {
         }
     }
 
-    fn advance(&mut self, by: Duration) {
+    pub(super) fn advance(&mut self, by: Duration) {
         *self.clock.lock().expect("clock") += by;
         self.frame_time += by.as_secs_f64();
     }
 
     /// Paint one frame and return the y of `needle` with the painted texts.
-    fn frame(&mut self, doc: &ConversationDocument, needle: &str) -> (Option<f32>, Vec<String>) {
+    pub(super) fn frame(&mut self, doc: &ConversationDocument, needle: &str) -> (Option<f32>, Vec<String>) {
         self.advance(Duration::from_millis(16));
         let (shapes, _) = run_view_frame(
             &self.ctx,
@@ -82,13 +82,13 @@ impl Rig {
         (find_text_y(&shapes, needle), texts)
     }
 
-    fn below_y(&mut self, doc: &ConversationDocument, state: &str) -> f32 {
+    pub(super) fn below_y(&mut self, doc: &ConversationDocument, state: &str) -> f32 {
         let (y, texts) = self.frame(doc, BELOW);
         y.unwrap_or_else(|| panic!("line below the picture must be painted in state '{state}' (texts={texts:?})"))
     }
 }
 
-fn header_payload(file_size: [u32; 2]) -> ImageWorkerPayload {
+pub(super) fn header_payload(file_size: [u32; 2]) -> ImageWorkerPayload {
     ImageWorkerPayload::Header {
         file_size,
         byte_len: 12_345,

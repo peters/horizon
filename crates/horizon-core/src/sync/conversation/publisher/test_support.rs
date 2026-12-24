@@ -62,6 +62,7 @@ impl ConversationPublisher {
     pub(crate) fn reset_panel_chain_synthetic(&mut self, panel_id: &str) {
         if let Some(state) = self.panels.get_mut(panel_id) {
             state.current_doc = None;
+            state.source_doc = None;
             state.rotate_epoch();
         }
     }

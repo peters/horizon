@@ -307,6 +307,41 @@ fn wait_for_full_document(
     }
 }
 
+/// Step until the published document has the guess `path` from a tool call. The home publishes it
+/// after a look at the file.
+fn wait_for_guess(
+    publisher: &mut ConversationPublisher,
+    reg: &SyncPanelRegistration,
+    wake: &crate::RepaintHook,
+    now: &mut Instant,
+    path: &str,
+) -> Arc<horizon_conversation::ConversationDocument> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(doc) = publisher.current_document(&reg.summary.panel_id)
+            && published_guesses(&doc).iter().any(|guess| guess == path)
+        {
+            return doc;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for the guess {path}");
+        *now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        publisher.step(NODE_ID, &[reg], wake, *now);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn published_guesses(doc: &horizon_conversation::ConversationDocument) -> Vec<String> {
+    let mut guesses = Vec::new();
+    for block in &doc.blocks {
+        horizon_sync_protocol::for_each_block_embed(block, |_, embed| {
+            if embed.asset.is_guess() {
+                guesses.push(embed.asset.as_str().to_string());
+            }
+        });
+    }
+    guesses
+}
+
 fn subscribe(publisher: &mut ConversationPublisher, reg: &SyncPanelRegistration, panel_id: &str, subscriber_id: u64) {
     let out = publisher.handle_subscribe(
         NODE_ID,

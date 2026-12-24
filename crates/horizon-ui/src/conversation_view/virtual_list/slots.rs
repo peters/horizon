@@ -421,13 +421,20 @@ impl VirtualListState {
 
     /// Record the actual rendered height of block `index`.
     ///
+    /// A block that holds only pictures that are not found has no height. Each other block is at
+    /// least 1 pt high.
+    ///
     /// Returns `true` when the slot's height changed beyond the floating-point
     /// epsilon and cumulative offsets must be recomputed.
     pub fn record_slot_height(&mut self, index: usize, measured_height: f32) -> bool {
         let Some(slot) = self.slots.get_mut(index) else {
             return false;
         };
-        let sanitized = measured_height.max(1.0);
+        let sanitized = if slot.has_embed && measured_height <= 0.0 {
+            0.0
+        } else {
+            measured_height.max(1.0)
+        };
         let old_height = slot.height;
         let delta = sanitized - old_height;
         let was_measured = slot.measured;

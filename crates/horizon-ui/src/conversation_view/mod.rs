@@ -41,6 +41,7 @@ pub mod style;
 mod table;
 mod tool_run;
 mod top_status;
+mod unfound_guess;
 mod viewport;
 mod virtual_list;
 pub mod why_strip;

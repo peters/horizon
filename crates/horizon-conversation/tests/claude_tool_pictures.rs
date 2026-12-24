@@ -172,3 +172,35 @@ fn completed_read_call_keeps_its_picture() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].1, "/home/demo/out/tide.png");
 }
+
+/// Whether each picture of the document is only a guess (`CONV-194`).
+fn guesses(input: &TerminalLines) -> Vec<bool> {
+    let full = build(AgentKind::Claude, input, None);
+    let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
+    let marks = |blocks: &[Block]| {
+        let mut out = Vec::new();
+        for block in blocks {
+            if let BlockBody::Agent(nodes) = &block.body {
+                out.extend(nodes.iter().filter_map(|node| match node {
+                    Node::Embed(embed) => Some(embed.asset.is_guess()),
+                    _ => None,
+                }));
+            }
+        }
+        out
+    };
+    let paged = build_paged_document(AgentKind::Claude, input, 2).to_document();
+    assert_eq!(marks(&builder.build(input).blocks), marks(&full.blocks));
+    assert_eq!(marks(&paged.blocks), marks(&full.blocks));
+    marks(&full.blocks)
+}
+
+#[test]
+fn picture_path_in_a_command_for_another_computer_is_only_a_guess() {
+    let done = screen(&[tool(
+        "Bash",
+        "ssh mac 'ls -la /home/demo/out/pad.png'",
+        "-rw-r--r-- 1 demo 18K",
+    )]);
+    assert_eq!(guesses(&done), [true]);
+}

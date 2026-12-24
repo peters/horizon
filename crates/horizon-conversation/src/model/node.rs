@@ -210,38 +210,75 @@ pub enum EmbedKind {
 ///
 /// Surfaces treat this value strictly as an opaque lookup key and never fetch
 /// it as a URL on their own.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+///
+/// A reference can be a [guess](Self::is_guess). The mark is not part of the identity: two
+/// references with the same identifier are equal, and the mark is not serialized.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct AssetRef(String);
+pub struct AssetRef {
+    id: String,
+    #[serde(skip)]
+    guess: bool,
+}
+
+impl PartialEq for AssetRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for AssetRef {}
+
+impl std::hash::Hash for AssetRef {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
 
 impl AssetRef {
     /// Wrap an opaque asset identifier string.
     #[must_use]
     pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
+        Self {
+            id: id.into(),
+            guess: false,
+        }
+    }
+
+    /// Mark the reference as a guess from the text of a tool call.
+    #[must_use]
+    pub fn into_guess(self) -> Self {
+        Self { guess: true, ..self }
+    }
+
+    /// Whether the reference is only a guess: a path in the text of a tool call, which can name a
+    /// file on another computer or no file at all. A surface shows it only when the file is found.
+    #[must_use]
+    pub fn is_guess(&self) -> bool {
+        self.guess
     }
 
     /// Borrow the underlying opaque identifier.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.id
     }
 
     /// Consume the wrapper and return the underlying string.
     #[must_use]
     pub fn into_inner(self) -> String {
-        self.0
+        self.id
     }
 }
 
 impl From<String> for AssetRef {
     fn from(id: String) -> Self {
-        Self(id)
+        Self::new(id)
     }
 }
 
 impl From<&str> for AssetRef {
     fn from(id: &str) -> Self {
-        Self(id.to_owned())
+        Self::new(id)
     }
 }

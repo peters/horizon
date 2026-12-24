@@ -163,6 +163,7 @@ impl PanelConversationState {
         }
         // Without a current document the publisher sends nothing until a new build.
         self.current_doc = None;
+        self.source_doc = None;
         self.subscribers.clear();
         let served = std::mem::take(&mut self.older_history.served);
         self.older_history = PanelHistoryState::default();

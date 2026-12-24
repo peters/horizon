@@ -17,6 +17,7 @@ use horizon_sync_protocol::{
     conversation_history_page_chunks_from_blocks,
 };
 
+use super::super::pictures::without_guesses;
 use super::resume::ServedPages;
 use super::{ConversationPublisher, PanelConversationState};
 use crate::panel::conversation::{
@@ -518,14 +519,15 @@ fn slice_loaded_page(
     let Some(doc) = sent::loaded_document(source) else {
         return LoadedPage::Missing { line: newest_line };
     };
-    let cut_idx = doc.blocks.partition_point(|b| b.id.line() < req.before_line);
+    let blocks = without_guesses(&doc.blocks);
+    let cut_idx = blocks.partition_point(|b| b.id.line() < req.before_line);
 
     // A range without a block start below `before_line` continues a block of the range below it.
     let (page_start_line, slice) = loop {
         let page_start_line = ranges[page_idx].start_line;
-        let start_idx = doc.blocks[..cut_idx].partition_point(|b| b.id.line() < page_start_line);
+        let start_idx = blocks[..cut_idx].partition_point(|b| b.id.line() < page_start_line);
         if start_idx < cut_idx {
-            break (page_start_line, &doc.blocks[start_idx..cut_idx]);
+            break (page_start_line, &blocks[start_idx..cut_idx]);
         }
         let Some(line_below) = page_start_line.checked_sub(1) else {
             return LoadedPage::StartOfHistory;

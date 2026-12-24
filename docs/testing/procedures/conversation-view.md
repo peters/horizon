@@ -4145,6 +4145,26 @@ board for the run before and the run after.
   6. Send a message that starts with `Planning: notes.md`.
      Result: Conversation shows the full message.
 
+- **CV-195** Check that a picture path without a file makes no card
+  (`CONV-194`).
+  1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -- guess`.
+     Result: all tests pass.
+  2. In an isolated test panel, start an agent. Ask it to run
+     `echo "ssh host ls /tmp/not-here/remote.png"` and then to answer `done`.
+     Result: Conversation shows the tool call and `done`. No picture card and
+     no empty space is between them.
+  3. If an away device is available, open the same conversation there.
+     Result: the away device also shows no picture card.
+  4. Put a generic picture at `/tmp/not-here/remote.png` and send a new message
+     to the agent.
+     Result: if the folder is one that the panel can read, the picture shows
+     below the tool call. If it is not, no card shows.
+  5. Ask the agent to write a reply with the Markdown image
+     `![missing](missing.png)`.
+     Result: the reply shows a card that says that the picture is not
+     available.
+  6. Delete the folder `/tmp/not-here`.
+
 - **CV-184** Check that a picture does not come and go while Claude Code works
   (`CONV-184`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_tool_pictures`.
