@@ -39,6 +39,10 @@ random on a slow machine, although the application is correct.
 - A test holds the news of a home back with a simulated slow link, and does some
   steps before the news arrives. With a delay of 300 ms, one frame on a busy
   computer can be longer than the delay.
+- The hub counts a time limit from the last byte that it receives. When a test
+  takes its own start time after it sent that byte, the test can stand still
+  between the two. The measured time is then too short, although the hub kept
+  the limit.
 
 ## Decision
 
@@ -65,6 +69,11 @@ a wakeup from another value that the program shows first.
   it after each frame, before the test examines that the start has ended.
 - When a test must act before news arrives, make the delay of the news much
   longer than the steps of the test: `slow_link` uses 1 second.
+- To prove that a limit does not end too early, take the start time before the
+  last event that the program counts. The measured time is then never shorter
+  than the time of the program, and the check needs no tolerance. Send the last
+  bytes directly, because a proxy sends them at a time that the test does not know.
+- To prove that a limit does not end too late, count from the start of the wait.
 - A limit for the start of the application only stops a test that hangs. It is
   not a repair for a wait that does not end.
 - To prove that a frame does not wait for a lock, hold the lock for much longer
@@ -96,4 +105,7 @@ sends a wakeup.
 | Boundary case, a long wait for a worker: for this check only, run 120 more frames at the end of `wait_for_panels_settled` | All tests pass. | the same command |
 | Boundary case, slow frames: for this check only, add a sleep of 150 ms at the start of `run_app_frame_with_input` in `app/test_support.rs` | All tests pass. | `cargo nextest run -p horizon-ui -j 100 -- conversation_composer_tests` |
 | Boundary case, a busy computer: run the full group of tests while 350 busy loops run | All tests pass. | `cargo nextest run -p horizon-ui -j 32 -- conversation_composer_tests` |
+| Normal case, the silence limit and the write limit of the hub | All tests pass. | `cargo nextest run -p horizon-hub -- back_pressure::` |
+| Boundary case, a test that stands still: for this check only, add a sleep of 1.5 seconds before each call of `assert_ends_by_silence`, and a sleep of 700 ms at the start of the `current != unread` block in `stall_until_full` | All tests pass. | the same command |
+| Failure case, a hub that ends a silent session too early: for this check only, subtract 100 ms from `self.silence_to` in the silence check of `session/connection.rs` | `a_silent_client_ends_after_the_silence_limit_while_output_waits` and `a_client_that_stops_in_a_frame_ends_after_the_silence_limit` fail. | the same command |
 | Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |

@@ -55,6 +55,8 @@ pub(super) struct BusyLink {
     pub(super) viewer: WebSocket<TcpStream>,
     lines: Vec<String>,
     pings: u64,
+    /// Taken before the write, so that the hub cannot count the ping at an earlier time.
+    before_last_ping: Instant,
     _tmp: TempDir,
     _place: Place,
 }
@@ -100,6 +102,7 @@ impl BusyLink {
             viewer,
             lines,
             pings: 0,
+            before_last_ping: Instant::now(),
             _tmp: tmp,
             _place: place,
         }
@@ -120,22 +123,25 @@ impl BusyLink {
     }
 
     /// Stops the way to the viewer and returns when the hub can write no more.
-    /// The result is the time when the last byte arrived at the proxy.
+    /// The result is a time before the last byte arrived at the proxy.
     pub(super) fn stall_until_full(&mut self) -> Instant {
         self.proxy.ctrl.stall_downstream.store(true, Ordering::Release);
         self.request_pages();
         let deadline = Instant::now() + Duration::from_secs(10);
         let (mut unread, mut changed_at) = (0, Instant::now());
+        let (mut looked_at, mut before_last_byte) = (changed_at, changed_at);
         while unread == 0 || changed_at.elapsed() < LINK_FULL_AFTER {
             assert!(Instant::now() < deadline, "the link must fill");
+            let looks_at = Instant::now();
             let current = self.unread_from_hub();
             if current != unread {
-                (unread, changed_at) = (current, Instant::now());
+                (unread, changed_at, before_last_byte) = (current, Instant::now(), looked_at);
             }
+            looked_at = looks_at;
             self.ping();
             std::thread::sleep(Duration::from_millis(20));
         }
-        changed_at
+        before_last_byte
     }
 
     fn unread_from_hub(&self) -> usize {
@@ -153,6 +159,7 @@ impl BusyLink {
             sent_at_ms: unix_now_ms(),
         });
         let bytes = encode_envelope(&SyncEnvelope { payload: Some(ping) }).expect("encode");
+        self.before_last_ping = Instant::now();
         let _ = self.viewer.send(Message::Binary(bytes.into()));
     }
 
@@ -226,7 +233,10 @@ fn lines_are_stored(node: &mut WebSocket<TcpStream>, limit: Duration) -> bool {
 }
 
 /// Checks that the session of a silent device ends at the silence limit, not before and not long after.
-fn assert_ends_by_silence(hub: &HubHandle, device_id: &str, last_byte_at: Instant, silence: Duration) {
+/// The test can stand still between the last byte and this call. Thus the limit counts from a time
+/// before the last byte, and the time in which the session must end counts from this call.
+fn assert_ends_by_silence(hub: &HubHandle, device_id: &str, before_last_byte: Instant, silence: Duration) {
+    let called_at = Instant::now();
     let online = || {
         let devices = hub.devices().expect("devices");
         devices.iter().any(|d| d.device_id == device_id && d.online)
@@ -234,24 +244,21 @@ fn assert_ends_by_silence(hub: &HubHandle, device_id: &str, last_byte_at: Instan
     assert!(online(), "the session must be there at the start");
     let latest = silence + Duration::from_secs(2);
     while online() {
-        assert!(
-            last_byte_at.elapsed() < latest,
-            "the session must end after {silence:?}"
-        );
+        assert!(called_at.elapsed() < latest, "the session must end after {silence:?}");
         std::thread::sleep(Duration::from_millis(10));
     }
-    let after = last_byte_at.elapsed();
-    assert!(
-        after >= silence.saturating_sub(Duration::from_millis(200)),
-        "the session ended after {after:?}, before the limit"
-    );
+    let after = before_last_byte.elapsed();
+    assert!(after >= silence, "the session ended after {after:?}, before the limit");
 }
 
-/// A node that sends one frame of 250 KiB, 8 KiB for each 150 ms. This takes more than 4 seconds.
+const PIECE_BYTES: usize = 8 * 1024;
+const PIECE_EVERY: Duration = Duration::from_millis(150);
+
+/// A node that sends one frame of 250 KiB in pieces. The complete frame takes more than 4 seconds.
 struct SlowUpload {
     hub: HubHandle,
-    proxy: FaultProxy,
     node: WebSocket<TcpStream>,
+    frame: Vec<u8>,
     _tmp: TempDir,
     _place: Place,
 }
@@ -264,23 +271,41 @@ impl SlowUpload {
         cfg.silence_timeout = silence;
         cfg.retention = RetentionPolicy::new(PAGE_LINES as usize, 1024 * 1024);
         let hub = start_hub(&cfg).expect("start hub");
-        let proxy = FaultProxy::start(hub.local_addr());
         let (tok_a, _, _) = issue_trio(&hub);
-        let (mut node, _) = connect_peer(proxy.listen_addr, &tok_a, "dev-a", DeviceRole::Full, "node-a");
+        let (mut node, _) = connect_peer(hub.local_addr(), &tok_a, "dev-a", DeviceRole::Full, "node-a");
         send_payload(
             &mut node,
             EnvelopePayload::NodePublish(sample_publish("node-a", "ws-a", &["pa-1"], 1)),
         );
-        proxy.ctrl.delay_ms.store(150, Ordering::Relaxed);
-        send_payload(&mut node, line_log(&page_lines()));
         Self {
             hub,
-            proxy,
             node,
+            frame: client_frame(line_log(&page_lines())),
             _tmp: tmp,
             _place: place,
         }
     }
+
+    /// The result is a time before the last of these pieces left.
+    fn send_pieces(&self, count: usize) -> Instant {
+        let mut before_last_piece = Instant::now();
+        for piece in self.frame.chunks(PIECE_BYTES).take(count) {
+            std::thread::sleep(PIECE_EVERY);
+            before_last_piece = Instant::now();
+            self.node.get_ref().write_all(piece).expect("send a piece");
+        }
+        before_last_piece
+    }
+}
+
+/// A binary WebSocket message of a client, with a 64-bit length and a mask of zeros.
+fn client_frame(payload: EnvelopePayload) -> Vec<u8> {
+    let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
+    let mut frame = vec![0x82, 0xff];
+    frame.extend((bytes.len() as u64).to_be_bytes());
+    frame.extend([0; 4]);
+    frame.extend(bytes);
+    frame
 }
 
 #[test]
@@ -354,9 +379,9 @@ fn a_client_that_never_reads_ends_after_the_write_stall_limit() {
         cfg.silence_timeout = Duration::from_secs(2);
         cfg.write_stall_timeout = limit;
     });
-    let last_byte_at = link.stall_until_full();
+    let before_last_byte = link.stall_until_full();
     let closed = link.closed_within(limit + Duration::from_secs(3));
-    let after = last_byte_at.elapsed();
+    let after = before_last_byte.elapsed();
     assert!(closed.is_some(), "a client that never reads must not keep its session");
     assert!(
         after >= limit.saturating_sub(Duration::from_millis(200)),
@@ -460,7 +485,7 @@ fn a_silent_client_ends_after_the_silence_limit_while_output_waits() {
     let mut link = BusyLink::start(silence);
     link.stall_until_full();
     // The last ping of `stall_until_full` was the last byte of this client.
-    assert_ends_by_silence(&link.hub, "dev-v", Instant::now(), silence);
+    assert_ends_by_silence(&link.hub, "dev-v", link.before_last_ping, silence);
 }
 
 #[test]
@@ -468,6 +493,7 @@ fn a_frame_that_arrives_slowly_keeps_the_session() {
     let silence = Duration::from_secs(2);
     let mut upload = SlowUpload::start(silence);
     let started = Instant::now();
+    upload.send_pieces(usize::MAX);
     assert!(
         lines_are_stored(&mut upload.node, Duration::from_secs(20)),
         "the frame must arrive complete in the same session"
@@ -482,7 +508,6 @@ fn a_frame_that_arrives_slowly_keeps_the_session() {
 fn a_client_that_stops_in_a_frame_ends_after_the_silence_limit() {
     let silence = Duration::from_secs(2);
     let upload = SlowUpload::start(silence);
-    std::thread::sleep(Duration::from_millis(1_500));
-    upload.proxy.ctrl.stall_upstream.store(true, Ordering::Release);
-    assert_ends_by_silence(&upload.hub, "dev-a", Instant::now(), silence);
+    let before_last_piece = upload.send_pieces(10);
+    assert_ends_by_silence(&upload.hub, "dev-a", before_last_piece, silence);
 }
