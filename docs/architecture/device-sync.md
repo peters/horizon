@@ -1931,9 +1931,9 @@ Opening, canonical-path checking against the shared `panel_file_refuse` list,
 chunk read (`seq = 0`) run on a bounded `horizon-convo-file` worker thread (at
 most `4` concurrent opens, `15 s` open timeout). Later chunks (at most
 `256 KiB` each) are read on `horizon-sync-pub` only after the matching
-`ConversationFileChunkAck`. At most `8` transfers run at a time across all
-subscribers (`30 s` idle timeout, `30 min` total limit), and cancel,
-unsubscribe, panel close, epoch rotation, or session reset closes open handles.
+`ConversationFileChunkAck`, and the size rule below gives their size. At most
+`8` transfers run at a time across all subscribers (`30 s` idle timeout,
+`30 min` total limit), and cancel, unsubscribe, panel close, epoch rotation, or session reset closes open handles.
 
 The refuse list names the state folders of Horizon, and the own upload
 folder of a panel is below `.cache/horizon`. The resolver marks a file
@@ -1943,6 +1943,51 @@ The transfer does not apply the refuse list to that file only. This gives
 no new access: a **Full access** away device can already read the same
 file through the panel file path (`PanelFileRequest`). The upload of
 another panel and each other file below `.cache/horizon` stay `Refused`.
+
+The home gives each chunk a size that agrees with the link (`SYNC-191`).
+A chunk is one message at the hub, so a new text of the conversation waits
+until the chunk before it is on the away device. A chunk of `256 KiB` holds a
+link of 200 kbit/s for more than 10 seconds. The rule is `PartSize` in
+`crates/horizon-core/src/sync/conversation/files/part_size.rs`. It has no
+clock: the times come in as arguments.
+
+- The first chunk of a file up to `2 MiB` has `64 KiB`, and the first chunk of a
+  larger file has `32 KiB`. This is also the smallest size. A person waits for a
+  picture, and smaller chunks make it arrive much later. While no chunk is slow,
+  each chunk is two times as large as the one before, up to `256 KiB`.
+- A chunk is slow when its acknowledgement needs more than `0.5 s` above the
+  quickest chunk of the same file. The next chunk then has half the size, but
+  not less than the smallest size. The quickest chunk contains the delay of the
+  link. Thus a constant delay alone does not make a chunk slow.
+- After 8 good chunks in a row, the home tries the next larger size one time.
+  One lost packet thus does not keep a large file at a small size. When a try
+  fails, the next try needs two times as many good chunks, at most 64. When a
+  try holds for 8 chunks, the number is 8 again.
+- The home does not use a time that another message can change. A document, a
+  change, a history page or a picture of `16 KiB` or more to the same subscriber
+  makes the rule ignore the chunk in flight and the chunk after it.
+- A file has at most `1_024` chunks. No chunk is smaller than an equal part of
+  the bytes that remain, also on a slow link.
+- Small chunks use more of a slow link for waiting. After one minute, the home
+  calculates the time of the complete transfer from its pace. When this time is
+  more than 24 minutes (80 % of the total limit of `30 min`), the next chunk has
+  `256 KiB`. A complete file is worth more than a quick text beside a file that
+  fails. The aim is a fixed time. A share of the time that remains is not a
+  correct aim, because the transfer then ends at the limit itself.
+
+Limits: the home sees only the time to the acknowledgement, which includes the
+work of the away device. Terminal, browser and device frames name no subscriber,
+and the hub sends a terminal history from its own store. The home does not know
+that this data uses the same link, so such data can make a chunk slow. A large
+file needs more time on a slow or lossy link, because each chunk waits for its
+acknowledgement. A long link that loses packets counts as slow, also when it has
+no rate limit. While a transfer is late, a new text waits for a chunk of
+`256 KiB`. A subscriber that finds the type of a file from its first chunk now
+gets `64 KiB` or `32 KiB` in place of `256 KiB`. An animated PNG with more
+metadata than that before its animation mark can thus look like a still picture
+to it. A file just above `2 MiB` needs about 20 % to 35 % more time on a lossy
+link than a file of `2 MiB`. The hub, the away device and the wire format do not
+change.
 
 In `horizon-hub` (`crates/horizon-hub/src/conversation/files.rs`), the hub
 names `conversation-files-v1` in `Welcome` only when the peer declares it with
@@ -3042,6 +3087,32 @@ Run `cargo nextest run -p horizon-core -- sync_conversation_file_serves_the_own_
 An agent marks the own upload of the panel, the upload of another panel and
 a file in `.cache/horizon/other` as sent files. The home serves the own
 upload with `Ok` and its bytes. The other two are `Refused` with no data.
+
+### The size of a file chunk agrees with the link (`SYNC-191`)
+
+Run `cargo nextest run -p horizon-core -- sync_file_part`.
+
+- Normal cases on a model of a link:
+  `sync_file_part_size_stays_small_on_a_steady_slow_link` and
+  `sync_file_part_size_reaches_the_largest_size_on_a_fast_link_with_a_long_delay`.
+- The two smallest sizes, with files of 2 MiB and 2 MiB plus one byte:
+  `sync_file_part_size_is_larger_for_a_small_file`.
+- One slow chunk: `sync_file_part_size_comes_back_after_one_slow_part`. The size
+  goes down one time and comes back after 8 good chunks.
+- Boundary cases: `sync_file_part_size_waits_longer_after_each_failed_try` and
+  `sync_file_part_size_never_needs_more_parts_than_the_protocol_allows`, with
+  files from 40 MiB to 256 MiB on a link where each chunk is slow.
+- Time limit: `sync_file_part_size_grows_when_a_file_would_reach_its_time_limit`.
+  A file of 10 MiB gets no late chunk, and files from 20 MiB to 28 MiB end at
+  least 2 minutes before the limit.
+- Other messages: `sync_file_part_size_does_not_use_the_time_of_a_disturbed_part`
+  and `sync_file_part_size_counts_only_large_conversation_messages_with_a_subscriber`.
+- The rule in the publisher, with real file reads:
+  `sync_file_parts_follow_the_time_of_their_acknowledgements`,
+  `sync_file_parts_do_not_use_the_time_beside_a_large_document_of_the_same_subscriber`
+  and `sync_file_parts_ignore_a_large_document_of_another_subscriber`.
+- For the delay of a text on a slow link, do CONVO-FILE-08 of
+  [the procedure](../testing/procedures/sync-conversation-files.md#58-convo-file-08-text-while-a-large-file-arrives).
 
 ### A home that sends a file chunk too early (`SYNC-155`)
 

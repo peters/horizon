@@ -22,7 +22,8 @@ transfer of such a file from a home to an away device.
 - Candidate: any build that changes the `conversation-files-v1` wire types,
   their sanitizers, the home file service, the hub relay, the away client
   engine, or the away save engine.
-- Platforms: Linux and macOS. The tasks are automated checks.
+- Platforms: Linux and macOS. The tasks are automated checks, and task 5.8 also
+  has manual steps on an isolated desktop.
 - This procedure does not test: Conversation UI rows, the automatic-save
   setting, or a transfer between two physical computers. The change that adds
   the UI rows and the setting adds those tasks.
@@ -78,7 +79,7 @@ transfer of such a file from a home to an away device.
    cargo nextest run --locked -p horizon-core -- sync_conversation_file
    ```
 
-   Result: Ten tests run and all pass.
+   Result: Fourteen tests run and all pass.
 
 2. Read the names of the tests in the output.
 
@@ -184,18 +185,59 @@ transfer of such a file from a home to an away device.
    unconditional final wake, the 9-thread bound (`Busy` on the tenth request),
    and every automatic-save decision rule, epoch reset, and map bound.
 
+### 5.8 CONVO-FILE-08: Text while a large file arrives
+
+1. Run the tests of the chunk size:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_file_part
+   ```
+
+   Result: Twelve tests run and all pass. They show a slow link, a small file, a
+   fast link with a long delay, one slow chunk, repeated failed tries, the limit
+   of 1,024 chunks, the time limit and large messages at the same time.
+
+2. Do steps 3 to 6 on a task-owned isolated desktop, with a home and an away
+   device that have private state. Follow
+   [the isolated desktop fixture](../../../scripts/device-smoke/README.md#isolated-desktop-fixture).
+   Prepare an agent panel that sent a file of 10 MiB with synthetic content.
+3. Connect the away device through `horizon-netsim --profile weak-cell --seed 1`.
+   Let the agent write three short lines. Measure the time from each line on the
+   home to the same line on the away device.
+
+   Result: This is the delay without a file.
+
+4. Click **Download** for the file. While the file arrives, let the agent write
+   one short line every 10 seconds. Measure each delay again.
+
+   Result: The median of the delays is not more than 2 seconds above step 3.
+   Record the median, the largest delay and the time of the complete file.
+
+5. Compare the saved file with the file on the home with `sha256sum`.
+
+   Result: The two values are equal.
+
+6. Do steps 3 to 5 with the profile `long-haul`.
+
+   Result: The file is complete, and the two values are equal. Record the same
+   times.
+
 ## 6. Pass criteria
 
-- Each test of task 5.1 to task 5.7 passes.
-- The six tests of task 5.1, the nine tests of task 5.3, and the 24 tests
-  (25 on macOS) of task 5.7 are in the output.
+- Each test of task 5.1 to task 5.8 passes.
+- The six tests of task 5.1, the 14 tests of task 5.3, the 24 tests
+  (25 on macOS) of task 5.7, and the 12 tests of task 5.8 are in the output.
+- In task 5.8, each file is complete and equal to the file on the home.
 
 ## 7. Cleanup
 
-1. No cleanup is necessary. The tasks do not start Horizon and do not write
-   outside the build folder.
+1. After task 5.8, close the test windows. Stop the `horizon-netsim` process and
+   the hub that you started, and delete the private state and the saved files of
+   the task. The other tasks do not start Horizon and do not write outside the
+   build folder.
 
-   Result: The checkout has no new files outside `target/`.
+   Result: No test process remains, and the checkout has no new files outside
+   `target/`.
 
 ## 8. Record of results
 

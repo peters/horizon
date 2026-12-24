@@ -2,10 +2,11 @@
 //!
 //! Opens and reads the first chunk on a bounded worker thread (`horizon-convo-file`,
 //! up to [`MAX_INFLIGHT_CONVERSATION_FILE_OPENS`] concurrent opens, 15 s open timeout),
-//! and reads subsequent chunks (at most 256 KiB each) on `horizon-sync-pub` when
-//! `ConversationFileChunkAck` arrives.
+//! and reads subsequent chunks on `horizon-sync-pub` when `ConversationFileChunkAck` arrives.
+//! [`PartSize`] gives the size of each chunk: small on a slow link, at most 256 KiB.
 
 mod open;
+mod part_size;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -26,6 +27,7 @@ use rustix::process::getuid;
 use self::open::{OpenFileParams, open_and_read_first_chunk, read_exact_bounded};
 #[cfg(test)]
 pub(crate) use self::open::{refused_canonical_path_group, uid_matches};
+use self::part_size::{PartSize, is_late, large_message_subscriber};
 use crate::conversation_assets::ConversationAssetRoots;
 use crate::panel::conversation::RepaintHook;
 
@@ -44,7 +46,7 @@ pub(crate) const CONVERSATION_FILE_IDLE_TIMEOUT: Duration = Duration::from_secs(
 /// Maximum total lifetime of one sent-file transfer on the home node.
 pub(crate) const CONVERSATION_FILE_TOTAL_TIMEOUT: Duration = Duration::from_mins(30);
 
-/// Policy controlling refuse-list home folder, expected owner uid, and chunk size.
+/// Policy controlling refuse-list home folder, expected owner uid, and largest chunk size.
 #[derive(Clone, Debug)]
 pub(crate) struct ConversationFilePolicy {
     pub(crate) home_dir: Option<PathBuf>,
@@ -132,7 +134,7 @@ pub(super) struct OpenConversationFile {
     pub(super) total_size: u64,
     pub(super) bytes_sent: u64,
     pub(super) next_seq: u32,
-    pub(super) chunk_bytes: usize,
+    part_size: PartSize,
     pub(super) started_at: Instant,
     pub(super) last_activity: Instant,
 }
@@ -171,9 +173,13 @@ impl OpenConversationFile {
             return Some(self.refuse("size_changed"));
         }
 
-        let target = usize::try_from(remaining)
-            .unwrap_or(self.chunk_bytes)
-            .min(self.chunk_bytes);
+        self.part_size.record(now.saturating_duration_since(self.last_activity));
+        let used = now.saturating_duration_since(self.started_at);
+        let target = if is_late(self.bytes_sent, remaining, used, CONVERSATION_FILE_TOTAL_TIMEOUT) {
+            self.part_size.largest_len(remaining)
+        } else {
+            self.part_size.next_len(remaining, self.next_seq)
+        };
         let Ok(data) = read_exact_bounded(&mut self.file, target) else {
             return Some(self.refuse("read_failed"));
         };
@@ -419,6 +425,18 @@ impl ConversationFileService {
             self.active.remove(&key);
         }
         Some(chunk)
+    }
+
+    /// Tell the size rule about the large messages in `sent` that share the link with a transfer.
+    pub(crate) fn note_sent_messages(&mut self, sent: &[EnvelopePayload]) {
+        if self.active.is_empty() {
+            return;
+        }
+        for subscriber_id in sent.iter().filter_map(large_message_subscriber) {
+            for transfer in self.active.values_mut().filter(|t| t.subscriber_id == subscriber_id) {
+                transfer.part_size.note_large_message();
+            }
+        }
     }
 
     /// Cancel one transfer on `ConversationFileCancel` and close its open handle.

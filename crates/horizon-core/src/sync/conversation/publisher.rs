@@ -654,6 +654,7 @@ impl ConversationPublisher {
         // Emit terminal fallbacks (including PanelClosed) ahead of data frames and file/picture chunks.
         fallbacks_out.extend(data_out);
         fallbacks_out.append(&mut picture_out);
+        self.files.note_sent_messages(&fallbacks_out);
         fallbacks_out.append(&mut file_out);
         (fallbacks_out, next_wake)
     }

@@ -15,6 +15,7 @@ use horizon_sync_protocol::{
     conversation_file_too_large_chunk,
 };
 
+use super::part_size::PartSize;
 use super::{ConversationFilePolicy, OpenConversationFile, ReadyConversationFileOpen};
 use crate::conversation_assets::{AssetResolveError, ConversationAssetRoots, OpenedAsset, open_resolved_asset};
 use crate::sync::panel_file_refuse::refused_below_home;
@@ -176,9 +177,8 @@ pub(super) fn open_and_read_first_chunk(
         Err(OpenReject::TooLarge(size)) => return Some(too_large_open(params, size, "too_large")),
     };
 
-    let first_target = usize::try_from(total_size)
-        .unwrap_or(policy.chunk_bytes)
-        .min(policy.chunk_bytes);
+    let part_size = PartSize::new(policy.chunk_bytes, total_size);
+    let first_target = part_size.next_len(total_size, 0);
     let Ok(first_data) = read_exact_bounded(&mut opened.file, first_target) else {
         return Some(refuse_open(params, "read_failed"));
     };
@@ -218,7 +218,7 @@ pub(super) fn open_and_read_first_chunk(
         total_size,
         bytes_sent: chunk.data.len() as u64,
         next_seq: 1,
-        chunk_bytes: policy.chunk_bytes,
+        part_size,
         started_at: now,
         last_activity: now,
     });

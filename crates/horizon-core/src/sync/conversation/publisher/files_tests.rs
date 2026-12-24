@@ -26,6 +26,9 @@ use crate::sync::conversation::files::{
 };
 use crate::{PanelId, Terminal};
 
+#[path = "files_part_size_tests.rs"]
+mod part_size;
+
 const NODE: &str = "home-1";
 const PANEL: &str = "panel-1";
 const SUB: u64 = 7;
