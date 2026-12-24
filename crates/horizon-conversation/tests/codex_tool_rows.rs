@@ -206,6 +206,47 @@ fn reply_with_a_change_count_and_no_diff_stays_a_reply() {
 }
 
 #[test]
+fn a_section_rule_in_code_a_diff_and_a_result_stays() {
+    let code = document(&[
+        "\x1b[2m• \x1b[0mThe file:",
+        "",
+        "  \x1b[38;2;147;153;178m# ──────────────\x1b[0m",
+        "  \x1b[38;2;203;166;247mdef\x1b[0m \x1b[38;2;137;180;250mrun\x1b[0m():",
+        "      \x1b[38;2;203;166;247mpass\x1b[0m",
+        "  \x1b[38;2;147;153;178m# Helpers ──────────\x1b[0m",
+    ]);
+    let diff = document(&[ADDED, &ADDED_ROW.replace("Pear", "// ──────────"), ADDED_ROW]);
+    let result = document(&[RAN, "\x1b[2m  └ first\x1b[0m", "    \x1b[2m──── Summary ────\x1b[0m"]);
+    let missing: Vec<&str> = [
+        ("code: # ──────────────", &code),
+        ("code: # Helpers ──────────", &code),
+        ("diff: // ──────────", &diff),
+        ("result: ──── Summary ────", &result),
+    ]
+    .into_iter()
+    .filter(|(row, doc)| !format!("{:?}", doc.blocks).contains(row.split_once(": ").expect("place").1))
+    .map(|(row, _)| row)
+    .collect();
+    assert!(missing.is_empty(), "rows not in the document: {missing:#?}");
+}
+
+#[test]
+fn a_rule_in_a_prompt_does_not_end_the_prompt() {
+    let raw = rows(&[
+        "\x1b[1;2m› \x1b[0mFix this:",
+        "  # ──────────────",
+        "  x = 1",
+        "",
+        REPLY,
+    ]);
+    let raw = [raw, composer()].concat();
+    let doc = build(AgentKind::Codex, &TerminalLines::from_raw_lines(0, &raw), None);
+    let person = format!("{:?}", doc.blocks[0].body);
+    assert!(person.contains("x = 1"), "{:?}", doc.blocks);
+    assert!(!agent_text(&doc).contains("x = 1"), "{:?}", doc.blocks);
+}
+
+#[test]
 fn web_actions_are_tool_calls() {
     let doc = document(&[
         "\x1b[1m\x1b[38;2;128;128;128m•\x1b[0m \x1b[1mBrowsing the web\x1b[0m",

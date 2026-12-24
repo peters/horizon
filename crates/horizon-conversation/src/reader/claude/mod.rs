@@ -28,8 +28,8 @@ use std::ops::Range;
 use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
 use crate::reader::agent_common::uploads::UploadRows;
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_border, is_empty_prompt_line, is_hint_line,
-    skip_leading_banner, trim_right, trim_spaces,
+    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_border, is_drawn_empty_prompt,
+    is_drawn_rule, is_hint_line, is_in_text_column, skip_leading_banner, trim_right, trim_spaces,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::{AnswerLine, CodeStyle, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
@@ -716,7 +716,8 @@ impl ClaudeParserState {
             self.apply_non_marker(idx, line_no, terminal_line, ctx, true, on_answer);
             return;
         }
-        if is_border(plain) || is_empty_prompt_line(plain) {
+        let is_verbatim = in_fence || self.active.as_ref().is_some_and(ActiveBlock::is_result);
+        if (is_drawn_rule(plain) || is_drawn_empty_prompt(plain)) && !(is_verbatim && is_in_text_column(plain)) {
             return;
         }
         let in_prose = matches!(self.active, Some(ActiveBlock::Prose { .. }));

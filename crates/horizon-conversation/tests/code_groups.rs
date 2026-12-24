@@ -110,6 +110,45 @@ fn a_block_on_the_marker_row_keeps_its_rows_and_ends_at_the_text() {
 }
 
 #[test]
+fn a_code_row_with_only_a_bracket_stays_in_its_block() {
+    let reply = [
+        "\x1b[0;38;2;255;255;255m●\x1b[0m Use this button:",
+        "",
+        "  \x1b[0;38;5;8m<\x1b[0;38;5;12mbutton\x1b[0m",
+        "    \x1b[0;38;5;6mtype\x1b[0m=\x1b[0;38;5;1m\"submit\"\x1b[0m",
+        "  \x1b[0;38;5;8m>\x1b[0m",
+        "    Save",
+        "  \x1b[0;38;5;8m</\x1b[0;38;5;12mbutton\x1b[0;38;5;8m>\x1b[0m",
+    ];
+    assert_eq!(
+        outline(&document(&screen(&reply))),
+        [
+            "text:Use this button:",
+            "code:<button\n  type=\"submit\"\n>\n  Save\n</button>"
+        ]
+    );
+}
+
+#[test]
+fn a_code_comment_with_a_rule_stays_in_its_block() {
+    let reply = [
+        "\x1b[0;38;2;255;255;255m●\x1b[0m Use this module:",
+        "",
+        "  \x1b[0;38;5;12mimport\x1b[0m garden",
+        "  \x1b[0;38;5;2m# Helpers ────────────────────\x1b[0m",
+        "  \x1b[0;38;5;12mdef\x1b[0m \x1b[0;38;5;3mwater\x1b[0m():",
+        "      \x1b[0;38;5;12mpass\x1b[0m",
+    ];
+    assert_eq!(
+        outline(&document(&screen(&reply))),
+        [
+            "text:Use this module:",
+            "code:import garden\n# Helpers ────────────────────\ndef water():\n    pass"
+        ]
+    );
+}
+
+#[test]
 fn colored_sentences_and_lists_are_not_code() {
     let reply = "\x1b[0;38;2;255;255;255m●\x1b[0m The colors of the theme mark names in the text:\n\
         \n  \
