@@ -190,9 +190,10 @@ Do this task with a home on Linux. On macOS the order is the same, but the send 
 
    Result: All tests pass.
 
-2. Run the measurement. It has 56 simulated links at the same time and needs about 10 minutes. Use a computer that does no other work.
+2. Run the measurement. It has 56 simulated links at the same time and needs about 10 minutes. Use a computer that does no other work. The links need about 1,500 open files, so set the limit first.
 
    ```bash
+   ulimit -n 4096
    cargo test --locked -p horizon-core --test sync -- --ignored --nocapture sync_older_pages_load_on_a_slow_link
    ```
 

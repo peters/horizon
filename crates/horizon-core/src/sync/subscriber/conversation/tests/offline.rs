@@ -1,19 +1,25 @@
 //! Retained text belongs to the last live subscription, never to the next handshake.
 
+use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     Attention, BoardSummary, ConversationDelta, DeviceRole, NodeSummary, PanelSummary, RetentionPolicy,
 };
+use zeroize::Zeroizing;
 
 use super::super::super::{
     SharedSub, SubConnectOpts, SubscriberMem, SyncError, SyncSubscriber, connection, record_connect_error,
 };
 use super::{history_ready_state, history_requests, make_older_page};
 use crate::sync::conversation::DeltaApplyOutcome;
-use crate::sync::{SyncConnectionFailure, SyncSubscriberAuth, SyncSubscriberConfig, connect_sub_ws};
+use crate::sync::{
+    RemoteConversationSnapshot, SyncConnectionFailure, SyncSubscriberAuth, SyncSubscriberConfig, connect_sub_ws,
+    friendly_away_error,
+};
 
 const NODE: &str = "node-home";
 const PANEL: &str = "pa-1";
@@ -130,21 +136,23 @@ fn sync_offline_reader_stays_closed_after_refusal_and_retry() {
     );
 }
 
-/// A dead link can still accept the TCP connection of a retry. Nothing answers the handshake.
-#[test]
-fn sync_offline_reader_survives_a_retry_that_gets_no_answer() {
-    let (sub, session) = with_page();
-    let silent = TcpListener::bind("127.0.0.1:0").expect("silent home");
-    let folder = tempfile::tempdir().expect("cache folder");
-    let mut cfg = SyncSubscriberConfig::new(
-        &format!("ws://{}/sync", silent.local_addr().expect("address")),
-        SyncSubscriberAuth::bearer("synthetic"),
-        folder.path().join("away.db"),
-        "dev-away",
-        "Away",
-        DeviceRole::Full,
-    );
-    cfg.hello_timeout = Duration::from_millis(100);
+/// Connect to a home that accepts the TCP connection, reads the request and sends `answer`. An
+/// empty answer is a dead link. Returns the error, the request and the token that was redeemed.
+fn try_home(cfg: &mut SyncSubscriberConfig, answer: &'static str) -> (SyncError, String, Option<Zeroizing<String>>) {
+    let home = TcpListener::bind("127.0.0.1:0").expect("home");
+    cfg.hub_url = format!("ws://{}/sync", home.local_addr().expect("address"));
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = home.accept().expect("connection");
+        let (mut request, mut byte) = (Vec::new(), [0]);
+        while !request.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).expect("request");
+            request.push(byte[0]);
+        }
+        stream.write_all(answer.as_bytes()).expect("answer");
+        // Hold the connection open until the device leaves it.
+        let _ = stream.read_to_end(&mut Vec::new());
+        String::from_utf8(request).expect("text request")
+    });
     let opts = SubConnectOpts {
         known: "",
         browser_video: false,
@@ -152,15 +160,88 @@ fn sync_offline_reader_survives_a_retry_that_gets_no_answer() {
         client_instance: Default::default(),
         connect_number: 1,
     };
-    let Err(err) = connect_sub_ws(&mut cfg, opts, &mut None) else {
-        panic!("a silent home cannot complete the handshake");
+    let mut redeemed = None;
+    let Err(err) = connect_sub_ws(cfg, opts, &mut redeemed) else {
+        panic!("this home cannot complete the handshake");
     };
-    assert!(!record_connect_error(&sub.0, &err, false));
-    assert_eq!(sub.last_failure(), Some(SyncConnectionFailure::Unreachable), "{err}");
-    assert!(
-        sub.offline_conversation_history(NODE, PANEL, session, DeviceRole::Full)
-            .is_some()
-    );
+    (err, served.join().expect("home thread"), redeemed)
+}
+
+fn away_config(auth: SyncSubscriberAuth) -> SyncSubscriberConfig {
+    let mut cfg = SyncSubscriberConfig::new("", auth, PathBuf::new(), "dev-away", "Away", DeviceRole::Full);
+    cfg.hello_timeout = Duration::from_millis(100);
+    cfg
+}
+
+/// A dead link can still accept the TCP connection of a retry. Nothing answers the handshake.
+#[test]
+fn sync_offline_reader_survives_a_retry_that_gets_no_answer() {
+    let (sub, session) = with_page();
+    let painted = sub.remote_conversation(NODE, PANEL).expect("painted text");
+    let mut cfg = away_config(SyncSubscriberAuth::bearer("synthetic"));
+    for _ in 0..3 {
+        let (err, ..) = try_home(&mut cfg, "");
+        assert!(!record_connect_error(&sub.0, &err, false));
+        assert_eq!(sub.last_failure(), Some(SyncConnectionFailure::Unreachable), "{err}");
+        let kept = sub
+            .offline_conversation_history(NODE, PANEL, session, DeviceRole::Full)
+            .expect("kept text");
+        let page = |snap: &RemoteConversationSnapshot| Arc::as_ptr(snap.history_document.as_ref().expect("page"));
+        assert_eq!(page(&kept), page(&painted), "a failed try keeps the document as it is");
+    }
+    // The tries hold nothing for a panel that leaves the screen, so they renew no time limit.
+    let mut state = sub.0.lock();
+    assert!(state.conversation.set_desired(Vec::new()));
+    assert_eq!(state.conversation.held.held(), (0, 0));
+    assert_eq!(state.conversation.snapshot(NODE, PANEL), None);
+}
+
+#[test]
+fn sync_offline_reader_ends_when_the_home_answers_with_an_error() {
+    let cases = [
+        ("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n", true),
+        ("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", true),
+        ("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n", false),
+        ("not a websocket server\r\n\r\n", false),
+    ];
+    for (answer, removed) in cases {
+        let (sub, session) = with_page();
+        let mut cfg = away_config(SyncSubscriberAuth::bearer("synthetic"));
+        cfg.hello_timeout = Duration::from_secs(10);
+        let (err, ..) = try_home(&mut cfg, answer);
+        record_connect_error(&sub.0, &err, false);
+        match sub.last_failure() {
+            Some(SyncConnectionFailure::RemovedDevice) => assert!(removed, "{answer}"),
+            Some(SyncConnectionFailure::Other(_)) => assert!(!removed, "{answer}"),
+            failure => panic!("{answer}: {failure:?}"),
+        }
+        assert!(
+            sub.offline_conversation_history(NODE, PANEL, session, DeviceRole::Full)
+                .is_none(),
+            "{answer}"
+        );
+    }
+}
+
+#[test]
+fn sync_first_pairing_without_an_answer_cannot_reach_the_home_and_keeps_the_code() {
+    let (sub, _) = with_page();
+    let mut cfg = away_config(SyncSubscriberAuth::pairing_code("ABCD-EFGH"));
+    for _ in 0..2 {
+        let (err, request, redeemed) = try_home(&mut cfg, "");
+        assert!(!record_connect_error(&sub.0, &err, true), "the device tries again");
+        assert_eq!(sub.last_failure(), Some(SyncConnectionFailure::Unreachable), "{err}");
+        assert_eq!(
+            friendly_away_error(&err.to_string(), "studio", true),
+            "Cannot reach studio. Make sure that Tailscale is on."
+        );
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("x-horizon-pairing-code: abcd-efgh\r\n")
+        );
+        assert!(redeemed.is_none() && sub.redeemed_bearer_token().is_none());
+    }
 }
 
 #[test]
