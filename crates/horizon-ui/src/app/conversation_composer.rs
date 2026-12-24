@@ -310,7 +310,6 @@ impl HorizonApp {
                 model_id,
                 effort,
                 current_doc.as_deref(),
-                &input_field,
                 clearing_stopped,
                 now,
             );
@@ -492,7 +491,7 @@ impl HorizonApp {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "model-switch execution needs panel context, state, request, doc, input field, recovery flag, and clock"
+        reason = "model-switch execution needs panel context, state, request, doc, recovery flag, and clock"
     )]
     fn execute_select_model_action(
         &mut self,
@@ -503,7 +502,6 @@ impl HorizonApp {
         model_id: &str,
         effort: &str,
         current_doc: Option<&ConversationDocument>,
-        input_field: &AgentInputField,
         clearing_stopped: bool,
         now: Instant,
     ) {
@@ -562,7 +560,6 @@ impl HorizonApp {
                 current_model_id: current_selection.model_id.as_deref(),
                 current_effort: current_selection.effort.as_deref(),
                 switch_in_flight: self.has_pending_model_switch(panel_id),
-                input_field,
                 clearing_stopped_prompt: clearing_stopped,
             },
         });

@@ -6,6 +6,7 @@
 //! PTY bytes written.
 
 mod access;
+mod live_line;
 
 use std::time::{Duration, Instant};
 
@@ -262,9 +263,10 @@ fn assert_select_model_matrix_for_kind(
             "{kind:?} WaitingForInput: must enqueue model switch job"
         );
         if kind == AgentKind::Codex {
-            let first_written: Vec<u8> = take_writes(&writes).into_iter().flatten().collect();
+            assert!(take_writes(&writes).is_empty(), "the live input line comes first");
+            let (first_written, typed_at) = wait_for_first_keys(app, &writes, t0);
             assert_eq!(first_written, b"\x15/model gpt-5.4 --reasoning=low");
-            let _ = app.step_model_switches(t0 + Duration::from_millis(1_100));
+            let _ = app.step_model_switches(typed_at + Duration::from_millis(1_100));
             let enter_written: Vec<u8> = take_writes(&writes).into_iter().flatten().collect();
             assert_eq!(enter_written, b"\r");
         }
@@ -338,18 +340,24 @@ fn selecting_already_active_model_writes_zero_bytes_and_keeps_draft() {
     assert!(composer.submit_error().is_none());
 }
 
-fn wait_for_initial_switch_bytes(
+/// Step the change until its first keys, because a worker reads the live input line before them. The clock runs from
+/// `start`. Gives the keys and their time.
+fn wait_for_first_keys(
     app: &mut crate::app::HorizonApp,
     writes: &super::CapturedWrites,
-    t0: Instant,
-) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    start: Instant,
+) -> (Vec<u8>, Instant) {
+    let began = Instant::now();
     loop {
-        assert!(Instant::now() < deadline, "timed out waiting for capture");
-        let _ = app.step_model_switches(t0);
-        let bytes: Vec<u8> = take_writes(writes).into_iter().flatten().collect();
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "timed out waiting for the first keys"
+        );
+        let now = start + began.elapsed();
+        let _ = app.step_model_switches(now);
+        let bytes = take_writes(writes).concat();
         if !bytes.is_empty() {
-            return bytes;
+            return (bytes, now);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -390,7 +398,6 @@ fn claude_effort_only_switch_writes_effort_command_without_model_and_restores_se
             current_model_id: Some("claude-opus-5-5"),
             current_effort: Some("medium"),
             switch_in_flight: false,
-            input_field: &horizon_conversation::AgentInputField::Empty,
             clearing_stopped_prompt: false,
         },
     });
@@ -410,13 +417,11 @@ fn claude_effort_only_switch_writes_effort_command_without_model_and_restores_se
     ));
 
     app.start_planned_local_model_switch(&ctx, panel_id, "claude-opus-5-5", "high", plan, t0);
-    assert_eq!(
-        wait_for_initial_switch_bytes(&mut app, &writes, t0),
-        b"\x15/effort high"
-    );
-    let _ = app.step_model_switches(t0 + Duration::from_millis(500));
+    let (first_written, typed_at) = wait_for_first_keys(&mut app, &writes, t0);
+    assert_eq!(first_written, b"\x15/effort high");
+    let _ = app.step_model_switches(typed_at + Duration::from_millis(500));
     assert_eq!(take_writes(&writes).into_iter().flatten().collect::<Vec<u8>>(), b"\x1b");
-    let _ = app.step_model_switches(t0 + Duration::from_millis(700));
+    let _ = app.step_model_switches(typed_at + Duration::from_millis(700));
     assert_eq!(take_writes(&writes).into_iter().flatten().collect::<Vec<u8>>(), b"\r");
 
     std::fs::write(&settings_path, "{\"model\": \"opus\", \"effortLevel\": \"high\"}").expect("simulate claude write");
@@ -431,7 +436,7 @@ fn claude_effort_only_switch_writes_effort_command_without_model_and_restores_se
     let mut finished = Vec::new();
     while finished.is_empty() {
         assert!(Instant::now() < restore_deadline, "timed out waiting for restore");
-        finished = app.step_model_switches(t0 + Duration::from_millis(800));
+        finished = app.step_model_switches(typed_at + Duration::from_millis(800));
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(finished[0].2, horizon_core::sync::SyncInputOutcome::Delivered);
@@ -467,7 +472,7 @@ fn mid_flight_working_transition_and_stop_abort_delayed_model_switch_enter() {
         }],
         PanelAgentState::WaitingForInput,
     );
-    let initial: Vec<u8> = take_writes(&writes).into_iter().flatten().collect();
+    let (initial, typed_at) = wait_for_first_keys(&mut app, &writes, t0);
     assert_eq!(initial, b"\x15/model gpt-5.4-mini --reasoning=low");
     assert!(app.sync.has_active_model_switch(panel_id));
 
@@ -475,7 +480,7 @@ fn mid_flight_working_transition_and_stop_abort_delayed_model_switch_enter() {
         .panel_mut(panel_id)
         .expect("panel")
         .set_agent_status(AgentStatus::Working);
-    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(1_100)));
+    set_test_stop_guard_now(&ctx, Some(typed_at + Duration::from_millis(1_100)));
     assert!(app.advance_model_switches(&ctx));
     assert!(
         take_writes(&writes).is_empty(),
@@ -503,7 +508,8 @@ fn mid_flight_working_transition_and_stop_abort_delayed_model_switch_enter() {
         }],
         PanelAgentState::WaitingForInput,
     );
-    let _ = take_writes(&writes);
+    let (initial, typed_at) = wait_for_first_keys(&mut app, &writes, t1);
+    assert_eq!(initial, b"\x15/model gpt-5.4-mini --reasoning=low");
     assert!(app.sync.has_active_model_switch(panel_id));
 
     app.execute_composer_actions(
@@ -517,7 +523,7 @@ fn mid_flight_working_transition_and_stop_abort_delayed_model_switch_enter() {
         "Interrupt must cancel any in-flight model switch job"
     );
     let _ = take_writes(&writes);
-    let _ = app.step_model_switches(t1 + Duration::from_secs(2));
+    let _ = app.step_model_switches(typed_at + Duration::from_secs(2));
     assert!(
         take_writes(&writes).is_empty(),
         "cancelled model switch must write zero bytes after Stop"

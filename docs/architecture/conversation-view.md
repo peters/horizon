@@ -3462,10 +3462,22 @@ The conversation view has a text field below the conversation.
   `horizon-core` (`decide_model_switch`) validates every choice over
   `(AgentKind, PanelAgentState, card_open, draft_present, requested model and
   effort)`: only an idle panel (`WaitingForInput`) with no open card, no active
-  switch, no Stop-restore clear, and no foreign terminal text produces a switch
+  switch and no Stop-restore clear produces a switch
   plan; an already-active model and effort return `Unchanged` (zero bytes); any
   blocked state returns `Refuse` with a visible reason (zero bytes) and keeps
-  the draft. Every PTY byte written by the model picker passes through the
+  the draft. A text in the input line of the agent also refuses the change. The
+  change reads that line in the live terminal directly before its first key
+  (`CONV-313`,
+  [decision 42](device-sync.md#42-the-live-input-line-decides-a-model-change-sync-195)
+  of the Device Sync record), because the first key is Ctrl-U and removes the
+  text. The line of the last read of the view does not decide: a person can type
+  after that read. The read runs on a worker thread. The change waits for it for at
+  most 1 second, and the chip shows the pending change in that time. When the
+  terminal becomes quiet in that time, the change goes out. When the agent
+  starts to work, or the terminal shows new output during all that time, the
+  composer shows `Wait for the agent to finish before changing the model.` The
+  agent then gets zero bytes, and the draft in the composer stays. Every
+  PTY byte written by the model picker passes through the
   single guarded composer write path (`HorizonApp::write_composer_pty_bytes`)
   and `classify_interrupt_like_action`, checks live panel state before each
   delayed step (`model_switch_step_state_allowed`), cancels on Stop, and
@@ -5965,6 +5977,15 @@ calls fit in one block. Calls 257 and 513 start separate blocks.
 Each call keeps its own output in live updates and in history.
 A command without output stays empty. An image path in a continuation
 stays text.
+
+For `CONV-313`, run `cargo nextest run -p horizon-ui -- model_picker::live_line` and
+[CV-313](../testing/procedures/conversation-view.md). Normal case: the last read of the
+view shows a text, the live line is empty, and the change goes out. Failure cases: a
+text comes into the live line after the last read, or while the home saves the settings
+of Claude Code. The agent then gets zero bytes, and the composer shows the reason and
+keeps its draft. Boundary cases: the agent starts to work, or the terminal shows new
+output during the full second. The composer shows the reason in the same way. When the
+output stops within that second, the change goes out.
 
 For `CONV-27` and `CONV-58`, run `cargo test -p horizon-ui model_picker::access` and
 follow CV-35a in the [test procedure](../testing/procedures/conversation-view.md).

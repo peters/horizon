@@ -12,7 +12,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use horizon_conversation::{AgentInputField, ComposerAction};
+use horizon_conversation::ComposerAction;
 use horizon_core::sync::{
     Confirmation, ModelSwitchPlan, PanelInputHold, PanelInputHoldState, SavedSettings, ScreenTally, SwitchStep,
     SyncInputOutcome, SyncSetAgentModelAction, SyncSetAgentModelWait,
@@ -369,8 +369,6 @@ impl HorizonApp {
                 current_model_id: None,
                 current_effort: None,
                 switch_in_flight: self.sync.has_active_model_switch(panel_id),
-                // The job reads the live line before its first key: this home may have read the line long ago.
-                input_field: &AgentInputField::Unavailable,
                 clearing_stopped_prompt: readiness.clearing_stopped_prompt,
             },
         })
@@ -424,7 +422,7 @@ impl HorizonApp {
             self.sync.model_waits.forget(panel_id);
         }
         self.sync.model_switches.push(ModelSwitchJob {
-            reads_line: !matches!(origin, Origin::Local),
+            reads_line: true,
             origin,
             panel_id,
             model_id: model_id.to_owned(),

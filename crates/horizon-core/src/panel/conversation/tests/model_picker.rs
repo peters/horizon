@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentInputField, AgentKind, PermissionPromptForm, QuestionCardForm, QuestionFocus};
+use horizon_conversation::{AgentKind, PermissionPromptForm, QuestionCardForm, QuestionFocus};
 use horizon_sync_protocol::{AgentEffortOption, AgentModelCatalog, AgentModelOption, PanelKind as SyncPanelKind};
 
 use crate::agent_work::AgentModelInUse;
@@ -254,7 +254,6 @@ fn assert_idle_switch_chunks(kind: AgentKind, decision: &ModelSwitchDecision, dr
 #[test]
 fn generated_matrix_all_agent_kinds_x_all_states_x_card_open_x_draft_present() {
     let states = all_panel_states();
-    let empty_field = AgentInputField::Empty;
 
     for kind in ALL_AGENT_KINDS {
         let cat_entry = catalog_for(kind);
@@ -278,7 +277,6 @@ fn generated_matrix_all_agent_kinds_x_all_states_x_card_open_x_draft_present() {
                             current_model_id: None,
                             current_effort: None,
                             switch_in_flight: false,
-                            input_field: &empty_field,
                             clearing_stopped_prompt: false,
                         },
                     });
@@ -342,7 +340,6 @@ fn unchanged_selection_and_claude_effort_only_switch_emit_exact_bytes() {
                 current_model_id: Some("claude-opus-5-5"),
                 current_effort,
                 switch_in_flight: false,
-                input_field: &AgentInputField::Empty,
                 clearing_stopped_prompt: false,
             },
         });
@@ -363,7 +360,6 @@ fn unchanged_selection_and_claude_effort_only_switch_emit_exact_bytes() {
             current_model_id: Some("claude-opus-5-5"),
             current_effort: Some("medium"),
             switch_in_flight: false,
-            input_field: &AgentInputField::Empty,
             clearing_stopped_prompt: false,
         },
     });
@@ -390,7 +386,6 @@ fn unchanged_selection_and_claude_effort_only_switch_emit_exact_bytes() {
             current_model_id: Some("gpt-6.2-sol"),
             current_effort: Some("medium"),
             switch_in_flight: false,
-            input_field: &AgentInputField::Empty,
             clearing_stopped_prompt: false,
         },
     });
@@ -432,11 +427,6 @@ fn assert_claude_refusal(
 #[test]
 fn every_refusal_reason_is_reachable_and_has_non_empty_message() {
     let claude = claude_catalog();
-    let empty = AgentInputField::Empty;
-    let non_empty = AgentInputField::NonEmpty {
-        text: "typed in terminal".into(),
-        line_count: 1,
-    };
     let base = ModelPickerRequest {
         catalog: Some(&claude),
         model_id: "claude-sonnet-5-5",
@@ -444,7 +434,6 @@ fn every_refusal_reason_is_reachable_and_has_non_empty_message() {
         current_model_id: None,
         current_effort: None,
         switch_in_flight: false,
-        input_field: &empty,
         clearing_stopped_prompt: false,
     };
 
@@ -484,15 +473,6 @@ fn every_refusal_reason_is_reachable_and_has_non_empty_message() {
         },
         ModelSwitchRefusal::UnknownEffort,
         false,
-    );
-    assert_claude_refusal(
-        "terminal_input_non_empty",
-        ModelPickerRequest {
-            input_field: &non_empty,
-            ..base.clone()
-        },
-        ModelSwitchRefusal::TerminalInputNotEmpty,
-        true,
     );
     assert_claude_refusal(
         "stop_clear_in_progress",
@@ -912,8 +892,6 @@ fn model_switch_composer_gate_coerces_view_only_and_refuses_writes_while_pending
 }
 
 fn assert_second_switch_refuses_in_flight(parsed_perm: horizon_conversation::PermissionPromptForm) {
-    use horizon_conversation::AgentInputField;
-
     let (catalog, _, _) = catalog_for(AgentKind::Claude).expect("claude catalog");
     for state in [
         PanelAgentState::OverlayOpen,
@@ -931,7 +909,6 @@ fn assert_second_switch_refuses_in_flight(parsed_perm: horizon_conversation::Per
                 current_model_id: Some("claude-opus-5-5"),
                 current_effort: Some("high"),
                 switch_in_flight: true,
-                input_field: &AgentInputField::Empty,
                 clearing_stopped_prompt: false,
             },
         });

@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use horizon_conversation::{AgentInputField, AgentKind};
+use horizon_conversation::AgentKind;
 use horizon_sync_protocol::{AgentEffortOption, AgentModelCatalog, AgentModelOption, PanelKind as SyncPanelKind};
 use proptest::prelude::*;
 
@@ -303,7 +303,6 @@ fn non_ascii_decision_and_absurd_length_bounds_cover_remaining_public_functions(
             current_model_id: None,
             current_effort: None,
             switch_in_flight: false,
-            input_field: &AgentInputField::Empty,
             clearing_stopped_prompt: false,
         },
     });
@@ -316,33 +315,6 @@ fn non_ascii_decision_and_absurd_length_bounds_cover_remaining_public_functions(
         SwitchStep::Confirm(conf) if conf.value == "İstambul ⚡\u{fe0f} Café · مرحبا"
     )));
 
-    let non_ascii_input = AgentInputField::NonEmpty {
-        text: "⚡ café İ مرحبا".into(),
-        line_count: 1,
-    };
-    let refused = decide_model_switch(&ModelSwitchInput {
-        kind: AgentKind::Claude,
-        state: PanelAgentState::WaitingForInput,
-        card_open: false,
-        draft_present: false,
-        request: ModelPickerRequest {
-            catalog: Some(&unicode_cat),
-            model_id: "claude-opus-5-5",
-            effort: "fast",
-            current_model_id: None,
-            current_effort: None,
-            switch_in_flight: false,
-            input_field: &non_ascii_input,
-            clearing_stopped_prompt: false,
-        },
-    });
-    assert_eq!(
-        refused,
-        ModelSwitchDecision::Refuse {
-            reason: ModelSwitchRefusal::TerminalInputNotEmpty,
-            preserve_draft: false,
-        }
-    );
     assert!(!ModelSwitchRefusal::TerminalInputNotEmpty.message().is_empty());
     assert!(ModelSwitchRefusal::TerminalInputNotEmpty.is_state_bound());
     assert!(ModelSwitchRefusal::TerminalInputNotEmpty.to_composer_error().is_some());

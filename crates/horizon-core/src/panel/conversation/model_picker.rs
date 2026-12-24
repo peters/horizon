@@ -19,7 +19,7 @@
 
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentInputField, AgentKind, ComposerError, PermissionPromptForm, QuestionCardForm};
+use horizon_conversation::{AgentKind, ComposerError, PermissionPromptForm, QuestionCardForm};
 use horizon_sync_protocol::{
     AgentModelCatalog, AgentModelOption, MAX_AGENT_BADGE_CHARS, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODELS,
     MAX_LABEL_CHARS, PanelKind as SyncPanelKind,
@@ -29,7 +29,6 @@ use crate::agent_work::AgentModelInUse;
 use crate::sync::{ModelSwitchPlan, SwitchRefusal, plan_claude_effort_switch, plan_model_switch, prefix_chars};
 
 use super::composer::PanelAgentState;
-use super::stop_recovery::check_input_field_for_composer_send;
 
 /// Duration to keep showing a freshly delivered model change while waiting for
 /// the agent screen or transcript to catch up.
@@ -130,8 +129,6 @@ pub struct ModelPickerRequest<'a> {
     pub current_effort: Option<&'a str>,
     /// Whether a model switch is already running on this panel.
     pub switch_in_flight: bool,
-    /// Live observation of the agent's own terminal input field.
-    pub input_field: &'a AgentInputField,
     /// Whether Stop prompt recovery is currently clearing the agent's input field.
     pub clearing_stopped_prompt: bool,
 }
@@ -406,13 +403,11 @@ pub fn decide_model_switch(input: &ModelSwitchInput<'_>) -> ModelSwitchDecision 
         return ModelSwitchDecision::Unchanged { preserve_draft };
     }
 
-    if let Err(err) = check_input_field_for_composer_send(input.state, req.input_field, req.clearing_stopped_prompt) {
-        let reason = if err == ComposerError::StopClearInProgress {
-            ModelSwitchRefusal::StopClearInProgress
-        } else {
-            ModelSwitchRefusal::TerminalInputNotEmpty
+    if req.clearing_stopped_prompt {
+        return ModelSwitchDecision::Refuse {
+            reason: ModelSwitchRefusal::StopClearInProgress,
+            preserve_draft,
         };
-        return ModelSwitchDecision::Refuse { reason, preserve_draft };
     }
 
     let planned = if input.kind == AgentKind::Claude && same_model && !req.effort.is_empty() {
