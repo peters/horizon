@@ -527,9 +527,10 @@ fn handle_inbound_binary(shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) ->
                 Ok(true) => {
                     let mut reply = query.clone();
                     reply.detail = PRUNED_INPUT_STATUS_DETAIL.into();
-                    st.sessions
-                        .get_mut(&conn_id)
-                        .is_some_and(|slot| slot.try_push_control(EnvelopePayload::InputStatus(reply)))
+                    st.sessions.get_mut(&conn_id).is_some_and(|slot| {
+                        slot.push_control(EnvelopePayload::InputStatus(reply));
+                        true
+                    })
                 }
                 Err(_) => false,
             });

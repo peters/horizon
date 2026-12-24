@@ -2218,18 +2218,19 @@ the read side.
 
 **Limits.** The writer holds one collected step. The socket buffer of the
 session holds at most 2 MiB. Output that waits stays in the queues of the
-session with their own limits. As before, the hub drops more replies when the
-control queue is full (512 entries), and it ends the session when the queue of
-a network share is full (256 entries). A peer that sends and does not read keeps
-one of the 64 session places for 10 minutes. An authenticated peer that sends one
-byte in each 25 seconds keeps its session. This is not new, because a `Ping` has
-the same effect. The two clients count only complete frames of the hub as a sign
-of life, so a frame of the hub that takes longer than 25 seconds still ends the
-session from their side. A peer that reads less than about
-1 KiB/s can still lose its session when its receive queue is full. The bytes
-that the operating system accepted before a revoke can still arrive. During the
-handshake the socket blocks, with the handshake time limit. The wire format does
-not change.
+session with their own limits. A full control queue (512 entries) drops more
+replies and keeps the session. A second request for the settings of a home gets
+a busy reply while the reply to the first one waits, and it keeps the session
+too. As before, a full queue of a network share (256 entries) ends the session.
+A peer that sends and does not read keeps one of the 64 session places for 10
+minutes. An authenticated peer that sends one byte in each 25 seconds keeps its
+session. This is not new, because a `Ping` has the same effect. The two clients
+count only complete frames of the hub as a sign of life, so a frame of the hub
+that takes longer than 25 seconds still ends the session from their side. A peer
+that reads less than about 1 KiB/s can still lose its session when its receive
+queue is full. The bytes that the operating system accepted before a revoke can
+still arrive. During the handshake the socket blocks, with the handshake time
+limit. The wire format does not change.
 
 ## Consequences
 
@@ -2526,7 +2527,7 @@ and [the procedure](../testing/procedures/sync-pull-requests.md).
 
 ### Back pressure in a session of the hub (`SYNC-179`)
 
-Run `cargo nextest run -p horizon-hub -E 'test(back_pressure::) + test(session::writer::) + test(session::connection::)'`.
+Run `cargo nextest run -p horizon-hub -E 'test(back_pressure::) + test(session::writer::) + test(session::connection::) + test(home_settings::)'`.
 The tests in `back_pressure` use a proxy that stops or delays the bytes. For a
 real link with gaps, do
 [CONVO-LINK-05](../testing/procedures/sync-conversation-poor-link.md#55-convo-link-05-keep-one-session-through-short-gaps).
@@ -2549,6 +2550,11 @@ real link with gaps, do
   `revoke_ends_a_session_whose_write_waits`,
   `stop_ends_a_session_whose_write_waits` and
   `a_refused_frame_ends_a_session_whose_write_waits` show the short end.
+  `a_full_control_queue_drops_a_reply_and_keeps_the_session` fills the queue
+  during a blocked write. The session stays, and a new query gets its reply after
+  the peer reads again. `sync_home_settings_busy_reply_never_ends_the_session`
+  shows the same for the busy reply to a settings request, and that a late reply
+  keeps the ID of its own request.
   `a_session_with_a_blocked_write_waits_in_the_poll` counts the turns of the
   loop, so that a blocked write does not use the processor.
   `a_websocket_keeps_a_frame_that_the_socket_did_not_accept` and

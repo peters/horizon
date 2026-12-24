@@ -863,6 +863,8 @@ and the node of the internal home publisher. Publishers and devices with a
 node grant cannot use the handler.
 
 Request IDs increase on each connection. Each connection has one reply slot.
+A request that arrives while a reply waits gets a busy response. It does not
+end the session.
 The home queue holds at most four requests. A request expires after ten
 seconds before execution. A disconnect cancels a request that still waits.
 An action that already started can finish after a disconnect. The reply

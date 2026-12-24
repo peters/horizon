@@ -1,11 +1,15 @@
 use std::net::TcpListener;
 use std::sync::atomic::AtomicBool;
 
-use horizon_sync_protocol::{PROTOCOL_VERSION, ScrollbackPageResponse, encode_envelope};
+use horizon_sync_protocol::{
+    CAPABILITY_INPUT_STATUS_RECONCILE_V1, ClientInput, InputStatus, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, Pong,
+    ScrollbackPageResponse, client_input, decode_envelope, encode_envelope,
+};
 use tungstenite::WebSocket;
 use tungstenite::client::client_with_config;
 
 use super::*;
+use crate::session::SessionSlot;
 use crate::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, ws_transport_config};
 
 /// More than the socket buffers of Linux and macOS hold.
@@ -21,31 +25,71 @@ fn start_test_hub(tmp: &tempfile::TempDir) -> HubHandle {
     start_hub(&cfg).expect("start hub")
 }
 
-/// A session of the hub that this test turns itself, and its client, which never reads.
+/// A session of the hub that this test turns itself, and its client, which reads only when the test does.
 fn open<'a>(hub: &'a HubHandle, stop: &'a AtomicBool) -> (ConnCtx<'a>, WebSocket<TcpStream>) {
     let token = hub
         .with_store(|s| s.issue_device("dev-v", "Viewer", DeviceRole::Full, "", unix_now_ms()))
         .expect("issue device")
         .bearer_token;
+    let known_store_id = hub.with_store(|s| s.store_id().to_string());
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr");
     let client = std::thread::spawn(move || {
         let request = build_bearer_ws_request(&format!("ws://{addr}/sync"), &token).expect("request");
         let stream = TcpStream::connect(addr).expect("connect");
         let (mut ws, _) = client_with_config(request, stream, Some(ws_transport_config())).expect("handshake");
-        let hello = env_of(EnvelopePayload::Hello(Hello {
+        let hello = Hello {
             protocol_version: PROTOCOL_VERSION,
             device_id: "dev-v".into(),
             role: DeviceRole::Full as i32,
+            known_store_id,
+            capabilities: vec![CAPABILITY_INPUT_STATUS_RECONCILE_V1.into()],
             ..Default::default()
-        }));
-        ws.send(Message::Binary(encode_envelope(&hello).expect("encode").into()))
-            .expect("hello");
+        };
+        send(&mut ws, EnvelopePayload::Hello(hello));
         ws
     });
     let (stream, _) = listener.accept().expect("accept");
     let ctx = open_session(stream, hub.shared(), stop).expect("open session");
     (ctx, client.join().expect("client"))
+}
+
+fn send(client: &mut WebSocket<TcpStream>, payload: EnvelopePayload) {
+    let frame = encode_envelope(&env_of(payload)).expect("encode");
+    client.send(Message::Binary(frame.into())).expect("send");
+}
+
+fn receive(client: &mut WebSocket<TcpStream>) -> EnvelopePayload {
+    loop {
+        if let Message::Binary(frame) = client.read().expect("read") {
+            return decode_envelope(&frame).expect("decode").payload.expect("payload");
+        }
+    }
+}
+
+fn with_slot<T>(ctx: &ConnCtx<'_>, f: impl FnOnce(&mut SessionSlot) -> T) -> T {
+    f(ctx.shared.lock().sessions.get_mut(&ctx.conn_id).expect("slot"))
+}
+
+/// Turns the session until its write waits for the client and more output waits behind it.
+fn block_the_write(ctx: &mut ConnCtx<'_>) {
+    for _ in 0..PAGES {
+        let page = ScrollbackPageResponse {
+            lines: vec!["x".repeat(500); 512],
+            ..Default::default()
+        };
+        let page = EnvelopePayload::ScrollbackPageResponse(page);
+        assert!(with_slot(ctx, |slot| slot.try_push_control(page)));
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while ctx.writer.stalled_for() < Duration::from_millis(100) {
+        assert!(ctx.turn().is_continue(), "the session must go on");
+        assert!(Instant::now() < deadline, "the write must block");
+    }
+    assert!(
+        has_outbound_pending(ctx.shared, ctx.conn_id),
+        "more output must wait behind the blocked write"
+    );
 }
 
 fn turns_in_measured_time(ctx: &mut ConnCtx<'_>) -> u128 {
@@ -75,26 +119,73 @@ fn a_session_with_a_blocked_write_waits_in_the_poll() {
     let hub = start_test_hub(&tmp);
     let stop = AtomicBool::new(false);
     let (mut ctx, _client) = open(&hub, &stop);
-    for _ in 0..PAGES {
-        let page = ScrollbackPageResponse {
-            lines: vec!["x".repeat(500); 512],
-            ..Default::default()
-        };
-        let mut st = hub.shared().lock();
-        let slot = st.sessions.get_mut(&ctx.conn_id).expect("slot");
-        assert!(slot.try_push_control(EnvelopePayload::ScrollbackPageResponse(page)));
-    }
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while ctx.writer.stalled_for() < Duration::from_millis(100) {
-        assert!(ctx.turn().is_continue(), "the session must go on");
-        assert!(Instant::now() < deadline, "the write must block");
-    }
-    assert!(
-        has_outbound_pending(ctx.shared, ctx.conn_id),
-        "more output must wait behind the blocked write"
-    );
+    block_the_write(&mut ctx);
 
     let turns = turns_in_measured_time(&mut ctx);
     assert!(ctx.writer.is_blocked());
     assert!(turns <= MOST_TURNS, "{turns} turns in {MEASURED:?}");
+}
+
+#[test]
+fn a_full_control_queue_drops_a_reply_and_keeps_the_session() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_test_hub(&tmp);
+    let stop = AtomicBool::new(false);
+    let (mut ctx, mut client) = open(&hub, &stop);
+    let newest = ClientInput {
+        device_id: "dev-v".into(),
+        input_seq: 1000,
+        target_node_id: "home".into(),
+        target_panel_id: "panel".into(),
+        payload: Some(client_input::Payload::RawBytes(b"x".to_vec())),
+        ..Default::default()
+    };
+    hub.with_store(|s| s.enqueue_client_input(DeviceRole::Full, &newest, unix_now_ms()))
+        .expect("store the newest input");
+    let query = InputStatus {
+        device_id: "dev-v".into(),
+        input_seq: 1,
+        ..Default::default()
+    };
+
+    block_the_write(&mut ctx);
+    let mut fillers = 0;
+    let filler = || EnvelopePayload::Pong(Pong::default());
+    while with_slot(&ctx, |slot| slot.try_push_control(filler())) {
+        fillers += 1;
+    }
+    send(&mut client, EnvelopePayload::InputStatus(query.clone()));
+    let before = ctx.last_rx;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while ctx.last_rx == before {
+        assert!(ctx.turn().is_continue(), "a full queue must not end the session");
+        assert!(Instant::now() < deadline, "the hub must read the query");
+    }
+    assert!(ctx.writer.is_blocked() && with_slot(&ctx, |slot| slot.is_control_queue_full()));
+
+    let reader = std::thread::spawn(move || {
+        while fillers > 0 {
+            match receive(&mut client) {
+                EnvelopePayload::Pong(_) => fillers -= 1,
+                EnvelopePayload::InputStatus(_) => panic!("the hub must drop the reply to the first query"),
+                _ => {}
+            }
+        }
+        send(&mut client, EnvelopePayload::InputStatus(query));
+        loop {
+            if let EnvelopePayload::InputStatus(reply) = receive(&mut client) {
+                return (client, reply);
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !reader.is_finished() {
+        assert!(ctx.turn().is_continue(), "the session must go on");
+        assert!(Instant::now() < deadline, "the new query must get its reply");
+    }
+    let (_client, reply) = reader.join().expect("reader");
+    assert_eq!(
+        (reply.input_seq, reply.detail.as_str()),
+        (1, PRUNED_INPUT_STATUS_DETAIL)
+    );
 }

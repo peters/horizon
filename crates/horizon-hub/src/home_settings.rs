@@ -59,9 +59,15 @@ impl HomeSettingsCall {
     }
 }
 
+struct PendingReply {
+    request_id: u64,
+    started: Instant,
+    rx: Receiver<HomeSettingsReply>,
+}
+
 pub(crate) struct SettingsSlot {
     waker: Arc<mio::Waker>,
-    pending: Option<(Instant, Receiver<HomeSettingsReply>)>,
+    pending: Option<PendingReply>,
     last_id: u64,
 }
 
@@ -75,11 +81,11 @@ impl SettingsSlot {
     }
 
     pub(crate) fn take_reply(&mut self) -> Option<HomeSettingsReply> {
-        let (started, rx) = self.pending.as_ref()?;
-        let reply = match rx.try_recv() {
+        let pending = self.pending.as_ref()?;
+        let reply = match pending.rx.try_recv() {
             Ok(reply) => reply,
-            Err(TryRecvError::Empty) if started.elapsed() < Duration::from_secs(12) => return None,
-            Err(_) => refused(self.last_id, Outcome::Failed),
+            Err(TryRecvError::Empty) if pending.started.elapsed() < Duration::from_secs(12) => return None,
+            Err(_) => refused(pending.request_id, Outcome::Failed),
         };
         self.pending = None;
         Some(reply)
@@ -122,17 +128,15 @@ pub(crate) fn dispatch(st: &mut HubState, conn_id: u64, request: HomeSettingsReq
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
         return false;
     };
-    if !allowed(slot)
-        || request.node_id != *local_node
-        || request.request_id <= slot.settings.last_id
-        || slot.settings.pending.is_some()
-    {
+    if !allowed(slot) || request.node_id != *local_node || request.request_id <= slot.settings.last_id {
         return false;
     }
     let id = request.request_id;
     slot.settings.last_id = id;
-    if !online {
-        return slot.try_push_control(EnvelopePayload::HomeSettingsReply(refused(id, Outcome::Busy)));
+    // An earlier reply waits as long as the write of the session. The client can give it up before that.
+    if !online || slot.settings.pending.is_some() {
+        slot.push_control(EnvelopePayload::HomeSettingsReply(refused(id, Outcome::Busy)));
+        return true;
     }
     let (reply, rx) = mpsc::sync_channel(1);
     let started = Instant::now();
@@ -144,16 +148,111 @@ pub(crate) fn dispatch(st: &mut HubState, conn_id: u64, request: HomeSettingsReq
         started,
     };
     if tx.try_send(call).is_err() {
-        return slot.try_push_control(EnvelopePayload::HomeSettingsReply(refused(id, Outcome::Busy)));
+        slot.push_control(EnvelopePayload::HomeSettingsReply(refused(id, Outcome::Busy)));
+        return true;
     }
-    slot.settings.pending = Some((started, rx));
+    slot.settings.pending = Some(PendingReply {
+        request_id: id,
+        started,
+        rx,
+    });
     true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DeviceInfo, auth::AuthenticatedDevice, session::SessionClientInfo};
+    use crate::{
+        DeviceInfo, HOME_LOCAL_DEVICE_ID, HubConfig, auth::AuthenticatedDevice, session::SessionClientInfo, start_hub,
+    };
+
+    fn test_slot(device_id: &str) -> SessionSlot {
+        let auth = AuthenticatedDevice {
+            info: DeviceInfo {
+                device_id: device_id.into(),
+                display_name: "Test".into(),
+                role: DeviceRole::Full,
+                node_id: String::new(),
+                created_at_ms: 1,
+                revoked_at_ms: None,
+                last_seen_ms: 1,
+            },
+            token_sha256: [0; 32],
+        };
+        let poll = mio::Poll::new().expect("poll");
+        let waker = Arc::new(mio::Waker::new(poll.registry(), mio::Token(1)).expect("waker"));
+        SessionSlot::new(
+            &auth,
+            "Test".into(),
+            None,
+            [CAP.into()].into(),
+            SessionClientInfo::unknown(),
+            Arc::new(AtomicBool::new(false)),
+            waker,
+        )
+    }
+
+    /// Sends the request while the control queue is full, and again when it is empty.
+    fn assert_busy(st: &mut HubState, request_id: u64) {
+        let request = |request_id| HomeSettingsRequest {
+            request_id,
+            node_id: "home".into(),
+            ..Default::default()
+        };
+        let slot = st.sessions.get_mut(&1).expect("slot");
+        while slot.try_push_control(EnvelopePayload::HomeSettingsReply(refused(0, Outcome::Ok))) {}
+        assert!(
+            dispatch(st, 1, request(request_id)),
+            "a full queue must keep the session"
+        );
+        st.sessions.get_mut(&1).expect("slot").control_queue.clear();
+
+        assert!(dispatch(st, 1, request(request_id + 1)));
+        let queue = &mut st.sessions.get_mut(&1).expect("slot").control_queue;
+        assert_eq!(
+            queue.pop_front().and_then(|env| env.payload),
+            Some(EnvelopePayload::HomeSettingsReply(refused(
+                request_id + 1,
+                Outcome::Busy
+            )))
+        );
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn sync_home_settings_busy_reply_never_ends_the_session() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+        let hub = start_hub(&cfg).expect("start hub");
+        let mut st = hub.shared().lock();
+        let (tx, calls) = mpsc::sync_channel(1);
+        st.config.home_settings = Some(("home".into(), tx));
+        st.sessions.insert(1, test_slot("away"));
+
+        // The home is not connected.
+        assert_busy(&mut st, 1);
+
+        // The first request waits for its reply. The client can give it up and send a new one.
+        st.sessions.insert(2, test_slot(HOME_LOCAL_DEVICE_ID));
+        st.active_node_conn.insert("home".into(), 2);
+        let first = HomeSettingsRequest {
+            request_id: 3,
+            node_id: "home".into(),
+            ..Default::default()
+        };
+        assert!(dispatch(&mut st, 1, first));
+        assert_busy(&mut st, 4);
+
+        // The reply keeps the ID of its own request.
+        drop(calls.recv().expect("call"));
+        let settings = &mut st.sessions.get_mut(&1).expect("slot").settings;
+        assert_eq!(settings.take_reply(), Some(refused(3, Outcome::Failed)));
+
+        // The home has too many calls.
+        let (tx, _calls) = mpsc::sync_channel(0);
+        st.config.home_settings = Some(("home".into(), tx));
+        assert_busy(&mut st, 6);
+    }
 
     #[test]
     fn sync_home_settings_reply_budget_starts_on_receipt() {
@@ -174,29 +273,7 @@ mod tests {
 
     #[test]
     fn sync_home_settings_require_a_full_subscriber_with_no_node_grant() {
-        let auth = AuthenticatedDevice {
-            info: DeviceInfo {
-                device_id: "away".into(),
-                display_name: "Test".into(),
-                role: DeviceRole::Full,
-                node_id: String::new(),
-                created_at_ms: 1,
-                revoked_at_ms: None,
-                last_seen_ms: 1,
-            },
-            token_sha256: [0; 32],
-        };
-        let poll = mio::Poll::new().expect("poll");
-        let waker = Arc::new(mio::Waker::new(poll.registry(), mio::Token(1)).expect("waker"));
-        let mut slot = SessionSlot::new(
-            &auth,
-            "Test".into(),
-            None,
-            [CAP.into()].into(),
-            SessionClientInfo::unknown(),
-            Arc::new(AtomicBool::new(false)),
-            waker,
-        );
+        let mut slot = test_slot("away");
         let mut caps = Vec::new();
         negotiate(&mut slot, &mut caps, true);
         assert_eq!(caps, [CAP]);
