@@ -7,6 +7,7 @@ use crate::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION};
 const READABLE: [PanelKind; 3] = [PanelKind::Claude, PanelKind::Codex, PanelKind::Agy];
 const TEXT: &str = "Check the sample parcel";
 const SETTLE_TIME: Duration = Duration::from_millis(250);
+const JUST_BEFORE: Duration = Duration::from_millis(249);
 const LONG_AFTER: Duration = Duration::from_secs(60);
 
 const CLAUDE_STATUS: &str = screen!("terminal/claude-status-overlay");
@@ -20,6 +21,7 @@ const PROMPT_OPENED: &str = "a prompt opened before the Enter; the text stands i
 const NOT_SHOWN: &str = "the input field did not show exactly this text in time; it stands there without its Enter";
 
 pub(super) type Ended = (InputOutcome, String);
+type Change = fn(&mut Home);
 
 pub(super) fn ended(outcome: InputOutcome, detail: &str) -> Ended {
     (outcome, detail.to_owned())
@@ -137,7 +139,7 @@ fn sync_submitted_message_waits_for_the_settle_time_before_its_enter() {
     for kind in READABLE {
         let mut home = Home::typed(kind);
         home.show(&field(kind, TEXT));
-        assert!(home.pass(SETTLE_TIME - Duration::from_millis(1)).is_empty(), "{kind:?}");
+        assert!(home.pass(JUST_BEFORE).is_empty(), "{kind:?}");
         assert_eq!(home.writes(), paste(TEXT), "{kind:?}");
         assert_eq!(home.pass(Duration::from_millis(1)), [delivered()], "{kind:?}");
         assert_eq!(home.writes(), paste_and_enter(TEXT), "{kind:?}");
@@ -223,7 +225,7 @@ fn sync_submitted_message_is_not_typed_while_a_hook_reports_a_permission_prompt(
 
 #[test]
 fn sync_submitted_enter_stays_out_after_the_agent_ended() {
-    let end: [(&str, fn(&mut Home)); 3] = [
+    let ends: [(&str, Change); 3] = [
         ("the panel has no terminal", |home| home.panel.terminal = None),
         ("the panel has a new process", |home| {
             home.panel.terminal = Home::new(PanelKind::Claude, IDLE).panel.terminal.clone();
@@ -232,7 +234,7 @@ fn sync_submitted_enter_stays_out_after_the_agent_ended() {
             let _ = home.terminal.shutdown_with_timeout(Duration::from_secs(2));
         }),
     ];
-    for (case, end) in end {
+    for (case, end) in ends {
         let mut home = Home::typed(PanelKind::Claude);
         home.show(&field(PanelKind::Claude, TEXT));
         end(&mut home);

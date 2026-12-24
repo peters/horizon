@@ -8,6 +8,7 @@ use crate::sync::{SyncInboundBoardAction, SyncNodeCatalog};
 use horizon_sync_protocol::{BoardAction, BoardActionKind, SetAgentModelAction};
 
 const ENTER_TIME: Duration = Duration::from_millis(250);
+const JUST_BEFORE: Duration = Duration::from_millis(249);
 const MOMENT: Duration = Duration::from_millis(1);
 const LIST_FULL: &str = "too many messages wait for their Enter; send again in a moment";
 const REPLY_LEFT: &str = "the prompt closed before the Enter; the reply stands in the input field";
@@ -98,7 +99,7 @@ fn sync_prompt_reply_reports_delivered_only_after_its_enter() {
     let mut home = Home::with_prompt();
     assert_eq!(home.submit(&reply(1)), None);
     assert_eq!(home.writes(), b"yes");
-    assert!(home.pass(ENTER_TIME - MOMENT).is_empty());
+    assert!(home.pass(JUST_BEFORE).is_empty());
     assert_eq!(home.writes(), b"yes");
     assert_eq!(home.pass(MOMENT), [ended(InputOutcome::Delivered, "")]);
     assert_eq!(home.writes(), b"yes\r");
@@ -116,7 +117,7 @@ fn pending_prompt_submit_drops_when_prompt_resolves_before_due() {
         let mut home = Home::with_prompt();
         assert_eq!(home.submit(&reply(1)), None);
         home.panel.active_prompt = after;
-        assert!(home.pass(ENTER_TIME - MOMENT).is_empty());
+        assert!(home.pass(JUST_BEFORE).is_empty());
         assert_eq!(home.pass(MOMENT), [ended(InputOutcome::PromptStale, REPLY_LEFT)]);
         assert!(home.pass(Duration::from_secs(60)).is_empty());
         assert_eq!(home.writes(), b"yes", "no Enter goes to what is open now");

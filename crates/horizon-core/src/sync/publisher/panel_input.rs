@@ -779,11 +779,18 @@ pub(super) struct PanelInputEvaluation {
 }
 
 impl PanelInputEvaluation {
+    fn bare(outcome: InputOutcome) -> Self {
+        Self {
+            outcome,
+            detail: None,
+            delayed_submit: None,
+        }
+    }
+
     fn refused(detail: String) -> Self {
         Self {
-            outcome: InputOutcome::Refused,
             detail: Some(detail),
-            delayed_submit: None,
+            ..Self::bare(InputOutcome::Refused)
         }
     }
 }
@@ -805,27 +812,16 @@ pub(super) fn evaluate_panel_input(
         if oc == InputOutcome::Delivered && !browser.is_some_and(|b| b.dispatch_action(action)) {
             oc = InputOutcome::TargetMissing;
         }
-        return PanelInputEvaluation {
-            outcome: oc,
-            detail: None,
-            delayed_submit: None,
-        };
+        return PanelInputEvaluation::bare(oc);
     }
     if let Some(ClientInputPayload::DeviceAction(action)) = &inp.payload {
         let oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, true, None);
         if oc != InputOutcome::Delivered {
-            return PanelInputEvaluation {
-                outcome: oc,
-                detail: None,
-                delayed_submit: None,
-            };
+            return PanelInputEvaluation::bare(oc);
         }
         let device = panel.and_then(|p| p.device.as_ref());
-        return PanelInputEvaluation {
-            outcome: device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action)),
-            detail: None,
-            delayed_submit: None,
-        };
+        let oc = device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action));
+        return PanelInputEvaluation::bare(oc);
     }
     let term = panel.and_then(|p| p.terminal.as_ref());
     let prompt = panel.and_then(SyncPanelRegistration::current_prompt);
@@ -838,12 +834,7 @@ pub(super) fn evaluate_panel_input(
     {
         held_inputs.purge_expired_pastes(now);
         let busy = pending_submit || held_inputs.active_pastes.contains_key(&inp.target_panel_id);
-        let outcome = screen_decision(inp, now_ms, busy, action, permission, terminal);
-        return PanelInputEvaluation {
-            outcome,
-            detail: None,
-            delayed_submit: None,
-        };
+        return PanelInputEvaluation::bare(screen_decision(inp, now_ms, busy, action, permission, terminal));
     }
     if let Some(ClientInputPayload::OpenWaitingQuestions(open)) = &inp.payload {
         if oc == InputOutcome::Delivered {
@@ -851,11 +842,7 @@ pub(super) fn evaluate_panel_input(
             let busy = pending_submit || held_inputs.active_pastes.contains_key(&inp.target_panel_id);
             oc = waiting_questions::open(inp, now_ms, busy, open.count, panel, term);
         }
-        return PanelInputEvaluation {
-            outcome: oc,
-            detail: None,
-            delayed_submit: None,
-        };
+        return PanelInputEvaluation::bare(oc);
     }
     if oc == InputOutcome::Delivered && inp.submit {
         return text_submit::type_message(inp, panel, now_ms, held_inputs, now);
@@ -898,9 +885,8 @@ pub(super) fn evaluate_panel_input(
         }
     }
     PanelInputEvaluation {
-        outcome: oc,
-        detail: None,
         delayed_submit,
+        ..PanelInputEvaluation::bare(oc)
     }
 }
 
