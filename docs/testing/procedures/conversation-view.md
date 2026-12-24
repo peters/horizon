@@ -2104,6 +2104,22 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   agent on the home reads each file from a path on the home, and the
   Terminal view shows no path of the away desktop
   ([FDROP-07](sync-mirror-file-drop.md)).
+- **CV-277** Check a drop with a refused file (`CONV-277`).
+  1. Make a file of 21 MB and a small text file. Drop both files on the
+     composer together. Do this five times. Remove the tile after each drop.
+     Result: each time, the small file becomes a tile, and the message that
+     the other file is too large stays on the screen.
+  2. Drop only the small file.
+     Result: the message goes away, and the file becomes a tile.
+- **CV-278** Check Enter during the size check of a file (`CONV-278`).
+  1. Run `cargo nextest run --locked -p horizon-ui -- being_checked size_check`.
+     Result: all tests pass.
+  2. Type a message. Drop a file from a slow network folder and press
+     `Enter` immediately.
+     Result: the message is not sent while the action row shows **Adding…**.
+     The text stays in the field, and the file becomes a tile.
+  3. Press `Enter`.
+     Result: the agent gets the text and the file in one message.
 - **CV-34** Type `/`. Result: the command list of the agent opens. Choose one
   command. Result: the agent gets it.
 - **CV-35** Run this procedure in Claude Code and in Codex, in dark and light themes:

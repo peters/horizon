@@ -3448,6 +3448,17 @@ The conversation view has a text field below the conversation.
   Keep Send and Enter on hold for that draft through both steps. Report
   a failed save or a 15 second timeout and ignore a late reply. Check
   the draft and the terminal receiver separately with CV-30.
+- A dropped or picked file has the same rule as a picture. The composer
+  reserves the place in the draft before the size check starts, and Send
+  and Enter stay on hold until the check has an answer. Earlier, only a
+  picture and a draft with other waiting drafts had this place. Enter
+  during a slow check then sent the text alone, and the file went into the
+  next message (`CONV-278`). The size check answers after 10 seconds at the
+  latest, so the hold has a limit. The reason of a refused file stays on
+  the screen when another file of the same drop is accepted. The composer
+  clears an old reason only when a new delivery starts and no file waits,
+  because the checks can finish in any order (`CONV-277`). The hold has one
+  text for a paste and a file.
 - The editor handles Enter before it applies text, a paste or an input
   method commit. On the frame that takes focus for typing or applies an
   edit, a plain Enter could otherwise send the previous draft. Keep the

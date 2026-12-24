@@ -27,7 +27,7 @@ impl SubmitHold {
     pub(super) const fn message(self) -> &'static str {
         match self {
             Self::Offline { message, .. } => message,
-            Self::Pasting => "Wait for paste. Check the draft, then send again.",
+            Self::Pasting => "Wait for the paste or the file. Check the draft, then send again.",
             Self::DraftsFull => "Draft storage full. Restore a saved draft in an empty field first.",
         }
     }
@@ -36,57 +36,63 @@ impl SubmitHold {
         match self {
             Self::Offline { .. } if empty => "Offline",
             Self::Offline { .. } => "Offline · Not queued",
-            Self::Pasting => "Pasting…",
+            Self::Pasting => "Adding…",
             Self::DraftsFull => "Draft storage full",
         }
     }
 }
 
-const IMAGE_PASTE_TIMEOUT: Duration = Duration::from_secs(15);
+const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug)]
-pub(super) struct PendingImage {
+pub(super) struct PendingAttachment {
     sequence: u64,
     deadline: Instant,
 }
 
 impl ComposerWidgetState {
-    pub(crate) fn expect_image(&mut self, ctx: &egui::Context, sequence: u64) {
-        self.image_pastes.push(PendingImage {
+    /// Keep Send on hold until the picture or file `sequence` has an answer.
+    pub(crate) fn expect_attachment(&mut self, ctx: &egui::Context, sequence: u64) {
+        // The first file of a delivery clears an old reason. A file that is
+        // accepted later must not clear the reason of a refused one.
+        if self.pending_attachments.is_empty() {
+            self.clear_submit_error();
+        }
+        self.pending_attachments.push(PendingAttachment {
             sequence,
-            deadline: Instant::now() + IMAGE_PASTE_TIMEOUT,
+            deadline: Instant::now() + ATTACHMENT_TIMEOUT,
         });
-        ctx.request_repaint_after(IMAGE_PASTE_TIMEOUT);
+        ctx.request_repaint_after(ATTACHMENT_TIMEOUT);
     }
 
-    pub(crate) fn expire_image_pastes_at(&mut self, now: Instant) {
-        let count = self.image_pastes.len();
-        self.image_pastes.retain(|paste| paste.deadline > now);
-        if count != self.image_pastes.len() {
+    pub(crate) fn expire_attachments_at(&mut self, now: Instant) {
+        let count = self.pending_attachments.len();
+        self.pending_attachments.retain(|paste| paste.deadline > now);
+        if count != self.pending_attachments.len() {
             self.received_native_paste = true;
-            self.set_submit_error("Image paste timed out. Check the draft before sending.");
+            self.set_submit_error("A picture or a file timed out. Check the draft before sending.");
         }
     }
 
-    pub(crate) fn expects_image(&mut self, sequence: u64) -> bool {
-        self.expire_image_pastes_at(Instant::now());
-        self.image_pastes.iter().any(|paste| paste.sequence == sequence)
+    pub(crate) fn expects_attachment(&mut self, sequence: u64) -> bool {
+        self.expire_attachments_at(Instant::now());
+        self.pending_attachments.iter().any(|paste| paste.sequence == sequence)
     }
 
-    pub(crate) fn finish_image_paste(&mut self, sequence: u64) -> bool {
-        if !self.expects_image(sequence) {
+    pub(crate) fn finish_attachment(&mut self, sequence: u64) -> bool {
+        if !self.expects_attachment(sequence) {
             return false;
         }
-        self.image_pastes.retain(|paste| paste.sequence != sequence);
+        self.pending_attachments.retain(|paste| paste.sequence != sequence);
         self.received_native_paste = true;
         true
     }
 
     pub(crate) fn update_submit_hold(&mut self, offline: Option<&'static str>, pasting: bool) {
-        if !self.image_pastes.is_empty() {
-            self.expire_image_pastes_at(Instant::now());
+        if !self.pending_attachments.is_empty() {
+            self.expire_attachments_at(Instant::now());
         }
-        let pasting = pasting || !self.image_pastes.is_empty();
+        let pasting = pasting || !self.pending_attachments.is_empty();
         let hold = offline
             .map(|message| SubmitHold::Offline { message, pasting })
             .or(pasting.then_some(SubmitHold::Pasting))
@@ -538,7 +544,7 @@ pub(super) fn collect_clipboard_image_pastes(
     props: &super::ComposerProps<'_>,
     actions: &mut Vec<horizon_conversation::ComposerAction>,
 ) {
-    let used = state.draft.attachments.len() + state.image_pastes.len();
+    let used = state.draft.attachments.len() + state.pending_attachments.len();
     let mut remaining_slots = ComposerLimits::MAX_ATTACHMENTS.saturating_sub(used);
 
     for image in take_pasted_images(ui.ctx()) {
