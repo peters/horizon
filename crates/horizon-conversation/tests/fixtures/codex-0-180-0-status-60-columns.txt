@@ -1,0 +1,11 @@
+  [0;38;2;99;168;248m>_ [0;1mOpenAI Codex[0;2m (v0.180.0)[0m
+     [0;2m/home/sample/north-garden/parcels/…/house/windows[0m
+
+  [0;1;38;2;243;139;168mTip:[0m Press [0;38;2;166;227;161mtab[0m to queue a message while Codex is working.
+  It will be sent when Codex finishes its turn.
+
+[0;38;2;224;230;241;48;2;43;47;55m                                                            [0m
+[0;1;38;2;224;230;241;48;2;43;47;55m›[0;38;2;224;230;241;48;2;43;47;55m Check the sample parcel                                   [0m
+[0;38;2;224;230;241;48;2;43;47;55m                                                            [0m
+  [0;38;2;246;226;183mprobe-model default[0;38;2;140;145;155m · [0;38;2;171;223;167m/home/sample/north-garden/parcels/[0m
+  [0;38;2;171;223;167mmy-table-chair/house/windows[0m

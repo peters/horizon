@@ -1256,6 +1256,21 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   of the row. Other text in these places still refuses the queue. Limits: the
   reader looks at the last 68 rows, and a terminal with 256 colors, such as a
   panel inside `tmux`, has other colors and gives no queue.
+- **The wrapped status line of Codex (`CONV-192`).** Codex 0.180.0 cuts its
+  status line to one row while the input box is empty. While the box holds text,
+  the line takes up to two rows. The lower row can hold only the end of a path,
+  such as `  windows`, and that row alone does not read as a status line. The
+  reader then found no input box, so the text of the box was unknown. This is
+  the usual case in a narrow window and with a long folder name. Now
+  `reader/agent_common/codex_status_rows.rs` reads the two rows together. The
+  proof has three parts. The rows stand directly below the last shaded row of the
+  box. The first word of the lower row does not fit behind the upper row in the
+  width of the window. The joined rows read as a status line by the rule for one
+  row. Hint rows can stand below the two rows. Text that looks like a status line
+  stays in the draft, because each row of the draft is in the shaded box. Horizon
+  can now see that the box holds text and refuses a message that would go behind
+  it. Limit: a terminal without background colors has no shaded box and gives no
+  proof, so the exact text of the box stays unknown there.
 - **A long command in an Agy answer (`CONV-180`).** The label of the answer
   that permits a command again contains the command and can use more than one
   row. The reader joined `ls` and `-v` without a space. In a command, a row
@@ -4572,6 +4587,18 @@ cut text without a letter after `edit ` stay a draft.
 rows and with the effort shortcut. Its boundary cases are a different shortcut,
 a bright shortcut, a shortcut at the left, and text above the status: these give
 no queue.
+
+For `CONV-192`, run
+`cargo nextest run -p horizon-conversation --test codex_wrapped_status`. Three
+recorded windows of Codex 0.180.0 with 80, 60 and 45 columns give exactly the
+text that was in the input box, and no row of the box or of the status line is in
+the chat. Boundary cases: a hint row below the two rows, a draft whose last rows
+look like a status line, a name with wide characters, a break that the window
+does not force, a third row, an empty row between the box and the status line,
+and two rows of plain text. The last four give no proof, so the field stays
+unknown. Also run
+`cargo nextest run -p horizon-core -- wrapped_codex_status_line`. In each of the
+three windows, Horizon refuses a message while the box holds text.
 
 For `CONV-190`, run `cargo nextest run -p horizon-conversation -- agy_covered`
 and `cargo nextest run -p horizon-ui -- conversation_jump_tests::covered`. A

@@ -24,6 +24,7 @@ use crate::reader::live_status::is_live_status_line;
 use crate::reader::permission::is_prompt_option_line_in_list;
 use crate::reader::wrap::compute_wrap_info;
 
+use super::codex_status_rows::wrapped_status_start;
 use super::tail::{is_agent_empty_prompt, is_agent_footer_hint};
 use super::{full_row_band_bg, is_dim_placeholder};
 
@@ -392,6 +393,10 @@ fn strip_codex_footer_rows(terminal_slice: &[TerminalLine], plain_slice: &[Strin
             break;
         }
         if !is_codex_footer_line(p, term) {
+            if let Some(start) = wrapped_status_start(&terminal_slice[..tail], &plain_slice[..tail], idx) {
+                cut = start;
+                dropped = true;
+            }
             break;
         }
         cut = idx;

@@ -1,0 +1,19 @@
+  [0;38;2;99;168;248m>_ [0;1mOpenAI Codex[0;2m (v0.180.0)[0m
+     [0;2m/home/sample/…/house/windows[0m
+
+  [0;1;38;2;243;139;168mTip:[0m NEW: Network proxy can now be enabled
+  from /experimental. Restart Codex after
+  enabling it.
+
+[0;38;2;224;230;241;48;2;43;47;55m                                             [0m
+[0;1;38;2;224;230;241;48;2;43;47;55m›[0;38;2;224;230;241;48;2;43;47;55m parcel sample yellow garden window silver  [0m
+[0;38;2;224;230;241;48;2;43;47;55m  table parcel sample yellow garden window   [0m
+[0;38;2;224;230;241;48;2;43;47;55m  silver table parcel sample yellow garden   [0m
+[0;38;2;224;230;241;48;2;43;47;55m  window silver table parcel sample yellow   [0m
+[0;38;2;224;230;241;48;2;43;47;55m  garden window silver table parcel sample   [0m
+[0;38;2;224;230;241;48;2;43;47;55m  yellow garden window silver table parcel   [0m
+[0;38;2;224;230;241;48;2;43;47;55m  sample yellow garden window silver table   [0m
+[0;38;2;224;230;241;48;2;43;47;55m  parcel sampl                               [0m
+[0;38;2;224;230;241;48;2;43;47;55m                                             [0m
+  [0;38;2;246;226;183mprobe-model default[0;38;2;140;145;155m · [0;38;2;242;181;144mContext 100% left[0;38;2;140;145;155m · [0;38;2;171;223;167m/[0m
+  [0;38;2;171;223;167mhome/sample/north-garden/parcels/my-table-…[0m
