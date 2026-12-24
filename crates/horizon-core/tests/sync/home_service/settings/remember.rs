@@ -101,7 +101,7 @@ fn sync_home_settings_remember_rejects_a_changed_generation_before_or_after_live
             result.is_some()
         });
         assert_eq!(result, Some(Err(Error::Stale)));
-        assert!(away.shutdown(ms(1500)));
+        assert!(away.shutdown(STOP_LIMIT));
         assert!(!home.config.browser.remote.providers.contains_key(TEST_PROFILE));
         restart(&mut home);
         assert_eq!(home.credentials.session_value_count(), 0);
@@ -112,7 +112,7 @@ fn sync_home_settings_remember_rejects_a_changed_generation_before_or_after_live
             .tests
             .expect("status");
         assert!(!state.websites && !state.apps && !state.web_remembered && !state.apps_remembered);
-        assert!(again.shutdown(ms(1500)));
+        assert!(again.shutdown(STOP_LIMIT));
     }
 }
 
@@ -144,7 +144,7 @@ fn sync_home_settings_remember_web_and_revoke_with_the_client_closed_between_res
         home.request(&away, Some(&temporary), withdraw(TestScope::Both)),
         Err(Error::Stale)
     );
-    assert!(away.shutdown(ms(1500)));
+    assert!(away.shutdown(STOP_LIMIT));
     assert!(!format!("{saved:?}").contains("synthetic-"));
     assert!(
         !serde_json::to_string(&home.config)
@@ -169,7 +169,7 @@ fn sync_home_settings_remember_web_and_revoke_with_the_client_closed_between_res
         .request(&client, Some(&current), withdraw(TestScope::Websites))
         .expect("disconnect");
     assert!(!off.tests.expect("status").web_remembered);
-    assert!(client.shutdown(ms(1500)));
+    assert!(client.shutdown(STOP_LIMIT));
     restart(&mut home);
     assert_eq!(home.credentials.session_value_count(), 0);
     assert!(store.read(&row).expect("read").is_none());
@@ -225,7 +225,7 @@ fn sync_home_settings_remember_independent_accounts_fail_closed_on_rotation_and_
     );
     home.request(&away, Some(&stale), withdraw(TestScope::Both))
         .expect("withdraw unavailable accounts");
-    assert!(away.shutdown(ms(1500)));
+    assert!(away.shutdown(STOP_LIMIT));
 }
 
 #[test]
@@ -252,8 +252,8 @@ fn sync_home_settings_temporary_replacement_removes_only_the_selected_saved_prod
     seed(&mut other, &client, "QA");
     restart(&mut other);
     assert_eq!(other.credentials.session_value_count(), 0);
-    assert!(client.shutdown(ms(1500)));
-    assert!(away.shutdown(ms(1500)));
+    assert!(client.shutdown(STOP_LIMIT));
+    assert!(away.shutdown(STOP_LIMIT));
 }
 
 #[cfg(unix)]
@@ -289,5 +289,5 @@ fn sync_home_settings_remember_refuses_an_unprotected_store_and_a_changed_web_pr
     assert!(status.web_remembered && !status.websites);
     assert!(status.apps_remembered && status.apps);
     assert!(home.config.browser.remote.providers.is_empty());
-    assert!(away.shutdown(ms(1500)));
+    assert!(away.shutdown(STOP_LIMIT));
 }

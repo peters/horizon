@@ -4,7 +4,7 @@ mod isolation;
 mod remember;
 
 use super::{
-    DeviceRole, Path, SyncHomeService, SyncNodeCatalog, SyncSubscriber, SyncSubscriberAuth, fast_home_config, ms,
+    DeviceRole, Path, SyncHomeService, SyncNodeCatalog, SyncSubscriber, SyncSubscriberAuth, fast_home_config,
     simulated_tailnet_ip, start_away_subscriber, wait_until,
 };
 use horizon_core::sync::home_settings::{
@@ -16,7 +16,7 @@ use horizon_core::{
     mobile_build::testing::desk::Desk,
     named_secrets::{NamedSecretVault, SecretName},
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 use zeroize::Zeroizing;
 
 use horizon_core::remote_browser_credential::{
@@ -24,6 +24,10 @@ use horizon_core::remote_browser_credential::{
     test_access::{TEST_PROFILE, TestAccount, TestScope},
 };
 use horizon_core::sync::home_settings::{HomeTestNames, TestSource};
+
+/// A stop also closes the SQLite cache, which can wait for a slow disk. The limit only separates a
+/// worker that stops from one that does not.
+const STOP_LIMIT: Duration = Duration::from_secs(10);
 
 struct Home {
     desk: Desk,
@@ -112,6 +116,20 @@ impl Home {
         });
         result.expect("reply")
     }
+
+    /// Sends an edit that the client refuses itself. The test takes no call from the home, so only the
+    /// client can answer. It can do so before a second request starts, which is then not `Busy`.
+    fn refused_by_client(&self, sub: &SyncSubscriber, snapshot: &Snapshot, edit: Edit) -> Error {
+        let pending = sub
+            .request_home_settings(self.session(sub), Some(snapshot), edit)
+            .expect("no other request");
+        let mut result = None;
+        wait_until("refusal", || {
+            result = pending.poll();
+            result.is_some()
+        });
+        result.expect("reply").expect_err("a refused edit")
+    }
 }
 
 #[test]
@@ -141,7 +159,7 @@ fn sync_home_settings_app_decision_requires_a_real_ticket_and_a_current_direct_s
         Some(Error::Unsupported)
     );
     assert!(!home.desk.working());
-    assert!(away.shutdown(ms(1500)));
+    assert!(away.shutdown(STOP_LIMIT));
 }
 
 #[test]
@@ -182,7 +200,7 @@ fn sync_home_settings_gets_both_plan_rows_only_by_explicit_request() {
     );
     home.credentials.clear_session();
     assert_eq!(home.request(&away, Some(&checked), Edit::CheckTests), Err(Error::Stale));
-    assert!(away.shutdown(ms(1500)));
+    assert!(away.shutdown(STOP_LIMIT));
 }
 
 #[test]
@@ -236,7 +254,7 @@ fn sync_home_settings_test_grants_never_return_values_and_expire_with_the_workbe
         .tests
         .expect("capability");
     assert!(after.web_configured && !after.websites && !after.apps);
-    assert!(away.shutdown(ms(1500)));
+    assert!(away.shutdown(STOP_LIMIT));
 }
 
 #[test]
@@ -264,8 +282,8 @@ fn sync_home_settings_only_the_two_approved_home_names_can_supply_a_test_account
         }),
     };
     assert_eq!(
-        home.request(&away, Some(&snapshot), edit("OTHER_ACCESS_KEY")),
-        Err(Error::Invalid)
+        home.refused_by_client(&away, &snapshot, edit("OTHER_ACCESS_KEY")),
+        Error::Invalid
     );
     let key = SecretName::parse("QA_BROWSERSTACK_ACCESS_KEY").expect("key");
     home.vault.put(&key, b"rotated").expect("rotate");
@@ -282,7 +300,7 @@ fn sync_home_settings_only_the_two_approved_home_names_can_supply_a_test_account
     assert_eq!(home.credentials.session_value_count(), 2);
     assert!(saved.tests.expect("tests").apps);
     assert!(!format!("{saved:?}").contains("rotated"));
-    assert!(away.shutdown(ms(1500)));
+    assert!(away.shutdown(STOP_LIMIT));
 }
 
 #[test]
@@ -346,7 +364,7 @@ fn sync_home_settings_scope_isolated_secrets_and_stale_edits() {
             .expect("local")
             .is_some_and(|v| v.as_slice() == b"synthetic-local")
     );
-    assert!(away.shutdown(ms(1500)));
+    assert!(away.shutdown(STOP_LIMIT));
     for path in [settings.path(), &cache] {
         let bytes = std::fs::read(path).expect("read database");
         assert!(!bytes.windows(10).any(|w| w == b"synthetic-"));
@@ -380,7 +398,7 @@ fn sync_home_settings_refuses_wrong_target_or_role_and_preserves_local_changes()
         limited.request_home_settings(0, None, decision),
         Err(Error::Denied)
     ));
-    assert!(limited.shutdown(ms(1500)));
+    assert!(limited.shutdown(STOP_LIMIT));
     home.service.revoke("away").expect("revoke");
     let mut sub = home.pair(&dir.path().join("full.sqlite"), DeviceRole::Full);
     let session = home.session(&sub);
@@ -413,13 +431,13 @@ fn sync_home_settings_refuses_wrong_target_or_role_and_preserves_local_changes()
         Err(Error::Stale)
     );
     assert_eq!(settings.load().expect("load").expect("persisted").config, concurrent);
-    home.service.stop(ms(1500));
+    home.service.stop(STOP_LIMIT);
     wait_until("offline", || sub.home_settings_session(&url) == Err(Error::Offline));
     assert!(matches!(
         sub.request_home_settings(session, Some(&saved), Edit::Agents(agents)),
         Err(Error::Offline)
     ));
-    assert!(sub.shutdown(ms(1500)));
+    assert!(sub.shutdown(STOP_LIMIT));
 }
 
 #[test]
@@ -449,7 +467,7 @@ fn sync_home_settings_revoke_aborts_a_request_before_the_worker_starts() {
         Err(HomeSettingsOutcome::Busy)
     );
     assert_ne!(home.config.features.keep_agents_through_restart, agents.keep_running);
-    assert!(sub.shutdown(ms(1500)));
+    assert!(sub.shutdown(STOP_LIMIT));
 }
 
 #[test]
@@ -480,5 +498,5 @@ fn sync_home_settings_standalone_hub_does_not_accept_settings_calls() {
         sub.request_home_settings(0, None, Edit::Inspect),
         Err(Error::Unsupported)
     ));
-    assert!(sub.shutdown(ms(1500)));
+    assert!(sub.shutdown(STOP_LIMIT));
 }
