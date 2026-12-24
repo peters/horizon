@@ -801,7 +801,7 @@ impl ConversationView {
             find_marks,
         );
         embed_painter.end_frame();
-        let thumb_still = self.keep_offset_of_still_thumb(ui, &mut pass_out);
+        let thumb_held = self.correct_offset_of_held_thumb(ui, &mut pass_out);
 
         self.virtual_list.flush_offsets(metrics.block_gap);
         let user_scroll_delta = pass_out.actual_scroll_y - pass_out.painted_y;
@@ -853,7 +853,7 @@ impl ConversationView {
         } else if self.virtual_list.has_pending_scroll() {
             ui.ctx().request_repaint();
         }
-        self.virtual_list.hold_offset(thumb_still);
+        self.virtual_list.hold_offset(thumb_held);
         #[cfg(test)]
         self.record_test_layout(
             full_rect,

@@ -4815,13 +4815,16 @@ board for the run before and the run after.
      Result: the view moves up in about 190 ms. While older pages load, it
      shows only **Loading earlier messages…**. Then the first message of the
      conversation shows at the top, without a second press.
-  2. Press `End`, press `Home`, and turn the wheel while the top shows
+  2. Press `End`, press `Home`, and turn the wheel down while the top shows
      **Loading earlier messages…**.
-     Result: the wheel scrolls at once. The view does not go to the first message.
+     Result: the text moves down from the oldest loaded message at once. The
+     view is not empty at any time after the movement. It does not go to the
+     first message.
   3. Do step 2 again with `End`, **Jump to live**, `PageDown`, a drag of the
      scroll bar and a click on the messages in place of the wheel.
-     Result: the action occurs at once. The view does not go to the first
-     message. After the click, the oldest loaded message shows.
+     Result: the action occurs at once. The view is not empty after the action
+     and does not go to the first message. `PageDown` and the drag start from the
+     oldest loaded message. After the click, that message shows at the top.
   4. Do step 1 on a synced away mirror panel.
      Result: the same as in step 1, but the wait can be longer.
   5. Do step 1 with reduced motion on.
@@ -4848,6 +4851,26 @@ board for the run before and the run after.
   6. Run `cargo test -p horizon-ui home_to_top::wait_end`.
      Result: all tests pass. They include a local page that fails, which a
      person cannot cause by hand.
+- **CV-271** Scroll during the wait for older messages (`CONV-271`).
+  1. Use a mirror panel of a synthetic conversation of more than 5,000 lines.
+     Add a delay of 300 ms in each direction to the link of the away device.
+     Press `Home` one time. When the top shows only **Loading earlier
+     messages…**, press `PageDown`.
+     Result: the text moves one page down from the oldest loaded message. The
+     view is not empty at any time after the key.
+  2. Wait 10 seconds.
+     Result: the text does not move. The first message does not show.
+  3. Press `End`. Do steps 1 and 2 again with a wheel movement down in place of
+     `PageDown`.
+     Result: the text moves some lines down from the oldest loaded message and
+     stays there.
+  4. Press `End`. Do steps 1 and 2 again with a drag of the thumb of the scroll
+     bar down in place of `PageDown`.
+     Result: the text moves down with the pointer and stays there after the
+     release.
+  5. Do steps 1 to 4 on a local panel. Give the input in less than one second
+     after `Home`, because the pages load fast.
+     Result: the same as in steps 1 to 4.
 
 - **CV-291** Check the why strip during a long turn (`CONV-291`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'test(why::memory) + test(why_long_turn) + test(sync::agent_why)'`.
