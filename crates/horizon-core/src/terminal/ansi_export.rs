@@ -191,6 +191,11 @@ impl SyncTerminalHandle {
         crate::extract_grid_snapshot_from_term(&term, tracker).with_replay_start(self.replay_start)
     }
 
+    /// See [`crate::ConversationScrollTracker::matches_terminal`].
+    pub(crate) fn matches_conversation_rows(&self, tracker: &crate::ConversationScrollTracker) -> bool {
+        tracker.matches_terminal(&self.term)
+    }
+
     pub(crate) fn copy_older_conversation_page(
         &self,
         params: crate::panel::conversation::paging::copy::OlderPageCopyParams,

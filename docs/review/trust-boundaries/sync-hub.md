@@ -630,6 +630,14 @@ messages in RAM only with zero SQLite writes.
   silently. On home node disconnect or takeover, incomplete multi-chunk full
   documents reset to `NeedsResync` (`last_revision = 0`) and deferred
   unsubscribes for that node are cleared.
+- **Cursor of a returning device (`conversation-resume-v1`, `SYNC-184`).** The
+  hub keeps no document. The stream epoch and revision in a subscribe are
+  untrusted, and the hub does not compare them with a document. `Welcome`
+  promises an answer for each cursor. A home without the capability sends
+  nothing when the cursor is current. For such a connected home, the hub
+  therefore replaces the cursor with zero and the home sends a full document.
+  A device cannot change this decision. The hub reads the capability from the
+  session of the home only. The capability changes no access, role or limit.
 - **Permission prompt notice.** The hub relays the validated
   `ConversationFallback.approval_open` flag from the home to the subscribed
   session. The hub leaves it false for its own fallbacks. The flag has no

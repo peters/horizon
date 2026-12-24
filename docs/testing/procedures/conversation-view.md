@@ -3857,7 +3857,7 @@ board for the run before and the run after.
   Add one reply and wait for it to arrive. Leave the home and its terminal
   running without further output. With 150 ms delay each way, interrupt
   only the away connection for five seconds. Check each frame from the
-  reconnect through the first new full revision. Reply 234 and question
+  reconnect through the first new revision. Reply 234 and question
   235 must remain visible at the same height. A brief jump to the last
   reply before recovery fails this check. Repeat with a clear during the
   break. The earlier messages must stay gone after the new full arrives.

@@ -113,8 +113,6 @@ struct PanelConversationState {
     stamps_unpublished: bool,
     /// Publisher time of the last revision that was made only for picture stamps.
     last_stamp_revision_at: Option<Instant>,
-    coordinates: Option<resume::Coordinates>,
-    previous_stream: Option<resume::PreviousStream>,
     scroll_tracker: ConversationScrollTracker,
     last_submitted_gen: Option<u64>,
     last_build_submitted_at: Option<Instant>,
@@ -144,8 +142,6 @@ impl PanelConversationState {
             pictures: PanelPictureStamps::default(),
             stamps_unpublished: false,
             last_stamp_revision_at: None,
-            coordinates: None,
-            previous_stream: None,
             scroll_tracker: ConversationScrollTracker::default(),
             last_submitted_gen: None,
             last_build_submitted_at: None,
@@ -164,7 +160,6 @@ impl PanelConversationState {
     }
 
     fn rotate_epoch(&mut self) {
-        self.previous_stream = None;
         self.stream_epoch = generate_stream_epoch(Some(self.stream_epoch));
         self.published_revision = 0;
         self.last_source_revision = None;
@@ -301,19 +296,10 @@ impl PanelConversationState {
         }
     }
 
-    fn poll_worker_results(
-        &mut self,
-        source: &PanelConversationAssetSource,
-        issued_seq: u64,
-        now: Instant,
-        term: &crate::SyncTerminalHandle,
-    ) {
+    fn poll_worker_results(&mut self, source: &PanelConversationAssetSource, issued_seq: u64, now: Instant) {
         while let Ok(outcome) = self.reply_rx.try_recv() {
             if outcome.request_seq >= self.last_applied_seq {
                 self.last_applied_seq = outcome.request_seq;
-                if self.previous_stream.is_some() {
-                    self.resume_if_unchanged(term.output_wake.generation(), &outcome.document);
-                }
                 let suggestion =
                     history::effective_prompt_suggestion(&outcome.document, outcome.controls.prompt_suggestion);
                 self.record_source_document(
@@ -346,7 +332,7 @@ pub(crate) struct ConversationPublisher {
     panel_order: VecDeque<String>,
     subscriptions_per_subscriber: HashMap<u64, usize>,
     deferred: DeferredSubscribes,
-    recent_streams: resume::RecentStreams,
+    held: resume::HeldPanels,
     pictures: ConversationPictureService,
     files: ConversationFileService,
     file_access: HomeFileAccess,
@@ -423,7 +409,7 @@ impl ConversationPublisher {
         self.panel_order.clear();
         self.subscriptions_per_subscriber.clear();
         self.deferred.clear();
-        self.recent_streams = resume::RecentStreams::default();
+        self.held.clear();
         self.pictures.reset();
         self.files.reset();
     }
@@ -437,8 +423,8 @@ impl ConversationPublisher {
         if sub.node_id != node_id || sub.subscriber_id == 0 {
             return Vec::new();
         }
-        let previous = self.recent_streams.take(sub);
         let Some(reg) = panels.iter().find(|p| p.summary.panel_id == sub.panel_id) else {
+            self.held.forget(&sub.panel_id);
             return vec![fallback_payload(
                 node_id,
                 &sub.panel_id,
@@ -500,11 +486,7 @@ impl ConversationPublisher {
 
         let term_id = term.output_wake.instance_id();
         if !self.panels.contains_key(&sub.panel_id) {
-            let wid = self.alloc_worker_id();
-            let mut state = PanelConversationState::new(wid, agent_kind, term_id);
-            state.previous_stream = previous;
-            self.panels.insert(sub.panel_id.clone(), state);
-            self.panel_order.push_back(sub.panel_id.clone());
+            self.open_panel(sub, agent_kind, term_id, |held| held.rows_match(term));
         }
         if !is_existing {
             self.record_sub(sub.subscriber_id);
@@ -538,8 +520,6 @@ impl ConversationPublisher {
             .cancel_subscriber_panel(unsub.subscriber_id, &unsub.panel_id);
         self.files.cancel_subscriber_panel(unsub.subscriber_id, &unsub.panel_id);
         let (removed_sub, remove_panel) = if let Some(state) = self.panels.get_mut(&unsub.panel_id) {
-            self.recent_streams
-                .remember(node_id, &unsub.panel_id, unsub.subscriber_id, state);
             state.older_history.remove_subscriber(unsub.subscriber_id);
             let removed_sub = state.subscribers.remove(&unsub.subscriber_id).is_some();
             (removed_sub, state.subscribers.is_empty())
@@ -554,6 +534,7 @@ impl ConversationPublisher {
             if let Some(worker) = &self.worker {
                 history::cancel_panel_workers(worker, removed.worker_id);
             }
+            self.held.hold(&unsub.panel_id, removed, Instant::now());
             self.shutdown_worker_if_idle();
         }
     }
@@ -590,6 +571,7 @@ impl ConversationPublisher {
         for pid in missing {
             self.remove_panel_and_notify(node_id, &pid, &mut out);
         }
+        self.held.prune(live, Instant::now());
         self.shutdown_worker_if_idle();
         out
     }
@@ -751,7 +733,7 @@ fn step_panel(
         return;
     }
 
-    state.poll_worker_results(asset_source, pictures.issued_seq(), now, term);
+    state.poll_worker_results(asset_source, pictures.issued_seq(), now);
     submit_panel_build_if_due(state, term, worker, wake, now, next_wake);
 
     if state.alternate_screen {
@@ -769,6 +751,7 @@ fn step_panel(
 
     state.queue_picture_observations(pictures, pid, wake, now, next_wake);
     state.publish_due_picture_stamps(now, next_wake);
+    state.answer_current_cursor(now);
     let Some(doc) = state.current_doc.clone() else {
         return;
     };
@@ -821,12 +804,11 @@ fn submit_panel_build_if_due(
         return;
     }
     // The only extraction of this panel: the live tail and the history pages share its lines.
-    let snapshot = state.extract_tail(term, cur_gen);
+    let snapshot = term.extract_conversation_snapshot(&mut state.scroll_tracker);
     let restarted = history::restarts_line_space(snapshot.transition());
     if restarted {
         state.restart_line_space();
     }
-    state.coordinates = Some(resume::Coordinates::from(&snapshot));
     state.tail_extent = TailHistoryExtent::from_snapshot(&snapshot);
     state.alternate_screen = snapshot.is_alternate_screen();
     if state.alternate_screen {
@@ -871,7 +853,7 @@ fn emit_fallback_to_all(
     next_wake: &mut Option<Instant>,
 ) {
     let fallback = fallback.into();
-    state.previous_stream = None;
+    state.drop_unconfirmed_revisions();
     state.older_history.served = resume::ServedPages::None;
     state.clear_history_access();
     let stream_epoch = state.stream_epoch;

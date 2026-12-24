@@ -62,7 +62,7 @@ pub const CONVERSATION_MAX_LINK_BYTES: usize = ReaderLimits::MAX_LINK_BYTES;
 pub const CONVERSATION_MAX_LINKS_PER_SNAPSHOT: usize = 4_096;
 
 /// One contiguous styled byte span inside a grid row's text.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SnapshotRun {
     pub(super) start: u32,
     pub(super) end: u32,

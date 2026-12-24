@@ -162,6 +162,52 @@ names, tailnet names, IP addresses, or local paths in any report.
    the same `(stream_epoch, revision)` without triggering a resync storm, and
    converges to the complete home document.
 
+Do this part for `SYNC-184`. The away device must be the only device that reads
+the panel.
+
+6. Run `cargo nextest run -p horizon-core -p horizon-hub -- sync_resume`.
+
+   Result: All the tests pass. They cover a return after 3 seconds, 20 minutes,
+   29 minutes and 30 minutes, five new turns during a pause, three changed
+   blocks, two devices with different cursors, a cleared conversation and the
+   memory limit with 50 panels.
+7. On the home workstation, open an agent panel with a conversation of at least
+   600 turns. Give the agent no work.
+8. On the away device, open the same panel in Conversation view. Scroll up until
+   one older page loads. Record the message at the top of the view.
+9. Disconnect the network link of the away device for 3 seconds. Then connect
+   it again.
+
+   Result: The recorded message stays at the top of the view. The older page
+   does not load again. The view does not become empty.
+10. Record the number of bytes that the new connection received. On Linux, use
+    `ss -tin` for the connection to the hub.
+11. Disconnect the network link for 10 minutes. During this time, let the agent
+    write five replies. Then connect the link again, wait until the view is
+    current, and record the received bytes again.
+
+    Result: The five replies show one time each, in the correct order. The
+    number of bytes increases only by approximately the size of the five replies.
+12. Stop Horizon on the home workstation. Start it again while the network link
+    of the away device is disconnected, and start the same agent session again.
+    Then connect the link, wait until the view is current, and record the
+    received bytes again.
+
+    Result: The conversation is complete and correct. This connection received
+    more bytes than the connections in steps 10 and 11. The difference is
+    approximately the size of the conversation document.
+13. Disconnect the network link again. While it is disconnected, clear the
+    conversation in the agent on the home workstation. After 10 seconds, connect
+    the network link again.
+
+    Result: The away device shows the cleared conversation. No earlier message
+    comes back.
+14. Connect a second away device and open the same panel. Disconnect the first
+    away device for 10 seconds while the agent writes one reply. Connect it
+    again.
+
+    Result: The two away devices and the home show the same reply one time.
+
 ### CONVO-SYNC-05: Capability off and fallback states
 
 1. On the home workstation, enter an alternate-screen program in the agent

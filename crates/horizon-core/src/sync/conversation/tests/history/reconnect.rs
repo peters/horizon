@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    Attention, ConversationFallbackReason, ConversationFull, ConversationHistoryOutcome, ConversationSubscribe,
-    ConversationUnsubscribe, EnvelopePayload,
+    Attention, ConversationDelta, ConversationFallbackReason, ConversationFull, ConversationHistoryOutcome,
+    ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
 };
 
 use super::{
@@ -59,6 +59,28 @@ fn reconnect(
     wait_for_full_chunk(home, reg, &wake, &mut Instant::now())
 }
 
+/// The first answer to a cursor that the home still has. A full here is a failure.
+fn reconnect_with_delta(
+    home: &mut ConversationPublisher,
+    reg: &SyncPanelRegistration,
+    base: &ConversationFull,
+) -> ConversationDelta {
+    assert_eq!(home.handle_subscribe(NODE_ID, &resume_request(base), &[reg]), []);
+    let wake: crate::RepaintHook = Arc::new(|| {});
+    let mut now = Instant::now();
+    let deadline = now + Duration::from_secs(10);
+    loop {
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        match home.step(NODE_ID, &[reg], &wake, now).0.into_iter().next() {
+            Some(EnvelopePayload::ConversationDelta(delta)) => return delta,
+            Some(other) => panic!("expected a delta, got {other:?}"),
+            None => {}
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for the delta");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
 fn receive_page(home: &mut ConversationPublisher, reg: &SyncPanelRegistration, away: &mut RemoteConversationState) {
     let before = away.oldest_loaded_line().expect("loaded line");
     assert_eq!(request_page(home, PANEL, before + 1, away.stream_epoch(), before), []);
@@ -95,7 +117,7 @@ fn read_page(
 }
 
 #[test]
-fn sync_history_reconnect_keeps_the_loaded_page_on_the_first_full() {
+fn sync_history_reconnect_keeps_the_loaded_page_on_the_first_delta() {
     let dir = tempfile::tempdir().expect("directory");
     let mut term = spawn_claude_terminal(dir.path(), 600);
     let reg = registration(&term);
@@ -107,21 +129,28 @@ fn sync_history_reconnect_keeps_the_loaded_page_on_the_first_full() {
 
     disconnect(&mut home, 42);
     away.reset_connection();
-    let fresh = reconnect(&mut home, &reg, &initial);
-    assert!(away.apply_full(fresh.clone()).expect("refreshed tail"));
+    let fresh = reconnect_with_delta(&mut home, &reg, &initial);
+    assert_eq!(fresh.base_revision, initial.revision);
+    assert_eq!((fresh.upsert_blocks.len(), fresh.removed_block_ids.len()), (0, 0));
+    away.apply_delta(fresh.clone()).expect("refreshed tail");
     let after = away.snapshot();
     assert_eq!(
         after.history_document.expect("no frame without the page").blocks[0].id,
         first
     );
     assert_eq!(after.history_generation, before.history_generation);
-    assert!(after.full_generation > before.full_generation);
+    assert_eq!(after.full_generation, before.full_generation);
     assert_eq!(fresh.stream_epoch, initial.stream_epoch);
     assert!(fresh.revision > initial.revision);
     assert_eq!(fresh.subscriber_id, 43);
     disconnect(&mut home, 43);
-    let second = reconnect(&mut home, &reg, &fresh);
+    let current = ConversationFull {
+        revision: fresh.revision,
+        ..initial
+    };
+    let second = reconnect_with_delta(&mut home, &reg, &current);
     assert_eq!(second.stream_epoch, fresh.stream_epoch);
+    assert_eq!(second.base_revision, fresh.revision);
     assert!(second.revision > fresh.revision);
     assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
 }
@@ -263,9 +292,9 @@ fn sync_history_reconnect_keeps_the_warm_tail_after_a_new_reply() {
     base.revision = away.last_revision();
     disconnect(&mut home, 42);
     away.reset_connection();
-    let fresh = reconnect(&mut home, &reg, &base);
+    let fresh = reconnect_with_delta(&mut home, &reg, &base);
     assert_eq!(fresh.stream_epoch, base.stream_epoch);
-    assert!(away.apply_full(fresh).expect("refreshed tail"));
+    away.apply_delta(fresh).expect("refreshed tail");
     let after = away.snapshot();
     assert_eq!(after.history_generation, before.history_generation);
     assert!(after.history_hole_line().is_none());

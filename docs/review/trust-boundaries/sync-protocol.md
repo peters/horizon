@@ -681,6 +681,16 @@ decodes `WireCodecError::EmptyEnvelope`. Read
 `docs/review/trust-boundaries/sync-pull-requests.md` for the guarantees and
 the limits.
 
+## Conversation resume (`conversation-resume-v1`)
+
+Protocol version `2` adds capability `conversation-resume-v1` with no new
+message or field. The capability promises an answer for each
+`ConversationSubscribe` with a cursor. The cursor is untrusted input for the hub
+and the home. Validation of `ConversationDelta` does not change: the revision must
+be above `base_revision`, and `base_revision` must be above zero. A delta with no
+blocks is valid. The [publisher boundary](sync-publisher.md) gives the limits of
+the held state.
+
 ## Conversation older history (`conversation-history-v1`)
 
 Protocol version `2` adds capability `conversation-history-v1` (requiring

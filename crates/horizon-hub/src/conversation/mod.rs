@@ -21,9 +21,9 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CONVERSATION_CONTROL_RATE_WINDOW_SECS, ConversationDelta, ConversationFallback, ConversationFallbackReason,
-    ConversationFull, ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
-    MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, SyncEnvelope,
+    CAPABILITY_CONVERSATION_RESUME_V1, CONVERSATION_CONTROL_RATE_WINDOW_SECS, ConversationDelta, ConversationFallback,
+    ConversationFallbackReason, ConversationFull, ConversationResync, ConversationSubscribe, ConversationUnsubscribe,
+    EnvelopePayload, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, SyncEnvelope,
     has_conversation_epoch_capabilities,
 };
 
@@ -204,6 +204,12 @@ fn node_supports_conversation(st: &HubState, node_id: &str) -> Option<u64> {
         return None;
     }
     Some(conn_id)
+}
+
+fn node_answers_each_cursor(st: &HubState, node_cid: u64) -> bool {
+    st.sessions
+        .get(&node_cid)
+        .is_some_and(|slot| slot.capabilities.contains(CAPABILITY_CONVERSATION_RESUME_V1))
 }
 
 fn push_fallback_to_client(
@@ -452,6 +458,11 @@ pub(crate) fn handle_conversation_subscribe(
     let mut needs_home_subscribe = false;
     if let Some(node_cid) = node_supports_conversation(st, &sub.node_id) {
         sub.subscriber_id = cid;
+        if !node_answers_each_cursor(st, node_cid) {
+            // This home sends nothing when the cursor is current. The hub told the away device
+            // that a cursor gets an answer, so ask this home for a full.
+            (sub.stream_epoch, sub.last_revision) = (0, 0);
+        }
         let queued = st
             .sessions
             .get_mut(&node_cid)

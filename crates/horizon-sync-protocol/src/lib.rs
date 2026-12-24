@@ -95,6 +95,9 @@ pub const CAPABILITY_CONVERSATION_PICTURES_V1: &str = "conversation-pictures-v1"
 pub const CAPABILITY_CONVERSATION_FILES_V1: &str = "conversation-files-v1";
 /// A home workstation serves bounded older conversation history pages on demand for subscribed panels.
 pub const CAPABILITY_CONVERSATION_HISTORY_V1: &str = "conversation-history-v1";
+/// A `ConversationSubscribe` with a cursor always gets an answer: a delta from that revision, a full
+/// or a fallback. A home sends it in `Hello`, and a hub sends it in `Welcome`.
+pub const CAPABILITY_CONVERSATION_RESUME_V1: &str = "conversation-resume-v1";
 pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
 pub const CAPABILITY_DEVICE_VIDEO_V1: &str = "device-video-v1";
 /// The hub lets an authenticated away device revoke its own pairing with `DeviceSelfRevoke`.

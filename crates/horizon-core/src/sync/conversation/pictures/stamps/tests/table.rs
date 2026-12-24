@@ -402,6 +402,48 @@ fn result_of_a_bytes_job_does_not_end_the_observation_job_of_the_entry() {
     assert_eq!(published(&stamps, &assets[0]), B);
 }
 
+/// The panel had no subscriber for a time, and the result of its observation job had no owner.
+#[test]
+fn entry_whose_job_lost_its_owner_keeps_its_stamp_and_gets_a_new_job() {
+    let now = Instant::now();
+    let assets = names(2);
+    let (first, second) = (AssetRef::new(&assets[0]), AssetRef::new(&assets[1]));
+    let (mut stamps, seqs) = stamps_with_jobs(&assets, now);
+    assert!(stamps.apply(&first, seqs[0], StampEvent::Picture(A), now));
+
+    stamps.restart_jobs(2, now);
+    assert_eq!(published(&stamps, &assets[0]), A, "the stamp stays");
+    assert!(!stamps.apply(&second, seqs[1], StampEvent::Picture(A), now));
+    assert_eq!(
+        published(&stamps, &assets[1]),
+        [0, 0],
+        "a job of the earlier time is stale"
+    );
+    let mut seq = 2;
+    let _ = stamps.queue_due(now, |_, _| {
+        seq += 1;
+        Some(seq)
+    });
+    assert_eq!(seq, 4, "each picture gets one new job");
+    assert!(stamps.apply(&second, 4, StampEvent::Picture(B), now));
+    assert_eq!(published(&stamps, &assets[1]), B);
+}
+
+/// The agent writes the file some time after a client came back, long after the first retries.
+#[test]
+fn missing_picture_gets_its_retry_times_again_after_a_time_with_no_subscriber() {
+    let made = Instant::now();
+    let assets = names(1);
+    let asset = AssetRef::new(&assets[0]);
+    let (mut stamps, _) = stamps_with_jobs(&assets, made);
+    let back = made + Duration::from_mins(20);
+    stamps.restart_jobs(1, back);
+    let _ = stamps.queue_due(back, |_, _| Some(2));
+    assert!(!stamps.apply(&asset, 2, StampEvent::NoPicture { queued_at: back }, back));
+    let next = stamps.queue_due(back, |_, _| panic!("no picture is due before its retry time"));
+    assert_eq!(next, Some(back + UNSTAMPED_RETRY_OFFSETS[0]));
+}
+
 #[test]
 fn document_with_more_pictures_than_the_limit_keeps_bounded_state() {
     let now = Instant::now();

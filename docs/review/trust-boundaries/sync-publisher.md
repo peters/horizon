@@ -722,15 +722,42 @@ home`) only when `features.conversation_view` is enabled.
   `extract_conversation_snapshot` (the same `CONVERSATION_MAX_SNAPSHOT_ROWS` /
   `CONVERSATION_MAX_LOCK_CELLS` bounds as local conversation views), and runs
   all parsing on one lazily started `ConversationWorker` thread. Unsubscribing
-  the last away device cancels the panel and shuts down the worker.
-- **Reconnect after the last unsubscribe.** The previous epoch and revision
-  in an incoming subscription are untrusted. They can select one of up to
-  64 recent positions. Only a fresh read of the same active terminal with
-  unchanged generation and matching row and line coordinates can resume
-  the epoch within 90 seconds. The publisher keeps no document, subscriber
-  rights or file positions between subscriptions. It reloads older pages
-  that carried file or picture access. Each new full has a newer revision
-  in a resumed epoch. A different or restarted source gets a fresh epoch.
+  the last away device cancels the panel and shuts down the worker. The
+  published revisions stay in RAM for a limited time, as the next item states.
+- **Held state after the last unsubscribe (`SYNC-184`).** The publisher holds
+  the state of a panel in RAM after its last subscriber leaves
+  (`crates/horizon-core/src/sync/conversation/publisher/resume.rs`). The state
+  has conversation text of the person: up to `16` published revisions and the
+  cached rows of the tracker. It is never on disk or in a log.
+  - **Limits.** The state stays at most 30 minutes (`RESUME_LIMIT`), so an away
+    device can come back after its screen was off for some minutes. All held
+    panels together use at most 16 MiB (`MAX_HELD_BYTES`), and the oldest panel
+    goes first. One panel uses at most 4 MiB (`MAX_HELD_PANEL_BYTES`), and its
+    oldest revisions go first. The last revision stays, also when it alone is
+    larger than 4 MiB. The limit of 16 MiB has no exception. The size is an
+    estimate of the heap data and not a measured value. An expired panel goes
+    away at the next publisher step, at most about 1 second later. A panel that
+    closes, a new hub session and the end of the home release the state
+    immediately.
+  - **The cursor is untrusted.** The epoch and the revision in a subscribe can
+    only select a base for the comparison. The base must be in the history of
+    the publisher, in the same epoch. A cursor above the last published revision
+    drops the held state. Zero, another epoch or a revision that left the history
+    gives a full document. The answer has only content that a new subscriber
+    also gets.
+  - **No old content.** The publisher sends no document before a new build of
+    the live terminal. A replaced terminal, another agent or cleared scrollback
+    starts a new epoch. The publisher also compares the cached rows with the
+    terminal before it continues the epoch, and a difference starts a new
+    epoch. Thus text that is gone from the terminal does not come back through
+    held state.
+  - **No rights.** The state has no subscriber, no history position and no file
+    right of the earlier subscription. A panel that sent older pages with files
+    or pictures is not held. A file or picture request can name a held revision
+    after the return. It needs a current subscription and the stream epoch, and
+    it gets the folder checks and refuse checks of that moment, as in a live panel.
+  - **Access control stays at the hub.** Held state gives no access. A revoked
+    device cannot subscribe again, and the state does not name the device.
 - **Leading rows of a cut snapshot (`CONV-126`).** The home runs the same
   reader as the local panel. Unproved leading rows produce no reply or
   sent-file reference. A full update or delta removes any stale attribution
@@ -752,7 +779,10 @@ home`) only when `features.conversation_view` is enabled.
   RAM and emits at most `MAX_CONVERSATION_UPDATES_PER_SEC` (`10`) updates per
   second per `(panel, subscriber)` with newest-state coalescing, round-robin
   panel order, fallbacks emitted ahead of data frames, and immediate full
-  document replies to `ConversationResync`.
+  document replies to `ConversationResync`. A subscribe that names the current
+  revision gets one new revision with no blocks. This answer obeys the same rate
+  limit, so repeated subscribes cannot push the revisions of another subscriber
+  out of the history.
 - **Untrusted subscribes held before the first catalog.** Each
   `ConversationSubscribe` from an away device is untrusted input. Before the
   home publishes its first catalog, `handle_conversation_subscribe` holds valid

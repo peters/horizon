@@ -576,4 +576,5 @@ mod away_growth;
 mod other_worktree;
 mod own_uploads;
 mod reconnect;
+mod resume;
 mod sent_files;
