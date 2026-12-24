@@ -1153,8 +1153,7 @@ fn conversation_full_packs_max_blocks_in_linear_time() {
     let (small_batch_best, full_batch_best, full_chunks) =
         best_interleaved_pack_durations(&small_doc, scale, &full_doc, full_repeats, 5);
 
-    assert_eq!(full_chunks.len(), 1, "4096 small blocks fit in one 512 KiB chunk");
-    assert!(full_chunks[0].encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
+    assert!(full_chunks.iter().all(|chunk| chunk.encoded_len() <= SMALL_CHUNK_BYTES));
 
     let mut reassembler = ConversationFullReassembler::new();
     let mut rebuilt = None;
@@ -1176,6 +1175,68 @@ fn conversation_full_packs_max_blocks_in_linear_time() {
     );
 }
 
+/// The size of a chunk when the document does not need more than the permitted number of them.
+const SMALL_CHUNK_BYTES: usize = 32 * 1024;
+
+fn paragraph_doc(block_lens: impl IntoIterator<Item = usize>) -> ConversationDocument {
+    ConversationDocument {
+        has_conversation_form: true,
+        blocks: block_lens
+            .into_iter()
+            .zip(1u64..)
+            .map(|(len, id)| Block {
+                id: BlockId::new(id),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&"d".repeat(len))])]),
+            })
+            .collect(),
+        status: Some(StatusLine { text: "Ready".into() }),
+        revision: 3,
+        ..ConversationDocument::default()
+    }
+}
+
+#[test]
+fn conversation_full_uses_small_chunks_until_the_chunk_limit() {
+    let max_chunks = MAX_CONVERSATION_FULL_CHUNKS as usize;
+    // Bytes in each block, the number of blocks, and the largest chunk that is permitted.
+    for (block_len, blocks, largest) in [
+        (1_000, 10, SMALL_CHUNK_BYTES),
+        (1_000, 400, SMALL_CHUNK_BYTES),
+        (1_000, 2_000, 2_100_000 / max_chunks * 5 / 4),
+        (20_000, 150, 3_100_000 / max_chunks * 5 / 4),
+        (260_000, 31, MAX_CONVERSATION_MESSAGE_BYTES),
+    ] {
+        let doc = paragraph_doc(std::iter::repeat_n(block_len, blocks));
+        let chunks = conversation_full_chunks_from_document("n1", "p1", 1, 7, &doc).expect("fits");
+        assert!(
+            chunks.len() <= max_chunks,
+            "{blocks} blocks of {block_len}: {} chunks",
+            chunks.len()
+        );
+        let longest = chunks.iter().map(prost::Message::encoded_len).max().expect("a chunk");
+        assert!(
+            longest <= largest,
+            "{blocks} blocks of {block_len}: a chunk of {longest} bytes"
+        );
+
+        let mut reassembler = ConversationFullReassembler::new();
+        let mut rebuilt = None;
+        for chunk in chunks {
+            assert!(rebuilt.is_none());
+            rebuilt = reassembler.push(chunk).expect("in order");
+        }
+        assert_eq!(rebuilt, Some(doc));
+    }
+}
+
+#[test]
+fn conversation_full_gives_a_large_block_a_chunk_of_its_own() {
+    let doc = paragraph_doc([1_000, 100_000, 1_000, 1_000]);
+    let chunks = conversation_full_chunks_from_document("n1", "p1", 1, 7, &doc).expect("fits");
+    let blocks: Vec<usize> = chunks.iter().map(|chunk| chunk.blocks.len()).collect();
+    assert_eq!(blocks, [1, 1, 2]);
+}
+
 fn assert_queue_spills_to_tail(mut pending: ConversationDocument) {
     pending.queued_previews = vec!["same".to_owned(), "same".to_owned()];
     let chunks = conversation_full_chunks_from_document("n1", "p1", 1, 7, &pending).expect("queue spill");
@@ -1195,24 +1256,18 @@ fn assert_queue_spills_to_tail(mut pending: ConversationDocument) {
 
 #[test]
 fn conversation_full_chunk_boundaries_exact_at_size_limit() {
-    // 1) Two blocks where block 2 lands on the exact MAX_CONVERSATION_MESSAGE_BYTES boundary.
-    // Keep every inline text <= DocumentLimits::MAX_TEXT_BYTES (262_144) by using two paragraphs in block 1.
-    let block1 = Block {
-        id: BlockId::new(1),
-        body: BlockBody::Agent(vec![
-            Node::Paragraph(vec![plain_inline(&"a".repeat(200_000))]),
-            Node::Paragraph(vec![plain_inline(&"c".repeat(120_000))]),
-        ]),
-    };
-    let make_two_block_doc = |b2_len: usize| ConversationDocument {
+    // 1) One block that lands on the exact MAX_CONVERSATION_MESSAGE_BYTES boundary together with
+    // the status. Keep every inline text <= DocumentLimits::MAX_TEXT_BYTES (262_144).
+    let make_status_doc = |last_len: usize| ConversationDocument {
         has_conversation_form: true,
-        blocks: vec![
-            block1.clone(),
-            Block {
-                id: BlockId::new(2),
-                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&"b".repeat(b2_len))])]),
-            },
-        ],
+        blocks: vec![Block {
+            id: BlockId::new(1),
+            body: BlockBody::Agent(vec![
+                Node::Paragraph(vec![plain_inline(&"a".repeat(200_000))]),
+                Node::Paragraph(vec![plain_inline(&"c".repeat(120_000))]),
+                Node::Paragraph(vec![plain_inline(&"b".repeat(last_len))]),
+            ]),
+        }],
         status: Some(StatusLine {
             text: "Boundary".into(),
         }),
@@ -1222,35 +1277,20 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
 
     // Base length >= 16_384 keeps protobuf length varints at a fixed 3 bytes when adjusting.
     let probe_len = 150_000usize;
-    let probe_doc = make_two_block_doc(probe_len);
+    let probe_doc = make_status_doc(probe_len);
     let probe_chunks = conversation_full_chunks_from_document("n1", "p1", 1, 7, &probe_doc).expect("probe fits");
     assert_eq!(probe_chunks.len(), 1);
     let slack = MAX_CONVERSATION_MESSAGE_BYTES - probe_chunks[0].encoded_len();
     let exact_len = probe_len + slack;
 
-    let exact_doc = make_two_block_doc(exact_len);
+    let exact_doc = make_status_doc(exact_len);
     let exact_chunks = conversation_full_chunks_from_document("n1", "p1", 1, 7, &exact_doc).expect("exact fit");
     assert_eq!(exact_chunks.len(), 1, "exact-fit document must stay in 1 chunk");
     assert_eq!(exact_chunks[0].encoded_len(), MAX_CONVERSATION_MESSAGE_BYTES);
 
     assert_queue_spills_to_tail(exact_doc);
 
-    // 2) One byte over splits cleanly into 2 chunks and round-trips to the same document.
-    let over_doc = make_two_block_doc(exact_len + 1);
-    let over_chunks =
-        conversation_full_chunks_from_document("n1", "p1", 1, 7, &over_doc).expect("one byte over splits");
-    assert_eq!(over_chunks.len(), 2, "one byte over must split into 2 chunks");
-    assert_eq!(over_chunks[0].blocks.len(), 1);
-    assert_eq!(over_chunks[1].blocks.len(), 1);
-    for chunk in &over_chunks {
-        assert!(chunk.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
-    }
-    let mut reassembler = ConversationFullReassembler::new();
-    assert!(reassembler.push(over_chunks[0].clone()).expect("chunk 0").is_none());
-    let rebuilt = reassembler.push(over_chunks[1].clone()).expect("chunk 1");
-    assert_eq!(rebuilt, Some(over_doc));
-
-    // 3) Single block that exactly fits vs 1 byte larger than a chunk.
+    // 2) Single block that exactly fits vs 1 byte larger than a chunk.
     let make_solo_block_doc = |p3_len: usize| ConversationDocument {
         has_conversation_form: true,
         blocks: vec![Block {
@@ -1283,7 +1323,7 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
         ))
     );
 
-    // 4) Document needing MAX_CONVERSATION_FULL_CHUNKS + 1 chunks is rejected.
+    // 3) Document needing MAX_CONVERSATION_FULL_CHUNKS + 1 chunks is rejected.
     let large_blocks: Vec<Block> = (1..=(u64::from(MAX_CONVERSATION_FULL_CHUNKS) * 2 + 1))
         .map(|id| Block {
             id: BlockId::new(id),
@@ -1345,7 +1385,7 @@ fn three_chunk_doc_and_chunks() -> (ConversationDocument, Vec<ConversationFull>)
     let pad = "q".repeat(180_000);
     let doc = ConversationDocument {
         has_conversation_form: true,
-        blocks: (1..=6u64)
+        blocks: (1..=3u64)
             .map(|id| Block {
                 id: BlockId::new(id),
                 body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&pad)])]),

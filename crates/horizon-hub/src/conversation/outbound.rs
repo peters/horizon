@@ -17,8 +17,10 @@ pub(crate) type PanelKey = (String, String);
 pub(crate) const MAX_CONVERSATION_DELTAS_PER_PANEL: usize = 8;
 
 /// Maximum queued conversation data frames (`ConversationFull` chunks and `ConversationDelta`)
-/// across all panels of one away session.
-pub(crate) const MAX_CONVERSATION_OUTBOUND_FRAMES_PER_SESSION: usize = MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION;
+/// across all panels of one away session: room for 32 documents in the smallest chunks. The
+/// byte limit below bounds the memory.
+pub(crate) const MAX_CONVERSATION_OUTBOUND_FRAMES_PER_SESSION: usize =
+    MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION * MAX_CONVERSATION_FULL_CHUNKS as usize;
 
 /// Maximum cumulative encoded bytes of queued conversation data frames across all panels of
 /// one away session.
@@ -54,6 +56,8 @@ enum PanelOutbound {
         next_expected_chunk: u32,
         chunks: VecDeque<QueuedChunk>,
         trailing_deltas: VecDeque<QueuedDelta>,
+        /// Later changes were dropped. The hub asks for a new document after the last chunk.
+        resync_after: bool,
     },
     /// Continuous delta chain for this panel.
     Deltas(VecDeque<QueuedDelta>),
@@ -138,6 +142,8 @@ impl Default for OutboundLimits {
 /// - Deltas or full chunks are dropped only for the overflowing panel itself, and only by
 ///   transitioning that panel to `NeedsResync`, never silently and never by evicting another
 ///   panel.
+/// - A complete document that began to go out goes out to its end. Changes that do not fit
+///   after it move the panel to `NeedsResync` when the last chunk is gone, not before.
 /// - Total queued data frames, encoded bytes, and tracked panels stay within `limits`.
 #[derive(Default)]
 pub(crate) struct ConversationOutboundQueue {
@@ -273,6 +279,7 @@ impl ConversationOutboundQueue {
                 next_expected_chunk: 1,
                 chunks,
                 trailing_deltas: VecDeque::new(),
+                resync_after: false,
             },
         );
         self.schedule_ready_back(key.clone());
@@ -343,8 +350,12 @@ impl ConversationOutboundQueue {
                 chunk_count,
                 next_expected_chunk,
                 trailing_deltas,
+                resync_after,
                 ..
             }) => {
+                if *resync_after {
+                    return false;
+                }
                 let expected_base = trailing_deltas.back().map_or(*revision, |d| d.msg.revision);
                 if *next_expected_chunk < *chunk_count
                     || *stream_epoch != msg.stream_epoch
@@ -352,7 +363,7 @@ impl ConversationOutboundQueue {
                     || trailing_deltas.len() >= self.limits.deltas_per_panel
                     || !fits_session
                 {
-                    return self.transition_to_needs_resync(key);
+                    return self.resync_after_begun_full(key);
                 }
                 trailing_deltas.push_back(QueuedDelta { msg, bytes });
                 self.total_frames = self.total_frames.saturating_add(1);
@@ -465,6 +476,8 @@ impl ConversationOutboundQueue {
             if state.has_ready_frame() {
                 self.panels.insert(key.clone(), state);
                 self.schedule_ready_back(key);
+            } else if matches!(state, PanelOutbound::Full { resync_after: true, .. }) {
+                let _ = self.transition_to_needs_resync(&key);
             } else if !state.is_done_after_drain() {
                 self.panels.insert(key, state);
             }
@@ -516,6 +529,33 @@ impl ConversationOutboundQueue {
                 }
             }
         }
+    }
+
+    /// Changes for the document of `key` do not fit. A slow receiver needs more time for a large
+    /// document than a busy home needs for eight changes, so a document that began is completed
+    /// first. If it was dropped instead, that receiver would never get a complete one.
+    fn resync_after_begun_full(&mut self, key: &PanelKey) -> bool {
+        if let Some(PanelOutbound::Full {
+            chunk_count,
+            next_expected_chunk,
+            chunks,
+            trailing_deltas,
+            resync_after,
+            ..
+        }) = self.panels.get_mut(key)
+            && *next_expected_chunk >= *chunk_count
+            && !chunks.is_empty()
+            && chunks.len() < *chunk_count as usize
+        {
+            *resync_after = true;
+            let dropped = std::mem::take(trailing_deltas);
+            self.total_frames = self.total_frames.saturating_sub(dropped.len());
+            self.total_bytes = self
+                .total_bytes
+                .saturating_sub(dropped.iter().map(|delta| delta.bytes).sum());
+            return false;
+        }
+        self.transition_to_needs_resync(key)
     }
 
     fn transition_to_needs_resync(&mut self, key: &PanelKey) -> bool {

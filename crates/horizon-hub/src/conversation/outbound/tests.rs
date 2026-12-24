@@ -474,3 +474,83 @@ fn full_restart_never_delivers_old_assembly_chunk_after_new_chunk_zero() {
     q.drain_outbound(8, &mut out);
     assert!(out.is_empty());
 }
+
+/// What a client gets: the document, then its deltas. Each frame must follow the one before it.
+fn drain_in_client_order(q: &mut ConversationOutboundQueue, chunk_count: u32) -> Vec<String> {
+    let (mut next_chunk, mut frames) = (None, Vec::new());
+    loop {
+        let mut out = Vec::new();
+        q.drain_outbound(1, &mut out);
+        let Some(envelope) = out.pop() else {
+            return frames;
+        };
+        match envelope.payload {
+            Some(EnvelopePayload::ConversationFull(chunk)) => {
+                assert_eq!(chunk.chunk_index, *next_chunk.get_or_insert(chunk.chunk_index));
+                next_chunk = Some(chunk.chunk_index + 1);
+                frames.push(format!("chunk {}", chunk.chunk_index));
+            }
+            Some(EnvelopePayload::ConversationDelta(delta)) => {
+                assert!(
+                    next_chunk.is_none_or(|next| next == chunk_count),
+                    "a delta passed its document"
+                );
+                frames.push(format!("delta {}", delta.revision));
+            }
+            other => panic!("unexpected frame {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_delta_goes_after_the_last_chunk_when_it_comes_between_two_chunks() {
+    let key = mk_key("panel-1");
+    let mut q = ConversationOutboundQueue::default();
+    for index in 0..3 {
+        assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 1, 4, index, 3, "text")));
+    }
+    let mut out = Vec::new();
+    q.drain_outbound(1, &mut out);
+    assert!(!q.enqueue_delta(&key, mk_delta("panel-1", 4, 5)));
+    assert!(!q.enqueue_delta(&key, mk_delta("panel-1", 5, 6)));
+    assert_eq!(
+        drain_in_client_order(&mut q, 3),
+        ["chunk 1", "chunk 2", "delta 5", "delta 6"]
+    );
+}
+
+#[test]
+fn a_document_that_began_is_complete_before_the_panel_asks_for_a_new_one() {
+    let key = mk_key("panel-1");
+    let mut q = ConversationOutboundQueue::default();
+    for index in 0..16 {
+        assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 1, 4, index, 16, "text")));
+    }
+    let mut out = Vec::new();
+    q.drain_outbound(2, &mut out);
+    for revision in 5..=16 {
+        assert!(!q.enqueue_delta(&key, mk_delta("panel-1", revision - 1, revision)));
+    }
+    assert!(!q.is_needs_resync(&key), "the client still waits for chunks");
+    assert_eq!(q.total_frames(), 14, "the dropped deltas leave the queue");
+
+    let rest: Vec<_> = (2..16).map(|index| format!("chunk {index}")).collect();
+    assert_eq!(drain_in_client_order(&mut q, 16), rest);
+    assert!(q.is_needs_resync(&key));
+    assert_eq!(q.pending_resync_keys(), std::slice::from_ref(&key));
+    assert_eq!((q.total_frames(), q.total_bytes()), (0, 0));
+    q.mark_resync_sent(&key);
+    assert!(q.pending_resync_keys().is_empty(), "one request is sufficient");
+}
+
+#[test]
+fn a_document_that_did_not_begin_gives_way_to_a_new_one_at_once() {
+    let key = mk_key("panel-1");
+    let mut q = ConversationOutboundQueue::default();
+    for index in 0..16 {
+        assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 1, 4, index, 16, "text")));
+    }
+    let asks = (5..=16).any(|revision| q.enqueue_delta(&key, mk_delta("panel-1", revision - 1, revision)));
+    assert!(asks);
+    assert_eq!(drain_in_client_order(&mut q, 16), [""; 0]);
+}

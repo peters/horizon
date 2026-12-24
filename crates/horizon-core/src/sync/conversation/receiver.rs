@@ -1214,9 +1214,10 @@ mod tests {
         assert_eq!(rx.buffered_bytes(), bytes_after_c0);
         assert_eq!(rx.buffered_blocks(), blocks_after_c0);
 
+        let last = chunks.len() - 1;
         for (idx, chunk) in chunks.into_iter().enumerate().skip(1) {
             let committed = rx.apply_full(chunk).expect("chunk applies");
-            assert_eq!(committed, idx + 1 == 2 || rx.document().is_some());
+            assert_eq!(committed, idx == last);
         }
         assert_eq!(rx.document().as_deref(), Some(&doc));
         assert!(!rx.needs_resync());
