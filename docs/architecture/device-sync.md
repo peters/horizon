@@ -2374,16 +2374,21 @@ answer is the same for each message of a panel.
   more than 1000 characters. For Claude Code it is more than 800 characters or
   more than two line breaks. For Agy it is more than 200 characters or one line
   break.
-- A text with a meaning of its own: a command, a `!` or `#` mode, an open name
-  after `@`, or the path of a picture.
+- A text with a meaning of its own: a command, a `!` or `#` mode, or an open name
+  after `@`.
+- A text with the path of a picture. Codex and Claude Code have one exception:
+  quoted paths at the start, with words behind them on the same line. An away
+  device writes a message with files in this form, and the two programs keep it
+  as text. They can show a path alone as a picture.
 - A character that the terminal can join with its neighbor or change.
 - A text that needs more than one third of the rows of the terminal.
 - A text with a line break for a program that did not ask for bracketed paste.
 - A hook prompt that waits for an answer.
 - An input field that the home cannot read at this moment.
 
-A placeholder does not prove the text behind it, so the home does not accept it
-as the text.
+The values for Codex and Claude Code come from the real programs, versions 0.180.0
+and 2.1.357. The value for Agy is a careful one without such a test. A placeholder
+does not prove the text behind it, so the home does not accept it as the text.
 
 **Limits.** A prompt can open after the last look of the home and before the agent
 reads the Enter. An agent can end its turn between the text and the Enter. The new

@@ -61,14 +61,14 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
 
 Use synthetic text only. The two tasks belong to `SYNC-183`.
 
-### ONE-INPUT-01 — Automated part
+### ONE-INPUT-01: Automated part
 
 1. Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -- submit enter longest_welcome`.
 
    Result: Each test passes. The tests read recorded screens of Claude Code,
    Codex and Agy.
 
-### ONE-INPUT-02 — Agents at a home
+### ONE-INPUT-02: Agents at a home
 
 Equipment:
 
@@ -115,11 +115,15 @@ Equipment:
    Result: The agent gets the full message. The away device sent the text and
    its Enter as two inputs.
 
-8. Do steps 1 to 7 with Codex and Agy.
+8. Send a message with one picture and one line of words.
+
+   Result: The agent starts to work. Its input field is empty.
+
+9. Do steps 1 to 8 with Codex and Agy.
 
    Result: The results are the same.
 
-9. Send a message of one line to OpenCode.
+10. Send a message of one line to OpenCode.
 
-   Result: The agent gets the message. The away device sent the text and its
-   Enter as two inputs.
+    Result: The agent gets the message. The away device sent the text and its
+    Enter as two inputs.

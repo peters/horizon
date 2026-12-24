@@ -337,21 +337,24 @@ fn shows(field: &AgentInputField, text: &str) -> bool {
 struct UnfoldedPaste {
     characters: usize,
     line_breaks: usize,
+    /// The agent keeps the path of a picture as text when words stand behind it on the same line.
+    keeps_paths_before_words: bool,
 }
 
 /// The longest paste that the input field of `kind` shows as it is. The agent folds a longer one into a placeholder
 /// such as `[Pasted text #1 +5 lines]`, which does not prove the text behind it. `None`: the home cannot read a text in
 /// the input field of this agent. Grok draws a frame around its field as soon as a text stands in it.
 const fn unfolded_paste(kind: AgentKind) -> Option<UnfoldedPaste> {
-    let (characters, line_breaks) = match kind {
-        AgentKind::Codex => (1000, usize::MAX),
-        AgentKind::Claude => (800, 2),
-        AgentKind::Agy => (200, 0),
+    let (characters, line_breaks, keeps_paths_before_words) = match kind {
+        AgentKind::Codex => (1000, usize::MAX, true),
+        AgentKind::Claude => (800, 2, true),
+        AgentKind::Agy => (200, 0, false),
         AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => return None,
     };
     Some(UnfoldedPaste {
         characters,
         line_breaks,
+        keeps_paths_before_words,
     })
 }
 
@@ -359,24 +362,48 @@ const fn unfolded_paste(kind: AgentKind) -> Option<UnfoldedPaste> {
 /// second input, and a wrong "yes" leaves a text without its Enter. Neither one can cause a wrong Enter, because the
 /// comparison with the field decides about that. So a doubt gives "no".
 fn is_provable(text: &str, unfolded: UnfoldedPaste, (rows, columns): (usize, usize)) -> bool {
+    let message = text.trim();
+    let words = if unfolded.keeps_paths_before_words {
+        words_behind_files(message)
+    } else {
+        message
+    };
     text.chars().count() <= unfolded.characters
         && text.matches('\n').count() <= unfolded.line_breaks
         && text.chars().all(|c| c == '\n' || is_shown_alone(c))
-        && !has_own_meaning(text.trim())
+        && !has_own_meaning(message)
+        && !names_a_picture(words)
         && rows_of(text, columns * 3 / 4) <= rows / 3
 }
 
-/// The agent reads more than plain text in it: a command, a mode, the end of a line, an open list of names or skills
-/// that takes the Enter, or the path of a picture.
+/// The agent reads more than plain text in it: a command, a mode, the end of a line, or an open list of names or skills
+/// that takes the Enter.
 fn has_own_meaning(text: &str) -> bool {
-    const PICTURES: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
     let last_word = text.split_whitespace().next_back().unwrap_or_default();
-    let lower = text.to_ascii_lowercase();
     text == "?"
         || text.starts_with(['/', '!', '#', '&'])
         || text.ends_with('\\')
         || last_word.starts_with(['@', '/', '$', '#'])
-        || PICTURES.iter().any(|ending| lower.contains(ending))
+}
+
+/// The agent can turn the path of a picture into the picture, and then its field does not show the path.
+fn names_a_picture(text: &str) -> bool {
+    const PICTURES: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
+    let lower = text.to_ascii_lowercase();
+    PICTURES.iter().any(|ending| lower.contains(ending))
+}
+
+/// The words of a message with files. An away device writes the path of each file in single quotes before the words.
+/// A text without words on the line of its paths comes back as it is.
+fn words_behind_files(text: &str) -> &str {
+    let mut words = text;
+    while let Some((path, behind)) = words.strip_prefix("'/").and_then(|path| path.split_once("' ")) {
+        if path.contains(['\'', '\n']) || behind.starts_with(char::is_whitespace) {
+            return text;
+        }
+        words = behind;
+    }
+    if words.starts_with('\'') { text } else { words }
 }
 
 /// The rows that `text` can need in a field of `width` columns. A character outside ASCII counts as two columns.
@@ -429,6 +456,38 @@ mod tests {
         assert!(!is_provable_in(AgentKind::Codex, &"a".repeat(1001), SIZE));
         for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
             assert!(!is_provable_in(kind, "Check the parcel", SIZE), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn sync_path_of_a_picture_is_provable_only_with_words_behind_it() {
+        let one = "'/home/sample/inbox/first.png'";
+        let two = "'/home/sample/inbox/second.JPG'";
+        for text in [
+            format!("{one} Check the picture"),
+            format!("{one} {two} Compare the pictures"),
+            format!("{one} Check the picture\nand the list\nof parcels"),
+        ] {
+            assert!(is_provable_in(AgentKind::Claude, &text, SIZE), "{text:?}");
+            assert!(is_provable_in(AgentKind::Codex, &text, SIZE), "{text:?}");
+            assert!(!is_provable_in(AgentKind::Agy, &text, SIZE), "{text:?}");
+        }
+        for text in [
+            one.to_owned(),
+            format!("{one} "),
+            format!("{one} {two}"),
+            format!("{one} '/home/sample/inbox/list.pdf'"),
+            format!("{one}\nCheck the picture"),
+            format!("{one} \nCheck the picture"),
+            format!("Check the picture {one}"),
+            format!("Check the picture\n{one}"),
+            format!("{one} Compare it with {two} now"),
+            "/home/sample/inbox/first.png Check the picture".to_owned(),
+            "'inbox/first.png' Check the picture".to_owned(),
+            "'/home/sample/it'\\''s first.png' Check the picture".to_owned(),
+        ] {
+            assert!(!is_provable_in(AgentKind::Claude, &text, SIZE), "{text:?}");
+            assert!(!is_provable_in(AgentKind::Codex, &text, SIZE), "{text:?}");
         }
     }
 
