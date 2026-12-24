@@ -137,7 +137,7 @@ impl ConversationView {
         self.virtual_list.note_list_end(options.list_end);
         self.virtual_list.stage_history_inputs(options.history);
         self.virtual_list
-            .note_history_paging_supported(options.history_paging_supported);
+            .note_history_paging_supported(options.history_paging_supported && !options.history_stalled);
         self.keep_toggled_tool_runs(doc);
         self.keep_selection(ui, doc, options);
     }

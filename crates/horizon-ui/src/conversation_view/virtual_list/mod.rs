@@ -213,7 +213,7 @@ impl VirtualListState {
         self.staged_history = history;
     }
 
-    /// Record whether older history can load in this view. Without it a jump to the
+    /// Record whether older history can load in this view now. Without it a jump to the
     /// top ends at the first loaded message.
     pub fn note_history_paging_supported(&mut self, supported: bool) {
         self.history_paging_supported = supported;

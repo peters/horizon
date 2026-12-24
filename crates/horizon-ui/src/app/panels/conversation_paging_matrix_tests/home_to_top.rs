@@ -1,5 +1,7 @@
 //! One Home press goes to the first message of the whole history.
 
+mod wait_end;
+
 use std::time::{Duration, Instant};
 
 use horizon_core::Terminal;

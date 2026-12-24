@@ -119,12 +119,12 @@ impl VirtualListState {
     }
 
     /// Pin the scroll position to the first loaded block at the top of the
-    /// viewport through [`Self::scroll_to_block`].
+    /// viewport through [`Self::scroll_to_block`]. The inset shows the status row above it.
     pub fn scroll_to_loaded_top(&mut self) -> ScrollToBlock {
         let Some(first_id) = self.first_loaded_block_id() else {
             return ScrollToBlock::NotLoaded;
         };
-        self.scroll_to_block(first_id, BlockAlign::Top)
+        self.scroll_to_block(first_id, BlockAlign::TopInset)
     }
 
     /// Arm a short ease-out animation to the live bottom (falling back to an
@@ -290,7 +290,7 @@ impl VirtualListState {
             ScrollAnimTarget::HistoryTop => {
                 let first_id = self.first_loaded_block_id()?;
                 Some(
-                    self.resolve_block_align(first_id, BlockAlign::Top, viewport_height, scroll_pad_top)
+                    self.resolve_block_align(first_id, BlockAlign::TopInset, viewport_height, scroll_pad_top)
                         .clamp(0.0, max_scroll),
                 )
             }

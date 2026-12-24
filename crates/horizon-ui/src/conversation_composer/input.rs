@@ -109,6 +109,12 @@ impl ComposerWidgetState {
         self.submit_hold = hold;
     }
 
+    /// True while the home of a mirrored panel is not reachable. The draft stays editable. A card, a Stop and a model
+    /// choice would act on a screen that can be gone when the link returns.
+    pub(crate) fn home_offline(&self) -> bool {
+        matches!(self.submit_hold, Some(SubmitHold::Offline { .. }))
+    }
+
     pub(crate) fn waiting_for_paste(&self) -> bool {
         matches!(
             self.submit_hold,

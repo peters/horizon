@@ -377,12 +377,19 @@ pub(super) fn show_conversation_body(
         remote_history_supported,
         remote_snap.as_ref(),
     ) && (is_remote || !panel.conversation().reply_continues_from_above());
+    let history_stalled = super::conversation_paging::older_history_is_stalled(
+        panel,
+        conversation_view,
+        is_remote,
+        composer.home_offline(),
+    );
     let mut conv_options = ConversationViewOptions {
         zoom: panel.conversation_text_size().factor(),
         hide_trailing_question: question.is_some(),
         pointer_interactive,
         history: super::conversation_paging::shown_extent(conversation_view, panel, remote_snap.as_ref(), is_remote),
         history_paging_supported,
+        history_stalled,
         history_start: super::conversation_paging::history_start_for_panel(panel, is_remote),
         lane_rows: why_goal.why_strip_enabled,
         panel_height: Some(body_rect.height()),

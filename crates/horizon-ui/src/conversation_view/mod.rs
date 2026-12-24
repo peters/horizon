@@ -178,6 +178,8 @@ pub struct ConversationViewOptions {
     /// Whether this panel's source supports paging older history (`true` for local panels;
     /// `true` on an away panel only when both hub and home support `conversation-history-v1`).
     pub history_paging_supported: bool,
+    /// No older page can arrive now: the last request gave none, or the home is offline.
+    pub history_stalled: bool,
     /// What the source knows about the first loaded line (selects the top status row).
     pub history_start: HistoryStart,
     pub lane_rows: bool,
@@ -206,6 +208,7 @@ impl Default for ConversationViewOptions {
             pointer_interactive: true,
             history: HistoryExtentInput::default(),
             history_paging_supported: false,
+            history_stalled: false,
             history_start: HistoryStart::default(),
             lane_rows: true,
             columns: None,

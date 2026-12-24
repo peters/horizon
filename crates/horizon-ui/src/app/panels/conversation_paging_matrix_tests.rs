@@ -486,6 +486,8 @@ fn setup_away_via(replay_bytes: Vec<u8>, endpoint: impl FnOnce(&SyncHomeService)
     let sum = app.sync.subscriber().expect("sub").board_summary().expect("sum");
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    // Without a summary the composer takes the home as offline.
+    app.sync.set_cached_summary_for_test(sum);
     app.sync
         .subscriber()
         .expect("sub")
