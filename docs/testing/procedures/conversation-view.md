@@ -4496,6 +4496,29 @@ board for the run before and the run after.
   6. Open the **Terminal** tab and press an arrow key.
      Result: the terminal gets the key.
 
+- **CV-253** Check the keyboard after a click on a card (`CONV-253`).
+  1. Run `cargo nextest run --locked -p horizon-ui -- card_click`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code. Ask for one form with three
+     questions, each with two choices. Click the title of the card and press
+     `1`.
+     Result: the card takes the answer and shows the second question.
+  3. Click the text of the second question and press `1`.
+     Result: the card takes the answer and shows the third question.
+  4. Click the empty space at the right of the third question and press `1`.
+     Result: the card takes the answer.
+  5. Ask for a command that needs an approval. Click the text of the command
+     and press `1`.
+     Result: the command runs.
+  6. Ask for a question again. Drag across a line of the transcript.
+     Result: the text is selected, and the card has no answer.
+  7. Open the **Terminal** tab and press an arrow key.
+     Result: the terminal gets the key.
+  8. Do steps 2 and 5 on an away device.
+     Result: the results are the same.
+  If a tool makes the clicks, hold the button for 0.1 s before the release.
+  A press and a release in the same frame do not test this rule.
+
 - **CV-250** Check that one painted card gets one answer (`CONV-250`).
   1. Run `cargo nextest run --locked -p horizon-core -p horizon-ui -- answer_once completes`.
      Result: all tests pass.

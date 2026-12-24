@@ -292,3 +292,24 @@ pub(in crate::app::panels) fn primary_press_inside(ui: &Ui, rect: Rect) -> bool 
     // Raw presses also include clicks on a popup over the draft.
     press.is_some_and(|pos| ui.ctx().layer_id_at(pos) == Some(ui.layer_id()))
 }
+
+/// True when a press starts in `rect`, or when a click ends there while the field has the keyboard. egui takes the
+/// keyboard from a field in the frame in which a click ends beside it.
+pub(super) fn click_claims_field(ui: &Ui, rect: Rect, field_has_keyboard: bool) -> bool {
+    if primary_press_inside(ui, rect) {
+        return true;
+    }
+    let click = ui.input(|input| {
+        input
+            .pointer
+            .any_click()
+            .then(|| input.pointer.interact_pos())
+            .flatten()
+    });
+    field_has_keyboard
+        && click.is_some_and(|pos| {
+            let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
+            rect.contains(from_global.map_or(pos, |transform| transform * pos))
+                && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())
+        })
+}

@@ -59,7 +59,7 @@ pub(crate) use images::{
 };
 use images::{resolve_composer_attachment_thumbs, show_conversation_list_with_images};
 pub(super) use input::primary_press_inside as primary_press_inside_rect;
-use input::{filter_terminal_nav_key_events, handle_conversation_actions, primary_press_inside};
+use input::{click_claims_field, filter_terminal_nav_key_events, handle_conversation_actions, primary_press_inside};
 pub(super) use kept_draft::{DockedComposerFrame, FallbackComposer, FallbackComposerInput, show_fallback_composer};
 use live_state::panel_process_life_and_alt_screen;
 pub(in crate::app) use live_state::{
@@ -520,7 +520,7 @@ pub(super) fn show_conversation_body(
             && pointer_interactive
             && !picker_open
             && !action_button_press_without_focus
-            && primary_press_inside(ui, composer_outer_rect));
+            && click_claims_field(ui, composer_outer_rect, composer.has_focus(ui.ctx())));
     let clicked_composer = clicked_composer && !why_frame.press_in_ui() && !search_alone;
     if clicked_composer && !composer.wants_focus() && !composer.has_focus(ui.ctx()) {
         composer.request_focus();
