@@ -3361,6 +3361,12 @@ change in an agent version that the reader does not know.
 
 The model picker on the desktop of the home still uses the stored line.
 
+The two sides of a model change have their own files. The home side, with the read
+and the keys, is in `sync/actions/model_switch.rs` and its modules `live_line.rs` and
+`settings.rs`. The away side, which sends the action and settles its answer, is in
+`model_switch/away.rs`. A change of the rules of the home thus does not touch the code
+of the away device.
+
 ### 43. No input to a program that ended (`SYNC-196`)
 
 A panel can stay open after its program ended. The home examined only if Horizon
@@ -4166,7 +4172,9 @@ Run `cargo nextest run -p horizon-core -E 'test(ws_poll::) + test(sync_part_of_a
 
 ### The live input line decides a model change (`SYNC-195`)
 
-Run `cargo nextest run -p horizon-core -p horizon-ui -- live_line`.
+Run `cargo nextest run -p horizon-core -p horizon-ui -- live_line`. The away
+side has `away_panel_model_switch_refuses_offline_and_reconciles_outcomes` and
+`away_panel_uses_home_catalog_and_retains_last_known_model`.
 
 - Normal case: `sync_remote_model_switch_goes_out_when_only_the_stored_line_shows_text`
   and `sync_remote_model_switch_waits_for_a_line_that_empties_within_the_limit`.
