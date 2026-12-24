@@ -2,6 +2,7 @@ mod client_info;
 mod connection;
 mod input_status;
 mod ram_only;
+mod replace;
 mod writer;
 
 pub(crate) use self::client_info::SessionClientInfo;
@@ -82,6 +83,7 @@ pub(crate) struct SessionSlot {
     pub(crate) node_id: Option<String>,
     pub(crate) capabilities: HashSet<String>,
     pub(crate) client: SessionClientInfo,
+    client_run: Option<replace::ClientRun>,
     pub(crate) disconnect: Arc<AtomicBool>,
     pub(crate) visible_panels: HashSet<(String, String)>,
     pub(crate) cursors: HashMap<(String, String), PanelSyncCursor>,
@@ -120,6 +122,7 @@ impl SessionSlot {
             node_id,
             capabilities,
             client,
+            client_run: None,
             disconnect,
             visible_panels: HashSet::new(),
             cursors: HashMap::new(),
@@ -202,6 +205,13 @@ fn register_session(
     {
         return None;
     }
+    // Before the hub reads `acked_input_seq`, so that no input of an older connection comes after it.
+    let client_run = replace::ClientRun::from_hello(hello);
+    if let Some(run) = &client_run
+        && !replace::end_older_sessions(&mut st, &dev.device_id, run, now_ms)
+    {
+        return None;
+    }
     let node_opt = (!hello.node_id.is_empty()).then(|| hello.node_id.clone());
     if let Some(nid) = &node_opt
         && let Err(err) =
@@ -251,6 +261,7 @@ fn register_session(
         disconnect,
         waker,
     );
+    slot.client_run = client_run;
     crate::home_settings::negotiate(&mut slot, &mut caps, st.config.home_settings.is_some());
     crate::push_target::negotiate(&mut slot, &mut caps, st.config.push_target.is_some());
     client_info::log_connected(&slot);
@@ -277,12 +288,7 @@ fn register_session(
     broadcast_board_summary(&mut st);
     if let Some(nid) = &node_opt {
         if replaced_node {
-            on_node_disconnect(&mut st, nid);
-            on_node_device_disconnect(&mut st, nid);
-            on_panel_file_node_disconnect(&mut st, nid);
-            on_folder_list_node_disconnect(&mut st, nid);
-            on_conversation_node_disconnect(&mut st, nid);
-            on_repo_clone_node_disconnect(&mut st, nid);
+            end_node_work(&mut st, nid);
         }
         dispatch_pending_inputs_to_node(&mut st, nid, now_ms);
         sync_node_browser_demands(&mut st, nid);
@@ -752,36 +758,50 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
     let now_ms = unix_now_ms();
     let mut st = shared.lock();
     let _ = flush_and_distribute(&mut st, now_ms);
-    if let Some(mut slot) = st.sessions.remove(&conn_id) {
-        slot.disconnect.store(true, Ordering::Release);
+    if release_session(&mut st, conn_id, now_ms) {
         shared.refresh_online_devices(&st);
-        let _ = st.store.touch_device_seen(&slot.device_id, now_ms);
-        on_panel_file_client_disconnect(&mut st, conn_id);
-        on_folder_list_client_disconnect(&mut st, conn_id);
-        on_repo_clone_client_disconnect(&mut st, conn_id);
-        on_network_share_client_disconnect(&mut st, conn_id);
-        let convo_subs = slot.conversation.take_subscriptions();
-        on_conversation_client_disconnect(&mut st, conn_id, &slot.device_id, convo_subs);
-        let watched = slot.browser.watched_keys();
-        if !watched.is_empty() {
-            recompute_browser_demands(&mut st, watched);
-        }
-        let watched_dev = slot.device.watched_keys();
-        if !watched_dev.is_empty() {
-            recompute_device_demands(&mut st, watched_dev);
-        }
-        if let Some(nid) = slot.node_id
-            && st.active_node_conn.get(&nid) == Some(&conn_id)
-        {
-            st.active_node_conn.remove(&nid);
-            on_node_disconnect(&mut st, &nid);
-            on_node_device_disconnect(&mut st, &nid);
-            on_panel_file_node_disconnect(&mut st, &nid);
-            on_folder_list_node_disconnect(&mut st, &nid);
-            on_conversation_node_disconnect(&mut st, &nid);
-            on_repo_clone_node_disconnect(&mut st, &nid);
-            let _ = st.store.set_node_offline(&nid, now_ms);
-            broadcast_board_summary(&mut st);
-        }
     }
+}
+
+/// Ends all work of the hub that waits for a connection of the node.
+fn end_node_work(st: &mut HubState, node_id: &str) {
+    on_node_disconnect(st, node_id);
+    on_node_device_disconnect(st, node_id);
+    on_panel_file_node_disconnect(st, node_id);
+    on_folder_list_node_disconnect(st, node_id);
+    on_conversation_node_disconnect(st, node_id);
+    on_repo_clone_node_disconnect(st, node_id);
+}
+
+/// Removes the session and ends all work of the hub for it. The result is `false` when it was not registered.
+fn release_session(st: &mut HubState, conn_id: u64, now_ms: u64) -> bool {
+    let Some(mut slot) = st.sessions.remove(&conn_id) else {
+        return false;
+    };
+    slot.disconnect.store(true, Ordering::Release);
+    let _ = st.store.touch_device_seen(&slot.device_id, now_ms);
+    on_panel_file_client_disconnect(st, conn_id);
+    on_folder_list_client_disconnect(st, conn_id);
+    on_repo_clone_client_disconnect(st, conn_id);
+    on_network_share_client_disconnect(st, conn_id);
+    let convo_subs = slot.conversation.take_subscriptions();
+    on_conversation_client_disconnect(st, conn_id, &slot.device_id, convo_subs);
+    let watched = slot.browser.watched_keys();
+    if !watched.is_empty() {
+        recompute_browser_demands(st, watched);
+    }
+    let watched_dev = slot.device.watched_keys();
+    if !watched_dev.is_empty() {
+        recompute_device_demands(st, watched_dev);
+    }
+    slot.wake();
+    if let Some(nid) = slot.node_id
+        && st.active_node_conn.get(&nid) == Some(&conn_id)
+    {
+        st.active_node_conn.remove(&nid);
+        end_node_work(st, &nid);
+        let _ = st.store.set_node_offline(&nid, now_ms);
+        broadcast_board_summary(st);
+    }
+    true
 }

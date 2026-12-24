@@ -121,6 +121,7 @@ fn handshake(
         known_store_id: String::new(),
         client_software: client_software.into(),
         client_version: client_version.into(),
+        ..Default::default()
     };
     send(&mut ws, EnvelopePayload::Hello(hello));
     let welcome = recv_matching(&mut ws, |p| match p {

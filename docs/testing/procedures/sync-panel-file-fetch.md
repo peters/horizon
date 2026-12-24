@@ -190,10 +190,44 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
    allow the same roots through `resolve_panel_file_location`; `path_scope` tells
    which request the client sent.
 
+### 5.11 `PFILE-11`: Start an upload again after a dead link
+
+1. Run the replacement tests:
+
+   ```bash
+   cargo nextest run -p horizon-hub -E 'test(replace::) + test(an_input_in_the_old_connection)'
+   cargo nextest run -p horizon-core --test sync --success-output final -E 'test(session_replace::)'
+   ```
+
+   Result: All tests pass. The upload test prints
+   `upload complete at try 1` and a time below 1 second. The old connection stays
+   open during the test, so the hub cannot see that it is dead.
+
+2. Do this step on two machines. Start a test home with panel files enabled and
+   connect an away client that sends `Hello.client_instance`. Start the upload of
+   a file of at least 20 MiB.
+
+   Result: The away client shows the progress of the upload.
+
+3. Before the upload is complete, cut the link of the away client without a
+   normal close. For example, turn off its network adapter. Wait 5 seconds and
+   turn it on again.
+
+   Result: The away client connects again.
+
+4. Start the same upload again immediately.
+
+   Result: The upload starts at the first try and does not show a
+   rate limit message. The home saves the complete file.
+
+5. Read the home log output.
+
+   Result: The log does not contain the value of `client_instance`.
+
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99`, `SYNC-102`, `SYNC-105`, and `SYNC-149` pass.
+- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99`, `SYNC-102`, `SYNC-105`, `SYNC-149`, and `SYNC-187` pass.
 
 ## 7. Cleanup
 

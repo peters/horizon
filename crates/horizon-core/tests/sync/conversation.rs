@@ -61,7 +61,7 @@ fn spawn_shell_terminal(dir: &Path, script: String) -> Terminal {
     .expect("spawn terminal")
 }
 
-fn spawn_cat_terminal(dir: &Path) -> Terminal {
+pub(super) fn spawn_cat_terminal(dir: &Path) -> Terminal {
     let mut term = spawn_shell_terminal(dir, "stty -echo raw; printf '__READY__\\r\\n'; exec cat".into());
     let handle = term.sync_handle();
     let deadline = Instant::now() + ms(4_000);
@@ -102,7 +102,7 @@ fn home_doc_for(
     document::build(kind, &lines, prev)
 }
 
-fn catalog_for(panels: Vec<(&str, SyncPanelKind, &Terminal)>) -> SyncNodeCatalog {
+pub(super) fn catalog_for(panels: Vec<(&str, SyncPanelKind, &Terminal)>) -> SyncNodeCatalog {
     let mut ws = SyncWorkspaceSummary::default();
     (ws.workspace_id, ws.name, ws.cwd, ws.color_idx) = ("ws-1".into(), "Main".into(), "/home/demo".into(), 1);
     let regs = panels
@@ -123,7 +123,7 @@ fn catalog_for(panels: Vec<(&str, SyncPanelKind, &Terminal)>) -> SyncNodeCatalog
     }
 }
 
-fn fast_pub_cfg(url: &str, token: &str, enable_conversation_sync: bool) -> SyncPublisherConfig {
+pub(super) fn fast_pub_cfg(url: &str, token: &str, enable_conversation_sync: bool) -> SyncPublisherConfig {
     let mut cfg = SyncPublisherConfig::new(url, token, "dev-home", "node-home", "Home");
     (cfg.poll_interval, cfg.reconnect_min, cfg.reconnect_max) = (ms(15), ms(40), ms(200));
     cfg.enable_conversation_sync = enable_conversation_sync;
@@ -194,7 +194,7 @@ fn wait_fallback(
     })
 }
 
-fn write_and_wait_text(term: &mut Terminal, bytes: &[u8], needle: &str) {
+pub(super) fn write_and_wait_text(term: &mut Terminal, bytes: &[u8], needle: &str) {
     term.write_input(bytes);
     let handle = term.sync_handle();
     let deadline = Instant::now() + ms(4_000);

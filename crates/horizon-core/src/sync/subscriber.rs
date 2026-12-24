@@ -48,9 +48,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserWatchTarget, ClientInput, ClientInputPayload,
-    DEFAULT_DEVICE_ACTION_TTL_MS, DEFAULT_INPUT_TTL_MS, DeviceAction, DeviceFrame, DeviceRole, DeviceWatch,
-    DeviceWatchTarget, EnvelopePayload, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT,
+    Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserWatchTarget, CLIENT_INSTANCE_BYTES, ClientInput,
+    ClientInputPayload, DEFAULT_DEVICE_ACTION_TTL_MS, DEFAULT_INPUT_TTL_MS, DeviceAction, DeviceFrame, DeviceRole,
+    DeviceWatch, DeviceWatchTarget, EnvelopePayload, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT,
     MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT,
     MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
     MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, ProtocolValidationError, RetentionPolicy,
@@ -79,6 +79,8 @@ pub(crate) struct SubConnectOpts<'a> {
     pub(crate) known: &'a str,
     pub(crate) browser_video: bool,
     pub(crate) simulated_link: Option<ActiveSimulatedLink>,
+    pub(crate) client_instance: [u8; CLIENT_INSTANCE_BYTES],
+    pub(crate) connect_number: u64,
 }
 
 type Ws = WebSocket<TcpStream>;
@@ -627,7 +629,10 @@ fn run_subscriber_worker(
 ) {
     let fold = cfg.device_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
+    // The hub ends the older connections of this run when it sees the instance with a higher number.
+    let (client_instance, mut connect_number) = (uuid::Uuid::new_v4().into_bytes(), 0_u64);
     while !shared.2.load(Ordering::Acquire) {
+        connect_number += 1;
         let _ = flush_staged(&mut cache, shared, false);
         let (known, sim_link, sim_gen) = {
             let mut m = shared.lock();
@@ -644,6 +649,8 @@ fn run_subscriber_worker(
                 known: &known,
                 browser_video: advertised_browser_video,
                 simulated_link: sim_link,
+                client_instance,
+                connect_number,
             },
             &mut redeemed,
         );

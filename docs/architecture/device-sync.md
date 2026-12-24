@@ -2353,6 +2353,61 @@ standard input of the program have the same commands: `freeze`, `unfreeze`,
 - Small socket buffers limit a peer that has a long delay to the proxy. Put the
   proxy near its two peers.
 
+### 34. A new connection replaces the older one of the same run (`SYNC-187`)
+
+When a link dies without a close, the hub sees it only after the silence limit
+(25 seconds). A client connects again earlier than that. During this time the
+device had two sessions, and this had three effects:
+
+- The old session kept the one transfer place of the device. An upload, a
+  download or a file of a conversation got `RateLimited` for up to 30 seconds.
+- Input that waited in the old connection could arrive after the `Welcome` of
+  the new one. The `Welcome` said that this input did not arrive, so a person
+  could send it a second time.
+- The hub continued to prepare boards, conversations and pictures for a
+  connection that nobody read.
+
+**Decision.** A client tells the hub which connections belong together:
+
+- `Hello.client_instance` (field `11`) has 16 random bytes. A client makes a new
+  value for each run of the program, and for each kind of connection in one run.
+  `Hello.connect_number` (field `12`) goes up by one for each connection that
+  this instance starts, also when the connection fails. The first number is 1.
+- The hub releases each session of the same authenticated device with the same
+  instance and a lower number. It does this before it reads
+  `acked_input_seq` for the `Welcome`, under the same lock. The transfer places,
+  the conversation subscriptions, the picture streams and the queues of the old
+  session are free when the `Welcome` goes out.
+- After that, no frame of the old connection has an effect. A frame that waited
+  for the lock finds no session, and the thread of the old connection ends.
+  Thus `acked_input_seq` is final for the run of the client.
+- A `Hello` with a number that is not higher than the number of a registered
+  session of its instance comes from a try that the client gave up. The hub ends
+  this new connection without a `Welcome`, and the registered session stays.
+- A client that sends no instance, an instance with a different length, or no
+  number is an older client. All its sessions stay side by side, as before.
+- The away desktop makes one instance for each home that it connects to, and it
+  sends the two fields. A home sends none of them, because the
+  hub already replaces the connection of a home by its node ID. The hub ignores
+  the fields in a `Hello` with a node ID.
+
+The reason for an instance and not a rule for the device: a device can have two
+sessions that work, for example two programs or two windows, and `SYNC-120`
+permits it. The reason for the number and not the time of arrival: on a link
+with gaps, an old try can reach the hub after a newer one.
+
+A shorter silence limit was the alternative. It would end sessions on a slow
+link that works ([decision 26](#26-back-pressure-in-a-session-of-the-hub-sync-179)),
+and it would still leave a time with two sessions.
+
+**Limits.** The fields are a claim of the client. They can end only a session of
+the same authenticated device, which this device can also end in other ways. The
+hub does not write the instance into a log or into its store. A home finishes the
+clone of a repository that runs, and this clone keeps its place, as after each
+disconnect. The rate limits of a device do not start again. A new run of the
+program has a new instance, so the session of the earlier run stays until the
+silence limit.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -2724,6 +2779,36 @@ Run `cargo nextest run -p horizon-netsim` and `NETSIM-05` of
 - `sync_dead_link_probe_reconnects_on_blackhole_without_losing_or_repeating_input`
   uses a strand below a real hub, home and away device.
 - No test makes a failure of the accept call that lasts.
+
+### A new connection replaces the older one of the same run (`SYNC-187`)
+
+Run `cargo nextest run -p horizon-hub -E 'test(replace::) + test(an_input_in_the_old_connection)'` and
+`cargo nextest run -p horizon-core --test sync -E 'test(session_replace::)'`.
+The procedure is
+[PFILE-11](../testing/procedures/sync-panel-file-fetch.md#511-pfile-11-start-an-upload-again-after-a-dead-link).
+
+- Normal case: `sync_an_upload_starts_at_the_first_try_after_a_reconnect` leaves
+  the old connection open in the middle of an upload. The new connection starts
+  an upload at the first try, and the home has the complete file.
+  `sync_a_conversation_file_starts_at_the_first_try_after_a_reconnect` shows the
+  same for a file of a conversation.
+  `sync_a_conversation_continues_with_a_delta_after_a_reconnect` replaces the
+  last reader of a conversation while its socket is open. The new connection gets
+  a delta from its cursor (`SYNC-184`), and no complete document.
+  `an_input_in_the_old_connection_has_no_effect_after_the_new_welcome` puts an
+  input into the old connection that the hub reads only after the new `Welcome`.
+  The home never gets it, and an input of the new connection arrives one time.
+  `sync_a_subscriber_numbers_the_connections_of_its_run` reads the two fields of
+  the away desktop.
+- Failure and boundary cases:
+  `a_connection_that_the_client_gave_up_gets_no_welcome` and
+  `sync_a_late_connection_does_not_disturb_a_running_upload` send a number that
+  is not higher. `a_new_connection_ends_only_the_older_one_of_its_run` keeps a
+  second run of the device, a second device with the same bytes, two older
+  clients and a client with an instance that is too short.
+  `a_run_has_at_most_one_session_after_each_welcome` starts many connections of
+  four runs at the same time. `only_a_complete_claim_of_an_away_client_counts`
+  has the lengths, the number 0 and the node ID.
 
 ### Browser scroll overlay and CSS viewport input mapping
 

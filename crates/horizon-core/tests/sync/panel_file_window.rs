@@ -20,7 +20,7 @@ use horizon_sync_protocol::{
 use tempfile::TempDir;
 use tungstenite::Message;
 
-type TransferSocket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+pub(super) type TransferSocket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
 fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
@@ -33,7 +33,7 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     pred()
 }
 
-fn issue_tok(hub: &horizon_hub::HubHandle, id: &str, name: &str, role: DeviceRole, node: &str) -> String {
+pub(super) fn issue_tok(hub: &horizon_hub::HubHandle, id: &str, name: &str, role: DeviceRole, node: &str) -> String {
     hub.with_store(|s| {
         s.issue_device(id, name, role, node, unix_now_ms())
             .expect("tok")
@@ -42,7 +42,7 @@ fn issue_tok(hub: &horizon_hub::HubHandle, id: &str, name: &str, role: DeviceRol
     })
 }
 
-fn terminal_with_lines(lines: Vec<String>) -> Terminal {
+pub(super) fn terminal_with_lines(lines: Vec<String>) -> Terminal {
     let cols = u16::try_from(
         lines
             .iter()
@@ -79,7 +79,13 @@ fn start_sub(url: &str, tok: &str, db: PathBuf, dev: &str, role: SyncDeviceRole)
     SyncSubscriber::start(cfg).expect("start sub")
 }
 
-fn start_home_pub(url: &str, tok: &str, home_dir: PathBuf, temp_dir: PathBuf, term: &Terminal) -> SyncPublisher {
+pub(super) fn start_home_pub(
+    url: &str,
+    tok: &str,
+    home_dir: PathBuf,
+    temp_dir: PathBuf,
+    term: &Terminal,
+) -> SyncPublisher {
     let mut cfg = SyncPublisherConfig::new(url, tok, "dev-home", "node-home", "Home");
     (cfg.poll_interval, cfg.reconnect_min, cfg.reconnect_max) = (
         Duration::from_millis(15),
@@ -113,7 +119,7 @@ fn start_home_pub(url: &str, tok: &str, home_dir: PathBuf, temp_dir: PathBuf, te
     publisher
 }
 
-fn exchange(socket: &mut TransferSocket, payload: EnvelopePayload) -> EnvelopePayload {
+pub(super) fn exchange(socket: &mut TransferSocket, payload: EnvelopePayload) -> EnvelopePayload {
     let frame = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
     socket.send(Message::Binary(frame.into())).expect("send");
     loop {
@@ -163,7 +169,14 @@ fn connect_ws_with_caps(
     (socket, w.capabilities)
 }
 
-fn make_png_chunk(node_id: &str, request_id: u64, seq: u32, data: &[u8], total: u64, last: bool) -> PanelFileChunk {
+pub(super) fn make_png_chunk(
+    node_id: &str,
+    request_id: u64,
+    seq: u32,
+    data: &[u8],
+    total: u64,
+    last: bool,
+) -> PanelFileChunk {
     PanelFileChunk {
         node_id: node_id.into(),
         panel_id: "panel-1".into(),
@@ -335,7 +348,7 @@ fn sync_upload_latency_measurement() {
     measure_stage_breakdown(&hub, &url, home.join("scripted-out"));
 }
 
-fn send_frame(socket: &mut TransferSocket, payload: EnvelopePayload) {
+pub(super) fn send_frame(socket: &mut TransferSocket, payload: EnvelopePayload) {
     let frame = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
     socket.send(Message::Binary(frame.into())).expect("send");
 }

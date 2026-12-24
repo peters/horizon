@@ -29,6 +29,7 @@ mod panel_file_window;
 #[cfg(unix)]
 mod publisher_pty;
 mod repo_clone_client;
+mod session_replace;
 #[cfg(unix)]
 mod simulated_link;
 #[cfg(unix)]
