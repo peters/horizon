@@ -1585,6 +1585,39 @@ revision (its cursor). The answer is:
   because the block lines are then unknown. More than `16` new revisions while
   the earlier session is still connected push the cursor out of the history.
 
+**A panel leaves the screen of an away device and comes back (`SYNC-197`).** An
+away device subscribes only to the panels on its screen. When the person moves
+the canvas and a panel leaves the screen, its subscription ends. Without held
+state on the away device, the return starts with nothing: the terminal shows
+until the complete document arrives, and each older page needs one more round
+trip.
+
+The rule: the away device holds the state of a panel that leaves the screen, in
+`HeldConversations`
+(`crates/horizon-core/src/sync/subscriber/conversation/held.rs`). A held panel
+has no subscription, so the hub and the home send nothing for it. At the return,
+the panel shows the held text at once, and the subscription names the held
+cursor. The home answers as in the table above. The rule needs no new message.
+
+- **Old text is unconfirmed.** Until the home answers, the state has the same mark
+  as a document after a gap (`needs_resync`). The queued previews stay hidden,
+  and queued questions do not open. The person can read the text. A held panel
+  gives no snapshot to a reader.
+- **The answer is a new baseline.** The first answer contains all that happened
+  while the panel was off the screen. A delta then gets a new `full_generation`,
+  as a full document does. Thus automatic save (`SYNC-159`) does not save a file
+  that arrived in that time.
+- **Old text after a change of session is worse than a slow return.** The held
+  state goes away when the connection ends or a new one starts. This includes a
+  revoked device, a changed role and another home store. It also goes away when
+  the board does not list the panel as live, or when its home is offline.
+- **Limits.** A panel stays 30 minutes at most, the same time as on the home. All
+  held panels together use at most 16 MiB, and at most 64 panels are held. The
+  oldest panel goes first. A panel that alone is larger than 16 MiB is not held.
+- **What still starts again.** A return after a reconnect gets a full document. In
+  the first frame after the return, the panel shows its terminal, because the
+  subscriptions follow the panels that the frame before it drew.
+
 **Capability `conversation-resume-v1` (`SYNC-184`).** It promises that a
 `ConversationSubscribe` with a cursor always gets an answer: a delta, a full
 document or a fallback. A home declares it in `Hello` together with the other
@@ -3486,6 +3519,22 @@ Run `cargo nextest run -p horizon-core -p horizon-hub -- sync_resume held_rows` 
 | The held rows | Other text of the same size, or a complete turn of the row storage, gives a new epoch and a full document. | `sync_resume_after_other_text_of_the_same_size_never_uses_the_held_rows`, `held_rows_are_refused_in_each_place_where_a_snapshot_would_show_old_text`, `held_rows_are_refused_when_other_text_has_the_same_size_and_the_window_grows` |
 | Memory limit | 50 panels stay below 16 MiB, and the oldest go first. One large panel keeps its last revision. | `sync_resume_memory_stays_below_its_limit_with_fifty_panels`, `sync_resume_keeps_the_newest_revisions_of_a_large_panel` |
 | Older home | The hub sends the cursor only to a connected home with the capability. Other homes get zero and send a full document. | `sync_resume_cursor_reaches_only_a_home_that_answers_each_cursor` |
+
+### Return of a panel to the screen of an away device (`SYNC-197`)
+
+Run `cargo nextest run -p horizon-core -p horizon-ui -- off_screen back_on_screen` and
+[CONVO-SYNC-04](../testing/procedures/sync-conversation.md).
+
+| Rule | Expected result | Regression test |
+|---|---|---|
+| Place and text | The second frame after the return shows the same rows, with the older pages. On a link with 300 ms in each direction, this is before the home can answer. | `sync_away_a_pan_away_and_back_keeps_the_conversation_and_the_place`, `sync_away_a_pan_over_a_slow_link_shows_the_text_before_the_home_answers` |
+| Through the hub | The panel comes back with its epoch and gets the reply that it missed. | `sync_a_panel_back_on_screen_shows_its_text_at_once_and_gets_what_it_missed` |
+| Cursor and page | The subscription names the held epoch and revision, and the older page stays. The state is unconfirmed until the answer. A held queue asks for a full document. | `sync_a_panel_back_on_screen_resumes_its_stream_and_keeps_its_page`, `sync_a_held_queue_asks_for_a_full_document` |
+| No subscription | Off the screen, the panel has no subscription and no snapshot, and takes no message. A return before the unsubscribe went out subscribes again. | `sync_a_panel_off_screen_has_no_subscription_and_takes_no_message`, `sync_a_panel_back_before_its_unsubscribe_went_out_subscribes_again` |
+| Older page | A page request that was open when the panel left can be sent again. | `sync_a_page_request_that_was_open_can_be_asked_again` |
+| Baseline | The first delta after the return has a new `full_generation`, and the next delta does not. | `sync_the_answer_to_a_return_is_a_new_baseline_and_the_next_delta_is_not` |
+| Limits | A panel stays after 29 minutes and is gone after 30 minutes. The count and the bytes stay below their limits, and the oldest panel goes first. | `sync_a_held_conversation_ends_after_its_time`, `sync_held_conversations_stay_below_their_limits` |
+| End of a session | A new connection, another home store, a lost connection, a removed device, and a closed, ended or offline panel leave no held state. | `sync_a_new_connection_ends_each_held_conversation`, `sync_only_a_live_panel_of_the_board_stays_held`, `sync_a_removed_device_holds_no_conversation` |
 
 ### Why and plan of an agent panel (`SYNC-169`)
 

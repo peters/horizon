@@ -1085,6 +1085,22 @@ enabled.
   partial assembly state. Uniquely owned documents update in linear time
   without cloning unchanged blocks, and every committed full document is
   re-validated with `ConversationDocument::validate`.
+- **Conversations of panels off the screen (`SYNC-197`).** The subscriber holds
+  the state of a panel that leaves the screen in RAM
+  (`crates/horizon-core/src/sync/subscriber/conversation/held.rs`). The state has
+  conversation text of the person and is never on disk or in a log.
+  - **Guaranteed.** At most 64 panels, at most 16 MiB for all of them, and at most
+    30 minutes for each. The size is an estimate of the documents and not a
+    measured value. An expired panel goes away at the next board summary or
+    change of the subscriptions, and it never comes back on the screen. A held
+    panel has no subscription, takes no message and gives no snapshot. A lost or
+    new connection drops all held state, so a revoke, a changed role or another
+    home store leaves none. A board summary drops each panel that is not live on
+    an online home. At the return, the text is unconfirmed until the home answers,
+    and it gives no right to a file or a picture.
+  - **Not guaranteed.** Until the answer comes, the person can read text that the
+    agent already cleared on the home. Such text was on this screen before, on the
+    same connection.
 - **Pending previews (SYNC-166).** A validated delta replaces the entire
   list even if it has no block updates. A full snapshot supplies only
   the final chunk's list. Taking a snapshot for a reader or joining

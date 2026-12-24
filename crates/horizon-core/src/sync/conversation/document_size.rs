@@ -1,4 +1,4 @@
-//! Estimated heap size of a conversation document, for the memory limit of the held panels.
+//! Size of a conversation document, for its limits: estimated heap bytes and number of embeds.
 
 use std::mem::size_of;
 
@@ -9,7 +9,7 @@ use horizon_conversation::{
 };
 
 /// Bytes that a document keeps in memory: the document itself and all that it owns.
-pub(super) fn document_bytes(doc: &ConversationDocument) -> usize {
+pub(in crate::sync) fn document_bytes(doc: &ConversationDocument) -> usize {
     let ConversationDocument {
         has_conversation_form: _,
         blocks,
@@ -25,6 +25,31 @@ pub(super) fn document_bytes(doc: &ConversationDocument) -> usize {
         + queued_previews.heap()
         + agent_sent_files.heap()
         + permission_prompt.heap()
+}
+
+/// Number of embeds in a block, at each depth.
+pub(super) fn count_block_embeds(block: &Block) -> usize {
+    match &block.body {
+        BlockBody::Person(nodes) | BlockBody::Agent(nodes) => count_nodes_embeds(nodes),
+        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) | BlockBody::QuestionsWaiting(_) => 0,
+    }
+}
+
+fn count_nodes_embeds(nodes: &[Node]) -> usize {
+    let mut total = 0usize;
+    for node in nodes {
+        match node {
+            Node::Embed(_) => total = total.saturating_add(1),
+            Node::Quote(children) => total = total.saturating_add(count_nodes_embeds(children)),
+            Node::List { items, .. } => {
+                for item in items {
+                    total = total.saturating_add(count_nodes_embeds(&item.nodes));
+                }
+            }
+            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
+        }
+    }
+    total
 }
 
 /// Heap bytes that a value owns, without the value itself.

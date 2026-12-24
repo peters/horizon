@@ -948,6 +948,7 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         st.browser_mirrors.retain(|_, hs| !hs.is_empty());
         let dev_updates = collect_device_meta_updates(&mut st.device_mirrors, summary);
         st.note_live_board();
+        st.conversation.retain_live_held(summary);
         st.core.3 = Some(summary.clone());
         dev_updates
     };
