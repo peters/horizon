@@ -3696,6 +3696,26 @@ old session closes, a fresh identity can connect and the sibling stays
 active. A changed group, publisher, stale proof or revoked pairing must
 leave all other credentials unchanged.
 
+### End of a session after a revoke
+
+Run `cargo nextest run -p horizon-hub --test auth_and_inputs`.
+
+- Normal case: `pairing_code_binds_requested_node_id_and_allows_dual_sessions_with_isolation`
+  revokes a device that has a publisher session and a subscriber session. The hub
+  closes the two sessions.
+- Boundary case: pings that the hub sent before the revoke can wait in the socket of
+  the test. The test must not answer them. The session is closed, and the second
+  answer gives a broken pipe.
+
+A test that expects the end of a session reads until the hub closes it. If the hub
+does not close the session in 10 seconds, the test fails. The silence limit of the
+hub is 25 seconds in these tests. Thus a session that ends only because the test is
+silent does not pass.
+
+The tests of the hub use the normal `Hello` limit of 5 seconds, or 3 seconds. A
+shorter limit makes a test fail when the computer stops for a short time between
+the upgrade and the `Hello`. A test that needs a shorter limit must set its own value.
+
 ### Pairing links and the selected board
 
 Run [AWAY-LINK](../testing/procedures/sync-away-screens.md#68-away-link--confirm-a-link-and-open-the-correct-board)
