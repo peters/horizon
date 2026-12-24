@@ -18,14 +18,18 @@ use crate::sync::{SyncNodeCatalog, SyncPanelRegistration};
 /// The most texts that wait for their Enter. The home refuses a further one before its text goes out.
 pub(super) const MAX_DELAYED_ENTERS: usize = 64;
 pub(super) const LIST_FULL_DETAIL: &str = "too many messages wait for their Enter; send again in a moment";
-const REPLY_WITHOUT_ENTER: &str = "the prompt closed before the Enter; the reply stands in the input field";
+const PROMPT_CLOSED: &str = "the prompt closed before the Enter; the reply stands in the input field";
+const SOMEBODY_TYPED: &str =
+    "somebody typed in this terminal before the Enter; the reply can still stand in the input field";
 
 /// What must be true for the Enter to go out.
 enum EnterRule {
-    /// The reply to a prompt: the same prompt is still open.
+    /// The reply to a prompt: the same prompt is still open, and nobody typed after the reply.
     Reply {
         prompt_id: String,
         terminal: SyncTerminalHandle,
+        /// The input count of the terminal directly after the text of the reply.
+        typed: u64,
         enter: Vec<u8>,
     },
     /// A message: the input field shows exactly its text.
@@ -52,12 +56,14 @@ impl DelayedEnter {
         input: &ClientInput,
         prompt_id: &str,
         terminal: SyncTerminalHandle,
+        typed: u64,
         enter: &[u8],
         now: Instant,
     ) -> Self {
         let rule = EnterRule::Reply {
             prompt_id: prompt_id.to_owned(),
             terminal,
+            typed,
             enter: enter.to_vec(),
         };
         Self::new(input, now + PROMPT_SUBMIT_ENTER_DELAY, rule)
@@ -87,21 +93,25 @@ impl DelayedEnter {
             EnterRule::Reply {
                 prompt_id,
                 terminal,
+                typed,
                 enter,
             } => {
                 if !terminal.is_live() {
                     return Look::End(InputOutcome::TargetMissing, "");
                 }
+                if terminal.input_count() != *typed {
+                    return Look::End(InputOutcome::PromptStale, SOMEBODY_TYPED);
+                }
                 let is_open = panel
                     .and_then(SyncPanelRegistration::current_prompt)
                     .is_some_and(|prompt| prompt.prompt_id == *prompt_id);
                 if !is_open {
-                    return Look::End(InputOutcome::PromptStale, REPLY_WITHOUT_ENTER);
+                    return Look::End(InputOutcome::PromptStale, PROMPT_CLOSED);
                 }
-                if terminal.write_input(enter) {
-                    Look::End(InputOutcome::Delivered, "")
-                } else {
-                    Look::End(InputOutcome::TargetMissing, "")
+                match terminal.write_input_if_untouched(*typed, enter) {
+                    Some(_) => Look::End(InputOutcome::Delivered, ""),
+                    None if terminal.is_live() => Look::End(InputOutcome::PromptStale, SOMEBODY_TYPED),
+                    None => Look::End(InputOutcome::TargetMissing, ""),
                 }
             }
         }

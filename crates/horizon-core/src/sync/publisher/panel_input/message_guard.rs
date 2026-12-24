@@ -231,7 +231,7 @@ pub(super) fn refusal(
     };
     match checked {
         Ok(answer) => {
-            if matches!(part, Part::Enter | Part::Reply) {
+            if part == Part::Enter {
                 held.messages.note_enter(&key.0, now);
             }
             if let Some((stage, tail)) = next_stage(part, bytes, tail, answer) {

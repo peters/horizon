@@ -183,11 +183,13 @@ input.
   input (`SYNC-183`) waits in the same list. The list drains during active
   sessions and offline backoff and clears on a `Welcome.store_id` change; when
   an entry becomes due, the publisher checks again that the panel is still in
-  the live catalog with the same active `prompt_id` and a live terminal before
-  it writes `\r`, so a resolved or replaced prompt never receives a late Enter.
+  the live catalog with the same active `prompt_id`, that its terminal is live
+  and that no other input went to the terminal after the text, before it writes
+  `\r`. A resolved or replaced prompt never receives a late Enter, and a key at
+  the home or in the Terminal view of a device keeps the Enter out.
   Each entry gives one `InputStatus` when its wait ends: `Delivered` after the
-  Enter, `PromptStale` when the prompt closed first, and `TargetMissing` when
-  the terminal ended. A full list refuses the next text before it goes to the
+  Enter, `PromptStale` when the prompt closed or somebody typed first, and
+  `TargetMissing` when the terminal ended. A full list refuses the next text before it goes to the
   PTY, so no entry is dropped without a result.
   For an unhooked screen decision (`CONV-130`), the home creates an opaque
   ID and holds its own terminal generation and exact choices. It checks

@@ -870,9 +870,9 @@ pub(super) fn evaluate_panel_input(
                 if tail.is_some() && held_inputs.enters_full() {
                     return PanelInputEvaluation::refused(LIST_FULL_DETAIL.to_owned());
                 }
-                if t.write_input(head) {
+                if let Some(typed) = t.write_counted_input(head) {
                     if let (Some(tail), Some(prompt_id)) = (tail, pid) {
-                        delayed_submit = Some(DelayedEnter::for_reply(inp, prompt_id, t.clone(), tail, now));
+                        delayed_submit = Some(DelayedEnter::for_reply(inp, prompt_id, t.clone(), typed, tail, now));
                     }
                 } else {
                     oc = InputOutcome::TargetMissing;

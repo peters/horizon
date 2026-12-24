@@ -38,7 +38,7 @@ fn numbered(input_seq: u64, input: ClientInput) -> ClientInput {
     ClientInput { input_seq, ..input }
 }
 
-fn from_device(device_id: &str, input: ClientInput) -> ClientInput {
+pub(super) fn from_device(device_id: &str, input: ClientInput) -> ClientInput {
     ClientInput {
         device_id: device_id.into(),
         ..input
@@ -82,7 +82,8 @@ impl Home {
                 ..reply(input_seq)
             };
             let handle = self.terminal.sync_handle();
-            let entry = DelayedEnter::for_reply(&input, "prompt:other:1", handle, b"\r", self.now);
+            let typed = handle.input_count();
+            let entry = DelayedEnter::for_reply(&input, "prompt:other:1", handle, typed, b"\r", self.now);
             self.held.wait_for_enter(entry);
         }
     }

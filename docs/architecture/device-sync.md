@@ -2377,9 +2377,10 @@ Enter:
   most 64 entries (`panel_input/delayed_enter.rs`). A full list refuses the next
   text before the home types it. Before this decision, the list dropped its
   oldest entry without a sign, and a prompt reply was `Delivered` before its
-  Enter. Now a prompt reply also gets its result after its Enter. If its prompt
-  closed first, the result is `PromptStale`, and `detail` tells that the reply
-  stands in the input field.
+  Enter. Now a prompt reply also gets its result after its Enter. That Enter goes
+  out only while the same prompt is active and no other input went to the terminal
+  after the reply. In each other case the result is `PromptStale`, and `detail`
+  tells the reason and that the reply can stand in the input field.
 - The next inputs of the panel wait behind a text until its Enter is decided.
   Input from the Terminal view passes. The text then stays without its Enter,
   because a person types in the same field. Terminal-view input waits only during
@@ -3056,6 +3057,13 @@ and the scenario for one input in
   `sync_prompt_reply_reports_delivered_only_after_its_enter` and
   `pending_prompt_submit_drops_when_prompt_resolves_before_due` cover the prompt
   reply.
+- The Enter of a prompt reply:
+  `sync_reply_gets_its_enter_when_the_last_key_came_before_its_text` is the normal
+  case. `sync_reply_gets_no_enter_after_a_key_at_the_home` and
+  `sync_reply_gets_no_enter_after_a_key_of_another_device` press Esc between the
+  reply and its Enter.
+  `sync_message_does_not_join_a_reply_without_its_enter` shows that the home
+  refuses the next message while the reply stands in the field.
 - No proof: `sync_program_without_a_readable_field_gets_no_submitted_message`,
   `sync_text_that_the_field_would_not_show_as_it_is_goes_back_before_it_is_typed`
   and `sync_long_message_without_a_count_goes_back_before_it_is_typed` show that
