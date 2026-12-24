@@ -1,4 +1,4 @@
-//! The fade at the right edge of a code box that has more text to the right.
+//! The fade at the right edge of a box that has more text to the right.
 
 use egui::scroll_area::ScrollAreaOutput;
 use egui::{Color32, Rect, Ui, pos2};
@@ -8,12 +8,19 @@ use crate::theme;
 const FADE_WIDTH: f32 = 22.0;
 
 /// Paint the fade over the right edge of `area` while text continues there.
-pub(crate) fn paint_horizontal_overflow_cue<R>(ui: &Ui, area: &ScrollAreaOutput<R>, bg: Color32, zoom: f32) {
-    // egui reports the space that the area could use. The fade stays on the
-    // text, because a short text leaves the rest of that space to the
-    // widgets below the box.
+///
+/// `text_height` is the height of the text in view. The caller gives it,
+/// because `inner_rect` has the space that was left before the text. In the
+/// transcript no space is left, and that height is zero or negative.
+pub(crate) fn paint_horizontal_overflow_cue<R>(
+    ui: &Ui,
+    area: &ScrollAreaOutput<R>,
+    text_height: f32,
+    bg: Color32,
+    zoom: f32,
+) {
     let inner = area.inner_rect;
-    let bottom = inner.max.y.min(inner.min.y + area.content_size.y);
+    let bottom = inner.min.y + text_height;
     let scroll_x = area.state.clamped_offset().x;
     if area.content_size.x <= inner.width() + 1.0 || scroll_x + inner.width() >= area.content_size.x - 1.0 {
         return;

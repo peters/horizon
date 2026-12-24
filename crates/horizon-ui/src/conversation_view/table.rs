@@ -1,18 +1,21 @@
 //! Conversation table renderer with header styling, computed column widths, and horizontal scroll.
 
-use egui::scroll_area::ScrollSource;
+use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
 use egui::{Rect, ScrollArea, Sense, Stroke, Ui, Vec2, pos2};
 use horizon_conversation::{BlockId, Inline};
 
+use crate::overflow_cue::paint_horizontal_overflow_cue;
 use crate::theme;
 use crate::typeface::Weight;
 
 use super::ConversationAction;
 use super::cache::{
-    CachedTextGalley, LayoutInputs, LayoutKeyParams, TAG_TABLE_CELL, hash_inline_slice, weight_style_bits,
+    CachedTextGalley, LayoutInputs, LayoutKeyParams, TAG_TABLE_CELL, address_style_bits, hash_inline_slice,
+    weight_style_bits,
 };
+use super::code::configure_visible_scrollbar;
 use super::find::{FindPaint, HorizontalReveal};
-use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley_with_find_reveal};
+use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley_with_find_reveal, with_reply_addresses};
 use super::style::{ConversationMetrics, MAX_RENDER_TABLE_COLUMNS, muted_text};
 
 const MIN_COLUMN_WIDTH: f32 = 56.0;
@@ -60,7 +63,7 @@ pub fn render_table(
     let pad_y = metrics.table_cell_pad_y;
     let min_col = MIN_COLUMN_WIDTH * metrics.zoom;
 
-    let (galleys, col_widths) = lay_out_table(ui, head, rows, col_count, available_width, metrics, pool);
+    let (galleys, col_widths) = lay_out_table(ui, head, rows, col_count, available_width, metrics, pool, find_role);
     let TableGalleys {
         head: head_galleys,
         body: body_galleys,
@@ -71,8 +74,17 @@ pub fn render_table(
     ui.vertical(|ui| {
         ui.set_width(inner_width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        ScrollArea::horizontal()
+        let more_to_the_right = table_width > inner_width + 1.0;
+        if more_to_the_right {
+            configure_visible_scrollbar(ui, metrics.zoom);
+        }
+        let scroll_out = ScrollArea::horizontal()
             .id_salt(("conv_table_scroll", block_id.line(), node_index))
+            .scroll_bar_visibility(if more_to_the_right {
+                ScrollBarVisibility::AlwaysVisible
+            } else {
+                ScrollBarVisibility::VisibleWhenNeeded
+            })
             .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -123,6 +135,12 @@ pub fn render_table(
                     );
                 }
             });
+        let fade = if find_role == horizon_core::FindRole::Person {
+            ConversationMetrics::person_bubble_fill()
+        } else {
+            theme::PANEL_BG()
+        };
+        paint_horizontal_overflow_cue(ui, &scroll_out, scroll_out.content_size.y, fade, metrics.zoom);
     });
 }
 
@@ -133,6 +151,7 @@ fn head_font(metrics: &ConversationMetrics) -> egui::FontId {
 /// Shape the cells and choose the column widths. Text stays on one line while
 /// the table fits `available_width`. In a wider table only the wide columns
 /// wrap, all at the same width.
+#[allow(clippy::too_many_arguments)]
 fn lay_out_table(
     ui: &Ui,
     head: &[Vec<Inline>],
@@ -141,6 +160,7 @@ fn lay_out_table(
     available_width: f32,
     metrics: &ConversationMetrics,
     pool: &mut GalleyPool<'_>,
+    find_role: horizon_core::FindRole,
 ) -> (TableGalleys, Vec<f32>) {
     let pad = metrics.table_cell_pad_x * 2.0;
     let min_col = MIN_COLUMN_WIDTH * metrics.zoom;
@@ -155,10 +175,11 @@ fn lay_out_table(
     for col in 0..col_count {
         galleys
             .head
-            .push(shape_cell(ui, head, None, col, widest - pad, metrics, pool));
+            .push(shape_cell(ui, head, None, col, widest - pad, metrics, pool, find_role));
     }
     for row in rows {
-        let cells = (0..col_count).map(|col| shape_cell(ui, head, Some(row), col, widest - pad, metrics, pool));
+        let cells =
+            (0..col_count).map(|col| shape_cell(ui, head, Some(row), col, widest - pad, metrics, pool, find_role));
         galleys.body.push(cells.collect());
     }
 
@@ -166,14 +187,14 @@ fn lay_out_table(
     if let Some(wrap) = shared_wrap_width(&widths, available, min_wrap) {
         let wide: Vec<usize> = (0..col_count).filter(|col| widths[*col] > wrap).collect();
         for &col in &wide {
-            galleys.head[col] = shape_cell(ui, head, None, col, wrap - pad, metrics, pool);
+            galleys.head[col] = shape_cell(ui, head, None, col, wrap - pad, metrics, pool, find_role);
         }
         // A new row in the first pass moved these cells. Go row by row, so that
         // the new row is also last here and the rows above it stay in step.
         pool.align_reuse_to_last();
         for (cells, row) in galleys.body.iter_mut().zip(rows) {
             for &col in &wide {
-                cells[col] = shape_cell(ui, head, Some(row), col, wrap - pad, metrics, pool);
+                cells[col] = shape_cell(ui, head, Some(row), col, wrap - pad, metrics, pool, find_role);
             }
         }
         widths = text_widths(&galleys, col_count, pad, min_col);
@@ -183,6 +204,7 @@ fn lay_out_table(
 }
 
 /// Shape one cell of `row`, or of the head when `row` is `None`.
+#[allow(clippy::too_many_arguments)]
 fn shape_cell(
     ui: &Ui,
     head: &[Vec<Inline>],
@@ -191,6 +213,7 @@ fn shape_cell(
     wrap_width: f32,
     metrics: &ConversationMetrics,
     pool: &mut GalleyPool<'_>,
+    find_role: horizon_core::FindRole,
 ) -> CachedTextGalley {
     let cells = row.map_or(head, Vec::as_slice);
     let cell = cells.get(col).map_or(&[][..], Vec::as_slice);
@@ -216,10 +239,13 @@ fn shape_cell(
                 pixels_per_point: ui.ctx().pixels_per_point(),
                 indent: 0.0,
                 marker_width: 0.0,
-                style_flags: weight_style_bits(weight),
+                style_flags: weight_style_bits(weight) | address_style_bits(find_role, false),
             })
         },
-        || build_inlines_job(cell, &font, color, weight, line_height, wrap_width, metrics),
+        || {
+            let job = build_inlines_job(cell, &font, color, weight, line_height, wrap_width, metrics);
+            with_reply_addresses(job, cell, find_role, false)
+        },
     )
 }
 

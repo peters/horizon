@@ -463,7 +463,9 @@ fn show_prompt_code_box(ui: &mut Ui, id_salt: &str, code: &PermissionPromptCode,
                     let _ = paint_mono_galley(ui, rect.min, galley, theme::FG());
                 }
             });
-        paint_horizontal_overflow_cue(ui, &scroll_out, theme::BG(), 1.0);
+        // This box also scrolls down, so it can show less than the full text.
+        let text_height = scroll_out.content_size.y.min(scroll_out.inner_rect.height());
+        paint_horizontal_overflow_cue(ui, &scroll_out, text_height, theme::BG(), 1.0);
     });
 
     if code.truncated {

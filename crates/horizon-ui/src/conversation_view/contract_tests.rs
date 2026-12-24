@@ -1,3 +1,4 @@
+mod code_copy;
 mod code_scroll;
 mod status_line;
 mod tables;
