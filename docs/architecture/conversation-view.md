@@ -1096,8 +1096,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   item ends the group, also without a blank row, because Claude Code draws no
   blank row between code and text in a list. Do not apply the rule to an
   agent that colors all of its code: there, an uncolored row is text.
-  `tests/code_groups.rs` examines 40 blocks from the real program, text that
-  touches code, and colored sentences that must stay text.
+  Limit: two code blocks with one blank row between them are one block. Claude
+  Code draws the same rows for one block with an empty row in its code. A
+  sentence between the blocks keeps them apart.
+  `tests/code_groups.rs` examines this limit, 40 blocks from the real program,
+  text that touches code, and colored sentences that must stay text.
 - The column of a rule decides if it is content (`CONV-235`). The programs
   draw their rules, the borders of the input box and the empty prompt from
   the left edge. Two or more spaces before the row put it in the text column.
@@ -1320,6 +1323,22 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   can now see that the box holds text and refuses a message that would go behind
   it. Limit: a terminal without background colors has no shaded box and gives no
   proof, so the exact text of the box stays unknown there.
+- **The wrapped status rows below a drawn input box (`CONV-303`).** With a
+  background color that it does not know, for example in `tmux`, Codex 0.180.0
+  draws a rule above and below its input box, not a shaded box. The status line
+  below the box also wraps while the box is empty. At 50 columns it has three
+  rows and a hint row, and a row such as `  · /home/sample/garden/` does not
+  read as a status line. The reader then found no box, and the rows became a
+  code block below the reply. Now the place of the rows is the proof, not their
+  words: from one to six indented rows are the last rows of the screen, and they
+  stand directly below the lower rule of the box. The two rules of the box start
+  at the left edge and have the same width, and the box starts with `›`. A
+  reply stands above the box and Codex indents a rule in a reply, so no row of a
+  reply has this place. Without the box, and with an empty row below it, the
+  rows are read by the rule for one row, as before. An open question, list or
+  screen in these rows is not a status line: the reader examines them with the
+  same rules as a question without a box, and then does not remove them. A
+  shaded box keeps the proof of `CONV-192`.
 - **A long command in an Agy answer (`CONV-180`).** The label of the answer
   that permits a command again contains the command and can use more than one
   row. The reader joined `ls` and `-v` without a space. In a command, a row
@@ -5291,6 +5310,16 @@ and two rows of plain text. The last four give no proof, so the field stays
 unknown. Also run
 `cargo nextest run -p horizon-core -- wrapped_codex_status_line`. In each of the
 three windows, Horizon refuses a message while the box holds text.
+
+For `CONV-303`, run
+`cargo nextest run -p horizon-conversation --test codex_ruled_box_status`.
+Status lines of one to four rows, with and without a hint row, with
+`Persistent` and with warnings, at 40, 50, 80 and 100 columns, while Codex is
+idle and while it works, give the same chat as the box without rows below it.
+The text of the box is readable. Boundary cases: a reply whose last row looks
+like a status row, above the box and without a box, and a reply with two rules
+keep all of their text. A question, a model list and a `[y/N]` row directly
+below the box stay an open question.
 
 For `CONV-190`, run `cargo nextest run -p horizon-conversation -- agy_covered`
 and `cargo nextest run -p horizon-ui -- conversation_jump_tests::covered`. A

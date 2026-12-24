@@ -4260,6 +4260,21 @@ board for the run before and the run after.
   7. Make the panel 60 columns wide. Do steps 5 and 6 again.
      Result: the results are the same.
 
+- **CV-303** Check the wrapped status rows below a drawn input box (`CONV-303`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_ruled_box_status`.
+     Result: all tests pass.
+  2. In an isolated test panel of 100 columns, start `tmux` and then Codex in
+     a folder with a path of 40 characters or more. Look at **Terminal**.
+     Result: the input box has a rule above it and a rule below it.
+  3. Ask for a reply of one sentence. Look at **Conversation** while Codex
+     works and after it.
+     Result: the chat has no part of the status rows.
+  4. Make the panel 80, 50 and 40 columns wide. Do step 3 at each width.
+     Result: the status line wraps in the narrow panel. The chat has no part of
+     it, and it has no code block below the reply.
+  5. Ask for a reply whose last row is `Ready · 5 windows`.
+     Result: the chat has that row.
+
 - **CV-190** Check the text above a tall Agy form (`CONV-190`).
   1. Run `cargo nextest run --locked -p horizon-ui -- conversation_jump_tests::covered`.
      Result: all tests pass. Each `JUMPS|` line shows a count of 0.

@@ -102,19 +102,21 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
             }
         }
         AgentKind::Codex => {
-            if let Some((rel_start, overlay)) =
-                parse_codex_agent_overlay(tail).or_else(|| codex_screens::open_screen(tail))
-            {
-                return Some((tail_start + rel_start, overlay));
-            }
-            if let Some((rel_start, prompt)) = parse_codex_permission(tail, term_tail) {
-                return Some((tail_start + rel_start, prompt));
-            }
+            return codex_prompt(tail, term_tail).map(|(rel_start, prompt)| (tail_start + rel_start, prompt));
         }
         AgentKind::OpenCode | AgentKind::Agy | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => {}
     }
 
     detect_unknown_prompt_tail(tail).map(|(rel_start, prompt)| (tail_start + rel_start, prompt))
+}
+
+/// The question, the list or the screen that Codex has open in these rows.
+#[must_use]
+pub(crate) fn codex_prompt(tail: &[String], term_tail: &[TerminalLine]) -> Option<(usize, PermissionPrompt)> {
+    parse_codex_agent_overlay(tail)
+        .or_else(|| codex_screens::open_screen(tail))
+        .or_else(|| parse_codex_permission(tail, term_tail))
+        .or_else(|| detect_unknown_prompt_tail(tail))
 }
 
 /// Whether `lines[idx]` is a cursor-prefixed numbered option or expandable menu
