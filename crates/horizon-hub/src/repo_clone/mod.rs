@@ -640,7 +640,7 @@ pub(crate) fn flush_pending_cancels_for_node(st: &mut HubState, node_id: &str) {
             break;
         }
     }
-    remaining.extend(st.repo_clones.pending_cancels.drain(..));
+    remaining.append(&mut st.repo_clones.pending_cancels);
     st.repo_clones.pending_cancels = remaining;
 }
 

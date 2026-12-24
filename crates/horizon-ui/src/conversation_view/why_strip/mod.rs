@@ -460,7 +460,7 @@ impl WhyStripState {
             .pointer_interactive
             .then(|| primary_release_local_pos(ui))
             .flatten();
-        outcome.press_in_why_ui = press_pos.is_some_and(&in_why_ui);
+        outcome.press_in_why_ui = press_pos.is_some_and(in_why_ui);
         outcome.pointer_click_in_why_ui = outcome.press_in_why_ui || release_pos.is_some_and(in_why_ui);
         outcome.strip_has_focus = response.has_focus();
         outcome

@@ -84,10 +84,8 @@ fn is_clock_time_token(s: &str) -> bool {
     let suffix = &rest[2..];
     if suffix.is_empty() {
         hour <= 23
-    } else if suffix.eq_ignore_ascii_case(" am") || suffix.eq_ignore_ascii_case(" pm") {
-        (1..=12).contains(&hour)
     } else {
-        false
+        (suffix.eq_ignore_ascii_case(" am") || suffix.eq_ignore_ascii_case(" pm")) && (1..=12).contains(&hour)
     }
 }
 

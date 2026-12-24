@@ -266,13 +266,10 @@ fn collect_dir_entries(
             continue;
         }
         let Ok(file_type) = entry.file_type() else { continue };
-        let is_allowed_dir = if file_type.is_dir() {
-            true
-        } else if file_type.is_symlink() {
-            std::fs::canonicalize(entry.path()).is_ok_and(|target| target.starts_with(canon_home) && target.is_dir())
-        } else {
-            false
-        };
+        let is_allowed_dir = file_type.is_dir()
+            || (file_type.is_symlink()
+                && std::fs::canonicalize(entry.path())
+                    .is_ok_and(|target| target.starts_with(canon_home) && target.is_dir()));
         if !is_allowed_dir {
             continue;
         }

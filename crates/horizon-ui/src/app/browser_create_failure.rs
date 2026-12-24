@@ -22,8 +22,8 @@ pub(super) fn terminal_create_failure(
 ) -> Option<(&'static str, &'static str)> {
     match &browser.status {
         BrowserStatus::Starting | BrowserStatus::Ready => None,
-        BrowserStatus::Error { .. } | BrowserStatus::Stopped { .. } => Some(browser.remote_failure().map_or_else(
-            || match &browser.status {
+        BrowserStatus::Error { .. } | BrowserStatus::Stopped { .. } => Some(browser.remote_failure().map_or(
+            match &browser.status {
                 BrowserStatus::Error { .. } => (
                     "backend_start_failed",
                     "the selected browser backend did not start; inspect the local logs",

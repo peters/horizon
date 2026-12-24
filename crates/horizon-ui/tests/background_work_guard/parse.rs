@@ -115,10 +115,8 @@ fn predicate_needs_test(predicate: &[TokenTree]) -> bool {
             let parts = predicate_parts(group.stream());
             if name == "all" {
                 parts.iter().any(|part| predicate_needs_test(part))
-            } else if name == "any" {
-                !parts.is_empty() && parts.iter().all(|part| predicate_needs_test(part))
             } else {
-                false
+                name == "any" && !parts.is_empty() && parts.iter().all(|part| predicate_needs_test(part))
             }
         }
         _ => false,
