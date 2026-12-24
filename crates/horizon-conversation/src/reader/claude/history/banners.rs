@@ -32,6 +32,7 @@
 //! `/compact`, and `model_info` all consult the same position classification.
 
 use crate::reader::claude::answered_plan::{self, AnsweredPlans};
+use crate::reader::claude::plan_file_line::{self, PlanFileLines};
 use crate::reader::common::{LocalCommandEcho, classify_local_command_echo, is_banner_line, parse_status, trim_spaces};
 use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
@@ -125,9 +126,17 @@ pub(crate) struct ClaudeHistoryPrepass {
     pub starts_with_local_command_echo: bool,
     /// Rows of answered plan forms, which this prepass cleared.
     pub answered_plans: AnsweredPlans,
+    /// Rows with the path of a plan file, which this prepass cleared.
+    plan_file_lines: PlanFileLines,
 }
 
 impl ClaudeHistoryPrepass {
+    /// Whether a row is a part of a form that this prepass cleared.
+    #[must_use]
+    pub(crate) fn hides_form_row(&self, idx: usize) -> bool {
+        self.answered_plans.removed(idx) || self.plan_file_lines.removed(idx)
+    }
+
     /// Stop the startup banner scan at markers that only the prepass can prove.
     pub(crate) fn first_body_marker(&self) -> Option<usize> {
         self.compacted_divider_indices
@@ -191,6 +200,7 @@ pub(crate) fn preprocess_claude_history(
     body_end: usize,
 ) -> ClaudeHistoryPrepass {
     let answered_plans = answered_plan::strip(&mut plain_slice[..body_end]);
+    let plan_file_lines = plan_file_line::strip(&mut plain_slice[..body_end], terminal_slice);
     let stripped = strip_claude_banners_and_notices(plain_slice, terminal_slice, positions, body_end);
     let overridden_fence_start = positions.overridden_fence_start_before(body_end);
 
@@ -291,6 +301,7 @@ pub(crate) fn preprocess_claude_history(
         pending_start_notice_start,
         starts_with_local_command_echo,
         answered_plans,
+        plan_file_lines,
     }
 }
 

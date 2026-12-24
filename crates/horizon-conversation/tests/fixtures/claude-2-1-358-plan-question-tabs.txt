@@ -1,0 +1,20 @@
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mWrite one short sentence about garden badges, then call the AskUserQuestion tool once with two [39m
+[48;2;50;50;50m  [38;2;255;255;255mquestions: badge color (Green, Blue) and badge shapes as multi-select (Round, Square). After my [39m
+[48;2;50;50;50m  [38;2;255;255;255manswers, reply only with the word Thanks. Write no plan and read no files.[39m
+
+[48;2;50;50;50m[38;2;255;255;255m[49m●[39m Garden badges are a cheerful way to label plants and celebrate a gardener's achievements.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  [38;2;168;168;168mPlanning: ]8;id=plan01;file:///home/garden/.claude/plans/write-one-short-sentence-hazy-kay-of-00000000-1111-4222-8333-444444444444.md\/home/garden/.claude/plans/write-one-short-sentence-hazy-kay-of-00000000-1111-4222-833[39m]8;;\
+[38;2;168;168;168m  ]8;id=plan01;file:///home/garden/.claude/plans/write-one-short-sentence-hazy-kay-of-00000000-1111-4222-8333-444444444444.md\3-444444444444.md[39m]8;;\
+
+  [1mAsk [7m Badge color [0m  Badge shapes   Submit
+
+  Which color should the garden badge be?
+  [38;2;177;185;249m❯ [38;2;168;168;168m1. [38;2;177;185;249mGreen[39m
+       [38;2;168;168;168mA green garden badge[39m
+    [38;2;168;168;168m2. [39mBlue
+       [38;2;168;168;168mA blue garden badge[39m
+    [38;2;168;168;168m3. Type something else[39m
+
+  [38;2;168;168;168m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel[39m

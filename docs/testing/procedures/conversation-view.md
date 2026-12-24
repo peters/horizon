@@ -4125,6 +4125,26 @@ board for the run before and the run after.
      Result: your message has only your text, and the plan has a tool row with
      the name `Approved Claude's plan`.
 
+- **CV-194** Check the message above a question in plan mode (`CONV-193`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_plan_file_line`.
+     Result: all tests pass.
+  2. In an isolated test panel of 100 columns and 40 rows, start Claude Code in
+     plan mode. Ask it to ask you one question with two options before it
+     writes the plan.
+     Result: the question is open. The terminal shows a row that starts with
+     `Planning:` above the question.
+  3. Look at Conversation.
+     Result: your message has only your text. No block shows the path of the
+     plan file. The question card shows the two options.
+  4. Make the panel 40 columns wide.
+     Result: the path has more than one row in the terminal. Conversation does
+     not show a part of it.
+  5. Make the panel 60 columns wide and 10 rows high. Ask for a new question,
+     and answer it in the terminal.
+     Result: no message in Conversation shows a part of the path.
+  6. Send a message that starts with `Planning: notes.md`.
+     Result: Conversation shows the full message.
+
 - **CV-185** Check the notice of a long background command (`CONV-185`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test program_notices`.
      Result: all tests pass.

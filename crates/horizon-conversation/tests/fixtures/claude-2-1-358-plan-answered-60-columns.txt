@@ -1,0 +1,13 @@
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mAsk me one question with the AskUserQuestion tool: badge [39m
+[48;2;50;50;50m  [38;2;255;255;255mcolor, Green or Blue or Red or Yellow. After my answer, [39m
+[48;2;50;50;50m  [38;2;255;255;255mreply only with the word Thanks. Write no plan and read [39m
+[48;2;50;50;50m  [38;2;255;255;255mno files.[39m
+
+[48;2;50;50;50m[49m────────────────────────────────────────────────────────────
+  [38;2;168;168;168mPlanning:[39m
+[38;2;168;168;168m  ]8;id=plan01;file:///home/garden/.claude/plans/ask-me-one-question-structured-pudding-of-00000000-1111-4222-8333-444444444444.md\/home/garden/.claude/plans/ask-me-one-question-structure[39m]8;;\
+
+[38;2;168;168;168m● [39mAnswered Claude's questions:
+  [38;2;168;168;168m⎿  · Which color should the badge be? → Green[39m
+
+[38;2;255;255;255m● [39mThanks

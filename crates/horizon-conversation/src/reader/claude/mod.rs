@@ -13,6 +13,7 @@ mod marker;
 mod notice_span;
 mod palette;
 mod pending;
+mod plan_file_line;
 mod question;
 mod tool_paint;
 mod waiting_row;
@@ -938,7 +939,7 @@ fn scan_claude_body_lines(
         {
             pending_background_notice_idx.get_or_insert(idx);
         }
-        if ctx.prepass.answered_plans.removed(idx) || state.compacted_path.skips(terminal_line) {
+        if ctx.prepass.hides_form_row(idx) || state.compacted_path.skips(terminal_line) {
             idx += 1;
             continue;
         }

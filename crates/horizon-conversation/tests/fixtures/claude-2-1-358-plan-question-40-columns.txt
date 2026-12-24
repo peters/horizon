@@ -1,0 +1,25 @@
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mI want a small badge for my garden [39m
+[48;2;50;50;50m  [38;2;255;255;255mshed. First ask me one question with [39m
+[48;2;50;50;50m  [38;2;255;255;255mthe AskUserQuestion tool: which [39m
+[48;2;50;50;50m  [38;2;255;255;255mcolor, Green or Blue. Do nothing else[39m
+[48;2;50;50;50m  [38;2;255;255;255mbefore the answer. Do not read [39m
+[48;2;50;50;50m  [38;2;255;255;255mfiles.[39m
+
+[48;2;50;50;50m[49m────────────────────────────────────────
+  [38;2;168;168;168mPlanning: ]8;id=plan01;file:///home/garden/.claude/plans/i-want-a-small-swift-globe-of-00000000-1111-4222-8333-444444444444.md\/home/garden/.claude/plans[39m]8;;\
+  [38;2;168;168;168m]8;id=plan01;file:///home/garden/.claude/plans/i-want-a-small-swift-globe-of-00000000-1111-4222-8333-444444444444.md\/i-want-a-small-swift-globe-of-00000[39m]8;;\
+  [38;2;168;168;168m]8;id=plan01;file:///home/garden/.claude/plans/i-want-a-small-swift-globe-of-00000000-1111-4222-8333-444444444444.md\000-1111-4222-8333-444444444444.md[39m]8;;\
+
+  [1mAsk [0m[38;2;168;168;168m· [39mBadge color
+
+  [2m│ [0mWhich color should the garden shed
+  [2m│ [0mbadge be?
+  [38;2;177;185;249m❯ [38;2;168;168;168m1. [38;2;177;185;249mGreen[39m
+       [38;2;168;168;168mA green badge for the garden[39m
+       [38;2;168;168;168mshed.[39m
+    [38;2;168;168;168m2. [39mBlue
+       [38;2;168;168;168mA blue badge for the garden[39m
+       [38;2;168;168;168mshed.[39m
+    [38;2;168;168;168m3. Type something else[39m
+
+  [38;2;168;168;168menter to select · esc to cancel[39m

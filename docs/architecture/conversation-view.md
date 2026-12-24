@@ -2443,6 +2443,21 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   row, because an answer can still come. The limits: a page or a scrollback
   that starts below the heading of the form gives no proof, so these rows stay
   text. The heading is the English text of Claude Code 2.1.357.
+- **The path of the plan file is not conversation text
+  (`reader/claude/plan_file_line.rs`, `CONV-193`).** In plan mode, Claude Code
+  draws a rule and the row `Planning: <path>` above the tabs of a question form.
+  The card of the question starts below this row. The reader joined the row to
+  the message or to the reply above the form. When the form is taller than the
+  panel, the row also goes to the scrollback and stays there after the answer.
+  The reader now removes the label and the rows of the wrapped path before it
+  looks for turns, so one rule covers both cases. The proof is a solid rule in
+  the first column, the label directly below it with an indent of two, and
+  muted text in all cells of the row. The path ends at `.md` or at the first
+  row that is empty or is not muted. A person can thus write `Planning:` at the
+  start of a row, because the text of a message is not muted and has no rule in
+  the first column. The limits: text without cell styles gives no proof. A page
+  or a scrollback that starts below the rule gives no proof. In these cases the
+  rows stay text. The label is the English text of Claude Code 2.1.358.
 - **The row before a dialog is status (`reader/claude/waiting_row.rs`,
   `CONV-149`).** Before a dialog opens, a muted row such as
   `Waiting for permission…` replaces the live status row for some frames. The
@@ -4719,6 +4734,21 @@ directly below the message. The boundary cases are
 `a_reply_that_quotes_the_form_stays_complete`.
 `a_later_answer_gives_the_same_document_as_a_full_read` compares the
 incremental read and the paged read after each row.
+
+For `CONV-193`, run
+`cargo nextest run -p horizon-conversation --test claude_plan_file_line`. The
+tests read recorded screens of Claude Code 2.1.358 at 150, 100, 60 and 40
+columns, with the form open and after the answer.
+`the_plan_path_is_in_no_block` compares each screen with the same screen
+without the rows of the path.
+`the_message_above_the_form_has_only_its_own_text` compares the message with
+the same message without a form. The boundary cases are
+`a_message_that_starts_with_the_label_stays_complete`,
+`a_row_with_the_paint_of_a_message_below_a_rule_stays`,
+`a_reply_that_quotes_the_rows_stays_complete` and
+`only_the_rows_of_the_path_are_removed`.
+`incremental_and_paged_reads_agree_after_each_row` compares the incremental
+read and the paged read with the full read.
 
 For `CONV-149`, run
 `cargo nextest run -p horizon-conversation --test claude_marker_paint`. The
