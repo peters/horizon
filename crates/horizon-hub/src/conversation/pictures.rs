@@ -29,9 +29,10 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     CONVERSATION_PICTURE_MAX_BYTES, CONVERSATION_PICTURE_MAX_BYTES_PER_SEC_PER_DEVICE, CONVERSATION_PICTURE_MAX_CHUNKS,
     CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE, CONVERSATION_PICTURE_MAX_REQUESTS_PER_WINDOW,
-    CONVERSATION_PICTURE_RATE_WINDOW_SECS, CONVERSATION_PICTURE_REQUEST_TIMEOUT_SECS, ConversationPictureCancel,
-    ConversationPictureChunk, ConversationPictureOutcome, ConversationPictureRequest, EnvelopePayload,
-    conversation_picture_error_chunk, has_conversation_pictures_capabilities,
+    CONVERSATION_PICTURE_RATE_WINDOW_SECS, CONVERSATION_PICTURE_RELAY_IDLE_TIMEOUT_SECS,
+    CONVERSATION_PICTURE_RELAY_TOTAL_TIMEOUT_SECS, ConversationPictureCancel, ConversationPictureChunk,
+    ConversationPictureOutcome, ConversationPictureRequest, EnvelopePayload, conversation_picture_error_chunk,
+    has_conversation_pictures_capabilities,
 };
 
 use super::picture_outbound::MAX_PICTURE_TERMINAL_ERRORS_PER_SESSION;
@@ -51,6 +52,7 @@ struct ActivePictureRelay {
     expected_seq: u32,
     bytes_relayed: usize,
     started_at: Instant,
+    last_part_at: Instant,
 }
 
 struct PendingPictureCancel {
@@ -445,6 +447,7 @@ pub(crate) fn handle_conversation_picture_request(
             expected_seq: 0,
             bytes_relayed: 0,
             started_at: now,
+            last_part_at: now,
         },
     );
     true
@@ -525,6 +528,13 @@ pub(crate) fn handle_conversation_picture_chunk(
     {
         end_relay_with_error(st, relay_id, ConversationPictureOutcome::Busy, true);
         return true;
+    }
+
+    // The relays of one home share its connection, so a relay behind this one still makes progress.
+    for relay in st.conversations.pictures.by_relay_id.values_mut() {
+        if relay.node_id == node_id {
+            relay.last_part_at = now;
+        }
     }
 
     let is_last = chunk.last;
@@ -684,14 +694,21 @@ pub(crate) fn on_device_revoked_pictures(st: &mut HubState, dev_id: &str) {
     st.conversations.pictures.remove_device_buckets(dev_id);
 }
 
+/// End each relay whose home sent no accepted part within the idle limit, and each relay that is
+/// not complete within the total limit. Both limits are longer than those of the away device.
 pub(crate) fn sweep_expired_picture_relays(st: &mut HubState, now: Instant) {
-    let timeout = Duration::from_secs(CONVERSATION_PICTURE_REQUEST_TIMEOUT_SECS);
+    let idle = Duration::from_secs(CONVERSATION_PICTURE_RELAY_IDLE_TIMEOUT_SECS);
+    let total = Duration::from_secs(CONVERSATION_PICTURE_RELAY_TOTAL_TIMEOUT_SECS);
     let expired: Vec<u64> = st
         .conversations
         .pictures
         .by_relay_id
         .iter()
-        .filter_map(|(&id, r)| (now.saturating_duration_since(r.started_at) >= timeout).then_some(id))
+        .filter_map(|(&id, r)| {
+            (now.saturating_duration_since(r.last_part_at) >= idle
+                || now.saturating_duration_since(r.started_at) >= total)
+                .then_some(id)
+        })
         .collect();
     for id in expired {
         end_relay_with_error(st, id, ConversationPictureOutcome::Busy, true);
@@ -700,6 +717,8 @@ pub(crate) fn sweep_expired_picture_relays(st: &mut HubState, now: Instant) {
 
 #[cfg(test)]
 mod tests {
+    mod limits;
+
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
@@ -838,42 +857,6 @@ mod tests {
                 _ => None,
             })
             .collect()
-    }
-
-    #[test]
-    fn sweep_expired_picture_relays_cancels_home_frees_slot_and_sends_busy() {
-        let (_dir, mut st, _np, _ap) = make_hub_state();
-        let t0 = Instant::now();
-        assert!(handle_conversation_picture_request(&mut st, 2, req(10), t0));
-        assert_eq!(st.conversations.pictures.active_relay_count(), 1);
-        assert_eq!(st.conversations.pictures.device_in_flight("away-dev"), 1);
-        st.sessions.get_mut(&1).expect("node").control_queue.clear();
-
-        // 14 s: still active.
-        sweep_expired_picture_relays(
-            &mut st,
-            t0 + Duration::from_secs(CONVERSATION_PICTURE_REQUEST_TIMEOUT_SECS - 1),
-        );
-        assert_eq!(st.conversations.pictures.active_relay_count(), 1);
-
-        // 15 s: evicted, home gets cancel, away gets guaranteed Busy.
-        sweep_expired_picture_relays(
-            &mut st,
-            t0 + Duration::from_secs(CONVERSATION_PICTURE_REQUEST_TIMEOUT_SECS),
-        );
-        assert_eq!(st.conversations.pictures.active_relay_count(), 0);
-        assert_eq!(st.conversations.pictures.device_in_flight("away-dev"), 0);
-        assert!(matches!(
-            st.sessions.get(&1).expect("node").control_queue.front(),
-            Some(SyncEnvelope {
-                payload: Some(EnvelopePayload::ConversationPictureCancel(c))
-            }) if c.panel_id == "panel-1"
-        ));
-        let chunks = drain_away_chunks(&mut st);
-        assert_eq!(chunks.len(), 1);
-        assert_eq!(chunks[0].request_id, 10);
-        assert_eq!(chunks[0].outcome, ConversationPictureOutcome::Busy as i32);
-        assert!(chunks[0].last);
     }
 
     #[test]

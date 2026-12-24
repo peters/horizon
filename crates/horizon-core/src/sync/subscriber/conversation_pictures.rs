@@ -15,7 +15,11 @@
 //! - In-flight wire requests per subscriber: [`CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE`]
 //!   (`4`), bounding chunk assembly RAM to `4 * 1_572_864` bytes (`6 MiB`).
 //! - Queued outbound picture frames (requests and cancels): [`MAX_OUTBOUND_PICTURE_FRAMES`] (`64`).
-//! - Per-request timeout on the away side: [`CONVERSATION_PICTURE_REQUEST_TIMEOUT`] (`20 s`).
+//! - Idle limit on the away side: [`CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT`] (`100 s`) without an
+//!   accepted part. An accepted part of any picture starts it again for each waiting request,
+//!   because the parts of all pictures arrive one after the other on the same connection.
+//! - Total limit on the away side: [`CONVERSATION_PICTURE_CLIENT_TOTAL_TIMEOUT`] (`20 min`) from the
+//!   request. No part moves it, so a peer that sends small parts cannot hold a request forever.
 //! - Per-chunk bounds (re-checked on untrusted input): `seq < CONVERSATION_PICTURE_MAX_CHUNKS`
 //!   (`6`), `data.len() <= CONVERSATION_PICTURE_CHUNK_BYTES` (`262_144`),
 //!   `1..=CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864`), `original_size` within
@@ -33,7 +37,7 @@
 //! | In-flight request | Session disconnects or reconnects | `connected` / `disconnected` bumps `session_epoch`, clears `outbound`, aborts all with `Aborted(Disconnected)` |
 //! | In-flight request | Panel unsubscribes (`set_desired` drops it) | `on_panel_unsubscribed` queues cancel and aborts with `Aborted(Unsubscribed)` |
 //! | In-flight request | Panel `stream_epoch` changes or enters `Fallback` | `on_panel_epoch_changed` / `on_panel_fallback` queues cancel and aborts with `Aborted(PanelReset)` |
-//! | In-flight request | No terminal chunk arrives within `CONVERSATION_PICTURE_REQUEST_TIMEOUT` | `expire_timed_out` queues cancel and aborts with `Aborted(TimedOut)` |
+//! | In-flight request | No part of any picture is accepted within `CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT`, or the picture is not complete within `CONVERSATION_PICTURE_CLIENT_TOTAL_TIMEOUT` | `expire_timed_out` queues cancel and aborts with `Aborted(TimedOut)` |
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -41,7 +45,8 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CONVERSATION_PICTURE_CHUNK_BYTES, CONVERSATION_PICTURE_MAX_BYTES, CONVERSATION_PICTURE_MAX_CHUNKS,
+    CONVERSATION_PICTURE_CHUNK_BYTES, CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT_SECS,
+    CONVERSATION_PICTURE_CLIENT_TOTAL_TIMEOUT_SECS, CONVERSATION_PICTURE_MAX_BYTES, CONVERSATION_PICTURE_MAX_CHUNKS,
     CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE, CONVERSATION_PICTURE_MAX_ORIGINAL_PIXELS,
     CONVERSATION_PICTURE_MAX_ORIGINAL_SIDE, CONVERSATION_PICTURE_MAX_SIDE, ConversationPictureCancel,
     ConversationPictureChunk, ConversationPictureFormat, ConversationPictureOutcome, ConversationPictureRequest,
@@ -71,9 +76,14 @@ pub enum ConversationPictureRequestRefusal {
     StreamNotReady,
 }
 
-/// Maximum time an away subscriber waits for a single picture response before aborting and
-/// sending `ConversationPictureCancel` (slightly above the hub's 15 s relay timeout).
-pub const CONVERSATION_PICTURE_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// Maximum time without an accepted picture part before an away subscriber aborts a waiting
+/// request and sends `ConversationPictureCancel`. The limit of the hub is longer.
+pub const CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT: Duration =
+    Duration::from_secs(CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT_SECS);
+
+/// Maximum time from a picture request to its last part, also while parts arrive.
+pub const CONVERSATION_PICTURE_CLIENT_TOTAL_TIMEOUT: Duration =
+    Duration::from_secs(CONVERSATION_PICTURE_CLIENT_TOTAL_TIMEOUT_SECS);
 
 /// Parameters for requesting one conversation picture embed by document identity (never a path).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +134,7 @@ struct PendingPictureAssembly {
     panel_id: String,
     stream_epoch: u64,
     requested_at: Instant,
+    last_part_at: Instant,
     expected_seq: u32,
     total_bytes: Option<u32>,
     original_size: Option<[u32; 2]>,
@@ -135,6 +146,12 @@ struct PendingPictureAssembly {
 }
 
 impl PendingPictureAssembly {
+    /// The earlier end of the idle limit and the total limit.
+    fn deadline(&self) -> Instant {
+        (self.last_part_at + CONVERSATION_PICTURE_CLIENT_IDLE_TIMEOUT)
+            .min(self.requested_at + CONVERSATION_PICTURE_CLIENT_TOTAL_TIMEOUT)
+    }
+
     fn finish(self, request_id: u64, result: ConversationPictureResult) {
         let _ = self.reply_tx.send(ConversationPictureDelivery {
             request_id,
@@ -180,20 +197,13 @@ impl ConversationPictureSubState {
     }
 
     pub(super) fn has_pending_work(&self, now: Instant) -> bool {
-        (self.supported && !self.outbound.is_empty())
-            || self
-                .in_flight
-                .values()
-                .any(|p| now.saturating_duration_since(p.requested_at) >= CONVERSATION_PICTURE_REQUEST_TIMEOUT)
+        (self.supported && !self.outbound.is_empty()) || self.in_flight.values().any(|p| now >= p.deadline())
     }
 
     pub(super) fn next_timeout_wait(&self, now: Instant) -> Option<Duration> {
         self.in_flight
             .values()
-            .map(|p| {
-                let deadline = p.requested_at + CONVERSATION_PICTURE_REQUEST_TIMEOUT;
-                deadline.saturating_duration_since(now)
-            })
+            .map(|p| p.deadline().saturating_duration_since(now))
             .min()
     }
 
@@ -235,10 +245,7 @@ impl ConversationPictureSubState {
     }
 
     pub(super) fn expire_timed_out(&mut self, now: Instant) {
-        self.abort_matching(
-            |p| now.saturating_duration_since(p.requested_at) >= CONVERSATION_PICTURE_REQUEST_TIMEOUT,
-            ConversationPictureAbortReason::TimedOut,
-        );
+        self.abort_matching(|p| now >= p.deadline(), ConversationPictureAbortReason::TimedOut);
     }
 
     pub(super) fn try_request(
@@ -274,6 +281,7 @@ impl ConversationPictureSubState {
                 panel_id: req.panel_id.clone(),
                 stream_epoch: req.stream_epoch,
                 requested_at: now,
+                last_part_at: now,
                 expected_seq: 0,
                 total_bytes: None,
                 original_size: None,
@@ -338,7 +346,7 @@ impl ConversationPictureSubState {
     }
 
     /// Single acceptor for inbound `ConversationPictureChunk` frames.
-    pub(super) fn apply_chunk(&mut self, chunk: &ConversationPictureChunk) {
+    pub(super) fn apply_chunk(&mut self, chunk: &ConversationPictureChunk, now: Instant) {
         let req_id = chunk.request_id;
         let Some(pending) = self.in_flight.get_mut(&req_id) else {
             return;
@@ -369,6 +377,11 @@ impl ConversationPictureSubState {
                 self.notify_capacity_waiters();
             }
             return;
+        }
+
+        // The pictures share one connection, so a request behind this one still makes progress.
+        for waiting in self.in_flight.values_mut() {
+            waiting.last_part_at = now;
         }
 
         if chunk.last

@@ -622,6 +622,9 @@ validation and limits for `ConversationPictureRequest` (field `96`),
   `TooLarge`, `NotAPicture`, `NotAllowed`, or `Busy`. `Unspecified` is rejected.
   Error chunks must have `last = true`, empty `data`, `seq = 0`, and zeroed
   size and format fields.
+- **Time limits.** The four time limits of a picture are constants of this crate.
+  An assertion at compile time keeps the two limits of the hub longer than those of
+  the away device (`SYNC-201`).
 - **Not guaranteed.** Protocol validation does not verify that encoded bytes
   decode cleanly; the receiver validates and decodes bytes on a worker thread.
 

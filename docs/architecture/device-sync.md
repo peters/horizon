@@ -3411,6 +3411,59 @@ older client nothing.
 - An away desktop shows `remote panel closed` for `TargetMissing`, also when the
   panel is still open.
 
+### 48. A picture ends after silence, not after a fixed short time (`SYNC-201`)
+
+An away device ended each picture request 20 seconds after it sent the request,
+and the hub ended its relay after 15 seconds. The parts that arrived in that time
+did not change the limits. A conversation picture has up to 1.5 MiB in six parts,
+so a link below about 840 kbit/s cannot send the largest one in 15 seconds. The
+away device then showed the placeholder, asked again and received the same first
+parts again. The picture did not arrive, and each new request used the link.
+
+**Decision.** Each side has two limits. The constants are in
+`crates/horizon-sync-protocol/src/conversation/pictures.rs`:
+
+| Limit | Away device | Hub |
+|---|---|---|
+| Idle limit: the time without an accepted part | 100 seconds | 120 seconds |
+| Total limit: the time from the request | 20 minutes | 21 minutes |
+
+- **The idle limit** starts again at each accepted part. One part has up to 256
+  KiB. At 24 kbit/s, it takes about 88 seconds.
+- **The parts of all pictures share one connection** and arrive one after the
+  other. A request can thus wait behind the parts of another picture. On the away
+  device, an accepted part starts the idle limit again for each request that
+  waits. At the hub, it does so for each relay of the same home.
+- **Only an accepted part counts.** A part for an unknown request, for a different
+  panel or with a wrong number does not start the idle limit again. An error answer
+  ends its own request and does not change the others.
+- **The total limit** is fixed. A peer that sends small parts can keep the idle
+  limit away, but it cannot keep one of the four places of a device for longer
+  than the total limit.
+- **The hub does not end first.** Its two limits are longer than those of the away
+  device. A compile-time assertion compares them.
+
+The wire format does not change. An away device of an older version ends its
+request after 20 seconds and sends a cancel, as before. A hub of an older version
+ends the relay after 15 seconds with `Busy`, as before.
+
+**Limits.** When no answer comes and the connection stays open, the away device
+now tries again after 100 seconds in place of 15 seconds. A connection that ends,
+an error answer and a full queue still end the request immediately. A part that
+waits behind other large data for longer than the idle limit can still end the
+request.
+
+**A panel that leaves the screen (`SYNC-197`).** Its waiting picture requests end at
+once with a cancel. The held state has no picture request and no received parts.
+After the return, the view asks again: the new request goes out behind the
+subscription, starts at the first part and has new limits.
+
+**Two idle rules.** An older page has the rule of `SYNC-199`, and a picture has the
+rule of this section. An older page has its own time for each request, and the
+subscriber sends the request again. The pictures share their idle limit, and the
+subscriber sends no request again. A part of a page does not extend a picture, and a
+part of a picture does not extend a page.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -4248,6 +4301,31 @@ Run `cargo nextest run -p horizon-core -E 'test(ended_program_input::) + test(an
 - With a holder: `the_end_of_the_program_of_a_holder_reaches_the_terminal_with_its_status`
   and `the_end_of_a_holder_with_no_exit_frame_ends_the_terminal_without_spinning`
   send an input after the end. The terminal refuses it.
+
+### A picture ends after silence, not after a fixed short time (`SYNC-201`)
+
+Run `cargo nextest run -p horizon-core -p horizon-hub -- picture`.
+
+- Normal case: `a_picture_whose_parts_still_arrive_is_not_dropped_at_the_timeout`
+  and `a_relay_whose_parts_still_arrive_is_not_ended_at_the_timeout` send the six
+  parts of a picture of 1.5 MiB, one each 88 seconds. The picture is complete.
+- The idle limit: `an_accepted_part_starts_the_idle_limit_again_and_silence_ends_the_request`
+  and `silence_after_a_part_ends_the_relay_at_the_idle_limit` examine the time
+  immediately before the limit and at the limit.
+  `a_relay_without_parts_ends_at_the_idle_limit_with_busy` also examines the cancel
+  to the home and the `Busy` answer.
+- Two pictures on one connection: `a_part_of_another_picture_starts_the_idle_limit_again`
+  and `a_part_of_another_relay_of_the_home_starts_the_idle_limit_again`.
+- Failure and boundary cases: `a_part_that_is_not_accepted_does_not_move_the_idle_limit`
+  and `a_part_that_is_not_accepted_does_not_move_the_idle_limit_of_the_relay` send
+  parts that are not accepted. `small_parts_do_not_hold_a_request_after_the_total_limit`
+  and `small_parts_do_not_hold_a_relay_after_the_total_limit` send small parts until
+  the total limit ends the request.
+- A panel that leaves the screen and comes back:
+  `sync_a_picture_that_waited_can_be_asked_again_after_the_return` examines the end of
+  the old request, the order of the new messages and a late part of the old request.
+- For a slow link, do
+  [CONVO-PIC-10](../testing/procedures/sync-conversation-pictures.md#610-convo-pic-10-large-picture-on-a-slow-link).
 
 ### Browser scroll overlay and CSS viewport input mapping
 
