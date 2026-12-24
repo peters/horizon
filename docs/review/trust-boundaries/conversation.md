@@ -389,7 +389,9 @@ workstation. The receiver examines the block again.
   input band, plus attached slash, `@` file, queued-input, bottom-band overlay,
   and footer chrome), paired composer borders (Agy, Grok, Pi), or the `╹▀▀▀▀`
   bottom edge (`OpenCode`, Kilo Code). Answer text above that box stays in the
-  conversation. A person turn exists only when the program shows it as
+  conversation. A Codex status line of two rows is footer chrome only directly
+  below the shaded box, with a break that the width of the window forces
+  (`CONV-192`). A person turn exists only when the program shows it as
   submitted (`CONV-73`): in Codex, submitted status is decided once at the first
   row of the turn by the structure only a submitted turn has (`› ` with
   `BOLD | DIM` on a neutral or default background). The marker has the

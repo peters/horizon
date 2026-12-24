@@ -4064,6 +4064,25 @@ board for the run before and the run after.
   4. Send a third message.
      Result: the message is sent and shows as queued.
 
+- **CV-193** Check the text above a wrapped Codex status line (`CONV-192`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test codex_wrapped_status`.
+     Result: all tests pass.
+  2. Run `cargo nextest run --locked -p horizon-core -- wrapped_codex_status_line`.
+     Result: all tests pass.
+  3. Make a project folder with a path of 70 characters. In an isolated test
+     panel of 80 columns, start Codex in this folder. Look at **Terminal**.
+     Result: the status line is one row.
+  4. Type `Check the parcel` in **Terminal**, but do not press `Enter`.
+     Result: the status line has two rows. The lower row has the end of the path.
+  5. Look at **Conversation**.
+     Result: the chat has no part of the text and no part of the status line.
+  6. Write `Read the list` in the text field of **Conversation** and select
+     **Send**.
+     Result: Horizon sends nothing. It shows that the input field of the
+     terminal is not empty. **Terminal** has only `Check the parcel`.
+  7. Make the panel 60 columns wide. Do steps 5 and 6 again.
+     Result: the results are the same.
+
 - **CV-190** Check the text above a tall Agy form (`CONV-190`).
   1. Run `cargo nextest run --locked -p horizon-ui -- conversation_jump_tests::covered`.
      Result: all tests pass. Each `JUMPS|` line shows a count of 0.

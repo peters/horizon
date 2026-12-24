@@ -180,3 +180,11 @@ synthetic requests. See `CONV-182`.
 - `create-long` is a new file that is longer than 80 rows.
 - `command-unnumbered` is the prompt with **No** and **Yes** without numbers.
 - `auto-check-notice` is the notice that auto mode cannot check actions.
+
+## Codex 0.180.0 wrapped status line
+
+The `codex-0-180-0-status-*.txt` files are screens of Codex 0.180.0 with colors,
+in windows of 80, 60 and 45 columns. The input box holds synthetic text that was
+not sent, and the status line below it has two rows. The folder names are
+synthetic and have the length of the recorded names. The window with 45 columns
+also shows the context in its status line. See `CONV-192`.

@@ -45,7 +45,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `reader/common.rs` owns shared line classifiers and row helpers;
   `reader/active_block.rs` owns block assembly (`ActiveBlock`, `ContinuationSink`); `reader/agent_common/` (`mod.rs`, `tail.rs`) owns the shared
   transcript builder, footer trimming, status, quote, and row-style helpers
-  used by the line-format and boxed families; `reader/claude/` (`mod.rs`, `blank_marker.rs`,
+  used by the line-format and boxed families, and its `codex_status_rows.rs`
+  owns the proof of a Codex status line of two rows; `reader/claude/` (`mod.rs`, `blank_marker.rs`,
   `question.rs`) owns the Claude Code reader and trailing question card parser;
   `reader/line_format/` (`mod.rs`) owns the Codex, Agy, and Grok readers; and
   `reader/boxed/` (`mod.rs`) owns the OpenCode, Kilo Code, and Pi readers,

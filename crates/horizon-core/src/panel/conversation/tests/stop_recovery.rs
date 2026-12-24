@@ -325,6 +325,20 @@ fn multiline_and_wrapped_prompts_match_and_clear_in_bounded_rounds() {
 }
 
 #[test]
+fn text_above_a_wrapped_codex_status_line_blocks_the_next_message() {
+    for columns in [80, 60, 45] {
+        let path = conversation_fixtures_root().join(format!("codex-0-180-0-status-{columns}-columns.txt"));
+        let screen = fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+        let field = extract_agent_input_field(AgentKind::Codex, &TerminalLines::from_raw_lines(0, screen.lines()));
+        assert_eq!(
+            check_input_field_for_composer_send(PanelAgentState::WaitingForInput, &field, false),
+            Err(ComposerError::TerminalInputNotEmpty),
+            "{columns} columns"
+        );
+    }
+}
+
+#[test]
 fn foreign_text_in_terminal_is_never_cleared_and_blocks_both_desktop_and_away_sends() {
     assert!(!field_text_matches_sent("foo bar", "foobar"));
     assert!(!field_text_matches_sent("hello world", "hello"));
