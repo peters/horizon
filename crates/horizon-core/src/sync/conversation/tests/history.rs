@@ -39,12 +39,22 @@ fn spawn_transcript(dir: &std::path::Path, payload: String, scrollback_limit: us
 }
 
 fn spawn_transcript_rows(dir: &std::path::Path, payload: String, scrollback_limit: usize, rows: u16) -> Terminal {
+    spawn_transcript_grid(dir, payload, scrollback_limit, rows, 120)
+}
+
+fn spawn_transcript_grid(
+    dir: &std::path::Path,
+    payload: String,
+    scrollback_limit: usize,
+    rows: u16,
+    cols: u16,
+) -> Terminal {
     Terminal::spawn(TerminalSpawnOptions {
         program: "/bin/sh".into(),
         args: vec!["-c".into(), "stty -echo raw; exec cat".into()],
         cwd: Some(dir.to_path_buf()),
         rows,
-        cols: 120,
+        cols,
         cell_width: 8,
         cell_height: 16,
         scrollback_limit,
@@ -78,6 +88,7 @@ fn wait_for_full_chunk(
     }
 }
 
+/// The page comes from a worker thread. A loaded computer gave it up to 11 s after the request.
 fn wait_for_assembled_page(
     publisher: &mut ConversationPublisher,
     reg: &SyncPanelRegistration,
@@ -85,7 +96,7 @@ fn wait_for_assembled_page(
     now: &mut Instant,
 ) -> AssembledConversationHistoryPage {
     let mut reassembler = ConversationHistoryPageReassembler::new();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         *now += CONVERSATION_MIN_UPDATE_INTERVAL;
         let (out, _) = publisher.step(NODE_ID, &[reg], wake, *now);
@@ -358,7 +369,8 @@ fn subscribe(publisher: &mut ConversationPublisher, reg: &SyncPanelRegistration,
 }
 
 /// Feeds `turns` to the terminal in small batches and steps the publisher between them, then
-/// waits until the terminal content is stable.
+/// waits until the terminal content is stable and the published document ends at the last turn.
+/// The reader has its own thread, so on a busy computer the document can be behind the terminal.
 fn stream_live_turns(
     term: &Terminal,
     turns: std::ops::RangeInclusive<usize>,
@@ -367,6 +379,11 @@ fn stream_live_turns(
     wake: &crate::RepaintHook,
     now: &mut Instant,
 ) {
+    let last_row = turns.end() * 4 + 3;
+    let published_last_row = |publisher: &ConversationPublisher| {
+        let doc = publisher.current_document(&reg.summary.panel_id)?;
+        transcript_rows(&doc.blocks).last().copied()
+    };
     let all: Vec<usize> = turns.collect();
     for batch in all.chunks(20) {
         if let (Some(&first), Some(&last)) = (batch.first(), batch.last()) {
@@ -381,7 +398,7 @@ fn stream_live_turns(
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut stable_since = Instant::now();
     let mut generation = term.content_generation();
-    while stable_since.elapsed() < Duration::from_millis(400) {
+    while stable_since.elapsed() < Duration::from_millis(400) || published_last_row(publisher) != Some(last_row) {
         *now += CONVERSATION_MIN_UPDATE_INTERVAL;
         let _ = publisher.step(NODE_ID, &[reg], wake, *now);
         std::thread::sleep(Duration::from_millis(15));
@@ -390,7 +407,11 @@ fn stream_live_turns(
             generation = current;
             stable_since = Instant::now();
         }
-        assert!(Instant::now() < deadline, "terminal content did not become stable");
+        assert!(
+            Instant::now() < deadline,
+            "the terminal did not become stable, or the document did not reach row {last_row}: {:?}",
+            published_last_row(publisher)
+        );
     }
 }
 

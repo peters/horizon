@@ -4275,6 +4275,11 @@ sizes a picture from its original pixel dimensions (`original_width` x
   `/Library/Caches` suffix is allowed. Other breaks in the root need
   a matching root already read in this group. The path alone
   never establishes permission to open a file.
+  Limit: the first path of a group is complete again only when its first
+  row holds the home folder and the first two cells after it. When the
+  row is narrower than the home part of the path plus 5 cells, the
+  picture stays closed. The 5 cells are the prompt mark, the space, the
+  quote mark and these two cells.
   The Claude Code reader applies the same rule to its person turn.
   Claude Code breaks a long row itself and indents each further row
   by two cells, so without this rule the path keeps a space and names
@@ -4774,7 +4779,14 @@ row. A `Read(...)` call and the result rows below `⎿` that break a `~/`
 upload path at each width give that path and no fragment of it. On the
 home, the picture of the own upload is `Ok` from the person turn, from
 the tool call and from the result rows. The upload of another panel and
-a file in another state folder of Horizon stay `NotAllowed`. A break in the user-controlled part
+a file in another state folder of Horizon stay `NotAllowed`. The test
+derives each row width from the length of the home, so the temporary
+folder of the computer does not change the result. It puts the first
+row break in each part of the upload path below the home, for a short
+and a long home. The boundary is a row of the home part plus 5 cells:
+there the person turn shows the upload, and with one cell less only the
+tool rows show it. The path in the other state folder is not an upload.
+Thus its row break stays, and the picture is not `Ok`. A break in the user-controlled part
 of the root, a panel folder name that is one digit short, and two complete
 paths are not joined.
 

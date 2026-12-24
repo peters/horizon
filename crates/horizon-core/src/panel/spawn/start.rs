@@ -553,11 +553,14 @@ mod tests {
         assert!(!board.panel(panel_id).expect("panel").is_starting());
 
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !marker.exists() {
-            assert!(Instant::now() < deadline, "timed out waiting for marker file");
+        // The shell makes the file before it writes the text, so an empty file is not the end.
+        while std::fs::read_to_string(&marker).unwrap_or_default().trim() != "core-ok" {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the text in the marker file"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(std::fs::read_to_string(&marker).expect("marker").trim(), "core-ok");
 
         board.shutdown_terminal_panels();
     }
