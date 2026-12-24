@@ -3,6 +3,7 @@
 
 mod dispatch;
 mod offline;
+mod one_input;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use alacritty_terminal::term::TermMode;
 use egui::{Color32, ColorImage, Context};
 use horizon_conversation::{
     AgentInputField, AgentKind, ComposerAction, ComposerError, ComposerLimits, ConversationDocument,
-    ImageAttachmentData, ModelInfo, QuestionCardForm,
+    ImageAttachmentData, ModelInfo, QuestionCardForm, SUBMIT_ENTER_BYTES,
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
@@ -40,6 +41,7 @@ use super::panels::conversation_body::{
     queued_questions_are_current,
 };
 pub(in crate::app) use dispatch::native_paste_pending;
+use dispatch::{Dispatched, OutgoingMessage};
 
 const QUEUED: PanelAgentState = PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
 
@@ -405,13 +407,12 @@ impl HorizonApp {
         let is_interrupt = matches!(action, ComposerAction::Interrupt)
             || interrupt_path == Some(InterruptPath::ComposerWhileWorking)
             || (interrupt_path.is_some() && agent_state == QUEUED);
-        let draft = submitted_draft.as_ref().filter(|_| {
-            (agent_state.can_send_to(Some(kind)) || agent_state == QUEUED)
-                && plan
-                    .follow_up
-                    .as_ref()
-                    .is_some_and(|step| step.bytes == horizon_conversation::SUBMIT_ENTER_BYTES)
-        });
+        let message = submitted_draft.as_ref().zip(plan.follow_up.as_ref());
+        let message = message
+            .filter(|(_, enter)| {
+                (agent_state.can_send_to(Some(kind)) || agent_state == QUEUED) && enter.bytes == SUBMIT_ENTER_BYTES
+            })
+            .map(|(draft, enter)| OutgoingMessage { draft, enter, kind });
         if matches!(action, ComposerAction::Submit { .. }) {
             self.cancel_delivery(panel_id);
         }
@@ -425,16 +426,16 @@ impl HorizonApp {
                 current_doc,
                 now,
             },
-            draft,
+            message,
         );
         if matches!(action, ComposerAction::OpenQueuedQuestions)
             && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
         {
-            composer.note_question_open_result(sent, now);
+            composer.note_question_open_result(sent != Dispatched::No, now);
             ctx.request_repaint();
         }
-        if !sent {
-            if draft.is_some() {
+        if sent == Dispatched::No {
+            if message.is_some() {
                 self.handle_refused_composer_action(
                     panel_id,
                     action,
@@ -451,11 +452,8 @@ impl HorizonApp {
         {
             composer.note_card_answer(now);
             ctx.request_repaint();
-        } else if matches!(action, ComposerAction::Submit { .. })
-            && let Some(view) = self.panel_render_caches.conversation_views.get_mut(&panel_id)
-            && !view.is_following_tail()
-        {
-            view.animate_to_latest();
+        } else if matches!(action, ComposerAction::Submit { .. }) && sent != Dispatched::WithEnter {
+            self.show_sent_message(panel_id);
         }
         if matches!(action, ComposerAction::Submit { .. }) && agent_state.can_send_to(Some(kind)) {
             let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
@@ -476,7 +474,7 @@ impl HorizonApp {
                 ctx.request_repaint_after(STOP_CLEAR_OBSERVE_STEP);
             }
         }
-        if let Some(follow_up) = plan.follow_up {
+        if let Some(follow_up) = plan.follow_up.filter(|_| sent != Dispatched::WithEnter) {
             let steps = follow_up_steps(action, kind, agent_state, follow_up);
             if agent_state == QUEUED
                 && let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id)
@@ -675,6 +673,7 @@ impl HorizonApp {
 
     pub(in crate::app) fn poll_delayed_composer_writes_at(&mut self, ctx: &Context, now: Instant) {
         self.poll_stop_recoveries_at(ctx, now);
+        self.settle_one_input_messages(ctx, now);
         if self.delayed_composer_writes.is_empty() {
             return;
         }

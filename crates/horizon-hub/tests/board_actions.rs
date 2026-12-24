@@ -647,10 +647,14 @@ fn sync_hub_refuses_open_waiting_questions_when_node_lacks_capability_and_forwar
 }
 
 fn send_text(ws: &mut ClientWs, input_seq: u64, submit: bool) {
+    send_text_from(ws, "dev-away", input_seq, submit);
+}
+
+fn send_text_from(ws: &mut ClientWs, device_id: &str, input_seq: u64, submit: bool) {
     send_payload(
         ws,
         EnvelopePayload::ClientInput(ClientInput {
-            device_id: "dev-away".into(),
+            device_id: device_id.into(),
             input_seq,
             target_node_id: "node-home".into(),
             target_panel_id: "panel-1".into(),
@@ -703,6 +707,46 @@ fn sync_hub_sends_a_message_with_its_enter_only_to_a_home_that_submits_it() {
         _ => None,
     });
     assert_eq!((forwarded.input_seq, forwarded.submit), (3, true));
+}
+
+/// The sender gives the text back to the person after this result, so the home must never type it.
+#[test]
+fn sync_hub_never_gives_a_home_the_message_that_it_denied_for_the_role() {
+    let (_tmp, hub, node_tok, away_tok) = start_hub_with_home_and_away();
+    let view_tok = hub
+        .with_store(|s| s.issue_device("dev-view", "Viewer", DeviceRole::ViewAndApprove, "", unix_now_ms()))
+        .expect("issue viewer")
+        .bearer_token
+        .to_string();
+    let submit_caps = || vec![CAPABILITY_BOARD_ACTIONS_V1.into(), CAPABILITY_INPUT_SUBMIT_V1.into()];
+    let mut ws_home = connect_ws(hub.local_addr(), &node_tok);
+    send_hello_with_caps(&mut ws_home, "dev-home", "node-home", DeviceRole::Full, submit_caps());
+
+    // The device sends the same number again when a cut hides the first result.
+    for _ in 0..2 {
+        let mut ws_view = connect_ws(hub.local_addr(), &view_tok);
+        send_hello(&mut ws_view, "dev-view", "", DeviceRole::ViewAndApprove);
+        send_text_from(&mut ws_view, "dev-view", 1, true);
+        let denied = recv_matching(&mut ws_view, |p| match p {
+            EnvelopePayload::InputStatus(s) if s.input_seq == 1 => Some(s),
+            _ => None,
+        });
+        assert_eq!(denied.outcome, InputOutcome::RoleDenied as i32);
+    }
+
+    // Neither the connected home nor one that takes the stored inputs gets it.
+    let mut ws_away = connect_ws(hub.local_addr(), &away_tok);
+    send_hello(&mut ws_away, "dev-away", "", DeviceRole::Full);
+    send_text(&mut ws_away, 1, true);
+    assert_eq!(recv_forwarded_input(&mut ws_home).device_id, "dev-away");
+    drop(ws_home);
+    let mut ws_home = connect_ws(hub.local_addr(), &node_tok);
+    send_hello_with_caps(&mut ws_home, "dev-home", "node-home", DeviceRole::Full, submit_caps());
+    send_text(&mut ws_away, 2, true);
+    for seq in [1, 2] {
+        let input = recv_forwarded_input(&mut ws_home);
+        assert_eq!((input.device_id.as_str(), input.input_seq), ("dev-away", seq));
+    }
 }
 
 /// The hub knows no screen, so it checks nothing. It gives the name to each home, also from its store.

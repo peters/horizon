@@ -9,7 +9,7 @@ use horizon_core::{MODEL_READ_ONLY_REASON, PanelAgentState, PanelId};
 use super::super::HorizonApp;
 use super::super::sync::{PanelKey, SyncController};
 
-const OFFLINE_DRAFT_NOTICE: &str = "Draft not queued. Send it when connected.";
+pub(super) const OFFLINE_DRAFT_NOTICE: &str = "Draft not queued. Send it when connected.";
 
 impl SyncController {
     pub(in crate::app) fn offline_draft_notice(

@@ -12,6 +12,8 @@ pub use self::home_settings::{HomeSettingsError, HomeSettingsPending};
 mod input_receipt;
 use self::input_receipt::enqueue_mem_raw_chunks;
 pub use self::input_receipt::{SyncInputDelivery, SyncInputDispatch, SyncInputReceipt};
+mod message_submit;
+pub use self::message_submit::SyncSubmitResult;
 mod offline_history;
 mod panel_files;
 mod question_answer;
@@ -116,6 +118,7 @@ struct SubscriberMem {
     conversation: conversation::ConversationSubState,
     hub_device_frames: bool,
     hub_panel_restart: bool,
+    message_submit: message_submit::MessageSubmitState,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
     browser_mirrors: HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,
@@ -826,6 +829,10 @@ fn flush_outbound(
         let unacked_seqs: HashSet<u64> = replay.iter().map(|i| i.input_seq).collect();
         ctx.3.dead_link.retain_unacked(|seq| unacked_seqs.contains(&seq));
         for inp in replay {
+            // A hub without the mark would type the text, drop the Enter and report the message as delivered.
+            if inp.submit && !ctx.2.lock().message_submit.hub_takes_enter {
+                continue;
+            }
             if ctx.3.sent_inputs.insert(inp.input_seq) {
                 let input_seq = inp.input_seq;
                 if send_payload(ctx.0, EnvelopePayload::ClientInput(inp)).is_err() {

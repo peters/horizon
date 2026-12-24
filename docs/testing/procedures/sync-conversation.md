@@ -259,7 +259,9 @@ Conversation view with at least 600 turns.
 
 1. From the away device with **Full access**, submit a multi-line message with
    an attached home path through the composer path (`plan_submit_bytes` over
-   `ClientInputPayload::RawBytes` followed by `\r` after `250 ms`).
+   `ClientInputPayload::RawBytes`). With `input-submit-v1`, this is one input
+   and the home writes the `\r` (`SYNC-204`). With an older hub or home, the
+   device sends the `\r` as a second input after `250 ms`.
 2. Confirm that the agent on the home workstation receives the exact bracketed
    paste bytes in order and submits only after the delayed carriage return.
 

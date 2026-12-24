@@ -2254,6 +2254,12 @@ Long jumps in Conversation view use one bounded state machine in
   The press then holds the text there (`CONV-260`), and the release shows
   the message and the reply. The panel accepts the message before its
   Enter goes out. If that Enter is cancelled, the view stays at the end.
+  A mirrored message that goes with its Enter as one input (`SYNC-204`) is
+  sent only when its result says so. The view then moves at the result: when
+  the home delivered the message, or when its text goes out again as two
+  inputs. A refused, not submitted or unknown message does not move it. The
+  result can come seconds after the send. When the person scrolls or jumps in
+  that time, also with search or a key, the result does not move the view.
   A move to the end or to the top also stops the return to a reading
   position after a width change, because that return would pull the view
   back.
@@ -5259,7 +5265,9 @@ send, a stop, a model change and an answer in a card, with a key or with text,
 must not move the view. The wheel or the scroll bar during the move must stop it
 in the same frame, and the reply must not start it again. Boundary case:
 with the pointer down, the view goes to the end, the reply does not move the
-text, and the release shows it.
+text, and the release shows it. For a mirrored message as one input, each result
+is tested: `Delivered` and the change to two inputs move the view, and the other
+results do not. A wheel step or a jump to the top before the result keeps its place.
 
 For `CONV-170`, run `cargo nextest run -p horizon-ui -- conversation_jump_tests`
 and [CV-150](../testing/procedures/conversation-view.md#66-performance). The

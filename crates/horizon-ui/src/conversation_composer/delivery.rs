@@ -1,12 +1,16 @@
 //! Per-composer status for the two classified writes of a mirrored prompt.
 //! Never synthesize input from a delivery result or match prompts by their text.
 
+mod one_input;
+
 use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::ComposerDraft;
 use horizon_core::sync::{SyncDeviceRole, SyncInputDelivery, SyncInputDispatch, SyncInputReceipt, SyncSubscriber};
+
+pub(crate) use self::one_input::OneInputMessage;
 
 const MAX_MESSAGES: usize = 64;
 const MAX_REASON_CHARS: usize = 200;
@@ -66,6 +70,7 @@ pub(crate) struct Deliveries {
     waiting: Option<(SyncInputReceipt, ComposerDraft)>,
     terminal: Option<u64>,
     messages: VecDeque<Message>,
+    one_input: VecDeque<OneInputMessage>,
     warning_until: Option<Instant>,
     confirmed_until: Option<Instant>,
     /// The answer of the open card, on this device or another one.
@@ -75,13 +80,13 @@ pub(crate) struct Deliveries {
 impl fmt::Debug for Deliveries {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Deliveries")
-            .field("pending", &self.messages.len())
+            .field("pending", &self.outstanding())
             .finish_non_exhaustive()
     }
 }
 
 /// The reason comes from another computer. Show one bounded line of it.
-fn refusal_text(reason: &str) -> String {
+pub(crate) fn refusal_text(reason: &str) -> String {
     let line: String = reason
         .chars()
         .filter(|c| !c.is_control())
@@ -102,6 +107,7 @@ impl Deliveries {
             waiting: None,
             terminal: None,
             messages: VecDeque::new(),
+            one_input: VecDeque::new(),
             warning_until: None,
             confirmed_until: None,
             answered: None,
@@ -109,11 +115,18 @@ impl Deliveries {
     }
 
     pub(crate) fn begin(&mut self, terminal: u64, paste: SyncInputReceipt, draft: &ComposerDraft) {
-        if self.terminal != Some(terminal) {
-            *self = Self::default();
-            self.terminal = Some(terminal);
-        }
+        self.use_terminal(terminal);
         self.waiting = Some((paste, draft.clone()));
+    }
+
+    fn use_terminal(&mut self, terminal: u64) {
+        if self.terminal != Some(terminal) {
+            *self = Self {
+                terminal: Some(terminal),
+                one_input: std::mem::take(&mut self.one_input),
+                ..Self::default()
+            };
+        }
     }
 
     pub(crate) fn cancel(&mut self) {
@@ -147,7 +160,7 @@ impl Deliveries {
 
     /// Messages that can still come back to the field.
     pub(crate) fn outstanding(&self) -> usize {
-        self.messages.len()
+        self.messages.len() + self.one_input.len()
     }
 
     /// Take the messages that the home refused after their Enter was sent. Every other result stays with
@@ -215,7 +228,7 @@ impl Deliveries {
         now: Instant,
     ) -> (Option<SendingNotice>, Option<Instant>) {
         let local = posting.map(SendingNotice::local);
-        if self.messages.is_empty() && self.warning_until.is_none() && self.confirmed_until.is_none() {
+        if self.outstanding() == 0 && self.warning_until.is_none() && self.confirmed_until.is_none() {
             return (local, None);
         }
         let Some((sub, node, panel)) =
@@ -224,7 +237,10 @@ impl Deliveries {
             self.messages.clear();
             self.warning_until = None;
             self.confirmed_until = None;
-            return (local, None);
+            return (
+                local.or_else(|| self.one_input.back().map(OneInputMessage::notice)),
+                None,
+            );
         };
         self.resolve(local, sub.is_online(), now, |receipt| {
             sub.input_delivery(receipt, node, panel)
@@ -263,11 +279,15 @@ impl Deliveries {
         online: bool,
         now: Instant,
     ) -> (Option<SendingNotice>, Option<Instant>) {
-        let first = self.messages.front().map(|message| message.since + WARN_AFTER);
+        let first = [
+            self.messages.front().map(|message| message.since),
+            self.oldest_one_input(),
+        ];
+        let first = first.into_iter().flatten().min().map(|since| since + WARN_AFTER);
         let slow = first.is_some_and(|deadline| deadline <= now);
         let deadline = self.warning_until.into_iter().chain(first.filter(|_| !slow)).min();
-        let count = self.messages.len() + usize::from(local.is_some());
-        let Some(mut notice) = local.or_else(|| self.messages.back().map(|message| message.notice.clone())) else {
+        let count = self.outstanding() + usize::from(local.is_some());
+        let Some(mut notice) = local.or_else(|| self.latest()) else {
             let result = if self.warning_until.is_some() {
                 Some(SendingNotice::result("Delivery unknown · Check terminal"))
             } else {
@@ -284,5 +304,14 @@ impl Deliveries {
             notice.label = "Delivery unknown";
         }
         (Some(notice), deadline)
+    }
+
+    fn latest(&self) -> Option<SendingNotice> {
+        match (self.messages.back(), self.one_input.back()) {
+            (Some(two), Some(one)) if one.since < two.since => Some(two.notice.clone()),
+            (two, one) => one
+                .map(OneInputMessage::notice)
+                .or_else(|| two.map(|message| message.notice.clone())),
+        }
     }
 }

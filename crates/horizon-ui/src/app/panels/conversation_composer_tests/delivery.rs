@@ -249,6 +249,7 @@ pub(super) fn draw_with_the_cached_board(
 #[test]
 fn sync_composer_waits_for_its_own_home_through_enter_and_a_held_click() {
     let mut pair = super::background_shell::synced_away_claude_panel();
+    pair.use_two_inputs();
     let (ctx, app, id) = (&pair.away_ctx, &mut pair.away_app, pair.away_panel_id);
     app.board.focus(id);
     let _ = frame(ctx, app, Vec::new());
@@ -311,6 +312,7 @@ fn sync_composer_waits_for_its_own_home_through_enter_and_a_held_click() {
 #[test]
 fn mirrored_panel_keeps_the_second_draft_until_an_explicit_retry() {
     let mut pair = super::background_shell::synced_away_claude_panel();
+    pair.use_two_inputs();
     let (ctx, app, id) = (&pair.away_ctx, &mut pair.away_app, pair.away_panel_id);
     app.board.focus(id);
     let _ = frame(ctx, app, Vec::new());
@@ -365,6 +367,7 @@ fn sync_mirrored_prompt_needs_both_receipts_and_never_replaces_the_later_draft()
     use crate::terminal_widget::set_test_stop_guard_now;
 
     let mut pair = super::background_shell::synced_away_claude_panel();
+    pair.use_two_inputs();
     let (ctx, app, id) = (&pair.away_ctx, &mut pair.away_app, pair.away_panel_id);
     let status = |app: &mut super::HorizonApp| {
         let out = frame(ctx, app, Vec::new());
@@ -414,6 +417,7 @@ fn sync_mirrored_prompt_needs_both_receipts_and_never_replaces_the_later_draft()
 #[test]
 fn sync_refused_delayed_enter_keeps_the_unsent_message_and_the_next_draft() {
     let mut pair = super::background_shell::synced_away_claude_panel();
+    pair.use_two_inputs();
     let (ctx, app, id) = (&pair.away_ctx, &mut pair.away_app, pair.away_panel_id);
     app.board.focus(id);
     let _ = frame(ctx, app, Vec::new());

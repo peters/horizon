@@ -16,11 +16,11 @@ use crate::conversation_composer::ComposerWidgetState;
 use crate::conversation_composer::delivery::Deliveries;
 use crate::terminal_widget::set_test_stop_guard_now;
 
-fn typed(pair: &mut SyncedAway, text: &str) {
+pub(super) fn typed(pair: &mut SyncedAway, text: &str) {
     let _ = frame(&pair.away_ctx, &mut pair.away_app, vec![Event::Text(text.into())]);
 }
 
-fn enter(pair: &mut SyncedAway) {
+pub(super) fn enter(pair: &mut SyncedAway) {
     for event in [
         key_press(Key::Enter, Modifiers::NONE),
         key_release(Key::Enter, Modifiers::NONE),
@@ -29,7 +29,7 @@ fn enter(pair: &mut SyncedAway) {
     }
 }
 
-fn composer(pair: &SyncedAway) -> &ComposerWidgetState {
+pub(super) fn composer(pair: &SyncedAway) -> &ComposerWidgetState {
     &pair.away_app.panel_render_caches.conversation_composers[&pair.away_panel_id]
 }
 
@@ -38,9 +38,10 @@ pub(super) fn sent_inputs(pair: &SyncedAway) -> usize {
     subscriber.input_records().len()
 }
 
-/// Send `North` from the away device while a permission opens at home. The home tells the away device about the
+/// Send `North` as two inputs from the away device while a permission opens at home. The home tells the away device about the
 /// permission from its own thread, so call [`slow_link`] first: the message then leaves before that news arrives.
 fn send_north(pair: &mut SyncedAway) {
+    pair.use_two_inputs();
     pair.show_at_home(permission_claude_screen(), "Esc to cancel");
     pair.away_app.board.focus(pair.away_panel_id);
     let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
@@ -58,13 +59,20 @@ fn send_north(pair: &mut SyncedAway) {
 /// Hold all news from the home back for longer than the steps of a test that act before the news arrives. One frame can
 /// take more than 300 ms on a busy computer.
 pub(super) fn slow_link(pair: &mut SyncedAway) {
-    let slow = CustomLinkParams::validated(1_000, 0, 0.0, None, None, None, None).expect("valid link");
+    cut_for_slow_link(pair, 1_000);
+    run_until(pair, "the slow connection", is_online);
+}
+
+pub(super) fn is_online(pair: &SyncedAway) -> bool {
+    pair.away_app.sync.home_node_reachable("node-home-bg")
+}
+
+/// End the connection. The next one has this delay in each direction, so it needs more than one slow round trip.
+pub(super) fn cut_for_slow_link(pair: &mut SyncedAway, delay_ms: u64) {
+    let slow = CustomLinkParams::validated(delay_ms, 0, 0.0, None, None, None, None).expect("valid link");
     let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
     subscriber.set_simulated_link(Some(SimulatedLinkRequest::custom(slow)));
-    // The link changes with a new connection. That connection needs more than one slow round trip.
-    let is_online = |pair: &SyncedAway| pair.away_app.sync.home_node_reachable("node-home-bg");
-    run_until(pair, "the end of the fast connection", |pair| !is_online(pair));
-    run_until(pair, "the slow connection", is_online);
+    run_until(pair, "the end of the connection", |pair| !is_online(pair));
 }
 
 fn finish_enter(pair: &mut SyncedAway) {
@@ -84,7 +92,7 @@ pub(super) fn run_until(pair: &mut SyncedAway, what: &str, done: impl Fn(&Synced
     }
 }
 
-fn permission_reason() -> String {
+pub(super) fn permission_reason() -> String {
     ComposerError::PermissionRequiresChoice.to_string()
 }
 

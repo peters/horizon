@@ -24,8 +24,8 @@ pub enum SyncInputDispatch {
 /// A handle to one batch. It contains neither the input bytes nor a reference to the subscriber.
 #[derive(Clone)]
 pub struct SyncInputReceipt {
-    generation: Arc<()>,
-    sequences: Range<u64>,
+    pub(super) generation: Arc<()>,
+    pub(super) sequences: Range<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

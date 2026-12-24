@@ -3795,6 +3795,50 @@ When the link breaks between two parts, an away desktop keeps the document of th
 part if its view painted it (`SYNC-198`). The rest of the change comes after the return.
 The numbers come from the link simulator, not from a real network.
 
+### 51. An away desktop sends a message and its Enter as one input (`SYNC-204`)
+
+An away desktop sent the text of a message, waited, and then sent the Enter as a
+second input. A break of the connection between the two inputs left the text in
+the input field of the agent without its Enter. The person could not see this.
+
+**Decision.** The composer of a mirrored panel uses the one input of `SYNC-183`
+when the hub has `input-submit-v1`. The home types the text, writes the Enter
+itself and gives one result. The away desktop does one thing for each result:
+
+| Result | Proof | Action |
+|---|---|---|
+| `Delivered` | The home wrote the text and the Enter. | Show **Sent to terminal**. |
+| `Refused`, `TargetMissing`, `RoleDenied` | Nothing was typed. | Give the draft back with the reason. |
+| `SubmitUnavailable`, `SubmitUnsupported` | Nothing was typed. | Send this message one time as two inputs. |
+| `NotSubmitted` | The text can stand in the input field. | Show the reason. Give no draft back. |
+| `Expired`, a lost result, a changed store, each other result | None. | Tell the person to look at the terminal. Give no draft back. |
+
+- **A device sends a message again only with proof.** Without it, a second message
+  could reach the agent. Only the person sends a draft that came back.
+- **`RoleDenied` is proof.** The hub compares the input with the role before it
+  relays the input. It stores the result in the same step, and it relays only inputs
+  without a result. When the device sends the same number again after a break, the
+  hub gives the stored result, also after a change of the role. A home does not give
+  this result for a message.
+- **`Expired` is not proof.** The hub gives it also for an input that it relayed,
+  when no result came back from the home.
+- **Two inputs stay for the other cases:** an older hub or home, an answer to a
+  question, a message above the size of one input, and a program that does not take a
+  bracketed paste.
+- **A message is sent when its result says so.** A view that the person scrolled up
+  goes to the end (`CONV-299`) when the result is `Delivered`, or when the text goes
+  out as two inputs. It does not move at the Send, because a refused message must keep
+  the reading position. When the person moves the view between the Send and the result,
+  the result does not move it again. With two inputs from the start, the view moves at
+  the Send, as before.
+
+The wire format does not change.
+
+**Limits.** On a slow link, the view of a person who scrolled up moves only after the
+round trip to the home. The composer shows **Sending** in that time. A view that
+follows the end stays at the end and has no such wait. When no result comes, the
+unknown state shows after 30 seconds.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -4794,6 +4838,31 @@ The tests use the real publisher and the real state of an away device.
   16 MiB.
 - For a slow link, do
   [CONVO-LINK-11](../testing/procedures/sync-conversation-poor-link.md#511-convo-link-11-a-large-change-on-a-slow-link).
+
+### An away desktop sends a message and its Enter as one input (`SYNC-204`)
+
+Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync_`.
+
+- Normal case: `sync_message_goes_as_one_input_and_the_home_writes_its_enter` sends a
+  message from an away device to a home. There is one input, and the composer shows
+  **Sent to terminal**.
+- Each result: `sync_each_result_of_a_message_says_what_the_sender_can_do` examines the
+  proof of each result.
+  `sync_refused_message_with_its_enter_comes_back_with_the_reason_of_the_home` and
+  `sync_message_that_can_stand_in_the_terminal_never_comes_back_and_is_never_sent_again`
+  examine the draft and the number of inputs.
+- The role: `sync_hub_never_gives_a_home_the_message_that_it_denied_for_the_role` sends
+  the same number two times. The result is `RoleDenied` each time. Neither the
+  connected home nor a home that connects later gets the message.
+- Two inputs: `sync_message_that_the_home_cannot_submit_goes_one_time_as_two_inputs`
+  and `sync_message_goes_one_time_as_two_inputs_when_its_result_comes_after_a_cut`
+  count the inputs.
+- The view: `sync_only_a_message_that_went_out_moves_the_view_of_a_scrolled_up_away_device`
+  examines each result.
+  `sync_a_late_result_does_not_move_a_view_that_the_person_moved_after_the_send`
+  scrolls and goes to the top before the result.
+- With agents, do
+  [ONE-INPUT-03](../testing/procedures/sync-publisher-v2.md#one-input-03-messages-from-an-away-desktop).
 
 ### Browser scroll overlay and CSS viewport input mapping
 
