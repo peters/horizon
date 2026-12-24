@@ -7,6 +7,7 @@ mod blank_marker;
 mod collapsed_row;
 mod continued;
 mod earlier_form;
+mod form_rows;
 mod growing;
 pub(crate) mod history;
 mod input_box;

@@ -32,6 +32,7 @@ pub use line_format::AgyCoveredRows;
 pub use model_info::{MAX_EFFORT_BYTES, MAX_MODEL_NAME_BYTES, ModelInfo, extract_model_info};
 pub(crate) use open_reply::{OpenReply, ParseWindow};
 pub use prompt_suggestion::MAX_PROMPT_SUGGESTION_BYTES;
+pub(crate) use raw::is_review_options;
 pub use raw::{
     RawBlock, RawBlockContent, RawDocument, RawInlineRun, RawParagraph, RawParagraphRow, RawQuestionForm,
     RawQuestionOption, RawQuestionReview, RawQuestionState, RawQuestionTab, RawReviewAnswer, RawStatus,

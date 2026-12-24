@@ -3,7 +3,7 @@
 
 use crate::markdown::parse::truncate_utf8;
 use crate::model::{DocumentLimits, Question, QuestionFocus, QuestionOption, QuestionReviewAnswer, QuestionTab};
-use crate::reader::{RawQuestionForm, RawQuestionState};
+use crate::reader::{RawQuestionForm, RawQuestionState, is_review_options};
 
 /// Convert a reader question state into a bounded [`Question`].
 #[must_use]
@@ -20,6 +20,8 @@ pub(crate) fn convert_question(state: &RawQuestionState) -> Question {
 
 /// Text of a card when the terminal shows a question without readable rows.
 const UNREADABLE_PROMPT: &str = "Open Terminal view to answer.";
+/// Text of a card when the panel of the program has no place for all choices.
+const HIDDEN_OPTIONS_PROMPT: &str = "More choices are in Terminal view.";
 const QUEUED_TITLE: &str = "The agent asks ";
 
 fn question_unit(count: usize) -> &'static str {
@@ -27,6 +29,13 @@ fn question_unit(count: usize) -> &'static str {
 }
 
 impl Question {
+    /// Whether the program has choices that are not in `options`. The prompt carries this, so a received document has
+    /// it too.
+    #[must_use]
+    pub fn has_hidden_options(&self) -> bool {
+        self.prompt.as_deref() == Some(HIDDEN_OPTIONS_PROMPT)
+    }
+
     /// Check the reserved shape on both local and received documents. A
     /// title alone must never turn a fallback into an actionable card.
     pub(crate) fn is_queued(&self) -> bool {
@@ -157,7 +166,7 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
 
     Question {
         title,
-        prompt: None,
+        prompt: form.has_hidden_options.then(|| HIDDEN_OPTIONS_PROMPT.to_owned()),
         options,
         multi_select: form.is_multi_select,
         tabs,
@@ -167,9 +176,15 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
         focus: form.focus,
         cursor: form
             .cursor_number
-            .filter(|_| !form.is_review())
+            .filter(|_| !is_review(form))
             .and_then(|number| form.options.iter().position(|option| option.number == number)),
     }
+}
+
+/// The form that asks to submit the given answers. Its `review` is absent when the reader cannot prove the answer rows.
+fn is_review(form: &RawQuestionForm) -> bool {
+    form.review.is_some()
+        || matches!(form.options.as_slice(), [submit, cancel] if is_review_options(&submit.label, &cancel.label))
 }
 
 fn convert_fallback(raw_lines: &[String]) -> Question {

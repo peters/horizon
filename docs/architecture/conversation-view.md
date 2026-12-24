@@ -3840,7 +3840,9 @@ person can press that key for another control.
 
 A question card always has text. If the reader proves a question but cannot
 read its rows, the card says `Open Terminal view to answer.` and has the
-button **Open terminal view**.
+button **Open terminal view**. If the program has choices that its screen does
+not show, the card says `More choices are in Terminal view.` and has the same
+button below the choices that it can offer (`CONV-246`).
 
 #### The open Codex form (CONV-128)
 
@@ -4076,6 +4078,71 @@ permission prompts.
 Limits: when a narrow terminal breaks the key row inside `Esc to cancel`, the
 reader does not find the end of the older form. The rule applies to Claude Code
 only.
+
+#### The rows of an open Claude Code question (CONV-245 to CONV-247)
+
+The reader makes a card with choices only when it can explain each row of the
+form. One unknown row gave a card with the title `Question` and no choices, and
+rows of the reply could go away with it. This occurred in three cases: a list,
+a table or a rule in the reply above the form, a form that Claude Code shortens
+because its terminal has too few rows, and an own answer that is already typed.
+One rule for the bounds of the form and one rule for its rows replace the
+fallback. They are in `reader/claude/form_rows.rs` and
+`reader/claude/question.rs`.
+
+1. **The top of the form is its rule (`CONV-245`).** Claude Code draws a rule
+   from the first column above the form, and it indents the reply and the text
+   of a command. The reader finds the row with the cursor and uses the nearest
+   such rule above it. Text above this rule is never part of the form. Thus
+   the reply keeps its list, its table and its own rule. A rule directly above
+   a numbered row, such as the rule above `Chat about this`, is in the form. If
+   there is no rule above the form, the reader uses the bounds that it used
+   before.
+2. **The bottom of the form is its key row.** A narrow panel breaks the key row
+   over two or three rows. The reader joins them, so no part of the key row is
+   text of an option.
+3. **A shortened form shows only its visible choices (`CONV-246`).** When the
+   terminal has too few rows for the form, Claude Code replaces choices with
+   `+4 more options` or `↑ 1 more line · +4 more options`, and it draws `↑` or
+   `↓` in front of a number. With the default of **Keep a wide terminal in
+   agent panels**, the terminal has a minimum of 30 rows, so only a longer form
+   is shortened. When this setting is off, the terminal has the rows of the
+   panel, and a short panel shortens most forms. This count is a row of the
+   form only directly above the key row, in a form that has the `Ask` row at
+   its top and the keys of a question at its end. The card offers the visible
+   choices, says that more choices exist and opens the terminal. It takes no
+   typed text, because the row for an own answer is not on the screen.
+4. **A typed own answer is the last choice (`CONV-247`).** Claude Code shows the
+   typed text in place of `Type something`. In a form with the `Ask` row and
+   the keys of a question, the last row is thus a choice with that text. Its
+   digit gives the same answer again. The card takes no other text for this
+   question.
+
+The digit of a choice is its place in the list of the card. A list that starts
+below the first choice would thus send a wrong digit. The card of a scrolled
+list has the question and the terminal button, and no choices. A shortened
+multi-select question has the same card, because its key for **Submit** scrolls
+the list first.
+
+A shortened form does not show its first choice while the cursor is on a typed
+own answer. The own answer is the last row, and Claude Code removes choices from
+the top to keep the row with the cursor on the screen. Thus the list is a
+scrolled list, and no digit of the card can become a letter of that answer.
+
+The message field sends its Enter a short time after the text of an own answer.
+This Enter goes out while the cursor is on the own answer, also when a long
+answer shortens the form. If the cursor is on a choice, the reader now knows the
+choices of the form, and Horizon does not send the Enter, because it would
+select that choice. The text comes back to the field.
+
+Limits: when the cursor is on a typed own answer of a question with one answer,
+each key is a letter of that answer, so the card has no choices and opens the
+terminal. In a terminal of 40 columns, Claude Code removes the keys that switch
+between questions. A form with more than one question then has a card with the
+choices of the open question, but the row with the titles of the questions
+stays in the reply.
+A form without the `Ask` row does not get rules 3 and 4, because no other row
+proves that the text is a question.
 
 #### Submit of a multi-select question
 
@@ -5164,6 +5231,32 @@ continuation row of a reply, a result row with the words of a collapsed tool
 and a reply that ends with the waiting words keep their kind.
 `one_shot_incremental_and_paged_builds_agree` checks that the three builds give
 the same blocks for each prefix.
+
+For `CONV-245` to `CONV-247`, run
+`cargo nextest run -p horizon-conversation -E 'binary(/claude_question/)'` and
+`cargo nextest run -p horizon-ui -- shortened`. The screens are synthetic and
+have the rows that Claude Code 2.1.358 draws.
+`a_question_below_a_numbered_list_has_its_choices`,
+`a_question_below_a_table_has_its_choices` and
+`a_question_below_a_rule_in_the_reply_has_its_choices` check the card and the
+rows of the reply. Boundary cases: `a_reply_that_shows_a_form_is_not_a_question`
+and `a_permission_prompt_below_a_list_stays_a_permission_prompt`. For a shortened
+form, the normal case is a card with only the visible digits. A scrolled list
+and a shortened multi-select question give no choices, and a count without the
+`Ask` row or without the keys of a question gives no card with choices. For a
+typed own answer, `the_own_answer_is_the_last_choice_and_the_card_takes_no_other_text`
+is the normal case, and
+`a_permission_prompt_with_an_ask_row_in_its_command_stays_a_permission_prompt`
+is the boundary case.
+`a_shortened_question_sends_only_visible_digits_and_opens_the_terminal` checks
+that a digit without a visible choice writes nothing.
+`a_form_without_usable_choices_has_its_question_and_names_the_terminal` and
+`an_old_copy_of_the_form_gives_no_digit_for_a_typed_own_answer` have the screens
+of a typed own answer in a short terminal. For the Enter after an own answer, run
+`cargo nextest run -p horizon-core -- composer_replay_own_answer`.
+`claude_own_answer_that_shortens_the_form_gets_its_enter` is the normal case, and
+`claude_own_answer_gets_no_enter_while_the_cursor_is_on_a_choice` is the boundary
+case.
 
 For `CONV-230` to `CONV-232`, run
 `cargo nextest run -p horizon-conversation -E 'binary(claude_marker_paint) + test(wrapped_tools)'`.

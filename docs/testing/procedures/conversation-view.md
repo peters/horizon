@@ -4274,6 +4274,62 @@ board for the run before and the run after.
      `Calling this done: the tests pass.`
      Result: Conversation shows the sentence as a reply and shows no tool call.
 
+- **CV-245** Check a Claude Code question below a list and a table (`CONV-245`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_question_after_list`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code. Ask it to write a list with
+     three numbers and then to ask you one question with two choices.
+     Result: the card shows the text of the question and the two choices. The
+     reply above the card shows all three rows of the list.
+  3. Click the second choice.
+     Result: the agent continues with the second choice.
+  4. Do steps 2 and 3 with a table in place of the list, and then with a
+     horizontal rule between two sentences.
+     Result: the results are the same, and the reply shows the full table and
+     the two sentences.
+
+- **CV-246** Check a question that Claude Code shortens (`CONV-246`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_question_short_form`
+     and `cargo nextest run --locked -p horizon-ui -- shortened`.
+     Result: all tests pass.
+  2. In **Settings > Agents**, turn off **Keep a wide terminal in agent
+     panels**. When it is on, the terminal keeps 30 rows and shows most
+     questions in full. In an isolated test panel, start Claude Code. Ask it
+     for one question with four choices, each with a description. Decrease the
+     height of the panel until Terminal shows a row such as `+2 more options`.
+     Result: Conversation shows the question and only the choices that Terminal
+     shows. Below them are `More choices are in Terminal view.` and
+     **Open terminal view**. The message field takes no answer.
+  3. With an empty message field, push the digit of a choice that is not on the
+     card.
+     Result: nothing occurs in Terminal.
+  4. Click the last choice on the card.
+     Result: the agent continues with that choice.
+  5. Do step 2 again. In Terminal, push `Down` until the first choice goes out
+     of view.
+     Result: the card shows the question, `More choices are in Terminal view.`
+     and **Open terminal view**, and no choices.
+  6. Increase the height of the panel.
+     Result: the card shows all four choices.
+  7. Turn on **Keep a wide terminal in agent panels** again.
+     Result: the terminal has a minimum of 30 rows.
+
+- **CV-247** Check an own answer that is already typed (`CONV-247`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_question_own_answer`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code. Ask it for one form with two
+     questions, each with two choices. In Terminal, go to `Type something` of
+     the first question, type `purple` and push `Enter`. Go back to the first
+     question with `Left`, and move the cursor to the first choice.
+     Result: the card shows the question, the two choices and `purple` as the
+     last choice.
+  3. In Terminal, move the cursor to `purple`.
+     Result: the card shows no choices and has **Open terminal view**.
+  4. Move the cursor to the first choice again. In Conversation, click
+     `purple`.
+     Result: the second question opens, and the answer to the first question is
+     `purple`.
+
 - **CV-251** Check the keyboard after a fallback (`CONV-251`).
   1. Run `cargo nextest run --locked -p horizon-ui -- keys_after_fallback mirrored_question`.
      Result: all tests pass.

@@ -980,6 +980,7 @@ fn assert_tool_and_question_limits() {
                 submit_option_number: None,
                 is_multi_select: false,
                 cursor_number: Some(1),
+                has_hidden_options: false,
                 review: Some(RawQuestionReview {
                     tabs: Vec::new(),
                     answers: (0..100)
