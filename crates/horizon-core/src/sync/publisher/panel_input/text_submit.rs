@@ -1,0 +1,525 @@
+//! A message and its Enter in one input (SYNC-183).
+//!
+//! A device that sends a text and its Enter as two inputs can lose the link between them. The text then stands in the
+//! input field of the agent and nothing submits it. With one input that carries both, the home types the text, waits
+//! until the field shows it, and writes the Enter itself.
+//!
+//! A wrong Enter can approve an action of the agent. So the Enter goes out only when the home knows all of this
+//! directly before the write:
+//!
+//! - the input field shows exactly the text that this input typed;
+//! - no prompt, question or overlay opened since;
+//! - the same program still runs in the same terminal;
+//! - nobody else wrote to the terminal since.
+//!
+//! When one of these is not known, no Enter goes out and the result says that the text stands in the field.
+//!
+//! Some messages cannot give this proof, for example a long paste that the agent folds into a placeholder. For these the
+//! home types nothing and answers [`InputOutcome::SubmitUnavailable`], and the device sends two inputs. Some panels never
+//! give it. Each question costs the device the wait for an answer, so [`InputOutcome::SubmitUnsupported`] tells it not to
+//! ask again for this panel.
+
+use std::time::{Duration, Instant};
+
+use horizon_conversation::composer::{
+    BRACKETED_PASTE_END, BRACKETED_PASTE_START, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
+};
+use horizon_conversation::reader::input_field::AgentInputField;
+use horizon_conversation::{AgentKind, QuestionCardForm};
+use horizon_sync_protocol::{ClientInput, ClientInputPayload, InputOutcome, effective_client_input_ttl_ms};
+
+use super::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL, Look};
+use super::{HeldPanelInputs, PanelInputEvaluation, message_guard};
+use crate::sync::SyncPanelRegistration;
+use crate::sync::conversation::agent_kind_from_sync_panel;
+use crate::{PanelAgentState, SYNC_PROMPT_LABEL_INPUT, SyncTerminalHandle, field_text_matches_sent};
+
+/// Time between two looks at a field that does not show the text yet.
+pub(super) const LOOK_INTERVAL: Duration = Duration::from_millis(50);
+/// A field that does not show a paste after this time shows something else.
+const FIELD_SHOW_TIME: Duration = Duration::from_secs(5);
+/// Time for the result on its way. An Enter at the very end of the life of an input would submit a message that its
+/// sender already reads as expired.
+const EXPIRY_MARGIN: Duration = Duration::from_secs(2);
+/// With less time than this, the text would go out and the Enter would come too late.
+const SHORTEST_WAIT: Duration = Duration::from_millis(500);
+
+const NOT_ONE_PASTE: &str = "a message with its Enter must be one complete paste";
+const OTHER_TEXT: &str = "another text is on its way to this input field; send again in a moment";
+const SAME_MOMENT: &str = "somebody typed in this terminal at the same moment; send again";
+const LAST_MESSAGE_SHOWN: &str = "the input field still shows the last message; send again in a moment";
+
+const NO_FIELD: &str = "the home cannot read a message in the input field of this program; nothing was typed";
+const NO_PROOF_SCREEN: &str = "the home cannot read the input field of this program now; nothing was typed";
+const NO_PROOF_TEXT: &str = "the home cannot compare this text with the input field; nothing was typed";
+const PROMPT_ACTIVE: &str = "a prompt waits for an answer; nothing was typed";
+
+const ALREADY_TYPED: &str = "this text already stands in the input field without its Enter";
+const AGENT_ENDED: &str = "the agent ended before the Enter";
+const SOMEBODY_TYPED: &str = "somebody typed in this terminal before the Enter; the text stands in the input field";
+const PROMPT_OPENED: &str = "a prompt opened before the Enter; the text stands in the input field";
+const NOT_SHOWN: &str = "the input field did not show exactly this text in time; it stands there without its Enter";
+
+/// A message whose text went out, with everything that must still be true for its Enter.
+pub(super) struct TypedMessage {
+    terminal: SyncTerminalHandle,
+    kind: AgentKind,
+    text: String,
+    /// The number of inputs of the terminal with this text as the last one.
+    typed: u64,
+    /// The notice of an agent that waits for a message. Any other prompt opened after the text.
+    prompt_id: Option<String>,
+    /// The questions of Codex waited beside its input field when the text went out.
+    questions_waited: bool,
+    not_before: Instant,
+    until: Instant,
+    /// The output of the terminal at the last look that found another text. Without new output the field is the same.
+    seen: Option<u64>,
+}
+
+/// Why no text went out.
+struct Untyped {
+    outcome: InputOutcome,
+    detail: Option<String>,
+}
+
+impl Untyped {
+    fn refused(detail: impl Into<String>) -> Self {
+        Self {
+            outcome: InputOutcome::Refused,
+            detail: Some(detail.into()),
+        }
+    }
+
+    /// Not this message, or not now.
+    fn unavailable(detail: &str) -> Self {
+        Self {
+            outcome: InputOutcome::SubmitUnavailable,
+            detail: Some(detail.to_owned()),
+        }
+    }
+
+    /// No message of this panel, in no state.
+    fn unsupported() -> Self {
+        Self {
+            outcome: InputOutcome::SubmitUnsupported,
+            detail: Some(NO_FIELD.to_owned()),
+        }
+    }
+
+    const fn bare(outcome: InputOutcome) -> Self {
+        Self { outcome, detail: None }
+    }
+}
+
+/// Type the text of `input` and let its Enter wait, or say why nothing was typed.
+pub(super) fn type_message(
+    input: &ClientInput,
+    panel: Option<&SyncPanelRegistration>,
+    now_ms: u64,
+    held: &mut HeldPanelInputs,
+    now: Instant,
+) -> PanelInputEvaluation {
+    match start(input, panel, now_ms, held, now) {
+        Ok(message) => PanelInputEvaluation {
+            outcome: InputOutcome::Delivered,
+            detail: None,
+            delayed_submit: Some(DelayedEnter::for_message(input, message, now)),
+        },
+        Err(Untyped { outcome, detail }) => PanelInputEvaluation {
+            outcome,
+            detail,
+            delayed_submit: None,
+        },
+    }
+}
+
+fn start(
+    input: &ClientInput,
+    panel: Option<&SyncPanelRegistration>,
+    now_ms: u64,
+    held: &mut HeldPanelInputs,
+    now: Instant,
+) -> Result<TypedMessage, Untyped> {
+    let (bytes, text) = pasted_text(input).ok_or_else(|| Untyped::refused(NOT_ONE_PASTE))?;
+    let (panel, terminal) = panel
+        .and_then(|panel| Some((panel, panel.terminal.as_ref()?)))
+        .ok_or_else(|| Untyped::bare(InputOutcome::TargetMissing))?;
+    let unfolded = agent_kind_from_sync_panel(panel.summary.kind)
+        .and_then(unfolded_paste)
+        .ok_or_else(Untyped::unsupported)?;
+    let life = time_left(input, now_ms)
+        .checked_sub(EXPIRY_MARGIN)
+        .filter(|life| *life >= SHORTEST_WAIT)
+        .ok_or_else(|| Untyped::bare(InputOutcome::Expired))?;
+    if held.enters_full() {
+        return Err(Untyped::refused(LIST_FULL_DETAIL));
+    }
+    held.purge_expired_pastes(now);
+    if held.active_pastes.contains_key(&input.target_panel_id) {
+        return Err(Untyped::refused(OTHER_TEXT));
+    }
+
+    // The count comes before the screen, so an input that the screen does not show yet stops the text.
+    let count = terminal.input_count();
+    let (kind, state, field) = message_guard::live_screen(panel, terminal).ok_or_else(Untyped::unsupported)?;
+    let guarded_field = if held.messages.field_can_be_old(&input.target_panel_id, now) {
+        &AgentInputField::Unavailable
+    } else {
+        &field
+    };
+    let refusal = message_guard::message_refusal((kind, state), guarded_field, now).map(Untyped::refused);
+    if !takes_message(kind, state) {
+        return Err(refusal.unwrap_or_else(|| Untyped::unavailable(NO_PROOF_SCREEN)));
+    }
+    let prompt = panel.current_prompt();
+    if prompt.is_some_and(|prompt| prompt.label != SYNC_PROMPT_LABEL_INPUT) {
+        return Err(Untyped::unavailable(PROMPT_ACTIVE));
+    }
+    if field == AgentInputField::Unavailable {
+        return Err(Untyped::unavailable(NO_PROOF_SCREEN));
+    }
+    let key = (input.target_panel_id.clone(), input.device_id.clone());
+    if shows(&field, text) {
+        if held.messages.field_can_be_old(&key.0, now) {
+            return Err(Untyped::refused(LAST_MESSAGE_SHOWN));
+        }
+        // The person can send the Enter alone after this result. The guard then knows what it belongs to.
+        held.messages.expect_enter(key, now);
+        return Err(Untyped {
+            outcome: InputOutcome::NotSubmitted,
+            detail: Some(ALREADY_TYPED.to_owned()),
+        });
+    }
+    if !is_provable(text, unfolded, terminal.screen_size())
+        || (text.contains('\n') && !terminal.takes_bracketed_paste())
+    {
+        return Err(Untyped::unavailable(NO_PROOF_TEXT));
+    }
+    if let Some(refusal) = refusal {
+        return Err(refusal);
+    }
+    let Some(typed) = terminal.write_input_if_untouched(count, bytes) else {
+        return Err(if terminal.is_live() {
+            Untyped::refused(SAME_MOMENT)
+        } else {
+            Untyped::bare(InputOutcome::TargetMissing)
+        });
+    };
+    // A later Enter alone from this device belongs to this text now, not to an older one.
+    held.refused_pastes.remove(&key);
+    held.messages.expect_enter(key, now);
+    Ok(TypedMessage {
+        terminal: terminal.clone(),
+        kind,
+        text: text.to_owned(),
+        typed,
+        prompt_id: prompt.map(|prompt| prompt.prompt_id.clone()),
+        questions_waited: matches!(state, PanelAgentState::QuestionOpen(_)),
+        not_before: now + PROMPT_SUBMIT_ENTER_DELAY,
+        until: now + life.min(FIELD_SHOW_TIME),
+        seen: None,
+    })
+}
+
+impl TypedMessage {
+    /// Write the Enter when every condition holds, and end without it when one of them cannot hold any more.
+    pub(super) fn look(&mut self, panel: Option<&SyncPanelRegistration>, now: Instant) -> Look {
+        let Some(panel) = panel.filter(|panel| self.is_same_terminal(panel)) else {
+            return without_enter(AGENT_ENDED);
+        };
+        if self.terminal.input_count() != self.typed {
+            return without_enter(SOMEBODY_TYPED);
+        }
+        let prompt_id = panel.current_prompt().map(|prompt| &prompt.prompt_id);
+        if prompt_id.is_some() && prompt_id != self.prompt_id.as_ref() {
+            return without_enter(PROMPT_OPENED);
+        }
+        if now >= self.until {
+            return without_enter(NOT_SHOWN);
+        }
+        let output = self.terminal.output_wake.generation();
+        if self.seen == Some(output) {
+            return self.look_again(now + LOOK_INTERVAL);
+        }
+        let Some((kind, state, field)) = message_guard::live_screen(panel, &self.terminal) else {
+            return without_enter(AGENT_ENDED);
+        };
+        if kind != self.kind || state == PanelAgentState::Exited {
+            return without_enter(AGENT_ENDED);
+        }
+        if self.is_prompt_after_text(state) {
+            return without_enter(PROMPT_OPENED);
+        }
+        if !takes_message(kind, state) || !shows(&field, &self.text) {
+            self.seen = Some(output);
+            return self.look_again(now + LOOK_INTERVAL);
+        }
+        if now < self.not_before {
+            return self.look_again(self.not_before);
+        }
+        if self.terminal.output_wake.generation() != output {
+            // The agent painted since this look, so the field can show something else already.
+            return self.look_again(now + LOOK_INTERVAL);
+        }
+        match self.terminal.write_input_if_untouched(self.typed, SUBMIT_ENTER_BYTES) {
+            Some(_) => Look::End(InputOutcome::Delivered, ""),
+            None if self.terminal.is_live() => without_enter(SOMEBODY_TYPED),
+            None => without_enter(AGENT_ENDED),
+        }
+    }
+
+    fn is_same_terminal(&self, panel: &SyncPanelRegistration) -> bool {
+        let same = panel
+            .terminal
+            .as_ref()
+            .is_some_and(|terminal| terminal.output_wake.instance_id() == self.terminal.output_wake.instance_id());
+        same && self.terminal.is_live()
+    }
+
+    /// Something that reads an Enter as an answer is open now. The questions of Codex that waited before the text leave
+    /// its input field open.
+    const fn is_prompt_after_text(&self, state: PanelAgentState) -> bool {
+        match state {
+            PanelAgentState::QuestionOpen(QuestionCardForm::Queued) => !self.questions_waited,
+            PanelAgentState::QuestionOpen(_) | PanelAgentState::PermissionOpen(_) | PanelAgentState::OverlayOpen => {
+                true
+            }
+            PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::Starting
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => false,
+        }
+    }
+
+    fn look_again(&self, at: Instant) -> Look {
+        Look::Again(at.min(self.until))
+    }
+}
+
+const fn without_enter(detail: &'static str) -> Look {
+    Look::End(InputOutcome::NotSubmitted, detail)
+}
+
+/// The bytes and the text of an input that is one complete bracketed paste.
+fn pasted_text(input: &ClientInput) -> Option<(&[u8], &str)> {
+    let Some(ClientInputPayload::RawBytes(bytes)) = &input.payload else {
+        return None;
+    };
+    let inside = bytes
+        .strip_prefix(BRACKETED_PASTE_START)?
+        .strip_suffix(BRACKETED_PASTE_END)?;
+    let text = std::str::from_utf8(inside).ok()?;
+    (!text.trim().is_empty() && !text.contains('\x1b')).then_some((bytes, text))
+}
+
+fn time_left(input: &ClientInput, now_ms: u64) -> Duration {
+    let life = u64::from(effective_client_input_ttl_ms(input));
+    Duration::from_millis(input.created_at_ms.saturating_add(life).saturating_sub(now_ms))
+}
+
+/// An agent of `kind` reads a text and an Enter in its input field as a message in `state`.
+const fn takes_message(kind: AgentKind, state: PanelAgentState) -> bool {
+    match state {
+        PanelAgentState::WaitingForInput | PanelAgentState::QuestionOpen(QuestionCardForm::Queued) => true,
+        PanelAgentState::Working => kind.accepts_message_while_working(),
+        _ => false,
+    }
+}
+
+fn shows(field: &AgentInputField, text: &str) -> bool {
+    field.text().is_some_and(|shown| field_text_matches_sent(text, shown))
+}
+
+/// The longest paste that an agent shows as it is.
+#[derive(Clone, Copy)]
+struct UnfoldedPaste {
+    characters: usize,
+    line_breaks: usize,
+    /// The agent keeps the path of a picture as text when words stand behind it on the same line.
+    keeps_paths_before_words: bool,
+}
+
+/// The longest paste that the input field of `kind` shows as it is. The agent folds a longer one into a placeholder
+/// such as `[Pasted text #1 +5 lines]`, which does not prove the text behind it. `None`: the home cannot read a text in
+/// the input field of this agent. Grok draws a frame around its field as soon as a text stands in it.
+const fn unfolded_paste(kind: AgentKind) -> Option<UnfoldedPaste> {
+    let (characters, line_breaks, keeps_paths_before_words) = match kind {
+        AgentKind::Codex => (1000, usize::MAX, true),
+        AgentKind::Claude => (800, 2, true),
+        AgentKind::Agy => (200, 0, false),
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => return None,
+    };
+    Some(UnfoldedPaste {
+        characters,
+        line_breaks,
+        keeps_paths_before_words,
+    })
+}
+
+/// Whether the input field will show `text` as it is. Two wrong answers have a different price: a wrong "no" costs a
+/// second input, and a wrong "yes" leaves a text without its Enter. Neither one can cause a wrong Enter, because the
+/// comparison with the field decides about that. So a doubt gives "no".
+fn is_provable(text: &str, unfolded: UnfoldedPaste, (rows, columns): (usize, usize)) -> bool {
+    let message = text.trim();
+    let words = if unfolded.keeps_paths_before_words {
+        words_behind_files(message)
+    } else {
+        message
+    };
+    text.chars().count() <= unfolded.characters
+        && text.matches('\n').count() <= unfolded.line_breaks
+        && text.chars().all(|c| c == '\n' || is_shown_alone(c))
+        && !has_own_meaning(message)
+        && !names_a_picture(words)
+        && rows_of(text, columns * 3 / 4) <= rows / 3
+}
+
+/// The agent reads more than plain text in it: a command, a mode, the end of a line, or an open list of names or skills
+/// that takes the Enter.
+fn has_own_meaning(text: &str) -> bool {
+    let last_word = text.split_whitespace().next_back().unwrap_or_default();
+    text == "?"
+        || text.starts_with(['/', '!', '#', '&'])
+        || text.ends_with('\\')
+        || last_word.starts_with(['@', '/', '$', '#'])
+}
+
+/// The agent can turn the path of a picture into the picture, and then its field does not show the path.
+fn names_a_picture(text: &str) -> bool {
+    const PICTURES: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
+    let lower = text.to_ascii_lowercase();
+    PICTURES.iter().any(|ending| lower.contains(ending))
+}
+
+/// The words of a message with files. An away device writes the path of each file in single quotes before the words.
+/// A text without words on the line of its paths comes back as it is.
+fn words_behind_files(text: &str) -> &str {
+    let mut words = text;
+    while let Some((path, behind)) = words.strip_prefix("'/").and_then(|path| path.split_once("' ")) {
+        if path.contains(['\'', '\n']) || behind.starts_with(char::is_whitespace) {
+            return text;
+        }
+        words = behind;
+    }
+    if words.starts_with('\'') { text } else { words }
+}
+
+/// The rows that `text` can need in a field of `width` columns. A character outside ASCII counts as two columns.
+fn rows_of(text: &str, width: usize) -> usize {
+    text.split('\n')
+        .map(|line| {
+            let columns: usize = line.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+            columns.div_ceil(width.max(1)).max(1)
+        })
+        .sum()
+}
+
+/// A character that the agent and the terminal keep as one character of its own. Marks that join with a neighbor,
+/// control characters, frames and scripts that need shaping are not in the list.
+const fn is_shown_alone(c: char) -> bool {
+    matches!(c,
+        ' '..='~'
+        | '\u{a1}'..='\u{ac}' | '\u{ae}'..='\u{24f}'
+        | '\u{370}'..='\u{482}' | '\u{48a}'..='\u{52f}'
+        | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205e}'
+        | '\u{20a0}'..='\u{20bf}' | '\u{2190}'..='\u{22ff}'
+        | '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}'
+        | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}'
+        | '\u{1f300}'..='\u{1f3fa}' | '\u{1f400}'..='\u{1faff}')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: (usize, usize) = (60, 200);
+
+    fn is_provable_in(kind: AgentKind, text: &str, size: (usize, usize)) -> bool {
+        unfolded_paste(kind).is_some_and(|unfolded| is_provable(text, unfolded, size))
+    }
+
+    #[test]
+    fn sync_provable_text_is_plain_and_short_enough_for_the_field() {
+        for text in [
+            "Check the sample parcel",
+            "Is it 3 > 2? Yes: 100 % (see page 4).",
+            "Blåbær og rømme",
+            "Проверь посылку",
+            "荷物を確認して",
+            "a, b\nc",
+        ] {
+            assert!(is_provable_in(AgentKind::Claude, text, SIZE), "{text:?}");
+        }
+        assert!(is_provable_in(AgentKind::Codex, &"a".repeat(1000), SIZE));
+        assert!(!is_provable_in(AgentKind::Codex, &"a".repeat(1001), SIZE));
+        for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
+            assert!(!is_provable_in(kind, "Check the parcel", SIZE), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn sync_path_of_a_picture_is_provable_only_with_words_behind_it() {
+        let one = "'/home/sample/inbox/first.png'";
+        let two = "'/home/sample/inbox/second.JPG'";
+        for text in [
+            format!("{one} Check the picture"),
+            format!("{one} {two} Compare the pictures"),
+            format!("{one} Check the picture\nand the list\nof parcels"),
+        ] {
+            assert!(is_provable_in(AgentKind::Claude, &text, SIZE), "{text:?}");
+            assert!(is_provable_in(AgentKind::Codex, &text, SIZE), "{text:?}");
+            assert!(!is_provable_in(AgentKind::Agy, &text, SIZE), "{text:?}");
+        }
+        for text in [
+            one.to_owned(),
+            format!("{one} "),
+            format!("{one} {two}"),
+            format!("{one} '/home/sample/inbox/list.pdf'"),
+            format!("{one}\nCheck the picture"),
+            format!("{one} \nCheck the picture"),
+            format!("Check the picture {one}"),
+            format!("Check the picture\n{one}"),
+            format!("{one} Compare it with {two} now"),
+            "/home/sample/inbox/first.png Check the picture".to_owned(),
+            "'inbox/first.png' Check the picture".to_owned(),
+            "'/home/sample/it'\\''s first.png' Check the picture".to_owned(),
+        ] {
+            assert!(!is_provable_in(AgentKind::Claude, &text, SIZE), "{text:?}");
+            assert!(!is_provable_in(AgentKind::Codex, &text, SIZE), "{text:?}");
+        }
+    }
+
+    /// A field in a low terminal shows a part of a high text, so the home would wait for the rest of it.
+    #[test]
+    fn sync_provable_text_fits_into_a_third_of_the_terminal() {
+        let text = "a".repeat(600);
+        assert!(is_provable_in(AgentKind::Codex, &text, (24, 100)));
+        assert!(!is_provable_in(AgentKind::Codex, &text, (24, 99)));
+        assert!(!is_provable_in(AgentKind::Codex, &text, (23, 100)));
+        assert!(!is_provable_in(AgentKind::Codex, "a", (2, 100)));
+        assert!(!is_provable_in(AgentKind::Codex, "a", (0, 0)));
+    }
+
+    #[test]
+    fn sync_rows_of_a_text_count_wide_characters_twice() {
+        assert_eq!(rows_of("abcd", 4), 1);
+        assert_eq!(rows_of("abcde", 4), 2);
+        assert_eq!(rows_of("荷物を", 4), 2);
+        assert_eq!(rows_of("a\n\nb", 4), 3);
+    }
+
+    #[test]
+    fn sync_submitted_message_ends_before_its_sender_reads_it_as_expired() {
+        let input = |created_at_ms, ttl_ms| ClientInput {
+            created_at_ms,
+            ttl_ms,
+            payload: Some(ClientInputPayload::RawBytes(Vec::new())),
+            ..Default::default()
+        };
+        assert_eq!(time_left(&input(1_000, 10_000), 4_000), Duration::from_secs(7));
+        assert_eq!(time_left(&input(1_000, 10_000), 11_000), Duration::ZERO);
+        assert_eq!(time_left(&input(1_000, 10_000), 99_000), Duration::ZERO);
+    }
+}

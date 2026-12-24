@@ -34,6 +34,7 @@ pub(crate) struct OutputWakeState {
     events: AtomicU8,
     generation: AtomicU64,
     exports: AtomicU64,
+    inputs: Mutex<u64>,
     callback: OnceLock<OutputWake>,
     has_sync_wake: AtomicBool,
     sync_dirty: AtomicBool,
@@ -80,6 +81,26 @@ impl OutputWakeState {
 
     pub(crate) fn clear_sync_dirty(&self) {
         self.sync_dirty.store(false, Ordering::Release);
+    }
+
+    /// How many inputs of a person or a program went to the process. Protocol replies, focus reports and pointer
+    /// motion do not count, because they are not text in an input field.
+    pub(crate) fn input_count(&self) -> u64 {
+        *self.inputs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Send one input and count it. With `expected`, `send` runs only while no input was counted after that count.
+    /// Returns the count of this input, or `None` when nothing was sent.
+    ///
+    /// The lock stays held during `send`, so no other counted input can go between the check and the send. `send`
+    /// must not block and must not count another input.
+    pub(crate) fn count_input(&self, expected: Option<u64>, send: impl FnOnce() -> bool) -> Option<u64> {
+        let mut count = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
+        if expected.is_some_and(|expected| expected != *count) || !send() {
+            return None;
+        }
+        *count = count.wrapping_add(1);
+        Some(*count)
     }
 
     pub(crate) fn record_export(&self) {
@@ -148,6 +169,32 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{OutputWake, OutputWakeState, Wake};
+
+    #[test]
+    fn a_guarded_input_goes_out_only_when_no_other_input_came_after_the_count() {
+        let state = OutputWakeState::default();
+        let typed = state.count_input(None, || true).expect("the text is sent");
+        assert_eq!(state.input_count(), typed);
+
+        let enter = state.count_input(Some(typed), || true).expect("nothing came between");
+        assert_eq!(enter, typed + 1);
+
+        let mut sent = false;
+        let late = state.count_input(Some(typed), || {
+            sent = true;
+            true
+        });
+        assert_eq!(late, None);
+        assert!(!sent, "the guarded input must not reach the process");
+        assert_eq!(state.input_count(), enter);
+    }
+
+    #[test]
+    fn an_input_that_was_not_sent_does_not_count() {
+        let state = OutputWakeState::default();
+        assert_eq!(state.count_input(None, || false), None);
+        assert_eq!(state.input_count(), 0);
+    }
 
     fn counting_wake() -> (Arc<AtomicUsize>, OutputWake) {
         let count = Arc::new(AtomicUsize::new(0));

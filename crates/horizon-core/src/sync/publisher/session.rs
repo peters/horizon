@@ -57,9 +57,8 @@ pub(super) fn run_session(
             break;
         }
         let now = Instant::now();
-        if !ctx.rt.pending_prompt_submits.is_empty() {
-            let cat = ctx.slot.catalog_lock().clone();
-            ctx.rt.flush_pending_prompt_submits(now, cat.as_ref());
+        if !ctx.finish_due_enters(now) {
+            break;
         }
         ctx.rt.panel_files.sweep_expired(now);
         ctx.rt.pull_requests.poll(now);
@@ -112,9 +111,6 @@ fn next_poll_timeout(
         .min(ctx.cfg.silence_timeout.saturating_sub(last_rx.elapsed()));
     if let Some(due) = next_wake {
         wait = wait.min(due.saturating_duration_since(now));
-    }
-    for entry in &ctx.rt.pending_prompt_submits {
-        wait = wait.min(entry.due_at.saturating_duration_since(now));
     }
     if let Some(due) = ctx.rt.held_inputs.next_wake() {
         wait = wait.min(due.saturating_duration_since(now));

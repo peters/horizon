@@ -299,7 +299,6 @@ fn the_hub_reads_input_and_pings_while_its_write_waits() {
     link.stall_until_full();
 
     let input = ClientInput {
-        direct_terminal_input: false,
         device_id: "dev-v".into(),
         input_seq: 1,
         target_node_id: "node-a".into(),
@@ -307,6 +306,7 @@ fn the_hub_reads_input_and_pings_while_its_write_waits() {
         created_at_ms: unix_now_ms(),
         ttl_ms: 5_000,
         payload: Some(ClientInputPayload::RawBytes(b"ls\n".to_vec())),
+        ..ClientInput::default()
     };
     send_payload(&mut link.viewer, EnvelopePayload::ClientInput(input));
     let forwarded = recv_until(

@@ -19,6 +19,8 @@ mod home_service;
 #[cfg(unix)]
 mod input_latency;
 #[cfg(unix)]
+mod input_with_enter;
+#[cfg(unix)]
 mod model_switch_input_hold;
 #[cfg(unix)]
 mod netem_qualification;

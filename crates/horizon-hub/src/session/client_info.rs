@@ -11,12 +11,12 @@ use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_HISTORY_V1, CAPABILITY_CONVERSATION_PICTURES_V1,
     CAPABILITY_CONVERSATION_RESUME_V1, CAPABILITY_CONVERSATION_V1, CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1,
     CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1,
-    CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1,
-    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
-    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, CAPABILITY_PULL_REQUEST_PICTURES_V1,
-    CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN, DeviceRole, Hello,
-    MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, has_conversation_files_capabilities,
+    CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_INPUT_SUBMIT_V1,
+    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1,
+    CAPABILITY_PULL_REQUEST_PICTURES_V1, CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, CLIENT_INFO_UNKNOWN,
+    DeviceRole, Hello, MAX_CLIENT_SOFTWARE_BYTES, MAX_CLIENT_VERSION_BYTES, has_conversation_files_capabilities,
     sanitize_client_info_for_log,
 };
 
@@ -51,6 +51,7 @@ pub(super) fn negotiate_capabilities(
         CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
         CAPABILITY_DEVICE_VIDEO_V1.into(),
         CAPABILITY_FOLDER_LIST_V1.into(),
+        CAPABILITY_INPUT_SUBMIT_V1.into(),
         CAPABILITY_NETWORK_SHARE_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
         CAPABILITY_PANEL_RESTART_V1.into(),
@@ -176,5 +177,45 @@ mod tests {
             ..Default::default()
         });
         assert!(!alone.iter().any(|c| c == CAPABILITY_CONVERSATION_FILES_V1));
+    }
+
+    /// A device rejects a `Welcome` with a longer list, so one capability too many locks every device out.
+    #[test]
+    fn sync_longest_welcome_stays_within_the_capability_limit() {
+        let hub_node = DeviceInfo {
+            node_id: "node-1".into(),
+            ..full_away_device()
+        };
+        let hello = Hello {
+            known_store_id: "store-1".into(),
+            capabilities: [
+                CAPABILITY_INPUT_STATUS_RECONCILE_V1,
+                CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+                CAPABILITY_PANEL_FILE_TRANSFER_V1,
+                CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+                CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
+                CAPABILITY_PANEL_FILE_DISCARD_V1,
+                CAPABILITY_CONVERSATION_V1,
+                CAPABILITY_CONVERSATION_EPOCH_V1,
+                CAPABILITY_CONVERSATION_FILES_V1,
+            ]
+            .map(String::from)
+            .to_vec(),
+            ..Default::default()
+        };
+        let longest = negotiate_capabilities(&hub_node, &hello, "store-1", None, None).0;
+        for conditional in [
+            CAPABILITY_NODE_PUBLISH_GRANT_V1,
+            CAPABILITY_INPUT_STATUS_RECONCILE_V1,
+            CAPABILITY_PANEL_FILE_FETCH_VIDEO_V1,
+            CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+            CAPABILITY_PANEL_FILE_UPLOAD_ANY_V1,
+            CAPABILITY_PANEL_FILE_DISCARD_V1,
+            CAPABILITY_CONVERSATION_FILES_V1,
+        ] {
+            assert!(longest.iter().any(|c| c == conditional), "{conditional}");
+        }
+        assert!(longest.iter().any(|c| c == CAPABILITY_INPUT_SUBMIT_V1));
+        assert!(longest.len() <= horizon_sync_protocol::MAX_CAPABILITIES);
     }
 }

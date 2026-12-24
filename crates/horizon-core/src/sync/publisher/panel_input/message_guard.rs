@@ -22,7 +22,7 @@ use crate::{ComposerKeyClass, ComposerKeyWrite, PanelAgentState, plan_composer_k
 
 /// How long an Enter from the same device still belongs to the message before it. A slow link can bring the
 /// Enter much later than the text. The next other input of the device ends the pair at once.
-const MESSAGE_ENTER_WINDOW: Duration = Duration::from_secs(30);
+const MESSAGE_ENTER_WINDOW: Duration = Duration::from_secs(60);
 /// How long the screen can still show the option row after the keys of an own answer arrived.
 const ROW_PAINT_TIME: Duration = Duration::from_secs(1);
 /// How long the field can still show the last message after its Enter arrived.
@@ -118,14 +118,30 @@ impl OpenMessages {
         }
     }
 
-    fn note_enter(&mut self, panel_id: &str, now: Instant) {
+    pub(super) fn note_enter(&mut self, panel_id: &str, now: Instant) {
         self.entered.retain(|_, at| now < *at + FIELD_CLEAR_TIME);
         if self.entered.len() < MAX_OPEN_MESSAGES {
             self.entered.insert(panel_id.to_owned(), now);
         }
     }
 
-    fn field_can_be_old(&self, panel_id: &str, now: Instant) -> bool {
+    /// Check the next Enter of this device: a message whose Enter did not go out stands in the input field.
+    pub(super) fn expect_enter(&mut self, key: SenderKey, now: Instant) {
+        let message = OpenMessage {
+            stage: Stage::AwaitingEnter,
+            answer: None,
+            expires_at: now + MESSAGE_ENTER_WINDOW,
+            tail: Vec::new(),
+        };
+        self.keep(key, message, now);
+    }
+
+    /// Forget the message of `device_id` in `panel_id`, because its Enter went out.
+    pub(super) fn close(&mut self, panel_id: &str, device_id: &str) {
+        self.open.remove(&(panel_id.to_owned(), device_id.to_owned()));
+    }
+
+    pub(super) fn field_can_be_old(&self, panel_id: &str, now: Instant) -> bool {
         self.entered
             .get(panel_id)
             .is_some_and(|at| now < *at + FIELD_CLEAR_TIME)
@@ -267,6 +283,17 @@ fn next_stage(part: Part, bytes: &[u8], mut tail: Vec<u8>, answer: Option<OwnAns
     }
 }
 
+/// Return the reason when a new ordinary message must not go to an agent of `kind` in `state` with this input field.
+pub(super) fn message_refusal(
+    (kind, state): (AgentKind, PanelAgentState),
+    field: &AgentInputField,
+    now: Instant,
+) -> Option<String> {
+    let start = Part::PasteStart { key: None };
+    let refused = verdict(start, &[], (kind, state), field, None, now).err()?;
+    Some(refused.to_string())
+}
+
 /// Whether `part` may go to an agent of `kind` in `state`. Returns the own answer that it belongs to.
 fn verdict(
     part: Part,
@@ -399,7 +426,7 @@ fn reply_names_the_option(reply: &[u8], form: QuestionCardForm) -> bool {
 }
 
 /// The kind and the state of the agent and the text of its input field, from one copy of the live screen.
-fn live_screen(
+pub(super) fn live_screen(
     panel: &SyncPanelRegistration,
     terminal: &crate::SyncTerminalHandle,
 ) -> Option<(AgentKind, PanelAgentState, AgentInputField)> {

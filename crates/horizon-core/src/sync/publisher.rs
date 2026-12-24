@@ -32,7 +32,7 @@ use horizon_sync_protocol::{
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
-use self::panel_input::{HOLD_FULL_DETAIL, HeldPanelInputs, Hold, deliver_panel_input};
+use self::panel_input::{HeldPanelInputs, Hold, deliver_panel_input};
 use super::agent_models::AgentModelCache;
 use super::browser::{BROWSER_VIDEO_ADVERTISED, BrowserFrameExporter, can_advertise_browser_video};
 use super::conversation::ConversationPublisher;
@@ -56,7 +56,6 @@ use crate::terminal::{GridScrollTracker, SyncWakeFn};
 type Ws = WebSocket<TcpStream>;
 
 const MAX_RECENT_INPUTS: usize = 256;
-const MAX_PENDING_PROMPT_SUBMITS: usize = 64;
 const MAX_TRACKED_EPOCHS: usize = MAX_SYNC_TOTAL_PANELS * 2;
 const MAX_TRACKER_EPOCH: u64 = (i64::MAX as u64) / 2;
 
@@ -98,14 +97,6 @@ type PublishSignature = (
     Option<PendingRestart>,
 );
 
-struct PendingPromptSubmit {
-    panel_id: String,
-    prompt_id: String,
-    terminal: crate::SyncTerminalHandle,
-    due_at: Instant,
-    bytes: Vec<u8>,
-}
-
 #[derive(Default)]
 struct PublisherRuntime {
     store_id: Option<String>,
@@ -131,7 +122,6 @@ struct PublisherRuntime {
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
     in_flight_board_actions: HashMap<(String, u64), Option<&'static str>>,
     held_inputs: HeldPanelInputs,
-    pending_prompt_submits: Vec<PendingPromptSubmit>,
 }
 
 impl PublisherRuntime {
@@ -156,7 +146,7 @@ impl PublisherRuntime {
         if store_changed {
             (self.catalog_rev, self.hub_epochs, self.recent_inputs) = (None, HashMap::new(), VecDeque::new());
             self.in_flight_board_actions.clear();
-            self.pending_prompt_submits.clear();
+            self.held_inputs.drop_delayed_enters(Instant::now());
             for t in self.panels.values_mut() {
                 (t.has_published, t.hub_acked) = (false, PanelSyncCursor::default());
                 (t.grid.epoch_floor, t.grid.published_floor) = (t.grid.epoch, 0);
@@ -212,43 +202,24 @@ impl PublisherRuntime {
         t
     }
 
-    fn flush_pending_prompt_submits(&mut self, now: Instant, catalog: Option<&SyncNodeCatalog>) {
-        self.pending_prompt_submits.retain(|entry| {
-            if now < entry.due_at {
-                return true;
-            }
-            let prompt_still_active = catalog.is_some_and(|cat| {
-                cat.panels.iter().any(|p| {
-                    p.summary.panel_id == entry.panel_id
-                        && p.current_prompt()
-                            .is_some_and(|active| active.prompt_id == entry.prompt_id)
-                })
-            });
-            if prompt_still_active && entry.terminal.is_live() {
-                let _ = entry.terminal.write_input(&entry.bytes);
-            }
-            false
-        });
+    fn record_recent_input(&mut self, device_id: String, input_seq: u64, status: InputStatus) {
+        if self.recent_inputs.len() >= MAX_RECENT_INPUTS {
+            self.recent_inputs.pop_front();
+        }
+        self.recent_inputs.push_back((device_id, input_seq, status));
     }
 
-    fn queue_prompt_submit(
-        &mut self,
-        panel_id: String,
-        prompt_id: String,
-        terminal: crate::SyncTerminalHandle,
-        due_at: Instant,
-        bytes: Vec<u8>,
-    ) {
-        if self.pending_prompt_submits.len() >= MAX_PENDING_PROMPT_SUBMITS {
-            self.pending_prompt_submits.remove(0);
+    /// Write or withhold each Enter that is due. The kept results also answer a repeat of the same input.
+    fn finish_due_enters(&mut self, now: Instant, slot: &PublisherSlot) -> Vec<InputStatus> {
+        if !self.held_inputs.has_due_enter(now) {
+            return Vec::new();
         }
-        self.pending_prompt_submits.push(PendingPromptSubmit {
-            panel_id,
-            prompt_id,
-            terminal,
-            due_at,
-            bytes,
-        });
+        let catalog = slot.catalog_lock().clone();
+        let results = self.held_inputs.finish_due_enters(now, catalog.as_ref());
+        for status in &results {
+            self.record_recent_input(status.device_id.clone(), status.input_seq, status.clone());
+        }
+        results
     }
 
     fn apply_hub_cursors(&mut self, node_id: &str, cursors: Vec<PanelSyncCursor>) {
@@ -395,8 +366,9 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
 fn wait_offline_backoff(slot: &PublisherSlot, step: Duration, rt: &mut PublisherRuntime, total: Duration) {
     let deadline = Instant::now() + total;
     while Instant::now() < deadline && !slot.is_stopped() {
+        // The hub sends an input without a result again after the reconnect, and the kept result answers it.
+        rt.finish_due_enters(Instant::now(), slot);
         let cat = slot.catalog_lock().clone();
-        rt.flush_pending_prompt_submits(Instant::now(), cat.as_ref());
         rt.refresh_offline_grids(cat.as_ref());
         session::poll_offline_repo_clones(rt, slot);
         let wait = step.min(deadline.saturating_duration_since(Instant::now()));
@@ -674,10 +646,14 @@ impl SessionCtx<'_> {
     }
 
     fn record_recent_input(&mut self, device_id: String, input_seq: u64, status: InputStatus) {
-        if self.rt.recent_inputs.len() >= MAX_RECENT_INPUTS {
-            self.rt.recent_inputs.pop_front();
-        }
-        self.rt.recent_inputs.push_back((device_id, input_seq, status));
+        self.rt.record_recent_input(device_id, input_seq, status);
+    }
+
+    fn finish_due_enters(&mut self, now: Instant) -> bool {
+        self.rt
+            .finish_due_enters(now, self.slot)
+            .into_iter()
+            .all(|status| send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok())
     }
 
     fn handle_client_input(&mut self, inp: ClientInput) -> bool {
@@ -748,7 +724,7 @@ impl SessionCtx<'_> {
                     device_id: inp.device_id.clone(),
                     input_seq: inp.input_seq,
                     outcome: InputOutcome::Refused as i32,
-                    detail: HOLD_FULL_DETAIL.into(),
+                    detail: self.rt.held_inputs.full_detail(&inp.target_panel_id).into(),
                 };
                 self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
                 send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok()
@@ -1227,42 +1203,6 @@ mod tests {
             (&b"printf 'ok'\n"[..], None)
         );
         assert_eq!(split_prompt_submit_bytes(b""), (&b""[..], None));
-    }
-
-    #[test]
-    fn pending_prompt_submit_drops_when_prompt_resolves_before_due() {
-        let (term, _mirror) = crate::Terminal::spawn_synced_mirror(4, 20, 16);
-        let mut rt = PublisherRuntime::default();
-        let now = Instant::now();
-        rt.queue_prompt_submit(
-            "p1".into(),
-            "prompt:p1:1".into(),
-            term.sync_handle(),
-            now + Duration::from_millis(250),
-            b"\r".to_vec(),
-        );
-        // Before due: stays queued even if catalog is empty.
-        rt.flush_pending_prompt_submits(now + Duration::from_millis(100), None);
-        assert_eq!(rt.pending_prompt_submits.len(), 1);
-
-        // At due with resolved prompt (no active_prompt in catalog): dropped without writing.
-        let mut cat = SyncNodeCatalog::default();
-        cat.panels.push(SyncPanelRegistration {
-            summary: horizon_sync_protocol::PanelSummary {
-                panel_id: "p1".into(),
-                workspace_id: "w1".into(),
-                ..Default::default()
-            },
-            terminal: Some(term.sync_handle()),
-            browser: None,
-            device: None,
-            file_working_dir: None,
-            conversation_assets: crate::conversation_assets::PanelConversationAssetSource::disallowed(),
-            active_prompt: None,
-            title_permission: None,
-        });
-        rt.flush_pending_prompt_submits(now + Duration::from_millis(250), Some(&cat));
-        assert!(rt.pending_prompt_submits.is_empty());
     }
 
     #[test]

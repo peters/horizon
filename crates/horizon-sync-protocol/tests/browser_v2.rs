@@ -252,7 +252,6 @@ fn browser_frame_bounds_magic_and_dirty_rect_are_enforced() {
 
 fn browser_input(action: BrowserActionKind, ttl_ms: u32) -> ClientInput {
     ClientInput {
-        direct_terminal_input: false,
         device_id: "dev-1".into(),
         input_seq: 1,
         target_node_id: "node-a".into(),
@@ -262,6 +261,7 @@ fn browser_input(action: BrowserActionKind, ttl_ms: u32) -> ClientInput {
         payload: Some(ClientInputPayload::BrowserAction(BrowserAction {
             action: Some(action),
         })),
+        ..ClientInput::default()
     }
 }
 

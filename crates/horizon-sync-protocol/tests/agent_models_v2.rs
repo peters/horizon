@@ -177,7 +177,6 @@ fn agent_model_catalog_rejects_unsafe_ids_duplicates_foreign_owner_and_non_agent
 fn set_model_input(panel_id: &str, model_id: &str, effort: &str) -> horizon_sync_protocol::ClientInput {
     use horizon_sync_protocol::{BoardAction, BoardActionKind, ClientInput, ClientInputPayload, SetAgentModelAction};
     ClientInput {
-        direct_terminal_input: false,
         device_id: "away-1".into(),
         input_seq: 1,
         target_node_id: "home-node".into(),
@@ -191,6 +190,7 @@ fn set_model_input(panel_id: &str, model_id: &str, effort: &str) -> horizon_sync
                 effort: effort.into(),
             })),
         })),
+        ..ClientInput::default()
     }
 }
 

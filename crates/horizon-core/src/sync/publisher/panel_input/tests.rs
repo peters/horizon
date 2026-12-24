@@ -531,5 +531,9 @@ fn a_refused_paste_keeps_the_enter_that_the_network_held_back() {
     assert_eq!(enter(&mut held, 12_000, 11_900), None, "a later Enter is a new key");
 
     refuse(&mut held);
-    assert_eq!(enter(&mut held, 30_000, 250), None, "the refusal is not kept for ever");
+    // A device can write an input that lives 35 seconds, and the link can use all of them.
+    assert_eq!(enter(&mut held, 35_000, 250).as_deref(), Some("permission open"));
+
+    refuse(&mut held);
+    assert_eq!(enter(&mut held, 60_000, 250), None, "the refusal is not kept for ever");
 }

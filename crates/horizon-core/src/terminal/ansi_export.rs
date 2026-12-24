@@ -162,21 +162,47 @@ impl SyncTerminalHandle {
     }
 
     pub(crate) fn write_input(&self, bytes: &[u8]) -> bool {
+        self.send_input(None, bytes).is_some()
+    }
+
+    /// Write `bytes` only while no input of a person or a program reached the process after `count`, see
+    /// [`Self::input_count`]. Returns the count of this input, or `None` when nothing was written.
+    pub(crate) fn write_input_if_untouched(&self, count: u64, bytes: &[u8]) -> Option<u64> {
+        self.send_input(Some(count), bytes)
+    }
+
+    /// How many inputs of a person or a program this process received, on this computer and from Sync together.
+    pub(crate) fn input_count(&self) -> u64 {
+        self.output_wake.input_count()
+    }
+
+    fn send_input(&self, expected: Option<u64>, bytes: &[u8]) -> Option<u64> {
         if bytes.is_empty() || !self.is_live() {
-            return false;
+            return None;
         }
-        let Some(sender) = &self.sender else {
-            return false;
-        };
-        if let Some(owner) = &self.work_owner {
-            owner.note_input(bytes);
-        }
-        let guard = sender.lock().unwrap_or_else(PoisonError::into_inner);
-        let ok = guard.send(Msg::Input(Cow::Owned(bytes.to_vec()))).is_ok();
-        if ok && let Some(observer) = &self.input_observer {
+        let sender = self.sender.as_ref()?;
+        let sent = self.output_wake.count_input(expected, || {
+            if let Some(owner) = &self.work_owner {
+                owner.note_input(bytes);
+            }
+            let guard = sender.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.send(Msg::Input(Cow::Owned(bytes.to_vec()))).is_ok()
+        })?;
+        if let Some(observer) = &self.input_observer {
             observer(bytes, Instant::now());
         }
-        ok
+        Some(sent)
+    }
+
+    /// Whether the process asked for bracketed paste. Without it, a line break in a paste is an Enter.
+    pub(crate) fn takes_bracketed_paste(&self) -> bool {
+        self.term.lock().mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
+    /// The rows and columns of the screen.
+    pub(crate) fn screen_size(&self) -> (usize, usize) {
+        let term = self.term.lock();
+        (term.screen_lines(), term.columns())
     }
 
     pub(crate) fn refresh_tracker(&self, tracker: &mut GridScrollTracker) {

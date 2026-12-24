@@ -178,7 +178,6 @@ fn sync_pairing_code_replaces_the_token_and_role_of_an_active_device_and_closes_
     assert!(welcome(&mut old_ws).is_some());
     // The device has an input history before it pairs again.
     let input = ClientInput {
-        direct_terminal_input: false,
         device_id: AWAY.into(),
         input_seq: 7,
         target_node_id: "node-a".into(),
@@ -186,6 +185,7 @@ fn sync_pairing_code_replaces_the_token_and_role_of_an_active_device_and_closes_
         created_at_ms: unix_now_ms(),
         ttl_ms: 1_000,
         payload: Some(ClientInputPayload::RawBytes(b"x".to_vec())),
+        ..ClientInput::default()
     };
     assert!(send_payload(&mut old_ws, EnvelopePayload::ClientInput(input)));
     let acked = |p: &EnvelopePayload| matches!(p, EnvelopePayload::InputAck(a) if a.acked_input_seq == 7);

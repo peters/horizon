@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_V1,
-    ConversationFileChunk, ConversationFileOutcome, EnvelopePayload, Welcome, decode_and_sanitize_envelope,
+    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_FILES_V1, CAPABILITY_CONVERSATION_V1, ClientInput,
+    ClientInputPayload, ConversationFileChunk, ConversationFileOutcome, EnvelopePayload, InputOutcome, PanelKind,
+    PromptAction, PromptDecision, Welcome, decode_and_sanitize_envelope,
 };
 use tungstenite::protocol::Role;
 use tungstenite::{Message, WebSocket};
@@ -12,8 +14,9 @@ use tungstenite::{Message, WebSocket};
 use super::super::{PublisherRuntime, SessionCtx, Ws};
 use super::{handle_conversation_inbound, publish_conversation_step};
 use crate::sync::conversation::sent_file_fixture;
-use crate::sync::{PublisherSlot, SyncNodeCatalog, SyncPublisherConfig};
+use crate::sync::{PublisherSlot, SyncActivePrompt, SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig};
 use crate::terminal::SyncWakeFn;
+use crate::{Terminal, TerminalSpawnOptions};
 
 const STEP_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -35,20 +38,32 @@ fn socket_pair() -> (Ws, WebSocket<TcpStream>) {
     )
 }
 
-fn file_chunks_written_by_home(mut hub: WebSocket<TcpStream>) -> Vec<ConversationFileChunk> {
+fn written_by_home<T>(mut hub: WebSocket<TcpStream>, wanted: impl Fn(EnvelopePayload) -> Option<T>) -> Vec<T> {
     hub.get_ref()
         .set_read_timeout(Some(STEP_DEADLINE))
         .expect("read timeout");
-    let mut chunks = Vec::new();
+    let mut found = Vec::new();
     // The home end is closed, so the read ends with an error after the last frame.
     while let Ok(message) = hub.read() {
         let Message::Binary(bytes) = message else { continue };
         let envelope = decode_and_sanitize_envelope(&bytes).expect("home sends valid envelopes");
-        if let Some(EnvelopePayload::ConversationFileChunk(chunk)) = envelope.payload {
-            chunks.push(chunk);
-        }
+        found.extend(envelope.payload.and_then(&wanted));
     }
-    chunks
+    found
+}
+
+fn file_chunks_written_by_home(hub: WebSocket<TcpStream>) -> Vec<ConversationFileChunk> {
+    written_by_home(hub, |payload| match payload {
+        EnvelopePayload::ConversationFileChunk(chunk) => Some(chunk),
+        _ => None,
+    })
+}
+
+fn results_written_by_home(hub: WebSocket<TcpStream>) -> Vec<(u64, InputOutcome)> {
+    written_by_home(hub, |payload| match payload {
+        EnvelopePayload::InputStatus(status) => Some((status.input_seq, status.outcome())),
+        _ => None,
+    })
 }
 
 /// Run one valid file request through the session of a home whose hub sent `capabilities` in `Welcome`.
@@ -199,4 +214,98 @@ fn sync_conversation_history_request_needs_the_hub_capability() {
     ]);
     assert_eq!(with.len(), 1);
     assert_eq!(with[0].outcome, ConversationHistoryOutcome::Unavailable as i32);
+}
+
+/// The hub sends an input without a result again after each reconnect of the home. The home types it one time, and the
+/// one result reaches the hub although the link was down when the Enter went out.
+#[test]
+fn sync_text_with_its_enter_is_typed_once_and_has_one_result_across_a_reconnect() {
+    for is_link_down_at_enter in [false, true] {
+        let terminal = Terminal::spawn(TerminalSpawnOptions {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "exec sleep 30".into()],
+            cwd: None,
+            rows: 24,
+            cols: 80,
+            cell_width: 8,
+            cell_height: 16,
+            scrollback_limit: 100,
+            window_id: 9,
+            replay_bytes: Vec::new(),
+            env: HashMap::new(),
+            kitty_keyboard: false,
+        })
+        .expect("spawn");
+        let handle = terminal.sync_handle();
+        let mut panel = SyncPanelRegistration::new("p1", "w1", "shell", PanelKind::Shell, Some(handle.clone()));
+        panel.active_prompt = Some(SyncActivePrompt {
+            prompt_id: "prompt:p1:1".into(),
+            label: "Continue?".into(),
+            approve_bytes: b"yes\r".to_vec(),
+            reject_bytes: b"no\r".to_vec(),
+        });
+        let reply = ClientInput {
+            device_id: "away-1".into(),
+            input_seq: 7,
+            target_node_id: "home-1".into(),
+            target_panel_id: "p1".into(),
+            created_at_ms: super::super::now_ms(),
+            payload: Some(ClientInputPayload::PromptAction(PromptAction {
+                prompt_id: "prompt:p1:1".into(),
+                decision: PromptDecision::Approve as i32,
+                reply_text: String::new(),
+            })),
+            ..Default::default()
+        };
+        let cfg = SyncPublisherConfig::new("ws://127.0.0.1:1", "token", "device-1", "home-1", "Home");
+        let slot = PublisherSlot::default();
+        *slot.catalog_lock() = Some(SyncNodeCatalog {
+            panels: vec![panel],
+            ..SyncNodeCatalog::default()
+        });
+        let mut rt = PublisherRuntime::default();
+        let sync_wake: SyncWakeFn = Arc::new(|| {});
+        let after_enter = Instant::now() + Duration::from_secs(1);
+        let one_result = [(7, InputOutcome::Delivered)];
+
+        let (mut home, hub) = socket_pair();
+        let mut ctx = SessionCtx {
+            ws: &mut home,
+            cfg: &cfg,
+            slot: &slot,
+            rt: &mut rt,
+            sync_wake: &sync_wake,
+        };
+        assert!(ctx.handle_client_input(reply.clone()));
+        assert!(ctx.handle_client_input(reply.clone()));
+        assert_eq!(handle.input_count(), 1, "the repeat types nothing");
+        if is_link_down_at_enter {
+            drop(home);
+            assert!(results_written_by_home(hub).is_empty(), "no result before the Enter");
+            assert_eq!(rt.finish_due_enters(after_enter, &slot).len(), 1);
+        } else {
+            assert!(ctx.finish_due_enters(after_enter));
+            drop(home);
+            assert_eq!(results_written_by_home(hub), one_result);
+        }
+        assert_eq!(handle.input_count(), 2, "the text and its Enter");
+
+        let (mut home, hub) = socket_pair();
+        let mut ctx = SessionCtx {
+            ws: &mut home,
+            cfg: &cfg,
+            slot: &slot,
+            rt: &mut rt,
+            sync_wake: &sync_wake,
+        };
+        assert!(ctx.handle_client_input(reply));
+        assert!(ctx.finish_due_enters(after_enter));
+        drop(home);
+        assert_eq!(
+            results_written_by_home(hub),
+            one_result,
+            "the repeat gets the kept result"
+        );
+        assert_eq!(handle.input_count(), 2);
+    }
 }

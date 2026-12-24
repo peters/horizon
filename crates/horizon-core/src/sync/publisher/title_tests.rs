@@ -79,7 +79,6 @@ impl Drop for Recorder {
 
 fn input(action: PromptAction) -> ClientInput {
     ClientInput {
-        direct_terminal_input: false,
         device_id: "away".into(),
         input_seq: 2,
         target_node_id: "home".into(),
@@ -87,6 +86,7 @@ fn input(action: PromptAction) -> ClientInput {
         created_at_ms: 100,
         ttl_ms: 30_000,
         payload: Some(ClientInputPayload::PromptAction(action)),
+        ..ClientInput::default()
     }
 }
 

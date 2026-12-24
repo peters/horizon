@@ -4,11 +4,11 @@ use std::time::{Duration, Instant};
 use horizon_hub::{HubConfig, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
     Attention, BoardAction, BoardActionKind, BrowserEngine, CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1,
-    CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1, CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload,
-    CreatePanelAction, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus, MachineSessionSummary,
-    MachineSummary, NodePublish, OpenMachinePanelAction, OpenWaitingQuestions, PROTOCOL_VERSION, PanelKind, Pong,
-    RestartPanelAction, SetBrowserEngineAction, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope,
-    encode_envelope,
+    CAPABILITY_CONVERSATION_WAITING_QUESTIONS_V1, CAPABILITY_INPUT_SUBMIT_V1, CAPABILITY_PANEL_RESTART_V1, ClientInput,
+    ClientInputPayload, CreatePanelAction, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus,
+    MachineSessionSummary, MachineSummary, NodePublish, OpenMachinePanelAction, OpenWaitingQuestions, PROTOCOL_VERSION,
+    PanelKind, Pong, RestartPanelAction, SetBrowserEngineAction, SyncEnvelope, WorkspaceSummary,
+    decode_and_sanitize_envelope, encode_envelope,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -95,7 +95,6 @@ fn send_board_action(ws: &mut ClientWs, device_id: &str, input_seq: u64, action:
     send_payload(
         ws,
         EnvelopePayload::ClientInput(ClientInput {
-            direct_terminal_input: false,
             device_id: device_id.into(),
             input_seq,
             target_node_id: "node-home".into(),
@@ -103,6 +102,7 @@ fn send_board_action(ws: &mut ClientWs, device_id: &str, input_seq: u64, action:
             created_at_ms: unix_now_ms(),
             ttl_ms: 15_000,
             payload: Some(ClientInputPayload::BoardAction(BoardAction { action: Some(action) })),
+            ..ClientInput::default()
         }),
     );
 }
@@ -592,7 +592,6 @@ fn send_open_waiting_questions(ws: &mut ClientWs, input_seq: u64) {
     send_payload(
         ws,
         EnvelopePayload::ClientInput(ClientInput {
-            direct_terminal_input: false,
             device_id: "dev-away".into(),
             input_seq,
             target_node_id: "node-home".into(),
@@ -602,6 +601,7 @@ fn send_open_waiting_questions(ws: &mut ClientWs, input_seq: u64) {
             payload: Some(ClientInputPayload::OpenWaitingQuestions(OpenWaitingQuestions {
                 count: 2,
             })),
+            ..ClientInput::default()
         }),
     );
 }
@@ -644,4 +644,63 @@ fn sync_hub_refuses_open_waiting_questions_when_node_lacks_capability_and_forwar
             count: 2
         }))
     );
+}
+
+fn send_text(ws: &mut ClientWs, input_seq: u64, submit: bool) {
+    send_payload(
+        ws,
+        EnvelopePayload::ClientInput(ClientInput {
+            device_id: "dev-away".into(),
+            input_seq,
+            target_node_id: "node-home".into(),
+            target_panel_id: "panel-1".into(),
+            created_at_ms: unix_now_ms(),
+            ttl_ms: 15_000,
+            submit,
+            payload: Some(ClientInputPayload::RawBytes(
+                b"\x1b[200~Check the sample parcel\x1b[201~".to_vec(),
+            )),
+            ..ClientInput::default()
+        }),
+    );
+}
+
+#[test]
+fn sync_hub_sends_a_message_with_its_enter_only_to_a_home_that_submits_it() {
+    let (_tmp, hub, node_tok, away_tok) = start_hub_with_home_and_away();
+    let mut ws_away = connect_ws(hub.local_addr(), &away_tok);
+    send_hello(&mut ws_away, "dev-away", "", DeviceRole::Full);
+
+    // An older home would type the text and report it as delivered without its Enter.
+    send_text(&mut ws_away, 1, true);
+    let mut ws_home_old = connect_ws(hub.local_addr(), &node_tok);
+    send_hello(&mut ws_home_old, "dev-home", "node-home", DeviceRole::Full);
+    let unsupported = recv_matching(&mut ws_away, |p| match p {
+        EnvelopePayload::InputStatus(s) if s.input_seq == 1 => Some(s),
+        _ => None,
+    });
+    assert_eq!(unsupported.outcome, InputOutcome::SubmitUnsupported as i32);
+    assert_eq!(
+        unsupported.detail,
+        "home does not take a message and its Enter in one input"
+    );
+    send_text(&mut ws_away, 2, false);
+    let forwarded = recv_forwarded_input(&mut ws_home_old);
+    assert_eq!((forwarded.input_seq, forwarded.submit), (2, false));
+
+    // The mark arrives at a home with the capability, also after the store of the hub kept it.
+    let mut ws_home_new = connect_ws(hub.local_addr(), &node_tok);
+    send_hello_with_caps(
+        &mut ws_home_new,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        vec![CAPABILITY_BOARD_ACTIONS_V1.into(), CAPABILITY_INPUT_SUBMIT_V1.into()],
+    );
+    send_text(&mut ws_away, 3, true);
+    let forwarded = recv_matching(&mut ws_home_new, |p| match p {
+        EnvelopePayload::ClientInput(input) if input.input_seq != 2 => Some(input),
+        _ => None,
+    });
+    assert_eq!((forwarded.input_seq, forwarded.submit), (3, true));
 }

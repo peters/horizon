@@ -2,7 +2,7 @@ use alacritty_terminal::grid::GridCell as _;
 use alacritty_terminal::term::cell::Hyperlink;
 
 use super::*;
-use crate::terminal::SyncMirrorHandle;
+use crate::terminal::{SyncMirrorHandle, TerminalSpawnOptions};
 use horizon_sync_protocol::{
     EnvelopePayload, PanelMirrorState, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
 };
@@ -11,6 +11,50 @@ const GUIDE: &str = "https://example.com/guide";
 
 fn linked(uri: &str, text: &str) -> String {
     format!("{}{}{}{}{}", osc8::PREFIX, uri, osc8::ST, text, osc8::CLOSE)
+}
+
+#[test]
+fn sync_guarded_input_stays_out_after_an_input_of_this_computer() {
+    let mut terminal = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "stty -echo raw; exec sleep 30".into()],
+        cwd: None,
+        rows: 7,
+        cols: 40,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 20,
+        window_id: 1,
+        replay_bytes: Vec::new(),
+        env: std::collections::HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("terminal");
+    let away = terminal.sync_handle();
+    assert_eq!(away.screen_size(), (7, 40));
+
+    let typed = away
+        .write_input_if_untouched(away.input_count(), b"text")
+        .expect("nobody typed before");
+    assert_eq!(
+        terminal.sync_handle().input_count(),
+        typed,
+        "all handles have one count"
+    );
+    let enter = away
+        .write_input_if_untouched(typed, b"\r")
+        .expect("nobody typed between");
+
+    terminal.write_input(b"x");
+    assert_eq!(away.write_input_if_untouched(enter, b"\r"), None);
+    assert_eq!(away.input_count(), enter + 1, "a refused input does not count");
+
+    assert!(!away.takes_bracketed_paste());
+    away.feed_test_bytes(b"\x1b[?2004h");
+    assert!(away.takes_bracketed_paste());
+
+    let _ = terminal.shutdown_with_timeout(std::time::Duration::from_secs(2));
+    assert_eq!(away.write_input_if_untouched(away.input_count(), b"text"), None);
 }
 
 fn screen(term: &Terminal) -> Vec<String> {

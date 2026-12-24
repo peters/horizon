@@ -271,7 +271,6 @@ fn run_request_table(
     send(
         &mut ws,
         EnvelopePayload::ClientInput(ClientInput {
-            direct_terminal_input: false,
             device_id: device_id.into(),
             input_seq: 1,
             target_node_id: "home-1".into(),
@@ -279,6 +278,7 @@ fn run_request_table(
             created_at_ms: 10_000,
             ttl_ms: 30_000,
             payload: Some(ClientInputPayload::RawBytes(b"ls\n".to_vec())),
+            ..ClientInput::default()
         }),
     );
     let raw_input_outcome = recv_matching(&mut ws, |p| match p {
