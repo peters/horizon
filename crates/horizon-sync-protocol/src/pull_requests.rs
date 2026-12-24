@@ -3,9 +3,9 @@
 use crate::sanitize::ensure;
 use crate::{
     CAPABILITY_PULL_REQUESTS_V1, ProtocolValidationError, PullRequestChecks, PullRequestListReply,
-    PullRequestListRequest, PullRequestListStatus, PullRequestPictureReply, PullRequestPictureRequest,
-    PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState, sanitize_label,
-    validate_repo_name_with_owner, validate_sync_id,
+    PullRequestListRequest, PullRequestListStatus, PullRequestMerge, PullRequestPictureReply,
+    PullRequestPictureRequest, PullRequestPictureStatus, PullRequestReview, PullRequestRow, PullRequestState,
+    sanitize_label, validate_repo_name_with_owner, validate_sync_id,
 };
 
 /// Maximum number of open and draft rows that a home puts in a [`PullRequestListReply`].
@@ -82,7 +82,7 @@ pub fn pull_request_picture_error_reply(
 ///
 /// # Errors
 /// Returns [`ProtocolValidationError`] if the repository is not a valid `owner/repo` pair, the number is zero, a state
-/// is unknown, or `finished_ms` does not agree with the state.
+/// is unknown, or `finished_ms` or `merge` does not agree with the state.
 pub fn sanitize_pull_request_row(row: &mut PullRequestRow) -> VResult {
     validate_repo_name_with_owner(&row.repository, "pull_request_row.repository")?;
     ensure(row.number > 0, VErr::InvalidPayload("pull_request_row.number"))?;
@@ -105,7 +105,16 @@ pub fn sanitize_pull_request_row(row: &mut PullRequestRow) -> VResult {
     ensure(
         row.review() != PullRequestReview::Unspecified,
         VErr::InvalidPayload("pull_request_row.review"),
-    )
+    )?;
+    // An older home does not send this field, and a newer one can send a value that this version does not know.
+    // Both read as "not said": the row stays useful without it.
+    row.merge = row.merge() as i32;
+    let agrees = match row.merge() {
+        PullRequestMerge::Unspecified | PullRequestMerge::None => true,
+        PullRequestMerge::Ready => row.state() == PullRequestState::Open,
+        PullRequestMerge::Conflict => !finished,
+    };
+    ensure(agrees, VErr::InvalidPayload("pull_request_row.merge"))
 }
 
 pub(crate) fn sanitize_pull_request_list_request(req: PullRequestListRequest) -> VResult<PullRequestListRequest> {

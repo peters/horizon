@@ -37,6 +37,9 @@ The contract rows are `SYNC-173` and later.
   summary has at most 240. The receiver removes control characters from them.
 - An unknown state, check state, review decision or status makes the envelope
   invalid. An open row has no finish time, and a finished row has one.
+- An unknown merge state does not make the envelope invalid. The receiver reads
+  it as unspecified. `READY` on a row that is not open, or `CONFLICT` on a
+  finished row, makes the envelope invalid.
 - A reply with a status other than `OK` has no rows.
 - A picture reply with the status `OK` has from 3 to 262,144 bytes that start as a
   JPEG file. Each other status has no bytes. The protocol does not decode the
@@ -104,6 +107,9 @@ The contract rows are `SYNC-173` and later.
   direction. A client that shows a title or a summary beside other text must isolate it.
 - A list for the account that `gh` uses now. After a change of account in `gh`,
   the home can send the list of the earlier account for up to 60 seconds.
+- That a `READY` row can merge now, or that a person approved the merge. The
+  value is up to 60 seconds old. It is information only: no part of Horizon
+  merges because of it.
 - A complete list. GitHub can withhold rows, and a person can have more rows
   than the limits.
 - Privacy from the hub or from other **Full access** devices. The rows can

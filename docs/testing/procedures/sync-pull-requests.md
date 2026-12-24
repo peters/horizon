@@ -52,10 +52,11 @@ picture host.
    cargo nextest run --locked -p horizon-sync-protocol --test pull_requests_v1 --test pull_request_pictures_v1
    ```
 
-   Result: All nine tests pass. They prove the wire bytes of envelope fields
+   Result: All ten tests pass. They prove the wire bytes of envelope fields
    `119` to `122`, the round trip of each state, the text limits, the refusal
-   of invalid values, that the largest list fits in one frame, and that only an
-   `OK` reply has a picture.
+   of invalid values, that an unknown merge state reads as unspecified, that
+   the largest list fits in one frame, and that only an `OK` reply has a
+   picture.
 
 ### 6.2 PR-LIST-02: Hub relay checks
 
@@ -78,7 +79,8 @@ picture host.
    cargo nextest run --locked -p horizon-core -- sync_pull_requests_node
    ```
 
-   Result: All 19 tests pass. They prove the conversion of each state, the
+   Result: All 20 tests pass. They prove the conversion of each state, that a row
+   is ready or in conflict only when GitHub says so, the
    order, the 14-day limit, the mark for an incomplete list, one `gh` call for
    many requests, and the status and the wait after a failure. They also prove
    which sentence of a description becomes the summary, that code, hidden

@@ -805,6 +805,9 @@ device can ask the home for the pull requests of the person signed in to
 `gh` there: the open ones, and those merged or closed in the last 14 days.
 Each row has a summary: one sentence from the description, best from a
 section "Changes that people see", "Purpose" or "Summary".
+An open row also says when GitHub reports that it is ready to merge or has a
+conflict. It says neither when GitHub does not know yet or a repository rule
+blocks the merge. "Ready" is not a person's approval to merge.
 With `pull-request-pictures-v1`, the device can also ask for a small copy of
 the first picture that the author uploaded to the description.
 The home asks GitHub at most once a minute, and needs `gh` installed and

@@ -138,6 +138,76 @@ fn sync_pull_requests_node_maps_states_checks_and_reviews() {
 }
 
 #[test]
+fn sync_pull_requests_node_says_ready_or_conflict_only_when_github_does() {
+    let cases = [
+        (
+            "OPEN",
+            false,
+            json!("MERGEABLE"),
+            json!("CLEAN"),
+            PullRequestMerge::Ready,
+        ),
+        (
+            "OPEN",
+            false,
+            json!("MERGEABLE"),
+            json!("HAS_HOOKS"),
+            PullRequestMerge::Ready,
+        ),
+        (
+            "OPEN",
+            false,
+            json!("CONFLICTING"),
+            json!("DIRTY"),
+            PullRequestMerge::Conflict,
+        ),
+        (
+            "OPEN",
+            false,
+            json!("MERGEABLE"),
+            json!("BLOCKED"),
+            PullRequestMerge::None,
+        ),
+        (
+            "OPEN",
+            false,
+            json!("MERGEABLE"),
+            json!("UNSTABLE"),
+            PullRequestMerge::None,
+        ),
+        (
+            "OPEN",
+            false,
+            json!("UNKNOWN"),
+            json!("UNKNOWN"),
+            PullRequestMerge::None,
+        ),
+        ("OPEN", false, json!("SOMETHING"), json!("NEW"), PullRequestMerge::None),
+        ("OPEN", false, Value::Null, Value::Null, PullRequestMerge::None),
+        ("OPEN", true, json!("MERGEABLE"), json!("CLEAN"), PullRequestMerge::None),
+        (
+            "OPEN",
+            true,
+            json!("CONFLICTING"),
+            json!("DIRTY"),
+            PullRequestMerge::Conflict,
+        ),
+    ];
+    for (state, draft, mergeable, status, expected) in cases {
+        let mut row = node(1, state, "2026-03-10T10:00:00Z", None);
+        row["isDraft"] = json!(draft);
+        row["mergeable"] = mergeable.clone();
+        row["mergeStateStatus"] = status.clone();
+        let list = list(body(&[row], false, &[], false), "2026-03-10T12:00:00Z");
+        assert_eq!(list.rows[0].merge(), expected, "{mergeable} {status} draft {draft}");
+    }
+    // The query does not ask for the two fields on a finished row.
+    let merged = node(2, "MERGED", "2026-03-10T09:00:00Z", Some("2026-03-10T08:00:00Z"));
+    let list = list(body(&[], false, &[merged], false), "2026-03-10T12:00:00Z");
+    assert_eq!(list.rows[0].merge(), PullRequestMerge::None);
+}
+
+#[test]
 fn sync_pull_requests_node_sorts_each_part_and_keeps_fourteen_days() {
     let open = [
         node(1, "OPEN", "2026-03-01T00:00:00Z", None),
@@ -190,6 +260,7 @@ fn sync_pull_requests_node_query_asks_for_the_row_limits() {
     assert!(QUERY.contains(&format!("states:OPEN,first:{MAX_OPEN_PULL_REQUESTS},")));
     assert!(QUERY.contains(&format!("states:[MERGED,CLOSED],first:{MAX_FINISHED_PULL_REQUESTS},")));
     assert!(QUERY.contains(" body "));
+    assert_eq!(QUERY.matches("mergeable mergeStateStatus").count(), 1);
     assert_eq!(FINISHED_WINDOW_MS, 14 * DAY_MS);
 }
 

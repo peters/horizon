@@ -2,9 +2,9 @@ use horizon_sync_protocol::{
     CAPABILITY_PULL_REQUESTS_V1, CAPABILITY_REPO_CLONE_V1, EnvelopePayload, MAX_FINISHED_PULL_REQUESTS,
     MAX_FRAME_BYTES, MAX_OPEN_PULL_REQUESTS, MAX_PULL_REQUEST_BRANCH_CHARS, MAX_PULL_REQUEST_ROWS,
     MAX_PULL_REQUEST_SUMMARY_CHARS, MAX_PULL_REQUEST_TITLE_CHARS, MAX_REPO_NAME_LEN, MAX_REPO_OWNER_LEN,
-    PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus, PullRequestReview,
-    PullRequestRow, PullRequestState, SyncEnvelope, WireCodecError, decode_and_sanitize_envelope, encode_envelope,
-    has_pull_requests_capability, pull_request_list_error_reply,
+    PullRequestChecks, PullRequestListReply, PullRequestListRequest, PullRequestListStatus, PullRequestMerge,
+    PullRequestReview, PullRequestRow, PullRequestState, SyncEnvelope, WireCodecError, decode_and_sanitize_envelope,
+    encode_envelope, has_pull_requests_capability, pull_request_list_error_reply,
 };
 
 fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
@@ -34,6 +34,11 @@ fn row(state: PullRequestState) -> PullRequestRow {
         finished_ms: if finished { 200 } else { 0 },
         summary: "The gate opens again.".into(),
         has_picture: true,
+        merge: match state {
+            PullRequestState::Open => PullRequestMerge::Ready,
+            PullRequestState::Draft => PullRequestMerge::Conflict,
+            _ => PullRequestMerge::None,
+        } as i32,
     }
 }
 
@@ -64,7 +69,7 @@ fn sync_pull_requests_v1_wire_bytes_are_fixed() {
         EnvelopePayload::PullRequestListRequest(request),
         b"\xba\x07\x05\x0a\x01n\x10\x09",
     );
-    let reply = PullRequestListReply {
+    let mut reply = PullRequestListReply {
         node_id: "n".into(),
         request_id: 9,
         status: PullRequestListStatus::Ok as i32,
@@ -80,13 +85,20 @@ fn sync_pull_requests_v1_wire_bytes_are_fixed() {
             finished_ms: 5,
             summary: "s".into(),
             has_picture: true,
+            merge: 0,
         }],
         truncated: true,
     };
-    // Field 120, length 39, with one row of 28 bytes.
+    // Field 120, length 39, with one row of 28 bytes. An older home sends no `merge`.
+    assert_golden(
+        EnvelopePayload::PullRequestListReply(reply.clone()),
+        b"\xc2\x07\x27\x0a\x01n\x10\x09\x18\x01\x22\x1c\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x58\x01\x28\x01",
+    );
+    // The same reply with `merge` in field 12 of the row: two bytes more.
+    reply.rows[0].merge = PullRequestMerge::None as i32;
     assert_golden(
         EnvelopePayload::PullRequestListReply(reply),
-        b"\xc2\x07\x27\x0a\x01n\x10\x09\x18\x01\x22\x1c\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x58\x01\x28\x01",
+        b"\xc2\x07\x29\x0a\x01n\x10\x09\x18\x01\x22\x1e\x0a\x03a/b\x10\x01\x1a\x01t\x22\x01h\x28\x03\x30\x04\x38\x02\x40\x06\x48\x05\x52\x01s\x58\x01\x60\x01\x28\x01",
     );
 }
 
@@ -126,7 +138,7 @@ fn sync_pull_requests_v1_removes_controls_and_bounds_text() {
 #[test]
 fn sync_pull_requests_v1_rejects_invalid_rows() {
     type Change = fn(&mut PullRequestRow);
-    let cases: [(&str, Change); 9] = [
+    let cases: [(&str, Change); 11] = [
         ("repository", |r| r.repository = "acme".into()),
         ("repository path", |r| r.repository = "acme/../web".into()),
         ("number", |r| r.number = 0),
@@ -138,12 +150,26 @@ fn sync_pull_requests_v1_rejects_invalid_rows() {
         ("merged without a finish time", |r| {
             r.state = PullRequestState::Merged as i32;
         }),
+        ("ready draft", |r| r.state = PullRequestState::Draft as i32),
+        ("merged with a conflict", |r| {
+            r.state = PullRequestState::Merged as i32;
+            r.finished_ms = 200;
+            r.merge = PullRequestMerge::Conflict as i32;
+        }),
     ];
     for (name, change) in cases {
         let mut bad = row(PullRequestState::Open);
         change(&mut bad);
         assert!(roundtrip_reply(reply(vec![bad])).is_err(), "{name}");
     }
+}
+
+#[test]
+fn sync_pull_requests_v1_reads_an_unknown_merge_state_as_not_said() {
+    let mut newer = row(PullRequestState::Open);
+    newer.merge = 99;
+    let read = roundtrip_reply(reply(vec![newer])).expect("reply").rows.remove(0);
+    assert_eq!(read.merge, PullRequestMerge::Unspecified as i32);
 }
 
 #[test]
