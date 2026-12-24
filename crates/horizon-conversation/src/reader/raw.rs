@@ -941,16 +941,9 @@ pub struct RawQuestionForm {
     pub cursor_number: Option<usize>,
     /// Kind of row under the terminal cursor.
     pub focus: QuestionFocus,
+    /// The program has more choices than `options`, because its panel has no place for them.
+    pub has_hidden_options: bool,
     pub review: Option<RawQuestionReview>,
-}
-
-impl RawQuestionForm {
-    /// The form that asks to submit the given answers. `review` is absent when
-    /// the reader cannot prove its answer rows.
-    pub(crate) fn is_review(&self) -> bool {
-        self.review.is_some()
-            || matches!(self.options.as_slice(), [submit, cancel] if is_review_options(&submit.label, &cancel.label))
-    }
 }
 
 pub(crate) fn is_review_options(first: &str, second: &str) -> bool {

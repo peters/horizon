@@ -262,7 +262,7 @@ fn permission_prompt_text(prompt: &PermissionPrompt) -> String {
 }
 
 fn question_block_text(question: &Question) -> Option<String> {
-    if let Some(prompt) = question.prompt.as_deref() {
+    if let Some(prompt) = question.prompt.as_deref().filter(|_| !question.has_hidden_options()) {
         let cleaned = sanitize_and_bound(prompt, WHY_QUESTION_MAX_CHARS);
         if !cleaned.is_empty() {
             return Some(cleaned);

@@ -1,5 +1,6 @@
 //! Interactive trailing question card and answer-review parser for Claude Code.
 
+use super::form_rows::{FormFooter, FormRows, read_form_rows, rule_above_form};
 use super::{ends_earlier_form, is_result_hook};
 use crate::QuestionFocus;
 use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
@@ -9,16 +10,19 @@ use crate::reader::raw::{
     is_review_options,
 };
 
-fn is_box_char(ch: char) -> bool {
+pub(super) fn is_box_char(ch: char) -> bool {
     matches!(ch, '│' | '┌' | '┐' | '└' | '┘' | '╭' | '╮' | '╰' | '╯')
 }
 
-struct ParsedOption {
-    num: usize,
-    cursor: bool,
-    has_box: bool,
-    checked: bool,
-    label: String,
+/// A question has at least two choices and the row for the person's own answer.
+const LEAST_ROWS_WITH_OWN_ANSWER: usize = 3;
+
+pub(super) struct ParsedOption {
+    pub(super) num: usize,
+    pub(super) cursor: bool,
+    pub(super) has_box: bool,
+    pub(super) checked: bool,
+    pub(super) label: String,
 }
 
 /// Extract a trailing interactive question card from `lines`, returning its
@@ -29,14 +33,25 @@ pub(crate) fn extract_trailing_question(
     lines: &[String],
 ) -> Option<(usize, RawQuestionState)> {
     let last_idx = lines.iter().rposition(|l| !l.is_empty() && !is_border(l))?;
-    let lower_last = lines[last_idx].to_lowercase();
-    if lower_last.contains("? for shortcuts") {
+    let footer = FormFooter::read(lines, last_idx);
+    let keys = footer.text.as_str();
+    if keys.contains("? for shortcuts") {
         return None;
     }
 
-    let tail_start = question_tail_start(lines, last_idx);
+    let mut tail_start = question_tail_start(lines, last_idx);
     if tail_start > last_idx {
         return None;
+    }
+    let cursor = lines[tail_start..=last_idx]
+        .iter()
+        .rposition(|line| has_form_cursor(line));
+    if let Some(rule) = cursor.and_then(|cursor| {
+        rule_above_form(&lines[tail_start..], cursor, |line| {
+            parse_option(line).is_some() || is_submit_row_with_cursor(line)
+        })
+    }) {
+        tail_start += rule;
     }
     let tail = &lines[tail_start..=last_idx];
     let terminal_tail = &terminal_slice[tail_start..=last_idx];
@@ -44,16 +59,15 @@ pub(crate) fn extract_trailing_question(
     let first_box = tail.iter().position(|l| is_box_lead(l));
     let first_opt = tail.iter().position(|l| parse_option(l).is_some());
     let opts: Vec<ParsedOption> = tail.iter().filter_map(|l| parse_option(l)).collect();
-    let has_footer = lower_last.contains("esc to cancel")
-        || (lower_last.contains("to select")
-            && (lower_last.contains("to navigate") || lower_last.contains("to confirm")));
+    let has_footer = keys.contains("esc to cancel")
+        || (keys.contains("to select") && (keys.contains("to navigate") || keys.contains("to confirm")));
     // On the own-answer row and on the Submit row the footer names Enter in
     // another way and does not name the keys that switch between questions.
-    let has_typed_row_footer = lower_last.contains("to navigate")
-        && lower_last.contains("esc to cancel")
-        && (lower_last.contains("enter to confirm") || lower_last.contains("enter to submit"));
-    let has_arrow_tab_switch = has_typed_row_footer || lower_last.contains("←/→ to switch");
-    let has_tab_switch_footer = has_arrow_tab_switch || lower_last.contains("tab to switch");
+    let has_typed_row_footer = keys.contains("to navigate")
+        && keys.contains("esc to cancel")
+        && (keys.contains("enter to confirm") || keys.contains("enter to submit"));
+    let has_arrow_tab_switch = has_typed_row_footer || keys.contains("←/→ to switch");
+    let has_tab_switch_footer = has_arrow_tab_switch || keys.contains("tab to switch");
     let unclosed_box = first_box.is_some_and(|i| {
         let lead = trim_spaces(&tail[i]).chars().next().unwrap_or(' ');
         matches!(lead, '┌' | '╭')
@@ -95,10 +109,13 @@ pub(crate) fn extract_trailing_question(
         ));
     }
 
+    let footer_row = footer.start.checked_sub(tail_start + start);
     if has_footer
+        && let Some(footer_row) = footer_row
         && let Some(form) = parse_strict(
             &terminal_tail[start..],
             &tail[start..],
+            (footer_row, &footer),
             has_tab_switch_footer,
             has_arrow_tab_switch,
         )
@@ -118,6 +135,10 @@ pub(crate) fn extract_trailing_question(
     }
     raw.truncate(ReaderLimits::MAX_RESULT_LINES);
     Some((tail_start + start, RawQuestionState::Fallback { raw_lines: raw }))
+}
+
+fn has_form_cursor(line: &str) -> bool {
+    parse_option(line).is_some_and(|option| option.cursor) || is_submit_row_with_cursor(line)
 }
 
 /// The `Submit` or `Next` row of a multi-select form with the cursor on it.
@@ -266,22 +287,16 @@ fn build_review_state(
         is_multi_select: false,
         cursor_number,
         focus: QuestionFocus::Choice,
+        has_hidden_options: false,
         review: confirmed,
     })
-}
-
-struct RawOptRow {
-    num: usize,
-    cursor: bool,
-    has_box: bool,
-    checked: bool,
-    label: String,
-    desc: String,
 }
 
 struct StrictHeader {
     tabs: Vec<RawQuestionTab>,
     active_tab: Option<usize>,
+    /// The form starts with the `Ask` row of Claude Code 2.1.
+    has_ask_row: bool,
     box_start: usize,
 }
 
@@ -300,6 +315,7 @@ fn parse_strict_header(
         .filter(|_| has_tab_switch_footer)
         .filter(|line| parse_tabs(line).is_none())
         .and_then(|line| parse_ask_tabs_with_active(line, terminal_slice.get(first_idx), has_arrow_tab_switch));
+    let has_ask_tabs = ask_tabs.is_some();
     let (tabs, active_tab) = match ask_tabs {
         Some((tabs, active)) => {
             let valid_active = active.filter(|&idx| idx < tabs.len());
@@ -322,6 +338,7 @@ fn parse_strict_header(
     StrictHeader {
         tabs,
         active_tab,
+        has_ask_row: has_ask_tabs || has_single_header,
         box_start,
     }
 }
@@ -329,63 +346,47 @@ fn parse_strict_header(
 fn parse_strict(
     terminal_slice: &[TerminalLine],
     slice: &[String],
+    (footer_idx, footer): (usize, &FormFooter),
     has_tab_switch_footer: bool,
     has_arrow_tab_switch: bool,
 ) -> Option<RawQuestionForm> {
     let StrictHeader {
         tabs,
         active_tab,
+        has_ask_row,
         box_start,
     } = parse_strict_header(terminal_slice, slice, has_tab_switch_footer, has_arrow_tab_switch);
     let (question_text, box_next) = parse_box(slice, box_start)?;
-    let footer_idx = slice.iter().rposition(|l| !l.is_empty())?;
     if footer_idx <= box_next {
         return None;
     }
 
-    let mut raw: Vec<RawOptRow> = Vec::new();
-    let mut submit: Option<(usize, bool)> = None;
-    for line in &slice[box_next..footer_idx] {
-        let trimmed = trim_spaces(line);
-        if trimmed.is_empty() {
-            continue;
-        }
-        if is_border(line) {
-            break;
-        }
-        let bare = trimmed.trim_start_matches(['❯', ' ']);
-        if (bare == "Submit" || bare == "Next") && submit.is_none() && !raw.is_empty() {
-            submit = Some((raw.len() + 1, trimmed.starts_with('❯')));
-        } else if let Some(opt) = parse_option(line) {
-            if opt.num != raw.len() + 1
-                || !(1..=9).contains(&opt.num)
-                || raw.len() >= ReaderLimits::MAX_QUESTION_OPTIONS
-                || opt.label.is_empty()
-            {
-                return None;
-            }
-            raw.push(RawOptRow {
-                num: opt.num,
-                cursor: opt.cursor,
-                has_box: opt.has_box,
-                checked: opt.checked,
-                label: opt.label,
-                desc: String::new(),
-            });
-        } else if let Some(last) = raw.last_mut()
-            && line.starts_with("  ")
-            && !trimmed.starts_with('❯')
-            && !trimmed.chars().next().is_some_and(is_box_char)
-        {
-            push_bounded(&mut last.desc, trimmed, " ", ReaderLimits::MAX_TEXT_BYTES);
-        } else {
-            return None;
-        }
-    }
-
-    let cursor_count = raw.iter().filter(|o| o.cursor).count() + usize::from(submit.is_some_and(|(_, c)| c));
-    if raw.len() < 2 || cursor_count != 1 || (submit.is_some() && !raw.iter().any(|o| o.has_box)) {
+    let FormRows {
+        options: mut raw,
+        submit,
+        is_shortened,
+    } = read_form_rows(&slice[box_next..footer_idx])?;
+    let submit_has_cursor = submit.is_some_and(|(_, has_cursor)| has_cursor);
+    let is_multi_select = raw.first().is_some_and(|row| row.has_box);
+    let is_scrolled = raw.first().is_some_and(|row| row.num > 1);
+    let cursor_count = raw.iter().filter(|o| o.cursor).count() + usize::from(submit_has_cursor);
+    let least_rows = if is_shortened { 1 } else { 2 };
+    if raw.len() < least_rows
+        || cursor_count != 1
+        || (submit.is_some() && !raw.iter().any(|o| o.has_box))
+        || (is_scrolled && !is_shortened)
+    {
         return None;
+    }
+    // These rows have no `Type something` row that proves the form. The first and the last row of the program do.
+    let is_open_ask_form = has_ask_row && (footer.has_question_keys() || submit_has_cursor);
+    if is_shortened && !is_open_ask_form {
+        return None;
+    }
+    // The key of a choice is its place in the list, so a list must start with the first choice. The Submit key of a
+    // shortened multi-select scrolls the list, so its choices cannot be sent from a card.
+    if is_shortened && (is_scrolled || is_multi_select) {
+        return Some(form_without_choices(question_text, tabs));
     }
     let cursor = raw
         .iter()
@@ -393,18 +394,21 @@ fn parse_strict(
         .map(|o| o.num)
         .or_else(|| submit.map(|(n, _)| n));
 
-    let submit_has_cursor = submit.is_some_and(|(_, has_cursor)| has_cursor);
-    let own_answer_has_cursor = raw.last().is_some_and(|row| row.cursor);
-    let is_multi_select = raw.first().is_some_and(|row| row.has_box);
-    // A typed own answer replaces the `Type something` label. In a multi-select
-    // it is then one more ticked option, which its digit switches on and off.
+    let last_has_cursor = raw.last().is_some_and(|row| row.cursor);
+    // A typed own answer replaces the `Type something` label. It is then one
+    // more option. Its digit gives that answer again, and in a multi-select it
+    // switches the tick on and off. In a single select with the cursor on it,
+    // each key is text of the answer, so a card has nothing to offer.
     let other_number = match raw.last() {
         Some(last) if is_other_option_label(&last.label) => raw.pop().map(|other| other.num),
         Some(last) if is_multi_select && last.has_box && submit.is_some() => None,
+        Some(_) if is_shortened => None,
+        Some(last) if is_open_ask_form && raw.len() >= LEAST_ROWS_WITH_OWN_ANSWER && !last.cursor => None,
         _ => return None,
     };
+    let own_answer_has_cursor = last_has_cursor && (other_number.is_some() || !is_shortened);
     let box_count = raw.iter().filter(|o| o.has_box).count();
-    if raw.len() < 2 || (box_count != 0 && box_count != raw.len()) {
+    if raw.len() < least_rows || (box_count != 0 && box_count != raw.len()) {
         return None;
     }
     let focus = if submit_has_cursor {
@@ -434,8 +438,26 @@ fn parse_strict(
         is_multi_select,
         cursor_number: cursor,
         focus,
+        has_hidden_options: is_shortened,
         review: None,
     })
+}
+
+/// A form with a question that can be read and choices that a card cannot offer.
+fn form_without_choices(question: String, tabs: Vec<RawQuestionTab>) -> RawQuestionForm {
+    RawQuestionForm {
+        tabs,
+        active_tab: None,
+        question,
+        options: Vec::new(),
+        other_option_number: None,
+        submit_option_number: None,
+        is_multi_select: false,
+        cursor_number: None,
+        focus: QuestionFocus::Choice,
+        has_hidden_options: true,
+        review: None,
+    }
 }
 
 fn parse_box(slice: &[String], start: usize) -> Option<(String, usize)> {
@@ -498,7 +520,8 @@ fn parse_box(slice: &[String], start: usize) -> Option<(String, usize)> {
     if text.is_empty() { None } else { Some((text, next)) }
 }
 
-fn parse_option(line: &str) -> Option<ParsedOption> {
+/// Read one numbered row. In a shortened form an arrow has the place of the cursor when more choices follow there.
+pub(super) fn parse_option(line: &str) -> Option<ParsedOption> {
     const CHECKS: &[(&str, bool)] = &[
         ("[ ] ", false),
         ("[x] ", true),
@@ -512,7 +535,12 @@ fn parse_option(line: &str) -> Option<ParsedOption> {
     let (cursor, rest) = if let Some(after) = stripped.strip_prefix('❯') {
         (true, after.trim_start_matches(' '))
     } else {
-        (false, stripped)
+        (
+            false,
+            stripped
+                .strip_prefix(['↑', '↓'])
+                .map_or(stripped, |after| after.trim_start_matches(' ')),
+        )
     };
     let digits_len = rest.bytes().take_while(u8::is_ascii_digit).count();
     if digits_len == 0 {

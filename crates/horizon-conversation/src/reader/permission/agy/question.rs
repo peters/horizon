@@ -87,6 +87,7 @@ fn parsed(panel: &Panel<'_>) -> Option<RawQuestionForm> {
         } else {
             QuestionFocus::Choice
         },
+        has_hidden_options: false,
         review: None,
     })
 }

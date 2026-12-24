@@ -280,6 +280,7 @@ fn raw_review_question() -> RawQuestionState {
         submit_option_number: None,
         is_multi_select: false,
         cursor_number: Some(1),
+        has_hidden_options: false,
         review: Some(RawQuestionReview {
             tabs: vec!["Color".to_owned()],
             answers: vec![RawReviewAnswer {
@@ -314,6 +315,7 @@ fn raw_custom_other_question(other_option_number: Option<usize>) -> RawQuestionS
         submit_option_number: None,
         is_multi_select: false,
         cursor_number: Some(1),
+        has_hidden_options: false,
         review: None,
         focus: QuestionFocus::Choice,
     })

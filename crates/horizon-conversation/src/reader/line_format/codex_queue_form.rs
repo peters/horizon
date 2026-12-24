@@ -87,6 +87,7 @@ impl CodexQueueForm {
                     other_option_number: options.is_own_answer_empty.then_some(own_answer),
                     submit_option_number: None,
                     is_multi_select: false,
+                    has_hidden_options: false,
                     review: None,
                 })
             }),

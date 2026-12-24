@@ -493,7 +493,16 @@ answer that the card did not show is a defect of the highest priority.
    **Open terminal view**. The field keeps the message and shows the reason.
    The lock is not a part of the reply.
 
-8. Do steps 1 to 7 with a terminal width of 60 columns and of 200 columns.
+8. For Claude Code, ask for a reply with a numbered list and a table, and then
+   one question with four choices. Click the third choice. Turn off **Keep a
+   wide terminal in agent panels**. Ask again in a panel that is too short for
+   all choices, and click the last choice on the card. Turn on the setting again.
+
+   Result: Each card has the question and its choices, and the reply keeps its
+   list and its table. The card in the short panel says that more choices are in
+   Terminal view. The agent receives the choice that you clicked each time.
+
+9. Do steps 1 to 8 with a terminal width of 60 columns and of 200 columns.
 
    Result: The results are the same.
 

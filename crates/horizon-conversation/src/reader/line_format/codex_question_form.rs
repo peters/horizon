@@ -69,6 +69,7 @@ impl CodexQuestionForm {
                 is_multi_select: false,
                 cursor_number: Some(cursor),
                 focus: QuestionFocus::Choice,
+                has_hidden_options: false,
                 review: None,
             },
         })

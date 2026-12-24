@@ -1414,7 +1414,14 @@ until validated.
   multi-space-separated tab labels, a tab-switch footer, and never across a
   horizontal form border; the header never leaks. A single-select tab is a
   typed question card only when the strict parser accepts its question, its
-  numbered options in order and its `Type something` row; the review screen is
+  numbered options in order and its `Type something` row. Two forms do not have
+  that row: a form that Claude Code shortens, and a form with an own answer
+  that is already typed. The parser accepts them only with the `Ask` row at the
+  top and the keys of a question at the end. A shortened form offers only a
+  list of visible options that starts with option 1. It offers no option of a
+  scrolled list or of a multi-select question, and no free text. The rule in
+  the first column above the cursor is the top of the form, so text of the
+  reply cannot add an option (`CONV-245` to `CONV-247`). The review screen is
   a review card only when every tab ends with ` ✔` and the options are exactly
   `Submit answers` and `Cancel`, and its answers are kept only when the rows are
   `<tab title>: <answer>` in tab order. The card's highlighted option always

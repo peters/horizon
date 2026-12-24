@@ -110,14 +110,15 @@ pub(super) fn show_question_card(
     let mut measure = CardMeasure::for_question(question.multi_select);
     let has_prompt = question.prompt.as_deref().is_some_and(|prompt| !prompt.is_empty());
     let has_body = has_prompt || !question.review.is_empty();
+    let has_choices = !question.options.is_empty();
+    let has_action_row = has_choices && (question.multi_select || question.has_hidden_options());
     let gaps = 1
         + u8::from(!question.tabs.is_empty())
         + u8::from(has_body)
-        + u8::from(question.multi_select)
+        + u8::from(has_action_row)
         + u8::from(card_notice.is_some());
     let passive_tabs =
         (card.compact && question.active_tab.is_none() && !question.tabs.is_empty()).then(|| static_tabs(ui, question));
-    let has_choices = !question.options.is_empty();
     let layout = measure.fit_choice_frame(ui, question_frame(), card, has_choices, gaps, passive_tabs);
     let card = layout.frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -185,7 +186,7 @@ pub(super) fn show_question_card(
             measure.choice_rects = choice_rects;
         }
 
-        if question.options.is_empty() {
+        if !has_choices || question.has_hidden_options() {
             if show_question_action_button(ui, "Open terminal view", false, true).clicked() {
                 actions.push(ComposerAction::SwitchToTerminal);
             }

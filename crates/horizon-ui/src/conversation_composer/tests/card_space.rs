@@ -175,6 +175,14 @@ pub(super) fn tall_question() -> Question {
     question
 }
 
+/// The same question when the program has more choices than its panel can show.
+fn shortened_question() -> Question {
+    let mut question = tall_question();
+    question.prompt = Some("More choices are in Terminal view.".to_owned());
+    assert!(question.has_hidden_options());
+    question
+}
+
 fn each_panel(body_height: f32, card: impl Fn() -> Card, check: impl Fn(&mut CardPanel, &SplitFrameResult)) {
     for width in WIDTHS {
         for body_size in BODY_SIZES {
@@ -210,6 +218,21 @@ fn question_card_and_action_row_stay_inside_a_short_body() {
         SHORT_BODY,
         || Card::Question(tall_question()),
         |panel, res| panel.assert_composer_inside(res),
+    );
+}
+
+/// The button for the terminal is one more row below the choices.
+#[test]
+fn shortened_question_card_stays_inside_each_body() {
+    each_panel(
+        SHORT_BODY,
+        || Card::Question(shortened_question()),
+        |panel, res| panel.assert_composer_inside(res),
+    );
+    each_panel(
+        SMALLEST_BODY,
+        || Card::Question(shortened_question()),
+        |panel, res| panel.assert_card_alone(res),
     );
 }
 
@@ -252,7 +275,11 @@ fn card_never_leaves_the_body_at_any_height() {
 
 #[test]
 fn composer_returns_with_its_draft_when_the_body_is_tall_again() {
-    for card in [Card::Permission(tall_prompt()), Card::Question(tall_question())] {
+    for card in [
+        Card::Permission(tall_prompt()),
+        Card::Question(tall_question()),
+        Card::Question(shortened_question()),
+    ] {
         let mut panel = CardPanel::new(card, 440.0, 14.0);
         panel
             .composer
@@ -271,7 +298,11 @@ fn composer_returns_with_its_draft_when_the_body_is_tall_again() {
 
 #[test]
 fn composer_returns_in_the_frame_in_which_the_card_closes() {
-    for card in [Card::Permission(tall_prompt()), Card::Question(tall_question())] {
+    for card in [
+        Card::Permission(tall_prompt()),
+        Card::Question(tall_question()),
+        Card::Question(shortened_question()),
+    ] {
         let mut panel = CardPanel::new(card, 440.0, 14.0);
         panel
             .composer
@@ -427,7 +458,11 @@ fn selected_choice_stays_in_view_when_the_card_width_changes() {
 
 #[test]
 fn card_shows_its_full_content_in_a_tall_body() {
-    for card in [Card::Permission(tall_prompt()), Card::Question(tall_question())] {
+    for card in [
+        Card::Permission(tall_prompt()),
+        Card::Question(tall_question()),
+        Card::Question(shortened_question()),
+    ] {
         let mut panel = CardPanel::new(card, 520.0, 14.0);
         let res = panel.settle(TALL_BODY);
         panel.assert_composer_inside(&res);
