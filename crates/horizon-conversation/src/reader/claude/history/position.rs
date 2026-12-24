@@ -53,7 +53,8 @@
 //!        stability clamps across the lookahead window).
 //! - **`ToolCallOrResult`**
 //!   - *Opens*: col-0 `● ToolName(...)` / `⏺ ToolName(...)` or collapsed tool
-//!     summary (`<Tool> ... (ctrl+o to expand)`).
+//!     summary (`<Tool> ... (ctrl+o to expand)`). A reply can start with the
+//!     same text (CONV-230), and then this region does not open.
 //!   - *Ends*: any structural boundary (`✻` status row, col-0 `●`/`⏺` prose or
 //!     next tool header, collapsed tool summary, proved col-0 `❯` person prompt
 //!     or local command echo on the prompt band, proved banner, or
@@ -81,7 +82,7 @@ use crate::reader::layout::collapsed_tool;
 use crate::reader::program_notices::parse_claude_background_notice;
 use crate::reader::wrap::compute_wrap_info;
 
-use super::super::is_result_hook;
+use super::super::{is_reply_that_starts_with_call, is_result_hook};
 use super::banners::{
     FencedBannerOverride, MAX_FENCED_BANNER_CLOSE_LOOKAHEAD, PartialBannerMatch, check_fenced_redrawn_claude_banner,
     check_proved_partial_claude_banner, closes_active_fence, is_proved_claude_banner_header,
@@ -383,7 +384,7 @@ fn classify_non_fence_line(
     }
 
     if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
-        if parse_tool_call(rest).is_some()
+        if (parse_tool_call(rest).is_some() && !is_reply_that_starts_with_call(&plain_slice[idx..len], term))
             || parse_claude_background_notice(plain_slice, terminal_slice, idx, len, false).is_some()
         {
             *active = ActiveRegion::ToolCallOrResult;

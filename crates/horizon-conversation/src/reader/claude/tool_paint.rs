@@ -36,6 +36,34 @@ pub(super) fn is_bold_tool_row(line: &TerminalLine) -> bool {
     painted && is_bold_label(line, first.len_utf8() + 1)
 }
 
+/// Return whether the paint of a `● name(...)` row is the paint of a tool, or
+/// `None` when the row has no paint that decides.
+///
+/// Claude Code gives the name of a tool bold cells and the bracket after it
+/// normal cells. Bold text in a reply goes on after the name.
+#[must_use]
+pub(super) fn call_row_paint(line: &TerminalLine) -> Option<bool> {
+    let start = line.text.chars().next()?.len_utf8() + 1;
+    let open = line.text.find('(')?;
+    let is_bold =
+        |start, end| all_visible_runs_match(line, start, end, |run| run.attributes.contains(CellAttributes::BOLD));
+    if is_bold(start, open) && !is_bold(open, open + 1) {
+        return Some(true);
+    }
+    let marker = run_at_byte(line, 0)?;
+    if is_muted_fg(marker.fg, marker.attributes) || is_claude_accent_fg(marker.fg) {
+        return Some(true);
+    }
+    (marker.fg != TerminalColor::DefaultForeground).then_some(false)
+}
+
+/// Return `true` when the rows have paint. The blank frame of a tool marker
+/// then has paint too. Restored plain text has none.
+#[must_use]
+pub(super) fn has_paint(rows: &[TerminalLine]) -> bool {
+    rows.iter().any(TerminalLine::has_ansi)
+}
+
 /// Return `true` when each visible cell of a row with exactly two leading
 /// spaces is muted. Rows of a tool result have a deeper indent.
 #[must_use]

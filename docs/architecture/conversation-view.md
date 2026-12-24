@@ -2423,6 +2423,33 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   the first word of a reply arrives, the program shows the marker alone. That
   marker adds no block and does not go into the message above it. The limit:
   text without cell styles gives no proof, so the rules for the words apply.
+- **The text `name(...)` alone does not make a tool call
+  (`reader/claude/marker.rs`, `reader/claude/blank_marker.rs`, `CONV-230` to
+  `CONV-232`).** Reply text and code have the same form as a tool row. The
+  reader used only that form. Thus a reply that starts with `build_order()`
+  became a tool call and lost its next rows, an example such as `Text("Hello")`
+  cut a reply into parts, and a command lost each row below a row that ends
+  with `)`. Three rules correct this.
+  - The paint of a `● name(...)` row decides between a tool and a reply. A tool
+    has a muted or colored marker, or a bold name before a bracket that is not
+    bold. The name is not part of this rule, so a tool that Horizon does not
+    know stays a tool. A row without paint, for example restored text, is a
+    reply only when more text follows the end of the call, the name is not a
+    known tool or an `mcp__` name, and no result is below it. The history pass,
+    the body and the interrupt marker use this one decision.
+  - An indented `Name(...)` row is a tool when a result is below it. In rows with
+    paint, the blank frame of a marker already has its own proof (`CONV-149`).
+    Thus a row without that proof and without a result is a code example. In
+    rows without paint, a known name is the only other proof.
+  - The program puts each next row of an argument six columns in, and the text of
+    a result five columns in. A row with an indent of six or more columns opens
+    a closed call again, and the `)` above it becomes a part of the argument.
+
+  The limits: a reply in the reply color that starts with a bold name and then a
+  bracket that is not bold is read as a tool. In rows without paint, a tool
+  with an unknown name, no result and text after its bracket is read as a
+  reply. A reply that is only `name(...)`, or that starts with the name of a
+  known tool and a bracket, is read as a tool.
 - **An activity row does not need its key hint
   (`reader/claude/activity_row.rs`, `CONV-159`).** Claude Code writes
   `(ctrl+o to expand)` at the end of an activity row in some sessions and omits
@@ -4806,6 +4833,21 @@ continuation row of a reply, a result row with the words of a collapsed tool
 and a reply that ends with the waiting words keep their kind.
 `one_shot_incremental_and_paged_builds_agree` checks that the three builds give
 the same blocks for each prefix.
+
+For `CONV-230` to `CONV-232`, run
+`cargo nextest run -p horizon-conversation -E 'binary(claude_marker_paint) + test(wrapped_tools)'`.
+`a_reply_that_starts_with_a_call_is_a_reply`,
+`a_one_call_example_in_a_reply_is_not_a_tool` and
+`a_command_keeps_the_rows_after_a_row_that_ends_with_a_bracket` check the
+normal cases. Boundary cases: `a_painted_tool_call_is_a_tool_with_each_name`
+checks a known, an unknown and an `mcp__` name in each paint of the marker,
+with and without a result. `a_call_without_paint_is_a_tool_unless_reply_text_follows`
+checks text without cell styles.
+`a_painted_example_with_the_name_of_a_tool_is_reply_text` checks an example
+with the name of a known tool. `only_argument_rows_open_a_closed_call_again`
+checks a smaller indent and a bracket alone on its row.
+`calls_and_replies_are_equal_in_each_build` compares the full, the incremental
+and the paged build with and without paint.
 
 For `CONV-145`, run `cargo nextest run -p horizon-conversation -- why`.
 `attached_file_paths_leave_the_ask_and_a_picture_only_message_is_no_ask`

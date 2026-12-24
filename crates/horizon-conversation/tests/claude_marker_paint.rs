@@ -1,5 +1,6 @@
 //! The paint of Claude Code markers decides the kind of a row while the
-//! program draws a turn (`CONV-149`).
+//! program draws a turn (`CONV-149`), and tells a tool call from reply text
+//! (`CONV-230` to `CONV-232`).
 //!
 //! The rows are synthetic. They have the text layout and the cell styles that
 //! Claude Code 2.1.355 gives to a reply marker, a tool marker, the blank frame
@@ -8,7 +9,9 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, Node};
+use horizon_conversation::{
+    AgentKind, BlockBody, ConversationDocument, IncrementalDocumentBuilder, Node, build_paged_document,
+};
 
 const MUTED: &str = "\x1b[38;2;168;168;168m";
 const RESET: &str = "\x1b[0m";
@@ -144,6 +147,30 @@ fn a_bold_reply_stays_a_reply() {
 }
 
 #[test]
+fn a_reply_that_starts_with_a_call_is_a_reply() {
+    // Plain words, and the same name as inline code.
+    for name in ["build_order()", "\x1b[38;2;177;185;249mbuild_order()\x1b[0m"] {
+        let doc = read(&[
+            prompt("What changed?"),
+            String::new(),
+            reply(&format!("{name} now returns the total.")),
+            "  It adds tax first (see below)".to_owned(),
+            "  and then rounds.".to_owned(),
+            String::new(),
+            "  Two tests cover it.".to_owned(),
+        ]);
+        let found = summary(&doc);
+        assert!(
+            found.len() == 2
+                && found[1].starts_with("agent build_order() now returns the total.")
+                && found[1].contains("and then rounds.")
+                && found[1].contains("Two tests cover it."),
+            "{found:#?}"
+        );
+    }
+}
+
+#[test]
 fn a_continuation_row_of_a_reply_gets_no_tool_marker() {
     // The reply rows start with spaces that have no paint.
     let doc = read(&[
@@ -163,6 +190,33 @@ fn a_continuation_row_of_a_reply_gets_no_tool_marker() {
 }
 
 #[test]
+fn a_one_call_example_in_a_reply_is_not_a_tool() {
+    // The rows start with spaces that have no paint, and the text has no result.
+    for example in [
+        vec!["  Text(\"Hello\")"],
+        vec!["  Text(\x1b[38;5;1m\"Hello\"\x1b[0m)"],
+        vec!["  Text(\"Hello\")", "      .padding(8)"],
+    ] {
+        let mut rows = vec![
+            prompt("Show a view"),
+            String::new(),
+            reply("Use this view:"),
+            String::new(),
+        ];
+        rows.extend(example.iter().map(|row| (*row).to_owned()));
+        rows.extend([String::new(), "  It shows the title in the default font.".to_owned()]);
+        let found = summary(&read(&rows));
+        assert!(
+            found.len() == 2
+                && found[1].starts_with("agent Use this view:")
+                && found[1].contains("Hello")
+                && found[1].contains("It shows the title in the default font."),
+            "{example:?}: {found:#?}"
+        );
+    }
+}
+
+#[test]
 fn a_tool_call_keeps_its_place_in_the_blank_frame() {
     let label = "\x1b[1mBash\x1b[0m(ls beds)";
     let result = format!("  {}", muted("⎿ \u{a0}Running…"));
@@ -178,6 +232,25 @@ fn a_tool_call_keeps_its_place_in_the_blank_frame() {
     });
     assert_eq!(bodies[0], bodies[1]);
     assert_eq!(bodies[1].len(), 3, "{:?}", bodies[1]);
+}
+
+#[test]
+fn a_command_keeps_the_rows_after_a_row_that_ends_with_a_bracket() {
+    // Claude Code prints each line of a command on its own row, six columns in.
+    let doc = read(&[
+        prompt("Run the tests"),
+        String::new(),
+        done_tool("\x1b[1mBash\x1b[0m(cd $(git rev-parse --show-toplevel)"),
+        "      cargo test --workspace)".to_owned(),
+        format!("  {}  ok", muted("⎿")),
+        String::new(),
+        reply("All tests pass."),
+    ]);
+    let found = summary(&doc);
+    assert_eq!(
+        found[1], "tool Bash cd $(git rev-parse --show-toplevel) cargo test --workspace [\"ok\"]",
+        "{found:#?}"
+    );
 }
 
 #[test]
@@ -292,4 +365,159 @@ fn a_long_path_below_the_compaction_divider_is_not_a_reply() {
     ]));
     assert_eq!(summary(&one_row), ["divider Conversation compacted"]);
     assert_eq!(summary(&two_rows), summary(&one_row));
+}
+
+#[test]
+fn a_painted_tool_call_is_a_tool_with_each_name() {
+    for name in ["Bash", "NewTool", "mcp__demo__list_trails"] {
+        let label = format!("\x1b[1m{name}\x1b[0m(beds)");
+        let markers = [
+            done_tool(&label),
+            format!("{} {label}", muted("●")),
+            format!("● {label}"),
+            blank_tool(&label),
+        ];
+        for row in markers {
+            for result in [None, Some(format!("  {}  ok", muted("⎿")))] {
+                let mut rows = vec![prompt("List the beds"), String::new(), row.clone()];
+                rows.extend(result.clone());
+                let found = summary(&read(&rows));
+                assert!(
+                    found.len() == 2 && found[1].starts_with("tool ") && found[1].contains("beds"),
+                    "{row:?} {result:?}: {found:#?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_painted_example_with_the_name_of_a_tool_is_reply_text() {
+    for below in [None, Some("  It shows each bed.")] {
+        let mut rows = vec![
+            prompt("Show a view"),
+            String::new(),
+            reply("Use this view:"),
+            String::new(),
+            "  List(beds)".to_owned(),
+        ];
+        if let Some(below) = below {
+            rows.extend([String::new(), below.to_owned()]);
+        }
+        let found = summary(&read(&rows));
+        assert!(found.len() == 2 && found[1].contains("List(beds)"), "{found:#?}");
+    }
+}
+
+/// The last block of a page without paint, for example restored text.
+fn last_plain_block(rows: &[&str]) -> String {
+    let mut page = vec!["❯ Plan the beds", ""];
+    page.extend(rows);
+    page.extend(["", "❯ Next question"]);
+    let doc = build(AgentKind::Claude, &TerminalLines::from_raw_lines(0, page), None);
+    let mut found = summary(&doc);
+    assert_eq!(found.pop().as_deref(), Some("person Next question"));
+    found.pop().unwrap_or_default()
+}
+
+#[test]
+fn a_call_without_paint_is_a_tool_unless_reply_text_follows() {
+    for rows in [
+        vec!["● NewTool(beds)"],
+        vec!["● NewTool(beds (north) and paths)"],
+        vec!["● NewTool(beds (ctrl+o to expand)"],
+        vec!["● NewTool(beds) (ctrl+o to expand)"],
+        vec!["● NewTool(beds", "      and paths)"],
+        vec!["● NewTool(beds) and paths", "  ⎿  ok"],
+        vec!["● mcp__demo__list(beds) and paths"],
+        vec!["● Bash(cd $(pwd) && ls", "      beds)"],
+        vec!["  Bash(ls beds)"],
+        vec!["  NewTool(beds)", "  ⎿  ok"],
+    ] {
+        let found = last_plain_block(&rows);
+        assert!(
+            found.starts_with("tool ") && found.contains("beds"),
+            "{rows:?}: {found}"
+        );
+    }
+    for rows in [
+        vec!["● build_order() now returns the total (net)"],
+        vec!["● build_order(beds)", "  now returns the total."],
+        vec!["● Use this view:", "", "  Text(\"Hello\")", "", "  It shows the title."],
+    ] {
+        let found = last_plain_block(&rows);
+        assert!(found.starts_with("agent "), "{rows:?}: {found}");
+    }
+}
+
+#[test]
+fn only_argument_rows_open_a_closed_call_again() {
+    let argument = |rows: &[&str]| {
+        let mut page = vec![prompt("Run it"), String::new()];
+        page.push(done_tool(&format!("\x1b[1mBash\x1b[0m({}", rows[0])));
+        page.extend(rows[1..].iter().map(|row| (*row).to_owned()));
+        page.push(format!("  {}  ok", muted("⎿")));
+        summary(&read(&page)).pop().unwrap_or_default()
+    };
+    assert_eq!(
+        argument(&["a $(b)", "      c $(d)", "      e)"]),
+        "tool Bash a $(b) c $(d) e [\"ok\"]"
+    );
+    assert_eq!(argument(&["(a", "      b)", "      )"]), "tool Bash (a b) [\"ok\"]");
+    assert_eq!(argument(&["a)", "     note"]), "tool Bash a [\"ok\"]");
+}
+
+#[test]
+fn calls_and_replies_are_equal_in_each_build() {
+    let painted = [
+        prompt("Plan the beds"),
+        String::new(),
+        reply("build_order() now returns the total."),
+        "  It adds tax first.".to_owned(),
+        String::new(),
+        "  Text(\"Hello\")".to_owned(),
+        String::new(),
+        "  It shows the title.".to_owned(),
+        String::new(),
+        done_tool("\x1b[1mBash\x1b[0m(cd $(pwd)"),
+        "      ls beds)".to_owned(),
+        format!("  {}  ok", muted("⎿")),
+        String::new(),
+        done_tool("\x1b[1mNewTool\x1b[0m(beds)"),
+        format!("  {}  ok", muted("⎿")),
+        String::new(),
+        reply("All done."),
+        String::new(),
+    ];
+    let plain = painted.iter().map(|row| {
+        let line = horizon_conversation::reader::TerminalLine::from_raw(row);
+        line.text.trim_end().to_owned()
+    });
+    for turn in [painted.to_vec(), plain.collect()] {
+        let rows: Vec<String> = std::iter::repeat_n(turn, 4).flatten().collect();
+        let full = TerminalLines::from_raw_lines_cols(0, 120, &rows);
+        let one_shot = build(AgentKind::Claude, &full, None);
+        let found = summary(&one_shot);
+        for text in [
+            "Bash cd $(pwd) ls beds [\"ok\"]",
+            "NewTool beds [\"ok\"]",
+            "agent build_order() now returns the total.",
+        ] {
+            let count = found.iter().filter(|block| block.contains(text)).count();
+            assert_eq!(count, 4, "{text}: {found:#?}");
+        }
+
+        let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
+        let mut before = None;
+        for end in 1..=rows.len() {
+            let part = TerminalLines::from_raw_lines_cols(0, 120, &rows[..end]);
+            let whole = build(AgentKind::Claude, &part, before.as_ref());
+            assert_eq!(builder.build(&part), &whole, "{end} rows");
+            before = Some(whole);
+        }
+        for size in [9, 20, 31] {
+            let paged = build_paged_document(AgentKind::Claude, &full, size).to_document();
+            assert_eq!(paged.blocks, one_shot.blocks, "{size} rows in a page");
+        }
+    }
 }

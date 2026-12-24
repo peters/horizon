@@ -18,8 +18,8 @@ mod question;
 mod tool_paint;
 mod waiting_row;
 
-pub(crate) use marker::detect_marker;
-use marker::detect_marker_at;
+pub(crate) use marker::{detect_marker, is_reply_that_starts_with_call};
+use marker::{detect_marker_at, is_call_row, settle_call_marker};
 
 use std::ops::Range;
 
@@ -154,7 +154,7 @@ pub(crate) fn read_with_stability_with_min_width(
     let redraw_start = growing::remove_superseded(&mut plain_slice, terminal_slice, &positions, body_end);
     let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, &positions, body_end);
     let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
-    promote_indented_tool_calls(&mut plain_slice, body_end);
+    promote_indented_tool_calls(&mut plain_slice, terminal_slice, body_end);
     let permission_lookback_start = permission_tail_lookback_start(AgentKind::Claude, &plain_slice, body_end);
 
     let (mut body_out, layout) = mark_layout(
@@ -347,6 +347,8 @@ struct ClaudeParserState {
     block_count: usize,
     active: Option<ActiveBlock>,
     active_start_line: u64,
+    /// Line of the last `Name(...)` row. Only such a call has argument rows.
+    call_line: Option<u64>,
     latest_status: Option<RawStatus>,
     latest_status_idx: Option<usize>,
     saw_marker: bool,
@@ -360,6 +362,7 @@ struct ClaudeParserState {
 struct ClaudeBodyCtx<'a> {
     plain_slice: &'a [String],
     body_end: usize,
+    painted: bool,
     live_status_span: Option<Range<usize>>,
     prepass: &'a ClaudeHistoryPrepass,
     colors: &'a LayoutColors,
@@ -372,6 +375,7 @@ impl ClaudeParserState {
             block_count: 0,
             active: None,
             active_start_line: window_base,
+            call_line: None,
             latest_status: None,
             latest_status_idx: None,
             saw_marker: false,
@@ -512,6 +516,7 @@ impl ClaudeParserState {
         on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
     ) {
         self.saw_marker = true;
+        let marker = settle_call_marker(marker, &ctx.plain_slice[idx..ctx.body_end], terminal_line);
         let marker = promote_collapsed_tool_row(marker, &ctx.plain_slice[idx], terminal_line);
         if let ClaudeMarker::Result {
             plain: first_plain,
@@ -575,6 +580,7 @@ impl ClaudeParserState {
                 self.active = Some(prose(false, &text));
             }
             ClaudeMarker::Tool { name, arg, closed } => {
+                self.call_line = is_call_row(&ctx.plain_slice[idx]).then_some(line_no);
                 self.active = Some(ActiveBlock::Tool { name, arg, closed });
             }
             ClaudeMarker::Result {
@@ -651,6 +657,9 @@ impl ClaudeParserState {
         }
 
         if let Some(block) = self.active.as_mut() {
+            if self.call_line == Some(self.active_start_line) {
+                block.reopen_call(plain);
+            }
             if let Some(sink) = on_answer.as_deref_mut() {
                 let mut forward = |text: &str, quoted: bool| {
                     sink(AnswerLine {
@@ -750,7 +759,7 @@ impl ClaudeParserState {
         }
         let marker = detected.or_else(|| {
             if Some(idx) == blank_marker_idx {
-                detect_blank_marker(plain, self.active.as_ref())
+                detect_blank_marker(plain, self.active.as_ref(), ctx.painted)
             } else {
                 None
             }
@@ -822,13 +831,14 @@ fn parse_claude_body(
         let leading = skip_leading_banner(plain_slice, body_end, |line| detect_marker(line, false).is_some());
         first_body_marker.map_or(leading, |idx| leading.min(idx))
     };
-    let blank_marker_idx = find_blank_marker_index(plain_slice, body_start, body_end);
+    let blank_marker_idx = find_blank_marker_index(plain_slice, terminal_slice, body_start, body_end);
     let has_early_option_lookback = detect_early_option_lookback(plain_slice, body_start, body_end);
     let live_status_span = claude_live_status_span(plain_slice, body_start, body_end);
     let live_status_idx = live_status_span.as_ref().map(|span| span.start);
     let ctx = ClaudeBodyCtx {
         plain_slice,
         body_end,
+        painted: tool_paint::has_paint(terminal_slice),
         live_status_span,
         prepass,
         colors,

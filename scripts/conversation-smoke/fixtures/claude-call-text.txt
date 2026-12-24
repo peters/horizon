@@ -1,0 +1,31 @@
+\x1b[38;2;168;168;168;48;2;50;50;50m❯ \x1b[38;2;255;255;255mWhat changed in the order code?\x1b[48;2;50;50;50m          \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[0m build_order() now returns the total.
+  It adds tax first (see the price list)
+  and then rounds.
+
+  Two tests cover it.
+
+\x1b[38;2;168;168;168;48;2;50;50;50m❯ \x1b[38;2;255;255;255mShow a small view\x1b[48;2;50;50;50m          \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[0m Use this view:
+
+  Text(\x1b[38;5;1m"Hello"\x1b[0m)
+
+  It shows the title in the default font.
+
+\x1b[38;2;168;168;168;48;2;50;50;50m❯ \x1b[38;2;255;255;255mRun the tests\x1b[48;2;50;50;50m          \x1b[0m
+
+\x1b[38;2;78;186;101m●\x1b[0m \x1b[1mBash\x1b[0m(cd $(git rev-parse --show-toplevel)
+      cargo test --workspace)
+  \x1b[38;2;168;168;168m⎿\x1b[0m  12 tests passed
+
+\x1b[38;2;78;186;101m●\x1b[0m \x1b[1mMeasure\x1b[0m(garden beds)
+  \x1b[38;2;168;168;168m⎿\x1b[0m  3 beds
+
+\x1b[38;2;255;255;255m●\x1b[0m All tests pass.
+
+\x1b[38;2;168;168;168m────────────────────────────────────────────────────────────\x1b[0m
+\x1b[38;2;168;168;168m❯ \x1b[0m\x1b[7m \x1b[0m
+\x1b[38;2;168;168;168m────────────────────────────────────────────────────────────\x1b[0m
+  \x1b[38;2;168;168;168m⏸ manual mode on · ? for shortcuts\x1b[0m
