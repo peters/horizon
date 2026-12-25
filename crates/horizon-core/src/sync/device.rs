@@ -3,7 +3,7 @@ mod picture_status;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,9 @@ use super::device_video::encoder::{H264FrameRequest, H264PanelStream, H264PixelL
 use super::device_video::{DeviceH264EncoderFactory, DeviceVideoLibraryManager, quality_to_bitrate_bps};
 use super::{SyncPanelRegistration, frame_jpeg};
 use crate::config::DeviceMirrorConfig;
-use crate::device::{DeviceEventWaker, SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
+use crate::device::{
+    DeviceEventWaker, SyncDeviceMirrorHandle, WeakDeviceMirrorHandle, load_packed_dims, store_packed_dims,
+};
 use crate::{DeviceFrame as LocalDeviceFrame, DeviceInputCommand, DeviceSessionBridge, current_unix_millis};
 
 /// Publisher-side handle exposing a local device panel's [`DeviceSessionBridge`] and `view_only`
@@ -38,10 +40,11 @@ pub struct SyncDeviceHandle {
 impl SyncDeviceHandle {
     #[must_use]
     pub fn new(bridge: Arc<DeviceSessionBridge>, view_only: bool) -> Self {
+        let cached_dims = bridge.cached_dims_slot();
         Self {
             bridge,
             view_only,
-            cached_dims: Arc::new(AtomicU64::new(0)),
+            cached_dims,
         }
     }
     #[must_use]
@@ -58,18 +61,12 @@ impl SyncDeviceHandle {
     }
     /// Record the latest observed framebuffer `(width, height)` for zero-copy input coordinate mapping.
     pub fn set_cached_dims(&self, width: u32, height: u32) {
-        if width > 0 && height > 0 {
-            let packed = (u64::from(width) << 32) | u64::from(height);
-            self.cached_dims.store(packed, Ordering::Release);
-        }
+        store_packed_dims(&self.cached_dims, width, height);
     }
     /// Return cached framebuffer `(width, height)` without reading or copying any frame buffer.
     #[must_use]
     pub fn cached_dims(&self) -> Option<(u32, u32)> {
-        let packed = self.cached_dims.load(Ordering::Acquire);
-        let width = u32::try_from(packed >> 32).unwrap_or(0);
-        let height = u32::try_from(packed & u64::from(u32::MAX)).unwrap_or(0);
-        (width > 0 && height > 0).then_some((width, height))
+        load_packed_dims(&self.cached_dims)
     }
     #[must_use]
     pub fn latest_frame(&self) -> Option<LocalDeviceFrame> {
@@ -224,13 +221,14 @@ impl DeviceFrameExporter {
             (
                 st.demand,
                 st.last_sent_at,
+                st.next_check_at,
                 st.last_frame_seq,
                 st.last_dims,
                 st.last_content_hash,
                 st.last_key_frame_epoch,
                 st.force_key_frame,
                 st.h264,
-            ) = (None, None, 0, (0, 0), 0, 0, false, None);
+            ) = (None, None, None, 0, (0, 0), 0, 0, false, None);
             st.h264_failures = 0;
         }
     }
@@ -244,7 +242,13 @@ impl DeviceFrameExporter {
         let panel_id = demand.panel_id.clone();
         let entry = self.panels.entry(panel_id.clone()).or_default();
         if demand.active_watchers == 0 {
-            (entry.demand, entry.last_sent_at, entry.h264, entry.force_key_frame) = (None, None, None, false);
+            (
+                entry.demand,
+                entry.last_sent_at,
+                entry.next_check_at,
+                entry.h264,
+                entry.force_key_frame,
+            ) = (None, None, None, None, false);
             clear_bridge_demand(&mut entry.bridge, &mut entry.wake_attached);
             budget.remove_panel(&panel_id);
             self.publish_demanded_fps(budget);
@@ -272,7 +276,8 @@ impl DeviceFrameExporter {
                 entry.last_dims,
                 entry.last_content_hash,
                 entry.last_sent_at,
-            ) = (0, (0, 0), 0, None);
+                entry.next_check_at,
+            ) = (0, (0, 0), 0, None, None);
         }
         entry.demand = Some(demand);
         budget.set_panel_asked_fps(&panel_id, asked_fps);
@@ -309,13 +314,14 @@ impl DeviceFrameExporter {
             .collect()
     }
 
-    /// The time until the exporter must look at a watched H.264 panel again, so that the
-    /// publisher can wait a shorter time than its usual poll. `None` when no H.264 stream is
-    /// active. The time counts from the last look, not from the last sent frame.
-    pub(crate) fn next_h264_frame_due_in(&self, now: Instant) -> Option<Duration> {
+    /// The time until the exporter must look at a watched device panel again (H.264 or JPEG),
+    /// so that the publisher can wait a shorter time than its usual poll. `None` when no
+    /// watched stream has a scheduled check. The time counts from the last look, not from the
+    /// last sent frame.
+    pub(crate) fn next_frame_due_in(&self, now: Instant) -> Option<Duration> {
         self.panels
             .values()
-            .filter(|st| st.h264.is_some() && st.demand.as_ref().is_some_and(|d| d.active_watchers > 0))
+            .filter(|st| st.demand.as_ref().is_some_and(|d| d.active_watchers > 0))
             .filter_map(|st| Some(st.next_check_at?.saturating_duration_since(now)))
             .min()
     }
@@ -1267,7 +1273,7 @@ mod tests {
             push_synthetic_frame(&bridge, 320, 180, u8::try_from(tick).unwrap_or(0));
             let now = start + Duration::from_millis(u64::from(tick) * 25);
             sent += exporter.export_due_frames("node-a", &[&reg], now, &mut budget).len();
-            let due = exporter.next_h264_frame_due_in(now).expect("an active stream");
+            let due = exporter.next_frame_due_in(now).expect("an active stream");
             assert!(due <= Duration::from_millis(34));
         }
         // 40 ticks cover 1 s: 30 frames each second, not one frame for each second tick.
@@ -1313,7 +1319,7 @@ mod tests {
                     .export_due_frames("node-a", &[&reg], now, &mut budget)
                     .is_empty()
             );
-            let due = exporter.next_h264_frame_due_in(now).expect("an active stream");
+            let due = exporter.next_frame_due_in(now).expect("an active stream");
             assert!(due >= Duration::from_millis(30), "tick {tick}: wait is {due:?}");
         }
     }
@@ -1482,5 +1488,147 @@ mod tests {
         );
         bridge.notify_live_frame();
         assert_eq!(wakes.load(std::sync::atomic::Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn cached_dims_survive_catalog_sync_handle_rebuilds_for_non_1080p_inputs() {
+        use horizon_sync_protocol::{DevicePointerAction, DeviceScrollAction};
+
+        let state = crate::DevicePanelState::new(crate::DeviceViewTarget::parse("127.0.0.1:5900").expect("target"));
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recv_cb = Arc::clone(&received);
+        state.bridge().attach_live_arc_source(|| None, Arc::new(|| true));
+        state.bridge().set_input_dispatcher(Some(Arc::new(move |cmd| {
+            recv_cb.lock().expect("lock").push(cmd);
+            true
+        })));
+
+        // First handle learns non-1080p dimensions (e.g. 2560x1440 from live frame or metadata).
+        let handle_before = state.sync_handle();
+        handle_before.set_cached_dims(2_560, 1_440);
+
+        // Catalog rebuild constructs a brand-new SyncDeviceHandle and DevicePanelMeta without
+        // explicit framebuffer size: shared bridge dims must survive instead of resetting to 0.
+        let meta = state.sync_device_meta(None, true, Some("Workstation"));
+        assert_eq!((meta.framebuffer_width, meta.framebuffer_height), (2_560, 1_440));
+        let rebuilt_handle = state.sync_handle();
+        assert_eq!(rebuilt_handle.cached_dims(), Some((2_560, 1_440)));
+
+        // Even a registration built with zeroed metadata preserves previously known live dims.
+        let zero_meta_reg =
+            SyncPanelRegistration::new_device("dev-1", "ws-1", "Dev", DevicePanelMeta::default(), state.sync_handle());
+        let handle_after = zero_meta_reg.device.expect("device handle");
+        assert_eq!(handle_after.cached_dims(), Some((2_560, 1_440)));
+
+        // Pointer and scroll actions map against 2560x1440 rather than falling back to 1920x1080.
+        let ptr_action = DeviceAction {
+            action: Some(DeviceActionKind::Pointer(DevicePointerAction {
+                x: 0.5,
+                y: 0.5,
+                button_mask: 1,
+            })),
+        };
+        let scroll_action = DeviceAction {
+            action: Some(DeviceActionKind::Scroll(DeviceScrollAction {
+                x: 1.0,
+                y: 1.0,
+                delta_x: 0,
+                delta_y: -2,
+            })),
+        };
+        assert_eq!(
+            dispatch_device_action(&handle_after, &ptr_action),
+            InputOutcome::Delivered
+        );
+        assert_eq!(
+            dispatch_device_action(&handle_after, &scroll_action),
+            InputOutcome::Delivered
+        );
+
+        let commands = received.lock().expect("lock");
+        assert_eq!(
+            commands.as_slice(),
+            &[
+                DeviceInputCommand::Pointer {
+                    x: 1_280,
+                    y: 720,
+                    button_mask: 1,
+                },
+                DeviceInputCommand::Scroll {
+                    x: 2_559,
+                    y: 1_439,
+                    delta_x: 0,
+                    delta_y: -2,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn exporter_jpeg_paces_next_frame_due_in_and_stays_quiet_on_static_screen() {
+        let bridge = Arc::new(DeviceSessionBridge::new());
+        let reg = SyncPanelRegistration::new_device(
+            "dev-1",
+            "ws-1",
+            "Dev",
+            DevicePanelMeta::default(),
+            SyncDeviceHandle::new(Arc::clone(&bridge), false),
+        );
+        let mut exporter = DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), None);
+        let mut budget = EncodeBudgetController::default();
+        let jpeg_demand = DeviceWatchDemand {
+            node_id: "node-a".into(),
+            panel_id: "dev-1".into(),
+            active_watchers: 1,
+            max_width: 320,
+            max_height: 180,
+            max_fps: 15,
+            quality: 75,
+            format: DeviceFrameFormat::Jpeg as i32,
+            key_frame_epoch: 0,
+        };
+        exporter.apply_demand(jpeg_demand.clone(), &mut budget);
+
+        let start = Instant::now();
+        push_synthetic_frame(&bridge, 320, 180, 1);
+        let first = exporter.export_due_frames("node-a", &[&reg], start, &mut budget);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].format, DeviceFrameFormat::Jpeg as i32);
+
+        // Checked 6 ms before the 66 ms interval ends: next_frame_due_in must return 6 ms
+        // instead of None (which used to fall back to the 25 ms read-poll floor).
+        let early = start + Duration::from_millis(60);
+        push_synthetic_frame(&bridge, 320, 180, 2);
+        assert!(
+            exporter
+                .export_due_frames("node-a", &[&reg], early, &mut budget)
+                .is_empty()
+        );
+        assert_eq!(exporter.next_frame_due_in(early), Some(Duration::from_millis(6)));
+
+        // At the due time (66 ms), the second JPEG frame exports immediately.
+        let due = start + Duration::from_millis(66);
+        let second = exporter.export_due_frames("node-a", &[&reg], due, &mut budget);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].format, DeviceFrameFormat::Jpeg as i32);
+
+        // Static screen keeps next_frame_due_in at one full interval (no busy-spin).
+        let later = due + Duration::from_millis(70);
+        assert!(
+            exporter
+                .export_due_frames("node-a", &[&reg], later, &mut budget)
+                .is_empty()
+        );
+        assert_eq!(exporter.next_frame_due_in(later), Some(Duration::from_millis(66)));
+
+        // Unwatching clears pacing immediately.
+        exporter.apply_demand(
+            DeviceWatchDemand {
+                active_watchers: 0,
+                ..jpeg_demand
+            },
+            &mut budget,
+        );
+        assert_eq!(exporter.next_frame_due_in(later), None);
     }
 }

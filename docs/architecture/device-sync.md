@@ -509,7 +509,12 @@ If the page cannot be rendered, the file actions stay available.
 
 A home VNC device panel publishes non-secret `DevicePanelMeta`
 (`framebuffer_width`, `framebuffer_height`, `connected`, `desktop_name`,
-`view_only`) and an off-UI-thread `SyncDeviceHandle` (`SYNC-61`–`SYNC-63`). When
+`view_only`) and an off-UI-thread `SyncDeviceHandle` (`SYNC-61`–`SYNC-63`).
+`DeviceSessionBridge` owns the shared atomic `cached_dims` slot reused by every
+`SyncDeviceHandle` built across catalog rebuilds, updates it whenever live VNC
+framebuffer dimensions are observed (on session metadata, liveness checks, and
+frame reads), and clears it on disconnect so non-1080p remote pointer and scroll
+actions never silently fall back to `(1920, 1080)` after a catalog rebuild. When
 the home draws no frame for the panel (on a headless home or in a hidden or
 minimized window), each pass reads the session status without image conversion
 or texture upload, updates `connected` and the server details, detaches the
@@ -526,7 +531,11 @@ with a bounded 32 MiB RAM-only cache and zero SQLite writes. Mirrored device
 panels open in **View only** mode by default; **Interact** is enabled only for a
 **Full access** viewer when the home panel is not read-only, and forwards
 pointer, scroll, key and text actions with a 5 s TTL only while **Interact** is
-on.
+on. The home's live VNC input dispatcher tracks the remote held pointer button
+mask so `DeviceInputCommand::Scroll` preserves held buttons instead of clearing
+them to `0`, and translates `\r`, `\n` (collapsing `\r\n`), `\t`, and `\x08` in
+`DeviceInputCommand::Text` to X11 Return, Tab, and BackSpace keysyms in sequence
+with printable characters.
 
 The capability `device-video-v1` extends the device frame path with an Annex B
 H.264 stream format (`DeviceFrameFormat::H264`, one access unit per
@@ -543,11 +552,12 @@ encoder stream per panel. For H.264, the hub keeps one bounded RAM-only group
 per panel (the newest key frame and its ordered delta frames, capped at 120
 frames and 8 MiB per panel inside the 32 MiB global cap) and one ordered cursor
 per subscriber with an 8-frame ACK window. Storing a device frame immediately
-wakes every unpaused watcher's `mio::Waker`, `DeviceWatch` wakes the session
-when ready frames already exist, `has_outbound_pending` accounts for ready
-device frames so `DeviceFrameAck` and `DeviceWatch` do not stall on the 15 ms
-socket poll timeout. The media lanes send one frame per turn, up to the full
-`8`-frame H.264 window without an ACK. A delta that would exceed the bound
+wakes every unpaused watcher whose slot has a ready frame via its `mio::Waker`,
+`DeviceWatch` wakes the session when ready frames already exist, and
+`has_outbound_pending` accounts for ready device frames so `DeviceFrameAck` and
+`DeviceWatch` do not stall on the 15 ms socket poll timeout. The media lanes
+send one frame per turn alongside active urgent control traffic (`InputAck`,
+`InputStatus`, `Pong`), up to the full `8`-frame H.264 window without an ACK. A delta that would exceed the bound
 drops the group and asks the node for a key frame at most once per second. A
 3-second ACK timeout resets that subscriber's cursor to wait for a new key
 frame. A subscriber key frame request rewinds only that subscriber's cursor
@@ -603,13 +613,15 @@ periodic key frame, then tries the asked size again. After `3` encode failures
 in a row for one panel, the home stops H.264 and sends JPEG until it starts
 again. The publisher then connects again one time without `device-video-v1`,
 so that the hub asks for JPEG. The exporter keeps a frame schedule: a frame
-that is less than one interval late keeps its scheduled time. While an H.264
-stream is active, the publisher waits for inbound data only until the exporter
-must look at the panel again, so the stream keeps the asked frame rate. That
-time counts from the last look: a screen that does not change keeps the usual
-wait. `DeviceSessionBridge` hands live frames to the exporter as shared
-`Arc<DeviceFrame>` values (avoiding redundant full-framebuffer copies on
-unchanged polls), forwards frame-arrival wakes to the publisher thread while a
+that is less than one interval late keeps its scheduled time. While any watched
+device stream (H.264 or JPEG) is active, `DeviceFrameExporter::next_frame_due_in`
+reports when the exporter must look at the panel again so the publisher waits no
+longer than the scheduled interval rather than falling back to the 25 ms
+read-poll floor. That time counts from the last look: a screen that does not
+change keeps the usual wait. `DeviceSessionBridge` hands live frames to the
+exporter as shared `Arc<DeviceFrame>` values (avoiding redundant
+full-framebuffer copies on unchanged polls and skipping allocation for
+out-of-cap frames), forwards frame-arrival wakes to the publisher thread while a
 watcher is active, and notifies a registered rate listener immediately when the
 budget-adjusted demanded rate changes so the VNC session updates its source FPS
 off the UI thread without waiting for a periodic widget tick. While one or more
@@ -5303,6 +5315,39 @@ Run `cargo nextest run -p horizon-core -p horizon-hub -- browser_quality_to_bitr
   high-BDP links;
   `ack_timeout_steps_down_immediately_and_clamps_within_protocol_bounds`
   verifies immediate timeout backoff and even dimension clamping.
+
+### Device relay wakeups, shared framebuffer dims, JPEG pacing, and VNC input translation
+
+Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync`,
+`cargo nextest run -p horizon-hub`,
+`cargo nextest run -p horizon-core -- device`, and
+`cargo nextest run -p horizon-ui -- device`.
+
+- Normal cases:
+  `device_and_browser_frame_ingest_wakes_watching_subscribers_when_ready`,
+  `has_outbound_pending_is_true_immediately_after_device_and_browser_frame_acks`,
+  and `media_lanes_drain_without_starvation_alongside_active_input_control_traffic`
+  verify ready-watcher wakeups on frame ingest, immediate pending delivery after
+  `DeviceFrameAck` and `BrowserFrameAck`, and non-starvation of device and
+  browser frames alongside active `InputAck`, `InputStatus`, and `Pong` traffic.
+  `session_bridge_shares_cached_dims_updates_on_frame_read_and_clears_on_detach`
+  and `cached_dims_survive_catalog_sync_handle_rebuilds_for_non_1080p_inputs`
+  verify that `DeviceSessionBridge` preserves non-1080p framebuffer dimensions
+  across `SyncDeviceHandle` catalog rebuilds for accurate pointer and scroll
+  mapping. `exporter_jpeg_paces_next_frame_due_in_and_stays_quiet_on_static_screen`
+  verifies JPEG device pacing via `next_frame_due_in` without busy-spinning on
+  static frames. `bridge_hooks_reuses_cached_arc_on_unchanged_frame_and_updates_cached_dims`,
+  `scroll_preserves_held_pointer_buttons_and_releases_when_cleared`, and
+  `text_command_translates_newlines_tabs_backspaces_and_unicode_in_order` verify
+  zero-copy unchanged-frame reuse, held button preservation during scroll
+  notches, and `\r`/`\n`/`\r\n`/`\t`/`\x08` keysym translation in sequence with
+  printable UTF-8 text.
+- Failure and boundary cases: paused, unwatched, or window-full subscribers do
+  not receive spurious wakeups; zero dimensions do not overwrite known cached
+  dimensions and detaching a live session clears stale dimensions; unwatching a
+  JPEG device panel clears `next_frame_due_in` to `None`; unsupported control
+  characters in `DeviceInputCommand::Text` are skipped while `\r\n` collapses to
+  a single Return keysym.
 
 ### Mandatory verification for changes
 

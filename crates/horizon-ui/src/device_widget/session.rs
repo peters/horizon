@@ -1,12 +1,13 @@
 //! The egui side of a `appctl_vnc` session: its wakes repaint the viewport
 //! that shows the viewer, its frames become texture images, and its untrusted
 //! server texts become Horizon's bounded labels and native session metadata.
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use appctl_vnc::{Config, Frame, InputEvent, Route, ViewOptions, Wake};
 use egui::{ColorImage, Context, ViewportId};
 use horizon_core::{
-    DeviceFrame, DeviceInputCommand, DeviceInputDispatcher, DeviceLiveFn, DevicePanelState,
+    DeviceFrame, DeviceInputCommand, DeviceInputDispatcher, DeviceLiveFn, DevicePanelState, DeviceSessionBridge,
     browser::manifest::device::{DeviceServerDetails, NativeSessionMetadata},
 };
 
@@ -48,6 +49,8 @@ pub(super) struct Session {
     viewport: Arc<Mutex<ViewportId>>,
     /// The panel's own view options (without sync watcher rate override).
     own_options: Arc<Mutex<ViewOptions>>,
+    /// Weak reference to the panel's sync bridge for sharing live framebuffer dimensions.
+    bridge: Weak<DeviceSessionBridge>,
     #[cfg(test)]
     applied_options: Arc<Mutex<ViewOptions>>,
     #[cfg(test)]
@@ -93,7 +96,8 @@ impl Session {
     ) -> Result<Self, ViewError> {
         let viewport = Arc::new(Mutex::new(viewport));
         let target = Arc::clone(&viewport);
-        let sync_bridge = Arc::downgrade(device.bridge());
+        let bridge = Arc::downgrade(device.bridge());
+        let sync_bridge = Weak::clone(&bridge);
         let config = Config {
             route: route(device),
             options,
@@ -110,6 +114,7 @@ impl Session {
             inner: Arc::new(inner),
             viewport,
             own_options: Arc::new(Mutex::new(options)),
+            bridge,
             #[cfg(test)]
             applied_options: Arc::new(Mutex::new(options)),
             #[cfg(test)]
@@ -213,21 +218,24 @@ impl Session {
                 .last_frame
                 .upgrade()
                 .is_some_and(|prev| Arc::ptr_eq(&prev, &frame));
-            if unchanged && let Some(cached) = &state.last_device_frame {
-                return Some(Arc::clone(cached));
+            if unchanged {
+                return state.last_device_frame.clone();
             }
-            if !unchanged {
-                state.seq = state.seq.saturating_add(1);
-                state.last_frame = Arc::downgrade(&frame);
-            }
+            state.seq = state.seq.saturating_add(1);
+            state.last_frame = Arc::downgrade(&frame);
             let converted = frame_to_device_frame(&frame, state.seq).map(Arc::new);
             state.last_device_frame.clone_from(&converted);
             converted
         };
         let live_source = Mutex::new(self.inner.frame_source());
+        let live_bridge = Weak::clone(&self.bridge);
         let live_check: DeviceLiveFn = Arc::new(move || {
             let source = live_source.lock().unwrap_or_else(PoisonError::into_inner);
-            source().is_some()
+            let Some(frame) = source() else {
+                return false;
+            };
+            update_weak_bridge_dims(&live_bridge, frame.size());
+            true
         });
         (reader, live_check)
     }
@@ -238,11 +246,12 @@ impl Session {
     /// the viewer immediately stops remote input without extending session lifetime.
     pub(super) fn input_dispatcher(&self) -> DeviceInputDispatcher {
         let weak = Arc::downgrade(&self.inner);
+        let held_buttons = AtomicU8::new(0);
         Arc::new(move |command| {
             let Some(session) = weak.upgrade() else {
                 return false;
             };
-            let events = translate_device_input_command(&command);
+            let events = translate_device_input_command(&command, &held_buttons);
             session.send_input(events);
             true
         })
@@ -262,6 +271,9 @@ impl Session {
     pub(super) fn take_updates(&self, viewport: ViewportId) -> Updates {
         self.route_wakes_to(viewport);
         let updates = self.inner.take_updates();
+        if let Some(desktop) = updates.desktop {
+            update_weak_bridge_dims(&self.bridge, desktop);
+        }
         let (image, produced_with) = updates
             .image
             .map(|image| (color_image(image.frame), image.produced_with))
@@ -278,7 +290,11 @@ impl Session {
     }
 
     pub(super) fn take_server_details(&self) -> DeviceServerDetails {
-        server_details(&self.inner.take_server_details())
+        let raw = self.inner.take_server_details();
+        if let Some(desktop) = raw.desktop_size {
+            update_weak_bridge_dims(&self.bridge, desktop);
+        }
+        server_details(&raw)
     }
 
     pub(super) fn observation(&self) -> Observation {
@@ -327,10 +343,16 @@ impl Session {
             inner: Arc::new(inner),
             viewport: Arc::new(Mutex::new(ViewportId::ROOT)),
             own_options: Arc::new(Mutex::new(produced_with)),
+            bridge: Weak::new(),
             applied_options: Arc::new(Mutex::new(produced_with)),
             test_status_override: Mutex::new(None),
         };
         (session, input)
+    }
+
+    #[cfg(test)]
+    pub(super) fn attach_bridge_for_test(&mut self, bridge: &Arc<DeviceSessionBridge>) {
+        self.bridge = Arc::downgrade(bridge);
     }
 
     #[cfg(test)]
@@ -351,27 +373,42 @@ struct LiveFrameTracker<F> {
     seq: u64,
 }
 
+fn update_weak_bridge_dims(bridge: &Weak<DeviceSessionBridge>, [width, height]: [usize; 2]) {
+    if let (Some(bridge), Ok(width), Ok(height)) = (bridge.upgrade(), u32::try_from(width), u32::try_from(height)) {
+        bridge.set_cached_dims(width, height);
+    }
+}
+
 fn frame_to_device_frame(frame: &Frame, seq: u64) -> Option<DeviceFrame> {
     let [width, height] = frame.size();
     let width = u32::try_from(width).ok()?;
     let height = u32::try_from(height).ok()?;
+    let pixels = u64::from(width).checked_mul(u64::from(height))?;
+    if width == 0 || height == 0 || pixels > DeviceFrame::MAX_PIXELS {
+        return None;
+    }
     DeviceFrame::new(width, height, frame.rgba().to_vec(), seq)
 }
 
-fn translate_device_input_command(command: &DeviceInputCommand) -> Vec<InputEvent> {
+fn translate_device_input_command(command: &DeviceInputCommand, held_buttons: &AtomicU8) -> Vec<InputEvent> {
     const BUTTON_SCROLL_UP: u8 = 8;
     const BUTTON_SCROLL_DOWN: u8 = 16;
     const BUTTON_SCROLL_LEFT: u8 = 32;
     const BUTTON_SCROLL_RIGHT: u8 = 64;
+    const SCROLL_BUTTON_MASK: u8 = BUTTON_SCROLL_UP | BUTTON_SCROLL_DOWN | BUTTON_SCROLL_LEFT | BUTTON_SCROLL_RIGHT;
     const MAX_SCROLL_NOTCHES: u32 = 32;
 
     match command {
-        DeviceInputCommand::Pointer { x, y, button_mask } => vec![InputEvent::Pointer {
-            x: *x,
-            y: *y,
-            buttons: *button_mask,
-        }],
+        DeviceInputCommand::Pointer { x, y, button_mask } => {
+            held_buttons.store(*button_mask & !SCROLL_BUTTON_MASK, Ordering::Release);
+            vec![InputEvent::Pointer {
+                x: *x,
+                y: *y,
+                buttons: *button_mask,
+            }]
+        }
         DeviceInputCommand::Scroll { x, y, delta_x, delta_y } => {
+            let held = held_buttons.load(Ordering::Acquire);
             let mut events = Vec::new();
             for (delta, positive_button, negative_button) in [
                 (*delta_y, BUTTON_SCROLL_UP, BUTTON_SCROLL_DOWN),
@@ -386,12 +423,12 @@ fn translate_device_input_command(command: &DeviceInputCommand) -> Vec<InputEven
                     events.push(InputEvent::Pointer {
                         x: *x,
                         y: *y,
-                        buttons: button,
+                        buttons: held | button,
                     });
                     events.push(InputEvent::Pointer {
                         x: *x,
                         y: *y,
-                        buttons: 0,
+                        buttons: held,
                     });
                 }
             }
@@ -401,8 +438,29 @@ fn translate_device_input_command(command: &DeviceInputCommand) -> Vec<InputEven
             keysym: *keysym,
             down: *down,
         }],
-        DeviceInputCommand::Text(text) => appctl_vnc::InputState::text(text),
+        DeviceInputCommand::Text(text) => translate_text_input(text),
     }
+}
+
+fn translate_text_input(text: &str) -> Vec<InputEvent> {
+    let mut events = Vec::with_capacity(text.len().saturating_mul(2));
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let keysym = match ch {
+            '\r' => {
+                let _ = chars.next_if_eq(&'\n');
+                appctl_vnc::input::XK_RETURN
+            }
+            '\n' => appctl_vnc::input::XK_RETURN,
+            '\t' => appctl_vnc::input::XK_TAB,
+            '\x08' => appctl_vnc::input::XK_BACKSPACE,
+            c if !c.is_control() => appctl_vnc::keysym_for_char(c),
+            _ => continue,
+        };
+        events.push(InputEvent::Key { keysym, down: true });
+        events.push(InputEvent::Key { keysym, down: false });
+    }
+    events
 }
 
 /// Bound the untrusted handshake name and flatten its controls for display.
@@ -517,17 +575,18 @@ mod tests {
         let events = sent.drain();
         let ptr = |buttons| InputEvent::Pointer { x: 120, y: 80, buttons };
         let key = |keysym, down| InputEvent::Key { keysym, down };
+        let left = appctl_vnc::BUTTON_LEFT;
         assert_eq!(
             events,
             vec![
-                ptr(appctl_vnc::BUTTON_LEFT),
-                // 2 scroll-up notches + 1 scroll-right notch
-                ptr(8),
-                ptr(0),
-                ptr(8),
-                ptr(0),
-                ptr(64),
-                ptr(0),
+                ptr(left),
+                // 2 scroll-up notches + 1 scroll-right notch preserving held left button
+                ptr(left | 8),
+                ptr(left),
+                ptr(left | 8),
+                ptr(left),
+                ptr(left | 64),
+                ptr(left),
                 key(appctl_vnc::input::XK_RETURN, true),
                 key(u32::from('a'), true),
                 key(u32::from('a'), false),
@@ -539,6 +598,119 @@ mod tests {
             keysym: appctl_vnc::input::XK_RETURN,
             down: false,
         }));
+    }
+
+    #[test]
+    fn scroll_preserves_held_pointer_buttons_and_releases_when_cleared() {
+        let img = ColorImage::filled([4, 4], egui::Color32::BLUE);
+        let (session, mut sent) = Session::pending_frame_with_input(img.clone(), img, ViewOptions::default());
+        let dispatcher = session.input_dispatcher();
+        let left_right = appctl_vnc::BUTTON_LEFT | appctl_vnc::BUTTON_RIGHT;
+
+        // Scroll before any pointer event uses 0 held buttons.
+        assert!(dispatcher(DeviceInputCommand::Scroll {
+            x: 10,
+            y: 20,
+            delta_x: 0,
+            delta_y: -1,
+        }));
+        // Hold left + right, scroll left, then release buttons and scroll up.
+        assert!(dispatcher(DeviceInputCommand::Pointer {
+            x: 10,
+            y: 20,
+            button_mask: left_right,
+        }));
+        assert!(dispatcher(DeviceInputCommand::Scroll {
+            x: 10,
+            y: 20,
+            delta_x: 1,
+            delta_y: 0,
+        }));
+        assert!(dispatcher(DeviceInputCommand::Pointer {
+            x: 10,
+            y: 20,
+            button_mask: 0,
+        }));
+        assert!(dispatcher(DeviceInputCommand::Scroll {
+            x: 10,
+            y: 20,
+            delta_x: 0,
+            delta_y: 1,
+        }));
+
+        let ptr = |buttons| InputEvent::Pointer { x: 10, y: 20, buttons };
+        assert_eq!(
+            sent.drain(),
+            vec![
+                ptr(16),
+                ptr(0),
+                ptr(left_right),
+                ptr(left_right | 32),
+                ptr(left_right),
+                ptr(0),
+                ptr(8),
+                ptr(0),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_command_translates_newlines_tabs_backspaces_and_unicode_in_order() {
+        let img = ColorImage::filled([4, 4], egui::Color32::BLUE);
+        let (session, mut sent) = Session::pending_frame_with_input(img.clone(), img, ViewOptions::default());
+        let dispatcher = session.input_dispatcher();
+
+        assert!(dispatcher(DeviceInputCommand::Text(
+            "a\nb\rc\r\nd\te\x08f\x07€\r\n\n".into()
+        )));
+
+        let key_pair = |keysym| {
+            [
+                InputEvent::Key { keysym, down: true },
+                InputEvent::Key { keysym, down: false },
+            ]
+        };
+        let expected: Vec<InputEvent> = [
+            u32::from('a'),
+            appctl_vnc::input::XK_RETURN,
+            u32::from('b'),
+            appctl_vnc::input::XK_RETURN,
+            u32::from('c'),
+            appctl_vnc::input::XK_RETURN,
+            u32::from('d'),
+            appctl_vnc::input::XK_TAB,
+            u32::from('e'),
+            appctl_vnc::input::XK_BACKSPACE,
+            u32::from('f'),
+            appctl_vnc::keysym_for_char('€'),
+            appctl_vnc::input::XK_RETURN,
+            appctl_vnc::input::XK_RETURN,
+        ]
+        .into_iter()
+        .flat_map(key_pair)
+        .collect();
+        assert_eq!(sent.drain(), expected);
+    }
+
+    #[test]
+    fn bridge_hooks_reuses_cached_arc_on_unchanged_frame_and_updates_cached_dims() {
+        let img = ColorImage::filled([7, 5], egui::Color32::GREEN);
+        let mut session = Session::pending_frame(img.clone(), img, ViewOptions::default());
+        let bridge = Arc::new(DeviceSessionBridge::new());
+        session.attach_bridge_for_test(&bridge);
+
+        let (reader, live_check) = session.bridge_hooks();
+        assert_eq!(bridge.cached_dims(), None);
+
+        // Liveness check learns framebuffer dimensions without copying pixels.
+        assert!(live_check());
+        assert_eq!(bridge.cached_dims(), Some((7, 5)));
+
+        // Repeated reads of an unchanged Arc<Frame> return the exact same Arc<DeviceFrame>.
+        let first = reader().expect("first frame");
+        let second = reader().expect("second frame");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!((first.width, first.height, first.seq), (7, 5, 1));
     }
 
     #[test]
