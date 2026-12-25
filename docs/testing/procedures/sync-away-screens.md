@@ -23,8 +23,13 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
 ## 2. Applicability
 
 - Candidate: builds that change `crates/horizon-ui/src/app/sync/away_ctrl.rs`,
-  `crates/horizon-ui/src/app/sync/ui/popover/connect_home.rs`, or
-  `crates/horizon-ui/src/app/sync/ui/popover/connected_away.rs`.
+  `crates/horizon-ui/src/app/sync/ui.rs`,
+  `crates/horizon-ui/src/app/sync/ui/popover/connect_home.rs`,
+  `crates/horizon-ui/src/app/sync/ui/popover/connected_away.rs`,
+  `crates/horizon-ui/src/app/actions/interaction.rs`,
+  `crates/horizon-ui/src/app/panels/body.rs`,
+  `crates/horizon-ui/src/device_widget/mirror.rs`, or
+  `crates/horizon-ui/src/device_widget/mod.rs`.
 - Platforms: Linux and macOS.
 - This procedure does not test: `horizon home` user-service persistence across
   operating system reboots (`docs/testing/procedures/sync-contract.md`).
@@ -405,9 +410,65 @@ and at the normal window size.
     Result: The selected home has one entry and the new role. Its board
     opens again without another code. The other saved home still works.
 
+### 6.9 AWAY-DEVICE-MIRROR — Mirrored Device panel interaction, fullscreen Escape capture, HiDPI watch resolution, and hide release
+
+Use an isolated away desktop connected with **Full access** to a synthetic
+loopback test home that shares a writable VNC Device panel displaying clean
+synthetic content (no private paths, hostnames, or credentials).
+
+1. View the mirrored Device panel on the away board.
+
+   Result: The panel renders live frames from the home and opens in **View
+   only** mode by default.
+
+2. Toggle **Interact** on, then click inside the mirrored desktop image.
+
+   Result: The status bar transitions from `Interactive: click the image to type
+   into it` to `Keyboard captured, Escape included; click outside the image to
+   release`.
+
+3. Move the pointer smoothly across the mirrored desktop image and click a
+   target inside the remote desktop.
+
+   Result: Pointer movement tracks cleanly without saturating the subscriber
+   outbox (adjacent `PointerMoved` events coalesce to at most one move per frame
+   with a `0.5` logical pixel distance dedup, and button presses flush the
+   latest cursor position).
+
+4. Enter fullscreen on the mirrored Device panel (and repeat on a HiDPI scale
+   factor when available).
+
+   Result: Fullscreen rendering updates `panel_screen_rects` to the fullscreen
+   panel rect and `quantized_watch_size` scales logical dimensions by
+   `pixels_per_point` (clamped to `1.0..=4.0`) so the fullscreen mirror requests
+   crisp native resolution within protocol caps instead of staying stuck at a
+   stale canvas thumbnail size.
+
+5. Click inside the fullscreen mirrored Device panel so keyboard capture is
+   active (`Keyboard captured, Escape included; click outside the image to
+   release`), then press `Escape`.
+
+   Result: The panel stays in fullscreen mode and forwards `Escape` to the
+   remote VNC session instead of exiting fullscreen.
+
+6. Release keyboard capture by clicking outside the mirrored image (or toggling
+   **Interact** off), then press `Escape` (or press the explicit fullscreen
+   toggle shortcut).
+
+   Result: With keyboard capture off, `Escape` exits fullscreen cleanly back to
+   the away board.
+
+7. Re-enable **Interact**, hold a key or pointer button on the mirrored Device
+   panel, and switch away from or hide the panel (for example by switching
+   workspaces or collapsing/hiding the board view).
+
+   Result: `DeviceUiState::finish_frame` detects that the panel did not render
+   and calls `release_mirror_input`, releasing held remote keys and pointer
+   buttons so the remote desktop does not stay stuck.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.8` pass with zero errors, zero visual regressions, and
+- Tasks `6.1` through `6.9` pass with zero errors, zero visual regressions, and
   zero legacy `sync-bearer-token` writes during away pairing, switching,
   unpairing, or relaunch.
 - Blocking and strict Clippy tiers pass on the candidate commit.
