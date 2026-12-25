@@ -4930,6 +4930,21 @@ board for the run before and the run after.
      `[prosecode]`.
      Result: each reply shows the text `demo - list_trails (MCP)(region: "north")`.
      There is no tool row below these four prompts.
+- **CV-319** Check the time above the messages of Claude Code (`CONV-319`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_time_row`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture crates/horizon-conversation/tests/fixtures/claude-2-1-358-message-times-60-columns.txt`.
+     Scroll to the start of the conversation.
+     Result: the message of the person is only `Please do [paren]`. No message
+     of the person has a time below it.
+  3. Click the tool row below `I save a note with brackets.`.
+     Result: the result has three trails and no time.
+  4. Look at the reply to `[stamp]`.
+     Result: the reply shows `03:45 AM claude-opus-5-6` two times and then
+     `That is the row.`.
+  5. Click the tool row below `I print a time.`.
+     Result: the result shows `03:45 AM`, `claude-opus-5-6` and `end`.
 - **CV-257** Copy selected text that is out of sight (`CONV-257`). Use Linux and
   a test receiver that records its input bytes. Use a synthetic reply of 60
   short paragraphs, and keep the agent at work.

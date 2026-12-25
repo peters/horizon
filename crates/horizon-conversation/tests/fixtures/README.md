@@ -250,3 +250,13 @@ is not in the files. A local test server gave the replies, and all names and
 addresses are synthetic. The first five prompts have calls with an argument of
 some rows. The last three prompts have replies that start with a name and a
 bracket. See `CONV-318`.
+
+## Claude Code 2.1.358 message times
+
+The `claude-2-1-358-message-times-*.txt` files are screens of Claude Code 2.1.358
+with colors, in the detailed transcript, at 60 and at 100 columns. A right-aligned
+row with the time and the model is above each text message. The start screen and
+some prompts are not in the files. The footer of the detailed transcript is
+replaced by the empty input field of the same program at the same width. A local
+test server gave the replies. The reply to `[stamp]` and the command of
+`[stampout]` write the same words themselves. See `CONV-319`.
