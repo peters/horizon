@@ -604,6 +604,22 @@ that names the design.
      Replace the first row with a longer literal. The literal must
      appear. Repeat with a shorter replay and with no matching end.
 
+- **CV-312** Check a cut answer that contains only nested code (`CONV-312`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test clipped_prefix`.
+     Check that the command passes.
+  2. Open one local Claude panel and the same panel on a paired device.
+     Set the terminal to 240 columns. In one step, print an answer with one
+     line of text and a numbered list item with 1,000 lines of code. The
+     code must have an indent of six spaces. Print the input field below it.
+     Check that no reply contains only a part of the code. The view can be
+     empty below the sign for older text.
+  3. In the local panel, scroll up until the start of the answer loads.
+     Check that one reply contains the text and the code.
+     On the paired device, open **Terminal**. Check that the last lines of
+     the code are present.
+  4. Repeat in a new panel. Print one line of text with an indent of two
+     spaces after the code. Check that the reply shows at once on both.
+
 - **CV-125** Check that rows of a restored Codex conversation are not shown
   as text of a reply (`CONV-120`):
   1. Run `cargo nextest run --locked -p horizon-conversation --test codex_restored_rows`

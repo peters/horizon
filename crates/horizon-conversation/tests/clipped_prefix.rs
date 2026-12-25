@@ -300,6 +300,37 @@ fn the_rest_of_a_reply_above_the_input_field_is_a_reply() {
     }
 }
 
+/// Nested code has the indent of tool output, so alone it proves no reply
+/// (CONV-312).
+#[test]
+fn a_cut_answer_of_only_nested_code_is_a_reply_only_with_text_after_it() {
+    let code = ["      if gate.is_open() {", "          pump.start();", "      }"];
+    for kind in READERS {
+        let doc = build(kind, &cut_window(kind, &code), None);
+        assert!(
+            doc.blocks
+                .iter()
+                .all(|block| !matches!(block.body, BlockBody::Agent(_))),
+            "{kind:?}: {:?}",
+            doc.blocks
+        );
+
+        let mut closed = code.to_vec();
+        closed.extend(["", "  The gate is open."]);
+        let doc = build(kind, &cut_window(kind, &closed), None);
+        assert_eq!(doc.blocks.len(), 1, "{kind:?}: {:?}", doc.blocks);
+        assert_eq!(doc.blocks[0].id.line(), 76);
+        let BlockBody::Agent(nodes) = &doc.blocks[0].body else {
+            panic!("{kind:?}: expected a reply: {:?}", doc.blocks[0].body);
+        };
+        let shown = format!("{nodes:?}");
+        assert!(
+            shown.contains("pump.start();") && shown.contains("The gate is open."),
+            "{kind:?}: {shown}"
+        );
+    }
+}
+
 #[test]
 fn rows_that_are_not_reply_text_stay_out_of_the_replies_at_a_cut() {
     let band = |row: &str| format!("\x1b[0;48;2;53;56;64m{row:120}\x1b[0m");
