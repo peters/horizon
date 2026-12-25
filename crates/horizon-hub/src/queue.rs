@@ -22,7 +22,7 @@ const SQL_LINES_ASC: &str = "SELECT text FROM scrollback_lines WHERE node_id = ?
 const SQL_LINES_DESC: &str = "SELECT text FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch = ?3 AND line_no >= ?4 AND line_no < ?5 ORDER BY line_no DESC LIMIT ?6";
 const SQL_INS_INPUT: &str = "INSERT INTO input_queue (device_id, input_seq, target_node_id, target_panel_id, created_at_ms, expires_at_ms, proto, outcome, detail, status_delivered) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', 0)";
 const SQL_PENDING_NODE: &str = "SELECT proto FROM input_queue WHERE target_node_id = ?1 AND outcome = 0 AND expires_at_ms >= ?2 ORDER BY device_id ASC, input_seq ASC";
-const SQL_RETAINED_STATUSES: &str = "SELECT input_seq, outcome, detail FROM input_queue WHERE device_id = ?1 AND input_seq > ?2 AND outcome != 0 ORDER BY input_seq LIMIT ?3";
+const SQL_RETAINED_STATUSES: &str = "SELECT input_seq, outcome, detail FROM input_queue WHERE device_id = ?1 AND status_delivered = ?2 AND input_seq > ?3 AND input_seq <= ?4 AND outcome != 0 ORDER BY input_seq LIMIT ?5";
 
 /// The most line text in one batch from the store. A batch from a home may still be larger.
 ///
@@ -348,13 +348,42 @@ impl HubStore {
             .collect())
     }
 
-    pub(crate) fn retained_statuses(&self, dev_id: &str, after: u64, limit: usize) -> Result<Vec<InputStatus>> {
+    /// Results without a receipt from the device.
+    pub(crate) fn unconfirmed_statuses(&self, dev_id: &str, after: u64, limit: usize) -> Result<Vec<InputStatus>> {
+        self.retained_statuses(dev_id, false, (sql_i64(after)?, i64::MAX), limit)
+    }
+
+    /// Results with a receipt from the device, up to and with `last`.
+    pub(crate) fn confirmed_statuses(
+        &self,
+        dev_id: &str,
+        after: u64,
+        last: u64,
+        limit: usize,
+    ) -> Result<Vec<InputStatus>> {
+        self.retained_statuses(dev_id, true, (sql_i64(after)?, sql_i64(last)?), limit)
+    }
+
+    fn retained_statuses(
+        &self,
+        dev_id: &str,
+        confirmed: bool,
+        (after, last): (i64, i64),
+        limit: usize,
+    ) -> Result<Vec<InputStatus>> {
         query_vec(
             &self.conn,
             SQL_RETAINED_STATUSES,
-            params![dev_id, sql_i64(after)?, sql_i64(limit as u64)?],
+            params![dev_id, confirmed, after, last, sql_i64(limit as u64)?],
             |r| Ok(status_msg(dev_id.into(), from_i64(r.get(0)?), r.get(1)?, r.get(2)?)),
         )
+    }
+
+    pub(crate) fn last_confirmed_status(&self, dev_id: &str) -> Result<Option<u64>> {
+        let sql =
+            "SELECT MAX(input_seq) FROM input_queue WHERE device_id = ?1 AND status_delivered = 1 AND outcome != 0";
+        let last: Option<i64> = self.conn.query_row(sql, params![dev_id], |r| r.get(0))?;
+        Ok(last.map(from_i64))
     }
 
     pub(crate) fn input_status_pruned(&self, device_id: &str, seq: u64) -> Result<bool> {

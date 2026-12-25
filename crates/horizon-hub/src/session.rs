@@ -290,7 +290,8 @@ fn register_session(
         acked_input_seq: acked_seq,
     }));
     if node_opt.is_none() {
-        slot.offer_input_status(1);
+        let last_confirmed = st.store.last_confirmed_status(&dev.device_id).unwrap_or(None);
+        slot.input_status = input_status::InputStatusDelivery::for_connection(last_confirmed);
     }
     if let Some(nid) = &node_opt
         && let Ok(cursors) = st.store.panel_watermarks_for_node(nid)

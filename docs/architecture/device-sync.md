@@ -3312,10 +3312,14 @@ message starts again. A change of 512 KiB was complete about 190 seconds after t
 last key. A person who types without a pause thus still stops a large change. With
 one key each second, changes of 128 KiB and 512 KiB arrived in 8 of 8 runs, but only
 because the device refused keys: 64 confirmed keys without a result fill its queue.
-The hub causes that wait. Each new session first offers the results that the device
+The hub caused that wait. Each new session first offered the results that the device
 already confirmed. In an experiment without these old results, the device refused no
 key, and no change of 48, 128 or 512 KiB arrived within 10 minutes, with or without
-this decision.
+this decision. A change was one message then. Now
+[decision 44](#44-new-results-before-the-confirmed-results-sync-200) changes the order
+of the results, and a large change goes in parts
+([decision 50](#50-a-large-change-goes-in-parts-sync-203)). It thus also arrives while
+a person types.
 
 All other messages wait behind a large message, because it is one frame. The dead
 link rule watches an input only until the hub confirms it. When the result of the
@@ -3483,6 +3487,88 @@ older client nothing.
   The window of the home then also shows no end.
 - An away desktop shows `remote panel closed` for `TargetMissing`, also when the
   panel is still open.
+
+### 44. New results before the confirmed results (`SYNC-200`)
+
+The hub keeps the last 256 results of a device and sends them in batches of at most
+64. The next batch goes out only after the device confirmed the batch before it. A new
+connection got all these results again, from the oldest one. A new result thus waited
+behind up to four batches of results that the device already had. When a large message
+stood between two batches, the new result waited behind that message too. When the
+session then ended, the next session started again with the oldest result.
+
+A device holds at most 64 inputs without a result (`MAX_PENDING_INPUTS_PER_DEVICE`) and
+then refuses each new key. A device that sent 256 inputs or more has 256 confirmed
+results at each new connection.
+
+**Decision.** After a connect, the hub sends the results without a receipt first, in
+sequence order. The results that had their receipt before this connection go again
+after them. `InputStatusDelivery` (`crates/horizon-hub/src/session/input_status.rs`)
+has the rule:
+
+- The confirmed results go one time for each connection, in sequence order, up to the
+  last one with a receipt at the start of the connection. They go again because the
+  device can have lost its copy after it sent the receipt.
+- The hub sends a batch of confirmed results only while no other result waits. It looks
+  again before each batch. A new result thus waits behind at most one such batch.
+- One batch is on its way at a time, as before. A batch without its receipt goes again
+  after the silence limit of the hub. When a new result came in that time, the new
+  result goes first and the confirmed batch after it.
+- The receipt, the history of 256 results, the query for a pruned result
+  (`input-status-reconcile-v1`) and the wire format do not change. The rule is only in
+  the hub and helps each version of a device.
+
+**Measurements.** The link simulator `horizon-netsim` (model 2) ran with the real
+publisher, the real hub and the real away device, 8 runs for each case. The device had
+256 confirmed results. The two programs differed only in the hub. Each time is a median
+of the runs.
+
+After a cut, the device came back and typed one key. The result of this key arrived after
+4.8 seconds before and 2.2 seconds now on `weak-cell`, 3.5 and 1.6 seconds on
+`lossy-mobile`, and 7.2 and 3.0 seconds at 24 kbit/s.
+
+A person typed while one change of 512 KiB went to the device in parts
+([decision 50](#50-a-large-change-goes-in-parts-sync-203)). The table gives the refused
+keys of all runs, and the medians of the slowest result and of the complete change:
+
+| Link and keys | Refused keys, before | Now | Slowest result, before | Now | Change complete, before | Now |
+| --- | --- | --- | --- | --- | --- | --- |
+| `lossy-mobile`, one key each second | 0 | 0 | 19 s | 12 s | 20 s | 19 s |
+| `weak-cell`, one key each second | 0 | 0 | 40 s | 14 s | 41 s | 36 s |
+| `weak-cell`, 10 keys, then 3 s of silence | 86 of 590 | 0 of 588 | 37 s | 15 s | 38 s | 40 s |
+| 24 kbit/s, one key each second | 1000 of 1806 | 0 of 2309 | 218 s | 58 s | 229 s | 298 s |
+| 24 kbit/s, 10 keys, then 3 s of silence | 2499 of 3221 | 148 of 4416 | 207 s | 52 s | 211 s | 288 s |
+| 24 kbit/s, 10 keys, then 10 s of silence | 855 of 1550 | 0 of 1833 | 229 s | 55 s | 235 s | 264 s |
+
+The change arrived in each run, before and now. On `weak-cell` and `lossy-mobile`, a change
+of 48 or 128 KiB gave no clear difference. The same is true for a return with 0 or 64
+confirmed results, and for a person who types when the device has no confirmed results.
+
+An alternative was to never send a confirmed result again. A device that lost its copy
+then keeps the input as pending, because the hub answers its query only for a pruned
+result
+(`sync_same_store_reconciles_legacy_results_and_archives_only_pruned_sequences`).
+
+**Limits.** The numbers come from the link simulator with 8 seeds and a stand-in home,
+not from a real network.
+
+At 24 kbit/s, a large change arrives later while a person types. For 512 KiB, the median
+of the differences was 24 to 77 seconds. Before, the device refused keys, and a refused key
+starts no dead link probe. Now each key goes to the hub. While a key waits for its receipt,
+a message that takes too long ends the session (`SYNC-113`). The next session continues
+after the last part that arrived. A change that is one message starts again from its first
+byte. In an earlier test at 24 kbit/s with one key each second, one message of 24 KiB
+arrived in 7 of 8 runs within 10 minutes, and one of 32 KiB in 6 of 8. With the order
+before this decision, both arrived in 8 of 8 runs. This applies to one block that the home
+does not divide, for example one long call of a tool.
+
+At 24 kbit/s with 10 keys and then 3 seconds of silence, the link is too slow for the keys
+and the change together. The device still refuses some keys.
+
+A device that has lost its copy waits longer for a confirmed result while new results
+come. A result that gets its receipt during the connection and has a lower number than
+the last confirmed one can go one more time in that connection. The device stores the
+same result again, which changes nothing.
 
 ### 46. The live tail stays during a network break (`SYNC-198`)
 
@@ -4882,6 +4968,26 @@ Run `cargo nextest run -p horizon-core -E 'test(ended_program_input::) + test(an
 - With a holder: `the_end_of_the_program_of_a_holder_reaches_the_terminal_with_its_status`
   and `the_end_of_a_holder_with_no_exit_frame_ends_the_terminal_without_spinning`
   send an input after the end. The terminal refuses it.
+
+### New results before the confirmed results (`SYNC-200`)
+
+Run `cargo nextest run -p horizon-hub -E 'test(input_status::) + binary(input_results)'`.
+
+- Normal case with a real hub: `a_new_result_passes_the_results_that_the_device_has_confirmed`
+  stores 200 confirmed results and one without a receipt. The new connection gets that
+  one first and then the confirmed ones in batches of 64. A new input that the hub
+  refuses gets its result before the next confirmed batch. After the last batch, nothing
+  goes out. A second connection gets all results again.
+- Failure and boundary cases:
+  `sync_confirmed_results_go_again_after_a_lost_receipt_and_behind_a_new_result` loses
+  the receipt of a confirmed batch. The batch goes again, and a new result passes it.
+  `sync_status_retries_after_control_space_opens_and_confirms_only_its_batch` examines
+  the receipt.
+- A device that never stored a confirmed result:
+  `sync_same_store_reconciles_legacy_results_and_archives_only_pruned_sequences` in
+  `cargo nextest run -p horizon-core -- input_status` recovers it.
+- For the steps, see
+  [Recover input results after a connection cut](../testing/procedures/sync-subscriber-v2.md#recover-input-results-after-a-connection-cut).
 
 ### A picture ends after silence, not after a fixed short time (`SYNC-201`)
 

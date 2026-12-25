@@ -104,8 +104,19 @@ They cover result recovery for the input path in `RIG-08` (SYNC-21 through SYNC-
 
    Result: Results wait for space in the control queue. A matching reply confirms only the sequences in its batch.
    The hub clears legacy delivery flags once on upgrade.
+   Results without a receipt go before the confirmed results.
 
-4. Run the separate-hub compatibility test for SYNC-53.
+4. Run the test of the order after a reconnect for SYNC-200.
+
+   ```sh
+   cargo test --locked -p horizon-hub --test input_results
+   ```
+
+   Result: The hub has 200 confirmed results and one result without a receipt.
+   The new connection gets the one result first and then the confirmed results in batches of 64.
+   A new result goes out before the next batch of confirmed results.
+
+5. Run the separate-hub compatibility test for SYNC-53.
 
    ```sh
    cargo test --locked -p horizon-core --test sync subscriber_e2e::input_status::sync_old_hub_watermark
