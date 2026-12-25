@@ -14,7 +14,13 @@ const PLAN: &str =
     include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/claude-perm-plan-approval.txt");
 const SERVER_TOOL: &str =
     include_str!("../../../../../horizon-conversation/tests/fixtures/claude-2-1-358-mcp-prompt-described.txt");
-const IDLE: &str = "\x1b[2m⏺ \x1b[0mAll done.\n";
+const FIELD: &str = "⏺ All done.\n\n────────────────────\n❯\u{a0}\n────────────────────\n  ? for shortcuts\n";
+const TRANSCRIPT_VIEW: &str =
+    "⏺ Bash(make tide)\n  ⎿  Waiting…\n\n────────────────────\n  dialog waiting · Showing detailed transcript\n";
+const CUT_MENU: &str = " Do you want to proceed?\n ❯ 1. Yes\n ↑ 12 more lines\n tab to amend · esc to cancel\n";
+const DRAFT_BELOW_MENU: &str = "⏺ Bash(make tide)\n  ⎿  Waiting…\n\n────────────────────\n Bash command\n\n   make tide\n\n \
+    Do you want to proceed?\n   1. Yes\n   2. No\n\n Send or clear your message to answer · ctrl+s to stash\n\
+    ────────────────────\n❯\u{a0}half a sentence\n────────────────────\n  ⏸ manual mode on\n";
 
 /// The byte that the test types after the click. The agent reads nothing after it.
 const END: &str = "~";
@@ -109,12 +115,26 @@ fn local_permission_buttons_answer_the_live_prompt() {
 #[test]
 fn local_permission_buttons_send_no_key_after_the_prompt_closed() {
     for decision in [SyncPromptDecision::Approve, SyncPromptDecision::Reject] {
-        let (keys, notice) = click(PanelKind::Claude, IDLE, decision, 1);
+        let (keys, notice) = click(PanelKind::Claude, FIELD, decision, 1);
         assert_eq!(keys, END);
         assert_eq!(
             notice.as_deref(),
             Some("No key was sent: the permission prompt is no longer open.")
         );
+    }
+}
+
+#[test]
+fn local_permission_buttons_never_say_closed_while_another_view_covers_the_prompt() {
+    for screen in [TRANSCRIPT_VIEW, CUT_MENU, DRAFT_BELOW_MENU] {
+        for decision in [SyncPromptDecision::Approve, SyncPromptDecision::Reject] {
+            let (keys, notice) = click(PanelKind::Claude, screen, decision, 1);
+            assert_eq!(keys, END, "{screen}");
+            assert_eq!(
+                notice.as_deref(),
+                Some("No key was sent: the terminal does not show the permission prompt now; choose in the terminal.")
+            );
+        }
     }
 }
 

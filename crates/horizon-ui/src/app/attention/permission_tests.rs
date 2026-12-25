@@ -136,7 +136,7 @@ fn sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_
 
     std::fs::write(directory.path().join("asked"), "").expect("gate");
     let second = published(&mut app, SyncAttention::NeedsYou).expect("prompt");
-    assert_ne!(second, first);
+    assert_ne!(second, first, "an answer to the first menu must not reach this one");
 }
 
 #[test]

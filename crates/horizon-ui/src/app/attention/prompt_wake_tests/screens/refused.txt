@@ -1,0 +1,30 @@
+● I start with the first step.
+
+● Bash(touch sample-b932eb.txt && bash ./sample-check.sh)
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Run the sample check.
+
+● I start with the first step.
+
+● Bash(touch sample-a8c560.txt && bash ./sample-check.sh)
+  ⎿  Interrupted · What should Claude do instead?
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts
+
+
+
+
+
+
+
+
+
+
+
+
+
+

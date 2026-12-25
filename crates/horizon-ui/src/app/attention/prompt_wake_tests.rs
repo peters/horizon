@@ -13,6 +13,8 @@ use horizon_core::{
 use crate::app::HorizonApp;
 use crate::app::test_support::{isolate_startup_background_workers_keeping_attention, test_app};
 
+mod covered_tests;
+
 const LIMIT: Duration = Duration::from_secs(20);
 const MINUTE: Duration = Duration::from_secs(60);
 const AGENT: PanelId = PanelId(1);

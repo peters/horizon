@@ -149,7 +149,10 @@ untrusted input.
   it. The terminal text is untrusted: a program that draws a false menu and then
   false work can remove a notice, but it cannot send a key. `TurnLedger::requests`
   counts the requests, so each one has its own prompt ID, and
-  `TurnLedger::requested_at_millis` is the time of the last one. The rule and its limits
+  `TurnLedger::requested_at_millis` is the time of the last one. When the screen
+  closed the prompt and no hook event followed, a settled read of its menu brings
+  `NeedsYou` back, always under a new prompt ID. An answer to the old ID gets no
+  key. The rule and its limits
   are in [the ADR](../../architecture/permission-prompt-close.md).
 - **Codex automatic approval review reads bounded rollout metadata and falls
   back to blocking.** The Codex JSONL rollout file at `transcript_path` is
@@ -271,7 +274,12 @@ untrusted input.
   blocking hook (`PanelAgentState::QuestionOpen` or
   `PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed { .. })`), the
   reader has now settled back at `PanelAgentState::WaitingForInput` with no
-  working indicator, and `title_working` is `false`. `TerminalPrompt` comes from
+  working indicator, and `title_working` is `false`. For a permission, that
+  settled screen must also show the input field of the agent with no open menu
+  above it (`crates/horizon-core/src/panel/conversation/free_field.rs`,
+  `AttentionBoard::screen_over_open_prompt`). A view that covers the menu is not
+  evidence. The reader knows no input field of `OpenCode`, `KiloCode` and `Pi`, so
+  their idle screen is sufficient. `TerminalPrompt` comes from
   a `Notification` event. For it, a prompt that the reader does not know
   (`PermissionPromptForm::Unknown`) or a fresh interrupt marker is also
   sufficient as the observation. Every other blocker kind

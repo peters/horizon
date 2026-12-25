@@ -84,7 +84,10 @@ const fn clearable_blocker_screen(kind: BlockedKind) -> Option<ObservedBlockerSc
 /// raises attention, never escalates `Working` to `NeedsYou`, never mutates
 /// the on-disk `WorkStore` ledger, and never clears `Finished` (`Done`),
 /// `Background`, or `Failed` states. [`AttentionBoard::observe_open_prompt`]
-/// uses the same observation to show `Working` after an approval.
+/// uses the same observation to show `Working` after an approval, and it lifts
+/// the reconciliation of a permission whose menu shows again.
+/// [`AttentionBoard::screen_over_open_prompt`] keeps a view that covers the
+/// menu away from this reconciliation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalStateObservation {
     /// State derived by the conversation reader from a parsed
@@ -974,4 +977,4 @@ pub fn current_unix_millis() -> i64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

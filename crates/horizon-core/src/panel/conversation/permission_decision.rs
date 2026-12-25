@@ -9,12 +9,17 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_controls};
-use horizon_conversation::{AgentKind, ConversationDocument, PermissionPrompt, PermissionPromptKind};
+use horizon_conversation::{AgentKind, ConversationDocument, PermissionPrompt, PermissionPromptKind, QuestionCardForm};
 
+use super::free_field::shows_free_field;
 use super::{ConversationScrollTracker, PanelAgentState, active_permission, derive_agent_state};
 use crate::{PanelKind, SyncTerminalHandle};
 
 pub const PERMISSION_PROMPT_CLOSED: &str = "the permission prompt is no longer open";
+
+/// Another view can cover an open prompt, and a small panel can cut it. The home then does not say that it closed.
+pub const PERMISSION_PROMPT_OUT_OF_VIEW: &str =
+    "the terminal does not show the permission prompt now; choose in the terminal";
 pub const PERMISSION_NEEDS_TERMINAL: &str =
     "this prompt has no option that allows only this request; choose in the terminal";
 
@@ -46,25 +51,34 @@ pub(crate) struct LiveAgentScreen {
     pub(crate) document: Option<ConversationDocument>,
     pub(crate) state: PanelAgentState,
     pub(crate) field: AgentInputField,
+    /// The agent waits for a message, with no open menu.
+    field_is_free: bool,
 }
 
 impl LiveAgentScreen {
     pub(crate) fn read(kind: AgentKind, terminal: &SyncTerminalHandle) -> Self {
         let snapshot = terminal.extract_conversation_snapshot(&mut ConversationScrollTracker::default());
         let is_alternate_screen = snapshot.is_alternate_screen();
-        let (document, field) = if is_alternate_screen {
-            (None, AgentInputField::Unavailable)
+        let (document, field, field_is_free) = if is_alternate_screen {
+            (None, AgentInputField::Unavailable, false)
         } else {
             let extracted = snapshot.into_terminal_lines_with_hrows();
             let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
             let field = extract_agent_controls(kind, &extracted.lines, screen_start).input_field;
+            let is_free = shows_free_field(kind, &extracted.lines, screen_start, &field);
             (
                 Some(horizon_conversation::document::build(kind, &extracted.lines, None)),
                 field,
+                is_free,
             )
         };
         let state = derive_agent_state(document.as_ref(), terminal.process_life(), is_alternate_screen);
-        Self { document, state, field }
+        Self {
+            document,
+            state,
+            field,
+            field_is_free,
+        }
     }
 
     fn permission_key(&self, menu: Option<u64>, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {
@@ -73,7 +87,20 @@ impl LiveAgentScreen {
             _ => None,
         };
         let shown = prompt.filter(|prompt| menu.is_none_or(|menu| menu == permission_menu(prompt)));
-        permission_key(shown.ok_or(PERMISSION_PROMPT_CLOSED)?, decision)
+        permission_key(shown.ok_or_else(|| self.missing_prompt())?, decision)
+    }
+
+    /// Why no key goes to a prompt that the screen does not show. A screen without it is no proof that it closed.
+    const fn missing_prompt(&self) -> &'static str {
+        match self.state {
+            // The reader does not know this menu. It can be a part of the prompt.
+            PanelAgentState::QuestionOpen(QuestionCardForm::Fallback) => PERMISSION_PROMPT_OUT_OF_VIEW,
+            PanelAgentState::PermissionOpen(_) | PanelAgentState::QuestionOpen(_) | PanelAgentState::Exited => {
+                PERMISSION_PROMPT_CLOSED
+            }
+            _ if self.field_is_free => PERMISSION_PROMPT_CLOSED,
+            _ => PERMISSION_PROMPT_OUT_OF_VIEW,
+        }
     }
 }
 

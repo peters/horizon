@@ -15,6 +15,7 @@ mod covered_rows;
 mod extract;
 mod find;
 mod find_worker;
+mod free_field;
 mod grid_copy;
 mod live_line;
 pub mod model_picker;

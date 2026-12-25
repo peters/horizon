@@ -27,6 +27,8 @@ pub struct ScreenEvidence {
     pub at_millis: i64,
     /// When a person or a program last sent an input that can be an answer, before the read started.
     pub answer_at_millis: Option<i64>,
+    /// The agent waits for a message: its input field shows and no menu is open above it.
+    pub shows_free_field: bool,
 }
 
 impl ScreenEvidence {
@@ -99,10 +101,11 @@ impl OpenPrompt {
         seen: TerminalStateObservation,
         read: ScreenEvidence,
         fingerprint: Option<u64>,
+        closed: bool,
         now_millis: i64,
     ) -> bool {
         if let (PanelAgentState::PermissionOpen(_), Some(fingerprint)) = (seen.panel_state, fingerprint) {
-            return self.note_menu(seen, read, fingerprint);
+            return self.note_menu(seen, read, fingerprint, closed);
         }
         let Some(mut menu) = self.shown.menu() else {
             return false;
@@ -118,14 +121,21 @@ impl OpenPrompt {
         self.answered_at_millis().is_some()
     }
 
-    /// Takes one read that shows a permission menu.
-    fn note_menu(&mut self, seen: TerminalStateObservation, read: ScreenEvidence, fingerprint: u64) -> bool {
+    /// Takes one read that shows a permission menu. `closed` says that an earlier read showed the end of the prompt.
+    /// A menu after that can be another request with the same command, so it never gets the old number.
+    fn note_menu(
+        &mut self,
+        seen: TerminalStateObservation,
+        read: ScreenEvidence,
+        fingerprint: u64,
+        closed: bool,
+    ) -> bool {
         // The menu is still open, so no input before this read answered it.
         let held = self.shown.menu().map(|menu| Menu {
             answered: false,
             ..menu
         });
-        let same = held.filter(|menu| menu.fingerprint == fingerprint);
+        let same = held.filter(|menu| menu.fingerprint == fingerprint && !closed);
         if !seen.settled && self.answered_at_millis().is_none() {
             // This read can be from before the request, or the program still draws the menu. It names no new menu.
             if let Some(menu) = held {
@@ -133,7 +143,7 @@ impl OpenPrompt {
             }
             return false;
         }
-        let replaced = same.is_none() && self.shown != Shown::NotYet;
+        let replaced = same.is_none() && (closed || self.shown != Shown::NotYet);
         self.replaced += u64::from(replaced);
         // The last input before a second menu answered the first one.
         let earlier = read.answer_at_millis.filter(|_| replaced).unwrap_or(0);
@@ -191,9 +201,37 @@ impl AttentionBoard {
             .get_mut(panel)
             .filter(|held| held.waits_for_permission())
             .is_some_and(|held| {
-                held.open_prompt
-                    .note_screen(seen, read, prompt.map(permission_menu), now_millis)
+                let menu = prompt.map(permission_menu);
+                let closed = held.reconciled_idle_at_millis.is_some();
+                let changed = held.open_prompt.note_screen(seen, read, menu, closed, now_millis);
+                if changed && seen.settled && matches!(seen.panel_state, PanelAgentState::PermissionOpen(_)) {
+                    held.reconciled_idle_at_millis = None;
+                }
+                changed
             })
+    }
+
+    /// Gives [`Self::reconcile_terminal_state`] the screen of `panel`. While a permission is open, a screen without
+    /// a free input field is a view over the menu: the full transcript, a panel that is too small, or a menu that the
+    /// program painted in part.
+    #[must_use]
+    pub fn screen_over_open_prompt(
+        &self,
+        panel: &str,
+        seen: TerminalStateObservation,
+        shows_free_field: bool,
+    ) -> TerminalStateObservation {
+        let covered = seen.panel_state == PanelAgentState::WaitingForInput
+            && !shows_free_field
+            && self.waits_for_permission(panel);
+        TerminalStateObservation {
+            panel_state: if covered {
+                PanelAgentState::OverlayOpen
+            } else {
+                seen.panel_state
+            },
+            ..seen
+        }
     }
 
     /// How long until a quiet panel can show that its prompt closed with no new output.

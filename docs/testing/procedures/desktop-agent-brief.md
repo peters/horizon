@@ -100,6 +100,13 @@ reply field for questions) on waiting agent panels.
    prompt is no longer open.` shows. If the bar clears before the click, do the
    step again.
 
+   Let the agent ask again, and push `Ctrl+O` in the terminal. The full
+   transcript covers the menu. Click `Allow`.
+
+   Result: Horizon writes no key. The notice `No key was sent: the terminal does
+   not show the permission prompt now; choose in the terminal.` shows. The
+   prompt bar stays.
+
 4. Do step 1 with an agent other than Claude Code, Codex and agy.
 
    Result: The panel has the yellow outline. The prompt bar has no `Deny` and
