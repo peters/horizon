@@ -12,7 +12,7 @@ use horizon_sync_protocol::{
     INPUT_MODE_ALT_SCREEN, MAX_SYNC_SCROLLBACK_LINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, PanelMirrorState,
 };
 
-use super::input_modes::{INPUT_MODE_RESET, input_mode_vt_bytes};
+use super::input_modes::{INPUT_MODE_RESET, input_mode_vt_bytes, input_modes_from_term_mode};
 use super::{OutputWakeState, PendingClipboard, RuntimeTitle, Terminal, TerminalDimensions, TerminalEventProxy};
 use crate::sync::{EchoPredictor, PredictGridState, PredictedChar, SyncInputDispatch};
 
@@ -282,7 +282,8 @@ impl SyncMirrorHandle {
         }
         let prev = *applied;
         let mode = select_apply_mode(prev, next);
-        let (vt_bytes, replayed_lines) = build_mirror_vt_bytes(state, next.rows, next.cols, mode);
+        let input_modes = self.input_modes_for(next.epoch, state.screen());
+        let (vt_bytes, replayed_lines) = build_mirror_vt_bytes(state, next.rows, next.cols, mode, input_modes);
         let alt_screen = state
             .screen()
             .is_some_and(|scr| (scr.input_modes & INPUT_MODE_ALT_SCREEN) != 0);
@@ -324,8 +325,15 @@ impl SyncMirrorHandle {
         {
             return MirrorUpdateOutcome::NeedsFull;
         }
-        let (vt_bytes, replayed_lines) =
-            build_incremental_vt_bytes(&upd.appended, upd.screen.as_ref(), next.rows, next.cols, mode);
+        let input_modes = self.input_modes_for(next.epoch, upd.screen.as_ref());
+        let (vt_bytes, replayed_lines) = build_incremental_vt_bytes(
+            &upd.appended,
+            upd.screen.as_ref(),
+            next.rows,
+            next.cols,
+            mode,
+            input_modes,
+        );
         let alt_screen = upd
             .screen
             .as_ref()
@@ -342,6 +350,19 @@ impl SyncMirrorHandle {
             },
         );
         MirrorUpdateOutcome::Applied
+    }
+
+    /// The keyboard and paste modes for the next apply.
+    ///
+    /// The lines of a restarted home can arrive before its screen. Until that screen gives the modes, the last known
+    /// ones stay. Without them, Shift+Enter would go out as Enter, and a message without paste marks. A state without a
+    /// home terminal (epoch 0) has no modes.
+    fn input_modes_for(&self, epoch: u64, screen: Option<&horizon_sync_protocol::ScreenSnapshot>) -> u32 {
+        match screen {
+            Some(screen) => screen.input_modes,
+            None if epoch > 0 => input_modes_from_term_mode(*self.0.term.lock().mode()),
+            None => 0,
+        }
     }
 
     fn commit_applied_vt(&self, applied: &mut AppliedMirror, commit: VtCommit<'_>) {
@@ -522,6 +543,13 @@ impl Terminal {
         self.sync_mirror.is_some()
     }
 
+    /// The handle that brings the news of a home to this mirror, so that a test can bring news itself.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn sync_mirror_for_test(&self) -> Option<&SyncMirrorHandle> {
+        self.sync_mirror.as_ref()
+    }
+
     /// Whether a synced mirror terminal is currently displaying the alternate screen buffer.
     #[must_use]
     pub(crate) fn is_synced_mirror_alt_screen(&self) -> bool {
@@ -690,7 +718,13 @@ fn next_front_debt_after_apply(mode: MirrorApplyMode, prev_debt: u64, prev_hist:
     }
 }
 
-fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, mode: MirrorApplyMode) -> (Vec<u8>, u64) {
+fn build_mirror_vt_bytes(
+    state: &PanelMirrorState,
+    rows: u16,
+    cols: u16,
+    mode: MirrorApplyMode,
+    input_modes: u32,
+) -> (Vec<u8>, u64) {
     let sb = state.scrollback();
     let (clear_seq, skip) = match mode {
         MirrorApplyMode::Full => (b"\x1b[H\x1b[J\x1b[3J".as_slice(), 0),
@@ -706,6 +740,7 @@ fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, mode: M
         state.screen(),
         rows,
         cols,
+        input_modes,
     )
 }
 
@@ -715,12 +750,20 @@ fn build_incremental_vt_bytes(
     rows: u16,
     cols: u16,
     mode: MirrorApplyMode,
+    input_modes: u32,
 ) -> (Vec<u8>, u64) {
     let slice = match mode {
         MirrorApplyMode::Append { append_lines, .. } => &appended[..append_lines.min(appended.len())],
         MirrorApplyMode::ScreenOnly | MirrorApplyMode::Full => &[],
     };
-    build_vt_bytes_from_lines(slice.iter().map(String::as_str), b"\x1b[H\x1b[J", screen, rows, cols)
+    build_vt_bytes_from_lines(
+        slice.iter().map(String::as_str),
+        b"\x1b[H\x1b[J",
+        screen,
+        rows,
+        cols,
+        input_modes,
+    )
 }
 
 fn build_vt_bytes_from_lines<'a>(
@@ -729,6 +772,7 @@ fn build_vt_bytes_from_lines<'a>(
     screen: Option<&horizon_sync_protocol::ScreenSnapshot>,
     rows: u16,
     cols: u16,
+    input_modes: u32,
 ) -> (Vec<u8>, u64) {
     let count = lines.len();
     let extra = count.saturating_mul(48);
@@ -746,6 +790,7 @@ fn build_vt_bytes_from_lines<'a>(
         (0..rows).for_each(|_| buf.extend_from_slice(b"\x1b[0m\r\n"));
     }
     write_mirror_screen_vt_bytes(&mut buf, screen, rows, cols);
+    buf.extend(input_mode_vt_bytes(input_modes));
     (buf, count as u64)
 }
 
@@ -765,7 +810,6 @@ fn write_mirror_screen_vt_bytes(
         let cc = scr.cursor_col.min(u32::from(cols).saturating_sub(1)) + 1;
         let vis = if scr.cursor_visible { 'h' } else { 'l' };
         let _ = write!(buf, "\x1b[{cr};{cc}H\x1b[?7h\x1b[?25{vis}");
-        buf.extend(input_mode_vt_bytes(scr.input_modes));
     } else {
         buf.extend_from_slice(b"\x1b[H\x1b[?7h\x1b[?25h");
     }
@@ -777,7 +821,8 @@ mod tests {
     use crate::terminal::GridScrollTracker;
     use alacritty_terminal::index::{Column, Line};
     use horizon_sync_protocol::{
-        EnvelopePayload, LineLogBatch, ScreenSnapshot, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
+        EnvelopePayload, INPUT_MODE_APP_CURSOR, INPUT_MODE_APP_KEYPAD, INPUT_MODE_BRACKETED_PASTE, LineLogBatch,
+        ScreenSnapshot, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope, with_kitty_keyboard_flags,
     };
 
     #[test]
@@ -940,6 +985,72 @@ mod tests {
 
         let off = step(b"\x1b[<u\x1b[?2004l\x1b[?1l");
         assert_eq!(off & carried, TermMode::empty());
+    }
+
+    /// A restarted home: its lines arrive first, and its screen with the modes later.
+    #[test]
+    fn mirror_keeps_the_input_modes_until_the_screen_of_the_restarted_home_arrives() {
+        use alacritty_terminal::term::TermMode;
+
+        let carried =
+            TermMode::APP_CURSOR | TermMode::APP_KEYPAD | TermMode::BRACKETED_PASTE | TermMode::KITTY_KEYBOARD_PROTOCOL;
+        let paste_and_keys = with_kitty_keyboard_flags(
+            INPUT_MODE_BRACKETED_PASTE | INPUT_MODE_APP_CURSOR | INPUT_MODE_APP_KEYPAD | INPUT_MODE_ALT_SCREEN,
+            1,
+        );
+        let (mirror, handle) = Terminal::spawn_synced_mirror(4, 40, 64);
+        let mut state = PanelMirrorState::new("home", "agent");
+        let lines = |state: &mut PanelMirrorState, epoch: u64, start: u64, text: &str| {
+            let mut batch = LineLogBatch::default();
+            (batch.node_id, batch.panel_id, batch.epoch) = ("home".into(), "agent".into(), epoch);
+            (batch.start_line_no, batch.lines) = (start, vec![text.into()]);
+            let _ = state.apply_line_log_batch(&batch);
+            assert!(handle.apply_mirror_state(state));
+            mirror.mode()
+        };
+        let screen = |state: &mut PanelMirrorState, epoch: u64, tail: u64, modes: u32| {
+            let mut screen = ScreenSnapshot::default();
+            (screen.node_id, screen.panel_id, screen.epoch) = ("home".into(), "agent".into(), epoch);
+            (screen.tail_line_no, screen.screen_rev, screen.rows, screen.cols) = (tail, 1, 4, 40);
+            (screen.lines, screen.input_modes) = (vec![format!("prompt {epoch}")], modes);
+            let _ = state.apply_screen_snapshot(&screen);
+            assert!(handle.apply_mirror_state(state));
+            mirror.mode()
+        };
+
+        assert_eq!(lines(&mut state, 1, 0, "first") & carried, TermMode::empty());
+        let known = screen(&mut state, 1, 1, paste_and_keys) & carried;
+        assert!(known.contains(TermMode::BRACKETED_PASTE | TermMode::DISAMBIGUATE_ESC_CODES));
+
+        // Two batches of the new home, and then a second restart: no screen, so the last known modes stay.
+        for (epoch, start, text) in [(2, 0, "second"), (2, 1, "second again"), (3, 0, "third")] {
+            let mode = lines(&mut state, epoch, start, text);
+            assert!(state.screen().is_none());
+            assert_eq!(mode & carried, known, "epoch {epoch}, line {start}");
+            assert!(!mode.contains(TermMode::ALT_SCREEN));
+            assert!(!mirror.full_text_lines(20).0.join("\n").contains("prompt 1"));
+        }
+
+        // The screen decides, also when the program of the restarted home takes no paste.
+        assert_eq!(
+            screen(&mut state, 3, 1, INPUT_MODE_APP_CURSOR) & carried,
+            TermMode::APP_CURSOR
+        );
+        assert_eq!(screen(&mut state, 4, 0, 0) & carried, TermMode::empty());
+        assert_eq!(lines(&mut state, 5, 0, "fifth") & carried, TermMode::empty());
+
+        // A different home store has no terminal yet. It does not get the modes of the old one.
+        let _ = screen(&mut state, 6, 0, paste_and_keys);
+        assert!(handle.apply_mirror_state(&PanelMirrorState::default()));
+        assert_eq!(mirror.mode() & carried, TermMode::empty());
+        let mut other = PanelMirrorState::new("home", "agent");
+        assert_eq!(lines(&mut other, 1, 0, "other") & carried, TermMode::empty());
+
+        // The mirror of another panel, whose lines also arrive before its first screen.
+        let _ = screen(&mut state, 7, 0, paste_and_keys);
+        let (other_panel, other_handle) = Terminal::spawn_synced_mirror(4, 40, 64);
+        assert!(other_handle.apply_mirror_state(&other));
+        assert_eq!(other_panel.mode() & carried, TermMode::empty());
     }
 
     #[test]

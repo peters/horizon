@@ -18,6 +18,7 @@ use super::{collect_texts, frame, key_press, key_release};
 use crate::conversation_composer::delivery::OneInputMessage;
 
 mod after_reconnect;
+mod home_restart;
 mod prompt_reason;
 mod reason_after_cut;
 
@@ -26,7 +27,10 @@ const CHECK: &str = "The message was not sent. Check the terminal, then send it 
 
 /// The away device with the keyboard in the field, and a home with an empty input field.
 fn ready_pair() -> SyncedAway {
-    let mut pair = synced_away_claude_panel();
+    ready(synced_away_claude_panel())
+}
+
+fn ready(mut pair: SyncedAway) -> SyncedAway {
     pair.show_at_home(empty_claude_screen(), "plan mode on");
     pair.away_app.board.focus(pair.away_panel_id);
     // Until the mirror shows that the program takes a paste, a message goes as two inputs.

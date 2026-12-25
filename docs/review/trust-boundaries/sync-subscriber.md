@@ -578,7 +578,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   bracketed paste and the Kitty keyboard flags on each apply, then
   `input_mode_vt_bytes` builds fixed sequences for those bits only
   (`CSI ? 1 h`, `ESC =`, `CSI ? 2004 h`, `CSI = flags ; 1 u` with flags at most
-  31). Bit 8 (`INPUT_MODE_ALT_SCREEN`) records only a local boolean on the
+  31). When an apply has no screen and its epoch is above 0, the mirror builds
+  these sequences from the modes that its own terminal has now, which came from
+  an earlier sanitized screen of the same panel (`CONV-329`). A home can thus
+  keep an old mode on until it sends a screen, but it cannot set another mode
+  in this way. Bit 8 (`INPUT_MODE_ALT_SCREEN`) records only a local boolean on the
   mirror so predictive local echo stays off in full-screen programs. The field
   cannot carry other escape sequences, mouse modes or text. The modes change
   only how the away device encodes its own key presses and pastes for the home

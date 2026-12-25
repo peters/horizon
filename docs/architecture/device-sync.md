@@ -316,6 +316,42 @@ protocol. Without these modes, Ctrl+Enter and Shift+Enter arrive as Enter
 is used, must have `SYNC-73`: an older hub drops the field when it encodes the
 snapshot again.
 
+After a restart of the home, each terminal has a new epoch. Its first lines and
+its first screen are separate messages, and the lines can arrive first. The
+lines do not give the modes. Until the first screen of the new epoch arrives,
+the mirror keeps the last known keyboard and paste modes, and that screen then
+replaces them all (`CONV-329`). There are two reasons:
+
+- Without the Kitty keyboard flags, Shift+Enter in the Terminal view goes out
+  as Enter. The agent then gets the first line as a full message.
+- Without the paste mode, a message from the message field goes out as two
+  inputs. The home then does not examine the field before the Enter
+  (`SYNC-204`).
+
+The second reason is about the check, not about the text. Claude Code 2.1.358
+gets a message of two lines from the message field as one message, with and
+without paste marks. Codex and Agy were not tested.
+
+The mirror keeps only these modes. It does not keep the old screen or the
+alternate screen, and mouse modes are not carried. The modes also end when the
+mirror gets a state without a home terminal (epoch 0), and when the panel
+closes. The rule needs no wait before a send. Limits:
+
+- The first screen can arrive before the restarted program turned its modes on.
+  That screen has them off, and the mirror obeys it. Until the program turns
+  them on and the next screen arrives, Shift+Enter goes out as Enter.
+- When the restarted home runs a program that takes no paste, a message that
+  goes out before its first screen has paste marks.
+- A panel that is not visible gets no screen, so it can keep the old modes
+  until the person shows it. The person cannot type in it or send a message
+  from it. One input can go to it: the path of a file, when the upload ends
+  after the panel was hidden. If the restarted program takes no paste, that
+  path has paste marks around it.
+- A panel that this device shows for the first time has no known modes before
+  its first screen. In a test, this time was less than 0.1 s on a good link
+  and about 0.9 s on a simulated weak mobile link. In this time, Shift+Enter
+  goes out as Enter.
+
 The home closes each link at a row boundary or a change of text attributes.
 The mirror opens the URI with the handler on the away device when the person clicks its label.
 An older hub or away device that removes OSC 8 shows the label as text.
@@ -4191,6 +4227,15 @@ boundary case.
 examines the other boundary: a panel comes back on screen, and the home is
 online but has not answered yet. The panel shows no offline sign, and the card
 takes an answer.
+
+### Input modes after a home restart
+
+| Case | Expected result | Command |
+| --- | --- | --- |
+| Normal case: Shift+Enter in the Terminal view at the same moment | The program at the home gets `ESC [ 13 ; 2 u`. Without the rule it gets a carriage return. | `cargo nextest run -p horizon-ui -- sync_shift_enter_in_the_terminal_view` |
+| Normal case: the lines of a new epoch arrive before its screen | The mirror keeps the four kinds of modes, and shows no old text. A message of two lines goes as one input with paste marks, and the program at the home gets the same text. | `cargo nextest run -p horizon-core -- mirror_keeps_the_input_modes` and `cargo nextest run -p horizon-ui -- one_input::home_restart` |
+| Boundary case: the first screen of the new epoch has the paste mode off | The mirror turns it off, and the message goes without paste marks. | `cargo nextest run -p horizon-core -- mirror_keeps_the_input_modes` and `cargo nextest run -p horizon-ui -- one_input::home_restart` |
+| Boundary case: another panel, or a state without a home terminal | The mirror has no modes. | `cargo nextest run -p horizon-core -- mirror_keeps_the_input_modes` |
 
 ### Classified mirror input
 

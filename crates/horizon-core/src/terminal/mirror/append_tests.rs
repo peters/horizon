@@ -109,7 +109,13 @@ pub(super) fn assert_matches_full_rebuild(
     assert_eq!(inc.cols, full.cols, "{context}: screen cols mismatch");
     assert_eq!(inc.screen, full.screen, "{context}: screen cells differ");
     assert_eq!(inc.cursor, full.cursor, "{context}: cursor differs");
-    assert_eq!(inc.mode, full.mode, "{context}: terminal mode differs");
+    // Until the first screen of an epoch, a mirror keeps its last known input modes. A new mirror has none.
+    let kept = if state.screen().is_none() {
+        TermMode::APP_CURSOR | TermMode::APP_KEYPAD | TermMode::BRACKETED_PASTE | TermMode::KITTY_KEYBOARD_PROTOCOL
+    } else {
+        TermMode::empty()
+    };
+    assert_eq!(inc.mode - kept, full.mode - kept, "{context}: terminal mode differs");
     assert_eq!(inc.alt_screen, full.alt_screen, "{context}: alt_screen differs");
     assert_eq!(inc.dims, full.dims, "{context}: mirror_dimensions differ");
     assert_eq!(
