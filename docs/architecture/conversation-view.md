@@ -2231,9 +2231,8 @@ Long jumps in Conversation view use one bounded state machine in
     local panel does not ask again until its text changes. A short loss of the
     home also ends the wait, and the person must press `Home` again. When the
     home is online but does not give the page, the mirror asks again and the view
-    waits until the next input. When the home returns, the mirror restores its
-    reading position. It puts the message at the edge, so the text can move up by
-    a maximum of one top inset.
+    waits until the next input. When the home returns and the mirror restores
+    its reading position, the text keeps its height (`CONV-307`).
   - **`PageUp` is different.** It moves one page and has no wait. On a mirror a
     quick series of presses can reach the top of the loaded text before the next
     page arrives, and those presses have no effect. In a test of 100 presses
@@ -2687,10 +2686,22 @@ the single S3 scroll-anchor path (`CONV-69`):
   If Find has a query, this change does not move the view to the live tail.
   The next wheel event takes precedence over the return to live output.
 
-  When the message arrives, the view holds it at the top at the saved offset.
-  The first message on a page can already be at the top with the
-  wrong part in view. Compare the offset in thousandths of the message
-  height. If it differs, apply the saved offset once for that document.
+  When the message arrives, the view puts it at the height where the person
+  saw it (`CONV-307`). `SeenPlace` holds that height in memory: the part of the
+  message above the top edge, or the distance from the edge down to the message.
+  The saved reading position has only thousandths of the message height, and
+  zero for each place in the gap above a message. The text then moved by up to
+  that gap at each return. The part is not rounded, because a thousandth of a
+  long message can be more than one line.
+  Another width or text size changes the heights. The part then gives the same
+  relative place. The distance is not more than the free space at the top of
+  the view. The first loaded message has all of this space above it. After the
+  return, an older page can put the end of another message there. The restore
+  examines the place of its own message, so it ends in this state also. The view
+  does not send the place to the home and does not save it.
+  The first message on a page can already be at the top at the wrong height.
+  If the difference is more than half a point, apply the place once for that
+  document.
   A short document can limit the movement. Use the resulting position
   on the next frame if the same message stays at the top.
   The restore ends when a retained older page holds the message because
@@ -6345,6 +6356,14 @@ and [CV-301](../testing/procedures/conversation-view.md). A short and a long
 wheel movement must keep their distance to the last reply when the first page
 arrives. As the boundary case, a click and a drag on the scroll bar must keep
 their offset.
+
+For `CONV-307`, run
+`cargo nextest run -p horizon-ui -- return_place seen_place`
+and [CV-307](../testing/procedures/conversation-view.md). After a home restart,
+the text must return to the same height from places in a gap and in a message.
+As the boundary case, the restore must end at the same height when an older page
+puts a message into the space above. A distance that is too large must stop at
+the free space at the top of the view.
 
 For `CONV-124`, run
 `cargo test -p horizon-conversation --test hidden_prompt_lines` and

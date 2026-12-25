@@ -11,6 +11,7 @@ mod layout_and_property;
 mod paged_history;
 mod reading_position;
 mod reading_row;
+mod seen_place;
 
 use std::fmt::Write as _;
 use std::time::Duration;

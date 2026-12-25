@@ -32,7 +32,12 @@ impl VirtualListState {
         self.pin_block_offset(block_id, within_px, AnchorRestoreMode::ExactPx)
     }
 
-    fn pin_block_offset(&mut self, block_id: BlockId, within_px: f32, mode: AnchorRestoreMode) -> ScrollToBlock {
+    pub(super) fn pin_block_offset(
+        &mut self,
+        block_id: BlockId,
+        within_px: f32,
+        mode: AnchorRestoreMode,
+    ) -> ScrollToBlock {
         let Some(slot) = self.find_slot(block_id) else {
             return ScrollToBlock::NotLoaded;
         };
