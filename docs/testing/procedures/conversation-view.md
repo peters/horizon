@@ -5003,6 +5003,30 @@ board for the run before and the run after.
      stays open, and the server records no call.
   7. Click **Deny** in the notice.
      Result: the form closes, and the server records no call.
+- **CV-325** Check the activity row that starts with the thinking (`CONV-325`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_joined_thinking`
+     and `cargo nextest run --locked -p horizon-ui an_open_tool_row_shows_and_copies_its_failed_calls`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture crates/horizon-conversation/tests/fixtures/claude-2-1-358-joined-thinking-marker-60-columns.txt`.
+     Result: the message of the person is only `Please do [xmixed]`. Below it
+     there is one tool row.
+  3. Do step 2 again with `claude-2-1-358-joined-thinking-blank-60-columns.txt`.
+     Result: Conversation is the same as in step 2.
+  4. Do step 2 again with `claude-2-1-358-joined-thinking-done-60-columns.txt`.
+     Click the tool row.
+     Result: the row shows `Read` and
+     `1 file, listed 1 directory, called demo · 1 failed`. The next message is
+     `All done.`.
+  5. Do step 2 again with `claude-2-1-358-joined-thinking-not-run-60-columns.txt`.
+     Click the tool row.
+     Result: the row shows `did not run 1 other call`.
+  6. Do step 2 again with `claude-2-1-358-joined-thinking-reply-60-columns.txt`.
+     Result: there is no tool row. The reply starts with
+     `Thought for 1s, called demo`.
+  7. Use a real Claude Code panel. Ask for a task with some seconds of thinking
+     and one call. Look at the message of the person while the marker blinks.
+     Result: the message does not change, and the rows below it do not move.
 - **CV-317** Check an expanded call of an MCP tool (`CONV-317`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_marker_paint`.
      Result: all tests pass.

@@ -286,6 +286,15 @@ file. See `CONV-323`.
 - In `mcp-prompt-option-text` and `mcp-prompt-rule-text`, the description has
   them. In `mcp-prompt-odd-name`, the name has `(MCP)` and ` - `.
 
+## Claude Code 2.1.358 activity rows that start with the thinking
+
+The `claude-2-1-358-joined-thinking-*.txt` files are screens of Claude Code 2.1.358
+with colors, at 60 columns. A local test server gave the replies, and a small
+local MCP server with the name `demo` has the tools. The start screen is not in
+the files. `marker` and `blank` are the two frames of the blinking marker of one
+group. The reply in `reply` writes the words of an activity row itself. See
+`CONV-325`.
+
 Record a screen of Claude Code with `tmux capture-pane -e -p -N`. Then remove
 only the empty cells without a color at the end of each row, as Horizon does.
 Without `-N`, tmux removes the painted cells too, and a colored band looks

@@ -3277,6 +3277,41 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   no recording with styles shows a row without the key hint. The reader expects
   the same paint in both forms. Text without cell styles gives no proof, so
   such a row stays text.
+- **The thinking at the start of an activity row is not a part of the tool row
+  (`reader/claude/activity_row.rs`, `CONV-325`).** When Claude Code thinks and
+  calls tools in one group, it writes one row for both, for example
+  `Thought for 5s, read 1 file, called demo (ctrl+o to expand)`. The row does not
+  start with a tool verb, so the reader joined it to the message of the person or
+  to the reply above it. While the group worked, the marker blinked: in one frame
+  the row was a reply, in the next frame it was a part of the message of the
+  person. The pass of `CONV-159` now removes the thinking from its own copy of the
+  text and joins the rows of a wrapped row. The rules for a tool row then do the
+  rest, so the message, the **WHY** row, the notices, the copied text and a page
+  of older history have the same result. The check for a stopped turn
+  (`reader/interrupt.rs`) reads the terminal rows itself. It uses the same pass on
+  the rows above the stop.
+
+  The paint is the proof, because a person or an agent can write the same words.
+  A finished row is muted. The ANSI themes do not mute its bold numbers, so a bold
+  number or a bold duration is also permitted. While the group works, the text has
+  the color of a reply. Then only the marker is the proof: it is muted, and in the
+  blank frame it is a painted space with the muted color. The marker of a reply is
+  not muted. The name of a server can start a wrapped row with a capital letter.
+  Such a row is joined only when the key hint comes at its end.
+
+  The consequences: the time of this thinking is not in Conversation. Terminal
+  shows it. The argument has all text after the first verb, thus a count of failed
+  calls and `did not run 1 other call` are complete in the open row and in the
+  copied text. A row that starts with `did not run` has the name `Did not run`. A
+  number must follow these words, because other text can also start with them.
+
+  The limit: a closed row shows only the first word of the call. Thus it does not
+  show `· 1 failed`, the same as a row without a thinking. It also does not show
+  `did not run 1 call` when another part is first, as in
+  `read 1 file, did not run 1 call`. The person opens the row to see them. The
+  name of a tool row is not in the copied text, the same for each tool. Thus the
+  copy of `Did not run 1 call` is `1 call`. A name that the panel breaks in a word
+  has a space at the break. The other limits are in the contract row.
 - **The rest of an answered plan form is not conversation text
   (`reader/claude/answered_plan.rs`, `CONV-183`).** Claude Code erases an
   answered plan form only on the screen. When the plan is longer than the
@@ -6377,6 +6412,19 @@ compares the full, the incremental and the paged build after each row and for
 each page size. Then run `cargo nextest run -p horizon-core long_turn_pages`. The
 two `show_no_thinking` tests put a page seam on each row of a thinking below a
 prompt, a reply and a result.
+
+For `CONV-325`, run
+`cargo nextest run --locked -p horizon-conversation --test claude_joined_thinking`.
+The tests use screens of Claude Code 2.1.358 with colors. The normal cases are the
+two frames of the blinking marker, a finished row, a row with failed calls, a row
+with a call that did not run, each form of the duration, a wrap in the key hint,
+the **WHY** row, a page of older history and a stop below the row. The boundary
+cases are a reply and a message of the person with the same words, a screen
+without cell styles, a text that is not a duration and `did not run` without a
+number. Then run
+`cargo nextest run --locked -p horizon-ui an_open_tool_row_shows_and_copies_its_failed_calls`.
+It checks that the open row and the copied text have the failed calls and the
+calls that did not run. Then do `CV-325`.
 
 For `CONV-323`, run
 `cargo nextest run -p horizon-conversation --test claude_mcp_prompt`.
