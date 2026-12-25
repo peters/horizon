@@ -3098,6 +3098,35 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   recordings have the time with `AM` or `PM`, also with a Norwegian, a British and
   a German locale. A different format stays text. Tool output that has all four
   signs loses that row.
+- **The full text of a thinking is not conversation text
+  (`reader/claude/history/thinking.rs`, `CONV-321`).** In its normal mode, Claude
+  Code writes one collapsed row for a thinking, and Conversation does not show
+  that row. In the detailed transcript and with the verbose option, Claude Code
+  writes the full text. The reader joined it to the message of the person, to the
+  reply or to the tool result above it. Now Conversation does not show the full
+  text either, the same as the collapsed row. Terminal shows it. The history pass
+  clears the thinking before it looks for turns, so the position of each other
+  row stays. A thinking starts with a muted `∴` and a space at column 0, below a
+  blank row. Its text can have code, links and its own paint, thus only the marker
+  needs the muted color. It ends at the next row that is not blank and is not in
+  the text column. All markers of a message, a call, a prompt, a form and a status
+  are at column 0. It also ends at a result row, because Claude Code writes the
+  result of a call that it refused directly below the thinking, without a call
+  row. Thus a thinking never hides an approval, a question or an error.
+
+  The limits: the text stays without cell styles. When the terminal no longer has
+  the marker row, the rows of the oldest thinking stay. When a thinking has a row
+  that looks like a result, the rows from there stay. A page seam in a thinking is
+  not a limit, because a page starts at the start of a block.
+- **The footer of the detailed transcript is not conversation text
+  (`reader/claude/input_box.rs`, `CONV-321`).** Claude Code draws a rule and one
+  row, `Showing detailed transcript`, in place of the input box. The reader joined
+  them to the last message, and the completed status above them was lost. The tail
+  trim now removes them as it removes an input box. The row is the footer only
+  when it is muted, is directly below a rule that starts at column 0 and is at
+  the end of the screen. `working` or `dialog waiting` can come first, with a
+  color. In a panel with fewer than about 32 columns, Claude Code cuts the words
+  and the row stays.
 - **An activity row does not need its key hint
   (`reader/claude/activity_row.rs`, `CONV-159`).** Claude Code writes
   `(ctrl+o to expand)` at the end of an activity row in some sessions and omits
@@ -6120,6 +6149,22 @@ result, and a reply and a command with the same words keep them. Boundary case:
 `each_part_of_the_proof_is_necessary` removes one sign at a time, and the row
 stays. `time_rows_are_out_of_each_build` compares the full, the incremental and
 the paged build after each row and for page sizes from 1 to 64 rows.
+
+For `CONV-321`, run
+`cargo nextest run -p horizon-conversation --test claude_thinking`.
+`recorded_thinking_is_not_in_the_conversation` reads a screen of Claude Code at
+60 and at 120 columns, with a thinking below a prompt, a reply and a tool result.
+Only the messages and the calls stay, and the messages and the command that
+contain the marker themselves keep it. Boundary cases:
+`each_part_of_the_proof_of_a_thinking_is_necessary` and
+`the_footer_of_the_detailed_transcript_is_not_in_the_conversation` remove one
+sign at a time, and the rows stay.
+`a_thinking_ends_at_the_next_row_of_something_else` has a reply, a call, a running
+call and a refused call below a thinking. `a_thinking_is_out_of_each_build`
+compares the full, the incremental and the paged build after each row and for
+each page size. Then run `cargo nextest run -p horizon-core long_turn_pages`. The
+two `show_no_thinking` tests put a page seam on each row of a thinking below a
+prompt, a reply and a result.
 
 For `CONV-145`, run `cargo nextest run -p horizon-conversation -- why`.
 `attached_file_paths_leave_the_ask_and_a_picture_only_message_is_no_ask`

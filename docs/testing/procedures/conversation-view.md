@@ -4945,6 +4945,24 @@ board for the run before and the run after.
      `That is the row.`.
   5. Click the tool row below `I print a time.`.
      Result: the result shows `03:45 AM`, `claude-opus-5-6` and `end`.
+- **CV-321** Check the thinking and the footer of the detailed transcript of
+  Claude Code (`CONV-321`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_thinking`
+     and `cargo nextest run --locked -p horizon-core long_turn_pages`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture crates/horizon-conversation/tests/fixtures/claude-2-1-358-thinking-60-columns.txt`.
+     Result: the last reply is `I see your row.`. `Showing detailed transcript` is
+     not below it.
+  3. Scroll to the start of the conversation.
+     Result: the message of the person is only `Please do [thinkparas]`. The next
+     message is the reply `I take the north side.`.
+  4. Click the tool row below `Please do [thinktool]`.
+     Result: the result has three trails and no thinking.
+  5. Look at the reply to `[quotesay]`.
+     Result: the reply is `∴ I compare the north side and the south side.`.
+  6. Change the panel to Terminal and scroll up.
+     Result: the terminal shows each thinking and the footer.
 - **CV-257** Copy selected text that is out of sight (`CONV-257`). Use Linux and
   a test receiver that records its input bytes. Use a synthetic reply of 60
   short paragraphs, and keep the agent at work.

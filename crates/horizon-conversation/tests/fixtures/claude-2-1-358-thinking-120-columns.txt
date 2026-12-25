@@ -1,0 +1,154 @@
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [thinkparas][39m
+
+[38;2;168;168;168m[49m∴[39m [38;2;168;168;168mI compare the north side (short) and the south side, because the map of the summer shows each bench, each bridge and [39m
+  [38;2;168;168;168meach sign on the way, and the list of last year does not.[39m
+
+  [38;2;168;168;168mThe south side is longer.[39m
+
+  [38;2;168;168;168mI take the north side.[39m
+
+[38;2;255;255;255m●[39m I take the north side.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mChurned[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m0s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m5:57[39m [38;2;168;168;168mAM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [thinkmd][39m
+
+[38;2;168;168;168m[49m∴[39m [38;2;168;168;168mI look at [1meach bench[0m[38;2;168;168;168m and at [38;2;177;185;249mplan.txt[38;2;168;168;168m first.[39m
+
+  [38;2;168;168;168m1.[39m [38;2;168;168;168mMark each bench[39m
+  [38;2;168;168;168m2.[39m [38;2;168;168;168mMark each bridge that needs paint before the summer, on the north side and on the south side[39m
+     [38;2;168;168;168m-[39m [38;2;168;168;168mred paint[39m
+
+  [1;3;4m[38;2;168;168;168mThe plan[0m
+
+  [94mfor[38;2;168;168;168m name[39m [94min[38;2;168;168;168m ([31m'pine'[38;2;168;168;168m,[39m [31m'lake'[38;2;168;168;168m):[39m
+  [38;2;168;168;168m [39m   [36mprint[38;2;168;168;168m(name)[39m
+
+  [36mprint[38;2;168;168;168m([31m'done'[38;2;168;168;168m)[39m
+
+  [2m▎[0m [3m[38;2;168;168;168mThe[0m [3m[38;2;168;168;168mmap[0m [3m[38;2;168;168;168mis[0m [3m[38;2;168;168;168mold.[0m
+
+  ┌───────┬────────┐
+  │ Side  │ Trails │
+  ├───────┼────────┤
+  │ North │ 3      │
+  └───────┴────────┘
+
+  [38;2;168;168;168mSee[39m [38;2;168;168;168mthe[39m [38;2;168;168;168mmap[39m [38;2;168;168;168m(]8;id=1j5kjki;https://trails.invalid/map\https://trails.invalid/map]8;;\)[39m [38;2;168;168;168mfor[39m [38;2;168;168;168mmore.[39m
+
+[38;2;255;255;255m●[39m The plan is ready.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mBaked[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m0s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m5:57[39m [38;2;168;168;168mAM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [thinktool][39m
+
+[38;2;168;168;168m[49m∴[39m [38;2;168;168;168mI compare the north side (short) and the south side, because the map of the summer shows each bench, each bridge and [39m
+  [38;2;168;168;168meach sign on the way, and the list of last year does not.[39m
+
+[38;2;78;186;101m●[39m [1mdemo - list_trails (MCP)[0m(region: "north")
+[38;2;168;168;168m  ⎿  [39mPine loop, 4 km
+     Lake path, 7 km
+     Ridge way, 12 km
+
+[38;2;168;168;168m∴[39m [38;2;168;168;168mThree trails are open.[39m
+
+  [38;2;168;168;168mThat is enough.[39m
+
+[38;2;255;255;255m●[39m Three trails are open.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCrunched[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m0s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m5:57[39m [38;2;168;168;168mAM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [sayfirst][39m
+
+[38;2;255;255;255m[49m●[39m I look at the trails.
+
+[38;2;168;168;168m∴[39m [38;2;168;168;168mI compare the north side (short) and the south side, because the map of the summer shows each bench, each bridge and [39m
+  [38;2;168;168;168meach sign on the way, and the list of last year does not.[39m
+
+[38;2;78;186;101m●[39m [1mdemo - list_trails (MCP)[0m(region: "north")
+[38;2;168;168;168m  ⎿  [39mPine loop, 4 km
+     Lake path, 7 km
+     Ridge way, 12 km
+
+[38;2;255;255;255m●[39m One moment.
+
+[38;2;168;168;168m∴[39m [38;2;168;168;168mThe lake path is long.[39m
+
+[38;2;255;255;255m●[39m The pine loop is short.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCooked for 0s · done 5:57 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [thinktwo][39m
+
+[38;2;168;168;168m[49m∴[39m [38;2;168;168;168mFirst the north side.[39m
+
+[38;2;168;168;168m∴[39m [38;2;168;168;168mThen the south side.[39m
+
+[38;2;255;255;255m●[39m Both sides are open.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mChurned for 0s · done 5:57 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [thinkend][39m
+
+[38;2;168;168;168m[49m∴[39m [38;2;168;168;168mI compare the north side.[39m
+
+[38;2;78;186;101m●[39m [1mdemo - list_trails (MCP)[0m(region: "north")
+[38;2;168;168;168m  ⎿  [39mPine loop, 4 km
+     Lake path, 7 km
+     Ridge way, 12 km
+
+[38;2;168;168;168m∴[39m [38;2;168;168;168mNothing more to do.[39m
+
+[38;2;168;168;168m∴[39m [38;2;168;168;168mNothing more to do.[39m
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCrunched for 0s · done 5:57 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [quotesay][39m
+
+[38;2;255;255;255m[49m●[39m ∴ I compare the north side and the south side.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCogitated for 0s · done 6:03 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [quotepara][39m
+
+[38;2;255;255;255m[49m●[39m The screen shows this row:
+
+  ∴ I compare the north side and the south side.
+
+  That is a thought.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mBaked for 0s · done 6:03 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [quotecode][39m
+
+[38;2;255;255;255m[49m●[39m The screen shows this row:
+
+  [38;2;177;185;249m∴ I compare the north side and the south side.[39m
+
+  That is a thought.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCooked for 0s · done 6:03 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [quoteout][39m
+
+[38;2;255;255;255m[49m●[39m I print a thought.
+
+[38;2;78;186;101m●[39m [1mBash[0m(printf '\033[2m∴ I compare\n  the north side\033[0m\n'; echo end)
+[38;2;168;168;168m  ⎿  ∴ I compare[39m
+     [38;2;168;168;168m  the north side[39m
+     end
+
+[38;2;255;255;255m●[39m The thought is printed.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCrunched for 0s · done 6:03 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255m∴ I compare the north side and the south side of the map, with each bench and each bridge [quoteask][39m
+
+[38;2;255;255;255m[49m●[39m I see your row.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCrunched for 0s · done 6:03 AM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;255;107;128m⏵⏵[39m [38;2;255;107;128mbypass[39m [38;2;255;107;128mpermissions[39m [38;2;255;107;128mon[38;2;168;168;168m (shift+tab[39m [38;2;168;168;168mto[39m [38;2;168;168;168mcycle)[39m                                                            [38;2;168;168;168m1280[39m [38;2;168;168;168mtokens[39m

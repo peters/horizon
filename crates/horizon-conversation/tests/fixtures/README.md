@@ -260,3 +260,13 @@ some prompts are not in the files. The footer of the detailed transcript is
 replaced by the empty input field of the same program at the same width. A local
 test server gave the replies. The reply to `[stamp]` and the command of
 `[stampout]` write the same words themselves. See `CONV-319`.
+
+## Claude Code 2.1.358 thinking
+
+The `claude-2-1-358-thinking-*.txt` files are screens of Claude Code 2.1.358 with
+colors, in the detailed transcript, at 60 and at 120 columns. The full text of
+each thinking is below a prompt, a reply or a tool result. The 60-column file ends
+with the footer of the detailed transcript. In the 120-column file, the empty
+input field of the same program replaces it. The start screen and some prompts are
+not in the files. A local test server gave the replies. The turns with `quote` in
+their name write the marker of a thinking themselves. See `CONV-321`.

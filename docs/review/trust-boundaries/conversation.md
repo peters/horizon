@@ -590,6 +590,12 @@ workstation. The receiver examines the block again.
     or an empty prompt.
   - A line-format timed progress marker, an Agy `esc to dismiss` rail block, or
     a Grok `╶╶ ` or `▾ ` line.
+  - A Claude Code full thinking (`CONV-321`): from a muted `∴ ` at column 0 below
+    a blank row to the next row that is not blank and not in the text column, or
+    to a result row. The number of rows has no limit. A row at column 0 or 1
+    ends it, thus the rule and the text of an approval of Claude Code end it.
+  - The Claude Code footer `Showing detailed transcript` with the rule directly
+    above it, at the end of the screen.
   - A Claude Code collapsed thinking preview (italic muted `(ctrl+o to expand)`
     row, `∴` thinking preview, or standalone muted `Thought for <duration>`
     row), program notice span (a column-0 `∷ ` row with a colored glyph and
