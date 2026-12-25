@@ -2,10 +2,13 @@
 //! the next run on the same Horizon home reads them.
 
 use std::os::unix::fs::PermissionsExt as _;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{HookInput, WorkStore};
-use horizon_core::{Attention, Config, NotificationSetting, PanelKind, PanelOptions, RuntimeState, StartupDecision};
+use horizon_core::{
+    Attention, Config, NotificationSetting, PanelKind, PanelOptions, RuntimeState, StartupDecision, current_unix_millis,
+};
 
 use super::AttentionState;
 use crate::app::HorizonApp;
@@ -20,8 +23,26 @@ struct Run {
     local: String,
 }
 
+/// Shows the idle title and the input field. The first key starts a turn, and
+/// the second one ends it, as `Esc` does before the first word of an answer.
+const AGENT_THAT_STOPS_EARLY: &str = "stty -icanon -echo
+printf '❯ Check the sample\\n\\n● The sample is right.\\n\\n'
+printf '\\033[38;2;136;136;136m%s\\033[39m\\n' ────────────────────
+printf '❯ \\n'
+printf '\\033[38;2;136;136;136m%s\\033[39m\\n' ────────────────────
+printf '\\033]2;✳ Status check\\007'
+dd bs=1 count=1 >/dev/null 2>&1
+printf '\\033]2;◐ Status check\\007'
+dd bs=1 count=1 >/dev/null 2>&1
+printf '\\033]2;✳ Status check\\007'
+exec sleep 60";
+
 impl Run {
     fn new() -> Self {
+        Self::with_agent("exec sleep 60")
+    }
+
+    fn with_agent(script: &str) -> Self {
         let mut config = Config::default();
         config.features.notifications = NotificationSetting::NeedsYouAndDone;
         let (temp, ctx, mut app) = test_app_with_config_and_startup(
@@ -34,7 +55,7 @@ impl Run {
         // The launch puts the flags of the agent before the arguments, so the
         // program that stands in for it is a script that ignores them.
         let program = temp.path().join("agent.sh");
-        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").expect("agent script");
+        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).expect("agent script");
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).expect("executable script");
         let workspace = app.board.create_workspace("a");
         let panel = app
@@ -168,6 +189,53 @@ fn a_closed_panel_takes_its_mark_along() {
     run.frames_until("no mark", |run| {
         run.store().read_mark(&run.local).expect("mark").is_none()
     });
+}
+
+#[test]
+fn an_early_stop_ends_working_without_a_hook() {
+    let mut run = Run::with_agent(AGENT_THAT_STOPS_EARLY);
+    let title = |run: &Run| run.app.board.panels[0].terminal_title.clone();
+    run.frames_until("the idle title", |run| title(run).starts_with('✳'));
+    run.hook("UserPromptSubmit", "first", None, 100);
+    run.shows(Attention::Working, 100);
+    run.hook("Stop", "first", None, 200);
+    run.shows(Attention::Done, 200);
+
+    run.app.board.panels[0].write_input(b"x");
+    run.frames_until("a spinning title", |run| title(run).starts_with('◐'));
+    run.hook("UserPromptSubmit", "second", None, 300);
+    run.shows(Attention::Working, 300);
+
+    let sent = Instant::now();
+    run.app.board.panels[0].write_input(b"\x1b");
+    let wait = |run: &Run| run.app.attention.states.early_stop_wait(current_unix_millis());
+    run.frames_until("the wait for a sign of work", |run| wait(run).is_some());
+    let delays = Arc::new(Mutex::new(Vec::new()));
+    let asked = Arc::clone(&delays);
+    // Its own context: another part of the window can ask for an earlier frame.
+    let ctx = egui::Context::default();
+    ctx.set_request_repaint_callback(move |info| asked.lock().expect("delays").push(info.delay));
+    let _ = run
+        .app
+        .reconcile_terminal_attention(&ctx, Instant::now(), current_unix_millis());
+    let window = Duration::from_secs(2)..=Duration::from_secs(3);
+    assert!(
+        delays
+            .lock()
+            .expect("delays")
+            .iter()
+            .any(|delay| window.contains(delay)),
+        "a quiet window asks for the frame that ends the turn"
+    );
+    run.frames_until("the end of the turn", |run| {
+        run.app.panel_attention(&run.local) == Attention::Idle
+    });
+    assert!(
+        sent.elapsed() >= Duration::from_secs(3),
+        "the panel waits for a sign of work"
+    );
+    run.restart();
+    assert_eq!(run.app.panel_attention(&run.local), Attention::Idle);
 }
 
 struct Silent;

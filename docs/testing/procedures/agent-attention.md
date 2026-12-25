@@ -167,7 +167,7 @@ and that these marks stay after a restart.
    Result: The `Claude` panel row and title bar show **Working**, and then clear
    to **Idle** when `PostToolUseFailure` arrives.
 
-   NOTE: Claude Code 2.1.340 sends no hook after `Esc`. Steps 9 to 15 test
+   NOTE: Claude Code 2.1.340 sends no hook after `Esc`. Steps 9 to 18 test
    the terminal-state reconciliation, which is the path that clears the badge
    with that version. In these steps, the stand-in `Claude` panel writes the
    recorded screens from `crates/horizon-conversation/tests/fixtures/terminal/`
@@ -235,14 +235,40 @@ and that these marks stay after a restart.
     Result: The row clears, and then shows **Done** with the accent check
     circle. **Done** stays until the operator clicks the `Claude` panel row.
 
+16. Send `UserPromptSubmit` and then `Stop` for one turn. Make the stand-in
+    write the idle title (`\u{2733} Ready status check`) and then a spinning
+    title (`\u{25D0} Ready status check`). Send `UserPromptSubmit` for a new
+    turn. Click the terminal of the `Claude` panel and press `Esc` one time. In
+    the two seconds after the key, make the stand-in write the idle title. Keep
+    the idle prompt on the screen. Send no hook. Repeat one time with `Esc` from
+    a paired away device.
+
+    Result: The row shows **Working** for three seconds after the idle title.
+    In the five seconds after the idle title, the row clears and shows no state
+    word on each device.
+
+17. After step 16, make the stand-in write the two spinning titles
+    `\u{25D0} Ready status check` and `\u{25D1} Ready status check` in turn, one
+    each second, for five seconds. Then make it write the idle title.
+
+    Result: The row shows **Working** from the second spinning title. In the
+    five seconds after the idle title, the row clears.
+
+18. Do step 16 again, but do not press `Esc`. Then do step 16 again with
+    `background_tasks` set to `1` in the `Stop` event. Wait ten seconds each
+    time.
+
+    Result: The row shows **Working** for the full ten seconds each time.
+
    NOTE: When no closing hook arrives, terminal-state reconciliation clears
    **Needs you** only for a recorded question tool or permission request after
    the reader saw that exact prompt open, saw the settled idle prompt with no
    working title spinner, and a fresh ledger read taken after that idle screen
    found no newer hook. It clears **Working** only when the reader positively
    sees a trailing structural interrupt marker for the current turn, the
-   terminal title stops spinning, and a fresh ledger read finds no newer hook.
-   It never clears by a timer, never changes what the operator has seen, and
+   terminal title stops spinning, and a fresh ledger read finds no newer hook,
+   or in the early stop of steps 16 to 18.
+   It never clears by a timer alone, never changes what the operator has seen, and
    lets any hook that arrives later (**Done**, **Needs you**, **Background**,
    or **Working**) win with its own timestamp. An `Elicitation` form, an
    unrecognised prompt, a prompt that the reader did not see open, a streamed
@@ -736,8 +762,9 @@ and that these marks stay after a restart.
    Result: `Beta` is the active workspace.
 
 2. For the first `Claude` panel, send `SessionStart`, `UserPromptSubmit` and
-   `Stop`. For the second `Claude` panel, do the same, click its row, click
-   `Beta`, and then use **Mark as unread** on its row.
+   `Stop`. For the second `Claude` panel, do the same, but send its `Stop`
+   before the `Stop` of the first panel. Then click the row of the second panel,
+   click `Beta`, and use **Mark as unread** on that row.
 
    Result: Both rows show **Done**. The folder
    `<private home>/.horizon/agent-work/marks` holds one file for each panel.
@@ -745,19 +772,23 @@ and that these marks stay after a restart.
 3. Close the candidate window. Start the candidate again on the same private
    home without `--new-session`. Do not click an agent panel.
 
-   Result: Both rows show **Done**, with the times from before the restart.
-   No desktop notification shows.
+   Result: Both rows show **Done**. No desktop notification shows.
 
-4. Click each `Claude` row, and then click `Beta`. Close the candidate and start
-   it again.
+4. Press `Ctrl+Shift+G` two times, and then click `Beta`. Close the candidate and
+   start it again.
 
-   Result: Both rows show no state word.
+   Result: The first key press goes to the second panel, because its turn ended
+   first. The second key press goes to the first panel. After the start, both rows
+   show no state word.
+
+   NOTE: The sidebar shows no time. `Ctrl+Shift+G` goes to the oldest **Done**
+   first, so its order shows that the times from before the restart are kept.
 
 5. Send `UserPromptSubmit` for the first panel. Close the candidate. While it is
    closed, send `Stop` for that panel to `<candidate> --agent-work-hook` with
    the launch environment of the panel. Start the candidate again.
 
-   Result: The row shows **Done** with the time of `Stop`.
+   Result: The row shows **Done**.
 
    NOTE: If the panel program stops with the candidate, the restart starts a new
    launch, and an open turn then shows no state word. Do this step only when the
@@ -767,7 +798,7 @@ and that these marks stay after a restart.
    `Synthetic task`. Click `Beta`. Restart the panel from its menu, and send
    `SessionStart` with `source` set to `resume` for the same session.
 
-   Result: The row keeps **Done**, its time and the name `Synthetic task`.
+   Result: The row keeps **Done** and the name `Synthetic task`.
 
 7. Close the candidate. Write `{` to the mark file of the first panel. Start the
    candidate again.
@@ -794,7 +825,10 @@ and that these marks stay after a restart.
   the panel focused and with `Beta` active (step 12). It keeps `Working` for
   the full streamed prose answer while the prompt shows with no working line
   (step 13), and for a turn with no interrupt marker (step 14). It shows
-  `Done` when a later `Stop` arrives (step 15). It keeps `Elicitation`,
+  `Done` when a later `Stop` arrives (step 15). It clears `Working` after an
+  `Esc` before the answer, shows `Working` again when the spinner turns again,
+  and keeps `Working` without the `Esc` or with background work (steps 16 to
+  18). It keeps `Elicitation`,
   unrecognised prompts, and prompts that the reader did not see open in
   `Needs you` (steps 10 and 11), and keeps recorded `background_tasks` counts
   under terminal-state reconciliation.
@@ -839,9 +873,9 @@ and that these marks stay after a restart.
   reports, and clears it when the tool ends, when the turn ends, or when the
   operator closes the prompt. A notification of another type or after the end
   of the tool changes nothing.
-- 6.14 keeps the state, its time, the name, what the operator saw and **Mark as
-  unread** over a restart of the candidate and of the agent program, and starts
-  with a damaged mark file.
+- 6.14 keeps the state, the order of the times, the name, what the operator saw
+  and **Mark as unread** over a restart of the candidate and of the agent
+  program, and starts with a damaged mark file.
 
 ## 8. Cleanup
 

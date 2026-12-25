@@ -8,6 +8,7 @@
 //! every other agent kind, the working indicator of the terminal screen decides,
 //! and a turn that ends while the panel did not have the focus is unread.
 
+mod early_stop;
 mod marks;
 mod outcome;
 mod title_source;
@@ -16,6 +17,7 @@ use std::collections::BTreeMap;
 
 use horizon_conversation::{InterruptMarker, InterruptMarkerKind, PermissionPromptForm};
 
+use self::early_stop::EarlyStop;
 use self::outcome::{LedgerOutcome, ledger_outcome};
 pub use self::title_source::TitlePermission;
 use self::title_source::TitleSource;
@@ -65,14 +67,17 @@ const fn clearable_blocker_screen(kind: BlockedKind) -> Option<ObservedBlockerSc
 /// (`QuestionOpen` or `PermissionOpen`) was observed after the blocking hook,
 /// the screen has now settled back at `WaitingForInput` with no working
 /// indicator, and the terminal title carries no working spinner. It clears
-/// `Working` only when the conversation reader positively observed a trailing
-/// structural [`InterruptMarker`] for this turn (strictly after the last hook
-/// of the ledger), the screen has settled at `WaitingForInput` with no working
-/// indicator, and the terminal title carries no working spinner; absence of a
-/// marker keeps `Working` (so streamed prose with the prompt visible and a
-/// spinning title never clears prematurely). Any ledger state that advances
-/// after reconciliation clears the overlay and is shown exactly as if
-/// reconciliation had not happened. It preserves `background_tasks`, never
+/// `Working` only when the screen has settled at `WaitingForInput` with no
+/// working indicator, the terminal title carries no working spinner, and one
+/// of two signs is there: the conversation reader positively observed a
+/// trailing structural [`InterruptMarker`] for this turn (strictly after the
+/// last hook of the ledger), or a lone `Esc` that Horizon sent made the title
+/// of Claude Code leave its spinner in a turn that has only its prompt (see
+/// [`AttentionBoard::observe_claude_title`]). Without either sign it keeps
+/// `Working`, so streamed prose with the prompt visible never clears
+/// prematurely. Any ledger state that advances after reconciliation clears the
+/// overlay and is shown exactly as if reconciliation had not happened, and a
+/// live spinner shows `Working` again. It preserves `background_tasks`, never
 /// raises attention, never escalates `Working` to `NeedsYou`, never mutates
 /// the on-disk `WorkStore` ledger, and never clears `Finished` (`Done`),
 /// `Background`, or `Failed` states.
@@ -291,6 +296,7 @@ struct Panel {
     saw_any_permission_screen: bool,
     last_seen_interrupt_line: Option<u64>,
     turn_baseline_interrupt_line: Option<u64>,
+    early_stop: EarlyStop,
 }
 
 impl Panel {
@@ -321,6 +327,7 @@ impl Panel {
             saw_any_permission_screen: false,
             last_seen_interrupt_line: None,
             turn_baseline_interrupt_line: None,
+            early_stop: EarlyStop::default(),
         }
     }
 
@@ -336,7 +343,7 @@ impl Panel {
         if !self.answers() {
             return self.screen_attention();
         }
-        if self.reconciled_idle_at_millis.is_some() {
+        if self.settled_at_millis().is_some() {
             return if self.background_tasks > 0 {
                 Attention::Background
             } else if self.marked_unread {
@@ -391,6 +398,7 @@ impl Panel {
         self.reconciled_idle_at_millis = None;
         self.last_seen_interrupt_line = None;
         self.turn_baseline_interrupt_line = None;
+        self.early_stop = EarlyStop::default();
         self.clear_terminal_observations();
     }
 
@@ -428,10 +436,10 @@ impl Panel {
         self.open_tool_use_count = outcome.open_tool_use_count;
     }
 
-    fn matches_terminal_reconcile(&mut self, observation: TerminalStateObservation) -> bool {
+    fn matches_terminal_reconcile(&mut self, observation: TerminalStateObservation, now_millis: i64) -> bool {
         match self.state {
             TurnState::Blocked => self.matches_blocked_reconcile(observation),
-            TurnState::Working => self.matches_working_reconcile(observation),
+            TurnState::Working => self.matches_working_reconcile(observation, now_millis),
             TurnState::Unknown | TurnState::Finished | TurnState::Interrupted | TurnState::Failed => {
                 self.clear_terminal_observations();
                 false
@@ -495,33 +503,33 @@ impl Panel {
         })
     }
 
-    fn matches_working_reconcile(&mut self, observation: TerminalStateObservation) -> bool {
-        match (observation.panel_state, self.fresh_interrupt(observation)) {
-            (PanelAgentState::WaitingForInput, Some(marker))
-                if observation.settled && !observation.terminal_working && !observation.title_working =>
-            {
-                match marker.kind {
+    fn matches_working_reconcile(&mut self, observation: TerminalStateObservation, now_millis: i64) -> bool {
+        let quiet = match observation.panel_state {
+            PanelAgentState::WaitingForInput => !observation.terminal_working && !observation.title_working,
+            PanelAgentState::Working
+            | PanelAgentState::QuestionOpen(_)
+            | PanelAgentState::PermissionOpen(_)
+            | PanelAgentState::OverlayOpen
+            | PanelAgentState::Starting
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => false,
+        };
+        self.early_stop.note_screen(quiet, now_millis);
+        let ended = quiet
+            && observation.settled
+            && match self.fresh_interrupt(observation).map(|marker| marker.kind) {
+                Some(
                     InterruptMarkerKind::PromptInterrupted
                     | InterruptMarkerKind::ToolInterrupted
                     | InterruptMarkerKind::StreamInterrupted
-                    | InterruptMarkerKind::QuestionDeclined => true,
-                }
-            }
-            (
-                PanelAgentState::WaitingForInput
-                | PanelAgentState::Working
-                | PanelAgentState::QuestionOpen(_)
-                | PanelAgentState::PermissionOpen(_)
-                | PanelAgentState::OverlayOpen
-                | PanelAgentState::Starting
-                | PanelAgentState::Exited
-                | PanelAgentState::AlternateScreen,
-                _,
-            ) => {
-                self.idle_confirm = IdleConfirm::None;
-                false
-            }
+                    | InterruptMarkerKind::QuestionDeclined,
+                ) => true,
+                None => self.early_stop.ended_turn(self.observed_at_millis, now_millis),
+            };
+        if !ended {
+            self.idle_confirm = IdleConfirm::None;
         }
+        ended
     }
 }
 
@@ -568,7 +576,10 @@ impl AttentionBoard {
                 held.state_since_millis = ledger.updated_at_millis;
                 held.reset_turn();
                 held.start_marks(mark, ledger, &outcome);
+                held.early_stop.note_ledger(ledger, None, false);
             } else if ledger_advanced {
+                let settled = held.settled_while_working();
+                held.early_stop.note_ledger(ledger, held.prompt_id.as_deref(), settled);
                 held.turn_baseline_interrupt_line = held.last_seen_interrupt_line;
                 held.reconciled_idle_at_millis = None;
                 held.clear_terminal_observations();
@@ -668,27 +679,9 @@ impl AttentionBoard {
     /// reader's derived terminal state when the agent was interrupted without
     /// emitting a closing hook.
     ///
-    /// Never clears by a timer, never touches acknowledgement state
-    /// (`seen_at_millis` or `marked_unread`), and never overwrites ledger
-    /// fields (`state`, `blocked_cause`, `blocked_kind`, `state_since_millis`,
-    /// `ended_at_millis`). Before clearing, it requires one fresh ledger read
-    /// taken strictly after the screen settled at `WaitingForInput` (via
-    /// [`Self::begin_fresh_ledger_read`] and [`Self::finish_fresh_ledger_read`])
-    /// so it does not act inside the window in which an unread hook can exist.
-    /// `Blocked` clears only when `blocked_kind` maps via
-    /// [`clearable_blocker_screen`] to a screen the reader positively
-    /// recognises, that exact screen was observed after the blocking hook, the
-    /// reader is now settled at `WaitingForInput` with no working indicator,
-    /// and the terminal title carries no working spinner. `Working` clears only
-    /// when the reader positively observed a trailing structural
-    /// [`InterruptMarker`] for this turn (strictly after the last hook of the
-    /// ledger), the reader is settled at `WaitingForInput` with no working
-    /// indicator, and the terminal title carries no working spinner. Any ledger
-    /// state that advances after reconciliation clears the overlay and is shown
-    /// exactly as if reconciliation had not happened. Preserves
-    /// `background_tasks`, never raises attention, never escalates `Working` to
-    /// `NeedsYou`, never mutates the on-disk `WorkStore` ledger, and never
-    /// clears `Finished` (`Done`), `Background`, or `Failed` states.
+    /// [`TerminalStateObservation`] states what it requires and what it never
+    /// touches. The fresh ledger read goes through
+    /// [`Self::begin_fresh_ledger_read`] and [`Self::finish_fresh_ledger_read`].
     pub fn reconcile_terminal_state(
         &mut self,
         panel: &str,
@@ -708,7 +701,7 @@ impl AttentionBoard {
             held.clear_terminal_observations();
             return false;
         }
-        if !held.matches_terminal_reconcile(observation) {
+        if !held.matches_terminal_reconcile(observation, now_millis) {
             return false;
         }
         match held.idle_confirm {
@@ -863,8 +856,8 @@ impl AttentionBoard {
         let Some(held) = self.panels.get(panel) else {
             return 0;
         };
-        if let Some(reconciled_at) = held.reconciled_idle_at_millis {
-            return reconciled_at.max(0);
+        if let Some(settled_at) = held.settled_at_millis() {
+            return settled_at.max(0);
         }
         held.ended_at_millis.unwrap_or_else(|| held.state_since_millis.max(0))
     }
@@ -879,7 +872,7 @@ impl AttentionBoard {
     #[must_use]
     pub fn turn_state(&self, panel: &str) -> TurnState {
         self.panels.get(panel).map_or(TurnState::Unknown, |held| {
-            if held.reconciled_idle_at_millis.is_some() {
+            if held.settled_at_millis().is_some() {
                 TurnState::Interrupted
             } else {
                 held.state

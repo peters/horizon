@@ -80,7 +80,7 @@ fn input_that_waits_while_the_program_ends_does_not_go_out() {
     // Another input is on its way, so the input of the away device passed its first check and waits.
     let result = std::thread::scope(|scope| {
         let mut waiting = None;
-        away.output_wake.count_input(None, || {
+        away.output_wake.count_input(None, b"other", || {
             waiting = Some(scope.spawn(|| away.write_counted_input(b"text")));
             std::thread::sleep(std::time::Duration::from_millis(200));
             away.output_wake.note_program_end();

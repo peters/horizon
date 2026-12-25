@@ -34,6 +34,7 @@ pub const MAX_STATE_TITLE_BYTES: usize = 512;
 pub const TITLE_SETTLE_MILLIS: i64 = 400;
 
 const CODEX_APPROVAL: [&str; 2] = ["[ . ] Action Required", "[ ! ] Action Required"];
+const CLAUDE_IDLE_SIGN: char = '\u{2733}';
 const TITLE_FIELD_SEPARATOR: &str = " | ";
 
 fn codex_title_state(title: &str) -> TitleState {
@@ -48,6 +49,28 @@ fn codex_title_state(title: &str) -> TitleState {
 
 fn claude_title_working_spinner(title: &str) -> bool {
     starts_with_spinner(title, is_claude_spinner_frame)
+}
+
+/// What Claude Code writes before the text of its title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaudeTitleMark {
+    /// One frame of the working spinner.
+    Spinning(char),
+    /// The sign of a program at rest.
+    Idle,
+    /// Neither: no title, or a title that something else wrote.
+    None,
+}
+
+pub(crate) fn claude_title_mark(title: &str) -> ClaudeTitleMark {
+    if title.len() > MAX_STATE_TITLE_BYTES {
+        return ClaudeTitleMark::None;
+    }
+    match title.chars().next() {
+        Some(frame) if claude_title_working_spinner(title) => ClaudeTitleMark::Spinning(frame),
+        Some(_) if starts_with_spinner(title, |sign| sign == CLAUDE_IDLE_SIGN) => ClaudeTitleMark::Idle,
+        _ => ClaudeTitleMark::None,
+    }
 }
 
 fn starts_with_spinner(title: &str, is_spinner: fn(char) -> bool) -> bool {

@@ -8,6 +8,7 @@
 
 mod brief_source;
 mod marks;
+mod screen;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
@@ -19,14 +20,12 @@ use horizon_core::agent_work::{
     WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_shows_working_spinner,
     watched_panel_git_targets,
 };
-use horizon_core::{
-    Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, TerminalStateObservation, current_unix_millis,
-    derive_agent_state,
-};
+use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, current_unix_millis};
 
 use crate::theme;
 
 pub(in crate::app) use self::brief_source::MirroredBrief;
+use self::screen::{observe_claude_title, reconcile_panel_screen};
 use self::worker::AttentionWorker;
 use super::HorizonApp;
 use super::panel_chrome::{ContextReadout, context_readouts};
@@ -674,6 +673,11 @@ impl HorizonApp {
             if !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) || panel.child_exited() {
                 continue;
             }
+            let title_changed = observe_claude_title(&mut self.attention.states, panel, now_millis);
+            if title_changed {
+                changed = true;
+                moved.push(panel.local_id.clone());
+            }
             let title_wait = self.attention.states.waits_on_title(&panel.local_id);
             if !(title_wait || self.attention.states.from_ledger(&panel.local_id))
                 || !matches!(
@@ -702,7 +706,9 @@ impl HorizonApp {
                     needs_background_wake = true;
                 }
             }
-            if reconcile_panel_screen(&mut self.attention.states, panel, title_wait, title_working, now_millis) {
+            if reconcile_panel_screen(&mut self.attention.states, panel, title_wait, title_working, now_millis)
+                && !title_changed
+            {
                 changed = true;
                 moved.push(panel.local_id.clone());
             }
@@ -728,6 +734,9 @@ impl HorizonApp {
                             .max(Duration::from_millis(50))
                     });
             ctx.request_repaint_after(remaining);
+        }
+        if let Some(wait) = self.attention.states.early_stop_wait(now_millis) {
+            ctx.request_repaint_after(wait);
         }
         if let Some(worker) = &self.attention.worker
             && let Some(confirm_seq) = self.attention.states.begin_fresh_ledger_read()
@@ -957,33 +966,6 @@ impl HorizonApp {
                     });
             });
     }
-}
-
-fn reconcile_panel_screen(
-    states: &mut AttentionBoard,
-    panel: &horizon_core::Panel,
-    title_wait: bool,
-    title_working: bool,
-    now_millis: i64,
-) -> bool {
-    if title_wait {
-        return states.reconcile_title_screen(panel);
-    }
-    let Some(doc) = panel.conversation().current() else {
-        return false;
-    };
-    let observation = TerminalStateObservation {
-        panel_state: derive_agent_state(
-            Some(&doc),
-            horizon_core::AgentProcessLife::Alive,
-            panel.conversation().is_alternate_screen(),
-        ),
-        settled: panel.conversation_is_settled(),
-        terminal_working: panel.agent_status() == horizon_core::AgentStatus::Working,
-        title_working,
-        interrupt_marker: panel.conversation().interrupt_marker(),
-    };
-    states.reconcile_terminal_state(&panel.local_id, observation, now_millis)
 }
 
 #[cfg(test)]

@@ -251,7 +251,7 @@ untrusted input.
   (`BlockedKind::Elicitation`, `None` for unrecognised or mixed prompts, and
   any future kind) stays `NeedsYou`. For `TurnState::Working`, seeing the
   working line disappear and the prompt return is not evidence that work ended:
-  reconciliation clears `Working` only when `extract_interrupt_marker`
+  reconciliation clears `Working` with a marker only when `extract_interrupt_marker`
   positively observed a trailing structural `InterruptMarkerKind`
   (`PromptInterrupted`, `ToolInterrupted`, `StreamInterrupted` or
   `QuestionDeclined`, matched
@@ -267,10 +267,17 @@ untrusted input.
   `ToolInterrupted`, column-0 `∷ ` for
   `StreamInterrupted`, and column-0 muted `● Declined to answer Claude's
   questions:` followed by `  ⎿ ` for `QuestionDeclined`, so ordinary prose
-  mentioning "Interrupted" never matches. Because the fallback only clears
-  toward `Idle` (or `Background`), the worst case of a forged marker paired
-  with a stopped title spinner is a cleared `Working` badge; it can never raise
-  attention, approve a prompt, or alter the ledger. Off-screen hooked `Working`
+  mentioning "Interrupted" never matches. One other sign ends `Working` for
+  Claude Code: the title leaves its spinner directly after an `Esc` that
+  Horizon sent, in a turn that has only its prompt
+  ([the early stop](../../architecture/claude-early-stop.md)). The title is
+  untrusted program output. The time of the `Esc` is a fact of Horizon
+  (`Terminal::lone_escape_at_millis`) that the program cannot set. After either
+  result, two different frames of a title spinner show `Working` again, but only
+  while the ledger itself says `Working`. Because the fallback only clears
+  toward `Idle` (or `Background`), the worst case of a forged marker or title is
+  a cleared or a returned `Working` badge; it can never raise attention, approve
+  a prompt, or alter the ledger. Off-screen hooked `Working`
   or `Blocked` panels run bounded background conversation refreshes (at most
   `MAX_BACKGROUND_RECONCILE_PARSES_PER_POLL = 8` panels per `500` ms poll, only
   when the terminal content generation changed and `title_working` is `false`)
@@ -615,11 +622,12 @@ untrusted input.
   `background_tasks` count so background work stays `Background`). The on-disk
   `WorkStore` ledger keeps the last hook record so untrusted terminal text
   cannot alter restart or suspend decisions. Because the fallback never clears
-  by a timer and requires positive structural interrupt evidence plus a
-  non-spinning title to clear `Working`, an `Elicitation` form, an unrecognised
+  by a timer alone and requires positive interrupt evidence (a structural
+  marker, or the title that answers an `Esc` of Horizon) plus a non-spinning
+  title to clear `Working`, an `Elicitation` form, an unrecognised
   prompt, a question or permission card that the reader never observed open, a
-  streamed prose answer with the prompt visible, or a `Working` turn that emits
-  no interrupt marker stays in its hooked state until a closing hook arrives.
+  streamed prose answer with the prompt visible, or a `Working` turn that gives
+  neither sign stays in its hooked state until a closing hook arrives.
   Conversely, an agent process that deliberately emits a forged muted interrupt
   marker at the tail of its output while stopping its title spinner can only
   clear its own `Working` badge to `Idle`.
