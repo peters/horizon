@@ -4899,6 +4899,21 @@ board for the run before and the run after.
      Result: the `Bash` call shows `cd $(git rev-parse --show-toplevel)` and
      also `cargo test --workspace`. The `Measure` call, which has a name that
      Horizon does not know, is a tool call with its result.
+- **CV-317** Check an expanded call of an MCP tool (`CONV-317`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_marker_paint`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture crates/horizon-conversation/tests/fixtures/claude-2-1-358-mcp-calls-60-columns.txt`.
+     Scroll to the start of the conversation.
+     Result: below `I look at the trails.` there is a tool row with the name
+     `demo - list_trails (MCP)`. The next message is `Three trails are open.`.
+  3. Click the tool row below `I save a long note.`.
+     Result: the argument starts with `region: "north", note: "Mark each` and
+     ends with `before the summer."`. The result has three trails.
+  4. Look at the replies to `[prosebold]`, `[prosemore]`, `[proselist]` and
+     `[prosecode]`.
+     Result: each reply shows the text `demo - list_trails (MCP)(region: "north")`.
+     There is no tool row below these four prompts.
 - **CV-257** Copy selected text that is out of sight (`CONV-257`). Use Linux and
   a test receiver that records its input bytes. Use a synthetic reply of 60
   short paragraphs, and keep the agent at work.

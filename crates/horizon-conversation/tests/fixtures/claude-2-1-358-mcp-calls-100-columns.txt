@@ -1,0 +1,111 @@
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [one][39m
+
+[38;2;255;255;255m[49m●[39m I look at the trails.
+
+[38;2;78;186;101m●[39m [1mdemo - list_trails (MCP)[0m(region: "north", limit: 3)
+[38;2;168;168;168m  ⎿  [39mPine loop, 4 km
+     Lake path, 7 km
+     Ridge way, 12 km
+
+[38;2;255;255;255m●[39m Three trails are open.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mChurned for 0s · done 3:51 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [fail][39m
+
+[38;2;255;255;255m[49m●[39m I try the register.
+
+[38;2;255;107;128m●[39m [1mdemo - broken (MCP)[0m(region: "north")
+[38;2;168;168;168m  ⎿  [38;2;255;107;128mError: The trail register is closed.[39m
+
+[38;2;255;255;255m●[39m The register is closed.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mBrewed for 0s · done 3:51 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [long][39m
+
+[38;2;255;255;255m[49m●[39m I save a long note.
+
+[38;2;78;186;101m●[39m [1mdemo - save_trail (MCP)[0m(region: "north", note: "Mark each bench, each bridge and each sign on the
+  way, and write down which of them need paint before the summer. Mark each bench, each bridge and
+  each sign on the way, and write down which of them need paint before the summer. Mark each bench,
+  each bridge and each sign on the way, and write down which of them need paint before the summer.
+  Mark each bench, each bridge and each sign on the way, and write down which of them need paint
+  before the summer.")
+[38;2;168;168;168m [39m [38;2;168;168;168m⎿[39m [38;2;168;168;168m [39mPine loop, 4 km
+     Lake path, 7 km
+     Ridge way, 12 km
+
+[38;2;255;255;255m●[39m The long note is saved.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCrunched for 0s · done 3:51 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [two][39m
+
+[38;2;255;255;255m[49m●[39m I look at two regions.
+
+[38;2;78;186;101m●[39m [1mdemo - list_trails (MCP)[0m(region: "north")
+[38;2;168;168;168m  ⎿  [39mPine loop, 4 km
+     Lake path, 7 km
+     Ridge way, 12 km
+
+[38;2;78;186;101m●[39m [1mdemo - list_trails (MCP)[0m(region: "south")
+[38;2;168;168;168m  ⎿  [39mPine loop, 4 km
+     Lake path, 7 km
+     Ridge way, 12 km
+
+[38;2;255;255;255m●[39m Both regions are open.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mChurned for 0s · done 3:51 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [none][39m
+
+[38;2;255;255;255m[49m●[39m I list all.
+
+[38;2;78;186;101m●[39m [1mdemo - list_trails (MCP)[0m
+[38;2;168;168;168m  ⎿  [39mPine loop, 4 km
+     Lake path, 7 km
+     Ridge way, 12 km
+
+[38;2;255;255;255m●[39m All trails are open.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mWorked for 0s · done 3:51 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [prosebold][39m
+
+[38;2;255;255;255m[49m●[39m [1mdemo - list_trails (MCP)[0m(region: "north")
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mWorked for 0s · done 3:51 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [prosemore][39m
+
+[38;2;255;255;255m[49m●[39m demo - list_trails (MCP)(region: "north") is the call that lists the trails.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mBaked for 0s · done 3:51 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [proselist][39m
+
+[38;2;255;255;255m[49m●[39m Use these calls:
+
+  - demo - list_trails (MCP)(region: "north")
+  - demo - save_trail (MCP)(region: "north")
+
+  That is all.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCogitated[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m0s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m3:51[39m [38;2;168;168;168mAM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [prosecode][39m
+
+[38;2;255;255;255m[49m●[39m The screen shows this:
+
+  [38;2;177;185;249mdemo - list_trails (MCP)(region: "north")[39m
+    [38;2;177;185;249mPine loop, 4 km[39m
+
+  That is all.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mBaked[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m0s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m3:51[39m [38;2;168;168;168mAM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;255;193;7m⏵⏵[39m [38;2;255;193;7mauto[39m [38;2;255;193;7mmode[39m [38;2;255;193;7mon[38;2;168;168;168m (shift+tab[39m [38;2;168;168;168mto[39m [38;2;168;168;168mcycle)[39m                                                 [38;2;168;168;168m1280[39m [38;2;168;168;168mtokens[39m
