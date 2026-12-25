@@ -82,7 +82,12 @@ random on a slow machine, although the application is correct.
 - The event loop of a terminal can report output after it took an input, although
   the program wrote nothing. When this occurs during a look at the screen, the
   home looks again 50 ms later, which is correct. A test that examines the first
-  look only then finds no answer.
+  look only then finds no answer. One run on the macOS computer of the CI failed at
+  the line that fails with a slow event loop, and with the same result. It is not
+  proven that this was the cause of that run.
+- A test program that ends after 30 seconds can end before its test on a busy
+  computer. One copy of 600 found no terminal. This is the probable cause, but it
+  is not proven.
 - The echo of an input can arrive after a test took the number of the next
   screen. The home then refuses the answer to that screen, which is correct.
 - A home can follow a large burst of output in small parts, when it reads while
@@ -168,15 +173,30 @@ a wakeup from another value that the program shows first.
 - When a test draws each screen itself, call `Terminal::ignore_event_loop_wakes`
   before `sync_handle`. Then only the test counts output, and the first look has a
   fixed result. The test does not see the end of the program or its output. Thus
-  use this call only for a program that writes nothing. Let the program run much
-  longer than the test, because a slow computer can need more than 30 seconds.
+  use this call only for a program that writes nothing, and let the program run
+  much longer than the test, for example 600 seconds. Do not wait longer and do not
+  look a second time in the test: a second look that the home really needs must
+  stay visible.
 - Let a stand-in program answer only the command that it stands for. For each other
   command it writes nothing and ends with the exit status that the real program
   has when it finds no value.
 
 Limits: this rule is for tests only. It does not change when the application
-sends a wakeup. The home still looks again when the terminal reports output during
-a look, also when the program wrote nothing.
+sends a wakeup.
+
+Known limits of the application: a wakeup without output can also occur in a real
+home. The checks with a slow event loop and with a pause, below, show its two
+results in a test home. The effects on a person are from the code. They are not
+measured, and no real case is known.
+
+- When the wakeup comes during a look, the digit for a question or the Enter of a
+  message goes out at the next look, 50 ms later. The home reads the screen again
+  before it writes, and it writes only when no other text went to the program.
+  Thus it types nothing wrong. When too many inputs wait already, the home refuses
+  the digit and types nothing.
+- When the wakeup comes between a prompt from the terminal title and its decision,
+  the home can refuse the decision. It types nothing. It offers the prompt again
+  after it reads the screen again.
 
 ## Verification
 
