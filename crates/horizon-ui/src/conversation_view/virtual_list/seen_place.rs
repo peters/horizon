@@ -111,6 +111,12 @@ impl ConversationView {
             .map(|anchor| anchor.block_id)
     }
 
+    /// Height in points of `block_id` in the last frame.
+    #[cfg(test)]
+    pub(crate) fn block_height_for_test(&self, block_id: BlockId) -> Option<f32> {
+        self.virtual_list.find_slot(block_id).map(|slot| slot.height)
+    }
+
     /// Put `block_id` back at `place` and stop following the tail.
     pub(crate) fn restore_seen_place(&mut self, block_id: BlockId, place: SeenPlace) {
         self.restore_reading_position(block_id, place.part);

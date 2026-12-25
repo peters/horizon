@@ -92,6 +92,16 @@ random on a slow machine, although the application is correct.
 - Before a clone, Horizon asks `git` if the person chose an SSH command. A
   stand-in for `git` that takes each call as a clone gives a wrong answer. It also
   makes a folder with the name of the setting in the source tree.
+- A view that returns to its message after a restart calculates the place again
+  with `f32` values. With a scroll position of about 58,000 points, the message can
+  be some thousandths of a point beside its old place. The saved offset is a whole
+  number of thousandths of the height. When the place is near half a thousandth,
+  the offset changes by one. In 400 runs of
+  `sync_away_view_loads_older_history_again_after_a_home_restart`, 2 failed for
+  this reason: the message moved by 0.001 points, and the offset changed from 922 to
+  923 and from 191 to 192. A person cannot see this movement.
+- A view that returns past the history limit loads many pages. With 100 busy loops
+  on 16 processors, 12 of 100 runs of that test were not complete after 10 seconds.
 
 ## Decision
 
@@ -173,9 +183,26 @@ a wakeup from another value that the program shows first.
 - Let a stand-in program answer only the command that it stands for. For each other
   command it writes nothing and ends with the exit status that the real program
   has when it finds no value.
+- To prove that a view returned to its place, use `assert_same_place`. It requires
+  the same message, the same neighbours, an offset that differs by one at most, and
+  the unrounded place in the tolerance of the application (`is_at_seen_place`, 0.5
+  points). Do not use the difference of one alone: in a tall message it can be more
+  than a point. When a test puts the message at exactly half its height, an exact
+  comparison is correct, because that place is not near a change of the offset.
+- The wait for that return stops after 60 seconds. This only stops a test that hangs.
+- A tolerance for each return can hide a walk: a small movement in the same
+  direction at each restart. Thus one test restarts the home 5 times and compares
+  the last place with the first one. The limit is 0.05 points for all restarts
+  together.
 
 Limits: this rule is for tests only. It does not change when the application
 sends a wakeup.
+
+Limits of the measurement of the place: the numbers are from Linux only, with one
+window size and one scale. In 120 runs of 10 restarts the largest total movement
+was 0.013 points. In 30 runs of 100 restarts it was 0.020 points. The single
+movements were up and down, thus no walk was found. An application that walks less
+than 0.01 points for each restart passes the test of 5 restarts.
 
 Known limits of the application: a wakeup without output can also occur in a real
 home. The checks with a slow event loop and with a pause, below, show its two
@@ -243,3 +270,7 @@ measured, and no real case is known.
 | Normal case, a stand-in for `git` | The tests pass, and `find crates -name 'core.sshCommand*'` finds nothing. | `cargo nextest run -p horizon-core --test sync -- sync_repo_clone_client_e2e` |
 | Failure case, a stand-in that takes each call as a clone: for this check only, remove the line with `= clone ]` from the two scripts | The tests pass, but the `find` command shows the folder `crates/horizon-core/core.sshCommand`. | the same command |
 | Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |
+| Normal case, the same place after 5 restarts of the home | The test passes: the total movement is 0.05 points or less. | `cargo nextest run -p horizon-ui -- sync_away_view_does_not_walk_through_five_home_restarts` |
+| Failure case, a small walk: for this check only, add `0.015 / height` of the message to `place.part` at the start of `restore_seen_place`, and in a second run subtract it | The test fails in both directions. The height at that time is an estimate, thus the message moves about 0.02 points at each restart. | the same command |
+| Normal case, the check of the place itself | The check accepts a rounded offset that differs by one. It refuses a difference of two, another message or neighbour, and a place one point beside the old one. | `cargo nextest run -p horizon-ui -- sync_away_view_place_check` |
+| Failure case, a check that is too weak: for this check only, permit a difference of two, ignore the message, or remove `is_at_seen_place` in `is_same_place` | The test fails each time. | the same command |
