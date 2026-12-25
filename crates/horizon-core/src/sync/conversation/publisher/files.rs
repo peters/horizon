@@ -78,7 +78,8 @@ impl ConversationPublisher {
 
     /// The current document of a panel that an away device reads.
     pub(crate) fn current_document(&self, panel_id: &str) -> Option<Arc<ConversationDocument>> {
-        self.panels.get(panel_id)?.current_doc.clone()
+        let document = self.panels.get(panel_id)?.current_doc.as_ref()?;
+        Some(Arc::clone(document.document()))
     }
 
     /// Handle an inbound `ConversationFileRequest` for a subscribed panel.

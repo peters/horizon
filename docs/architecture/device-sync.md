@@ -3752,7 +3752,7 @@ These alternatives were examined:
   go in parts. It needs a new capability in the home, the hub and each away device.
 - *Another part size.* With parts of 4 KiB, a change of 128 KiB with small blocks
   (1,000 characters) arrived after 61 seconds in place of 85 seconds at 24 kbit/s.
-  On `weak-cell` (120 kbit/s), 480 KiB arrived after 42 seconds in place of 37 seconds.
+  On `weak-cell` (200 kbit/s to the away device), 480 KiB arrived after 42 seconds in place of 37 seconds.
   With blocks of 8 KB and on a good link, the two sizes were equal. The larger size
   makes half as many messages, and each one repeats the status and the queue.
   In an earlier test with 2 runs for each case, parts of 16 KiB and 32 KiB were slower
@@ -3789,7 +3789,8 @@ keeps 4 MiB for a panel without a device. With one complete document for each re
 a few returns removed the revision that the away device had. The home then sent the full
 document again in each session.
 
-**Limits.** One block is not divided. A tool run of 32 KiB still goes in one message.
+**Limits.** One block is not divided. A long tool run is some blocks (decision 52). No
+other kind of block was above 8 KiB in the examined conversations.
 A person on a slow link sees a large change arrive in steps, from the top to the bottom.
 When the link breaks between two parts, an away desktop keeps the document of the last
 part if its view painted it (`SYNC-198`). The rest of the change comes after the return.
@@ -3839,15 +3840,16 @@ round trip to the home. The composer shows **Sending** in that time. A view that
 follows the end stays at the end and has no such wait. When no result comes, the
 unknown state shows after 30 seconds.
 
-### 52. An away device joins a tool run that comes in pieces (`SYNC-205`)
+### 52. A long tool run goes in pieces (`SYNC-205`)
 
 The tool calls of an agent that come directly one after the other are one tool run, and
-a tool run is one block. A change of one call sends all calls of the block again. A run
-of 40 commands has 20 KiB, and it can go 40 times. Decision 50 does not help, because it
+a tool run was one block. A change of one call sent all calls of the block again. A run
+of 40 commands has 20 KiB, and it went 40 times. Decision 50 did not help, because it
 does not divide a block. When a run is some smaller blocks, only the last one goes
 again. But then a person sees some runs in place of one.
 
-**Decision.** A home can send a tool run in pieces, and the away device shows one run.
+**Decision.** The home sends a tool run above 8 KiB in pieces, and the away device shows
+one run.
 
 - A piece is an ordinary `ConversationBlock` with some calls of the run. The first
   piece has the line of the run. Each later piece has the line of the first piece in the
@@ -3871,15 +3873,44 @@ start a loop. No number can remove a call or change a text.
 other, with all calls. An older hub removes the field, and each away device then shows
 the same.
 
-**The order of the two changes.** No home sends pieces with this change. The away devices
-must join the pieces before a home sends them.
+**How the home divides a run.**
 
-**Limits.** An away device keeps two documents for a panel with a joined run, and the
-limit for panels off the screen counts both (`SYNC-197`). Each change of this panel makes
-the joined document again. A panel without a number has no second document.
+- A piece has calls up to the size of one part (`PART_BYTES`, 8 KiB), from the start of
+  the run on. The home does not divide a call.
+- A run of 8 KiB or less stays one block, and its messages have the same bytes as before.
+- The start of each piece stays the same while the run grows. Thus a new call sends only
+  the last piece again.
+- The line of a piece is the line of the run plus the number of calls before the piece.
+  Each call has one row or more, so this line is always before the next block. It is an
+  identity. It is not always the row of the first call of the piece.
+- The pictures of a run are in one block after it, at the line of a call. No piece can
+  start at that line, so the piece before it gets one more call.
+- A run stays one block when the document would have more than 4,096 blocks. A run at the
+  line `0` also stays one block, because the number `0` means no number.
 
-This alternative was examined:
+**The published document has the pieces.** The home makes the pieces and their numbers one
+time for each revision (`PublishedDocument`). The changes, the parts of decision 50 and the
+answer to a return use this document. Thus they name the same blocks as the document of the
+away device. A piece with the same calls goes again when its number changes. The number
+counts in the size of a message, so each message stays in its limit.
 
+**A part of a large change.** A part can end between two pieces of a run. It does not end
+at a line from which the old document and the new document continue a run with different
+pieces. If it did, the away device could show calls of the old run in the new run.
+
+**Limits.** The live document starts at most 2,000 lines above the end. When the first call
+of a run goes above that start, the run gets a new line, and all its pieces go again. The
+run went again at each such step before this decision too.
+
+An away device keeps two documents for a panel with a joined run, and the limit for panels
+off the screen counts both (`SYNC-197`). Each change of this panel makes the joined
+document again. A panel without a number has no second document.
+
+These alternatives were examined:
+
+- *Send only the new calls of a run.* It sends less, but it needs a new message in the
+  home, the hub and each away device. An older device needs the full block, so the home
+  must keep the two methods.
 - *Join tool runs that are neighbours, without a number.* Two different runs can be
   neighbours, for example after 256 calls, and a picture can be between two pieces.
 
@@ -4909,9 +4940,32 @@ Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync_`.
 - With agents, do
   [ONE-INPUT-03](../testing/procedures/sync-publisher-v2.md#one-input-03-messages-from-an-away-desktop).
 
-### An away device joins a tool run that comes in pieces (`SYNC-205`)
+### A long tool run goes in pieces (`SYNC-205`)
 
-Run `cargo nextest run -p horizon-core --lib -E 'test(conversation::tests::run_pieces::)'` and
+For the home, run
+`cargo nextest run -p horizon-core --lib -E 'test(parts::tool_runs::) + test(publisher::pieces::tests::)'`.
+The tests use the real publisher and the real state of an away device.
+
+- Normal case: `sync_a_tool_run_that_grows_sends_only_its_last_piece_again` lets a run grow
+  to 60 calls. Each step sends one piece of about 8 KiB at most, and the view has one run.
+- Small run: `sync_a_tool_run_of_one_piece_keeps_its_messages` compares the bytes with the
+  messages without pieces. `sync_a_run_is_divided_above_the_size_of_one_part` examines the
+  boundary, and `sync_the_size_of_a_call_is_its_size_in_the_message` examines the size.
+- With parts: `sync_a_part_can_end_between_two_pieces_of_a_tool_run`,
+  `sync_no_part_ends_where_a_tool_run_goes_on_with_other_pieces` and
+  `sync_no_part_ends_at_a_block_that_was_a_piece_of_a_tool_run_before`.
+- Pictures: `sync_pictures_of_a_tool_run_stay_after_it_while_later_pieces_come` and
+  `sync_each_piece_stays_between_its_run_and_the_next_block`.
+- A run that changes: `sync_a_tool_run_that_is_replaced_leaves_no_piece`,
+  `sync_a_piece_that_goes_to_another_run_is_sent_again` and
+  `sync_a_tool_run_that_starts_on_an_older_page_stays_one_run`.
+- Limits: `sync_each_message_of_a_long_document_keeps_its_limit_and_its_numbers` and
+  `sync_a_document_that_cannot_have_more_blocks_keeps_its_runs`.
+- Random case: `sync_random_sessions_with_long_tool_runs_show_each_call_one_time` changes
+  runs, texts and pictures at random, with returns. After each message, the document of the
+  away device is correct, and at the end each call is in the view one time.
+
+For the away device, run `cargo nextest run -p horizon-core --lib -E 'test(conversation::tests::run_pieces::)'` and
 `cargo nextest run -p horizon-sync-protocol --test conversation_tool_run_pieces`.
 
 - Normal case: `sync_a_tool_run_in_pieces_is_one_run_in_the_view` has three pieces, a

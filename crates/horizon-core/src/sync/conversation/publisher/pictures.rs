@@ -42,7 +42,7 @@ impl PanelConversationState {
         if self.pictures.is_empty() {
             return;
         }
-        let Some(doc) = self.current_doc.as_deref() else {
+        let Some(doc) = &self.current_doc else {
             return;
         };
         let roots = source.roots_for_document(doc);
@@ -330,7 +330,7 @@ mod tests {
         let mut publisher = ConversationPublisher::default();
         let mut state = PanelConversationState::new(PanelId(1), AgentKind::Claude, 1);
         let stream_epoch = state.stream_epoch;
-        state.current_doc = Some(Arc::new(doc.clone()));
+        state.current_doc = Some(Arc::new(doc.clone()).into());
         state.subscribers.insert(7, SubscriberSendState::default());
         publisher.panels.insert("p1".into(), state);
 
@@ -1172,7 +1172,7 @@ mod tests {
         let mut publisher = ConversationPublisher::default();
         let mut state = PanelConversationState::new(PanelId(1), AgentKind::Agy, 1);
         let stream_epoch = state.stream_epoch;
-        state.current_doc = Some(Arc::new(doc.clone()));
+        state.current_doc = Some(Arc::new(doc.clone()).into());
         state.subscribers.insert(7, SubscriberSendState::default());
         publisher.panels.insert("p1".into(), state);
         let req = ConversationPictureRequest {

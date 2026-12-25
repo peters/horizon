@@ -817,6 +817,13 @@ home`) only when `features.conversation_view` is enabled.
   the change that it holds. It has only blocks that the subscriber already got or
   that go to it in that change, and the list of sent files of the two documents.
   A cursor that names a part does not add an entry when the document is the same.
+- **A long tool run in pieces (`SYNC-205`).** The home divides only its own
+  document, and it takes no number of a run from a subscriber. The pieces have the
+  same calls as the run, in the same order. A document has at most
+  `DocumentLimits::MAX_BLOCKS` (4,096) blocks with its pieces. If it would have more,
+  its runs stay undivided. The number of a piece counts in the size of its message,
+  so the limit of a message (`MAX_CONVERSATION_MESSAGE_BYTES`) stays the same. A
+  subscriber that does not know the number shows more runs, and no other text.
 - **Untrusted subscribes held before the first catalog.** Each
   `ConversationSubscribe` from an away device is untrusted input. Before the
   home publishes its first catalog, `handle_conversation_subscribe` holds valid
