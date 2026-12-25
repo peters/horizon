@@ -81,8 +81,8 @@ fn finish_enter(pair: &mut SyncedAway) {
     pair.away_app.poll_delayed_composer_writes_at(&pair.away_ctx, at);
 }
 
-/// The limit of a wait for news from the home. It only stops a test that hangs. During the wait, the away device can
-/// end the connection of [`slow_link`] and connect again, which takes 6 seconds.
+/// The limit of a wait for news from the home. It only stops a test that hangs. A new connection over [`slow_link`]
+/// already takes 6 seconds.
 pub(super) const HANG_LIMIT: Duration = Duration::from_secs(60);
 
 /// Run both computers until `done`.

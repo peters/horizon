@@ -73,15 +73,7 @@ fn assert_waits_as_one_input(pair: &SyncedAway, inputs: usize) {
 }
 
 /// Send `text`, and take the message before the result of the home. Use [`slow_link`] first.
-///
-/// The device compares the slow connection with the times that it knows. Without a time of this connection, it ends
-/// it 1.5 seconds after the message, and a test that then gives the result finds the device offline.
 fn sent_message(pair: &mut SyncedAway, text: &str) -> OneInputMessage {
-    run_until(pair, "an answer over the slow connection", |pair| {
-        let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
-        let time = subscriber.hub_latency().rtt_p95();
-        time.is_some_and(|time| time >= Duration::from_secs(1))
-    });
     send(pair, text);
     take_message(pair)
 }

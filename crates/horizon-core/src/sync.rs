@@ -860,7 +860,7 @@ pub(crate) fn connect_node_ws(
     hello.capabilities = node_hello_capabilities(video_caps, cfg.enable_conversation_sync);
     (hello.client_software, hello.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
-    let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
+    let (welcome, _) = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 
     let (min_w, max_w) = (Duration::from_millis(50), Duration::from_secs(2));
     let sock = ws.get_ref().tcp();
@@ -869,7 +869,7 @@ pub(crate) fn connect_node_ws(
     Ok((ws, welcome))
 }
 
-type SubWsRes = PubResult<(SyncSocket, Welcome, Option<horizon_netsim::LinkProxy>)>;
+type SubWsRes = PubResult<(SyncSocket, Welcome, Duration, Option<horizon_netsim::LinkProxy>)>;
 type OutTok = Option<Zeroizing<String>>;
 pub(crate) fn connect_sub_ws(
     cfg: &mut SyncSubscriberConfig,
@@ -916,11 +916,11 @@ pub(crate) fn connect_sub_ws(
     (h.client_software, h.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
     (h.client_instance, h.connect_number) = (opts.client_instance.into(), opts.connect_number);
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
-    let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
+    let (welcome, welcome_after) = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
     let (ms, sock) = (Duration::from_millis, ws.get_ref().tcp());
     let _ = sock.set_read_timeout(Some(cfg.poll_interval.clamp(ms(5), ms(25))));
     let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(ms(50), ms(2_000))));
-    Ok((ws, welcome, sim_proxy))
+    Ok((ws, welcome, welcome_after, sim_proxy))
 }
 
 fn set_ws_hdr(req: &mut tungstenite::http::Request<()>, k: &'static str, v: &str, sec: bool) -> PubResult<()> {
@@ -945,15 +945,15 @@ fn map_ws_handshake_error(err: ws_poll::HandshakeError) -> SyncPublisherError {
     }
 }
 
-fn await_welcome(ws: &mut SyncSocket, timeout: Duration, role: DeviceRole) -> PubResult<Welcome> {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
+fn await_welcome(ws: &mut SyncSocket, timeout: Duration, role: DeviceRole) -> PubResult<(Welcome, Duration)> {
+    let asked_at = Instant::now();
+    while asked_at.elapsed() < timeout {
         match ws.read() {
             Ok(Message::Binary(bytes)) => match decode_and_sanitize_envelope(&bytes)?.payload {
                 Some(EnvelopePayload::Welcome(w)) => {
                     let ok = w.protocol_version == PROTOCOL_VERSION && w.role == role as i32;
                     return ok
-                        .then_some(w)
+                        .then_some((w, asked_at.elapsed()))
                         .ok_or_else(|| SyncPublisherError::Handshake("incompatible Welcome".into()));
                 }
                 Some(EnvelopePayload::Error(e)) => {
