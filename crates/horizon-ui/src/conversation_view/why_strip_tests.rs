@@ -584,16 +584,35 @@ fn remote_summary_cache_reuses_arc_until_revision_or_epoch_changes() {
     let mut state = WhyStripState::default();
     let (mut doc, _) = sample_doc_and_summary();
 
-    let first = state.resolve_remote_summary("node-a", "panel-1", 1, &doc, false);
-    let second = state.resolve_remote_summary("node-a", "panel-1", 1, &doc, false);
+    let first = state.resolve_remote_summary("node-a", "panel-1", 1, &doc, None, false);
+    let second = state.resolve_remote_summary("node-a", "panel-1", 1, &doc, None, false);
     assert!(Arc::ptr_eq(&first, &second), "steady frame must reuse cached Arc");
 
     doc.revision = 2;
-    let third = state.resolve_remote_summary("node-a", "panel-1", 1, &doc, false);
+    let third = state.resolve_remote_summary("node-a", "panel-1", 1, &doc, None, false);
     assert!(!Arc::ptr_eq(&second, &third), "revision change must recompute");
 
-    let fourth = state.resolve_remote_summary("node-a", "panel-1", 2, &doc, false);
+    let fourth = state.resolve_remote_summary("node-a", "panel-1", 2, &doc, None, false);
     assert!(!Arc::ptr_eq(&third, &fourth), "stream_epoch change must recompute");
+
+    // A page that joins above the tail keeps the revision. The tail has a message, so the page adds nothing.
+    let mut joined = doc.clone();
+    let newest = joined
+        .blocks
+        .iter()
+        .rposition(|block| matches!(block.body, BlockBody::Person(_)));
+    doc.blocks.drain(..newest.expect("message"));
+    let tail_only = state.resolve_remote_summary("node-a", "panel-1", 2, &doc, None, false);
+    let with_page = state.resolve_remote_summary("node-a", "panel-1", 2, &doc, Some(&joined), false);
+    assert_eq!(with_page, tail_only, "the tail wins over the pages above it");
+
+    // Without a message in the tail, the page brings it, and takes it away again.
+    doc.blocks.clear();
+    (doc.revision, joined.revision) = (3, 3);
+    let from_page = state.resolve_remote_summary("node-a", "panel-1", 2, &doc, Some(&joined), false);
+    assert_eq!(from_page.newest(), fourth.newest());
+    let released = state.resolve_remote_summary("node-a", "panel-1", 2, &doc, None, false);
+    assert!(released.is_empty(), "a released page must recompute");
 }
 
 #[test]

@@ -1002,10 +1002,15 @@ and the panel ID are untrusted.
   shows `Goal`, `Now`, and `Result` lines in hover tooltips. The subscriber
   draws these strings only as plain egui text and never passes them to a shell
   or child command.
-- **The away desktop ignores the agent why.** `PanelSummary.agent_why`
-  (field `39`) reaches the desktop subscriber after protocol validation. The
-  desktop subscriber does not show it and never passes it to a shell or child
-  command.
+- **The agent why renders as plain text only.** `PanelSummary.agent_why`
+  (field `39`) reaches the desktop subscriber after protocol validation, which
+  sanitizes and limits it. `RemoteMirrorState::from_summary` converts it. The
+  why strip shows it only when the conversation document of the panel has no
+  message of the person and has older rows above it (`CONV-314`). The
+  subscriber draws it as plain egui text and never passes it to a shell or
+  child command. It carries no line number, so it cannot make the view jump.
+  The change does not prove that the text is current: a home can send an old
+  message.
 - **Mirrored prompt details render as plain text only.**
   `RemoteMirrorState::from_summary` copies the sanitized `prompt_detail`,
   `prompt_tool`, and `prompt_harmless` fields from `BoardSummary` panels. The

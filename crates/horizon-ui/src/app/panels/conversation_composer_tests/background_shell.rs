@@ -57,7 +57,7 @@ fn spawn_home_claude_panel(home_tmp: &tempfile::TempDir, home_ctx: &egui::Contex
         cols: 120,
         cell_width: 8,
         cell_height: 16,
-        scrollback_limit: 2_000,
+        scrollback_limit: 4_000,
         window_id: 1,
         replay_bytes: Vec::new(),
         env: std::collections::HashMap::new(),

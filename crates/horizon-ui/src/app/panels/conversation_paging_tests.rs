@@ -30,6 +30,7 @@ use super::conversation_paging::{drive_conversation_paging_post_show, history_ex
 use crate::conversation_view::{ConversationViewOutput, HistoryExtentInput};
 
 mod reflow;
+mod why_link;
 
 pub(super) const VIEWPORT: [f32; 2] = [1280.0, 820.0];
 

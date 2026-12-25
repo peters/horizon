@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{Color32, CornerRadius, CursorIcon, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
+use horizon_conversation::WhySummary;
+use horizon_core::agent_work::sync_why::summary_from_agent_why;
 use horizon_core::agent_work::{AgentBrief, AgentModelInUse, BlockedCause};
 use horizon_core::sync::{SyncDeviceRole, SyncPanelSummary, SyncPromptAction};
 use horizon_core::{Attention, Config, PanelId, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION};
@@ -52,6 +54,8 @@ pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) context: Option<ContextReadout>,
     /// Last known model and effort that the home published for this panel.
     pub(in crate::app) model_in_use: Option<AgentModelInUse>,
+    /// Why the agent runs, for a document without a message of the person (`None` when the home names no message).
+    pub(in crate::app) why: Option<Arc<WhySummary>>,
 }
 
 impl RemoteMirrorState {
@@ -107,6 +111,7 @@ impl RemoteMirrorState {
                 model: ps.agent_model.clone(),
                 effort: ps.agent_effort.clone(),
             }),
+            why: ps.agent_why.as_ref().and_then(summary_from_agent_why).map(Arc::new),
         }
     }
 

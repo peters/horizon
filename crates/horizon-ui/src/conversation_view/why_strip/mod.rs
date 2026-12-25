@@ -233,15 +233,10 @@ struct CachedRemoteWhy {
     remote_panel_id: String,
     stream_epoch: u64,
     doc_revision: u64,
+    /// An older page joins the document without a new revision.
+    first_block: Option<BlockId>,
     agent_active: bool,
     summary: Arc<WhySummary>,
-}
-
-struct LoadedMaskCache {
-    doc_revision: u64,
-    stream_epoch: u64,
-    summary: Arc<WhySummary>,
-    mask: u16,
 }
 
 /// Stateful UI controller, remote summary cache, and cached text layouts for
@@ -250,7 +245,6 @@ struct LoadedMaskCache {
 pub struct WhyStripState {
     open: bool,
     remote_cache: Option<CachedRemoteWhy>,
-    loaded_mask_cache: Option<LoadedMaskCache>,
     started_with_cache: StartedWithGoalCache,
     strip_cache: Option<StripLayoutCache>,
     sheet_cache: Option<SheetLayoutCache>,
@@ -266,6 +260,12 @@ pub struct WhyStripState {
     strip_probe: StripPaintProbe,
     #[cfg(test)]
     sheet_probe: SheetPaintProbe,
+}
+
+fn loaded_mask(summary: &WhySummary, is_block_loaded: &impl Fn(BlockId) -> bool) -> u16 {
+    let asks = summary.asks.iter().take(16).enumerate();
+    asks.filter(|(_, ask)| is_block_loaded(ask.block))
+        .fold(0, |mask, (idx, _)| mask | 1 << idx)
 }
 
 impl WhyStripState {
@@ -315,31 +315,42 @@ impl WhyStripState {
     }
 
     /// Resolve a cached [`WhySummary`] for a remote synced document, recomputing
-    /// only when `(node_id, remote_panel_id, stream_epoch, doc.revision, agent_active)`
-    /// changes, never per frame (C1).
+    /// only when `(node_id, remote_panel_id, stream_epoch, tail.revision, agent_active)`
+    /// or the first block changes, never per frame (C1).
+    ///
+    /// `joined` is `tail` with older pages above it and no gap. It is read only when `tail` has no message, so a
+    /// reply that streams does not make each revision read the loaded pages.
     pub fn resolve_remote_summary(
         &mut self,
         node_id: &str,
         remote_panel_id: &str,
         stream_epoch: u64,
-        doc: &ConversationDocument,
+        tail: &ConversationDocument,
+        joined: Option<&ConversationDocument>,
         agent_active: bool,
     ) -> Arc<WhySummary> {
+        let first_block = joined.unwrap_or(tail).blocks.first().map(|block| block.id);
         if let Some(cached) = &self.remote_cache
             && cached.stream_epoch == stream_epoch
-            && cached.doc_revision == doc.revision
+            && cached.doc_revision == tail.revision
+            && cached.first_block == first_block
             && cached.agent_active == agent_active
             && cached.node_id == node_id
             && cached.remote_panel_id == remote_panel_id
         {
             return Arc::clone(&cached.summary);
         }
-        let summary = Arc::new(derive_why_summary(doc, agent_active));
+        let mut summary = derive_why_summary(tail, agent_active);
+        if let Some(joined) = joined.filter(|_| summary.is_empty()) {
+            summary = derive_why_summary(joined, agent_active);
+        }
+        let summary = Arc::new(summary);
         self.remote_cache = Some(CachedRemoteWhy {
             node_id: node_id.to_owned(),
             remote_panel_id: remote_panel_id.to_owned(),
             stream_epoch,
-            doc_revision: doc.revision,
+            doc_revision: tail.revision,
+            first_block,
             agent_active,
             summary: Arc::clone(&summary),
         });
@@ -514,8 +525,8 @@ impl WhyStripState {
             }
             return;
         }
-        let loaded_mask =
-            self.resolve_loaded_mask(input.summary, input.doc_revision, input.stream_epoch, is_block_loaded);
+        // Not cached: an older page joins and leaves the document without a new revision.
+        let loaded_mask = loaded_mask(input.summary, is_block_loaded);
         let (sanitized_goal, goal_fingerprint) = self.started_with_cache.sync(started_with);
         ensure_sheet_layout_cache(
             ui,
@@ -647,35 +658,6 @@ impl WhyStripState {
         let desired = self.sheet_cache.as_ref().map_or(0.0, |c| c.content_height + 1.0);
         let height = desired.min(max_by_ratio).min(max_by_body).max(0.0);
         Rect::from_min_size(pos2(strip_rect.min.x, top), vec2(strip_rect.width(), height))
-    }
-
-    fn resolve_loaded_mask(
-        &mut self,
-        summary: &Arc<WhySummary>,
-        doc_revision: u64,
-        stream_epoch: u64,
-        is_block_loaded: &impl Fn(BlockId) -> bool,
-    ) -> u16 {
-        if let Some(cached) = &self.loaded_mask_cache
-            && cached.doc_revision == doc_revision
-            && cached.stream_epoch == stream_epoch
-            && summary_matches(&cached.summary, summary)
-        {
-            return cached.mask;
-        }
-        let mut mask = 0u16;
-        for (idx, ask) in summary.asks.iter().take(16).enumerate() {
-            if is_block_loaded(ask.block) {
-                mask |= 1u16 << idx;
-            }
-        }
-        self.loaded_mask_cache = Some(LoadedMaskCache {
-            doc_revision,
-            stream_epoch,
-            summary: Arc::clone(summary),
-            mask,
-        });
-        mask
     }
 
     fn ensure_strip_layout(&mut self, ui: &Ui, p: &StripLayoutParams<'_>) {

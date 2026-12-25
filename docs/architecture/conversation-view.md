@@ -2912,11 +2912,66 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     replace them. A mirrored panel makes the strip from its own document, which
     can hold less than the document of the home. It does not know the start
     banner, so it can show a message of an older session until the next message.
+    `CONV-314` gives the strip of a mirrored panel whose document has no
+    message.
   - Verification: `why::memory::tests` (rules and limits),
     `conversation::tests::why_long_turn` (a terminal with 2,400 lines of tool
     calls, a new session, `/clear`, `/resume`, a terminal restart and a
     compaction) and
     `CV-291`.
+- **An away panel takes the summary of the home in a long turn
+  (`app/panels/conversation_why.rs`, `CONV-314`).** The home sends only the
+  tail of the conversation. In a long turn the message of the person is above
+  that tail. The strip of the away panel then went away in the middle of the
+  turn, although the home still had the message in its catalog (`SYNC-169`).
+  - **Rule.** When the document of an away panel has no message of the person,
+    the strip shows the value of the catalog. `summary_from_agent_why` makes a
+    `WhySummary` from it, and `RemoteMirrorState` keeps that summary. The
+    document wins when it has a message, because it is newer and has the lines
+    of its messages. There is no new wire field and no second memory on the
+    away device.
+  - The strip reads the tail first. It reads the loaded older pages only when
+    the tail has no message, and the catalog only when the pages have none.
+    Thus a reply that streams does not make the strip read all the pages again
+    while the tail has a message. A page joins without a new revision, so the
+    cache of the summary also has the first block in its key. When a hole is
+    between the pages and the tail, the strip does not read the pages, because
+    the newest message can be in the hole.
+  - The strip reads the pages only when the catalog has a value. Otherwise the
+    strip is not there before the page joins. A page that added it would move
+    the text by the 34 points of the strip while the person reads (`CONV-170`).
+  - A tail with no older rows above it is the start of a session. The value of
+    the catalog can then be from the session before `/clear` or before a new
+    agent, so the strip does not show it.
+  - The rule is also for a held document during a break of the link. The strip
+    has a height of 34 points. If it went away at the break, the question card
+    below it would move two times (`CONV-111`).
+  - A message from the catalog has no line in the document. Its block number is
+    in no document, so the sheet has no **Go to the message** for it, and a
+    click on its rows does nothing. A message has the link when it is in the
+    document that the view paints. This includes the loaded older pages, also
+    in a local panel.
+  - Limits: the catalog has at most two messages. An open question is not in
+    the catalog, so the strip shows the plan and not the question, and the
+    question card shows the question. The value can be 10 seconds old. A new
+    message that leaves the tail in that time shows only after the next value.
+    A home that restarts into a long tail can show its old value for that time.
+  - Verification: `sync_away_why_strip_stays_when_the_message_leaves_the_tail_of_a_long_turn`
+    (the strip, and a new message that wins),
+    `sync_away_why_strip_keeps_its_text_and_place_when_a_page_joins_and_leaves`
+    (each frame of the join, the link, and the release of the page),
+    `sync_away_the_first_page_joins_directly_above_a_tail_that_the_wheel_moved_out_of_view`
+    (a home that names no message),
+    `sync_away_why_strip_does_not_go_back_to_a_message_above_a_gap`,
+    `local_why_sheet_goes_to_a_message_in_a_loaded_older_page`,
+    `remote_summary_cache_reuses_arc_until_revision_or_epoch_changes`
+    (the order of the tail and the pages),
+    `sync_away_why_sheet_of_a_long_turn_has_no_link_and_a_click_does_nothing`,
+    `sync_away_why_strip_does_not_show_an_old_message_in_a_new_session`,
+    `sync_away_question_card_keeps_its_place_through_a_break_in_a_long_turn`
+    (each frame of a break of the link and of a home that goes offline),
+    `a_wire_message_without_a_request_or_a_lane_state_gives_no_summary_or_no_lane`
+    and `CV-314`.
 - **A home without a window keeps the summary while an agent writes much
   (`grid_copy.rs`, `app/sync/agent_why.rs`, `CONV-306`).** One read copies at
   most 100,000 cells below the terminal lock, so a wide panel gives few rows

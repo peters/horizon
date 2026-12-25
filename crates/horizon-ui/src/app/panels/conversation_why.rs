@@ -128,6 +128,19 @@ impl HorizonApp {
                 &remote_panel_id,
             )
         {
+            // In a long turn the message is above the tail, and the home names it. A tail with no rows above it is
+            // a new session, and the catalog can still name the old one.
+            let named = display.snapshot.as_ref().and_then(|snap| {
+                let omits_older = snap.has_more_above || snap.history_document.is_some();
+                let remote = self.sync.remote_state(panel_id).filter(|_| omits_older);
+                remote.and_then(|remote| remote.why.clone())
+            });
+            // Pages with a gap below them can miss the newest message, so only pages that join the tail count.
+            // Without `named` the strip is not there, and a page that joins must not add it and move the text.
+            let joined = display.snapshot.as_ref().filter(|_| named.is_some()).and_then(|snap| {
+                let document = snap.history_document.as_ref();
+                document.filter(|_| snap.history_gap_start.is_none()).map(Arc::clone)
+            });
             let remote_doc = display.snapshot.and_then(|snap| match snap.status {
                 RemoteConversationStatus::Document(doc) => Some(PreparedRemoteDoc {
                     doc,
@@ -150,9 +163,15 @@ impl HorizonApp {
                     &remote_panel_id,
                     prepared.stream_epoch,
                     &prepared.doc,
+                    joined.as_deref(),
                     agent_active,
                 );
-                (!resolved.is_empty()).then_some(resolved)
+                if resolved.is_empty() {
+                    // A held document keeps the strip too, so that a break of the link does not move the rows.
+                    named
+                } else {
+                    Some(resolved)
+                }
             });
             // The body may see a new connection before it paints. Never pass a
             // disconnected tail to that connection as a live composer document.
