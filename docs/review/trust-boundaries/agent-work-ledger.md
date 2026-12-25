@@ -136,8 +136,10 @@ untrusted input.
   else.** No hook event tells that a person answered.
   `AttentionBoard::observe_open_prompt`
   (`crates/horizon-core/src/attention/open_prompt.rs`) shows `Working` only
-  after a settled read showed the menu of this request and later settled reads
-  showed work without a menu for 400 ms. A screen without the menu, an old screen
+  after a settled read showed the menu of this request, an input went to the
+  program, and later reads showed work without a menu for 400 ms. A later read
+  is evidence for the moment when it started, also when newer output followed it.
+  A screen without the menu, work without an input, a read from before the request
   or a title that already turned at the menu changes nothing. The overlay does
   not change the ledger, and the next hook event or a menu on the screen replaces
   it. The terminal text is untrusted: a program that draws a false menu and then

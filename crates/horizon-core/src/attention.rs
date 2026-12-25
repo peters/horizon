@@ -20,6 +20,7 @@ use horizon_conversation::{InterruptMarker, InterruptMarkerKind, PermissionPromp
 
 use self::early_stop::EarlyStop;
 use self::open_prompt::OpenPrompt;
+pub use self::open_prompt::ScreenEvidence;
 use self::outcome::{LedgerOutcome, ledger_outcome};
 pub use self::title_source::TitlePermission;
 use self::title_source::TitleSource;

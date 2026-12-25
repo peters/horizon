@@ -1,5 +1,7 @@
 //! The frames that a quiet window asks for while a permission prompt is open. The clock and the frames belong to the
 //! test: a frame comes only at the time of the test, or directly after a read that asked for one.
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -12,6 +14,7 @@ use crate::app::HorizonApp;
 use crate::app::test_support::{isolate_startup_background_workers_keeping_attention, test_app};
 
 const LIMIT: Duration = Duration::from_secs(20);
+const MINUTE: Duration = Duration::from_secs(60);
 const AGENT: PanelId = PanelId(1);
 const PROMPT: &str =
     include_str!("../../../../horizon-conversation/tests/fixtures/claude-2-1-355-command-60-columns.txt");
@@ -22,7 +25,10 @@ const WORK: &str = "● Bash(make tide)\r\n  ⎿  Running…\r\n\r\n\
 struct Rig {
     app: HorizonApp,
     ctx: egui::Context,
+    /// The delays that the frames of the test asked for.
     asked: Arc<Mutex<Vec<Duration>>>,
+    /// How many times the end of a read asked for a frame, on the thread of the worker.
+    ended: Arc<AtomicUsize>,
     local: String,
     clock: Instant,
     clock_millis: i64,
@@ -40,16 +46,15 @@ impl Rig {
         let local = panel.local_id.clone();
         app.board.panels.push(panel);
 
-        let store = WorkStore::new(app.session_store.home().root());
-        store
+        WorkStore::new(app.session_store.home().root())
             .register_owner(&local, PanelKind::Claude, "owner", Some("s1"), directory.path())
             .expect("owner");
-        let transcript = directory.path().join("transcript.jsonl");
-        std::fs::write(&transcript, "{}\n").expect("transcript");
+        std::fs::write(directory.path().join("transcript.jsonl"), "{}\n").expect("transcript");
         let ctx = egui::Context::default();
         let mut rig = Self {
             app,
             asked: Arc::default(),
+            ended: Arc::default(),
             local,
             clock: Instant::now(),
             clock_millis: current_unix_millis(),
@@ -57,29 +62,17 @@ impl Rig {
             ctx,
         };
         rig.show("◐ Ready", WORK);
-        for (at, name, tool) in [
-            (1_000, "UserPromptSubmit", None),
-            (1_010, "PreToolUse", Some("one")),
-            (1_020, "PermissionRequest", None),
-        ] {
-            let input: HookInput = serde_json::from_value(serde_json::json!({
-                "session_id": "s1", "prompt_id": "p1", "hook_event_name": name, "tool_use_id": tool,
-                "tool_name": "Bash", "tool_input": {"command": "make tide"}, "cwd": rig.directory.path(),
-                "transcript_path": transcript,
-            }))
-            .expect("hook");
-            store
-                .apply_hook(&rig.local, PanelKind::Claude, "owner", &input, at)
-                .expect("hook");
-        }
-        let started = Instant::now();
-        while rig.attention() != Attention::NeedsYou {
-            assert!(started.elapsed() < LIMIT, "the hook event never came");
-            rig.app.refresh_attention(&rig.ctx);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let asked = Arc::clone(&rig.asked);
+        rig.hook(1_000, "UserPromptSubmit", None);
+        rig.hook(1_010, "PreToolUse", Some("one"));
+        rig.hook(1_020, "PermissionRequest", None);
+        rig.wait_for(Attention::NeedsYou);
+        let (asked, ended) = (Arc::clone(&rig.asked), Arc::clone(&rig.ended));
+        let test_thread = std::thread::current().id();
         rig.ctx.set_repaint_observer(move |info| {
+            if std::thread::current().id() != test_thread {
+                ended.fetch_add(1, Ordering::AcqRel);
+                return;
+            }
             asked.lock().unwrap_or_else(PoisonError::into_inner).push(info.delay);
         });
         // Later than each real time above, so that no limit of an earlier read is left.
@@ -96,6 +89,28 @@ impl Rig {
         rig.settle();
         assert!(rig.notes_menu());
         rig
+    }
+
+    fn hook(&self, at: i64, name: &str, tool: Option<&str>) {
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": "s1", "prompt_id": "p1", "hook_event_name": name, "tool_use_id": tool,
+            "tool_name": "Bash", "tool_input": {"command": "make tide"}, "cwd": self.directory.path(),
+            "transcript_path": self.directory.path().join("transcript.jsonl"),
+        }))
+        .expect("hook");
+        WorkStore::new(self.app.session_store.home().root())
+            .apply_hook(&self.local, PanelKind::Claude, "owner", &input, at)
+            .expect("hook");
+    }
+
+    /// Waits for the worker that reads the hook events.
+    fn wait_for(&mut self, attention: Attention) {
+        let started = Instant::now();
+        while self.attention() != attention {
+            assert!(started.elapsed() < LIMIT, "the hook event never came");
+            self.app.refresh_attention(&self.ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn attention(&self) -> Attention {
@@ -144,11 +159,71 @@ impl Rig {
         std::mem::take(&mut *self.asked.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// One input of the person that goes to the program.
+    fn key(&mut self, bytes: &[u8]) {
+        self.panel().terminal().expect("terminal").note_static_input(bytes);
+    }
+
+    /// One frame each `step` for `length`, or until `Needs you` ends. `before` writes output directly before each frame.
+    /// `after` writes output after each frame and before its read ends, so no read is ever the newest output.
+    fn busy_frames(
+        &mut self,
+        step: Duration,
+        length: Duration,
+        mut before: impl FnMut(&mut Self, u32),
+        mut after: impl FnMut(&mut Self, u32),
+    ) -> Duration {
+        let mut elapsed = Duration::ZERO;
+        let mut count = 0;
+        while elapsed < length && self.attention() == Attention::NeedsYou {
+            count += 1;
+            before(self, count);
+            self.frame(step);
+            elapsed += step;
+            after(self, count);
+            if self.reads_end() {
+                assert!(
+                    !self.panel().conversation_is_settled(),
+                    "newer output follows each read"
+                );
+                self.frame(Duration::ZERO);
+            }
+        }
+        elapsed
+    }
+
+    /// How many reads start, and how many frames they ask for, in 30 s with a frame each 100 ms.
+    fn reads_in_30_s(&mut self, mut output: impl FnMut(&mut Self, u32)) -> (usize, usize) {
+        let mut reads: HashSet<_> = self.last_read().into_iter().collect();
+        let mut frames = 0;
+        for count in 0..300 {
+            output(self, count);
+            self.frame(Duration::from_millis(100));
+            if self.reads_end() {
+                frames += 1;
+                self.frame(Duration::ZERO);
+            }
+            let _ = self.panel().conversation_mut().poll();
+            reads.extend(self.last_read());
+        }
+        (reads.len() - 1, frames)
+    }
+
+    fn last_read(&mut self) -> Option<Instant> {
+        let read = self.panel().conversation().screen_read()?;
+        Some(read.started_at)
+    }
+
+    /// The next step of a title that spins.
+    fn spin(&mut self, count: u32) {
+        let mark = if count.is_multiple_of(2) { '◑' } else { '◐' };
+        self.title(&format!("{mark} Ready"));
+    }
+
     /// Lets the worker end its reads. Answers whether that asked for a frame now.
     fn reads_end(&self) -> bool {
-        self.take_asked();
         assert!(self.app.conversation_worker.wait_until_idle(LIMIT));
-        self.take_asked().contains(&Duration::ZERO)
+        self.ended.swap(0, Ordering::AcqRel) > 0
     }
 
     /// Frames without new output until the last read is used.
@@ -158,13 +233,14 @@ impl Rig {
             assert!(self.app.conversation_worker.wait_until_idle(LIMIT));
         }
         assert!(self.panel().conversation_is_settled());
-        self.take_asked();
+        self.reads_end();
     }
 }
 
 #[test]
 fn a_title_that_changes_before_each_frame_does_not_keep_an_answered_prompt_open() {
     let mut rig = Rig::with_noted_prompt();
+    rig.key(b"1");
     rig.show("◐ Ready", WORK);
     let step = Duration::from_millis(100);
     let mut elapsed = Duration::ZERO;
@@ -181,6 +257,48 @@ fn a_title_that_changes_before_each_frame_does_not_keep_an_answered_prompt_open(
         }
     }
     assert_eq!(rig.attention(), Attention::Working);
+}
+
+#[test]
+fn an_answered_prompt_closes_while_newer_output_follows_each_read() {
+    for step in [80, 90, 100] {
+        let mut rig = Rig::with_noted_prompt();
+        rig.key(b"1");
+        rig.show("◐ Ready", WORK);
+        let elapsed = rig.busy_frames(Duration::from_millis(step), LIMIT, |_, _| {}, Rig::spin);
+        assert_eq!(rig.attention(), Attention::Working, "output each {step} ms");
+        assert!(
+            elapsed <= Duration::from_millis(1_500),
+            "{elapsed:?} with output each {step} ms"
+        );
+    }
+}
+
+#[test]
+fn an_open_prompt_stays_for_a_minute_while_newer_output_follows_each_read() {
+    for key in [None, Some(b"\x1b[B")] {
+        let mut rig = Rig::with_noted_prompt();
+        if let Some(key) = key {
+            rig.key(key);
+        }
+        rig.busy_frames(Duration::from_millis(100), MINUTE, |_, _| {}, Rig::spin);
+        assert_eq!(rig.attention(), Attention::NeedsYou, "{key:?}");
+        assert_eq!(rig.app.attention.board().prompt_number(&rig.local), 1, "{key:?}");
+    }
+}
+
+#[test]
+fn an_open_prompt_stays_when_each_read_finds_its_menu_half_painted() {
+    let mut rig = Rig::with_noted_prompt();
+    // The frame starts its read between the two halves. The menu is back before the read ends.
+    rig.busy_frames(
+        Duration::from_millis(100),
+        MINUTE,
+        |rig, _| rig.show("◐ Ready", WORK),
+        |rig, _| rig.show_prompt(),
+    );
+    assert_eq!(rig.attention(), Attention::NeedsYou);
+    assert_eq!(rig.app.attention.board().prompt_number(&rig.local), 1);
 }
 
 #[test]
@@ -239,4 +357,32 @@ fn a_quiet_panel_with_an_open_prompt_asks_for_no_frame() {
         assert!(!rig.reads_end());
     }
     assert_eq!(rig.attention(), Attention::NeedsYou);
+}
+
+#[test]
+fn an_open_prompt_needs_at_most_two_reads_each_second() {
+    let mut rig = Rig::with_noted_prompt();
+    assert_eq!(rig.reads_in_30_s(|_, _| {}), (0, 0), "a quiet screen");
+    // The title blinks each half second.
+    let blinks = rig.reads_in_30_s(|rig, count| {
+        if count % 5 == 0 {
+            rig.title(if count % 10 == 0 { "✳ Ready" } else { "Ready" });
+        }
+    });
+    assert_eq!(blinks, (60, 60));
+    assert_eq!(rig.reads_in_30_s(Rig::spin), (60, 60));
+    assert_eq!(rig.attention(), Attention::NeedsYou);
+}
+
+#[test]
+fn a_panel_without_a_permission_is_not_read_more_often() {
+    let mut rig = Rig::with_noted_prompt();
+    rig.hook(1_030, "PostToolUse", Some("one"));
+    rig.wait_for(Attention::Working);
+    rig.show("✳ Ready", WORK);
+    rig.settle();
+    let (reads, _) = rig.reads_in_30_s(|rig, count| rig.show("✳ Ready", &format!("{WORK}{count}")));
+    assert_eq!(reads, 60);
+    // A title that spins says enough.
+    assert_eq!(rig.reads_in_30_s(Rig::spin), (0, 0));
 }

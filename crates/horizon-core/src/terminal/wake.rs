@@ -214,6 +214,11 @@ impl super::Terminal {
         self.output_wake.lone_escape_at_millis()
     }
 
+    /// How many inputs of a person or a program went to the process, from this device and from an away device.
+    pub(crate) fn input_count(&self) -> u64 {
+        self.output_wake.input_count()
+    }
+
     /// Ask for one frame on the first event until the next read. Also
     /// covers an event queued after the read that started this frame.
     pub fn wake_on_next_visible_output(&self, wake: &OutputWake) {

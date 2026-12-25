@@ -18,15 +18,31 @@ device could not see that another request was open.
 1. **The live screen ends the wait after an approval.** The panel shows
    **Working** when all these conditions are true:
    - The wait comes from a permission request.
-   - A current read of the screen showed the menu of this request.
+   - A read of the screen showed the menu of this request. No newer output came
+     before Horizon used this read.
+   - An input went to the program after that read.
    - Later reads show no menu, and they show a sign of work.
    - The sign of work stays for at least 400 ms.
 
-   A read counts only when the reader has no newer terminal output to read. At
-   the first sign of work, Horizon asks for a new look after the 400 ms. Thus a
-   screen without more output also ends the wait.
    Reason: a request that nobody answered must not disappear. A screen without
    the menu is not sufficient, because another view can cover an open prompt.
+
+   A read is evidence for the moment when it started, also when newer output
+   followed it. With no newer output, the read is evidence for the present
+   moment. Reason: Claude Code writes about 12 times each second while a command
+   runs. A rule that uses only the newest output then loses most reads. The
+   prompt closed late or never.
+
+   A read with newer output can show a menu that the program painted in part.
+   Thus an input is necessary. Only an input closes a menu, so without one the
+   screen of work is a menu that the program paints again. An input that leaves
+   the menu open for more than 2 seconds was not the answer, and it does not
+   count later. Inputs from this device, from an away device and from a tool
+   count. Focus reports, pointer motion and replies of the terminal do not count.
+
+   A read that shows a menu starts the count of the 400 ms again. At the first
+   sign of work, Horizon asks for a new look after the 400 ms. Thus a screen
+   without more output also ends the wait.
 2. **There are two signs of work.** One is the working row on the screen. The
    other is a title that spins. The title counts only when it stood still while
    the menu was open. Reason: a long list of tasks can push the working row away,
@@ -51,12 +67,13 @@ device could not see that another request was open.
    applies also when the read found no change. Reason: a title that spins is new
    terminal output, but it changes nothing in the document. A quiet window
    without this frame looks again only after the title changed again. The read is
-   then old, and the prompt does not close.
+   then old, and it cannot show the menu of a new request.
 8. **A read that cannot start gets a time for the next try.** The interval
    between two reads of a panel is at least 50 ms. When it stops a read,
    Horizon asks for a frame at the end of this interval. When the queue of the
    reader is full, Horizon tries again after 50 ms. At most eight reads start in
-   500 ms for all panels, as before.
+   500 ms for all panels, as before. A panel without an open permission is not
+   read more often than before.
 
    A panel whose last output was read asks for no frame. Thus an open prompt on
    a quiet panel causes no steady redraw. A faster timer for quiet windows was
@@ -75,9 +92,26 @@ Limits:
 - A long command that the menu cuts at the same place looks the same.
 - After a restart of Horizon the count of the board starts again. The count in
   the work record stays.
-- An idle window draws one frame each second. The state thus changes at most
-  about 1.5 seconds after the answer: up to 1 second to the next frame, the read,
-  and the 400 ms. Output that comes at the same time can add up to 100 ms.
+- Horizon reads a panel that is out of the view at most two times each second.
+  Two reads must show work. The state thus changes about 1 to 2 seconds after the
+  work shows on the screen. In the view the reads are more frequent.
+- **Needs you** stays until the next hook event when no input went through
+  Horizon, for example when another remote control of the program answered. The
+  same applies when the input came before the first read of the menu, or when
+  the menu stayed for more than 2 seconds after the answer.
+- **Needs you** also stays until the next hook event when the program writes
+  output all the time while the menu is open, such that no read shows the menu
+  without newer output.
+- A key that does not answer, for example an arrow key, opens the 2 seconds. If
+  the program then paints the menu in parts, and each read for 400 ms shows only
+  the part without the menu, the prompt closes too early. The next read of the
+  menu brings **Needs you** back under a new ID.
+- The working row counts only in the last six rows of the screen. In a tall panel
+  with a new session the row can be higher. Only the title then gives the sign.
+- When a person opens the full transcript (`Ctrl+O`) over an open prompt, or makes
+  the panel so small that the menu does not fit, an older rule still removes
+  **Needs you** until the next hook event. This was so before, and it gets its own
+  change.
 - A question and an elicitation do not follow the screen. Their rules do not
   change.
 
@@ -87,7 +121,7 @@ Run these commands:
 
 ```sh
 cargo nextest run -p horizon-core approved_permission
-cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_decision a_quiet_window
+cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_decision a_quiet_window a_home_without_a_window
 cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_document
 ```
 
@@ -101,7 +135,16 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | The menu comes less than 50 ms after other output, and then nothing | Horizon asks for a frame at the end of the 50 ms, and knows the menu. | `a_menu_directly_after_other_output_is_read_when_the_limit_ends` |
 | The reader refuses a read | Horizon tries again after 50 ms. | `a_read_that_the_worker_refuses_is_asked_again` |
 | The prompt is open and the panel is quiet | No frame is requested. | `a_quiet_panel_with_an_open_prompt_asks_for_no_frame` |
-| Nobody answers: an old screen, a screen without the menu, a view on top of the prompt, or a title that spins at the menu | **Needs you** stays, with the same ID. | `a_prompt_that_nobody_answered_stays_open` |
+| Newer output follows each read, at 80, 90 and 100 ms, after the answer | The prompt closes in 1.5 seconds. | `an_answered_prompt_closes_while_newer_output_follows_each_read`, `two_reads_of_work_close_an_answered_prompt_although_newer_output_followed_each` |
+| The same output for 60 seconds at an open menu, without a key and with an arrow key | **Needs you** stays. | `an_open_prompt_stays_for_a_minute_while_newer_output_follows_each_read` |
+| Nobody answers, and each read finds the menu painted in part | **Needs you** stays for 60 seconds. | `an_open_prompt_stays_when_each_read_finds_its_menu_half_painted` |
+| An input leaves the menu open for more than 2 seconds | A later screen of work does not close the prompt. | `an_input_that_left_the_menu_open_does_not_close_it_later` |
+| The menu shows between two reads of work | The 400 ms start again. | `a_menu_in_a_later_read_starts_the_count_again` |
+| A read started before the request | It proves nothing. | `a_read_from_before_the_request_proves_nothing` |
+| A prompt is open for 30 seconds | A quiet panel: no read and no frame. A title that blinks or spins: at most two reads each second. | `an_open_prompt_needs_at_most_two_reads_each_second` |
+| A panel without a permission writes output all the time | At most two reads each second. A title that spins: no read. | `a_panel_without_a_permission_is_not_read_more_often` |
+| A home without a window | The end of the read and the output wake it, and the prompt closes. | `a_home_without_a_window_closes_an_answered_prompt` |
+| Nobody answers: an old screen, a screen without the menu, or a title that spins at the menu | **Needs you** stays, with the same ID. | `a_prompt_that_nobody_answered_stays_open` |
 | One read of work between two reads of the menu | **Needs you** stays, with the same ID. | `one_read_of_work_between_two_reads_of_the_prompt_does_not_close_it` |
 | The menu shows after an answer | **Needs you**, with a new ID. | `a_prompt_that_opens_after_an_answer_needs_the_person_under_a_new_id` |
 | Another menu in the same wait | A new ID. | `another_menu_in_one_wait_has_its_own_id` |

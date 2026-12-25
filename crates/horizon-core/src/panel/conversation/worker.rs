@@ -22,6 +22,7 @@ use super::paging::worker_state::WorkerThreadOpHook;
 use super::paging::worker_state::{
     LoadOlderPagePayload, PageJobOutcome, PagedTailOutcome, PanelPagedState, TailBuild, empty_page_outcome,
 };
+use super::screen_read::ScreenRead;
 use super::why_summaries::WhySummaries;
 use crate::panel::PanelId;
 
@@ -58,6 +59,7 @@ pub(crate) struct PagedTailRequest {
     pub(crate) max_older_pages: usize,
     pub(crate) agent_kind: AgentKind,
     pub(crate) snapshot: GridSnapshot,
+    pub(crate) read: Option<ScreenRead>,
     pub(crate) reply_tx: Sender<SourceWorkerOutcome>,
     pub(crate) repaint: Option<RepaintHook>,
     /// Whether the end of this read calls `repaint` also with an unchanged document.
@@ -78,6 +80,7 @@ pub(crate) enum SourceWorkerOutcome {
     Tail {
         outcome: BuildOutcome,
         paged: Box<PagedTailOutcome>,
+        read: Option<ScreenRead>,
     },
     Page(PageJobOutcome),
 }
@@ -677,6 +680,7 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
                 changed: built.changed,
             },
             paged: Box::new(paged),
+            read: req.read,
         })
         .is_ok();
     // After the send: who asks later than this finds the result in the channel.

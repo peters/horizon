@@ -567,6 +567,8 @@ fn headless_raw_input(window: &WindowConfig, started_at: Instant) -> RawInput {
 }
 
 #[cfg(test)]
+mod permission_tests;
+#[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
@@ -596,7 +598,7 @@ mod tests {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).expect("chmod 0700");
     }
 
-    fn private_home(temp: &tempfile::TempDir) -> (HorizonHome, SessionStore, PathBuf) {
+    pub(super) fn private_home(temp: &tempfile::TempDir) -> (HorizonHome, SessionStore, PathBuf) {
         let home_dir = temp.path().join(".horizon");
         create_private_dir(&home_dir);
         let config_path = home_dir.join("config.yaml");

@@ -668,6 +668,7 @@ impl HorizonApp {
         let mut background_parses = 0usize;
         let mut needs_background_wake = false;
         let mut read_retry = None;
+        let clock = (now, now_millis);
         let mut repaint_hook = self.conversation_repaint_hook.clone();
 
         for panel in &mut self.board.panels {
@@ -698,17 +699,20 @@ impl HorizonApp {
             // The title of a working agent changes all the time. Only an open permission needs the screen then.
             let reads_screen = !title_working || waits_for_permission;
             if panel.kind.conversation_agent_kind().is_some() && !panel.conversation_is_settled() && reads_screen {
-                let retries = panel.conversation().next_rebuild_delay(now).is_some();
+                let retries = waits_for_permission && panel.conversation().next_rebuild_delay(now).is_some();
                 if (background_due || title_wait || retries) && background_parses < available {
                     let hook = repaint_hook.get_or_insert_with(|| screen_read_hook(ctx));
                     let retry = read_panel_screen(panel, &self.conversation_worker, hook, now);
-                    read_retry = read_retry.into_iter().chain(retry).min();
+                    read_retry = read_retry
+                        .into_iter()
+                        .chain(retry.filter(|_| waits_for_permission))
+                        .min();
                     background_parses += 1;
                 } else {
                     needs_background_wake = true;
                 }
             }
-            if reconcile_panel_screen(&mut self.attention.states, panel, title_wait, title_working, now_millis)
+            if reconcile_panel_screen(&mut self.attention.states, panel, title_wait, title_working, clock)
                 && !title_changed
             {
                 changed = true;
@@ -977,7 +981,7 @@ impl HorizonApp {
 }
 
 #[cfg(test)]
-mod permission_tests;
+pub(in crate::app) mod permission_tests;
 #[cfg(test)]
 mod prompt_wake_tests;
 #[cfg(test)]

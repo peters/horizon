@@ -16,18 +16,50 @@ use crate::{PanelAgentState, permission_menu};
 /// How long the screen must show work before the prompt counts as answered.
 const HOLD_MILLIS: i64 = 400;
 
-/// A menu that a current read of the screen showed.
+/// How long after an input the menu can still be on the screen of a program that takes that input as the answer.
+const ANSWER_MILLIS: i64 = 2_000;
+
+/// What one read of the screen can prove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenEvidence {
+    /// The last moment for which the read is true: now when no newer output came, else the start of the read.
+    pub at_millis: i64,
+    /// How many inputs of a person or a program went to the process before the read.
+    pub inputs: u64,
+}
+
+/// A menu that a read of the screen showed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Menu {
     fingerprint: u64,
     /// The title stood still while the menu was open. Only then does a title that
     /// spins say that the agent works again.
     title_stood_still: bool,
+    inputs: u64,
+    /// When a read first found a new input after this menu, while that input can be the answer.
+    answer_at_millis: Option<i64>,
+}
+
+impl Menu {
+    /// Only an input closes a menu. Without one, a screen of work is a menu that the program paints again.
+    const fn note_inputs(mut self, read: ScreenEvidence) -> Self {
+        if read.inputs > self.inputs {
+            self.inputs = read.inputs;
+            self.answer_at_millis = Some(read.at_millis);
+        }
+        self
+    }
+
+    /// The menu is still open. An input from long before did not answer it.
+    fn stays_open(mut self, read: ScreenEvidence) -> Self {
+        self.answer_at_millis = self.answer_at_millis.filter(|at| read.at_millis - at <= ANSWER_MILLIS);
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Shown {
-    /// No current read of the screen showed the prompt of this request.
+    /// No read of the screen showed the prompt of this request.
     #[default]
     NotYet,
     Open(Menu),
@@ -65,30 +97,59 @@ impl OpenPrompt {
 
     /// Takes one read of the screen. Answers whether another prompt is open now,
     /// or whether the prompt closed.
-    fn note_screen(&mut self, seen: TerminalStateObservation, fingerprint: Option<u64>, now_millis: i64) -> bool {
-        if !seen.settled {
-            return false;
-        }
+    fn note_screen(
+        &mut self,
+        seen: TerminalStateObservation,
+        read: ScreenEvidence,
+        fingerprint: Option<u64>,
+        now_millis: i64,
+    ) -> bool {
+        let menu = self.shown.menu().map(|menu| menu.note_inputs(read));
         if let (PanelAgentState::PermissionOpen(_), Some(fingerprint)) = (seen.panel_state, fingerprint) {
-            let same = self.shown.menu().filter(|menu| menu.fingerprint == fingerprint);
-            let replaced = same.is_none() && self.shown != Shown::NotYet;
-            self.replaced += u64::from(replaced);
-            self.shown = Shown::Open(Menu {
-                fingerprint,
-                title_stood_still: !seen.title_working || same.is_some_and(|menu| menu.title_stood_still),
-            });
-            return replaced;
+            return self.note_menu(seen, read, fingerprint, menu);
         }
-        let Some(menu) = self.shown.menu() else {
+        let Some(menu) = menu else {
             return false;
         };
         self.shown = match self.shown {
-            _ if !shows_work(seen, menu) => Shown::Open(menu),
-            Shown::WorkSince(_, since) if now_millis - since >= HOLD_MILLIS => Shown::Answered(now_millis),
-            Shown::WorkSince(..) => self.shown,
-            _ => Shown::WorkSince(menu, now_millis),
+            _ if menu.answer_at_millis.is_none() || !shows_work(seen, menu) => Shown::Open(menu),
+            Shown::WorkSince(_, since) if read.at_millis - since >= HOLD_MILLIS => Shown::Answered(now_millis),
+            Shown::WorkSince(_, since) => Shown::WorkSince(menu, since),
+            _ => Shown::WorkSince(menu, read.at_millis),
         };
         self.answered_at_millis().is_some()
+    }
+
+    /// Takes one read that shows a permission menu.
+    fn note_menu(
+        &mut self,
+        seen: TerminalStateObservation,
+        read: ScreenEvidence,
+        fingerprint: u64,
+        held: Option<Menu>,
+    ) -> bool {
+        let same = held.filter(|menu| menu.fingerprint == fingerprint);
+        if !seen.settled && self.answered_at_millis().is_none() {
+            // This read can be from before the request, or the program still draws the menu. It names no new menu.
+            if let Some(menu) = held {
+                self.shown = Shown::Open(menu.stays_open(read));
+            }
+            return false;
+        }
+        let replaced = same.is_none() && self.shown != Shown::NotYet;
+        self.replaced += u64::from(replaced);
+        let mut menu = same.map_or(
+            Menu {
+                fingerprint,
+                title_stood_still: false,
+                inputs: read.inputs,
+                answer_at_millis: None,
+            },
+            |menu| menu.stays_open(read),
+        );
+        menu.title_stood_still |= !seen.title_working;
+        self.shown = Shown::Open(menu);
+        replaced
     }
 
     pub(super) const fn answered_at_millis(&self) -> Option<i64> {
@@ -119,13 +180,14 @@ impl Panel {
 }
 
 impl AttentionBoard {
-    /// Gives the live screen of `panel` to its open permission request. `prompt`
+    /// Gives one read of the screen of `panel` to its open permission request. `prompt`
     /// is the permission prompt on that screen. Answers whether the panel needs
     /// a new look: its prompt closed, or another prompt is open.
     pub fn observe_open_prompt(
         &mut self,
         panel: &str,
         seen: TerminalStateObservation,
+        read: ScreenEvidence,
         prompt: Option<&PermissionPrompt>,
         now_millis: i64,
     ) -> bool {
@@ -134,7 +196,7 @@ impl AttentionBoard {
             .filter(|held| held.waits_for_permission())
             .is_some_and(|held| {
                 held.open_prompt
-                    .note_screen(seen, prompt.map(permission_menu), now_millis)
+                    .note_screen(seen, read, prompt.map(permission_menu), now_millis)
             })
     }
 

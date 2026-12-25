@@ -69,7 +69,7 @@ pub use agents::{
 pub use alacritty_terminal::index::Side as TerminalSide;
 pub use alacritty_terminal::selection::SelectionType;
 pub use attention::{
-    Attention, AttentionBoard, AttentionTarget, TerminalStateObservation, TitlePermission, Waiting,
+    Attention, AttentionBoard, AttentionTarget, ScreenEvidence, TerminalStateObservation, TitlePermission, Waiting,
     current_unix_millis, next_attention_target,
 };
 pub use background_work::{BackgroundWork, PeriodicGate, WorkSnapshot, WorkSource, WorkTicket};
@@ -122,7 +122,7 @@ pub use panel::conversation::{
     ModelChipState, ModelPickerRequest, ModelRowAction, ModelSelection, ModelSwitchComposerGate, ModelSwitchDecision,
     ModelSwitchEnd, ModelSwitchInput, ModelSwitchRefusal, ModelWaitPhase, OutgoingPanelAction, PageRequestStatus,
     PanelAgentState, PermissionDecision, RemoteTerminalInputKind, RepaintHook, STOP_CLEAR_BYTE,
-    STOP_CLEAR_OBSERVE_STEP, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, STOP_RESTORE_OBSERVE_WINDOW,
+    STOP_CLEAR_OBSERVE_STEP, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, STOP_RESTORE_OBSERVE_WINDOW, ScreenRead,
     StepAdvanceOutcome, StopGuard, StopPromptRecovery, StopRecoveryStep, TextPoint, TextRun, TrackerTransition,
     WaitingModelChange, active_permission, active_question, active_status_text, agent_kind_for_panel,
     agent_kind_supports_model_picker, answers_card, answers_question, block_lines, block_text_runs,

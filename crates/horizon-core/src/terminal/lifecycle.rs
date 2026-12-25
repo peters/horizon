@@ -239,6 +239,14 @@ impl Terminal {
         self.output_wake.bump_generation();
     }
 
+    /// Count one input of a PTY-less static terminal. It has no process that takes an input, so a normal write does not
+    /// count there.
+    pub fn note_static_input(&self, bytes: &[u8]) {
+        if self.event_sender.is_none() {
+            let _ = self.output_wake.count_input(None, bytes, || true);
+        }
+    }
+
     /// Create an in-memory waiting terminal that buffers keystrokes and pastes
     /// (up to [`super::MAX_PENDING_START_INPUT_BYTES`]) until the live PTY attaches.
     #[must_use]

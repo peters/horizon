@@ -12,7 +12,7 @@ use crate::app::HorizonApp;
 use crate::app::test_support::test_app;
 
 /// A loaded machine needs more than the usual half second.
-const LIMIT: Duration = Duration::from_secs(20);
+pub(in crate::app) const LIMIT: Duration = Duration::from_secs(20);
 
 const PROMPT: &str =
     include_str!("../../../../horizon-conversation/tests/fixtures/claude-2-1-355-command-60-columns.txt");
@@ -43,7 +43,7 @@ const WORK: &str = "\x1b[38;2;255;255;255m●\x1b[39m \x1b[1mBash\x1b[0m(make ti
     \x1b[38;2;215;119;87m✽\x1b[39m \x1b[38;2;215;119;87mWorking…\x1b[39m \x1b[38;2;153;153;153m(3s · esc to interrupt)\x1b[39m\r\n\r\n\
     ────────────────────\r\n❯\u{a0}\r\n────────────────────\r\n";
 
-fn agent(app: &mut HorizonApp, directory: &Path) -> PanelId {
+pub(in crate::app) fn agent(app: &mut HorizonApp, directory: &Path) -> PanelId {
     let prompt = PROMPT.replace("\\x1b", "\x1b").trim_end().replace('\n', "\r\n");
     std::fs::write(directory.join("prompt"), prompt).expect("prompt");
     std::fs::write(directory.join("work"), WORK).expect("work");
@@ -81,16 +81,14 @@ fn published(app: &mut HorizonApp, attention: SyncAttention) -> Option<String> {
     }
 }
 
-/// A board with one agent whose open prompt was published and seen.
-fn waiting() -> (tempfile::TempDir, HorizonApp, String, String) {
-    let (directory, mut app) = test_app();
-    let panel = agent(&mut app, directory.path());
+/// The hook events of a turn that asks for a permission. Gives the local ID of the panel.
+pub(in crate::app) fn request_permission(app: &mut HorizonApp, directory: &Path, panel: PanelId) -> String {
     let local = app.board.panel(panel).expect("panel").local_id.clone();
     let store = WorkStore::new(app.session_store.home().root());
     store
-        .register_owner(&local, PanelKind::Claude, "owner", Some("s1"), directory.path())
+        .register_owner(&local, PanelKind::Claude, "owner", Some("s1"), directory)
         .expect("owner");
-    let transcript = directory.path().join("transcript.jsonl");
+    let transcript = directory.join("transcript.jsonl");
     std::fs::write(&transcript, "{}\n").expect("transcript");
     for (at, name, tool) in [
         (1_000, "UserPromptSubmit", None),
@@ -99,7 +97,7 @@ fn waiting() -> (tempfile::TempDir, HorizonApp, String, String) {
     ] {
         let input: HookInput = serde_json::from_value(serde_json::json!({
             "session_id": "s1", "prompt_id": "p1", "hook_event_name": name, "tool_use_id": tool,
-            "tool_name": "Bash", "tool_input": {"command": "make tide"}, "cwd": directory.path(),
+            "tool_name": "Bash", "tool_input": {"command": "make tide"}, "cwd": directory,
             "transcript_path": transcript,
         }))
         .expect("hook");
@@ -107,7 +105,14 @@ fn waiting() -> (tempfile::TempDir, HorizonApp, String, String) {
             .apply_hook(&local, PanelKind::Claude, "owner", &input, at)
             .expect("hook");
     }
+    local
+}
 
+/// A board with one agent whose open prompt was published and seen.
+fn waiting() -> (tempfile::TempDir, HorizonApp, String, String) {
+    let (directory, mut app) = test_app();
+    let panel = agent(&mut app, directory.path());
+    let local = request_permission(&mut app, directory.path(), panel);
     let first = published(&mut app, SyncAttention::NeedsYou).expect("prompt");
     let started = Instant::now();
     while app.attention.board().open_menu(&local).is_none() {
@@ -117,10 +122,16 @@ fn waiting() -> (tempfile::TempDir, HorizonApp, String, String) {
     (directory, app, local, first)
 }
 
+/// The person presses the key of the first choice, and then the agent works.
+pub(in crate::app) fn approve(app: &mut HorizonApp, directory: &Path) {
+    app.board.panels[0].write_input(b"1");
+    std::fs::write(directory.join("approved"), "").expect("gate");
+}
+
 #[test]
 fn sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_a_new_id() {
     let (directory, mut app, _, first) = waiting();
-    std::fs::write(directory.path().join("approved"), "").expect("gate");
+    approve(&mut app, directory.path());
     assert_eq!(published(&mut app, SyncAttention::Working), None);
 
     std::fs::write(directory.path().join("asked"), "").expect("gate");
@@ -132,7 +143,7 @@ fn sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_
 fn a_quiet_window_asks_for_the_look_that_closes_the_prompt() {
     let (directory, mut app, local, _) = waiting();
     std::fs::write(directory.path().join("quiet"), "").expect("quiet");
-    std::fs::write(directory.path().join("approved"), "").expect("gate");
+    approve(&mut app, directory.path());
     let started = Instant::now();
     let (now, wait) = loop {
         let now = current_unix_millis();

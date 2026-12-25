@@ -16,6 +16,7 @@ use super::grid_copy::passed_rows_near_budget;
 use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
 use super::reading_position::ReadingState;
 use super::retention::HistoryRetention;
+use super::screen_read::ScreenRead;
 use super::worker::{PagedTailRequest, SourceWorkerOutcome};
 use super::{
     ConversationScrollTracker, ConversationWorker, GridSnapshot, RepaintHook, StopGuard, active_permission,
@@ -113,6 +114,7 @@ pub struct ConversationSource {
     last_known_model_info: Option<ModelInfo>,
     interrupt_marker: Option<InterruptMarker>,
     controls: AgentControls,
+    pub(super) screen_read: Option<ScreenRead>,
     last_submitted_terminal: Option<u64>,
     last_submitted_generation: Option<u64>,
     pending_generation: Option<u64>,
@@ -168,6 +170,7 @@ impl ConversationSource {
             last_submitted_generation: None,
             pending_generation: None,
             last_submitted_at: None,
+            screen_read: None,
             next_request_seq: 0,
             last_applied_seq: 0,
             reading: ReadingState::default(),
@@ -692,9 +695,10 @@ impl ConversationSource {
         let mut disconnected = false;
         loop {
             match rx.try_recv() {
-                Ok(SourceWorkerOutcome::Tail { outcome, paged }) => {
+                Ok(SourceWorkerOutcome::Tail { outcome, paged, read }) => {
                     if paged.reset_epoch == self.paging.reset_epoch() && outcome.request_seq >= self.last_applied_seq {
                         self.last_applied_seq = outcome.request_seq;
+                        self.screen_read = read;
                         let is_first = self.current_doc.is_none();
                         self.current_doc = Some(outcome.document);
                         self.why_summary = Some(outcome.why_summary);
@@ -770,6 +774,7 @@ impl ConversationSource {
             return;
         }
 
+        let read = Some(ScreenRead::start(terminal, now));
         let snapshot = self
             .retention
             .snapshot(terminal, generation, self.next_request_seq, &mut self.scroll_tracker);
@@ -797,6 +802,7 @@ impl ConversationSource {
             max_older_pages: self.paging.max_older_pages(),
             agent_kind,
             snapshot,
+            read,
             reply_tx,
             repaint: self.repaint.clone(),
             repaint_unchanged: Arc::clone(&self.repaint_unchanged),
@@ -883,6 +889,7 @@ impl ConversationSource {
             max_older_pages: self.paging.max_older_pages(),
             agent_kind,
             snapshot,
+            read: None,
             reply_tx,
             repaint: self.repaint.clone(),
             repaint_unchanged: Arc::clone(&self.repaint_unchanged),
@@ -951,6 +958,7 @@ impl ConversationSource {
         self.scroll_tracker.reset();
         self.retention.reset();
         self.current_doc = None;
+        self.screen_read = None;
         self.why_summary = None;
         self.interrupt_marker = None;
         self.controls = AgentControls::default();

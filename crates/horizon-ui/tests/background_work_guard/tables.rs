@@ -888,8 +888,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 212;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 354;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 213;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 355;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1194,6 +1194,12 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "impl AttentionState / fn active_notice",
         1,
         "UI toast notice expiry",
+    ),
+    (
+        "crates/horizon-ui/src/app/attention/screen.rs",
+        "fn reconcile_panel_screen",
+        1,
+        "age of a screen read as evidence for an open permission, not a gate",
     ),
     (
         "crates/horizon-ui/src/app/attention.rs",
