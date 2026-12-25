@@ -21,6 +21,10 @@ fn settle(fx: &mut AwayMirrorFixture) {
     }
 }
 
+fn above_the_end(fx: &AwayMirrorFixture) -> f32 {
+    view(fx).last_layout().actual_content_height - view(fx).scroll_offset_y()
+}
+
 fn supports_history(fx: &AwayMirrorFixture) -> bool {
     let sub = fx.app.sync.subscriber().expect("subscriber");
     sub.hub_supports_conversation_history()
@@ -78,6 +82,7 @@ fn sync_silent_link_keeps_the_place_above_the_loaded_text_and_then_loads_the_pag
     settle(&mut fx);
     assert!(shows(&mut fx, "Loading earlier messages"));
     let before = place(&fx);
+    let from_end = above_the_end(&fx);
 
     go_silent(&mut fx, &link);
     assert!(is_conversation(&fx), "the silent link shows the terminal");
@@ -98,4 +103,6 @@ fn sync_silent_link_keeps_the_place_above_the_loaded_text_and_then_loads_the_pag
     settle(&mut fx);
     assert!(!view(&fx).is_following_tail());
     assert!(!visible_history(&mut fx).is_empty(), "the page must be on screen");
+    let moved = above_the_end(&fx) - from_end;
+    assert!(moved.abs() <= 1.0, "the page moved the view by {moved}");
 }

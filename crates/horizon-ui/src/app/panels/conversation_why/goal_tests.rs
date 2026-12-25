@@ -543,6 +543,10 @@ fn mirrored_panel_first_summary_arrival_never_shows_both_or_neither() {
     // holds the focus only when the mirrored document arrives before the first
     // frame; otherwise the terminal holds it. Release the composer focus so the
     // steady frames are the same in both orders.
+    // When the first conversation frame has the strip, that frame gives the keys
+    // of the terminal to the composer. The next frame ends this move: a release
+    // before it only gives the focus back to the composer.
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut clock);
     fx.app
         .panel_render_caches
         .conversation_composers
