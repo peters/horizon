@@ -61,11 +61,17 @@ Rules and conventions:
   number is the first port of a test process that can run at the same time.
   Each of the first 12 ports that it tries after a busy port is at least 552
   numbers away from the first one. Thus two processes with nearer numbers do not
-  get the same port in these tries. The step does not reserve the port. Two homes
-  can still share a port when the process numbers differ by a multiple of 10000,
-  by a multiple of the step, or when the range is almost full. A computer with a
-  changed port range, where the system also selects from 20000 to 29999, does not
-  have this protection.
+  get the same port in these tries.
+  An exclusive lock on a file in `horizon-test-home-ports`, in the temporary
+  directory of the system, reserves the port until the test process ends. A
+  process that finds a locked port takes the next one. Without the lock, the home
+  of another test can take the port while the home is stopped. The restart then
+  fails. If the link of the away device stays, the device connects to that wrong
+  home, gets the answer of a removed device (`401`), and does not connect again.
+  The lock protects only against tests that use this fixture and the same
+  temporary directory. A computer with a changed port range, where the system
+  also selects from 20000 to 29999, does not have the protection against other
+  programs.
 
 Limits and consequences:
 
@@ -91,4 +97,5 @@ Run the following checks on Linux or macOS.
 | SIT-7 | Boundary case (an address without a listener): The simulated link connects to the first address that accepts, and a list with only the closed address `127.0.0.1:1` gives an error. The home probe finds no home at that address. | `cargo nextest run -p horizon-core -E 'test(simulated_path_targets_the_first_reachable_address) \| test(probe_home_endpoint_distinguishes_valid_hubs)'` |
 | SIT-8 | Normal case (a home starts again at the same address): All restart tests pass. | `cargo nextest run -p horizon-ui -E 'test(conversation_paging_matrix_tests::restart::)'` |
 | SIT-9 | Boundary case (many restarts at the same time): Run 48 copies of the test program at the same time, until each of the two tests ran 1200 times. No run fails. | `<test program> --exact <full name of a test in restart::late>` |
-| SIT-10 | Boundary case (ports in use): While another program listens on each second port from 20000 to 29999, all restart tests pass in 25 runs. With a step of 1 in `next_home_port`, most runs fail. | the command of SIT-8 |
+| SIT-10 | Boundary case (ports in use): While another program listens on each second port from 20000 to 29999, all restart tests pass in 25 runs. With a step of 1 in `next_candidate`, most runs fail. | the command of SIT-8 |
+| SIT-11 | Boundary case (the port of a stopped home): Run 60 copies of the test program at the same time, until the tests in `restart::send_during_return` ran 900 times. No run fails. Without the lock in `next_home_port`, about 12 runs fail with `AddrInUse`, or because the return does not start. | `<test program> restart::send_during_return` |

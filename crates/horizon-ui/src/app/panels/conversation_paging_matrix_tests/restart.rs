@@ -145,15 +145,18 @@ fn restart_with_transcript(fx: &mut AwayMirrorFixture, replay_bytes: Vec<u8>) {
     start_home(fx, port, replay_bytes);
 }
 
-/// Stop the home and wait until the away device sees the lost connection.
-fn stop_home(fx: &mut AwayMirrorFixture) -> u16 {
+fn home_port(fx: &AwayMirrorFixture) -> u16 {
     let url = fx.home.loopback_ws_url();
-    let port: u16 = url
-        .trim_end_matches("/sync")
+    url.trim_end_matches("/sync")
         .rsplit(':')
         .next()
         .and_then(|port| port.parse().ok())
-        .expect("home port");
+        .expect("home port")
+}
+
+/// Stop the home and wait until the away device sees the lost connection.
+fn stop_home(fx: &mut AwayMirrorFixture) -> u16 {
+    let port = home_port(fx);
     fx.home.stop(Duration::from_millis(500));
     let deadline = Instant::now() + Duration::from_secs(10);
     while fx.app.sync.subscriber().expect("sub").hub_supports_conversation() {

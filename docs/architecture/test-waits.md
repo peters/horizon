@@ -72,6 +72,10 @@ random on a slow machine, although the application is correct.
   the source of the pages. A test that only cancels keeps a source that waits for
   that answer and never ends its wait. On a slow computer the job is still in
   the queue when the test cancels.
+- The conversation and the terminal of a panel come to the away device in separate
+  streams. After a restart of the home, the view can return to its message before
+  the terminal knows that the program takes a paste. A Send then goes out as two
+  inputs, which is correct. A test that expects one input fails.
 - Some tests let a transcript grow slowly by more than a thousand turns. In steps
   of 5 turns with fixed waits, one such test took 52 to 54 seconds on the macOS
   computer of the CI. A test must end in 60 seconds.
@@ -138,6 +142,9 @@ a wakeup from another value that the program shows first.
   next one. For the last wakeup, wait until the worker has ended. Thus a wakeup
   too many also fails.
 
+- Before a test sends a message that must go out as one input, wait until the
+  terminal of the away device knows the paste mode. When the message must go out
+  during a return, start the home again if the return ended before that.
 - When a test must let a transcript grow slowly, write large steps, and wait until
   the away device shows the last row of a step before the next step. The home
   follows a step line by line when the new rows and the screen are not more than

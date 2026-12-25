@@ -324,6 +324,7 @@ fn sync_away_a_home_restart_at_the_live_end_shows_a_short_tail_and_one_scroll_up
     assert!(before.older_rows > 0 && before.empty < 120.0 && view(&fx).is_following_tail());
 
     restart_in_place(&mut fx, short_tail_replay(400));
+    assert!(step_until(&mut fx, LIMIT, |fx| snapshot(fx).has_more_above));
     // Enough time for an older page, if the view asks for one.
     let asked = step_until(&mut fx, Duration::from_secs(3), |fx| {
         let snap = snapshot(fx);
@@ -337,9 +338,8 @@ fn sync_away_a_home_restart_at_the_live_end_shows_a_short_tail_and_one_scroll_up
     scroll_up_loads_a_page(&mut fx);
 }
 
-/// Restart the home around a jump, and return whether the view stays at the live end. The live
-/// tail fills the view here.
-fn follows_after_a_restart(way: Option<Jump>, jump_is_complete: bool, reduced_motion: bool) -> bool {
+/// Restart the home around a jump. The live tail fills the view here.
+fn after_a_restart(way: Option<Jump>, jump_is_complete: bool, reduced_motion: bool) -> AwayMirrorFixture {
     let mut fx = setup_away_with_replay(build_synthetic_claude_history("harbour", 1, 600));
     load_pages(&mut fx, 2);
     settle(&mut fx);
@@ -357,16 +357,17 @@ fn follows_after_a_restart(way: Option<Jump>, jump_is_complete: bool, reduced_mo
         assert_eq!(view(&fx).is_following_tail(), way.is_some());
     }
     restart_in_place(&mut fx, build_synthetic_claude_history("harbour", 1, 600));
-    let _ = step_until(&mut fx, Duration::from_secs(3), |_| false);
-    view(&fx).is_following_tail()
+    fx
 }
 
 /// After a jump to live there is no message to return to.
 fn a_restart_keeps_the_live_end_after(way: Jump) {
     for jump_is_complete in [true, false] {
         for reduced_motion in [false, true] {
+            let mut fx = after_a_restart(Some(way), jump_is_complete, reduced_motion);
+            let _ = step_until(&mut fx, Duration::from_secs(3), |_| false);
             assert!(
-                follows_after_a_restart(Some(way), jump_is_complete, reduced_motion),
+                view(&fx).is_following_tail(),
                 "{way:?}, complete {jump_is_complete}, reduced motion {reduced_motion}"
             );
         }
@@ -390,5 +391,9 @@ fn sync_away_a_home_restart_after_an_instant_jump_keeps_the_view_at_the_live_end
 
 #[test]
 fn sync_away_a_home_restart_without_a_jump_returns_to_the_message() {
-    assert!(!follows_after_a_restart(None, true, false));
+    let mut fx = after_a_restart(None, true, false);
+    assert!(step_until(&mut fx, LIMIT, |fx| {
+        let state = view(fx).paging_state();
+        !view(fx).is_following_tail() && state.remote_restore.is_none() && state.remote_reading.is_some()
+    }));
 }

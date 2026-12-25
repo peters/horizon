@@ -4390,6 +4390,10 @@ board for the run before and the run after.
      Result: the view goes to the recorded message.
   8. Press **Ctrl+End**. Stop the home and start it again.
      Result: the view stays at the live end.
+  9. Do step 2 again. Use a script that sends **Ctrl+End** to the window and
+     ends the process of the home 50 ms later, while the view still moves.
+     Start the home again with the same conversation.
+     Result: the view is at the live end, and it stays there for 20 seconds.
 - **CV-127** Start an agent program in a Conversation view panel. Send
   `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
   Result: the sentences show as normal text with the file names as inline

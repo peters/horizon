@@ -2825,10 +2825,17 @@ the single S3 scroll-anchor path (`CONV-69`):
   before a return can start. An old navigation thus cannot end a later return. If a
   return starts in the frame of the navigation, the navigation ends it too.
   A navigation to the live end also deletes the saved reading position, because
-  there is no message to return to. After another navigation, the new place
-  becomes the reading position at once, also if the page of the old message is
-  not loaded. A second restart then returns to the new place. A local view
-  returns to no message, so it deletes the record in each frame.
+  there is no message to return to. While a jump to the live end runs, the view
+  saves no reading position. If it saved the messages that the jump passes, and
+  the link went before the jump ended, no later frame would delete the position.
+  The view would then go back to such a message when the home is back. The
+  scroll bar has no animation. It puts the view at the live end in the frame of
+  the input, and that frame saves no position.
+
+  After another navigation, the new place becomes the reading position at once,
+  also if the page of the old message is not loaded. A second restart then
+  returns to the new place. A local view returns to no message, so it deletes
+  the record in each frame.
 
   A message that goes out as one input has its result later than the Send.
   `end_one_input_message` moves the view to the live end on a delivery, if the
@@ -2842,8 +2849,13 @@ the single S3 scroll-anchor path (`CONV-69`):
   text goes out.
 
   Limits: if a **Find** target is in a page that is not loaded, the rule gives
-  no guarantee. A click in the text is not a navigation, and a selection that
-  the person drags past the edge does not end the return.
+  no guarantee. **Home** and a click in the turn outline also run as an
+  animation. If the link goes during this animation, the saved position is a
+  message that the movement passed, and the view returns to that message.
+  **Page Up**, **Page Down**, a **Find** match and the link in the session why
+  strip have no animation, so they do not have this limit. A click in the text
+  is not a navigation, and a selection that the person drags past the edge does
+  not end the return.
 - **Away hole rule.** The home moves the start of its live tail forward while
   the agent writes, and the page limit can drop the older page next to the
   tail. Then some lines are in no loaded part. The away receiver keeps the
@@ -6676,8 +6688,11 @@ must end where the navigation put it. As the control case, a return without an
 input must complete. This case fails if a scroll of the return itself makes a
 record. As the boundary cases, an old jump must not end a later return, a jump
 on a lost link must keep the live end, and a message that does not go out must
-leave no record. A second restart after **Page Up** must return to the new
-place. `send_during_return.rs` sends a message at the live end during a return.
+leave no record. If the link goes while the animation of a jump still runs, the
+view must also be at the live end when the home is back. The test does this with
+**Ctrl+End**, the jump button and the scroll bar. A second restart after
+**Page Up** must return to the new place. `send_during_return.rs` sends a
+message at the live end during a return.
 The view must stay at the live end if the delivery comes before the page and if
 it comes after it. It must stay with the person after a scroll. If the message
 does not go out, the return must complete.

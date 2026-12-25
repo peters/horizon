@@ -1,12 +1,13 @@
 //! An input of the person while the view returns to its message after a home restart
 //! (`CONV-316`).
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::term::TermMode;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use horizon_conversation::BlockId;
-use horizon_core::sync::{SyncPanelRef, SyncSubmitResult};
+use horizon_core::sync::{SyncPanelRef, SyncSubmitResult, SyncSubscriber};
 use horizon_core::{Panel, ReadingPosition};
 use horizon_netsim::{LinkProxy, ProfileName};
 
@@ -16,8 +17,8 @@ use super::fallback::temporary_prompt;
 use super::offline::interrupt;
 use super::offline_tail::away_on_a_link;
 use super::{
-    read_older_message, reading, restart_in_place, restart_with_transcript, snapshot, start_home, step_until,
-    stop_home, view, view_mut, wheel,
+    home_port, read_older_message, reading, restart_in_place, restart_with_transcript, snapshot, start_home,
+    step_until, stop_home, view, view_mut, wheel,
 };
 use crate::conversation_composer::ComposerWidgetState;
 use crate::conversation_view::SeenPlace;
@@ -71,6 +72,13 @@ fn drag_on_screen(fx: &mut AwayMirrorFixture, mut pos: Pos2, down: f32) {
     frame(fx, vec![Event::PointerGone]);
 }
 
+/// Press on the scroll bar at `above_end` points above its lower end, and move by `down` points.
+fn drag_the_scroll_bar(fx: &mut AwayMirrorFixture, above_end: f32, down: f32) {
+    let id = view(fx).last_scroll_area_id_for_test().expect("scroll area");
+    let bar = fx.ctx.read_response(id.with(1usize)).expect("scroll bar").rect;
+    drag(fx, Pos2::new(bar.center().x, bar.bottom() - above_end), down);
+}
+
 pub(in super::super) fn click_jump_to_live(fx: &mut AwayMirrorFixture) {
     let button = view(fx).last_jump_to_live_rect().expect("button").center();
     drag(fx, button, 0.0);
@@ -91,28 +99,63 @@ pub(super) fn returning(place: Place, input: Option<Input>) -> (AwayMirrorFixtur
             !fx.ctx.input(egui::InputState::is_scrolling) && reading(fx).is_some()
         }));
     }
-    let epoch = snapshot(&fx).stream_epoch;
-    let mut transcript = PASTE_ON.to_vec();
-    transcript.extend(build_synthetic_claude_history("harbour", 1, TURNS));
-    restart_with_transcript(&mut fx, transcript);
-    let returns = |fx: &AwayMirrorFixture| {
-        ![0, epoch].contains(&snapshot(fx).stream_epoch)
-            && view(fx)
-                .paging_state()
-                .remote_restore
-                .is_some_and(|restore| restore.found.is_some() == (place == Place::InTail))
-    };
-    assert!(step_until(&mut fx, Duration::from_secs(20), returns), "{place:?}");
+    let mut epoch = restart_with_a_paste(&mut fx, place, input);
+    // The terminal can come after the page of the message. Then no message can go during this return.
+    for _ in 0..4 {
+        let returns = |fx: &AwayMirrorFixture| returns_after(fx, epoch, place);
+        if input != Some(Input::Send)
+            || step_until(&mut fx, Duration::from_secs(5), |fx| !returns(fx) || knows_paste(fx)) && returns(&fx)
+        {
+            break;
+        }
+        epoch = restart_with_a_paste(&mut fx, place, input);
+    }
     link.set_profile(ProfileName::GeoSatellite.profile());
     for _ in 0..3 {
         frame(&mut fx, Vec::new());
     }
-    assert!(returns(&fx), "{place:?}: the return must be active at the input");
+    assert!(
+        returns_after(&fx, epoch, place),
+        "{place:?}: the return must be active at the input"
+    );
+    if input == Some(Input::Send) {
+        assert!(knows_paste(&fx), "the mirror must know that the program takes a paste");
+    }
     // An open Find keeps the loaded pages, so the view does not go to the new live end first.
     if input != Some(Input::FindNext) {
         assert_eq!(view(&fx).is_following_tail(), place == Place::WaitsForPage, "{place:?}");
     }
     (fx, link)
+}
+
+/// The view returns to its message in the stream that came after `epoch`.
+fn returns_after(fx: &AwayMirrorFixture, epoch: u64, place: Place) -> bool {
+    ![0, epoch].contains(&snapshot(fx).stream_epoch)
+        && view(fx)
+            .paging_state()
+            .remote_restore
+            .is_some_and(|restore| restore.found.is_some() == (place == Place::InTail))
+}
+
+/// Restart the home with a program that takes a paste, and wait until the view returns to its
+/// message. Gives the stream epoch from before the restart.
+fn restart_with_a_paste(fx: &mut AwayMirrorFixture, place: Place, input: Option<Input>) -> u64 {
+    let epoch = snapshot(fx).stream_epoch;
+    let mut transcript = PASTE_ON.to_vec();
+    transcript.extend(build_synthetic_claude_history("harbour", 1, TURNS));
+    restart_with_transcript(fx, transcript);
+    if !step_until(fx, Duration::from_secs(20), |fx| returns_after(fx, epoch, place)) {
+        let (snap, state) = (snapshot(fx), view(fx).paging_state());
+        panic!(
+            "{place:?}, {input:?}: no return starts: epoch {epoch} to {}, connection error {:?}, return {:?}, reading {:?}, view at {:?}",
+            snap.stream_epoch,
+            fx.app.sync.subscriber().and_then(SyncSubscriber::last_error),
+            state.remote_restore,
+            state.remote_reading,
+            shown(fx)
+        );
+    }
+    epoch
 }
 
 pub(super) fn return_is_active(fx: &AwayMirrorFixture) -> bool {
@@ -134,6 +177,7 @@ pub(super) enum Input {
     WhyMessage,
     Wheel,
     ScrollBar,
+    ScrollBarToEnd,
 }
 
 const TO_THE_LIVE_END: [Input; 4] = [Input::CtrlEnd, Input::PageDown, Input::JumpButton, Input::Send];
@@ -183,11 +227,15 @@ fn take_a_paste(fx: &mut AwayMirrorFixture) {
         node_id: "home-paging".into(),
         panel_id: "p-mirror-1".into(),
     }]);
-    let knows = step_until(fx, Duration::from_secs(10), |fx| {
-        let mirror = fx.app.board.panel(fx.mirror_id).and_then(Panel::terminal);
-        mirror.is_some_and(|terminal| terminal.mode().contains(TermMode::BRACKETED_PASTE))
-    });
-    assert!(knows, "the mirror must know that the program takes a paste");
+    assert!(
+        step_until(fx, Duration::from_secs(10), knows_paste),
+        "the mirror must know that the program takes a paste"
+    );
+}
+
+fn knows_paste(fx: &AwayMirrorFixture) -> bool {
+    let mirror = fx.app.board.panel(fx.mirror_id).and_then(Panel::terminal);
+    mirror.is_some_and(|terminal| terminal.mode().contains(TermMode::BRACKETED_PASTE))
 }
 
 pub(super) fn composer(fx: &mut AwayMirrorFixture) -> &mut ComposerWidgetState {
@@ -236,11 +284,9 @@ fn navigate(fx: &mut AwayMirrorFixture, input: Input) -> Option<BlockId> {
         Input::JumpButton => click_jump_to_live(fx),
         Input::Send => send(fx),
         Input::Wheel => wheel(fx, 160.0, 2),
-        Input::ScrollBar => {
-            let id = view(fx).last_scroll_area_id_for_test().expect("scroll area");
-            let bar = fx.ctx.read_response(id.with(1usize)).expect("scroll bar").rect;
-            drag(fx, Pos2::new(bar.center().x, bar.bottom() - 6.0), -60.0);
-        }
+        Input::ScrollBar => drag_the_scroll_bar(fx, 6.0, -60.0),
+        // The press is below the handle, so it moves the handle there at once.
+        Input::ScrollBarToEnd => drag_the_scroll_bar(fx, 1.0, 40.0),
         Input::OutlineRow => {
             let (target, row) = view(fx).first_outline_row_for_test().expect("outline row");
             drag(fx, row.center(), 0.0);
@@ -388,23 +434,27 @@ fn sync_away_a_return_without_input_goes_to_its_message() {
         let limit = Duration::from_secs(if place == Place::InTail { 3 } else { 20 });
         let done = step_until(&mut fx, limit, |fx| !return_is_active(fx));
         assert_eq!(done, place == Place::WaitsForPage, "{place:?}");
-        assert_at_message(&fx, &restore.position, restore.place, &format!("{place:?}"));
+        assert_comes_to_message(&mut fx, &restore.position, restore.place, &format!("{place:?}"));
     }
 }
 
 /// The view shows the message of `position` at `place`. The return keeps a message in the live
 /// tail active, and ends when the message is in a loaded page.
-pub(super) fn assert_at_message(fx: &AwayMirrorFixture, position: &ReadingPosition, place: SeenPlace, what: &str) {
-    let (block, at) = shown(fx).unwrap_or_else(|| panic!("{what}: at the live end"));
-    let block = block.expect("a message");
+fn is_at_message(fx: &AwayMirrorFixture, position: &ReadingPosition, place: SeenPlace) -> bool {
+    let Some((Some(block), _)) = shown(fx) else {
+        return false;
+    };
     let state = view(fx).paging_state();
     let returned = match (state.remote_reading, state.remote_restore) {
         (Some(now), _) => now.position.message == position.message,
         (None, Some(now)) => now.position.message == position.message && now.found == Some(block),
         (None, None) => false,
     };
-    assert!(returned, "{what}: another message");
-    assert!(view(fx).is_at_seen_place(block, place), "{what}: {at:?}");
+    returned && view(fx).is_at_seen_place(block, place)
+}
+
+pub(super) fn assert_at_message(fx: &AwayMirrorFixture, position: &ReadingPosition, place: SeenPlace, what: &str) {
+    assert!(is_at_message(fx, position, place), "{what}: at {:?}", shown(fx));
 }
 
 /// The place after a navigation is the new reading position. The home can restart again before
@@ -414,9 +464,9 @@ fn sync_away_a_second_restart_after_page_up_returns_to_the_new_place() {
     let (mut fx, link) = returning(Place::WaitsForPage, Some(Input::PageUp));
     let old = view(&fx).paging_state().remote_restore.expect("return").position;
     let _ = navigate(&mut fx, Input::PageUp);
-    for _ in 0..60 {
-        frame(&mut fx, Vec::new());
-    }
+    paint_until(&mut fx, "the new place is saved", |fx| {
+        !view(fx).is_scroll_animating() && reading(fx).is_some()
+    });
     let new = reading(&fx).expect("the new place is saved");
     assert_ne!(new.position.message, old.message);
     assert!(snapshot(&fx).history_document.is_none(), "the old page is not here yet");
@@ -424,14 +474,66 @@ fn sync_away_a_second_restart_after_page_up_returns_to_the_new_place() {
     link.set_profile(ProfileName::Clean.profile());
     restart_with_transcript(&mut fx, build_synthetic_claude_history("harbour", 1, TURNS));
     assert!(step_until(&mut fx, Duration::from_secs(20), |fx| {
-        let returned = view(fx)
-            .paging_state()
-            .remote_restore
-            .is_some_and(|now| now.found.is_some());
-        ![0, epoch].contains(&snapshot(fx).stream_epoch) && (returned || reading(fx).is_some())
+        let shown = view(fx).paging_state().remote_stream_epoch;
+        ![0, epoch].contains(&shown)
     }));
-    let _ = step_until(&mut fx, Duration::from_millis(1500), |_| false);
-    assert_at_message(&fx, &new.position, new.place, "second restart");
+    assert_comes_to_message(&mut fx, &new.position, new.place, "second restart");
+}
+
+/// Paint frames without a pause until `done`. The clock of the test moves the animations.
+fn paint_until(fx: &mut AwayMirrorFixture, what: &str, done: impl Fn(&AwayMirrorFixture) -> bool) {
+    for _ in 0..600 {
+        frame(fx, Vec::new());
+        if done(fx) {
+            return;
+        }
+    }
+    panic!("{what}");
+}
+
+/// Wait until the view shows the message of `position` at `place` for one second without a
+/// break. The replay of a restarted home can move the live tail for some time.
+fn assert_comes_to_message(fx: &mut AwayMirrorFixture, position: &ReadingPosition, place: SeenPlace, what: &str) {
+    let since = Cell::new(None);
+    let holds = |fx: &AwayMirrorFixture| {
+        if !is_at_message(fx, position, place) {
+            since.set(None);
+            return false;
+        }
+        let start = since.get().unwrap_or_else(Instant::now);
+        since.set(Some(start));
+        start.elapsed() >= Duration::from_secs(1)
+    };
+    if !step_until(fx, Duration::from_secs(20), holds) {
+        assert_at_message(fx, position, place, what);
+        panic!("{what}: the view does not stay at the message");
+    }
+}
+
+/// Stop the home, and wait for the lost connection without a frame.
+fn stop_home_between_two_frames(fx: &mut AwayMirrorFixture) -> u16 {
+    let port = home_port(fx);
+    fx.home.stop(Duration::from_millis(500));
+    let subscriber = fx.app.sync.subscriber().expect("subscriber");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while subscriber.hub_supports_conversation() {
+        assert!(Instant::now() < deadline, "the lost connection must show");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    port
+}
+
+/// Wait without a frame until the snapshot holds the stream after `old`.
+fn wait_for_the_new_stream(fx: &AwayMirrorFixture, old: u64) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let now = snapshot(fx);
+        if ![0, old].contains(&now.stream_epoch) && now.has_more_above {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the new stream must arrive");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Restart the home and stop before the first frame that shows the new stream.
@@ -439,15 +541,7 @@ fn restart_before_the_first_frame(fx: &mut AwayMirrorFixture) {
     let old = snapshot(fx).stream_epoch;
     let port = stop_home(fx);
     start_home(fx, port, build_synthetic_claude_history("harbour", 1, TURNS));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let now = snapshot(fx);
-        if ![0, old].contains(&now.stream_epoch) && now.has_more_above {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the new stream must arrive");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_the_new_stream(fx, old);
     assert_eq!(view(fx).paging_state().remote_stream_epoch, old, "no frame showed it");
 }
 
@@ -485,6 +579,7 @@ fn sync_away_a_key_in_the_frame_that_starts_a_return_wins() {
             press(&mut fx, key, modifiers);
             let active = return_is_active(&fx);
             let _ = step_until(&mut fx, Duration::from_secs(2), |_| false);
+            let _ = step_until(&mut fx, Duration::from_secs(20), |fx| reading(fx).is_some());
             let at = reading(&fx).map(|now| now.position.message);
             if active || at.is_none() || at == Some(old.position.message) {
                 wrong.push(format!("{start:?}, {key:?}: return {active}, now at {at:?}"));
@@ -553,4 +648,48 @@ fn sync_away_a_jump_on_a_lost_link_keeps_the_view_at_the_live_end() {
             "no record stays for a later return"
         );
     }
+}
+
+/// The link goes while the animation of the jump still runs. The jump ends without a link, or
+/// after the home is back. No message that it passed is a place to return to. The scroll bar has
+/// no animation: the view is at the live end before the link can go.
+#[test]
+fn sync_away_a_link_lost_during_a_jump_keeps_the_view_at_the_live_end() {
+    let mut wrong = Vec::new();
+    for input in [Input::CtrlEnd, Input::JumpButton, Input::ScrollBarToEnd] {
+        for frames_without_a_link in [true, false] {
+            let (mut fx, _link) = away_on_a_link();
+            read_older_message(&mut fx, 2);
+            navigate(&mut fx, input);
+            frame(&mut fx, Vec::new());
+            let old = snapshot(&fx).stream_epoch;
+            let port = stop_home_between_two_frames(&mut fx);
+            let (runs, ended) = (view(&fx).is_scroll_animating(), view(&fx).is_following_tail());
+            let animated = input != Input::ScrollBarToEnd;
+            assert_eq!(
+                (runs, ended),
+                (animated, !animated),
+                "{input:?}: the jump at the lost link"
+            );
+            if frames_without_a_link {
+                // The home can report itself offline before the link goes. The panel then shows
+                // the terminal, and the jump ends when the home is back.
+                for _ in 0..60 {
+                    frame(&mut fx, Vec::new());
+                }
+            }
+            start_home(&mut fx, port, build_synthetic_claude_history("harbour", 1, TURNS));
+            wait_for_the_new_stream(&fx, old);
+            frame(&mut fx, Vec::new());
+            let returns = return_is_active(&fx);
+            let _ = step_until(&mut fx, Duration::from_secs(2), |_| false);
+            if returns || !view(&fx).is_following_tail() {
+                let at = shown(&fx);
+                wrong.push(format!(
+                    "{input:?}, frames without a link {frames_without_a_link}: return {returns}, at {at:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
