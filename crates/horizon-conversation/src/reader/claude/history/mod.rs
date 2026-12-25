@@ -15,6 +15,7 @@ pub(super) mod local_commands;
 pub(super) mod notices;
 mod open_notice;
 pub(super) mod position;
+mod thinking;
 mod time_row;
 pub(super) mod welcome;
 

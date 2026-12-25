@@ -47,6 +47,7 @@ use super::notices::{
     strip_banner_notices, strip_compact_echoes, try_strip_standalone_start_notices,
 };
 use super::position::{ClaudeLinePosition, ClaudeLinePositions};
+use super::thinking;
 use super::time_row;
 use super::{
     all_visible_runs_match, is_block_drawing_char, is_muted_fg, leading_spaces, run_at_byte,
@@ -201,6 +202,7 @@ pub(crate) fn preprocess_claude_history(
     body_end: usize,
 ) -> ClaudeHistoryPrepass {
     time_row::strip(&mut plain_slice[..body_end], terminal_slice);
+    thinking::strip(&mut plain_slice[..body_end], terminal_slice);
     let answered_plans = answered_plan::strip(&mut plain_slice[..body_end]);
     let plan_file_lines = plan_file_line::strip(&mut plain_slice[..body_end], terminal_slice);
     let stripped = strip_claude_banners_and_notices(plain_slice, terminal_slice, positions, body_end);

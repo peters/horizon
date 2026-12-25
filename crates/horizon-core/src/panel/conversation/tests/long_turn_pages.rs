@@ -18,6 +18,9 @@ const SESSION_ROWS: usize = 4_900;
 struct Shape {
     result_rows: usize,
     reply_rows: usize,
+    /// Text rows of the thinking below each prompt, result and reply. A blank
+    /// row is below each second one, so the count is even.
+    thinking_rows: usize,
     calls_per_prompt: Option<usize>,
     /// Pages count back from the live end. More rows after the last call put
     /// the page seams on another row of a call.
@@ -26,8 +29,17 @@ struct Shape {
 
 impl Shape {
     const fn call_rows(self) -> usize {
-        self.result_rows + self.reply_rows + 3
+        self.result_rows + self.reply_rows + 3 + 3 * self.thinking_rows
     }
+}
+
+/// A thinking of Claude Code in its detailed transcript.
+fn thinking(call: usize, place: char, rows: usize) -> impl Iterator<Item = String> {
+    (0..rows).flat_map(move |row| {
+        let marker = if row == 0 { '∴' } else { ' ' };
+        let text = format!("\x1b[38;2;168;168;168m{marker} idea{call:04}{place}{row:03} is a thought.\x1b[0m");
+        std::iter::once(text).chain((row % 2 == 1).then(String::new))
+    })
 }
 
 fn feed_calls(terminal: &Terminal, start: usize, count: usize, shape: Shape) {
@@ -36,6 +48,7 @@ fn feed_calls(terminal: &Terminal, start: usize, count: usize, shape: Shape) {
         if shape.calls_per_prompt.map_or(call == 0, |every| call % every == 0) {
             raw.push(format!("❯ Do the long job part{call:04}"));
             raw.push(String::new());
+            raw.extend(thinking(call, 'p', shape.thinking_rows));
         }
         raw.push(format!("● Bash(echo station{call:04})"));
         raw.extend((0..shape.result_rows).map(|row| {
@@ -43,11 +56,13 @@ fn feed_calls(terminal: &Terminal, start: usize, count: usize, shape: Shape) {
             format!("  {marker}  level{call:04}r{row:02}")
         }));
         raw.push(String::new());
+        raw.extend(thinking(call, 'r', shape.thinking_rows));
         raw.extend((0..shape.reply_rows).map(|row| {
             let marker = if row == 0 { '●' } else { ' ' };
             format!("{marker} Reading rep{call:04}r{row:02} is nominal.")
         }));
         raw.push(String::new());
+        raw.extend(thinking(call, 'a', shape.thinking_rows));
     }
     raw.push("● The next part starts.".to_owned());
     raw.extend((0..shape.shift).map(|row| format!("  Row {row}.")));
@@ -105,8 +120,8 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Rows with a word of their own that the terminal holds and the history view
-/// does not, as `(logical line, row)`.
-fn missing_rows(source: &ConversationSource, terminal: &Terminal) -> Vec<(u64, String)> {
+/// does not, and rows of a thinking that it shows, as `(logical line, row)`.
+fn wrong_rows(source: &ConversationSource, terminal: &Terminal) -> Vec<(u64, String)> {
     let ranges = source.loaded_page_ranges();
     let live_end = ranges.last().expect("loaded pages").end_line;
     let oracle = extract_full_terminal_lines_oracle(terminal, live_end);
@@ -117,14 +132,16 @@ fn missing_rows(source: &ConversationSource, terminal: &Terminal) -> Vec<(u64, S
     (oracle.base_line..)
         .zip(&oracle.lines)
         .filter(|(_, line)| {
+            let is_thinking = line.text.contains("idea");
             words(&line.text)
-                .any(|word| word.chars().any(|c| c.is_ascii_digit()) && word.len() > 6 && !shown.contains(word))
+                .filter(|word| word.chars().any(|c| c.is_ascii_digit()) && word.len() > 6)
+                .any(|word| shown.contains(word) == is_thinking)
         })
         .map(|(line_no, line)| (line_no, line.text.trim().to_owned()))
         .collect()
 }
 
-/// Rows missing after all pages load, and after the live turn then grows.
+/// Wrong rows after all pages load, and after the live turn then grows.
 fn run_session(panel: u64, shape: Shape) -> [Vec<(u64, String)>; 2] {
     let calls = SESSION_ROWS / shape.call_rows();
     let worker = ConversationWorker::new();
@@ -135,7 +152,7 @@ fn run_session(panel: u64, shape: Shape) -> [Vec<(u64, String)>; 2] {
     feed_calls(&terminal, 0, calls, shape);
     step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
     load_all_pages(&mut source, &terminal, &worker);
-    let after_load = missing_rows(&source, &terminal);
+    let after_load = wrong_rows(&source, &terminal);
 
     let calls_per_step = 220_usize.div_ceil(shape.call_rows());
     for step in 0..6 {
@@ -143,14 +160,14 @@ fn run_session(panel: u64, shape: Shape) -> [Vec<(u64, String)>; 2] {
         step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
     }
     load_all_pages(&mut source, &terminal, &worker);
-    let after_growth = missing_rows(&source, &terminal);
+    let after_growth = wrong_rows(&source, &terminal);
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
     [after_load, after_growth]
 }
 
-/// Shifts of `shape` that lose rows, as `(shift, [after the load, after more
+/// Shifts of `shape` with wrong rows, as `(shift, [after the load, after more
 /// output])`.
-fn shifts_with_missing_rows(panel: u64, shape: Shape, shifts: std::ops::Range<usize>) -> Vec<(usize, [usize; 2])> {
+fn shifts_with_wrong_rows(panel: u64, shape: Shape, shifts: std::ops::Range<usize>) -> Vec<(usize, [usize; 2])> {
     shifts
         .map(|shift| {
             let session = Shape { shift, ..shape };
@@ -163,6 +180,7 @@ fn shifts_with_missing_rows(panel: u64, shape: Shape, shifts: std::ops::Range<us
 const SHORT_CALLS: Shape = Shape {
     result_rows: 1,
     reply_rows: 3,
+    thinking_rows: 0,
     calls_per_prompt: None,
     shift: 0,
 };
@@ -173,13 +191,13 @@ fn pages_of_short_turns_show_every_row() {
         calls_per_prompt: Some(5),
         ..SHORT_CALLS
     };
-    assert_eq!(shifts_with_missing_rows(23_001, shape, 0..shape.call_rows()), []);
+    assert_eq!(shifts_with_wrong_rows(23_001, shape, 0..shape.call_rows()), []);
 }
 
 #[test]
 fn pages_of_one_long_turn_show_every_row() {
     let shape = SHORT_CALLS;
-    assert_eq!(shifts_with_missing_rows(23_101, shape, 0..shape.call_rows()), []);
+    assert_eq!(shifts_with_wrong_rows(23_101, shape, 0..shape.call_rows()), []);
 }
 
 #[test]
@@ -188,7 +206,7 @@ fn pages_of_one_long_turn_with_long_replies_show_every_row() {
         reply_rows: 20,
         ..SHORT_CALLS
     };
-    assert_eq!(shifts_with_missing_rows(23_201, shape, 0..shape.call_rows()), []);
+    assert_eq!(shifts_with_wrong_rows(23_201, shape, 0..shape.call_rows()), []);
 }
 
 #[test]
@@ -197,5 +215,25 @@ fn pages_of_one_long_turn_with_long_results_show_every_row() {
         result_rows: 15,
         ..SHORT_CALLS
     };
-    assert_eq!(shifts_with_missing_rows(23_301, shape, 0..shape.call_rows()), []);
+    assert_eq!(shifts_with_wrong_rows(23_301, shape, 0..shape.call_rows()), []);
+}
+
+#[test]
+fn pages_of_one_long_turn_show_no_thinking() {
+    let shape = Shape {
+        thinking_rows: 4,
+        ..SHORT_CALLS
+    };
+    assert_eq!(shifts_with_wrong_rows(23_401, shape, 0..shape.call_rows()), []);
+}
+
+/// Here a seam also cuts a thinking directly below a prompt.
+#[test]
+fn pages_of_short_turns_show_no_thinking() {
+    let shape = Shape {
+        thinking_rows: 4,
+        calls_per_prompt: Some(3),
+        ..SHORT_CALLS
+    };
+    assert_eq!(shifts_with_wrong_rows(23_501, shape, 0..shape.call_rows()), []);
 }

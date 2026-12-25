@@ -2,12 +2,15 @@
 //! tail chrome trimming.
 
 use crate::reader::agent_common::full_row_band_bg;
-use crate::reader::common::{is_border, is_drawn_empty_prompt, is_drawn_rule, is_hint_line, trim_spaces};
+use crate::reader::common::{
+    is_border, is_drawn_empty_prompt, is_drawn_rule, is_hint_line, is_in_text_column, trim_spaces,
+};
 use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::live_status::{parse_claude_completed_status, parse_claude_live_status};
 use crate::reader::permission::is_prompt_option_line_in_list;
 use crate::reader::wrap::{WrapInfo, compute_wrap_info};
 
+use super::history::{all_visible_runs_match, is_muted_fg};
 use super::{detect_marker, is_result_hook};
 
 /// Maximum number of lines scanned upward from the lower border to locate the
@@ -89,7 +92,7 @@ pub(crate) fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLin
         return 0;
     }
     if wrap.is_wrapped(tail - 1) || !is_input_box_line(&lines[tail - 1]) {
-        tail = strip_trailing_footer_after_border(lines, tail, &wrap);
+        tail = strip_trailing_footer_after_border(lines, terminal_slice, tail, &wrap);
     }
 
     let mut cut = tail;
@@ -205,7 +208,29 @@ pub(super) fn unclosed_input_box_start(lines: &[String], terminal_slice: &[Termi
     None
 }
 
-fn strip_trailing_footer_after_border(lines: &[String], tail: usize, wrap: &WrapInfo) -> usize {
+/// Below its detailed transcript, Claude Code draws one rule and this row in
+/// place of the input box. A state before the label has an accent color. A
+/// narrow window cuts the row and wraps its end.
+fn is_transcript_footer(line: &TerminalLine) -> bool {
+    let Some(text) = line.text.strip_prefix("  ") else {
+        return false;
+    };
+    let label = ["working · ", "dialog waiting · "]
+        .iter()
+        .find_map(|state| text.strip_prefix(state))
+        .unwrap_or(text);
+    label.starts_with("Showing detailed")
+        && all_visible_runs_match(line, line.text.len() - label.len(), line.text.len(), |run| {
+            is_muted_fg(run.fg, run.attributes)
+        })
+}
+
+fn strip_trailing_footer_after_border(
+    lines: &[String],
+    terminal_slice: &[TerminalLine],
+    tail: usize,
+    wrap: &WrapInfo,
+) -> usize {
     let lower = tail.saturating_sub(4);
     let mut border_idx = None;
     for scan in (lower..tail).rev() {
@@ -220,6 +245,9 @@ fn strip_trailing_footer_after_border(lines: &[String], tail: usize, wrap: &Wrap
     let Some(b) = border_idx else {
         return tail;
     };
+    if !is_in_text_column(&lines[b]) && terminal_slice[b + 1..tail].first().is_some_and(is_transcript_footer) {
+        return b + 1;
+    }
     let above_low = b.saturating_sub(6);
     for scan in (above_low..b).rev() {
         let line = &lines[scan];
