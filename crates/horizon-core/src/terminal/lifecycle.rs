@@ -433,7 +433,7 @@ impl Terminal {
             owner.note_input(bytes);
         }
         self.note_line_mark_input(bytes);
-        let _ = self.output_wake.count_input(None, || self.write_protocol(bytes));
+        let _ = self.output_wake.count_input(None, bytes, || self.write_protocol(bytes));
         SyncInputDispatch::Untracked
     }
 

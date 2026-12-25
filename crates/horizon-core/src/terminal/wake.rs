@@ -31,6 +31,8 @@ const DRAW_ON_EVENT: u8 = 2;
 struct Inputs {
     count: u64,
     last_at: Instant,
+    /// Wall clock, because the hook events and the titles that it is compared with have no other time.
+    lone_escape_at_millis: Option<i64>,
 }
 
 impl Default for Inputs {
@@ -38,8 +40,14 @@ impl Default for Inputs {
         Self {
             count: 0,
             last_at: Instant::now(),
+            lone_escape_at_millis: None,
         }
     }
+}
+
+/// `Esc` alone, in the two forms that Horizon sends.
+fn is_lone_escape(bytes: &[u8]) -> bool {
+    matches!(bytes, b"\x1b" | b"\x1b[27u")
 }
 
 /// The reader and the event source set one bit each. Whichever sets the
@@ -112,18 +120,29 @@ impl OutputWakeState {
         self.inputs.lock().unwrap_or_else(PoisonError::into_inner).last_at
     }
 
-    /// Send one input and count it. With `expected`, `send` runs only while no input was counted after that count.
+    /// When the last input that was `Esc` alone went to the process.
+    pub(crate) fn lone_escape_at_millis(&self) -> Option<i64> {
+        self.inputs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lone_escape_at_millis
+    }
+
+    /// Send `bytes` as one input and count it. With `expected`, `send` runs only while no input was counted after that count.
     /// Returns the count of this input, or `None` when nothing was sent.
     ///
     /// The lock stays held during `send`, so no other counted input can go between the check and the send. `send`
     /// must not block and must not count another input.
-    pub(crate) fn count_input(&self, expected: Option<u64>, send: impl FnOnce() -> bool) -> Option<u64> {
+    pub(crate) fn count_input(&self, expected: Option<u64>, bytes: &[u8], send: impl FnOnce() -> bool) -> Option<u64> {
         let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
         if expected.is_some_and(|expected| expected != inputs.count) || !send() {
             return None;
         }
         inputs.count = inputs.count.wrapping_add(1);
         inputs.last_at = Instant::now();
+        if is_lone_escape(bytes) {
+            inputs.lone_escape_at_millis = Some(crate::panel::current_unix_millis());
+        }
         Some(inputs.count)
     }
 
@@ -189,6 +208,12 @@ impl OutputWakeState {
 }
 
 impl super::Terminal {
+    /// When `Esc` alone last went to the program, from this device or from an away device, in Unix milliseconds.
+    #[must_use]
+    pub fn lone_escape_at_millis(&self) -> Option<i64> {
+        self.output_wake.lone_escape_at_millis()
+    }
+
     /// Ask for one frame on the first event until the next read. Also
     /// covers an event queued after the read that started this frame.
     pub fn wake_on_next_visible_output(&self, wake: &OutputWake) {
@@ -208,17 +233,19 @@ mod tests {
     #[test]
     fn a_guarded_input_goes_out_only_when_no_other_input_came_after_the_count() {
         let state = OutputWakeState::default();
-        let typed = state.count_input(None, || true).expect("the text is sent");
+        let typed = state.count_input(None, b"text", || true).expect("the text is sent");
         assert_eq!(state.input_count(), typed);
         let typed_at = state.last_input_at();
 
-        let enter = state.count_input(Some(typed), || true).expect("nothing came between");
+        let enter = state
+            .count_input(Some(typed), b"\r", || true)
+            .expect("nothing came between");
         assert_eq!(enter, typed + 1);
         let entered_at = state.last_input_at();
         assert!(entered_at >= typed_at);
 
         let mut sent = false;
-        let late = state.count_input(Some(typed), || {
+        let late = state.count_input(Some(typed), b"\r", || {
             sent = true;
             true
         });
@@ -234,9 +261,26 @@ mod tests {
         let state = OutputWakeState::default();
         let started = state.last_input_at();
         assert!(started >= before);
-        assert_eq!(state.count_input(None, || false), None);
+        assert_eq!(state.count_input(None, b"text", || false), None);
         assert_eq!(state.input_count(), 0);
         assert_eq!(state.last_input_at(), started);
+    }
+
+    #[test]
+    fn only_a_sent_input_that_is_esc_alone_has_a_time() {
+        for escape in [b"\x1b".as_slice(), b"\x1b[27u"] {
+            let state = OutputWakeState::default();
+            for other in [b"\x1b\x1b".as_slice(), b"\x1b[A", b"\x1b[Z", b"\x03", b"x"] {
+                assert!(state.count_input(None, other, || true).is_some());
+            }
+            assert_eq!(state.count_input(None, escape, || false), None);
+            assert_eq!(state.lone_escape_at_millis(), None);
+            state.count_input(None, escape, || true).expect("the key is sent");
+            let sent_at = state.lone_escape_at_millis();
+            assert!(sent_at.is_some());
+            state.count_input(None, b"x", || true).expect("the text is sent");
+            assert_eq!(state.lone_escape_at_millis(), sent_at);
+        }
     }
 
     fn counting_wake() -> (Arc<AtomicUsize>, OutputWake) {

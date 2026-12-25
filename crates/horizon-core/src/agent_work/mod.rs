@@ -43,6 +43,7 @@ pub use repository::{
     read_folder_branch, resolve_panel_git_facts,
 };
 pub use store::{ForeignSession, HookInput, PanelMark, StoredWork, WorkStore};
+pub(crate) use title::{ClaudeTitleMark, claude_title_mark};
 pub use title::{
     MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state,
     title_shows_working_spinner, title_state,

@@ -400,3 +400,43 @@ fn a_panel_that_leaves_the_board_takes_its_mark_along() {
     assert!(host.store.read_mark(PANEL).expect("mark").is_none());
     host.store.forget(PANEL).expect("nothing left to forget");
 }
+
+/// The state after an early stop of the turn `next`. See `early_stop.rs`.
+fn early_stop_of_the_next_turn(host: &mut Host) -> Attention {
+    let screen = TerminalStateObservation {
+        panel_state: PanelAgentState::WaitingForInput,
+        settled: true,
+        terminal_working: false,
+        title_working: false,
+        interrupt_marker: None,
+    };
+    host.board.observe_claude_title(PANEL, "\u{2733} Status", None, 1_000);
+    host.board.observe_claude_title(PANEL, "\u{25D0} Status", None, 1_010);
+    host.event("UserPromptSubmit", "next", 1_020);
+    host.read(1_020);
+    for now in (2_060..8_000).step_by(100) {
+        host.board
+            .observe_claude_title(PANEL, "\u{2733} Status", Some(2_000), now);
+        host.board.reconcile_terminal_state(PANEL, screen, now);
+        if let Some(seq) = host.board.begin_fresh_ledger_read() {
+            host.read(now);
+            host.board.finish_fresh_ledger_read(seq);
+        }
+    }
+    host.shown().0
+}
+
+#[test]
+fn a_first_turn_after_a_launch_counts_as_work() {
+    let mut host = Host::new();
+    host.turn("prompt", "Stop", 100, 200);
+    host.restart_horizon(900, |_| {});
+    assert_eq!(early_stop_of_the_next_turn(&mut host), Attention::Idle);
+
+    // The resting state of the turn before has no count of background work.
+    let mut host = Host::new();
+    host.turn("prompt", "Stop", 100, 200);
+    host.launch("second", "resume", 400);
+    host.read(400);
+    assert_eq!(early_stop_of_the_next_turn(&mut host), Attention::Working);
+}

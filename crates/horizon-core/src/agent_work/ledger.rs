@@ -440,6 +440,21 @@ impl TurnLedger {
         self.open_tool_uses.len()
     }
 
+    /// Whether the open turn reported nothing after its prompt. An answered
+    /// permission has the same two times, so this is no proof of a new turn.
+    pub(crate) fn has_only_its_prompt(&self) -> bool {
+        self.state == TurnState::Working
+            && self.open_tool_uses.is_empty()
+            && !self.queued_prompt
+            && self.updated_at_millis > 0
+            && self.updated_at_millis == self.state_changed_at_millis
+    }
+
+    /// Whether this turn is the next one after the turn of `prompt_id`.
+    pub(crate) fn follows_prompt(&self, prompt_id: Option<&str>) -> bool {
+        self.prompt_id.as_deref() != prompt_id && self.previous_prompt_id.as_deref() == prompt_id
+    }
+
     /// The single blocked tool call ID when this turn waits in
     /// [`TurnState::Blocked`] on one identified tool call.
     #[must_use]

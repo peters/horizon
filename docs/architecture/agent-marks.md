@@ -22,7 +22,8 @@ Two restarts removed these values:
 
 1. **The person has a separate file.** `agent-work/marks/<panel>.json` holds
    the session ID, the time of the last look, **Mark as unread**, and the time
-   at which the screen showed an interrupted turn without a hook. Only the
+   at which the screen or [the title](claude-early-stop.md) showed an interrupted
+   turn without a hook. Only the
    attention worker writes it. The hook program does not. Reason: two programs
    do not write the same file, and the UI thread does no file work.
 2. **A mark counts for one session.** At the first read of the record, Horizon

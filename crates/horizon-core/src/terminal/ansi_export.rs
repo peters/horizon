@@ -193,7 +193,7 @@ impl SyncTerminalHandle {
             return None;
         }
         let sender = self.sender.as_ref()?;
-        let sent = self.output_wake.count_input(expected, || {
+        let sent = self.output_wake.count_input(expected, bytes, || {
             // The program can end while this input waits for its turn.
             if !self.is_live() {
                 return false;
