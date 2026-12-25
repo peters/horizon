@@ -215,16 +215,12 @@ fn an_early_stop_ends_working_without_a_hook() {
     // Its own context: another part of the window can ask for an earlier frame.
     let ctx = egui::Context::default();
     ctx.set_request_repaint_callback(move |info| asked.lock().expect("delays").push(info.delay));
-    let _ = run
-        .app
-        .reconcile_terminal_attention(&ctx, Instant::now(), current_unix_millis());
-    let window = Duration::from_secs(2)..=Duration::from_secs(3);
+    // The window asks for the time that is left, so one clock value gives both the expected and the asked delay.
+    let now = current_unix_millis();
+    let left = run.app.attention.states.early_stop_wait(now).expect("the wait goes on");
+    let _ = run.app.reconcile_terminal_attention(&ctx, Instant::now(), now);
     assert!(
-        delays
-            .lock()
-            .expect("delays")
-            .iter()
-            .any(|delay| window.contains(delay)),
+        delays.lock().expect("delays").contains(&left),
         "a quiet window asks for the frame that ends the turn"
     );
     run.frames_until("the end of the turn", |run| {
