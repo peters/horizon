@@ -88,6 +88,24 @@ pub enum ComposerError {
     ModelSwitchInFlight,
 }
 
+impl ComposerError {
+    /// Whether `text` is the text of an error that only an open prompt gives.
+    ///
+    /// The home of a mirrored panel sends the text of its error and not the error. A home with another version can send
+    /// a text that is not known here.
+    #[must_use]
+    pub fn is_open_prompt_text(text: &str) -> bool {
+        [
+            Self::QuestionRequiresChoice,
+            Self::PermissionRequiresChoice,
+            Self::UnknownPromptRequiresTerminal,
+            Self::OverlayRequiresTerminal,
+        ]
+        .iter()
+        .any(|error| error.to_string() == text)
+    }
+}
+
 /// Exact parsed form of an active permission or approval prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PermissionPromptForm {
@@ -1298,6 +1316,28 @@ mod tests {
         assert_eq!(uploading.try_take_submit_action(), Err(ComposerError::UploadInProgress));
         assert_eq!(uploading.text, "wait for upload");
         assert_eq!(uploading.attachments.len(), 1);
+    }
+
+    #[test]
+    fn only_an_error_of_an_open_prompt_has_the_text_of_one() {
+        for error in [
+            ComposerError::QuestionRequiresChoice,
+            ComposerError::PermissionRequiresChoice,
+            ComposerError::UnknownPromptRequiresTerminal,
+            ComposerError::OverlayRequiresTerminal,
+        ] {
+            assert!(ComposerError::is_open_prompt_text(&error.to_string()), "{error}");
+        }
+        for text in [
+            ComposerError::AgentBusy.to_string(),
+            ComposerError::TerminalInputNotEmpty.to_string(),
+            ComposerError::SubmitStateChanged.to_string(),
+            ComposerError::TooManyAttachments { count: 11, max: 10 }.to_string(),
+            "choose a permission option".to_owned(),
+            String::new(),
+        ] {
+            assert!(!ComposerError::is_open_prompt_text(&text), "{text}");
+        }
     }
 
     #[test]

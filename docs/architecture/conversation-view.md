@@ -4914,7 +4914,8 @@ last state of the connection before it. A break then has the same result as no
 break. If the agent changed during the break, the reason goes or stays as it
 does for the same change on a connection that did not end. Thus a reason
 that came while the agent waited also stays when the agent starts to work,
-before, during or after the break, and goes when that work ends. A new
+before, during or after the break, and goes when that work ends. A reason
+that names an open prompt goes earlier, as `CONV-327` below tells. A new
 draft, an empty field and a sent message remove the reason also while the
 home is offline. Enter during the break sends nothing. The line below the
 field is then `Draft not queued. Send it when connected.`, also when the
@@ -4925,6 +4926,45 @@ each line goes when its cause goes. Limit: if the agent changed and came back
 to the same state during the break, the panel cannot see it, and the reason
 stays until the draft changes or a message goes. A local panel has no such
 break.
+
+A reason that names an open prompt goes when no prompt is open (`CONV-327`).
+Such a reason tells the person to choose an option above or to press Esc.
+Before this decision it stayed after the answer, while the agent worked and
+no option was on the screen. All other reasons keep the rules above: an
+unknown delivery, other text in the input field, a file that timed out and too
+many files are still true when the prompt closes.
+
+The state "the agent waits" is not proof that the prompt closed. The home
+withdraws the conversation while a prompt is open, and the away panel then
+shows the terminal and has the state of an agent that waits. A conversation
+alone is also not proof, because the refusal can arrive before the home
+withdraws the conversation. Thus the panel uses two signals in this order:
+
+1. The home withdrew the conversation while the reason shows. The fallback is
+   `ApprovalOpen` or `Unavailable`.
+2. The home sends a conversation again, and no question, permission or menu is
+   open in it.
+
+`Unavailable` can also come without a prompt, for example from a home that
+sends no conversations. This has no effect on other reasons, because only a
+reason with the text of an open prompt uses the signal. For such a reason, the
+home itself found an open prompt, and the second signal is still necessary.
+
+Then the reason goes, and the draft stays. It is not important if the agent
+works or waits after the answer. A second prompt that opens before the home
+sends a conversation keeps the reason. While the home is offline, no signal
+counts, as in `CONV-324`. A break between the two signals does not remove the
+first one. If the prompt closed during the break, the reason goes with the
+first conversation after it. If the prompt is still open, the reason stays.
+
+The home sends only the text of a reason. `ComposerError::is_open_prompt_text`
+compares it with the texts that this version gives for an open prompt. The
+connection has no new field. Limits: a text from a home with another version
+can be different, and that reason then keeps the rules above. The same applies
+if the prompt opened and closed and the panel saw neither signal in its order.
+If the home reads a half-drawn prompt as a conversation, the reason can go too
+early. The prompt then shows again and still prevents a send. A local panel
+reads its own terminal, and its reason already goes with the prompt.
 
 On an away desktop, the field checks the connection and the online
 state of the home that owns the panel before it takes a draft. The
@@ -6969,6 +7009,20 @@ other one, a person presses Enter during the break, with an agent that waits
 and with an open prompt. The line about the draft that is not queued shows,
 and it goes with the new connection. The draft stays. The
 procedure is [CV-324](../testing/procedures/conversation-view.md).
+
+For `CONV-327`, run `cargo nextest run -p horizon-ui -- prompt_reason`. The
+tests use a real home and a real away session. A prompt opens at home, and the
+home refuses a message. In the normal cases the prompt closes, and the agent
+works or waits. The reason goes, and the draft stays. In the boundary cases a
+second prompt opens directly after the first, or the refusal arrives before
+the home withdraws the conversation. The reason then stays until no prompt is
+open. During a break the reason stays, also when the prompt closed at home. It
+also stays after a break if the prompt is still open, or opened during the
+break. An unknown delivery, other text in the input field, a picture that timed
+out, too many files and an unknown text stay when the agent works. Run
+`cargo nextest run -p horizon-conversation -- only_an_error_of_an_open_prompt`
+for the texts. The procedure is
+[CV-327](../testing/procedures/conversation-view.md).
 
 For `CONV-164`, run `cargo nextest run -p horizon-conversation --test codex_screens`.
 The tests read recorded Codex 0.179.0 screens of 120 and 60 columns. The lock
