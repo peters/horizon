@@ -2194,6 +2194,29 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: the message comes back to the field with the reason of the
       home. Repeat with a new draft in the field. The new draft stays, and
       the refused message is in the list of unsent messages.
+- **CV-324** Check the reason of a refused message after a break of the
+  connection (`CONV-324`). Use an isolated test home and an isolated away
+  desktop with **Full access**. Put a test proxy that can hold the packets
+  between them.
+  1. Run `cargo nextest run --locked -p horizon-ui -- reason_after_cut`.
+     Result: all tests pass.
+  2. Open the Conversation of the test agent on the away desktop. Open a
+     permission prompt at the home and immediately send `North` from the away
+     desktop.
+     Result: `North` is back in the field. The line below the field tells you to
+     choose a permission option or to press Esc.
+  3. Hold the packets until the sign `Home offline. Check the connection.`
+     shows. Do not touch the prompt or the draft.
+     Result: the draft and the line stay.
+  4. Release the packets and wait until the sign goes.
+     Result: the draft and the line are there. The prompt at the home is open
+     and got no input.
+  5. Type one character in the field.
+     Result: the line goes, and the text stays.
+  6. Send a message to a working agent that takes no message during its turn, so
+     that a line with a reason shows. Hold the packets. Let the agent
+     end its turn. Then release the packets.
+     Result: the line goes after the new connection. The draft stays.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
   image from the clipboard (repeat on a local panel and on an away mirror panel).
   Try an 11th file and a file above 20 MB. Result: each picture tile shows a
