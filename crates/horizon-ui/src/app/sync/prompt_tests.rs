@@ -126,7 +126,7 @@ fn publisher_catalog_emits_attention_timestamp_and_active_prompt_for_needs_you_a
     assert_eq!(reg.summary.attention, SyncAttention::NeedsYou as i32);
     assert_eq!(reg.summary.attention_updated_at_ms, 1_700_000_123);
     let prompt = reg.active_prompt.as_ref().expect("active prompt");
-    assert_eq!(prompt.prompt_id, "prompt:claude-local-1:1700000123");
+    assert_eq!(prompt.prompt_id, "prompt:claude-local-1:1700000123:0");
     assert_eq!(prompt.label, "Approve agent action?");
     assert_eq!(prompt.approve_bytes, b"1");
     assert_eq!(prompt.reject_bytes, b"\x1b");

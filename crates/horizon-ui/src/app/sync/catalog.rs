@@ -43,11 +43,14 @@ struct PanelAttentionInfo {
     cause: Option<BlockedCause>,
     title_wait: bool,
     screen: Option<TitlePermission>,
+    prompt_number: u64,
+    menu: Option<u64>,
 }
 
 impl PanelAttentionInfo {
     fn hash_for_publish(&self, h: &mut DefaultHasher) {
         (self.att, self.since_ms, self.cause, self.title_wait).hash(h);
+        (self.prompt_number, self.menu).hash(h);
         self.screen.as_ref().map(TitlePermission::id).hash(h);
     }
 }
@@ -81,6 +84,8 @@ impl HorizonApp {
             cause: source.needs_you_cause(&panel.local_id),
             title_wait,
             screen,
+            prompt_number: source.prompt_number(&panel.local_id),
+            menu: source.open_menu(&panel.local_id),
         }
     }
 }
@@ -708,6 +713,8 @@ fn build_sync_panel_registration(
         cause,
         title_wait,
         screen,
+        prompt_number,
+        menu,
     }: PanelAttentionInfo,
     inputs: SyncPanelMetaInputs<'_>,
 ) -> SyncPanelRegistration {
@@ -772,8 +779,10 @@ fn build_sync_panel_registration(
                 p.kind,
                 &p.local_id,
                 att_ms,
+                prompt_number,
                 cause,
             ));
+            reg.prompt_menu = menu;
         }
         if let Some(detail) = inputs.prompt_detail {
             detail.detail.clone_into(&mut reg.summary.prompt_detail);

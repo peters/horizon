@@ -29,7 +29,7 @@ fn key_in_panel(
     // A mirror has no program, so its life is "ended". The agent of these screens runs.
     let mut live = LiveAgentScreen::read(kind, &terminal.sync_handle());
     live.state = derive_agent_state(live.document.as_ref(), AgentProcessLife::Alive, false);
-    live.permission_key(decision)
+    live.permission_key(None, decision)
 }
 
 fn prompt(kind: PermissionPromptKind, labels: &[&str]) -> PermissionPrompt {

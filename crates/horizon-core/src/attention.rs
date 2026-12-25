@@ -10,6 +10,7 @@
 
 mod early_stop;
 mod marks;
+mod open_prompt;
 mod outcome;
 mod title_source;
 
@@ -18,6 +19,8 @@ use std::collections::BTreeMap;
 use horizon_conversation::{InterruptMarker, InterruptMarkerKind, PermissionPromptForm};
 
 use self::early_stop::EarlyStop;
+use self::open_prompt::OpenPrompt;
+pub use self::open_prompt::ScreenEvidence;
 use self::outcome::{LedgerOutcome, ledger_outcome};
 pub use self::title_source::TitlePermission;
 use self::title_source::TitleSource;
@@ -80,7 +83,8 @@ const fn clearable_blocker_screen(kind: BlockedKind) -> Option<ObservedBlockerSc
 /// live spinner shows `Working` again. It preserves `background_tasks`, never
 /// raises attention, never escalates `Working` to `NeedsYou`, never mutates
 /// the on-disk `WorkStore` ledger, and never clears `Finished` (`Done`),
-/// `Background`, or `Failed` states.
+/// `Background`, or `Failed` states. [`AttentionBoard::observe_open_prompt`]
+/// uses the same observation to show `Working` after an approval.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalStateObservation {
     /// State derived by the conversation reader from a parsed
@@ -297,6 +301,7 @@ struct Panel {
     last_seen_interrupt_line: Option<u64>,
     turn_baseline_interrupt_line: Option<u64>,
     early_stop: EarlyStop,
+    open_prompt: OpenPrompt,
 }
 
 impl Panel {
@@ -328,6 +333,7 @@ impl Panel {
             last_seen_interrupt_line: None,
             turn_baseline_interrupt_line: None,
             early_stop: EarlyStop::default(),
+            open_prompt: OpenPrompt::default(),
         }
     }
 
@@ -353,8 +359,9 @@ impl Panel {
             };
         }
         let mut state = match self.state {
-            // An open question stays NeedsYou until the ledger reports that it
-            // was answered or interrupted.
+            TurnState::Blocked if self.open_prompt.answered_at_millis().is_some() => Attention::Working,
+            // Every other open question stays NeedsYou until the ledger reports
+            // that it was answered or interrupted.
             TurnState::Blocked => Attention::NeedsYou,
             TurnState::Failed if self.unseen() => Attention::NeedsYou,
             TurnState::Working => Attention::Working,
@@ -434,6 +441,9 @@ impl Panel {
         self.has_parallel_calls_while_blocked =
             outcome.state == TurnState::Blocked && outcome.has_parallel_calls_while_blocked;
         self.open_tool_use_count = outcome.open_tool_use_count;
+        let blocked = self.waits_for_permission();
+        self.open_prompt
+            .note_ledger(outcome.requests, outcome.requested_at_millis, blocked);
     }
 
     fn matches_terminal_reconcile(&mut self, observation: TerminalStateObservation, now_millis: i64) -> bool {
@@ -535,9 +545,9 @@ impl Panel {
 
 impl AttentionBoard {
     /// Records one read of the work ledger of `panel`. Answers whether the
-    /// state of the panel changed.
+    /// state of the panel changed or another request waits for the person.
     pub fn observe_ledger(&mut self, panel: &str, ledger: &TurnLedger, now_millis: i64) -> bool {
-        let before = self.state(panel);
+        let before = (self.state(panel), self.prompt_number(panel));
         let restored = self.restored_marks.remove(panel);
         let held = self
             .panels
@@ -593,7 +603,9 @@ impl AttentionBoard {
                 held.apply_outcome(outcome);
             }
         }
-        self.state(panel) != before
+        let after = self.state(panel);
+        // A second request in one wait is news too.
+        after != before.0 || (after == Attention::NeedsYou && self.prompt_number(panel) != before.1)
     }
 
     /// Records the state that the terminal title of `panel` claims for a launch
@@ -858,6 +870,9 @@ impl AttentionBoard {
         };
         if let Some(settled_at) = held.settled_at_millis() {
             return settled_at.max(0);
+        }
+        if let Some(answered_at) = held.open_prompt.answered_at_millis() {
+            return answered_at.max(0);
         }
         held.ended_at_millis.unwrap_or_else(|| held.state_since_millis.max(0))
     }

@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Instant;
 
+use super::answer_input::can_answer;
+
 static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Why a terminal asks for the window.
@@ -33,6 +35,8 @@ struct Inputs {
     last_at: Instant,
     /// Wall clock, because the hook events and the titles that it is compared with have no other time.
     lone_escape_at_millis: Option<i64>,
+    /// The last input that can be the answer to a question of the program.
+    answer_at_millis: Option<i64>,
 }
 
 impl Default for Inputs {
@@ -41,6 +45,7 @@ impl Default for Inputs {
             count: 0,
             last_at: Instant::now(),
             lone_escape_at_millis: None,
+            answer_at_millis: None,
         }
     }
 }
@@ -109,7 +114,7 @@ impl OutputWakeState {
     }
 
     /// How many inputs of a person or a program went to the process. Protocol replies, focus reports and pointer
-    /// motion do not count, because they are not text in an input field.
+    /// motion do not count, because they are not text in an input field. The wheel counts, because it can send arrow keys.
     pub(crate) fn input_count(&self) -> u64 {
         self.inputs.lock().unwrap_or_else(PoisonError::into_inner).count
     }
@@ -128,12 +133,33 @@ impl OutputWakeState {
             .lone_escape_at_millis
     }
 
+    /// When the last input that can be the answer to a question of the program went to the process.
+    pub(crate) fn answer_at_millis(&self) -> Option<i64> {
+        self.inputs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .answer_at_millis
+    }
+
     /// Send `bytes` as one input and count it. With `expected`, `send` runs only while no input was counted after that count.
     /// Returns the count of this input, or `None` when nothing was sent.
     ///
     /// The lock stays held during `send`, so no other counted input can go between the check and the send. `send`
     /// must not block and must not count another input.
     pub(crate) fn count_input(&self, expected: Option<u64>, bytes: &[u8], send: impl FnOnce() -> bool) -> Option<u64> {
+        let answer_at_millis = can_answer(bytes).then(crate::panel::current_unix_millis);
+        self.count_input_at(expected, bytes, answer_at_millis, send)
+    }
+
+    /// As [`Self::count_input`], with the time when `bytes` can be an answer. The wheel and a test know more than the
+    /// bytes say.
+    pub(super) fn count_input_at(
+        &self,
+        expected: Option<u64>,
+        bytes: &[u8],
+        answer_at_millis: Option<i64>,
+        send: impl FnOnce() -> bool,
+    ) -> Option<u64> {
         let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
         if expected.is_some_and(|expected| expected != inputs.count) || !send() {
             return None;
@@ -143,6 +169,7 @@ impl OutputWakeState {
         if is_lone_escape(bytes) {
             inputs.lone_escape_at_millis = Some(crate::panel::current_unix_millis());
         }
+        inputs.answer_at_millis = answer_at_millis.or(inputs.answer_at_millis);
         Some(inputs.count)
     }
 
@@ -212,6 +239,13 @@ impl super::Terminal {
     #[must_use]
     pub fn lone_escape_at_millis(&self) -> Option<i64> {
         self.output_wake.lone_escape_at_millis()
+    }
+
+    /// When a person or a program last sent an input that can be an answer, from this device or from an away device, in
+    /// Unix milliseconds. Reports of the terminal, pointer motion and the wheel are not an answer.
+    #[must_use]
+    pub fn answer_at_millis(&self) -> Option<i64> {
+        self.output_wake.answer_at_millis()
     }
 
     /// Ask for one frame on the first event until the next read. Also

@@ -98,20 +98,27 @@ fn sync_config_and_view_helpers_round_trip_deterministically() {
         PanelKind::Claude,
         "panel-1",
         1_700_000_000,
+        3,
         Some(BlockedCause::Permission),
     );
-    assert_eq!(perm.prompt_id, "prompt:panel-1:1700000000");
+    assert_eq!(perm.prompt_id, "prompt:panel-1:1700000000:3");
     assert!(validate_sync_id(&perm.prompt_id, "prompt_id").is_ok());
     assert_eq!(perm.label, SYNC_PROMPT_LABEL_PERMISSION);
 
     let long_id = "x".repeat(200);
-    let q = Config::sync_active_prompt_for_attention(PanelKind::Claude, &long_id, 42, Some(BlockedCause::Question));
+    let q = Config::sync_active_prompt_for_attention(
+        PanelKind::Claude,
+        &long_id,
+        u64::MAX,
+        u64::MAX,
+        Some(BlockedCause::Question),
+    );
     assert!(validate_sync_id(&q.prompt_id, "prompt_id").is_ok());
     assert_eq!(q.label, SYNC_PROMPT_LABEL_QUESTION);
     assert!(q.approve_bytes.is_empty());
     assert!(q.reject_bytes.is_empty());
 
-    let generic = Config::sync_active_prompt_for_attention(PanelKind::Claude, "panel-2", 99, None);
+    let generic = Config::sync_active_prompt_for_attention(PanelKind::Claude, "panel-2", 99, 0, None);
     assert!(validate_sync_id(&generic.prompt_id, "prompt_id").is_ok());
     assert_eq!(generic.label, SYNC_PROMPT_LABEL_INPUT);
     assert!(generic.approve_bytes.is_empty());
@@ -130,7 +137,7 @@ fn active_prompt_bytes_never_confirm_the_marked_row_on_a_refusal() {
         (PanelKind::Pi, b"", b""),
         (PanelKind::Grok, b"", b""),
     ] {
-        let perm = Config::sync_active_prompt_for_attention(kind, "panel-1", 1, Some(BlockedCause::Permission));
+        let perm = Config::sync_active_prompt_for_attention(kind, "panel-1", 1, 0, Some(BlockedCause::Permission));
         assert_eq!(perm.label, SYNC_PROMPT_LABEL_PERMISSION);
         assert_eq!(
             (&perm.approve_bytes[..], &perm.reject_bytes[..]),

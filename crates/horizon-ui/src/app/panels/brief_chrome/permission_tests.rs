@@ -56,7 +56,7 @@ fn click(kind: PanelKind, screen: &str, decision: SyncPromptDecision, reads: usi
     wait_until("the agent shows its screen", || {
         terminal(&app, &|terminal| terminal.last_lines_text(60).contains(last_row.trim()))
     });
-    let prompt = Config::sync_active_prompt_for_attention(kind, "p1", 1, Some(BlockedCause::Permission));
+    let prompt = Config::sync_active_prompt_for_attention(kind, "p1", 1, 0, Some(BlockedCause::Permission));
     let action = SyncPromptAction {
         prompt_id: prompt.prompt_id.clone(),
         decision: decision as i32,

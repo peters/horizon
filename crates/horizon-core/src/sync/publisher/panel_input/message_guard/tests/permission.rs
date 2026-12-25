@@ -1,7 +1,7 @@
 //! **Allow** and **Deny** of a hook prompt against the live screen of the home (SYNC-28).
 use super::*;
 use crate::panel::conversation::permission_decision::{
-    PERMISSION_NEEDS_TERMINAL, PERMISSION_NOT_SHOWN, PERMISSION_PROMPT_CLOSED,
+    LiveAgentScreen, PERMISSION_NEEDS_TERMINAL, PERMISSION_NOT_SHOWN, PERMISSION_PROMPT_CLOSED,
 };
 
 const CODEX_COMMAND: &str = screen!("terminal/codex-perm-command-open");
@@ -79,6 +79,29 @@ fn sync_decision_reads_the_screen_again_for_each_click() {
         refused(PERMISSION_PROMPT_CLOSED)
     );
     assert_eq!(home.writes(), b"1");
+}
+
+/// The agent went on to another request before the click arrived. The away device showed the first one.
+#[test]
+fn sync_decision_never_answers_another_menu_than_the_published_one() {
+    for decision in [PromptDecision::Approve, PromptDecision::Reject] {
+        let mut home = hooked(PanelKind::Claude, CLAUDE_COMMAND);
+        home.panel.prompt_menu = Some(shown_menu(CLAUDE_COMMAND));
+        assert_ne!(home.panel.prompt_menu, Some(shown_menu(CLAUDE_EDIT)));
+        home.show(CLAUDE_EDIT);
+        assert_eq!(home.input(&decide(decision)), refused(PERMISSION_PROMPT_CLOSED));
+        assert_eq!(home.writes(), b"");
+        home.show(CLAUDE_COMMAND);
+        assert_eq!(home.input(&decide(decision)), Ok(()));
+    }
+}
+
+fn shown_menu(screen: &str) -> u64 {
+    let home = hooked(PanelKind::Claude, screen);
+    let terminal = home.panel.terminal.as_ref().expect("terminal");
+    let live = LiveAgentScreen::read(horizon_conversation::AgentKind::Claude, terminal);
+    let prompt = crate::active_permission(live.document.as_ref()).expect("open prompt");
+    crate::permission_menu(prompt)
 }
 
 /// The first row of this form is a text field, so its digit does not permit the command.

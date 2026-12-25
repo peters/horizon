@@ -321,6 +321,13 @@ pub struct TurnLedger {
     /// [`TurnState::Unknown`]; it is never evidence for a turn to continue.
     #[serde(default)]
     pub(super) resting: Option<RestingTurn>,
+    /// How many times an event asked the person, over all turns of this record.
+    /// It tells two requests of one wait apart and never goes down.
+    #[serde(default)]
+    pub(crate) requests: u64,
+    /// When the last of [`Self::requests`] came.
+    #[serde(default)]
+    pub(crate) requested_at_millis: i64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -541,6 +548,7 @@ impl TurnLedger {
             return;
         }
         let prev = (self.generation, self.shown_state(), self.background_tasks > 0);
+        let requests = self.requests;
         let mut is_new_prompt = false;
         let session_changed = !self.session_id.is_empty() && self.session_id != event.session_id;
         if session_changed {
@@ -583,6 +591,9 @@ impl TurnLedger {
                     return;
                 }
             }
+        }
+        if self.requests != requests {
+            self.requested_at_millis = now_millis;
         }
         self.apply_git_metadata(event);
         self.record_timestamp(prev, is_new_prompt, now_millis);
@@ -892,9 +903,11 @@ impl TurnLedger {
             // The permission step of a question tool is still a question.
             if *existing != BlockedCause::Question {
                 *existing = cause;
+                self.requests = self.requests.saturating_add(1);
             }
         } else {
             self.pending_causes.push((id.clone(), cause));
+            self.requests = self.requests.saturating_add(1);
         }
         if let Some((_, existing)) = self.pending_kinds.iter_mut().find(|(pending, _)| pending == &id) {
             if matches!(*existing, BlockedKind::PermissionRequest | BlockedKind::TerminalPrompt) {

@@ -1,7 +1,11 @@
 //! What one panel shows now, given to the attention board.
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use horizon_core::{
-    AgentProcessLife, AgentStatus, AttentionBoard, Panel, PanelKind, TerminalStateObservation, derive_agent_state,
+    AgentProcessLife, AgentStatus, AttentionBoard, CONVERSATION_MIN_BUILD_INTERVAL, ConversationWorker, Panel,
+    PanelKind, RepaintHook, ScreenEvidence, TerminalStateObservation, active_permission, derive_agent_state,
 };
 
 /// Gives the title of a Claude Code panel to the board, in every state of the
@@ -19,12 +23,34 @@ pub(super) fn observe_claude_title(states: &mut AttentionBoard, panel: &Panel, n
     )
 }
 
+pub(super) fn screen_read_hook(ctx: &egui::Context) -> RepaintHook {
+    let ctx = ctx.clone();
+    Arc::new(move || ctx.request_repaint())
+}
+
+/// Asks the worker for the screen of `panel`. Answers after which time to ask again, when the read could not start.
+pub(super) fn read_panel_screen(
+    panel: &mut Panel,
+    worker: &ConversationWorker,
+    hook: &RepaintHook,
+    now: Instant,
+) -> Option<Duration> {
+    if !panel.conversation().has_repaint_hook() {
+        panel.conversation_mut().set_repaint_hook(Some(Arc::clone(hook)));
+    }
+    panel.update_conversation_at(worker, true, true, now);
+    let delay = panel.conversation().next_rebuild_delay(now)?;
+    // No delay is left when the queue of the worker is full.
+    let full = delay.is_zero();
+    Some(if full { CONVERSATION_MIN_BUILD_INTERVAL } else { delay })
+}
+
 pub(super) fn reconcile_panel_screen(
     states: &mut AttentionBoard,
     panel: &Panel,
     title_wait: bool,
     title_working: bool,
-    now_millis: i64,
+    (now, now_millis): (Instant, i64),
 ) -> bool {
     if title_wait {
         return states.reconcile_title_screen(panel);
@@ -43,5 +69,20 @@ pub(super) fn reconcile_panel_screen(
         title_working,
         interrupt_marker: panel.conversation().interrupt_marker(),
     };
-    states.reconcile_terminal_state(&panel.local_id, observation, now_millis)
+    let answered = panel.conversation().screen_read().is_some_and(|read| {
+        let age = now.saturating_duration_since(read.started_at).as_millis();
+        let started_at_millis = now_millis.saturating_sub(i64::try_from(age).unwrap_or(i64::MAX));
+        let evidence = ScreenEvidence {
+            started_at_millis,
+            at_millis: if observation.settled {
+                now_millis
+            } else {
+                started_at_millis
+            },
+            answer_at_millis: read.answer_at_millis,
+        };
+        let prompt = active_permission(Some(&doc));
+        states.observe_open_prompt(&panel.local_id, observation, evidence, prompt, now_millis)
+    });
+    states.reconcile_terminal_state(&panel.local_id, observation, now_millis) || answered
 }

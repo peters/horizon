@@ -25,6 +25,7 @@ pub(crate) mod permission_decision;
 pub mod question_plan;
 mod reading_position;
 mod retention;
+mod screen_read;
 mod scroll_tracker;
 mod source;
 pub mod stop_guard;
@@ -376,8 +377,9 @@ pub use model_switch_wait::{
 pub use paging::{
     HistoryGenerationChange, HistoryGenerationChangeReason, HistoryView, HistoryViewKey, PageRequestStatus,
 };
-pub use permission_decision::{PermissionDecision, live_permission_key, permission_keys_are_known};
+pub use permission_decision::{PermissionDecision, live_permission_key, permission_keys_are_known, permission_menu};
 pub use reading_position::{ReadingPosition, ReadingTarget};
+pub use screen_read::ScreenRead;
 pub use scroll_tracker::{ConversationScrollTracker, TrackerTransition};
 #[cfg(test)]
 pub use source::MAX_PANEL_ATTACHED_FILES;

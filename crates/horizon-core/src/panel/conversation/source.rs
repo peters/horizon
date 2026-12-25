@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ use super::grid_copy::passed_rows_near_budget;
 use super::paging::{HistoryGenerationChange, HistoryView, HistoryViewKey, PageRequestStatus, SourcePagingState};
 use super::reading_position::ReadingState;
 use super::retention::HistoryRetention;
+use super::screen_read::ScreenRead;
 use super::worker::{PagedTailRequest, SourceWorkerOutcome};
 use super::{
     ConversationScrollTracker, ConversationWorker, GridSnapshot, RepaintHook, StopGuard, active_permission,
@@ -112,6 +114,7 @@ pub struct ConversationSource {
     last_known_model_info: Option<ModelInfo>,
     interrupt_marker: Option<InterruptMarker>,
     controls: AgentControls,
+    pub(super) screen_read: Option<ScreenRead>,
     last_submitted_terminal: Option<u64>,
     last_submitted_generation: Option<u64>,
     pending_generation: Option<u64>,
@@ -123,6 +126,7 @@ pub struct ConversationSource {
     reply_tx: Option<Sender<SourceWorkerOutcome>>,
     reply_rx: Option<Receiver<SourceWorkerOutcome>>,
     repaint: Option<RepaintHook>,
+    repaint_unchanged: Arc<AtomicBool>,
     attached_files: Vec<PathBuf>,
     attached_files_version: u64,
     stop_guard: StopGuard,
@@ -146,7 +150,7 @@ impl std::fmt::Debug for ConversationSource {
 impl ConversationSource {
     /// Create a conversation source for `panel_id` of `panel_kind`.
     ///
-    /// Performs no heap allocations and starts no threads.
+    /// Starts no threads.
     #[must_use]
     pub fn new(panel_id: PanelId, panel_kind: PanelKind) -> Self {
         Self {
@@ -166,12 +170,14 @@ impl ConversationSource {
             last_submitted_generation: None,
             pending_generation: None,
             last_submitted_at: None,
+            screen_read: None,
             next_request_seq: 0,
             last_applied_seq: 0,
             reading: ReadingState::default(),
             reply_tx: None,
             reply_rx: None,
             repaint: None,
+            repaint_unchanged: Arc::default(),
             attached_files: Vec::new(),
             attached_files_version: 0,
             stop_guard: StopGuard::new(),
@@ -263,6 +269,12 @@ impl ConversationSource {
     /// Set or clear the repaint hook for this panel.
     pub fn set_repaint_hook(&mut self, hook: Option<RepaintHook>) {
         self.repaint = hook;
+    }
+
+    /// Makes the next read that ends call the repaint hook, also when it did not change the document. For a caller
+    /// that needs a settled document. Call it before the poll, so that a read cannot end in between.
+    pub fn repaint_when_read(&self) {
+        self.repaint_unchanged.store(true, Ordering::Release);
     }
 
     /// Whether a repaint hook is currently attached to this panel.
@@ -683,9 +695,10 @@ impl ConversationSource {
         let mut disconnected = false;
         loop {
             match rx.try_recv() {
-                Ok(SourceWorkerOutcome::Tail { outcome, paged }) => {
+                Ok(SourceWorkerOutcome::Tail { outcome, paged, read }) => {
                     if paged.reset_epoch == self.paging.reset_epoch() && outcome.request_seq >= self.last_applied_seq {
                         self.last_applied_seq = outcome.request_seq;
+                        self.screen_read = read;
                         let is_first = self.current_doc.is_none();
                         self.current_doc = Some(outcome.document);
                         self.why_summary = Some(outcome.why_summary);
@@ -761,6 +774,7 @@ impl ConversationSource {
             return;
         }
 
+        let read = Some(ScreenRead::start(terminal, now));
         let snapshot = self
             .retention
             .snapshot(terminal, generation, self.next_request_seq, &mut self.scroll_tracker);
@@ -788,8 +802,10 @@ impl ConversationSource {
             max_older_pages: self.paging.max_older_pages(),
             agent_kind,
             snapshot,
+            read,
             reply_tx,
             repaint: self.repaint.clone(),
+            repaint_unchanged: Arc::clone(&self.repaint_unchanged),
         };
 
         if worker.submit_paged_tail(req) {
@@ -873,8 +889,10 @@ impl ConversationSource {
             max_older_pages: self.paging.max_older_pages(),
             agent_kind,
             snapshot,
+            read: None,
             reply_tx,
             repaint: self.repaint.clone(),
+            repaint_unchanged: Arc::clone(&self.repaint_unchanged),
         };
         let submitted = worker.submit_paged_tail(req);
         if submitted {
@@ -940,6 +958,7 @@ impl ConversationSource {
         self.scroll_tracker.reset();
         self.retention.reset();
         self.current_doc = None;
+        self.screen_read = None;
         self.why_summary = None;
         self.interrupt_marker = None;
         self.controls = AgentControls::default();

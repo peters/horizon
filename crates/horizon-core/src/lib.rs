@@ -69,7 +69,7 @@ pub use agents::{
 pub use alacritty_terminal::index::Side as TerminalSide;
 pub use alacritty_terminal::selection::SelectionType;
 pub use attention::{
-    Attention, AttentionBoard, AttentionTarget, TerminalStateObservation, TitlePermission, Waiting,
+    Attention, AttentionBoard, AttentionTarget, ScreenEvidence, TerminalStateObservation, TitlePermission, Waiting,
     current_unix_millis, next_attention_target,
 };
 pub use background_work::{BackgroundWork, PeriodicGate, WorkSnapshot, WorkSource, WorkTicket};
@@ -122,7 +122,7 @@ pub use panel::conversation::{
     ModelChipState, ModelPickerRequest, ModelRowAction, ModelSelection, ModelSwitchComposerGate, ModelSwitchDecision,
     ModelSwitchEnd, ModelSwitchInput, ModelSwitchRefusal, ModelWaitPhase, OutgoingPanelAction, PageRequestStatus,
     PanelAgentState, PermissionDecision, RemoteTerminalInputKind, RepaintHook, STOP_CLEAR_BYTE,
-    STOP_CLEAR_OBSERVE_STEP, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, STOP_RESTORE_OBSERVE_WINDOW,
+    STOP_CLEAR_OBSERVE_STEP, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, STOP_RESTORE_OBSERVE_WINDOW, ScreenRead,
     StepAdvanceOutcome, StopGuard, StopPromptRecovery, StopRecoveryStep, TextPoint, TextRun, TrackerTransition,
     WaitingModelChange, active_permission, active_question, active_status_text, agent_kind_for_panel,
     agent_kind_supports_model_picker, answers_card, answers_question, block_lines, block_text_runs,
@@ -133,10 +133,10 @@ pub use panel::conversation::{
     extract_terminal_lines, field_text_is_sent_prefix, field_text_matches_sent, follow_up_steps,
     interrupt_bytes_for_agent, is_interrupt_like_terminal_bytes, live_permission_key, main_models, match_current_label,
     model_chip_click_state, model_switch_state_refusal, model_switch_step_state_allowed, more_models, option_name,
-    permission_keys_are_known, plain_effort_name, plan_composer_action, plan_composer_action_with_context,
-    plan_composer_action_with_gate, plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages,
-    plan_composer_submit_rule, plan_forwarded_key, plan_message_submit, plan_panel_submit,
-    plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
+    permission_keys_are_known, permission_menu, plain_effort_name, plan_composer_action,
+    plan_composer_action_with_context, plan_composer_action_with_gate, plan_composer_action_with_prompt,
+    plan_composer_key_rule, plan_composer_messages, plan_composer_submit_rule, plan_forwarded_key, plan_message_submit,
+    plan_panel_submit, plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
     plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, question_skip_refusal,
     question_submit_refusal, row_action, strip_bracketed_paste, text_matches, validate_delayed_submit_write,
     validate_remote_raw_bytes, validate_remote_raw_bytes_with_input_field, validate_step,

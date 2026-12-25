@@ -233,15 +233,16 @@ impl Config {
         kind: PanelKind,
         panel_local_id: &str,
         since_millis: u64,
+        number: u64,
         cause: Option<BlockedCause>,
     ) -> SyncActivePrompt {
         let mut slug = slug_id(panel_local_id);
         if slug.is_empty() {
             slug.push_str("panel");
         }
-        // Leave room for "prompt:" (7), ":" (1), and up to 20 digits of `since_millis` within MAX_ID_BYTES.
-        slug.truncate(MAX_ID_BYTES.saturating_sub(32));
-        let prompt_id = format!("prompt:{slug}:{since_millis}");
+        // Leave room for "prompt:" (7) and two times ":" (1) with up to 20 digits within MAX_ID_BYTES.
+        slug.truncate(MAX_ID_BYTES.saturating_sub(49));
+        let prompt_id = format!("prompt:{slug}:{since_millis}:{number}");
         let (label, approve_bytes, reject_bytes) = match cause {
             // These bytes only say that the panel has the buttons. The home takes the key from the live screen.
             Some(BlockedCause::Permission) if crate::permission_keys_are_known(kind) => (

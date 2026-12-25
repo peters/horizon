@@ -903,6 +903,91 @@ value of the panel.
 
    Result: The shared process of step 2 stops. The two default panels continue.
 
+### 6.16 A16: Permission prompt that the person answers
+
+1. Start the candidate on a workspace `Alpha` with one stand-in `Claude` panel
+   and a workspace `Beta` with one `Shell` panel. Click `Beta`.
+
+   Result: `Beta` is the active workspace.
+
+2. Send `UserPromptSubmit`, `PreToolUse` with tool name `Bash` and a tool ID, and
+   `PermissionRequest` with tool name `Bash`. Make the stand-in write the idle
+   title `\u{2733} Ready status check` and the screen
+   `crates/horizon-conversation/tests/fixtures/claude-2-1-355-command-60-columns.txt`.
+   Keep them for ten seconds.
+
+   Result: The row shows **Needs you** for the full ten seconds.
+
+3. Click the `Claude` panel and press `1`. Then make the stand-in write a screen
+   with a working row, and turn its title between `\u{25D0} Ready status check`
+   and `\u{25D1} Ready status check` each second. Send no hook event.
+
+   Result: Within two seconds the row shows **Working**. The badge of `Alpha`
+   changes with it.
+
+   The key is necessary, and the work must show less than two seconds after it.
+   If not, Horizon keeps the prompt open.
+
+4. Make the stand-in write the title and the screen of step 2 again. Send no hook
+   event.
+
+   Result: Within two seconds the row shows **Needs you**.
+
+5. Do this sequence ten times, each time with a new tool ID. In five of the
+   sequences, turn the title each 100 ms and not each second.
+
+   1. Send `PreToolUse` and `PermissionRequest`. Write the title and the screen of
+      step 2 immediately after them. Wait 2.5 seconds.
+   2. Click the `Claude` panel, press `1`, and immediately move the panel fully out
+      of the view. Make sure that less than one second is between the key and the
+      next step. As an alternative, move the panel out of the view first, and press
+      `1` on a paired away device.
+   3. Write the screen and the title of step 3 for four seconds. Do not move the
+      pointer in the window.
+   4. Send `PostToolUse`.
+
+   A panel that is fully out of the view gets no key from the keyboard of the
+   computer.
+
+   Result: In each sequence the row shows **Needs you** while the prompt is open,
+   and **Working** within two seconds after the work shows.
+
+6. Do step 2 again with a new tool ID, and press no key. For 60 seconds, make the
+   stand-in write the screen of step 3 and, 30 ms later, the screen of step 2, each
+   100 ms. During this time, move the pointer across the panel, turn the wheel over
+   it, and click another window and then the title bar of the candidate.
+
+   Result: The row shows **Needs you** for the full 60 seconds.
+
+7. Do each of these cases with a new tool ID. Start each case with step 2, and end
+   it with `PostToolUse`.
+
+   | Input and output | Result |
+   |---|---|
+   | Press the arrow key down one time. Write the screens of step 6 for ten seconds, and then the screen of step 2. | The row can show **Working** for a short time. It shows **Needs you** within one second after the last screen. Record the number and the length of the changes. |
+   | Press no key. Write the screen and the title of step 3 for ten seconds. | The row shows **Needs you** until `PostToolUse`. |
+   | Press the arrow key down, wait three seconds, and do step 3. | The row shows **Working** within two seconds after the work shows. |
+   | Press the arrow key down, wait three seconds, and write the screen and the title of step 3 for ten seconds. | The row shows **Needs you** until `PostToolUse`. |
+
+8. Do step 2 and step 3 again. Then send `PostToolUse` with the tool ID, and
+   `Stop`.
+
+   Result: The row shows **Working**, and then **Done**.
+
+9. If a real `Claude` with default permission prompts is available, start a turn
+   that runs a `Bash` command of 20 seconds, and allow it in the terminal of the
+   panel. Do not answer in another terminal that shows the same program, because
+   Horizon does not see that input.
+
+   Result: The row shows **Needs you** while the prompt is open. It shows
+   **Working** within two seconds after the answer, while the command runs.
+
+10. With a paired away device, do step 2, and then step 3. Press the key on the
+    computer. Do not answer on the away device.
+
+    Result: The permission notice shows on the away device in step 2, and goes
+    away in step 3.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -973,6 +1058,9 @@ value of the panel.
   a shared process that a different panel started, and after a restart of the
   home. The first turn in the second `Linked` panel changes no work record. A
   build without this change shows the fault in that step.
+- 6.16 keeps **Needs you** while nobody answers a permission prompt, shows
+  **Working** while the approved command runs, shows **Needs you** again for the
+  next prompt, and removes the notice on an away device without an answer there.
 
 ## 8. Cleanup
 

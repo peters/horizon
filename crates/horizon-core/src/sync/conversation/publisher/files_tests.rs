@@ -50,6 +50,7 @@ fn make_reg(launch_cwd: Option<PathBuf>) -> SyncPanelRegistration {
         device: None,
         active_prompt: None,
         title_permission: None,
+        prompt_menu: None,
         file_working_dir: launch_cwd.clone(),
         conversation_assets: PanelConversationAssetSource::local(launch_cwd, Vec::new()),
     }

@@ -16,6 +16,8 @@ pub struct SyncPanelRegistration {
     /// Only approvals derived from a title and parsed screen require this
     /// terminal generation. Hook prompts keep their own lifecycle.
     pub title_permission: Option<TitlePermission>,
+    /// The menu that the ID of a hook prompt stands for, when the home saw it on the screen.
+    pub prompt_menu: Option<u64>,
     pub terminal: Option<SyncTerminalHandle>,
     /// Trusted local folder for file transfers. Absent for remote and non-terminal panels.
     pub file_working_dir: Option<PathBuf>,
@@ -38,6 +40,7 @@ impl SyncPanelRegistration {
             summary,
             active_prompt: None,
             title_permission: None,
+            prompt_menu: None,
             terminal,
             file_working_dir: None,
             conversation_assets: PanelConversationAssetSource::disallowed(),
