@@ -16,6 +16,8 @@ use super::stop_recovery::empty_claude_screen;
 use super::{collect_texts, frame, key_press, key_release};
 use crate::terminal_widget::set_test_stop_guard_now;
 
+mod question_bar;
+
 const QUESTION: &str = include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/q4-two-questions.txt");
 const CHOICE: &str = "SQLite (Recommended)";
 const SEVERAL: &str = include_str!("../../../../../horizon-conversation/tests/fixtures/claude-2-1-355-multi-open.txt");

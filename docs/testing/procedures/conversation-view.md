@@ -3498,7 +3498,12 @@ board for the run before and the run after.
      Result: the view follows the new reply.
   4. Turn the wheel up a small distance and do steps 1 and 2 again.
      Result: the place stays.
-  5. Open a question at the recipient. Do not click the text field. Break
+  5. Open a question at the recipient. The bar at the bottom of the away
+     panel shows the text of the question. Click the text field. Break the
+     link, wait ten seconds and connect the link again.
+     Result: the bar keeps its height and its text, and the card does not
+     move, during the break and at the return. The bar has no **Reply** field.
+     Close the question and open it again. Do not click the text field. Break
      the link and wait two seconds. Then press `1`, `Enter` and `Escape`,
      and click a choice.
      Result: at the break, the card does not move and the text field keeps

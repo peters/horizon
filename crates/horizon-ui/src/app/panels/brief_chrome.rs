@@ -19,6 +19,7 @@ use crate::app::sync::prompt::{SyncPromptBarOutcome, format_prompt_detail_toolti
 use crate::text::single_line_label_job;
 use crate::theme;
 
+mod kept_page;
 mod local_permission;
 
 /// Height of the single-line `Goal` strip directly under the panel title bar.
@@ -329,6 +330,7 @@ impl HorizonApp {
             return None;
         }
         let composer_visible = input.document.is_some()
+            || self.shows_page_after_a_miss(panel)
             || self
                 .panel_render_caches
                 .conversation_composers
