@@ -51,6 +51,21 @@ Rules and conventions:
   and use its port: another test process can take the port immediately. Do not
   use a bound socket that does not listen: on macOS, a connection to it ends
   only at the time limit. This rule is also for unit tests.
+- A test that starts a home again at the same address does not use a port that
+  the system selected. While the home is stopped, the system can give that port
+  to another test. The restart then fails, or the away device finds a wrong home.
+  The restart fixture (`start_paging_home`) selects a port from 20000 to 29999,
+  because Linux and macOS select from higher ports by default. The process number
+  and a counter give each home a different first port. If a program uses that
+  port, the fixture tries another one. It is 6181 numbers away, because the next
+  number is the first port of a test process that can run at the same time.
+  Each of the first 12 ports that it tries after a busy port is at least 552
+  numbers away from the first one. Thus two processes with nearer numbers do not
+  get the same port in these tries. The step does not reserve the port. Two homes
+  can still share a port when the process numbers differ by a multiple of 10000,
+  by a multiple of the step, or when the range is almost full. A computer with a
+  changed port range, where the system also selects from 20000 to 29999, does not
+  have this protection.
 
 Limits and consequences:
 
@@ -74,3 +89,6 @@ Run the following checks on Linux or macOS.
 | SIT-5 | Normal case (netem qualification script): `scripts/qualify-sync-netem.sh --dry-run` emits `--test sync netem_qualification::external_hub_netem_qualification_harness` rather than a retired `--test sync_netem_qualification` target. | `bash scripts/qualify-sync-netem.sh --dry-run \| grep -F -- '--test sync netem_qualification::external_hub_netem_qualification_harness'` |
 | SIT-6 | Boundary case (unit tests in a file of their own): The tests of the hub's conversation queue run under the same names as before the move. | `cargo nextest run -p horizon-hub -E 'test(conversation::outbound::tests::)'` |
 | SIT-7 | Boundary case (an address without a listener): The simulated link connects to the first address that accepts, and a list with only the closed address `127.0.0.1:1` gives an error. The home probe finds no home at that address. | `cargo nextest run -p horizon-core -E 'test(simulated_path_targets_the_first_reachable_address) \| test(probe_home_endpoint_distinguishes_valid_hubs)'` |
+| SIT-8 | Normal case (a home starts again at the same address): All restart tests pass. | `cargo nextest run -p horizon-ui -E 'test(conversation_paging_matrix_tests::restart::)'` |
+| SIT-9 | Boundary case (many restarts at the same time): Run 48 copies of the test program at the same time, until each of the two tests ran 1200 times. No run fails. | `<test program> --exact <full name of a test in restart::late>` |
+| SIT-10 | Boundary case (ports in use): While another program listens on each second port from 20000 to 29999, all restart tests pass in 25 runs. With a step of 1 in `next_home_port`, most runs fail. | the command of SIT-8 |
