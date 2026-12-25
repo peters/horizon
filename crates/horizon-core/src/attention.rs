@@ -84,7 +84,10 @@ const fn clearable_blocker_screen(kind: BlockedKind) -> Option<ObservedBlockerSc
 /// raises attention, never escalates `Working` to `NeedsYou`, never mutates
 /// the on-disk `WorkStore` ledger, and never clears `Finished` (`Done`),
 /// `Background`, or `Failed` states. [`AttentionBoard::observe_open_prompt`]
-/// uses the same observation to show `Working` after an approval.
+/// uses the same observation to show `Working` after an approval, and it lifts
+/// the reconciliation of a permission whose menu shows again.
+/// [`AttentionBoard::screen_over_open_prompt`] keeps a view that covers the
+/// menu away from this reconciliation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalStateObservation {
     /// State derived by the conversation reader from a parsed
@@ -442,8 +445,12 @@ impl Panel {
             outcome.state == TurnState::Blocked && outcome.has_parallel_calls_while_blocked;
         self.open_tool_use_count = outcome.open_tool_use_count;
         let blocked = self.waits_for_permission();
-        self.open_prompt
-            .note_ledger(outcome.requests, outcome.requested_at_millis, blocked);
+        self.open_prompt.note_ledger(
+            outcome.requests,
+            outcome.requested_at_millis,
+            blocked,
+            outcome.open_tool_use_count,
+        );
     }
 
     fn matches_terminal_reconcile(&mut self, observation: TerminalStateObservation, now_millis: i64) -> bool {

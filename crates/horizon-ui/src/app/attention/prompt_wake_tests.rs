@@ -13,6 +13,8 @@ use horizon_core::{
 use crate::app::HorizonApp;
 use crate::app::test_support::{isolate_startup_background_workers_keeping_attention, test_app};
 
+mod covered_tests;
+
 const LIMIT: Duration = Duration::from_secs(20);
 const MINUTE: Duration = Duration::from_secs(60);
 const AGENT: PanelId = PanelId(1);
@@ -342,7 +344,7 @@ fn a_menu_that_shows_after_a_wrong_close_needs_the_person_within_one_read() {
         }
     }
     assert!(elapsed <= Duration::from_millis(500), "{elapsed:?}");
-    assert_eq!(rig.app.attention.board().prompt_number(&rig.local), 2);
+    assert_eq!(rig.app.attention.board().prompt_number(&rig.local), 1);
 }
 
 #[test]

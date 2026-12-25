@@ -129,14 +129,14 @@ pub(in crate::app) fn approve(app: &mut HorizonApp, directory: &Path) {
 }
 
 #[test]
-fn sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_a_new_id() {
+fn sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_its_id() {
     let (directory, mut app, _, first) = waiting();
     approve(&mut app, directory.path());
     assert_eq!(published(&mut app, SyncAttention::Working), None);
 
     std::fs::write(directory.path().join("asked"), "").expect("gate");
     let second = published(&mut app, SyncAttention::NeedsYou).expect("prompt");
-    assert_ne!(second, first);
+    assert_eq!(second, first, "no hook event told of another request");
 }
 
 #[test]

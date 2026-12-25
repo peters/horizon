@@ -1,0 +1,200 @@
+//! A screen without the menu does not say that a permission prompt closed. A menu that returns is the same prompt.
+
+use super::super::{Attention, AttentionBoard, ScreenEvidence, TerminalStateObservation};
+use super::approved_permission::{
+    five_open_calls, hook, menu, observation, one_request, permission_open, prompt_id, read, round, show, tick,
+    tick_after_input, work,
+};
+use crate::PanelAgentState;
+use crate::agent_work::TurnLedger;
+
+/// A screen that the reader takes for an idle agent, with or without a free input field.
+fn idle_screen(board: &mut AttentionBoard, ledger: &TurnLedger, shows_free_field: bool, at: i64) {
+    let evidence = ScreenEvidence {
+        shows_free_field,
+        ..read(at, None)
+    };
+    round(
+        board,
+        ledger,
+        observation(PanelAgentState::WaitingForInput, false),
+        evidence,
+        at,
+    );
+}
+
+/// The input field shows without an answer that Horizon knows, and the prompt ends.
+fn closed_by_the_field(board: &mut AttentionBoard, ledger: &TurnLedger) {
+    tick(board, ledger, permission_open(), 200);
+    for at in [1_000, 1_500, 2_000] {
+        idle_screen(board, ledger, true, at);
+    }
+    assert_eq!(board.state("p"), Attention::Idle);
+}
+
+fn closed_by_work(board: &mut AttentionBoard, ledger: &TurnLedger) {
+    tick(board, ledger, permission_open(), 200);
+    for at in [1_000, 1_500] {
+        tick_after_input(board, ledger, work(), at);
+    }
+    assert_eq!(board.state("p"), Attention::Working);
+}
+
+type Close = fn(&mut AttentionBoard, &TurnLedger);
+const CLOSES: [Close; 2] = [closed_by_the_field, closed_by_work];
+
+#[test]
+fn a_view_over_an_open_prompt_does_not_close_it() {
+    let (mut board, ledger) = one_request();
+    tick(&mut board, &ledger, permission_open(), 200);
+    let first = prompt_id(&board);
+    for at in (1_000..60_000).step_by(500) {
+        idle_screen(&mut board, &ledger, false, at);
+        assert_eq!(board.state("p"), Attention::NeedsYou, "{at}");
+    }
+    tick(&mut board, &ledger, permission_open(), 60_000);
+    assert_eq!(prompt_id(&board), first);
+
+    // The person refuses in the program.
+    for at in [61_000, 61_500, 62_000] {
+        idle_screen(&mut board, &ledger, true, at);
+    }
+    assert_eq!(board.state("p"), Attention::Idle);
+}
+
+#[test]
+fn a_view_over_the_approved_command_keeps_working() {
+    let (mut board, ledger) = one_request();
+    closed_by_work(&mut board, &ledger);
+    for at in [2_000, 2_500, 3_000] {
+        idle_screen(&mut board, &ledger, false, at);
+    }
+    assert_eq!(board.state("p"), Attention::Working);
+}
+
+#[test]
+fn a_menu_that_returns_after_a_wrong_close_is_the_same_prompt() {
+    for close in CLOSES {
+        let (mut board, ledger) = one_request();
+        tick(&mut board, &ledger, permission_open(), 150);
+        let first = prompt_id(&board);
+        close(&mut board, &ledger);
+        let seen = permission_open();
+        let menu = menu("make tide");
+        assert!(
+            board.observe_open_prompt("p", seen, read(3_000, Some(2_900)), Some(&menu), 3_000),
+            "the window must look again"
+        );
+        assert_eq!(board.state("p"), Attention::NeedsYou);
+        assert_eq!(prompt_id(&board), first);
+
+        // The input from before the menu returned did not answer it. A later one does.
+        for at in [3_500, 4_000, 4_500] {
+            round(&mut board, &ledger, work(), read(at, Some(2_900)), at);
+        }
+        assert_eq!(board.state("p"), Attention::NeedsYou);
+        for at in [5_000, 5_500] {
+            round(&mut board, &ledger, work(), read(at, Some(4_900)), at);
+        }
+        assert_eq!(board.state("p"), Attention::Working);
+    }
+}
+
+#[test]
+fn a_menu_with_newer_output_does_not_open_a_refused_prompt_again() {
+    let (mut board, ledger) = one_request();
+    closed_by_the_field(&mut board, &ledger);
+    let unsettled = TerminalStateObservation {
+        settled: false,
+        ..permission_open()
+    };
+    tick(&mut board, &ledger, unsettled, 2_800);
+    assert_eq!(board.state("p"), Attention::Idle);
+    tick(&mut board, &ledger, permission_open(), 3_000);
+    assert_eq!(board.state("p"), Attention::NeedsYou);
+}
+
+#[test]
+fn another_menu_after_a_close_is_a_new_prompt() {
+    for close in CLOSES {
+        let (mut board, ledger) = one_request();
+        let first = prompt_id(&board);
+        close(&mut board, &ledger);
+        show(
+            &mut board,
+            &ledger,
+            permission_open(),
+            read(3_000, None),
+            Some(&menu("make wave")),
+            3_000,
+        );
+        assert_eq!(board.state("p"), Attention::NeedsYou);
+        assert_ne!(prompt_id(&board), first);
+    }
+}
+
+#[test]
+fn a_menu_that_returns_is_a_new_prompt_when_the_wait_had_a_second_request() {
+    for close in CLOSES {
+        let (mut board, mut ledger) = one_request();
+        hook(&mut ledger, 130, "PermissionRequest", None, "make tide");
+        board.observe_ledger("p", &ledger, 130);
+        let second = prompt_id(&board);
+        close(&mut board, &ledger);
+        tick(&mut board, &ledger, permission_open(), 3_000);
+        assert_eq!(board.state("p"), Attention::NeedsYou);
+        assert_ne!(prompt_id(&board), second);
+    }
+}
+
+#[test]
+fn a_menu_that_returns_is_a_new_prompt_when_another_call_is_open() {
+    let (mut board, ledger) = five_open_calls();
+    let first = prompt_id(&board);
+    tick(&mut board, &ledger, permission_open(), 300);
+    for at in [1_000, 1_500] {
+        tick_after_input(&mut board, &ledger, work(), at);
+    }
+    assert_eq!(board.state("p"), Attention::Working);
+    tick(&mut board, &ledger, permission_open(), 3_000);
+    assert_eq!(board.state("p"), Attention::NeedsYou);
+    assert_ne!(prompt_id(&board), first);
+}
+
+#[test]
+fn a_request_after_a_close_is_a_new_prompt() {
+    for close in CLOSES {
+        let (mut board, mut ledger) = one_request();
+        let first = prompt_id(&board);
+        close(&mut board, &ledger);
+        hook(&mut ledger, 2_500, "PostToolUse", Some("one"), "make tide");
+        board.observe_ledger("p", &ledger, 2_500);
+        assert_eq!(board.state("p"), Attention::Working);
+        // The old menu is still in the last read.
+        tick(&mut board, &ledger, permission_open(), 2_600);
+        assert_eq!(board.state("p"), Attention::Working, "a hook event ended this request");
+        hook(&mut ledger, 2_700, "PreToolUse", Some("two"), "make tide");
+        hook(&mut ledger, 2_800, "PermissionRequest", None, "make tide");
+        board.observe_ledger("p", &ledger, 2_800);
+        tick(&mut board, &ledger, permission_open(), 3_000);
+        assert_eq!(board.state("p"), Attention::NeedsYou);
+        assert_ne!(prompt_id(&board), first);
+    }
+}
+
+#[test]
+fn a_menu_that_returns_after_a_restart_of_horizon_needs_the_person() {
+    let (mut board, ledger) = one_request();
+    let first = prompt_id(&board);
+    closed_by_the_field(&mut board, &ledger);
+    let marks = board.take_changed_marks();
+    let mut board = AttentionBoard::default();
+    for (panel, mark) in marks {
+        board.restore_mark(&panel, mark);
+    }
+    board.observe_ledger("p", &ledger, 3_000);
+    assert_eq!(board.state("p"), Attention::Idle);
+    tick(&mut board, &ledger, permission_open(), 4_000);
+    assert_eq!(board.state("p"), Attention::NeedsYou);
+    assert_eq!(prompt_id(&board), first);
+}

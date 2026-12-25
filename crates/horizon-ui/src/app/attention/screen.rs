@@ -69,7 +69,8 @@ pub(super) fn reconcile_panel_screen(
         title_working,
         interrupt_marker: panel.conversation().interrupt_marker(),
     };
-    let answered = panel.conversation().screen_read().is_some_and(|read| {
+    let read = panel.conversation().screen_read();
+    let changed = read.is_some_and(|read| {
         let age = now.saturating_duration_since(read.started_at).as_millis();
         let started_at_millis = now_millis.saturating_sub(i64::try_from(age).unwrap_or(i64::MAX));
         let evidence = ScreenEvidence {
@@ -80,9 +81,12 @@ pub(super) fn reconcile_panel_screen(
                 started_at_millis
             },
             answer_at_millis: read.answer_at_millis,
+            shows_free_field: read.shows_free_field,
         };
         let prompt = active_permission(Some(&doc));
         states.observe_open_prompt(&panel.local_id, observation, evidence, prompt, now_millis)
     });
-    states.reconcile_terminal_state(&panel.local_id, observation, now_millis) || answered
+    let free = read.is_some_and(|read| read.shows_free_field);
+    let screen = states.screen_over_open_prompt(&panel.local_id, observation, free);
+    states.reconcile_terminal_state(&panel.local_id, screen, now_millis) || changed
 }

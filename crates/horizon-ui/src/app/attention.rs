@@ -681,15 +681,17 @@ impl HorizonApp {
                 moved.push(panel.local_id.clone());
             }
             let title_wait = self.attention.states.waits_on_title(&panel.local_id);
+            // Also after the screen closed the prompt: its menu can show again.
+            let waits_for_permission = self.attention.states.waits_for_permission(&panel.local_id);
             if !(title_wait || self.attention.states.from_ledger(&panel.local_id))
-                || !matches!(
-                    self.attention.states.turn_state(&panel.local_id),
-                    TurnState::Working | TurnState::Blocked
-                )
+                || !(waits_for_permission
+                    || matches!(
+                        self.attention.states.turn_state(&panel.local_id),
+                        TurnState::Working | TurnState::Blocked
+                    ))
             {
                 continue;
             }
-            let waits_for_permission = self.attention.states.waits_for_permission(&panel.local_id);
             if waits_for_permission {
                 // A title that spins changes no document, and only a frame directly after the read finds it settled.
                 panel.conversation().repaint_when_read();

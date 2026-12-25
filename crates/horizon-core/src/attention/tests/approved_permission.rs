@@ -7,7 +7,7 @@ use crate::agent_work::{BlockedCause, HookEvent, TurnLedger};
 use crate::{Config, PanelAgentState, PanelKind};
 use horizon_conversation::{PermissionPrompt, PermissionPromptForm, PermissionPromptKind};
 
-fn observation(panel_state: PanelAgentState, working: bool) -> TerminalStateObservation {
+pub(super) fn observation(panel_state: PanelAgentState, working: bool) -> TerminalStateObservation {
     TerminalStateObservation {
         panel_state,
         settled: true,
@@ -17,7 +17,7 @@ fn observation(panel_state: PanelAgentState, working: bool) -> TerminalStateObse
     }
 }
 
-fn permission_open() -> TerminalStateObservation {
+pub(super) fn permission_open() -> TerminalStateObservation {
     let form = PermissionPromptForm::Parsed {
         option_count: 3,
         has_default: true,
@@ -25,7 +25,7 @@ fn permission_open() -> TerminalStateObservation {
     observation(PanelAgentState::PermissionOpen(form), false)
 }
 
-fn hook(ledger: &mut TurnLedger, at: i64, name: &str, id: Option<&str>, command: &str) {
+pub(super) fn hook(ledger: &mut TurnLedger, at: i64, name: &str, id: Option<&str>, command: &str) {
     let mut value = serde_json::json!({
         "session_id": "s1", "prompt_id": "p1", "hook_event_name": name,
         "tool_name": "Bash", "tool_input": {"command": command}
@@ -37,7 +37,7 @@ fn hook(ledger: &mut TurnLedger, at: i64, name: &str, id: Option<&str>, command:
     ledger.apply(&event, at);
 }
 
-fn menu(command: &str) -> PermissionPrompt {
+pub(super) fn menu(command: &str) -> PermissionPrompt {
     PermissionPrompt {
         kind: PermissionPromptKind::Command,
         title: "Bash command".into(),
@@ -55,25 +55,31 @@ fn menu(command: &str) -> PermissionPrompt {
 const ANSWER: i64 = 900;
 
 /// A read at `at_millis`, with the time of the last input of the person before it.
-const fn read(at_millis: i64, answer_at_millis: Option<i64>) -> ScreenEvidence {
+pub(super) const fn read(at_millis: i64, answer_at_millis: Option<i64>) -> ScreenEvidence {
     ScreenEvidence {
         started_at_millis: at_millis,
         at_millis,
         answer_at_millis,
+        shows_free_field: true,
     }
 }
 
 /// One round of the window: the screen, and then the ledger. Nobody sent an input.
-fn tick(board: &mut AttentionBoard, ledger: &TurnLedger, seen: TerminalStateObservation, at: i64) {
+pub(super) fn tick(board: &mut AttentionBoard, ledger: &TurnLedger, seen: TerminalStateObservation, at: i64) {
     round(board, ledger, seen, read(at, None), at);
 }
 
 /// As [`tick`], after the input of the person at [`ANSWER`].
-fn tick_after_input(board: &mut AttentionBoard, ledger: &TurnLedger, seen: TerminalStateObservation, at: i64) {
+pub(super) fn tick_after_input(
+    board: &mut AttentionBoard,
+    ledger: &TurnLedger,
+    seen: TerminalStateObservation,
+    at: i64,
+) {
     round(board, ledger, seen, read(at, Some(ANSWER)), at);
 }
 
-fn round(
+pub(super) fn round(
     board: &mut AttentionBoard,
     ledger: &TurnLedger,
     seen: TerminalStateObservation,
@@ -84,7 +90,7 @@ fn round(
     show(board, ledger, seen, read, open.as_ref(), at);
 }
 
-fn show(
+pub(super) fn show(
     board: &mut AttentionBoard,
     ledger: &TurnLedger,
     seen: TerminalStateObservation,
@@ -93,14 +99,15 @@ fn show(
     at: i64,
 ) {
     board.observe_open_prompt("p", seen, read, prompt, at);
-    board.reconcile_terminal_state("p", seen, at);
+    let screen = board.screen_over_open_prompt("p", seen, read.shows_free_field);
+    board.reconcile_terminal_state("p", screen, at);
     if let Some(seq) = board.begin_fresh_ledger_read() {
         let _ = board.observe_ledger("p", ledger, at);
         board.finish_fresh_ledger_read(seq);
     }
 }
 
-fn prompt_id(board: &AttentionBoard) -> String {
+pub(super) fn prompt_id(board: &AttentionBoard) -> String {
     let since = u64::try_from(board.since_millis("p")).expect("time");
     Config::sync_active_prompt_for_attention(
         PanelKind::Claude,
@@ -204,7 +211,7 @@ fn call(ledger: &mut TurnLedger, at: i64, name: &str, fields: serde_json::Value)
 }
 
 /// Command `a` is open, `b` asks, two messages `c` and `d` wait behind it, and a sub-agent runs `e`.
-fn five_open_calls() -> (AttentionBoard, TurnLedger) {
+pub(super) fn five_open_calls() -> (AttentionBoard, TurnLedger) {
     let (mut board, mut ledger) = (AttentionBoard::default(), TurnLedger::default());
     hook(&mut ledger, 100, "UserPromptSubmit", None, "");
     hook(&mut ledger, 110, "PreToolUse", Some("a"), "make sand");
@@ -297,7 +304,7 @@ fn a_request_of_a_sub_agent_during_the_wait_has_its_own_prompt_id() {
 }
 
 /// One command asked, and nobody answered.
-fn one_request() -> (AttentionBoard, TurnLedger) {
+pub(super) fn one_request() -> (AttentionBoard, TurnLedger) {
     let (mut board, mut ledger) = (AttentionBoard::default(), TurnLedger::default());
     hook(&mut ledger, 100, "UserPromptSubmit", None, "");
     hook(&mut ledger, 110, "PreToolUse", Some("one"), "make tide");
@@ -306,7 +313,7 @@ fn one_request() -> (AttentionBoard, TurnLedger) {
     (board, ledger)
 }
 
-fn work() -> TerminalStateObservation {
+pub(super) fn work() -> TerminalStateObservation {
     observation(PanelAgentState::Working, true)
 }
 
@@ -525,24 +532,6 @@ fn one_read_of_work_between_two_reads_of_the_prompt_does_not_close_it() {
     }
     tick(&mut board, &ledger, permission_open(), 5_000);
     assert_eq!(board.prompt_number("p"), 1, "it is the same prompt");
-}
-
-#[test]
-fn a_prompt_that_opens_after_an_answer_needs_the_person_under_a_new_id() {
-    let (mut board, ledger) = one_request();
-    tick(&mut board, &ledger, permission_open(), 200);
-    let first = prompt_id(&board);
-    for at in [1_000, 1_500] {
-        tick_after_input(&mut board, &ledger, work(), at);
-    }
-    assert_eq!(board.state("p"), Attention::Working);
-    assert_eq!(board.since_millis("p"), 1_500);
-    assert_eq!(board.open_menu("p"), None);
-
-    // The same command asks again, and its hook has not arrived.
-    tick(&mut board, &ledger, permission_open(), 2_000);
-    assert_eq!(board.state("p"), Attention::NeedsYou);
-    assert_ne!(prompt_id(&board), first);
 }
 
 #[test]

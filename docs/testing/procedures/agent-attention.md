@@ -969,20 +969,42 @@ value of the panel.
    | Press the arrow key down, wait three seconds, and do step 3. | The row shows **Working** within two seconds after the work shows. |
    | Press the arrow key down, wait three seconds, and write the screen and the title of step 3 for ten seconds. | The row shows **Needs you** until `PostToolUse`. |
 
-8. Do step 2 and step 3 again. Then send `PostToolUse` with the tool ID, and
+8. Do step 2 with a new tool ID. Press no key. Make the stand-in write each of
+   these screens for ten seconds, with the screen of step 2 between them:
+
+   1. The screen
+      `crates/horizon-ui/src/app/attention/prompt_wake_tests/screens/transcript-view.txt`.
+   2. The screen `smallest-menu.txt` from the same folder.
+   3. An empty screen.
+
+   Result: The row shows **Needs you** all the time. On a paired away device, the
+   notice stays, and a notice that the person put away does not come back.
+
+   Then write the screen `refused.txt` from the same folder.
+
+   Result: The row does not show **Needs you** after two seconds. Send
+   `PostToolUse`.
+
+9. Do step 2 and step 3 again. Then send `PostToolUse` with the tool ID, and
    `Stop`.
 
    Result: The row shows **Working**, and then **Done**.
 
-9. If a real `Claude` with default permission prompts is available, start a turn
-   that runs a `Bash` command of 20 seconds, and allow it in the terminal of the
-   panel. Do not answer in another terminal that shows the same program, because
-   Horizon does not see that input.
+10. If a real `Claude` with default permission prompts is available, start a turn
+    that runs a `Bash` command of 20 seconds, and allow it in the terminal of the
+    panel. Do not answer in another terminal that shows the same program, because
+    Horizon does not see that input.
 
-   Result: The row shows **Needs you** while the prompt is open. It shows
-   **Working** within two seconds after the answer, while the command runs.
+    Result: The row shows **Needs you** while the prompt is open. It shows
+    **Working** within two seconds after the answer, while the command runs.
 
-10. With a paired away device, do step 2, and then step 3. Press the key on the
+    Then start one more such turn, and do not answer. Press `Ctrl+O`, wait three
+    seconds, and press `Ctrl+O` again. Then press `Esc`.
+
+    Result: The row shows **Needs you** until `Esc`. It does not show **Needs you**
+    two seconds after `Esc`.
+
+11. With a paired away device, do step 2, and then step 3. Press the key on the
     computer. Do not answer on the away device.
 
     Result: The permission notice shows on the away device in step 2, and goes
@@ -1061,6 +1083,7 @@ value of the panel.
 - 6.16 keeps **Needs you** while nobody answers a permission prompt, shows
   **Working** while the approved command runs, shows **Needs you** again for the
   next prompt, and removes the notice on an away device without an answer there.
+  A view that covers the open prompt does not remove **Needs you**.
 
 ## 8. Cleanup
 
