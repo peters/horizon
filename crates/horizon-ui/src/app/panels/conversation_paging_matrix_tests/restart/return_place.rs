@@ -38,8 +38,13 @@ fn largest_movement(before: &[(String, f32)], after: &[(String, f32)]) -> f32 {
     if common == 0 { f32::INFINITY } else { largest }
 }
 
+/// Wait until the wheel movement ends. The clock of the fixture moves with each frame, so a
+/// time limit gives a slow computer too few frames.
 fn settle(fx: &mut AwayMirrorFixture) {
-    let _ = step_until(fx, Duration::from_millis(300), |_| false);
+    for _ in 0..20 {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+        std::thread::sleep(Duration::from_millis(15));
+    }
 }
 
 /// Restart the home and wait until the view holds the older message again.
