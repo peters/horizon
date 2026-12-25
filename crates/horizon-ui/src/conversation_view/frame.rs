@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use egui::{MouseWheelSource, Rect, Ui, pos2};
+use egui::{MouseWheelSource, Rect, Response, Ui, pos2};
 use horizon_conversation::{BlockId, ConversationDocument};
 
 use super::chrome::{
@@ -19,11 +19,13 @@ pub(super) struct FrameRects {
     scroll_intent: TranscriptScrollIntent,
     was_following_tail: bool,
     suppress_wheel_y: bool,
+    pub(super) bar_held: bool,
 }
 
 impl FrameRects {
     pub(super) fn strip_height_on_scroll_down(&self, ui: &Ui, scroll_delta: f32) -> Option<f32> {
-        let strip = self.jump_strip_rect?;
+        // A held scroll bar keeps the strip open.
+        let strip = self.jump_strip_rect.filter(|_| !self.bar_held)?;
         // A taller panel can leave the list at its limit. In that case the
         // wheel delta is still available unless a nested area took it.
         let down_at_limit = self.scroll_intent == TranscriptScrollIntent::DownwardVertical
@@ -68,6 +70,13 @@ impl ConversationView {
         }
     }
 
+    /// The vertical scroll bar while the person holds it. The frame of the release is a
+    /// part of this, because egui moves the text to the pointer in that frame too.
+    fn held_scroll_bar(&self, ui: &Ui) -> Option<Response> {
+        let bar = ui.ctx().read_response(self.last_scroll_area_id?.with(1usize))?;
+        bar.interact_pointer_pos().is_some().then_some(bar)
+    }
+
     /// Correct the offset that egui gives for a held scroll bar. Returns whether it did.
     ///
     /// egui maps the pointer to an offset again in each frame of a drag, so a new
@@ -78,11 +87,7 @@ impl ConversationView {
     /// The press itself does not move the text up, also when a page arrives in its frame.
     /// A press lower on the bar goes to that place.
     pub(super) fn correct_offset_of_held_thumb(&mut self, ui: &Ui, pass: &mut ScrollViewportPassOutput) -> bool {
-        let held_bar = self
-            .last_scroll_area_id
-            .and_then(|scroll_id| ui.ctx().read_response(scroll_id.with(1usize)))
-            .filter(|bar| bar.interact_pointer_pos().is_some());
-        let Some(bar) = held_bar else {
+        let Some(bar) = self.held_scroll_bar(ui) else {
             self.virtual_list.bar_ended_wait = false;
             return false;
         };
@@ -116,11 +121,8 @@ impl ConversationView {
     /// End a jump when the person takes the scroll bar. A press on the transcript ends
     /// only a jump to the top, and then shows the oldest loaded message, because the
     /// view can rest above the loaded text.
-    fn end_jump_on_press(&mut self, ui: &Ui, scroll_rect: Rect) {
-        if self
-            .last_scroll_area_id
-            .is_some_and(|scroll_id| vertical_scrollbar_drag_active(ui, scroll_id))
-        {
+    fn end_jump_on_press(&mut self, ui: &Ui, scroll_rect: Rect, bar_held: bool) {
+        if bar_held {
             self.virtual_list.bar_ended_wait = self.virtual_list.is_waiting_for_history();
             self.virtual_list.cancel_scroll_animation();
         } else if self.virtual_list.is_going_to_top()
@@ -178,7 +180,9 @@ impl ConversationView {
         let (base_scroll_rect, _, _) = split_view_rects(full_rect, 0.0, status_height);
         let was_following_tail = self.virtual_list.is_following_tail();
         let executing_explicit_jump = self.virtual_list.take_pending_explicit_jump();
-        if executing_explicit_jump {
+        let bar_held = self.held_scroll_bar(ui).is_some();
+        // The bar decides while the person holds it, so an earlier wheel movement ends there.
+        if executing_explicit_jump || bar_held {
             self.ignoring_wheel_coast = true;
         } else if self.ignoring_wheel_coast && has_new_wheel_event(ui) {
             self.ignoring_wheel_coast = false;
@@ -205,7 +209,7 @@ impl ConversationView {
             | TranscriptScrollIntent::DownwardVertical => {}
         }
         if options.pointer_interactive && self.virtual_list.is_animating() {
-            self.end_jump_on_press(ui, base_scroll_rect);
+            self.end_jump_on_press(ui, base_scroll_rect, bar_held);
         }
         let column_width = metrics.column_width;
         let viewport_inputs = block_layout_cache_key(
@@ -237,13 +241,18 @@ impl ConversationView {
         let opening = self.measure_opening_group(ui, base_scroll_rect.width(), doc, options, metrics, embed_painter);
         let can_scroll_base =
             self.virtual_list.total_height() + content_pad_y > base_viewport_height + metrics.tail_threshold;
-        let jump_strip_height =
-            if can_scroll_base && !self.virtual_list.is_following_tail() && !self.virtual_list.is_animating_to_bottom()
-            {
-                jump_strip_height(base_scroll_rect.height(), metrics.zoom)
-            } else {
-                0.0
-            };
+        // The strip changes the length of the scroll bar, and egui then gives the same
+        // pointer another place in the text. So the strip waits for the release.
+        if !bar_held {
+            self.jump_strip_open = can_scroll_base
+                && !self.virtual_list.is_following_tail()
+                && !self.virtual_list.is_animating_to_bottom();
+        }
+        let jump_strip_height = if self.jump_strip_open {
+            jump_strip_height(base_scroll_rect.height(), metrics.zoom)
+        } else {
+            0.0
+        };
         let (scroll_rect, jump_strip_rect, status_rect) = split_view_rects(full_rect, jump_strip_height, status_height);
         if let Some(bottom) = opening {
             self.virtual_list
@@ -258,6 +267,7 @@ impl ConversationView {
             scroll_intent,
             was_following_tail,
             suppress_wheel_y,
+            bar_held,
         }
     }
 
@@ -344,21 +354,6 @@ fn has_new_wheel_event(ui: &Ui) -> bool {
             |event| matches!(event, egui::Event::MouseWheel { source, .. } if *source != MouseWheelSource::Momentum),
         )
     })
-}
-
-/// Return `true` when the vertical scrollbar (`d == 1`) is actively pressed or
-/// dragged with a pointer button currently held down (safe to query before
-/// `ScrollArea::show_viewport` without reading a prior pass's released click).
-fn vertical_scrollbar_drag_active(ui: &Ui, scroll_area_id: egui::Id) -> bool {
-    if !ui.input(|input| input.pointer.any_down()) {
-        return false;
-    }
-    let v_bar_id = scroll_area_id.with(1usize);
-    ui.ctx().is_being_dragged(v_bar_id)
-        || ui
-            .ctx()
-            .read_response(v_bar_id)
-            .is_some_and(|resp| resp.is_pointer_button_down_on())
 }
 
 #[cfg(test)]

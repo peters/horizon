@@ -85,6 +85,7 @@ fn request_a_page(fx: &mut AwayMirrorFixture) {
     panic!("the wheel must ask for a page");
 }
 
+/// Wait for each page. A page that arrives during the jump is a case of its own.
 fn load_pages(fx: &mut AwayMirrorFixture, pages: usize) {
     for page in 1..=pages {
         let before = snapshot(fx).history_generation;

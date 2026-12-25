@@ -2519,6 +2519,31 @@ the single S3 scroll-anchor path (`CONV-69`):
   uses the new height, so that step can be larger than the movement of the
   pointer. Verify with the tests in
   `conversation_paging_matrix_tests/held_thumb.rs`.
+- **The held scroll bar decides (`CONV-315`).** While the person holds the scroll
+  bar, only the bar moves the text. Two other causes wait or end:
+  - The **Jump to live** strip keeps the state that it had at the press. The view
+    opens or closes it after the release. The strip changes the length of the
+    bar, and egui gives an offset for the place of the pointer on the bar. When
+    the strip closed at the end of a drag, the next movement of one point moved
+    the text up by some pages, and the view did not follow the live end.
+  - The rest of an earlier wheel movement ends at the press, as for a jump
+    (`CONV-266`). Without this rule, a wheel step up directly before a drag to
+    the end stopped the follow state.
+
+  `held_scroll_bar` in `frame.rs` is the one place that says if the bar is held.
+  It uses the same condition as egui, so the frame of the release is a part of
+  the drag. Limits: while the bar is held at the live end, the space of the strip
+  stays empty below the last message. After a drag up from the live end, the button
+  shows only after the release. Wheel events during a drag do not scroll. The
+  activity row below the text also changes the length of the bar. If that row
+  opens or closes during a drag, the next movement uses the new length, and the
+  text can move by some pages. Verify with
+  `conversation_view/history_top_tests/held_bar.rs`. The normal case is a drag
+  past the end that then follows a new message. The boundary cases are a sideways
+  movement at the end, a release in the frame of a movement, a slow drag back up
+  and a drag up from the live end.
+  `sync_away_a_wheel_step_up_before_a_drag_to_the_end_does_not_leave_the_end`
+  covers a mirror.
 - **Wheel input when a conversation fills the window.** Keep the wheel
   motion with the panel that received it. A wheel step can still move the
   view for several frames after a person presses **F11**. Use the same

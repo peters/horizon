@@ -16,6 +16,8 @@ use super::{ConversationView, ConversationViewOptions, ScrollToBlock};
 use crate::test_egui::with_theme;
 use crate::theme::ResolvedTheme;
 
+mod held_bar;
+
 const SIZE: Vec2 = Vec2::new(760.0, 420.0);
 const FIRST_LOADED_BLOCK: u64 = 91;
 const LAST_BLOCK: u64 = 270;

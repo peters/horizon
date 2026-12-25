@@ -159,7 +159,7 @@ fn sync_away_opening_a_group_near_the_lower_edge_keeps_the_first_command_in_view
         group_position(&mut fx, "check-aisle-01");
         group_position(&mut fx, "Aisle 01 is clear.");
         ctrl_end(&mut fx);
-        assert_keeps_the_page_at_the_tail(&mut fx);
+        assert_keeps_the_page_until_the_tail_fills_the_view(&mut fx);
     }
 }
 
@@ -196,7 +196,7 @@ fn sync_away_opening_a_group_on_a_fitting_page_keeps_its_first_command() {
     assert_eq!(snapshot(&fx).history_generation, before.history_generation);
     assert!(view(&fx).is_following_tail());
     ctrl_end(&mut fx);
-    assert_keeps_the_page_at_the_tail(&mut fx);
+    assert_keeps_the_page_until_the_tail_fills_the_view(&mut fx);
 }
 
 fn assert_returns_to_tail(fx: &mut AwayMirrorFixture) {
@@ -216,7 +216,8 @@ fn assert_returns_to_tail(fx: &mut AwayMirrorFixture) {
 }
 
 /// The live tail alone leaves an empty area, so the loaded page stays above it (`CONV-311`).
-fn assert_keeps_the_page_at_the_tail(fx: &mut AwayMirrorFixture) {
+/// Live output that fills the view then releases the page.
+fn assert_keeps_the_page_until_the_tail_fills_the_view(fx: &mut AwayMirrorFixture) {
     assert_steady_zero_repaints(&fx.ctx, &mut fx.app, &mut fx.clock, "page above the live tail");
     let kept = snapshot(fx);
     assert!(kept.history_document.is_some() && !kept.loading_older);
@@ -226,6 +227,10 @@ fn assert_keeps_the_page_at_the_tail(fx: &mut AwayMirrorFixture) {
     let idle = snapshot(fx);
     assert!(!idle.loading_older, "the live end asks for no page");
     assert_eq!(idle.history_generation, kept.history_generation);
+    let output: Vec<_> = (0..32).flat_map(make_stream_chunk).collect();
+    fx.src_term.write_input(&output);
+    assert_returns_to_tail(fx);
+    assert!(view(fx).is_following_tail());
 }
 
 #[test]
@@ -241,7 +246,7 @@ fn sync_away_keeps_a_fitting_page_until_live_output_needs_scrolling() {
 fn sync_away_explicit_end_keeps_a_fitting_page() {
     let mut fx = load_short_page();
     ctrl_end(&mut fx);
-    assert_keeps_the_page_at_the_tail(&mut fx);
+    assert_keeps_the_page_until_the_tail_fills_the_view(&mut fx);
 }
 
 fn ctrl_end(fx: &mut AwayMirrorFixture) {
@@ -337,7 +342,7 @@ fn sync_away_a_racing_update_keeps_the_fitting_page_until_a_gap() {
 fn sync_away_an_instant_live_jump_keeps_a_fitting_page() {
     let mut fx = load_short_page();
     view_mut(&mut fx).jump_to_latest();
-    assert_keeps_the_page_at_the_tail(&mut fx);
+    assert_keeps_the_page_until_the_tail_fills_the_view(&mut fx);
 }
 
 #[test]
