@@ -3282,6 +3282,17 @@ the status line.
   when the composer hides. With **View & approve**, the ordinary draft
   stays stored while **Reply** is available. The next prompt starts
   with an empty **Reply** field.
+  During a network break, the body and its composer show the page that the
+  device kept (`CONV-111`). With **Full access**, the bar below them uses the
+  same page. It keeps its height and shows only the text of the question. The
+  reason: the mirrored terminal can have no document while the kept page is on
+  screen. When the bar used the terminal, it changed to the higher **Reply**
+  layout, and the card moved. With the keyboard in the composer, the bar was
+  empty. Without it, the bar showed **Reply** and the composer went away. The
+  link can return while the bar reads its state. The bar then reads the live
+  page again, so that no frame has the **Reply** layout. Limit: this rule gives
+  the bar no control. The composer stays on screen. It keeps a draft and sends
+  nothing during the break, and it sends nothing by itself after the return.
   When the zoomed-out title and prompt bars would crowd out the
   question, [CZR-8](canvas-zoom-readability.md) limits their height.
   The access label and the text and controls in **Reply** keep their
@@ -5280,6 +5291,14 @@ zoom, a short mirror with **View & approve** still shows the question
 and one **Reply** field. A click on its draft focuses that field. Resizing
 with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
+For the bar during a network break, run
+`cargo nextest run -p horizon-ui -- sync_offline_question_bar_`. In each frame of
+the break and of the return, the bar has the same height and text and the card
+has the same place. The tests refuse the link, let the link give no answer,
+and take only the home offline. As the boundary case, no input leaves the
+device during the break. One test starts without the keyboard in the composer.
+The composer stays, keeps the text of a person and sends nothing after the
+return. `CV-296` is the check in a real window.
 
 For `CONV-299`, run `cargo nextest run -p horizon-ui -- send_while_scrolled_up`
 and [CV-299](../testing/procedures/conversation-view.md). The tests scroll up
