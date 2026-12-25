@@ -810,6 +810,99 @@ and that these marks stay after a restart.
 
    Result: Its file in `agent-work/marks` is gone.
 
+### 6.15 A15: Codex panels and the shared background process
+
+Use the real Codex program, in a version whose `--help` text names
+`--no-daemon`. A stand-in model is sufficient. Do this task with the candidate.
+To see the fault, do steps 1 to 7 also with a build without this change. Use a
+new private home for each build, in which no Codex process ran before.
+
+A default `Codex` panel alone proves nothing. Horizon gives it `-c` options, and
+Codex does not use the shared process with such an option. Thus two of the
+panels in this task have their own command.
+
+The order of the turns is important. The first turn must be in the second
+`Linked` panel. A work record keeps the first Codex session that it gets. If the
+first `Linked` panel has the first turn, its record refuses the session of the
+second panel, and a build without this change does not show the fault.
+
+The work record of a panel is `agent-work/<panel>.json` in the private state.
+Before and after each turn, record the SHA-256 and the change time of the
+record of each panel. Do not copy the content, because it contains the owner
+value of the panel.
+
+1. Make a `Codex` preset `Linked` with its own command: a link with the name
+   `my-codex` to the Codex program. Give the preset no `-c` option.
+
+   Result: The preset `Linked` is available.
+
+2. Open one panel from `Linked` in `Alpha`. Do not send a turn. Wait 15 seconds,
+   and then type this command in a terminal:
+
+   ```bash
+   ps -eo pid,sid,tty,args
+   ```
+
+   Result: The list has a Codex process with `app-server`. It has its own
+   session, and its terminal is `?`. If there is no such process, stop this
+   task. It then proves nothing.
+
+3. Open two default `Codex` panels in the same folder in `Alpha`.
+
+   Result with this change: The two Codex processes have the option
+   `--no-daemon`.
+
+   Result without this change: They do not have the option.
+
+4. Send a turn of approximately 30 seconds in the first default panel only.
+   Click `Beta`.
+
+   Result with and without this change: Only that panel shows **Working**, and
+   then **Done**. Only its work record changes.
+
+5. Do step 4 again with the second default panel.
+
+   Result with and without this change: Only that panel shows **Working**, and
+   then **Done**. Only its work record changes.
+
+6. Open a second panel from `Linked` in the same folder. Send a turn of
+   approximately 30 seconds in this panel only. Click `Beta`.
+
+   Result with this change: No work record changes. The first `Linked` panel
+   shows no state word. The second `Linked` panel can show **Working** and
+   **Done** from its screen.
+
+   Result without this change: The work record of the first `Linked` panel
+   changes. That panel shows **Working**, and then **Done**, but it had no turn.
+   This is the fault.
+
+7. Send one turn in the first `Linked` panel.
+
+   Result with this change: No work record changes. A panel that uses the shared
+   process has no hook reports.
+
+   Result without this change: No work record changes, and the panel does not
+   show **Working**. Its record keeps the session of the second `Linked` panel.
+
+8. Do this step with the candidate only. Restart the Horizon home and keep the
+   panels in their [panel holders](../../architecture/panel-holder.md). Do steps
+   4 and 5 again.
+
+   Result: The results are the same. The process IDs of the two default panels
+   did not change.
+
+> **CAUTION:** STOP ONLY THE SHARED PROCESS OF THE PRIVATE HOME. If you stop
+> a different one, you can interrupt the conversations of a person.
+
+9. Close the two `Linked` panels. In a terminal with the environment of the
+   private home, type this command. Do this for each home.
+
+   ```bash
+   codex app-server daemon stop
+   ```
+
+   Result: The shared process of step 2 stops. The two default panels continue.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -876,6 +969,10 @@ and that these marks stay after a restart.
 - 6.14 keeps the state, the order of the times, the name, what the operator saw
   and **Mark as unread** over a restart of the candidate and of the agent
   program, and starts with a damaged mark file.
+- 6.15 gives each `Codex` event to the panel that made it, or to no panel, with
+  a shared process that a different panel started, and after a restart of the
+  home. The first turn in the second `Linked` panel changes no work record. A
+  build without this change shows the fault in that step.
 
 ## 8. Cleanup
 

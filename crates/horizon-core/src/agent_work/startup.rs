@@ -144,6 +144,9 @@ impl WorkLaunch<'_> {
             restart_wake && plan.seed.is_none() && plan.state.reason.is_none() && wakes_after_restart(self, is_restore);
         plan.owner = self.attach_for_launch(owned.as_deref(), is_restore, args, env);
         plan.state.own_process(args, owned.as_deref());
+        if plan.owner.is_some() && self.kind == PanelKind::Codex {
+            super::codex_session::name_session(program, args);
+        }
         plan.seed_if_attached(plan.owner.is_some() && self.continues_work(), args);
         plan
     }

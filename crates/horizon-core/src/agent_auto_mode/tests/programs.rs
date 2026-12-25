@@ -105,7 +105,7 @@ impl Program {
     }
 }
 
-fn installed(shells: &[&str]) -> Vec<PathBuf> {
+pub(super) fn installed(shells: &[&str]) -> Vec<PathBuf> {
     shells
         .iter()
         .filter_map(|name| {

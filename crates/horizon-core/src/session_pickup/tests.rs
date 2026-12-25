@@ -717,8 +717,17 @@ fn a_codex_row_resumes_with_the_subcommand_of_its_program() {
         "the command string resumes the one session: {:?}",
         args[1]
     );
+    // A shell that does not read this probe, for example fish, gets a line without it.
+    let without_daemon_probe = args[1].replacen(
+        "$(help=$(codex --help 2>/dev/null </dev/null); \
+         case $help in (*\"--no-daemon\"*) printf \"%s \" \"--no-daemon\";; esac;)",
+        "",
+        1,
+    );
     assert!(
-        !args[1].contains("--approve-for-me") && !args[1].contains("$("),
+        !args[1].contains("--approve-for-me")
+            && !without_daemon_probe.contains("$(")
+            && !without_daemon_probe.contains("--help"),
         "Codex restores the settings of the saved session, and the mode could make it exit: {:?}",
         args[1]
     );

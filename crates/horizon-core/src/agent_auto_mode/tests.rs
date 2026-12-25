@@ -3,6 +3,7 @@ use crate::config::Config;
 use crate::panel::{PanelKind, PanelOptions, PanelResume, default_shell, launch_command_for_test};
 use crate::runtime_state::{AgentSessionBinding, PanelState};
 
+mod codex_daemon;
 mod programs;
 
 fn args(words: &[&str]) -> Vec<String> {
