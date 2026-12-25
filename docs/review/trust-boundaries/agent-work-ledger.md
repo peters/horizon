@@ -539,6 +539,12 @@ untrusted input.
   `WorkStore::forget` for closed panels on one ordered worker thread, and calls
   `request_repaint` when ledger or live session data changed. Private
   directories use mode `0700` and record files use atomic `0600` writes.
+- **What the person saw has its own file.** Only `AttentionWorker` writes
+  `agent-work/marks/<panel>.json` (at most 4 KiB, `0600`). It holds a session
+  ID, two times and one flag, and no text of the agent. A file that is missing,
+  damaged, too large or of another version costs only the mark: the panel shows
+  its record, and old turns count as seen. A mark for another session has no
+  effect (see [the ADR](../../architecture/agent-marks.md)).
 
 ## Does not guarantee
 
@@ -548,6 +554,8 @@ untrusted input.
   `Codex` plain-title completion waits `400` ms to settle.
 - **Shared label for questions and failures.** Both `TurnState::Blocked` and an
   unseen `TurnState::Failed` show `Needs you` in the sidebar.
+- **The last look can be lost.** If Horizon stops abnormally before the worker
+  writes the mark, a turn that the person saw shows as `Done` again.
 - **A notice is not authenticated.** A process of the same user can write a
   notice, and its reason then reaches the Claude Code, Pi, Codex and Agy
   sessions of the home as text.

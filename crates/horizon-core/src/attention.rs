@@ -8,15 +8,18 @@
 //! every other agent kind, the working indicator of the terminal screen decides,
 //! and a turn that ends while the panel did not have the focus is unread.
 
+mod marks;
+mod outcome;
 mod title_source;
 
 use std::collections::BTreeMap;
 
 use horizon_conversation::{InterruptMarker, InterruptMarkerKind, PermissionPromptForm};
 
+use self::outcome::{LedgerOutcome, ledger_outcome};
 pub use self::title_source::TitlePermission;
 use self::title_source::TitleSource;
-use crate::agent_work::{BlockedCause, BlockedKind, TitleClaim, TitleState, TurnLedger, TurnState};
+use crate::agent_work::{BlockedCause, BlockedKind, PanelMark, TitleClaim, TitleState, TurnLedger, TurnState};
 use crate::{PanelAgentState, PanelId};
 
 /// Which open prompt screen the conversation reader must positively observe
@@ -238,6 +241,8 @@ impl Waiting {
 #[derive(Clone, Debug, Default)]
 pub struct AttentionBoard {
     panels: BTreeMap<String, Panel>,
+    /// Marks of an earlier run that wait for the first ledger read.
+    restored_marks: BTreeMap<String, PanelMark>,
     next_ledger_read_seq: u64,
 }
 
@@ -274,6 +279,7 @@ struct Panel {
     working: bool,
     seen_at_millis: i64,
     marked_unread: bool,
+    saved_mark: Option<PanelMark>,
     /// Non-destructive overlay set when terminal-state reconciliation clears a
     /// stale hooked `Working` or `Blocked` state after a fresh ledger read.
     /// Never mutates ledger fields or acknowledgement state; any advancing
@@ -285,20 +291,6 @@ struct Panel {
     saw_any_permission_screen: bool,
     last_seen_interrupt_line: Option<u64>,
     turn_baseline_interrupt_line: Option<u64>,
-}
-
-#[derive(Clone)]
-struct LedgerOutcome {
-    prompt_id: Option<String>,
-    updated_at_millis: i64,
-    state_changed_at_millis: i64,
-    state: TurnState,
-    ended_at_millis: Option<i64>,
-    background_tasks: u32,
-    blocked_cause: Option<BlockedCause>,
-    blocked_kind: Option<BlockedKind>,
-    has_parallel_calls_while_blocked: bool,
-    open_tool_use_count: usize,
 }
 
 impl Panel {
@@ -321,6 +313,7 @@ impl Panel {
             working: false,
             seen_at_millis: now_millis,
             marked_unread: false,
+            saved_mark: None,
             reconciled_idle_at_millis: None,
             idle_confirm: IdleConfirm::None,
             saw_question_screen: false,
@@ -402,7 +395,7 @@ impl Panel {
     }
 
     fn apply_outcome(&mut self, outcome: LedgerOutcome) {
-        if outcome.state == TurnState::Working {
+        if outcome.state == TurnState::Working && self.reconciled_idle_at_millis.is_none() {
             self.marked_unread = false;
         }
         let bg_changed = matches!(outcome.state, TurnState::Finished | TurnState::Interrupted)
@@ -537,16 +530,18 @@ impl AttentionBoard {
     /// state of the panel changed.
     pub fn observe_ledger(&mut self, panel: &str, ledger: &TurnLedger, now_millis: i64) -> bool {
         let before = self.state(panel);
+        let restored = self.restored_marks.remove(panel);
         let held = self
             .panels
             .entry(panel.to_owned())
             .or_insert_with(|| Panel::new(now_millis));
-        let first = held.observed_at_millis == i64::MIN;
+        let first = !held.has_read_ledger();
         if !first && ledger.generation < held.generation {
             return false;
         }
         let relaunched = !first && (ledger.session_id != held.session_id || ledger.generation != held.generation);
         if first || relaunched || ledger.updated_at_millis >= held.observed_at_millis {
+            let outcome = ledger_outcome(ledger);
             let next_blocked_kind = ledger.blocked_kind();
             let next_blocked_cause = ledger.blocked_cause();
             let next_has_parallel_calls = ledger.has_parallel_calls_while_blocked();
@@ -555,7 +550,7 @@ impl AttentionBoard {
                 || relaunched
                 || ledger.updated_at_millis > held.observed_at_millis
                 || ledger.prompt_id != held.prompt_id
-                || ledger.shown_state() != held.state
+                || outcome.state != held.state
                 || next_blocked_kind != held.blocked_kind
                 || next_blocked_cause != held.blocked_cause
                 || next_has_parallel_calls != held.has_parallel_calls_while_blocked
@@ -564,11 +559,15 @@ impl AttentionBoard {
             if !first && !relaunched && held.reconciled_idle_at_millis.is_some() && !ledger_advanced {
                 return false;
             }
-            if relaunched || (first && (!held.title.claim.answers() || ledger.heard_an_event())) {
-                held.seen_at_millis = ledger.updated_at_millis;
-                held.marked_unread = false;
+            let hooked = ledger.heard_an_event() || ledger.resting().is_some();
+            if relaunched || (first && (!held.title.claim.answers() || hooked)) {
+                if first {
+                    held.saved_mark.clone_from(&restored);
+                }
+                let mark = restored.or_else(|| relaunched.then(|| held.mark_for_relaunch()));
                 held.state_since_millis = ledger.updated_at_millis;
                 held.reset_turn();
+                held.start_marks(mark, ledger, &outcome);
             } else if ledger_advanced {
                 held.turn_baseline_interrupt_line = held.last_seen_interrupt_line;
                 held.reconciled_idle_at_millis = None;
@@ -577,10 +576,10 @@ impl AttentionBoard {
             held.session_id.clone_from(&ledger.session_id);
             held.generation = ledger.generation;
             held.observed_at_millis = ledger.updated_at_millis;
-            held.hooked = ledger.heard_an_event();
+            held.hooked = hooked;
             if held.hooked {
                 held.title.close();
-                held.apply_outcome(ledger_outcome(ledger));
+                held.apply_outcome(outcome);
             }
         }
         self.state(panel) != before
@@ -600,9 +599,12 @@ impl AttentionBoard {
         if held.title.launch_millis != Some(launch_millis) {
             held.title.launch_millis = Some(launch_millis);
             held.title.claim = TitleClaim::default();
-            held.seen_at_millis = now_millis;
+            // A panel with a ledger keeps its marks until its session changes.
+            if held.session_id.is_empty() {
+                held.seen_at_millis = now_millis;
+                held.marked_unread = false;
+            }
             held.state_since_millis = 0;
-            held.marked_unread = false;
             held.reset_turn();
         }
         if state != TitleState::NeedsYou {
@@ -830,6 +832,7 @@ impl AttentionBoard {
 
     /// Removes `panel` when it leaves the board.
     pub fn forget(&mut self, panel: &str) {
+        self.restored_marks.remove(panel);
         if let Some(mut held) = self.panels.remove(panel) {
             held.title.close();
         }
@@ -922,31 +925,6 @@ impl AttentionBoard {
             return None;
         }
         held.prompt_id.as_deref().filter(|id| !id.is_empty())
-    }
-}
-
-fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {
-    let state = ledger.shown_state();
-    let state_at = if ledger.state_changed_at_millis > 0 {
-        ledger.state_changed_at_millis
-    } else {
-        ledger.updated_at_millis
-    };
-    let ended_at_millis = match state {
-        TurnState::Finished | TurnState::Interrupted | TurnState::Failed => Some(state_at),
-        TurnState::Unknown | TurnState::Working | TurnState::Blocked => None,
-    };
-    LedgerOutcome {
-        prompt_id: ledger.prompt_id.clone(),
-        updated_at_millis: ledger.updated_at_millis,
-        state_changed_at_millis: ledger.state_changed_at_millis,
-        state,
-        ended_at_millis,
-        background_tasks: ledger.background_tasks,
-        blocked_cause: ledger.blocked_cause(),
-        blocked_kind: ledger.blocked_kind(),
-        has_parallel_calls_while_blocked: ledger.has_parallel_calls_while_blocked(),
-        open_tool_use_count: ledger.open_tool_use_count(),
     }
 }
 

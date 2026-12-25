@@ -7,8 +7,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 
 use horizon_core::PanelId;
 use horizon_core::agent_work::{
-    AgentBrief, PanelGitFacts, PromptDetail, ReconciledPanelSession, SessionFactsCache, TurnLedger, WatchedAgentPanel,
-    WatchedPanelGitTarget, WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
+    AgentBrief, PanelGitFacts, PanelMark, PromptDetail, ReconciledPanelSession, SessionFactsCache, TurnLedger,
+    WatchedAgentPanel, WatchedPanelGitTarget, WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
 };
 
 use super::{AttentionRead, INTERVAL, RestartSyncResult};
@@ -30,6 +30,8 @@ pub(super) enum AttentionJob {
         generation: u64,
         confirm_seq: u64,
     },
+    /// Writes the marks that changed since the last pass of the board.
+    SaveMarks(Vec<(String, PanelMark)>),
     Forget(String),
     ResetCache,
     #[cfg(test)]
@@ -40,6 +42,8 @@ pub(super) struct AttentionResult {
     pub generation: u64,
     pub confirm_seq: Option<u64>,
     pub entries: AttentionRead,
+    /// The saved mark of each panel that this result is the first to carry.
+    pub marks: Vec<(String, PanelMark)>,
     pub sessions: Vec<ReconciledPanelSession>,
     pub foreign_claude_sessions: HashSet<String>,
     pub git_facts: HashMap<String, PanelGitFacts>,
@@ -123,6 +127,10 @@ impl AttentionWorker {
             .is_ok()
     }
 
+    pub(super) fn save_marks(&self, marks: Vec<(String, PanelMark)>) {
+        let _ = self.jobs.send(AttentionJob::SaveMarks(marks));
+    }
+
     pub(super) fn forget(&self, local_id: String) {
         let _ = self.jobs.send(AttentionJob::Forget(local_id));
     }
@@ -168,6 +176,7 @@ impl WatchedBoard {
 
 #[derive(Default)]
 struct WorkerCache {
+    marks_read: HashSet<String>,
     ledgers: HashMap<String, Option<(String, TurnLedger)>>,
     session_ids: Vec<(String, String)>,
     foreign_claude_sessions: HashSet<String>,
@@ -175,6 +184,37 @@ struct WorkerCache {
     git_facts: HashMap<String, PanelGitFacts>,
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
+}
+
+/// Reads the mark of each panel that this worker has not read yet. A mark that
+/// it cannot read never holds back the ledger of the panel.
+fn read_new_marks(
+    store: &WorkStore,
+    panels: &[WatchedAgentPanel],
+    marks_read: &mut HashSet<String>,
+) -> Vec<(String, PanelMark)> {
+    let mut marks = Vec::new();
+    for panel in panels {
+        if !marks_read.contains(&panel.local_id) {
+            marks_read.insert(panel.local_id.clone());
+            match store.read_mark(&panel.local_id) {
+                Ok(Some(mark)) => marks.push((panel.local_id.clone(), mark)),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "an agent panel starts without its saved attention mark");
+                }
+            }
+        }
+    }
+    marks
+}
+
+fn save_marks(store: &WorkStore, marks: &[(String, PanelMark)]) {
+    for (local_id, mark) in marks {
+        if let Err(error) = store.save_mark(local_id, mark) {
+            tracing::warn!(%error, "the attention mark of an agent panel was not saved");
+        }
+    }
 }
 
 fn poll_watched(
@@ -187,6 +227,7 @@ fn poll_watched(
     confirm_seq: Option<u64>,
 ) -> bool {
     let poll = poll_watched_agent_panels(store, user_home, &watched.panels);
+    let marks = read_new_marks(store, &watched.panels, &mut cache.marks_read);
     let resolved = cache
         .session_facts
         .resolve_with_briefs(store, user_home, &watched.git_targets, &poll);
@@ -195,7 +236,8 @@ fn poll_watched(
         .iter()
         .map(|entry| (entry.local_id.clone(), entry.session_id.clone()))
         .collect();
-    let differed = poll.raw_records.len() != cache.ledgers.len()
+    let differed = !marks.is_empty()
+        || poll.raw_records.len() != cache.ledgers.len()
         || poll
             .raw_records
             .iter()
@@ -220,6 +262,7 @@ fn poll_watched(
                 generation: watched.generation,
                 confirm_seq,
                 entries: poll.entries,
+                marks,
                 sessions: poll.sessions,
                 foreign_claude_sessions: poll.foreign_claude_sessions,
                 git_facts: resolved.git_facts,
@@ -264,6 +307,7 @@ fn handle_prepare_restart(
 
 fn handle_forget(store: &WorkStore, local_id: &str, cache: &mut WorkerCache, watched: &mut Option<WatchedBoard>) {
     cache.ledgers.remove(local_id);
+    cache.marks_read.remove(local_id);
     cache.git_facts.remove(local_id);
     cache.session_ids.retain(|(id, _)| id != local_id);
     if let Some(board) = watched {
@@ -360,6 +404,7 @@ fn run_worker(
                     return;
                 }
             }
+            Some(AttentionJob::SaveMarks(marks)) => save_marks(store, &marks),
             Some(AttentionJob::Forget(local_id)) => {
                 handle_forget(store, &local_id, &mut cache, &mut watched);
             }

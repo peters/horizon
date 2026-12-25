@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::HorizonHome;
+use crate::agent_work::{TitleState, title_shows_working_spinner, title_state};
 use crate::error::{Error, Result};
 use crate::panel_holder;
 use crate::runtime_state::{AgentSessionBinding, claude_session_transcript_exists};
@@ -121,6 +122,17 @@ impl Drop for PanelRestart {
     }
 }
 
+/// The terminal title that names the session `panel` resumes, so the panel
+/// keeps its name until the new program sets a title. A title that claims a
+/// running turn or an open question ends with the old program.
+fn resumed_session_title(panel: &Panel) -> Option<&str> {
+    let resumes = panel.session_binding.is_some() || matches!(panel.resume, PanelResume::Session { .. });
+    let title = panel.terminal()?.title();
+    let claims_a_turn =
+        title_state(panel.kind, title) != TitleState::Plain || title_shows_working_spinner(panel.kind, title);
+    (panel.kind.is_agent() && resumes && !claims_a_turn).then_some(title)
+}
+
 /// Begins an asynchronous panel restart on the UI thread without touching disk
 /// or waiting for the existing process to exit.
 ///
@@ -155,6 +167,9 @@ pub(in crate::panel) fn begin_panel_restart_presynced(panel: &mut Panel) -> Resu
         RESTARTING_PANEL_TEXT,
     );
     waiting.resize_immediately(rows, cols, cell_width, cell_height);
+    if let Some(title) = resumed_session_title(panel) {
+        waiting.keep_title(title);
+    }
 
     let PanelContent::Terminal(mut old_terminal) =
         std::mem::replace(&mut panel.content, PanelContent::Terminal(waiting))
@@ -447,6 +462,7 @@ pub(in crate::panel) fn apply_panel_restart(panel: &mut Panel, mut restart: Pane
     let buffered_input = if let Some(existing) = panel.terminal_mut() {
         let (rows, cols, cell_width, cell_height) = existing.dimensions_and_cell_size();
         new_terminal.resize_immediately(rows, cols, cell_width, cell_height);
+        new_terminal.keep_title(existing.title());
         existing.take_pending_start_input()
     } else {
         Vec::new()
@@ -532,10 +548,11 @@ fn spawn_failure_restart(request: &RestartRequest, message: String) -> PanelRest
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
 
-    use crate::{Board, PanelKind, PanelOptions, prepare_panel_restart};
+    use crate::{Board, PanelId, PanelKind, PanelOptions, PanelResume, prepare_panel_restart};
 
     #[test]
     fn async_restart_replaces_process_and_flushes_buffered_input() {
@@ -600,6 +617,100 @@ mod tests {
         );
 
         board.shutdown_terminal_panels();
+    }
+
+    /// A panel whose program sets the title `old` in its first run and `new`
+    /// in the next one. The launch puts the flags of the agent before the
+    /// arguments, so the program is a script that ignores them.
+    fn agent_with_titles(dir: &Path, old: &str, new: &str, resume: PanelResume) -> (Board, PanelId) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let program = dir.join("agent.sh");
+        let script = format!(
+            "#!/bin/sh\nif [ -f '{0}' ]; then t='{new}'; else touch '{0}'; t='{old}'; fi\n\
+             [ -z \"$t\" ] || printf '\\033]0;%s\\007' \"$t\"\nprintf ready\nexec sleep 60\n",
+            dir.join("started").display()
+        );
+        std::fs::write(&program, script).expect("agent script");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).expect("executable script");
+        let mut board = Board::new();
+        let workspace = board.create_workspace("restart");
+        let id = board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Claude,
+                    command: Some(program.to_string_lossy().into_owned()),
+                    cwd: Some(dir.to_path_buf()),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("panel");
+        let panel = board.panel_mut(id).expect("panel");
+        if resume == PanelResume::Fresh {
+            panel.session_binding = None;
+        }
+        panel.resume = resume;
+        (board, id)
+    }
+
+    fn title(board: &Board, id: PanelId) -> String {
+        let terminal = board.panel(id).and_then(|panel| panel.terminal());
+        terminal.expect("terminal").title().to_owned()
+    }
+
+    fn wait_until_ready(board: &mut Board, id: PanelId, expected: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            board.process_output();
+            let terminal = board.panel(id).and_then(|panel| panel.terminal()).expect("terminal");
+            let screen = terminal.last_lines_text(5);
+            if screen.contains("ready") && terminal.title() == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{expected:?} never came: {:?}, {screen:?}",
+                terminal.title()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_restarted_agent_keeps_the_name_of_its_session_until_the_program_sets_one() {
+        // (title of the old program, title of the new one, shown at first, shown at last)
+        let cases = [
+            ("Fix the sync", "", "Fix the sync", "Fix the sync"),
+            ("Fix the sync", "Write the docs", "Fix the sync", "Write the docs"),
+            ("\u{280b} Fix the sync", "", "", ""),
+        ];
+        for (old, new, waiting, started) in cases {
+            for same_session in [true, false] {
+                let temp = tempfile::tempdir().expect("tempdir");
+                let resume = if same_session {
+                    PanelResume::Session {
+                        session_id: "session".into(),
+                    }
+                } else {
+                    PanelResume::Fresh
+                };
+                let (mut board, id) = agent_with_titles(temp.path(), old, new, resume);
+                wait_until_ready(&mut board, id, old);
+
+                let request = board
+                    .begin_panel_restart_presynced(id)
+                    .expect("begin restart")
+                    .expect("restart request");
+                let kept = |name: &'static str| if same_session { name } else { "" };
+                assert_eq!(title(&board, id), kept(waiting), "waiting: {old} {same_session}");
+                let restart = prepare_panel_restart(request, &AtomicBool::new(false));
+                assert!(restart.error().is_none(), "{:?}", restart.error());
+                assert!(board.apply_panel_restart(id, restart));
+                wait_until_ready(&mut board, id, if new.is_empty() { kept(started) } else { started });
+                board.shutdown_terminal_panels();
+            }
+        }
     }
 
     #[test]

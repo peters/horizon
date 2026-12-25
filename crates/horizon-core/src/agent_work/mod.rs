@@ -32,7 +32,7 @@ pub use lifecycle::{
 };
 pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 
-pub use ledger::{BlockedCause, BlockedKind, HookEvent, TurnLedger, WaitNotification};
+pub use ledger::{BlockedCause, BlockedKind, HookEvent, RestingTurn, TurnLedger, WaitNotification};
 pub use model_in_use::AgentModelInUse;
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};
 pub use prompt_detail::PromptDetail;
@@ -42,7 +42,7 @@ pub use repository::{
     RawSessionGitFacts, clean_branch_name, format_pull_request, parse_pull_request_number, parse_pull_request_str,
     read_folder_branch, resolve_panel_git_facts,
 };
-pub use store::{ForeignSession, HookInput, StoredWork, WorkStore};
+pub use store::{ForeignSession, HookInput, PanelMark, StoredWork, WorkStore};
 pub use title::{
     MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state,
     title_shows_working_spinner, title_state,

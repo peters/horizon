@@ -15,8 +15,8 @@ owner: peters
 This procedure proves that Horizon shows `Needs you`, `Done`, `Working`, and
 `Background` on agent panel rows and workspace rows in the sidebar. It also
 proves that `Ctrl+Shift+G` jumps to the agent panel that has waited longest,
-that a look clears `Done`, and that **Mark as unread** marks an idle agent
-panel.
+that a look clears `Done`, that **Mark as unread** marks an idle agent panel,
+and that these marks stay after a restart.
 
 ## 2. Applicability
 
@@ -727,6 +727,58 @@ panel.
    Result: The row keeps **Needs you** while the prompt is open. After `Esc`
    the row shows **Idle** or **Done**.
 
+### 6.14 A14: Agent marks after a restart
+
+1. Start the candidate with the private home and `--new-session` on a workspace
+   `Alpha` with two stand-in `Claude` panels and a workspace `Beta` with one
+   `Shell` panel. Do not use `--ephemeral`. Click `Beta`.
+
+   Result: `Beta` is the active workspace.
+
+2. For the first `Claude` panel, send `SessionStart`, `UserPromptSubmit` and
+   `Stop`. For the second `Claude` panel, do the same, click its row, click
+   `Beta`, and then use **Mark as unread** on its row.
+
+   Result: Both rows show **Done**. The folder
+   `<private home>/.horizon/agent-work/marks` holds one file for each panel.
+
+3. Close the candidate window. Start the candidate again on the same private
+   home without `--new-session`. Do not click an agent panel.
+
+   Result: Both rows show **Done**, with the times from before the restart.
+   No desktop notification shows.
+
+4. Click each `Claude` row, and then click `Beta`. Close the candidate and start
+   it again.
+
+   Result: Both rows show no state word.
+
+5. Send `UserPromptSubmit` for the first panel. Close the candidate. While it is
+   closed, send `Stop` for that panel to `<candidate> --agent-work-hook` with
+   the launch environment of the panel. Start the candidate again.
+
+   Result: The row shows **Done** with the time of `Stop`.
+
+   NOTE: If the panel program stops with the candidate, the restart starts a new
+   launch, and an open turn then shows no state word. Do this step only when the
+   [panel holder](../../architecture/panel-holder.md) keeps the program.
+
+6. Make the stand-in program of the first panel set the terminal title
+   `Synthetic task`. Click `Beta`. Restart the panel from its menu, and send
+   `SessionStart` with `source` set to `resume` for the same session.
+
+   Result: The row keeps **Done**, its time and the name `Synthetic task`.
+
+7. Close the candidate. Write `{` to the mark file of the first panel. Start the
+   candidate again.
+
+   Result: The candidate starts. The first row shows no state word, and the work
+   record of the panel did not change.
+
+8. Close the first `Claude` panel from its row close button.
+
+   Result: Its file in `agent-work/marks` is gone.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -787,6 +839,9 @@ panel.
   reports, and clears it when the tool ends, when the turn ends, or when the
   operator closes the prompt. A notification of another type or after the end
   of the tool changes nothing.
+- 6.14 keeps the state, its time, the name, what the operator saw and **Mark as
+  unread** over a restart of the candidate and of the agent program, and starts
+  with a damaged mark file.
 
 ## 8. Cleanup
 

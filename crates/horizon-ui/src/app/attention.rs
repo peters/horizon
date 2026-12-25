@@ -7,6 +7,7 @@
 //! for a repaint only when its read differs from the previous one.
 
 mod brief_source;
+mod marks;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
@@ -412,6 +413,7 @@ impl HorizonApp {
             self.attention.notice = None;
         }
 
+        self.save_attention_marks();
         self.notifications.decide(self.board.workspaces.len() > 1, now, ctx);
         self.sync_attention_worker_targets(ctx);
         self.sync_push_alerts(ctx);
@@ -475,6 +477,7 @@ impl HorizonApp {
                 Ok(Some(result)) => {
                     if result.generation == self.attention.generation {
                         self.attention.in_flight = false;
+                        marks::restore_marks(&mut self.attention.states, result.marks);
                         if let Some(seq) = result.confirm_seq {
                             confirmed_seq = Some(confirmed_seq.map_or(seq, |prev| prev.max(seq)));
                         }
@@ -541,13 +544,17 @@ impl HorizonApp {
             let Some(ledger) = ledger else {
                 continue;
             };
+            let first_read = !self.attention.states.has_read_ledger(&local_id);
             let mut panel_changed = self.attention.states.observe_ledger(&local_id, &ledger, now_millis);
             if focused.as_deref() == Some(local_id.as_str()) {
                 panel_changed |= self.attention.states.note_focused(&local_id, now_millis);
             }
             if panel_changed {
                 changed = true;
-                moved.push(local_id);
+                // A turn that ended before this run is no news; an open question is.
+                if !first_read || self.attention.states.turn_state(&local_id) == TurnState::Blocked {
+                    moved.push(local_id);
+                }
             }
         }
         if changed {
@@ -979,5 +986,7 @@ fn reconcile_panel_screen(
     states.reconcile_terminal_state(&panel.local_id, observation, now_millis)
 }
 
+#[cfg(test)]
+mod restart_tests;
 #[cfg(test)]
 mod tests;

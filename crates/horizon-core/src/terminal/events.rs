@@ -1,6 +1,6 @@
 use alacritty_terminal::term::ClipboardType;
 
-use super::{ColorLookup, Event, HorizonOscTitle, Rgb, TermMode, Terminal};
+use super::{ColorLookup, Event, HorizonOscTitle, Rgb, RuntimeTitle, TermMode, Terminal};
 
 /// Destination named by an OSC 52 copy request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +96,13 @@ impl Terminal {
     #[must_use]
     pub fn title(&self) -> &str {
         self.title.as_str()
+    }
+
+    /// Shows `title` until the program of this terminal sets one of its own.
+    pub(crate) fn keep_title(&mut self, title: &str) {
+        if self.title.as_str().is_empty() {
+            self.title = RuntimeTitle::Open(title.to_owned());
+        }
     }
 
     #[must_use]
