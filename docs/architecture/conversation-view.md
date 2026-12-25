@@ -2943,6 +2943,14 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   - A tail with no older rows above it is the start of a session. The value of
     the catalog can then be from the session before `/clear` or before a new
     agent, so the strip does not show it.
+  - A `/clear` can leave the old rows in the terminal. The document then has the
+    divider **Conversation cleared**. While the tail has this divider, the home
+    says that no older rows are above it, so the rule for a new session applies.
+    When a long reply moves the divider out of the tail, a page that joins the
+    tail can have it. When the tail or such a page has this divider and no
+    message after it, the strip does not show the value of the catalog. The divider **Conversation compacted** does not end the session, so
+    the strip stays. The result is in the cache of the summary, so the strip
+    does not look for the divider in each frame.
   - The rule is also for a held document during a break of the link. The strip
     has a height of 34 points. If it went away at the break, the question card
     below it would move two times (`CONV-111`).
@@ -2956,6 +2964,12 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     question card shows the question. The value can be 10 seconds old. A new
     message that leaves the tail in that time shows only after the next value.
     A home that restarts into a long tail can show its old value for that time.
+    The same is true for a new session that has older rows above its tail and
+    no divider in its document: a new start of an agent, or a version of Claude
+    Code that draws only its banner after `/clear`. Only the home sees the
+    banner. It is also true when the divider has left the tail and no loaded
+    page has it. During a break of the link, the old value stays until the next
+    value arrives after the break.
   - Verification: `sync_away_why_strip_stays_when_the_message_leaves_the_tail_of_a_long_turn`
     (the strip, and a new message that wins),
     `sync_away_why_strip_keeps_its_text_and_place_when_a_page_joins_and_leaves`
@@ -2968,6 +2982,11 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     (the order of the tail and the pages),
     `sync_away_why_sheet_of_a_long_turn_has_no_link_and_a_click_does_nothing`,
     `sync_away_why_strip_does_not_show_an_old_message_in_a_new_session`,
+    `sync_away_why_strip_does_not_show_an_old_message_after_a_clear_in_a_long_terminal`
+    (with the link and during a break),
+    `sync_away_why_strip_does_not_show_an_old_message_when_only_a_page_has_the_clear`,
+    `sync_away_why_strip_stays_when_the_agent_compacts_its_session_in_a_long_turn`,
+    `remote_summary_is_empty_after_a_clear_and_unknown_after_a_compaction`,
     `sync_away_question_card_keeps_its_place_through_a_break_in_a_long_turn`
     (each frame of a break of the link and of a home that goes offline),
     `a_wire_message_without_a_request_or_a_lane_state_gives_no_summary_or_no_lane`

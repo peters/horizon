@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use egui::emath::RectTransform;
 use egui::{CursorIcon, Event, FullOutput, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase, vec2};
-use horizon_conversation::{BlockBody, ConversationDocument};
-use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus};
+use horizon_conversation::{Block, BlockBody, ConversationDocument};
+use horizon_core::sync::{RemoteConversationSnapshot, RemoteConversationStatus, SyncBoardSummary};
 
 use super::background_shell::{SyncedAway, synced_away_claude_panel};
 use super::delivery::draw_with_the_cached_board;
@@ -21,6 +21,13 @@ const REQUEST: &str = "Fix the tide-pool build and keep the station report";
 const NEXT: &str = "Now show the plan of the week";
 const QUESTION: &str = include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/q4-two-questions.txt");
 const CHOICE: &str = "SQLite (Recommended)";
+const BANNER: &str = concat!(
+    "\x1b[38;5;209m ▐▛███▛█   Claude Code v2.1.99\r\n",
+    "▝▜██████▀  Opus 5.5 · Claude Max\r\n",
+    " ▝▝   ▝▝   Orchard\x1b[0m\r\n\r\n",
+);
+const CLEAR: &str = "\x1b[38;5;250m❯ /clear\x1b[0m\r\n\r\n";
+const COMPACTED: &str = "\x1b[2m∷ \x1b[3mConversation compacted\x1b[0m\r\n\r\n";
 
 fn remote_panel(pair: &SyncedAway) -> String {
     let key = pair.away_app.sync.remote_panel_key(pair.away_panel_id);
@@ -156,22 +163,28 @@ fn sync_away_why_strip_stays_when_the_message_leaves_the_tail_of_a_long_turn() {
     assert!(has_message(&tail(&pair).expect("tail")));
 }
 
-/// Scroll up in a long turn until an older page brings the message. The strip names it in each frame.
-fn away_with_the_page_of_the_message() -> SyncedAway {
-    let mut pair = away_in_a_long_turn();
-    // The calls fold to one row. A long answer gives the view something to scroll.
-    let mut answer = String::new();
+/// A long answer below `start`. The calls fold to one row, so only an answer gives the view something to scroll.
+fn answer_after(pair: &mut SyncedAway, start: &str) {
+    let mut answer = start.to_owned();
     for row in 0..60 {
         let _ = write!(answer, "● Reading {row} is nominal.\r\n\r\n");
     }
     pair.show_at_home(answer.as_bytes(), "Reading 59");
-    run_until(&mut pair, "the answer", |pair| {
+    run_until(pair, "the answer", |pair| {
         tail(pair).is_some_and(|document| format!("{document:?}").contains("Reading 59"))
     });
-    let output = step(&mut pair, Vec::new());
+}
+
+/// Scroll up from the end of the answer until an older page brings what `is_loaded` wants.
+fn scroll_up_until(
+    pair: &mut SyncedAway,
+    is_loaded: impl Fn(&SyncedAway) -> bool,
+    check: impl Fn(&SyncedAway, &FullOutput),
+) {
+    let output = step(pair, Vec::new());
     let answer = find_text_rect(&output, "Reading 57").expect("the answer").center();
     let until = Instant::now() + HANG_LIMIT;
-    while !page_has_message(&pair) {
+    while !is_loaded(pair) {
         assert!(Instant::now() < until, "waiting for the older page");
         let wheel = Event::MouseWheel {
             source: MouseWheelSource::Trackpad,
@@ -180,9 +193,18 @@ fn away_with_the_page_of_the_message() -> SyncedAway {
             phase: TouchPhase::Move,
             modifiers: Modifiers::NONE,
         };
-        let output = step(&mut pair, vec![Event::PointerMoved(answer), wheel]);
-        assert!(strip_names(&pair, &output, REQUEST), "a wrong frame before the page");
+        let output = step(pair, vec![Event::PointerMoved(answer), wheel]);
+        check(pair, &output);
     }
+}
+
+/// Scroll up in a long turn until an older page brings the message. The strip names it in each frame.
+fn away_with_the_page_of_the_message() -> SyncedAway {
+    let mut pair = away_in_a_long_turn();
+    answer_after(&mut pair, "");
+    scroll_up_until(&mut pair, page_has_message, |pair, output| {
+        assert!(strip_names(pair, output, REQUEST), "a wrong frame before the page");
+    });
     pair
 }
 
@@ -290,12 +312,7 @@ fn sync_away_why_sheet_of_a_long_turn_has_no_link_and_a_click_does_nothing() {
 #[test]
 fn sync_away_why_strip_does_not_show_an_old_message_in_a_new_session() {
     let mut pair = away_with_messages();
-    let old_board = pair
-        .away_app
-        .sync
-        .subscriber()
-        .and_then(horizon_core::sync::SyncSubscriber::board_summary);
-    let old_board = old_board.expect("board");
+    let old_board = board(&pair);
     pair.show_at_home(
         &whole_screen("● Bash(echo new-session)\n  ⎿  nominal\n\n"),
         "new-session",
@@ -303,19 +320,80 @@ fn sync_away_why_strip_does_not_show_an_old_message_in_a_new_session() {
     run_until(&mut pair, "the new session", |pair| {
         tail(pair).is_some_and(|tail| !has_message(&tail) && format!("{tail:?}").contains("new-session"))
     });
+    draw_with_board(&mut pair, &old_board);
+    assert_eq!(strip(&pair), None, "the strip shows a message of the old session");
+}
+
+/// The rows above a `/clear` stay in the terminal, but the home does not offer them.
+#[test]
+fn sync_away_why_strip_does_not_show_an_old_message_after_a_clear_in_a_long_terminal() {
+    let mut pair = away_with_the_page_of_the_message();
+    let old_board = board(&pair);
+    answer_after(&mut pair, &format!("{BANNER}{CLEAR}"));
+    run_until(&mut pair, "the clear", |pair| {
+        tail(pair).is_some_and(|document| document.has_clear_divider())
+    });
+    assert!(!has_message(&tail(&pair).expect("tail")));
+    assert!(!snapshot(&pair).expect("snapshot").has_more_above);
+    assert_no_strip_live_and_in_a_break(&mut pair, &old_board);
+}
+
+#[test]
+fn sync_away_why_strip_does_not_show_an_old_message_when_only_a_page_has_the_clear() {
+    let mut pair = away_in_a_long_turn();
+    let old_board = board(&pair);
+    pair.show_at_home(format!("{BANNER}{CLEAR}").as_bytes(), "/clear");
+    work(&mut pair, "gauge");
+    answer_after(&mut pair, "");
+    let page_has_clear = |pair: &SyncedAway| {
+        let history = snapshot(pair).and_then(|snapshot| snapshot.history_document);
+        history.is_some_and(|history| history.has_clear_divider())
+    };
+    scroll_up_until(&mut pair, page_has_clear, |_, _| {});
+    let now = snapshot(&pair).expect("snapshot");
+    assert_eq!(now.history_gap_start, None, "precondition: the page joins the tail");
+    assert!(!tail(&pair).expect("tail").has_clear_divider());
+    assert_no_strip_live_and_in_a_break(&mut pair, &old_board);
+}
+
+/// The board is from before the clear, as it can be for some seconds, and for all of a break.
+fn assert_no_strip_live_and_in_a_break(pair: &mut SyncedAway, old_board: &SyncBoardSummary) {
+    draw_with_board(pair, old_board);
+    assert_eq!(strip(pair), None, "the strip shows a message from before the clear");
+    cut_for_slow_link(pair, 300);
+    draw_with_board(pair, old_board);
+    assert!(!is_online(pair), "precondition: the link is broken");
+    assert_eq!(strip(pair), None, "the break brings the old message back");
+}
+
+#[test]
+fn sync_away_why_strip_stays_when_the_agent_compacts_its_session_in_a_long_turn() {
+    let mut pair = away_in_a_long_turn();
+    answer_after(&mut pair, &format!("{BANNER}{COMPACTED}"));
+    let document = tail(&pair).expect("tail");
+    let is_compacted = |block: &Block| matches!(&block.body, BlockBody::Divider(label) if label.contains("compacted"));
+    assert!(document.blocks.iter().any(is_compacted), "precondition: the divider");
+    for _ in 0..10 {
+        let output = step(&mut pair, Vec::new());
+        assert!(strip_names(&pair, &output, REQUEST), "the compaction removed the strip");
+    }
+}
+
+fn board(pair: &SyncedAway) -> SyncBoardSummary {
+    let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
+    subscriber.board_summary().expect("board")
+}
+
+/// Draw with a board from before the last change at the home. It names the old message.
+fn draw_with_board(pair: &mut SyncedAway, board: &SyncBoardSummary) {
     let (ctx, app) = (&pair.away_ctx, &mut pair.away_app);
-    app.reconcile_summary_for_test(ctx, "dev-away-bg", &old_board);
+    app.reconcile_summary_for_test(ctx, "dev-away-bg", board);
     for _ in 0..3 {
         let _ = draw_with_the_cached_board(ctx, app, Vec::new());
     }
-    let remote = pair
-        .away_app
-        .sync
-        .remote_state(pair.away_panel_id)
-        .expect("remote state");
+    let remote = app.sync.remote_state(pair.away_panel_id).expect("remote state");
     let named = remote.why.as_ref().expect("the old board names the message");
     assert_eq!(named.asks[0].text, REQUEST);
-    assert_eq!(strip(&pair), None, "the strip shows a message of the old session");
 }
 
 #[test]

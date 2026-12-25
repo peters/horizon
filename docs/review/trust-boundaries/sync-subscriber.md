@@ -1006,7 +1006,8 @@ and the panel ID are untrusted.
   (field `39`) reaches the desktop subscriber after protocol validation, which
   sanitizes and limits it. `RemoteMirrorState::from_summary` converts it. The
   why strip shows it only when the conversation document of the panel has no
-  message of the person and has older rows above it (`CONV-314`). The
+  message of the person, has older rows above it and has no divider of a
+  `/clear` (`CONV-314`). The
   subscriber draws it as plain egui text and never passes it to a shell or
   child command. It carries no line number, so it cannot make the view jump.
   The change does not prove that the text is current: a home can send an old

@@ -586,13 +586,16 @@ fn remote_summary_cache_reuses_arc_until_revision_or_epoch_changes() {
 
     let first = state.resolve_remote_summary("node-a", "panel-1", 1, &doc, None, false);
     let second = state.resolve_remote_summary("node-a", "panel-1", 1, &doc, None, false);
+    let [first, second] = [first, second].map(|summary| summary.expect("summary"));
     assert!(Arc::ptr_eq(&first, &second), "steady frame must reuse cached Arc");
 
     doc.revision = 2;
     let third = state.resolve_remote_summary("node-a", "panel-1", 1, &doc, None, false);
+    let third = third.expect("summary");
     assert!(!Arc::ptr_eq(&second, &third), "revision change must recompute");
 
     let fourth = state.resolve_remote_summary("node-a", "panel-1", 2, &doc, None, false);
+    let fourth = fourth.expect("summary");
     assert!(!Arc::ptr_eq(&third, &fourth), "stream_epoch change must recompute");
 
     // A page that joins above the tail keeps the revision. The tail has a message, so the page adds nothing.
@@ -610,9 +613,41 @@ fn remote_summary_cache_reuses_arc_until_revision_or_epoch_changes() {
     doc.blocks.clear();
     (doc.revision, joined.revision) = (3, 3);
     let from_page = state.resolve_remote_summary("node-a", "panel-1", 2, &doc, Some(&joined), false);
-    assert_eq!(from_page.newest(), fourth.newest());
+    assert_eq!(from_page.expect("summary").newest(), fourth.newest());
     let released = state.resolve_remote_summary("node-a", "panel-1", 2, &doc, None, false);
-    assert!(released.is_empty(), "a released page must recompute");
+    assert!(released.is_none(), "a released page must recompute");
+}
+
+#[test]
+fn remote_summary_is_empty_after_a_clear_and_unknown_after_a_compaction() {
+    let divider = |id, label: &str| Block {
+        id: BlockId(id),
+        body: BlockBody::Divider(label.to_owned()),
+    };
+    let mut state = WhyStripState::default();
+    let (mut tail, _) = sample_doc_and_summary();
+    tail.blocks.retain(|block| !matches!(block.body, BlockBody::Person(_)));
+    let mut resolve = |tail: &ConversationDocument, joined: Option<&ConversationDocument>| {
+        let summary = state.resolve_remote_summary("node-a", "panel-1", 1, tail, joined, false);
+        summary.map(|summary| summary.is_empty())
+    };
+    assert_eq!(resolve(&tail, None), None, "the message can be above the tail");
+
+    let mut compacted = tail.clone();
+    compacted.revision += 1;
+    compacted.blocks.insert(0, divider(0, "Conversation compacted"));
+    assert_eq!(resolve(&compacted, None), None, "a compaction keeps the session");
+
+    let mut cleared = tail.clone();
+    cleared.revision += 2;
+    cleared.blocks.insert(0, divider(0, "Conversation cleared"));
+    assert_eq!(resolve(&cleared, None), Some(true));
+    assert_eq!(resolve(&cleared, None), Some(true), "the cache keeps the answer");
+    // The page keeps the revision of the tail.
+    tail.revision = cleared.revision + 1;
+    cleared.revision = tail.revision;
+    assert_eq!(resolve(&tail, None), None);
+    assert_eq!(resolve(&tail, Some(&cleared)), Some(true), "a divider in a page");
 }
 
 #[test]

@@ -236,7 +236,7 @@ struct CachedRemoteWhy {
     /// An older page joins the document without a new revision.
     first_block: Option<BlockId>,
     agent_active: bool,
-    summary: Arc<WhySummary>,
+    summary: Option<Arc<WhySummary>>,
 }
 
 /// Stateful UI controller, remote summary cache, and cached text layouts for
@@ -320,6 +320,9 @@ impl WhyStripState {
     ///
     /// `joined` is `tail` with older pages above it and no gap. It is read only when `tail` has no message, so a
     /// reply that streams does not make each revision read the loaded pages.
+    ///
+    /// `None` means that the documents do not tell: the message can be above them. An empty summary means that they
+    /// show a `/clear` with no message after it.
     pub fn resolve_remote_summary(
         &mut self,
         node_id: &str,
@@ -328,7 +331,7 @@ impl WhyStripState {
         tail: &ConversationDocument,
         joined: Option<&ConversationDocument>,
         agent_active: bool,
-    ) -> Arc<WhySummary> {
+    ) -> Option<Arc<WhySummary>> {
         let first_block = joined.unwrap_or(tail).blocks.first().map(|block| block.id);
         if let Some(cached) = &self.remote_cache
             && cached.stream_epoch == stream_epoch
@@ -338,13 +341,14 @@ impl WhyStripState {
             && cached.node_id == node_id
             && cached.remote_panel_id == remote_panel_id
         {
-            return Arc::clone(&cached.summary);
+            return cached.summary.clone();
         }
         let mut summary = derive_why_summary(tail, agent_active);
         if let Some(joined) = joined.filter(|_| summary.is_empty()) {
             summary = derive_why_summary(joined, agent_active);
         }
-        let summary = Arc::new(summary);
+        let is_known = !summary.is_empty() || joined.unwrap_or(tail).has_clear_divider();
+        let summary = is_known.then(|| Arc::new(summary));
         self.remote_cache = Some(CachedRemoteWhy {
             node_id: node_id.to_owned(),
             remote_panel_id: remote_panel_id.to_owned(),
@@ -352,7 +356,7 @@ impl WhyStripState {
             doc_revision: tail.revision,
             first_block,
             agent_active,
-            summary: Arc::clone(&summary),
+            summary: summary.clone(),
         });
         summary
     }

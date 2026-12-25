@@ -1,6 +1,6 @@
 use super::*;
-use crate::model::{Block, BlockId, ConversationDocument, Inline, InlineStyle, Node};
-use crate::reader::claude::history::CONVERSATION_COMPACTED_LABEL;
+use crate::model::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
+use crate::reader::claude::history::{CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL};
 
 fn text(text: &str) -> Vec<Node> {
     vec![Node::Paragraph(vec![Inline {

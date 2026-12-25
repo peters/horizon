@@ -129,7 +129,7 @@ impl HorizonApp {
             )
         {
             // In a long turn the message is above the tail, and the home names it. A tail with no rows above it is
-            // a new session, and the catalog can still name the old one.
+            // a new session, and the catalog can still name the old one. The same applies after a `/clear`, below.
             let named = display.snapshot.as_ref().and_then(|snap| {
                 let omits_older = snap.has_more_above || snap.history_document.is_some();
                 let remote = self.sync.remote_state(panel_id).filter(|_| omits_older);
@@ -166,12 +166,8 @@ impl HorizonApp {
                     joined.as_deref(),
                     agent_active,
                 );
-                if resolved.is_empty() {
-                    // A held document keeps the strip too, so that a break of the link does not move the rows.
-                    named
-                } else {
-                    Some(resolved)
-                }
+                // A held document keeps the strip too, so that a break of the link does not move the rows.
+                resolved.or(named).filter(|summary| !summary.is_empty())
             });
             // The body may see a new connection before it paints. Never pass a
             // disconnected tail to that connection as a live composer document.
