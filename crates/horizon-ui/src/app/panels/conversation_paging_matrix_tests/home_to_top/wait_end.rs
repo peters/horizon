@@ -78,6 +78,8 @@ fn a_local_page_that_fails_ends_the_wait_at_the_oldest_loaded_message() {
                 |app, _| older_pages(app, id) >= loaded_pages,
             );
         }
+        // A cancel drops a queued page job without an answer, so none may be queued.
+        assert!(app.conversation_worker.wait_until_idle(LIMIT));
         // The worker forgets the panel, so each later page job gives no page.
         app.conversation_worker.cancel_panel(id);
         let _ = step_until(
