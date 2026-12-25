@@ -10,6 +10,9 @@
 //! the start of the row (`Thought for 5s, read 1 file`). This pass removes that
 //! start, thus the row is the tool row of its calls. While the group works, the
 //! text has the color of a reply, and only the marker and the key hint are muted.
+//!
+//! A row with a thinking and no call (`Thought for 5s`) is in no block, so this
+//! pass makes it an empty row.
 
 use super::history::{all_visible_runs_match, is_muted_fg, run_at_byte};
 use crate::reader::common::trim_spaces;
@@ -24,7 +27,8 @@ const MAX_ROWS: usize = 4;
 
 const THINKING_STARTS: [&str; 2] = ["Thought for ", "Thinking for "];
 
-/// Give each activity row its key hint, and join the rows of a wrapped one.
+/// Give each activity row its key hint, join the rows of a wrapped one, and
+/// remove a row that has only a thinking.
 pub(in crate::reader) fn restore_expand_hints(plain_slice: &mut [String], terminal_slice: &[TerminalLine]) {
     let mut idx = 0;
     while idx < plain_slice.len() {
@@ -77,6 +81,9 @@ fn activity_row(plain: &[String], lines: &[TerminalLine]) -> Option<(String, usi
     if rows > MAX_ROWS {
         return None;
     }
+    if thinks && is_thinking_alone(&text[start..]) {
+        return Some((String::new(), rows));
+    }
     if !text.ends_with(EXPAND_HINT) {
         let counts = lines[..rows].iter().any(has_bold_number);
         if !counts && !matches!(text[start..].split(' ').next(), Some("Called" | "Calling")) {
@@ -110,10 +117,21 @@ fn join_rows(
     (text, rows)
 }
 
+fn after_thinking_start(text: &str) -> Option<&str> {
+    THINKING_STARTS.iter().find_map(|words| text.strip_prefix(words))
+}
+
+/// `Thought for 5s (ctrl+o to expand)`, or `Thinking for 5s… (ctrl+o to expand)`.
+/// The key hint is necessary, because the row has no call that proves it.
+fn is_thinking_alone(text: &str) -> bool {
+    after_thinking_start(text)
+        .and_then(|timed| timed.strip_suffix(EXPAND_HINT))
+        .is_some_and(|duration| is_duration_token(duration.trim_end().trim_end_matches('…')))
+}
+
 /// `Thought for 5s, read 1 file` without its thinking is `Read 1 file`.
 fn without_thinking(text: &str) -> Option<String> {
-    let timed = THINKING_STARTS.iter().find_map(|words| text.strip_prefix(words))?;
-    let (duration, calls) = timed.split_once(", ")?;
+    let (duration, calls) = after_thinking_start(text)?.split_once(", ")?;
     let first = calls.chars().next().filter(|_| is_duration_token(duration))?;
     Some(format!("{}{}", first.to_ascii_uppercase(), &calls[first.len_utf8()..]))
 }
