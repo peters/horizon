@@ -67,7 +67,7 @@ fn spawn_home_claude_panel(home_tmp: &tempfile::TempDir, home_ctx: &egui::Contex
         window_id: 1,
         replay_bytes: Vec::new(),
         env: std::collections::HashMap::new(),
-        kitty_keyboard: false,
+        kitty_keyboard: true,
     })
     .expect("spawn home PTY");
     let home_ws = home_app

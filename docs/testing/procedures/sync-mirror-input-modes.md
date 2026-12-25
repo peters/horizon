@@ -14,7 +14,9 @@ owner: peters
 
 This procedure proves that an away device encodes keys and pastes for a home
 terminal with the modes that the home program set (`SYNC-73`). An example is
-Ctrl+Enter in an agent that uses the Kitty keyboard protocol.
+Ctrl+Enter in an agent that uses the Kitty keyboard protocol. It also proves
+that Shift+Enter does not become Enter while the first screen of a restarted
+home is on its way (`CONV-329`).
 
 ## 2. Applicability
 
@@ -101,11 +103,40 @@ and do not wait for Ctrl+D.
 
    Result: The agent does the same as in a home window.
 
+### 6.2 KEYS-02: Shift+Enter after a restart of the home
+
+1. Open a Claude Code panel at the home. In the away window, show the panel in
+   Terminal view. Wait until the agent waits for input.
+
+   Result: The away window shows the empty input field of the agent.
+
+2. Stop the home. Start it again with the `home run` command of section 5.
+
+   Result: The away window shows that the home is offline. Then it shows the
+   panel again.
+
+3. As soon as the away window shows the input field of the agent again, type
+   `one`, push Shift+Enter and type `two`.
+
+   Result: The input field of the agent has two lines, `one` and `two`. The
+   agent did not start to work. If the agent was not ready and lost a key, do
+   steps 2 and 3 again.
+
+4. Delete the text from the input field. Do steps 2 and 3 five times.
+
+   Result: The agent never gets `one` alone as a message.
+
+The time between the first lines and the first screen of the restarted home is
+short and changes. The tests in section 7 make this time certain. Do not push
+Shift+Enter before the input field appears: the agent possibly did not turn its
+keyboard mode on yet, and then Shift+Enter is Enter.
+
 ## 7. Pass criteria
 
-- KEYS-01 gives the results above.
+- KEYS-01 and KEYS-02 give the results above.
 - `cargo nextest run -p horizon-sync-protocol -p horizon-core -- input_modes keyboard_modes`
   passes.
+- `cargo nextest run -p horizon-ui -- one_input::home_restart` passes.
 
 ## 8. Cleanup
 
