@@ -925,47 +925,68 @@ value of the panel.
    Result: Within two seconds the row shows **Working**. The badge of `Alpha`
    changes with it.
 
-   The key is necessary. Without an input to the program, Horizon keeps the prompt
-   open.
+   The key is necessary, and the work must show less than two seconds after it.
+   If not, Horizon keeps the prompt open.
 
 4. Make the stand-in write the title and the screen of step 2 again. Send no hook
    event.
 
    Result: Within two seconds the row shows **Needs you**.
 
-5. Click the `Claude` panel, and move it out of the view. Keep the keyboard focus
-   in the panel. Do not move the pointer in the window during this step. Do this
-   sequence ten times, each time with a new tool ID:
-   send `PreToolUse` and `PermissionRequest`, write the title and the screen of
-   step 2 immediately after them, wait 2.5 seconds, do step 3 for four seconds,
-   and send `PostToolUse`. In five of the sequences, turn the title each 100 ms
-   and not each second.
+5. Do this sequence ten times, each time with a new tool ID. In five of the
+   sequences, turn the title each 100 ms and not each second.
+
+   1. Send `PreToolUse` and `PermissionRequest`. Write the title and the screen of
+      step 2 immediately after them. Wait 2.5 seconds.
+   2. Click the `Claude` panel, press `1`, and immediately move the panel fully out
+      of the view. Make sure that less than one second is between the key and the
+      next step. As an alternative, move the panel out of the view first, and press
+      `1` on a paired away device.
+   3. Write the screen and the title of step 3 for four seconds. Do not move the
+      pointer in the window.
+   4. Send `PostToolUse`.
+
+   A panel that is fully out of the view gets no key from the keyboard of the
+   computer.
 
    Result: In each sequence the row shows **Needs you** while the prompt is open,
    and **Working** within two seconds after the work shows.
 
-   Then do step 2 one more time, and press no key. For 60 seconds, make the
+6. Do step 2 again with a new tool ID, and press no key. For 60 seconds, make the
    stand-in write the screen of step 3 and, 30 ms later, the screen of step 2, each
-   100 ms.
+   100 ms. During this time, move the pointer across the panel, turn the wheel over
+   it, and click another window and then the title bar of the candidate.
 
    Result: The row shows **Needs you** for the full 60 seconds.
 
-6. Do step 2 and step 3 again. Then send `PostToolUse` with the tool ID, and
+7. Do each of these cases with a new tool ID. Start each case with step 2, and end
+   it with `PostToolUse`.
+
+   | Input and output | Result |
+   |---|---|
+   | Press the arrow key down one time. Write the screens of step 6 for ten seconds, and then the screen of step 2. | The row can show **Working** for a short time. It shows **Needs you** within one second after the last screen. Record the number and the length of the changes. |
+   | Press no key. Write the screen and the title of step 3 for ten seconds. | The row shows **Needs you** until `PostToolUse`. |
+   | Press the arrow key down, wait three seconds, and do step 3. | The row shows **Working** within two seconds after the work shows. |
+   | Press the arrow key down, wait three seconds, and write the screen and the title of step 3 for ten seconds. | The row shows **Needs you** until `PostToolUse`. |
+
+8. Do step 2 and step 3 again. Then send `PostToolUse` with the tool ID, and
    `Stop`.
 
    Result: The row shows **Working**, and then **Done**.
 
-7. If a real `Claude` with default permission prompts is available, start a turn
-   that runs a `Bash` command of 20 seconds, and allow it in the terminal.
+9. If a real `Claude` with default permission prompts is available, start a turn
+   that runs a `Bash` command of 20 seconds, and allow it in the terminal of the
+   panel. Do not answer in another terminal that shows the same program, because
+   Horizon does not see that input.
 
    Result: The row shows **Needs you** while the prompt is open. It shows
    **Working** within two seconds after the answer, while the command runs.
 
-8. With a paired away device, do step 2, and then step 3. Press the key on the
-   computer. Do not answer on the away device.
+10. With a paired away device, do step 2, and then step 3. Press the key on the
+    computer. Do not answer on the away device.
 
-   Result: The permission notice shows on the away device in step 2, and goes
-   away in step 3.
+    Result: The permission notice shows on the away device in step 2, and goes
+    away in step 3.
 
 ## 7. Pass criteria
 

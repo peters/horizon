@@ -16,16 +16,25 @@ use crate::{PanelAgentState, permission_menu};
 /// How long the screen must show work before the prompt counts as answered.
 const HOLD_MILLIS: i64 = 400;
 
-/// How long after an input the menu can still be on the screen of a program that takes that input as the answer.
-const ANSWER_MILLIS: i64 = 2_000;
+/// How long after an input its effect counts. Work that shows later says nothing about the menu.
+const ANSWER_MILLIS: u64 = 2_000;
 
 /// What one read of the screen can prove.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenEvidence {
+    pub started_at_millis: i64,
     /// The last moment for which the read is true: now when no newer output came, else the start of the read.
     pub at_millis: i64,
-    /// How many inputs of a person or a program went to the process before the read.
-    pub inputs: u64,
+    /// When a person or a program last sent an input that can be an answer, before the read started.
+    pub answer_at_millis: Option<i64>,
+}
+
+impl ScreenEvidence {
+    /// Whether an input after `since` can have made the screen of this read.
+    fn follows_an_answer(self, since_millis: i64) -> bool {
+        self.answer_at_millis
+            .is_some_and(|at| at > since_millis && self.started_at_millis.abs_diff(at) <= ANSWER_MILLIS)
+    }
 }
 
 /// A menu that a read of the screen showed.
@@ -35,26 +44,11 @@ struct Menu {
     /// The title stood still while the menu was open. Only then does a title that
     /// spins say that the agent works again.
     title_stood_still: bool,
-    inputs: u64,
-    /// When a read first found a new input after this menu, while that input can be the answer.
-    answer_at_millis: Option<i64>,
-}
-
-impl Menu {
-    /// Only an input closes a menu. Without one, a screen of work is a menu that the program paints again.
-    const fn note_inputs(mut self, read: ScreenEvidence) -> Self {
-        if read.inputs > self.inputs {
-            self.inputs = read.inputs;
-            self.answer_at_millis = Some(read.at_millis);
-        }
-        self
-    }
-
-    /// The menu is still open. An input from long before did not answer it.
-    fn stays_open(mut self, read: ScreenEvidence) -> Self {
-        self.answer_at_millis = self.answer_at_millis.filter(|at| read.at_millis - at <= ANSWER_MILLIS);
-        self
-    }
+    /// Only a later input can answer this menu.
+    since_millis: i64,
+    /// The screen showed work directly after an input. Without an input, a screen of work is a menu that the program
+    /// paints again.
+    answered: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,6 +75,8 @@ impl Shown {
 pub(super) struct OpenPrompt {
     /// The requests that the ledger counted.
     requests: u64,
+    /// When the last of them came, by the clock of its hook event.
+    requested_at_millis: i64,
     /// The prompts that only the screen told apart. It never goes down, so the
     /// number of a prompt does not come back.
     replaced: u64,
@@ -88,11 +84,12 @@ pub(super) struct OpenPrompt {
 }
 
 impl OpenPrompt {
-    pub(super) fn note_ledger(&mut self, requests: u64, blocked: bool) {
+    pub(super) fn note_ledger(&mut self, requests: u64, requested_at_millis: i64, blocked: bool) {
         if !blocked || requests != self.requests {
             self.shown = Shown::NotYet;
         }
         self.requests = requests;
+        self.requested_at_millis = requested_at_millis;
     }
 
     /// Takes one read of the screen. Answers whether another prompt is open now,
@@ -104,15 +101,16 @@ impl OpenPrompt {
         fingerprint: Option<u64>,
         now_millis: i64,
     ) -> bool {
-        let menu = self.shown.menu().map(|menu| menu.note_inputs(read));
         if let (PanelAgentState::PermissionOpen(_), Some(fingerprint)) = (seen.panel_state, fingerprint) {
-            return self.note_menu(seen, read, fingerprint, menu);
+            return self.note_menu(seen, read, fingerprint);
         }
-        let Some(menu) = menu else {
+        let Some(mut menu) = self.shown.menu() else {
             return false;
         };
+        let works = shows_work(seen, menu);
+        menu.answered |= works && read.follows_an_answer(menu.since_millis);
         self.shown = match self.shown {
-            _ if menu.answer_at_millis.is_none() || !shows_work(seen, menu) => Shown::Open(menu),
+            _ if !works || !menu.answered => Shown::Open(menu),
             Shown::WorkSince(_, since) if read.at_millis - since >= HOLD_MILLIS => Shown::Answered(now_millis),
             Shown::WorkSince(_, since) => Shown::WorkSince(menu, since),
             _ => Shown::WorkSince(menu, read.at_millis),
@@ -121,32 +119,30 @@ impl OpenPrompt {
     }
 
     /// Takes one read that shows a permission menu.
-    fn note_menu(
-        &mut self,
-        seen: TerminalStateObservation,
-        read: ScreenEvidence,
-        fingerprint: u64,
-        held: Option<Menu>,
-    ) -> bool {
+    fn note_menu(&mut self, seen: TerminalStateObservation, read: ScreenEvidence, fingerprint: u64) -> bool {
+        // The menu is still open, so no input before this read answered it.
+        let held = self.shown.menu().map(|menu| Menu {
+            answered: false,
+            ..menu
+        });
         let same = held.filter(|menu| menu.fingerprint == fingerprint);
         if !seen.settled && self.answered_at_millis().is_none() {
             // This read can be from before the request, or the program still draws the menu. It names no new menu.
             if let Some(menu) = held {
-                self.shown = Shown::Open(menu.stays_open(read));
+                self.shown = Shown::Open(menu);
             }
             return false;
         }
         let replaced = same.is_none() && self.shown != Shown::NotYet;
         self.replaced += u64::from(replaced);
-        let mut menu = same.map_or(
-            Menu {
-                fingerprint,
-                title_stood_still: false,
-                inputs: read.inputs,
-                answer_at_millis: None,
-            },
-            |menu| menu.stays_open(read),
-        );
+        // The last input before a second menu answered the first one.
+        let earlier = read.answer_at_millis.filter(|_| replaced).unwrap_or(0);
+        let mut menu = same.unwrap_or(Menu {
+            fingerprint,
+            title_stood_still: false,
+            since_millis: self.requested_at_millis.max(earlier),
+            answered: false,
+        });
         menu.title_stood_still |= !seen.title_working;
         self.shown = Shown::Open(menu);
         replaced
@@ -164,7 +160,7 @@ impl OpenPrompt {
     }
 }
 
-/// A screen without the menu is not a sign: another view can cover an open prompt.
+/// A screen without the menu is not a sign: a read can find a menu that the program painted in part.
 fn shows_work(seen: TerminalStateObservation, menu: Menu) -> bool {
     match seen.panel_state {
         PanelAgentState::Working => seen.terminal_working || (seen.title_working && menu.title_stood_still),

@@ -136,15 +136,20 @@ untrusted input.
   else.** No hook event tells that a person answered.
   `AttentionBoard::observe_open_prompt`
   (`crates/horizon-core/src/attention/open_prompt.rs`) shows `Working` only
-  after a settled read showed the menu of this request, an input went to the
-  program, and later reads showed work without a menu for 400 ms. A later read
+  after a settled read showed the menu of this request, an input came after the
+  time of the request, and reads from not more than 2 seconds after that input
+  showed work without a menu for 400 ms. Only a key, a text, a paste or a click is
+  such an input (`crates/horizon-core/src/terminal/answer_input.rs`). A focus
+  report, pointer motion, the wheel, a new size or a reply of the terminal is not,
+  so a program cannot make one with a query. A later read
   is evidence for the moment when it started, also when newer output followed it.
   A screen without the menu, work without an input, a read from before the request
   or a title that already turned at the menu changes nothing. The overlay does
   not change the ledger, and the next hook event or a menu on the screen replaces
   it. The terminal text is untrusted: a program that draws a false menu and then
   false work can remove a notice, but it cannot send a key. `TurnLedger::requests`
-  counts the requests, so each one has its own prompt ID. The rule and its limits
+  counts the requests, so each one has its own prompt ID, and
+  `TurnLedger::requested_at_millis` is the time of the last one. The rule and its limits
   are in [the ADR](../../architecture/permission-prompt-close.md).
 - **Codex automatic approval review reads bounded rollout metadata and falls
   back to blocking.** The Codex JSONL rollout file at `transcript_path` is

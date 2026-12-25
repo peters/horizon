@@ -85,7 +85,7 @@ impl Rig {
     /// As [`Self::new`], with a menu that a read of the screen showed.
     fn with_noted_prompt() -> Self {
         let mut rig = Self::new();
-        rig.show_prompt();
+        rig.show_prompt("✳ Ready");
         rig.settle();
         assert!(rig.notes_menu());
         rig
@@ -131,9 +131,9 @@ impl Rig {
         terminal.feed_static_bytes(format!("\x1b[H\x1b[J{screen}").as_bytes());
     }
 
-    fn show_prompt(&mut self) {
+    fn show_prompt(&mut self, title: &str) {
         let screen = PROMPT.replace("\\x1b", "\x1b").trim_end().replace('\n', "\r\n");
-        self.show("✳ Ready", &screen);
+        self.show(title, &screen);
     }
 
     /// Terminal output that changes the title and nothing on the screen.
@@ -161,7 +161,9 @@ impl Rig {
 
     /// One input of the person that goes to the program.
     fn key(&mut self, bytes: &[u8]) {
-        self.panel().terminal().expect("terminal").note_static_input(bytes);
+        let at_millis = self.clock_millis;
+        let terminal = self.panel().terminal().expect("terminal");
+        terminal.note_static_input(bytes, at_millis);
     }
 
     /// One frame each `step` for `length`, or until `Needs you` ends. `before` writes output directly before each frame.
@@ -287,18 +289,60 @@ fn an_open_prompt_stays_for_a_minute_while_newer_output_follows_each_read() {
     }
 }
 
-#[test]
-fn an_open_prompt_stays_when_each_read_finds_its_menu_half_painted() {
-    let mut rig = Rig::with_noted_prompt();
-    // The frame starts its read between the two halves. The menu is back before the read ends.
+/// Frames in which each read finds the menu half painted, so that it shows work. The menu is back before the read ends.
+/// The title says work all the time.
+fn half_painted(rig: &mut Rig, length: Duration, input: Option<&[u8]>) -> Duration {
     rig.busy_frames(
         Duration::from_millis(100),
-        MINUTE,
-        |rig, _| rig.show("◐ Ready", WORK),
-        |rig, _| rig.show_prompt(),
-    );
-    assert_eq!(rig.attention(), Attention::NeedsYou);
-    assert_eq!(rig.app.attention.board().prompt_number(&rig.local), 1);
+        length,
+        |rig, _| {
+            if let Some(bytes) = input {
+                rig.key(bytes);
+            }
+            rig.show("◐ Ready", WORK);
+        },
+        |rig, _| rig.show_prompt("◐ Ready"),
+    )
+}
+
+#[test]
+fn an_open_prompt_stays_when_each_read_finds_its_menu_half_painted() {
+    for (input, name) in [
+        (None, "no input"),
+        (Some(b"\x1b[I".as_slice()), "a focus report"),
+        (Some(b"\x1b[12;40R"), "the position of the cursor"),
+        (Some(b"\x1b[?6c"), "the attributes of the terminal"),
+        (Some(b"\x1b]11;rgb:1e1e/1e1e/1e1e\x07"), "a color"),
+        (Some(b"\x1b[<35;10;5M"), "a pointer that moves"),
+        (Some(b"\x1b[<64;10;5M"), "the wheel"),
+    ] {
+        let mut rig = Rig::with_noted_prompt();
+        half_painted(&mut rig, MINUTE, input);
+        assert_eq!(rig.attention(), Attention::NeedsYou, "{name}");
+        assert_eq!(rig.app.attention.board().prompt_number(&rig.local), 1, "{name}");
+    }
+}
+
+#[test]
+fn a_menu_that_shows_after_a_wrong_close_needs_the_person_within_one_read() {
+    let mut rig = Rig::with_noted_prompt();
+    // An arrow key does not answer, but the menu that the program paints again looks like work in both reads.
+    rig.key(b"\x1b[B");
+    half_painted(&mut rig, LIMIT, None);
+    assert_eq!(rig.attention(), Attention::Working);
+
+    let step = Duration::from_millis(50);
+    let mut elapsed = Duration::ZERO;
+    while rig.attention() != Attention::NeedsYou {
+        assert!(elapsed < LIMIT, "the menu never came back");
+        rig.frame(step);
+        elapsed += step;
+        if rig.reads_end() {
+            rig.frame(Duration::ZERO);
+        }
+    }
+    assert!(elapsed <= Duration::from_millis(500), "{elapsed:?}");
+    assert_eq!(rig.app.attention.board().prompt_number(&rig.local), 2);
 }
 
 #[test]
@@ -325,7 +369,7 @@ fn a_menu_directly_after_other_output_is_read_when_the_limit_ends() {
     let panel = board.panel_mut(AGENT).expect("panel");
     panel.update_conversation_at(conversation_worker, true, true, clock);
     assert!(conversation_worker.wait_until_idle(LIMIT));
-    rig.show_prompt();
+    rig.show_prompt("✳ Ready");
 
     let early = Duration::from_millis(10);
     let rest = CONVERSATION_MIN_BUILD_INTERVAL.saturating_sub(early);
@@ -343,7 +387,7 @@ fn a_read_that_the_worker_refuses_is_asked_again() {
     let mut rig = Rig::new();
     // A worker that stopped refuses a read the same as a full queue.
     rig.app.conversation_worker.shutdown();
-    rig.show_prompt();
+    rig.show_prompt("✳ Ready");
     let asked = rig.frame(Duration::from_secs(1));
     assert_eq!(asked.iter().min(), Some(&CONVERSATION_MIN_BUILD_INTERVAL), "{asked:?}");
 }

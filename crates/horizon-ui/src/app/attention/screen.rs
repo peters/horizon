@@ -70,14 +70,16 @@ pub(super) fn reconcile_panel_screen(
         interrupt_marker: panel.conversation().interrupt_marker(),
     };
     let answered = panel.conversation().screen_read().is_some_and(|read| {
+        let age = now.saturating_duration_since(read.started_at).as_millis();
+        let started_at_millis = now_millis.saturating_sub(i64::try_from(age).unwrap_or(i64::MAX));
         let evidence = ScreenEvidence {
+            started_at_millis,
             at_millis: if observation.settled {
                 now_millis
             } else {
-                let age = now.saturating_duration_since(read.started_at).as_millis();
-                now_millis.saturating_sub(i64::try_from(age).unwrap_or(i64::MAX))
+                started_at_millis
             },
-            inputs: read.inputs,
+            answer_at_millis: read.answer_at_millis,
         };
         let prompt = active_permission(Some(&doc));
         states.observe_open_prompt(&panel.local_id, observation, evidence, prompt, now_millis)

@@ -374,16 +374,22 @@ fn apply_wheel_action(
 
     match action {
         input::WheelAction::Pty(bytes) => {
-            if !input_blocked && !bytes.is_empty() {
-                panel.write_input(&bytes);
+            if !input_blocked
+                && !bytes.is_empty()
+                && let Some(terminal) = panel.terminal()
+            {
+                terminal.write_wheel(&bytes);
             }
             false
         }
         input::WheelAction::Scrollback(lines) => apply_rows(panel, lines, viewport, scroll_state),
         input::WheelAction::HorizontalColumns(columns) => apply_columns(columns, viewport, scroll_state),
         input::WheelAction::PtyAndHorizontal { pty, columns } => {
-            if !input_blocked && !pty.is_empty() {
-                panel.write_input(&pty);
+            if !input_blocked
+                && !pty.is_empty()
+                && let Some(terminal) = panel.terminal()
+            {
+                terminal.write_wheel(&pty);
             }
             apply_columns(columns, viewport, scroll_state)
         }

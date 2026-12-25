@@ -9,8 +9,8 @@ use crate::terminal::Terminal;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenRead {
     pub started_at: Instant,
-    /// How many inputs of a person or a program went to the process before this read.
-    pub inputs: u64,
+    /// When the last input that can be an answer went to the process before this read, in Unix milliseconds.
+    pub answer_at_millis: Option<i64>,
 }
 
 impl ScreenRead {
@@ -18,7 +18,7 @@ impl ScreenRead {
     pub(super) fn start(terminal: &Terminal, now: Instant) -> Self {
         Self {
             started_at: now,
-            inputs: terminal.input_count(),
+            answer_at_millis: terminal.answer_at_millis(),
         }
     }
 }

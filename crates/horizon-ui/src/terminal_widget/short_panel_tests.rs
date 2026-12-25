@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+use alacritty_terminal::term::TermMode;
 use egui::{Context, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2};
 use horizon_core::{
     CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, ConversationPtyWidthMode, Panel, PanelContent, PanelId,
@@ -400,6 +401,48 @@ fn short_panel_wheel_and_keys_follow_section_35_including_alt_screen_and_mouse_m
     assert_eq!(vp_m_plain.first.row0, 12, "plain wheel in mouse mode goes to PTY");
     let (_, vp_m_shift, _) = harness.frame(size, wheel_events(body.center(), Vec2::new(0.0, 5.0), Modifiers::SHIFT));
     assert_eq!(vp_m_shift.first.row0, 7, "Shift+wheel in mouse mode scrolls local rows");
+    harness.panel.request_shutdown();
+}
+
+#[test]
+fn a_wheel_that_sends_arrow_keys_is_not_an_answer() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let got = temp.path().join("got");
+    let script = write_executable_file(
+        temp.path(),
+        "full-screen.sh",
+        &format!(
+            "#!/bin/sh\nstty raw -echo\nprintf '\\033[?1049h\\033[?1007hready'\ncat > '{}'\n",
+            got.display()
+        ),
+    );
+    let mut harness = ShortPanelHarness::new_live(
+        PanelKind::Claude,
+        &script.display().to_string(),
+        Vec::new(),
+        temp.path(),
+        false,
+        FIXED_POLICY,
+    );
+    let size = Vec2::new(
+        panel_width_for_cols(&harness.ctx, 120),
+        panel_height_for_rows(30, FONT_SIZE, false),
+    );
+    let started = Instant::now();
+    let modes = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL;
+    while !harness.panel.terminal().expect("term").mode().contains(modes) {
+        assert!(started.elapsed() < Duration::from_secs(15), "the program never started");
+        std::thread::sleep(Duration::from_millis(10));
+        let _ = harness.panel.process_output();
+    }
+    let (body, ..) = harness.frame(size, Vec::new());
+    let _ = harness.frame(size, wheel_events(body.center(), Vec2::new(0.0, 1.0), Modifiers::NONE));
+    let _ = wait_for_file_contains(&got, "A", Duration::from_secs(15));
+    let answer = |harness: &ShortPanelHarness| harness.panel.terminal().expect("term").answer_at_millis();
+    assert_eq!(answer(&harness), None);
+
+    let _ = harness.frame(size, vec![key_event(Key::ArrowDown, Modifiers::NONE)]);
+    assert!(answer(&harness).is_some());
     harness.panel.request_shutdown();
 }
 

@@ -2,6 +2,7 @@ use std::os::unix::net::UnixStream;
 
 use horizon_pty_tap::frames::{self, Frame, Hello};
 
+use super::answer_input::can_answer;
 use super::line_marks::LineMarks;
 use super::{
     Arc, AtomicUsize, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, OutputWake, OutputWakeState,
@@ -240,10 +241,11 @@ impl Terminal {
     }
 
     /// Count one input of a PTY-less static terminal. It has no process that takes an input, so a normal write does not
-    /// count there.
-    pub fn note_static_input(&self, bytes: &[u8]) {
+    /// count there. The test gives the time.
+    pub fn note_static_input(&self, bytes: &[u8], at_millis: i64) {
         if self.event_sender.is_none() {
-            let _ = self.output_wake.count_input(None, bytes, || true);
+            let answer_at_millis = can_answer(bytes).then_some(at_millis);
+            let _ = self.output_wake.count_input_at(None, bytes, answer_at_millis, || true);
         }
     }
 
@@ -413,16 +415,21 @@ impl Terminal {
 
     /// Write classified input once and report whether the Sync mirror queued the whole batch.
     pub fn write_input_with_receipt(&self, bytes: &[u8]) -> SyncInputDispatch {
-        self.write_input_as(bytes, super::MirrorInputKind::Classified)
+        self.write_input_as(bytes, super::MirrorInputKind::Classified, can_answer(bytes))
+    }
+
+    /// Write the reports or the arrow keys of the wheel. They are an input, but never an answer.
+    pub fn write_wheel(&self, bytes: &[u8]) {
+        self.write_input_as(bytes, super::MirrorInputKind::Classified, false);
     }
 
     /// Write bytes that the user typed or pasted in the Terminal view. On a Sync mirror the home writes them as
     /// direct terminal input, also while an agent shows a screen that the composer cannot answer.
     pub fn write_terminal_input(&self, bytes: &[u8]) {
-        self.write_input_as(bytes, super::MirrorInputKind::DirectTerminal);
+        self.write_input_as(bytes, super::MirrorInputKind::DirectTerminal, can_answer(bytes));
     }
 
-    fn write_input_as(&self, bytes: &[u8], kind: super::MirrorInputKind) -> SyncInputDispatch {
+    fn write_input_as(&self, bytes: &[u8], kind: super::MirrorInputKind, can_answer: bool) -> SyncInputDispatch {
         if let Some(buffer) = &self.pending_start_input {
             if !bytes.is_empty() {
                 let mut pending = buffer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -441,7 +448,10 @@ impl Terminal {
             owner.note_input(bytes);
         }
         self.note_line_mark_input(bytes);
-        let _ = self.output_wake.count_input(None, bytes, || self.write_protocol(bytes));
+        let answer_at_millis = can_answer.then(crate::panel::current_unix_millis);
+        let _ = self
+            .output_wake
+            .count_input_at(None, bytes, answer_at_millis, || self.write_protocol(bytes));
         SyncInputDispatch::Untracked
     }
 

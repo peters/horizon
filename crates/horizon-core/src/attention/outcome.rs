@@ -15,6 +15,7 @@ pub(super) struct LedgerOutcome {
     pub(super) has_parallel_calls_while_blocked: bool,
     pub(super) open_tool_use_count: usize,
     pub(super) requests: u64,
+    pub(super) requested_at_millis: i64,
 }
 
 /// Reads `ledger` for attention. A launch that reported no turn shows how the
@@ -44,5 +45,6 @@ pub(super) fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {
         has_parallel_calls_while_blocked: ledger.has_parallel_calls_while_blocked(),
         open_tool_use_count: ledger.open_tool_use_count(),
         requests: ledger.requests,
+        requested_at_millis: ledger.requested_at_millis,
     }
 }

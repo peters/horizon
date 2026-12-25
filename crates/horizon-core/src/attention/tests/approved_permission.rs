@@ -51,19 +51,26 @@ fn menu(command: &str) -> PermissionPrompt {
     }
 }
 
-/// A read at `at_millis`, after so many inputs of the person.
-const fn read(at_millis: i64, inputs: u64) -> ScreenEvidence {
-    ScreenEvidence { at_millis, inputs }
+/// The time of the answer in most of these tests.
+const ANSWER: i64 = 900;
+
+/// A read at `at_millis`, with the time of the last input of the person before it.
+const fn read(at_millis: i64, answer_at_millis: Option<i64>) -> ScreenEvidence {
+    ScreenEvidence {
+        started_at_millis: at_millis,
+        at_millis,
+        answer_at_millis,
+    }
 }
 
 /// One round of the window: the screen, and then the ledger. Nobody sent an input.
 fn tick(board: &mut AttentionBoard, ledger: &TurnLedger, seen: TerminalStateObservation, at: i64) {
-    round(board, ledger, seen, read(at, 0), at);
+    round(board, ledger, seen, read(at, None), at);
 }
 
-/// As [`tick`], after one input of the person.
+/// As [`tick`], after the input of the person at [`ANSWER`].
 fn tick_after_input(board: &mut AttentionBoard, ledger: &TurnLedger, seen: TerminalStateObservation, at: i64) {
-    round(board, ledger, seen, read(at, 1), at);
+    round(board, ledger, seen, read(at, Some(ANSWER)), at);
 }
 
 fn round(
@@ -315,14 +322,18 @@ fn a_prompt_that_nobody_answered_stays_open() {
     let covered = observation(PanelAgentState::OverlayOpen, true);
     let mut title_only = work();
     title_only.terminal_working = false;
-    for (seen, inputs, title_spins_at_the_prompt) in [(work(), 0, false), (covered, 1, false), (title_only, 1, true)] {
+    for (seen, answer, title_spins_at_the_prompt) in [
+        (work(), None, false),
+        (covered, Some(ANSWER), false),
+        (title_only, Some(ANSWER), true),
+    ] {
         let (mut board, ledger) = one_request();
         let mut open = permission_open();
         open.title_working = title_spins_at_the_prompt;
         tick(&mut board, &ledger, open, 200);
         let first = prompt_id(&board);
         for at in (1_000..5_000).step_by(500) {
-            round(&mut board, &ledger, seen, read(at, inputs), at);
+            round(&mut board, &ledger, seen, read(at, answer), at);
             assert_eq!(board.state("p"), Attention::NeedsYou, "{seen:?}");
         }
         assert_eq!(prompt_id(&board), first, "{seen:?}");
@@ -341,11 +352,11 @@ fn two_reads_of_work_close_an_answered_prompt_although_newer_output_followed_eac
     tick(&mut board, &ledger, permission_open(), 200);
     // One read proves one moment, also when the window looks at it again and again.
     for at in (1_000..1_400).step_by(100) {
-        round(&mut board, &ledger, followed(work()), read(950, 1), at);
+        round(&mut board, &ledger, followed(work()), read(950, Some(ANSWER)), at);
     }
-    round(&mut board, &ledger, followed(work()), read(1_349, 1), 1_449);
+    round(&mut board, &ledger, followed(work()), read(1_349, Some(ANSWER)), 1_449);
     assert_eq!(board.state("p"), Attention::NeedsYou, "the reads are 399 ms apart");
-    round(&mut board, &ledger, followed(work()), read(1_350, 1), 1_450);
+    round(&mut board, &ledger, followed(work()), read(1_350, Some(ANSWER)), 1_450);
     assert_eq!(board.state("p"), Attention::Working);
 }
 
@@ -360,7 +371,7 @@ fn a_menu_in_a_later_read_starts_the_count_again() {
         (1_500, work()),
         (1_899, work()),
     ] {
-        round(&mut board, &ledger, followed(seen), read(at, 1), at + 50);
+        round(&mut board, &ledger, followed(seen), read(at, Some(ANSWER)), at + 50);
         assert_eq!(board.state("p"), Attention::NeedsYou, "{at}");
     }
     // The program still draws. This screen does not say which menu it is.
@@ -368,7 +379,7 @@ fn a_menu_in_a_later_read_starts_the_count_again() {
         &mut board,
         &ledger,
         followed(permission_open()),
-        read(1_950, 1),
+        read(1_950, Some(ANSWER)),
         Some(&menu("make ti")),
         2_000,
     );
@@ -379,15 +390,21 @@ fn a_menu_in_a_later_read_starts_the_count_again() {
 fn a_read_from_before_the_request_proves_nothing() {
     let (mut board, mut ledger) = one_request();
     tick(&mut board, &ledger, permission_open(), 200);
-    round(&mut board, &ledger, followed(work()), read(1_000, 1), 1_050);
+    round(&mut board, &ledger, followed(work()), read(1_000, Some(ANSWER)), 1_050);
     hook(&mut ledger, 1_100, "PermissionRequest", None, "make wave");
     board.observe_ledger("p", &ledger, 1_100);
 
     // Reads of the first prompt and its work, which end later than the second request.
-    round(&mut board, &ledger, followed(permission_open()), read(1_050, 1), 1_200);
+    round(
+        &mut board,
+        &ledger,
+        followed(permission_open()),
+        read(1_050, Some(ANSWER)),
+        1_200,
+    );
     assert_eq!(board.open_menu("p"), None);
     for at in [1_600, 2_100, 2_600] {
-        round(&mut board, &ledger, followed(work()), read(at, 2), at + 50);
+        round(&mut board, &ledger, followed(work()), read(at, Some(1_500)), at + 50);
         assert_eq!(board.state("p"), Attention::NeedsYou, "the second menu was not seen");
     }
 }
@@ -406,9 +423,78 @@ fn an_input_that_left_the_menu_open_does_not_close_it_later() {
     }
     // The next key answers.
     for at in [9_000, 9_500] {
-        round(&mut board, &ledger, work(), read(at, 2), at);
+        round(&mut board, &ledger, work(), read(at, Some(8_900)), at);
     }
     assert_eq!(board.state("p"), Attention::Working);
+}
+
+#[test]
+fn an_input_answers_only_a_request_from_before_it() {
+    // The request came at 120. The first read of its menu can be later than the answer.
+    for (answer, state) in [(120, Attention::NeedsYou), (121, Attention::Working)] {
+        let (mut board, ledger) = one_request();
+        round(&mut board, &ledger, permission_open(), read(200, Some(answer)), 200);
+        for at in [600, 1_100] {
+            round(&mut board, &ledger, work(), read(at, Some(answer)), at);
+        }
+        assert_eq!(board.state("p"), state, "{answer}");
+    }
+
+    // The second request needs its own answer.
+    let (mut board, mut ledger) = one_request();
+    tick(&mut board, &ledger, permission_open(), 200);
+    hook(&mut ledger, 1_000, "PermissionRequest", None, "make wave");
+    board.observe_ledger("p", &ledger, 1_000);
+    tick_after_input(&mut board, &ledger, permission_open(), 1_100);
+    for at in [1_600, 2_100, 2_600] {
+        tick_after_input(&mut board, &ledger, work(), at);
+        assert_eq!(board.state("p"), Attention::NeedsYou, "{at}");
+    }
+}
+
+#[test]
+fn an_input_answers_only_the_menu_that_was_open_then() {
+    let (mut board, ledger) = one_request();
+    tick(&mut board, &ledger, permission_open(), 200);
+    let wave = menu("make wave");
+    let answered = read(1_000, Some(ANSWER));
+    show(&mut board, &ledger, permission_open(), answered, Some(&wave), 1_000);
+    for at in [1_500, 2_000, 2_500] {
+        tick_after_input(&mut board, &ledger, work(), at);
+        assert_eq!(board.state("p"), Attention::NeedsYou, "{at}");
+    }
+}
+
+#[test]
+fn work_long_after_an_input_does_not_close_the_prompt() {
+    let answer = 1_000;
+    for (first, state) in [
+        (answer + 2_000, Attention::Working),
+        (answer + 2_001, Attention::NeedsYou),
+        // The clock of the computer went back.
+        (answer - 2_001, Attention::NeedsYou),
+    ] {
+        let (mut board, ledger) = one_request();
+        tick(&mut board, &ledger, permission_open(), 200);
+        // Only the first read of work must follow the input directly.
+        for at in [first, first + 3_000] {
+            round(&mut board, &ledger, work(), read(at, Some(answer)), at);
+        }
+        assert_eq!(board.state("p"), state, "{first}");
+    }
+}
+
+#[test]
+fn a_menu_that_shows_again_ends_the_effect_of_an_earlier_input() {
+    let (mut board, ledger) = one_request();
+    tick(&mut board, &ledger, permission_open(), 200);
+    // An arrow key: one read finds the menu half painted, and the next one finds it complete.
+    tick_after_input(&mut board, &ledger, work(), 1_000);
+    tick_after_input(&mut board, &ledger, permission_open(), 1_300);
+    for at in (5_000..9_000).step_by(500) {
+        tick_after_input(&mut board, &ledger, work(), at);
+        assert_eq!(board.state("p"), Attention::NeedsYou, "{at}");
+    }
 }
 
 #[test]
@@ -433,9 +519,8 @@ fn a_title_that_starts_to_spin_closes_the_prompt_without_a_status_line() {
 fn one_read_of_work_between_two_reads_of_the_prompt_does_not_close_it() {
     let (mut board, ledger) = one_request();
     for at in (1_000..5_000).step_by(1_000) {
-        let inputs = u64::try_from(at).expect("time");
-        round(&mut board, &ledger, permission_open(), read(at, inputs), at);
-        round(&mut board, &ledger, work(), read(at + 500, inputs + 1), at + 500);
+        round(&mut board, &ledger, permission_open(), read(at, Some(at - 100)), at);
+        round(&mut board, &ledger, work(), read(at + 500, Some(at + 400)), at + 500);
         assert_eq!(board.state("p"), Attention::NeedsYou);
     }
     tick(&mut board, &ledger, permission_open(), 5_000);
@@ -469,7 +554,7 @@ fn another_menu_in_one_wait_has_its_own_id() {
         &mut board,
         &ledger,
         permission_open(),
-        read(700, 0),
+        read(700, None),
         Some(&menu("make wave")),
         700,
     );
@@ -523,7 +608,7 @@ fn a_question_does_not_follow_the_screen() {
     board.observe_ledger("p", &ledger, 110);
     assert_eq!(board.state("p"), Attention::NeedsYou);
     for seen in [permission_open(), work(), work()] {
-        assert!(!board.observe_open_prompt("p", seen, read(1_000, 1), Some(&menu("make tide")), 1_000));
+        assert!(!board.observe_open_prompt("p", seen, read(1_000, Some(ANSWER)), Some(&menu("make tide")), 1_000));
     }
     assert_eq!(board.state("p"), Attention::NeedsYou);
 }

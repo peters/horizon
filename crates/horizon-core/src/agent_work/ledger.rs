@@ -325,6 +325,9 @@ pub struct TurnLedger {
     /// It tells two requests of one wait apart and never goes down.
     #[serde(default)]
     pub(crate) requests: u64,
+    /// When the last of [`Self::requests`] came.
+    #[serde(default)]
+    pub(crate) requested_at_millis: i64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -545,6 +548,7 @@ impl TurnLedger {
             return;
         }
         let prev = (self.generation, self.shown_state(), self.background_tasks > 0);
+        let requests = self.requests;
         let mut is_new_prompt = false;
         let session_changed = !self.session_id.is_empty() && self.session_id != event.session_id;
         if session_changed {
@@ -587,6 +591,9 @@ impl TurnLedger {
                     return;
                 }
             }
+        }
+        if self.requests != requests {
+            self.requested_at_millis = now_millis;
         }
         self.apply_git_metadata(event);
         self.record_timestamp(prev, is_new_prompt, now_millis);

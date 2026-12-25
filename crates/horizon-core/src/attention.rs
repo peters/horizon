@@ -441,8 +441,9 @@ impl Panel {
         self.has_parallel_calls_while_blocked =
             outcome.state == TurnState::Blocked && outcome.has_parallel_calls_while_blocked;
         self.open_tool_use_count = outcome.open_tool_use_count;
+        let blocked = self.waits_for_permission();
         self.open_prompt
-            .note_ledger(outcome.requests, self.waits_for_permission());
+            .note_ledger(outcome.requests, outcome.requested_at_millis, blocked);
     }
 
     fn matches_terminal_reconcile(&mut self, observation: TerminalStateObservation, now_millis: i64) -> bool {
