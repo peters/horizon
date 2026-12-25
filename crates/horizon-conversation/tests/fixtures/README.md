@@ -233,3 +233,11 @@ length of the recorded text. See `CONV-193`.
   `plan-answered-redraw` are histories after the answer. The panel had 10 or 12
   rows, so the label and the start of the path stay in the scrollback. In
   `plan-answered-redraw` the end of the message is there two times.
+
+## Claude Code 2.1.358 expanded MCP calls
+
+The `claude-2-1-358-mcp-calls-*.txt` files are screens of Claude Code 2.1.358
+with colors, in verbose mode, at 60 and at 100 columns. The start screen is not
+in the files. A local test server gave the replies, and a small local MCP server
+with the name `demo` gave the results. The first five prompts have calls. The
+last four prompts have replies with the same words as a call. See `CONV-317`.

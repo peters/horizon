@@ -9,8 +9,8 @@ use crate::model::AgentKind;
 use crate::reader::claude::history::{
     all_visible_runs_match, is_muted_fg, is_proved_claude_person_prompt_line, run_at_byte,
 };
-use crate::reader::claude::{drop_input_box_end, is_reply_that_starts_with_call, parse_result_hook};
-use crate::reader::common::{parse_tool_call, trim_right, trim_spaces, update_fence};
+use crate::reader::claude::{drop_input_box_end, is_tool_call_row, parse_result_hook};
+use crate::reader::common::{trim_right, trim_spaces, update_fence};
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines};
 use crate::reader::layout::collapsed_tool;
 use crate::reader::wrap::compute_wrap_info;
@@ -290,9 +290,7 @@ fn has_preceding_tool_context(plain_slice: &[String], terminal_slice: &[Terminal
             return true;
         }
         if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
-            return (parse_tool_call(rest).is_some()
-                && !is_reply_that_starts_with_call(&plain_slice[idx..], &terminal_slice[idx]))
-                || rest.starts_with("Ran (");
+            return is_tool_call_row(&plain_slice[idx..], &terminal_slice[idx]) || rest.starts_with("Ran (");
         }
     }
     false

@@ -7,7 +7,7 @@
 //! spaces, so the painted space is the proof of a tool row.
 
 use super::history::{all_visible_runs_match, is_claude_accent_fg, is_muted_fg, run_at_byte};
-use crate::reader::common::parse_tool_call;
+use super::marker::parse_call_label;
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
@@ -17,7 +17,7 @@ pub(super) fn restore_blank_markers(plain_slice: &mut [String], terminal_slice: 
     for (plain, line) in plain_slice.iter_mut().zip(terminal_slice) {
         if is_blank_marker_frame(line)
             && let Some(rest) = plain.strip_prefix("  ")
-            && (is_bold_label(line, 2) || parse_tool_call(rest).is_some() || collapsed_tool(rest).is_some())
+            && (is_bold_label(line, 2) || parse_call_label(rest).is_some() || collapsed_tool(rest).is_some())
         {
             *plain = format!("● {rest}");
         }
@@ -31,9 +31,13 @@ pub(super) fn is_bold_tool_row(line: &TerminalLine) -> bool {
     let Some(first) = line.text.chars().next() else {
         return false;
     };
-    let painted =
-        run_at_byte(line, 0).is_some_and(|run| is_muted_fg(run.fg, run.attributes) || is_claude_accent_fg(run.fg));
-    painted && is_bold_label(line, first.len_utf8() + 1)
+    has_tool_marker(line) && is_bold_label(line, first.len_utf8() + 1)
+}
+
+/// Return `true` when the marker has the paint of a tool: muted, or a hue.
+#[must_use]
+pub(super) fn has_tool_marker(line: &TerminalLine) -> bool {
+    run_at_byte(line, 0).is_some_and(|run| is_muted_fg(run.fg, run.attributes) || is_claude_accent_fg(run.fg))
 }
 
 /// Return whether the paint of a `● name(...)` row is the paint of a tool, or
@@ -47,14 +51,10 @@ pub(super) fn call_row_paint(line: &TerminalLine) -> Option<bool> {
     let open = line.text.find('(')?;
     let is_bold =
         |start, end| all_visible_runs_match(line, start, end, |run| run.attributes.contains(CellAttributes::BOLD));
-    if is_bold(start, open) && !is_bold(open, open + 1) {
+    if has_tool_marker(line) || (is_bold(start, open) && !is_bold(open, open + 1)) {
         return Some(true);
     }
-    let marker = run_at_byte(line, 0)?;
-    if is_muted_fg(marker.fg, marker.attributes) || is_claude_accent_fg(marker.fg) {
-        return Some(true);
-    }
-    (marker.fg != TerminalColor::DefaultForeground).then_some(false)
+    (run_at_byte(line, 0)?.fg != TerminalColor::DefaultForeground).then_some(false)
 }
 
 /// Return `true` when the rows have paint. The blank frame of a tool marker

@@ -1,8 +1,8 @@
 //! The paint of Claude Code markers decides the kind of a row while the
 //! program draws a turn (`CONV-149`), and tells a tool call from reply text
-//! (`CONV-230` to `CONV-232`).
+//! (`CONV-230` to `CONV-232`, `CONV-317`).
 //!
-//! The rows are synthetic. They have the text layout and the cell styles that
+//! The rows in this file are synthetic. They have the text layout and the cell styles that
 //! Claude Code 2.1.355 gives to a reply marker, a tool marker, the blank frame
 //! of a blinking tool marker, the row before a dialog and the note below the
 //! compaction divider.
@@ -15,6 +15,10 @@ use horizon_conversation::{
 
 const MUTED: &str = "\x1b[38;2;168;168;168m";
 const RESET: &str = "\x1b[0m";
+const MCP_CALLS: [&str; 2] = [
+    include_str!("fixtures/claude-2-1-358-mcp-calls-60-columns.txt"),
+    include_str!("fixtures/claude-2-1-358-mcp-calls-100-columns.txt"),
+];
 const RULE: &str = "────────────────────────────────────────────────────────────";
 
 fn muted(text: &str) -> String {
@@ -392,6 +396,86 @@ fn a_painted_tool_call_is_a_tool_with_each_name() {
 }
 
 #[test]
+fn recorded_mcp_calls_are_tools_and_their_text_in_a_reply_is_not() {
+    let trails = r#"["\u{a0}Pine loop, 4 km", "Lake path, 7 km", "Ridge way, 12 km"]"#;
+    let work = "Mark each bench, each bridge and each sign on the way, \
+                and write down which of them need paint before the summer.";
+    let note = [work; 4].join(" ");
+    for screen in MCP_CALLS {
+        let doc = build(
+            AgentKind::Claude,
+            &TerminalLines::from_raw_lines(0, screen.lines()),
+            None,
+        );
+        let found = summary(&doc);
+        let tools: Vec<&str> = found.iter().filter_map(|block| block.strip_prefix("tool ")).collect();
+        assert_eq!(
+            tools,
+            [
+                format!(r#"demo - list_trails (MCP) region: "north", limit: 3 {trails}"#),
+                r#"demo - broken (MCP) region: "north" ["\u{a0}Error: The trail register is closed."]"#.to_owned(),
+                format!(r#"demo - save_trail (MCP) region: "north", note: "{note}" {trails}"#),
+                format!(
+                    r#"demo - list_trails (MCP) region: "north" {trails}, demo - list_trails (MCP) region: "south" {trails}"#
+                ),
+                format!("demo - list_trails (MCP)  {trails}"),
+            ]
+        );
+        let replies: Vec<&str> = found.iter().filter_map(|block| block.strip_prefix("agent ")).collect();
+        assert_eq!(replies.len(), 14, "{found:#?}");
+        let call = r#"demo - list_trails (MCP)(region: "north")"#;
+        assert_eq!(
+            replies[10..12],
+            [call.to_owned(), format!("{call} is the call that lists the trails.")]
+        );
+        assert!(replies[12].starts_with("Use these calls:") && replies[12].contains("That is all."));
+        assert!(replies[13].starts_with("The screen shows this:") && replies[13].contains("That is all."));
+    }
+}
+
+#[test]
+fn only_the_marker_of_a_tool_makes_an_mcp_label_a_tool() {
+    let label = "\x1b[1mdemo - list_trails (MCP)\x1b[0m(region: \"north\", limit: 3)";
+    let page = |row: String, result: Option<String>| {
+        let mut rows = vec![
+            prompt("List the trails"),
+            String::new(),
+            reply("I look."),
+            String::new(),
+            row,
+        ];
+        rows.extend(result);
+        summary(&read(&rows))
+    };
+    let result = || Some(format!("  {}  ok", muted("⎿")));
+    for row in [
+        done_tool(label),
+        format!("\x1b[38;2;255;107;128m●{RESET} {label}"),
+        format!("{} {label}", muted("●")),
+        blank_tool(label),
+    ] {
+        for (result, preview) in [(None, "[]"), (result(), "[\"ok\"]")] {
+            let call = format!("tool demo - list_trails (MCP) region: \"north\", limit: 3 {preview}");
+            assert_eq!(
+                page(row.clone(), result),
+                ["person List the trails", "agent I look.", call.as_str()],
+                "{row:?}"
+            );
+        }
+    }
+    for row in [reply(label), format!("● {label}"), format!("  {label}")] {
+        let found = page(row.clone(), None);
+        assert!(
+            found[1..].iter().all(|block| block.starts_with("agent ")) && found.concat().contains("limit: 3"),
+            "{row:?}: {found:#?}"
+        );
+    }
+    // The words in the argument of another call are no label.
+    let bash = page(done_tool("\x1b[1mBash\x1b[0m(echo a - b (MCP)(c))"), None);
+    assert_eq!(bash[2], "tool Bash echo a - b (MCP)(c) []");
+}
+
+#[test]
 fn a_painted_example_with_the_name_of_a_tool_is_reply_text() {
     for below in [None, Some("  It shows each bed.")] {
         let mut rows = vec![
@@ -485,6 +569,10 @@ fn calls_and_replies_are_equal_in_each_build() {
         String::new(),
         done_tool("\x1b[1mNewTool\x1b[0m(beds)"),
         format!("  {}  ok", muted("⎿")),
+        String::new(),
+        done_tool("\x1b[1mdemo - list_trails (MCP)\x1b[0m(region: \"north\","),
+        "  limit: 3)".to_owned(),
+        format!("  {}  Pine loop", muted("⎿")),
         String::new(),
         reply("All done."),
         String::new(),

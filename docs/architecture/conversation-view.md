@@ -3015,6 +3015,24 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   with an unknown name, no result and text after its bracket is read as a
   reply. A reply that is only `name(...)`, or that starts with the name of a
   known tool and a bracket, is read as a tool.
+- **The label of an MCP call is a tool only with the marker of a tool
+  (`reader/claude/marker.rs`, `CONV-317`).** In the expanded view, Claude Code
+  writes `● demo - list_trails (MCP)(region: "north")` for a tool of an MCP
+  server. This label has spaces, and the reader accepted only a name without
+  spaces. Thus the call became reply text, and its result had no name. The
+  reader now accepts a label with ` - ` before ` (MCP)(`. The name of the call is
+  the text up to `(MCP)`, and the argument is the text in the bracket. The label
+  consists of usual words, and a reply can have the same words, also in bold.
+  Thus the marker alone decides: the program gives a tool a muted or colored
+  marker, or the blank frame of that marker, and it gives a reply the reply
+  color. The history pass, the body and the interrupt marker use this one
+  decision.
+
+  The limits: a label without a tool marker, for example restored text without
+  paint, is not a call by this rule. When a long title of a tool continues on the
+  next row, the call shows only the first row of the title. Claude Code indents
+  the next rows of an MCP argument by two columns. When one of the rows before
+  the last ends with `)`, the argument ends at that row.
 - **An activity row does not need its key hint
   (`reader/claude/activity_row.rs`, `CONV-159`).** Claude Code writes
   `(ctrl+o to expand)` at the end of an activity row in some sessions and omits
@@ -6002,6 +6020,17 @@ with the name of a known tool. `only_argument_rows_open_a_closed_call_again`
 checks a smaller indent and a bracket alone on its row.
 `calls_and_replies_are_equal_in_each_build` compares the full, the incremental
 and the paged build with and without paint.
+
+For `CONV-317`, run
+`cargo nextest run -p horizon-conversation --test claude_marker_paint`.
+`recorded_mcp_calls_are_tools_and_their_text_in_a_reply_is_not` reads a screen of
+Claude Code at 60 and at 100 columns. It checks a completed call, a failed call, a
+call with a long argument, two calls and a call without an argument. In the same
+screens, it checks four replies with the same words: a bold label, a sentence, a
+list and a code example. Boundary case:
+`only_the_marker_of_a_tool_makes_an_mcp_label_a_tool` checks each marker of a tool
+and its blank frame, with and without a result. It also checks that the label
+stays reply text with the marker of a reply, without paint and without a marker.
 
 For `CONV-145`, run `cargo nextest run -p horizon-conversation -- why`.
 `attached_file_paths_leave_the_ask_and_a_picture_only_message_is_no_ask`

@@ -20,7 +20,7 @@ mod question;
 mod tool_paint;
 mod waiting_row;
 
-pub(crate) use marker::{detect_marker, is_reply_that_starts_with_call};
+pub(crate) use marker::{detect_marker, is_tool_call_row};
 use marker::{detect_marker_at, is_call_row, settle_call_marker};
 
 use std::ops::Range;

@@ -1,7 +1,7 @@
 //! Detection of the Claude Code row markers: person, agent, tool, result and status rows.
 
 use super::blank_marker::is_known_tool_name;
-use super::tool_paint::call_row_paint;
+use super::tool_paint::{call_row_paint, has_tool_marker};
 use super::{ClaudeMarker, is_result_hook, parse_result_hook};
 use crate::reader::common::{parse_tool_call, trim_spaces};
 use crate::reader::input::TerminalLine;
@@ -33,7 +33,7 @@ pub(super) fn detect_marker_at(
         return Some(ClaudeMarker::Agent(String::new()));
     }
     if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
-        if let Some((name, arg, closed)) = parse_tool_call(rest) {
+        if let Some((name, arg, closed)) = parse_call_label(rest) {
             return Some(ClaudeMarker::Tool { name, arg, closed });
         }
         let trimmed = trim_spaces(rest);
@@ -64,6 +64,25 @@ pub(super) fn detect_marker_at(
     None
 }
 
+/// Parse the label of a tool row: `Name(argument)`, or
+/// `<server> - <tool> (MCP)(argument)` for a tool of an MCP server (CONV-317).
+#[must_use]
+pub(super) fn parse_call_label(text: &str) -> Option<(String, String, bool)> {
+    parse_tool_call(text).or_else(|| parse_mcp_call(text))
+}
+
+fn parse_mcp_call(text: &str) -> Option<(String, String, bool)> {
+    let (label, rest) = trim_spaces(text).split_once(" (MCP)(")?;
+    let argument = rest.strip_suffix(')');
+    label.contains(" - ").then(|| {
+        (
+            format!("{label} (MCP)"),
+            argument.unwrap_or(rest).to_owned(),
+            argument.is_some(),
+        )
+    })
+}
+
 /// Change a tool marker into an agent marker when its row is the first row of a
 /// reply, for example `● build_order() now returns the total.` (CONV-230).
 /// `rows` starts with the marker row, and `line` is that row on the terminal.
@@ -78,26 +97,39 @@ pub(super) fn settle_call_marker(marker: ClaudeMarker, rows: &[String], line: &T
     marker
 }
 
-/// Return `true` when a marker row that reads as `name(...)` is reply text.
+/// Return `true` when the first of `rows` is the marker row of a tool call and
+/// not the first row of a reply. `line` is that row on the terminal.
+#[must_use]
+pub(crate) fn is_tool_call_row(rows: &[String], line: &TerminalLine) -> bool {
+    rows.first()
+        .and_then(|row| marker_text(row))
+        .is_some_and(|text| parse_call_label(text).is_some())
+        && !is_reply_that_starts_with_call(rows, line)
+}
+
+/// Return `true` when a marker row that reads as a tool label is reply text.
 ///
 /// The paint of the row decides. A row without paint, for example restored
 /// text, is a reply only when more text follows the end of the call and
-/// nothing shows a tool: no known name and no result below.
-#[must_use]
-pub(crate) fn is_reply_that_starts_with_call(rows: &[String], line: &TerminalLine) -> bool {
+/// nothing shows a tool: no known name and no result below. The label of an MCP
+/// call is ordinary words, so only the marker of a tool proves it.
+fn is_reply_that_starts_with_call(rows: &[String], line: &TerminalLine) -> bool {
     // A marker that the reader put back is already proved to be a tool.
-    if marker_text(&line.text).is_none() {
+    let Some(text) = marker_text(&line.text) else {
         return false;
+    };
+    if parse_mcp_call(text).is_some() {
+        return !has_tool_marker(line);
     }
     call_row_paint(line).map_or_else(|| has_text_after_call(rows), |is_tool| !is_tool)
 }
 
-/// Return `true` for a `Name(...)` row, also in the blank frame of its marker.
+/// Return `true` for a row with a tool label, also in the blank frame of its marker.
 #[must_use]
 pub(super) fn is_call_row(row: &str) -> bool {
     marker_text(row)
         .or_else(|| row.strip_prefix("  "))
-        .is_some_and(|text| parse_tool_call(text).is_some())
+        .is_some_and(|text| parse_call_label(text).is_some())
 }
 
 fn marker_text(row: &str) -> Option<&str> {
