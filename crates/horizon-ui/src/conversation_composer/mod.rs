@@ -29,7 +29,7 @@
 //! [`ComposerWidgetState::offer_dropped_files`].
 
 mod attachments;
-mod card_space;
+pub(crate) mod card_space;
 mod card_text;
 mod caret_rows;
 mod choice_confirm;
@@ -267,10 +267,18 @@ impl ComposerWidgetState {
         }
     }
 
+    /// The line under the draft and its colour: an error of the composer, or the sign of a mirrored answer.
+    fn inline_notice(&self) -> Option<(&str, egui::Color32)> {
+        self.submit_error
+            .as_ref()
+            .map(|err| (err.message.as_str(), crate::theme::PALETTE_RED()))
+            .or_else(|| self.deliveries.card_answers.field_line())
+    }
+
     /// Current validation or submit error message shown by the widget, if any.
     #[must_use]
     pub fn submit_error(&self) -> Option<&str> {
-        self.submit_error.as_ref().map(|err| err.message.as_str())
+        self.inline_notice().map(|(message, _)| message)
     }
 
     #[cfg(test)]
@@ -302,7 +310,14 @@ impl ComposerWidgetState {
     pub fn last_send_result(&self) -> ComposerLastSendResult {
         self.submit_error
             .as_ref()
-            .map_or(ComposerLastSendResult::None, |err| err.kind)
+            .map(|err| err.kind)
+            .or_else(|| {
+                self.deliveries
+                    .card_answers
+                    .field_line()
+                    .map(|_| ComposerLastSendResult::RefusedAction)
+            })
+            .unwrap_or(ComposerLastSendResult::None)
     }
 
     /// Record an inline refusal or validation error for an explicit composer action.

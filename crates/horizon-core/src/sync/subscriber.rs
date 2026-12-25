@@ -17,6 +17,7 @@ pub use self::message_submit::SyncSubmitResult;
 mod offline_history;
 mod panel_files;
 mod question_answer;
+pub use self::question_answer::SyncAnswerResult;
 mod queued_questions;
 mod repo_clone;
 mod screen_decision;
@@ -119,6 +120,8 @@ struct SubscriberMem {
     hub_device_frames: bool,
     hub_panel_restart: bool,
     message_submit: message_submit::MessageSubmitState,
+    /// Of the last hub. It stays after a disconnect, because the sent answers do too.
+    hub_reads_answers: bool,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
     browser_mirrors: HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,

@@ -217,7 +217,7 @@ pub(super) fn whole_screen(screen: &str) -> Vec<u8> {
     format!("\x1b[H\x1b[J{}", screen.replace('\n', "\r\n")).into_bytes()
 }
 
-fn show_question(pair: &mut SyncedAway, screen: &str, text: &str, focus: QuestionFocus) {
+pub(super) fn show_question(pair: &mut SyncedAway, screen: &str, text: &str, focus: QuestionFocus) {
     pair.show_at_home(&whole_screen(screen), text);
     run_until(pair, "the question on the away device", |pair| {
         matches!(

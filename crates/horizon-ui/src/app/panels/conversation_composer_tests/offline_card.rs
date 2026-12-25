@@ -261,31 +261,33 @@ fn sync_offline_card_stays_and_takes_an_answer_only_after_the_return() {
 /// The link can drop after the press and before the result. The press came before the break, so it still counts.
 #[test]
 fn sync_offline_card_shows_sending_until_its_answer_arrives_after_the_return() {
-    let mut away = Away::with_card(&whole_screen(QUESTION), CHOICE);
-    let place = away.find(CHOICE).expect("the live card");
-    away.link.freeze();
-    away.press(Key::Num1, Some("1"));
-    assert!(away.find("Sending").is_some());
-    assert_eq!(away.sent(), 1);
+    for by in [Break::Link, Break::HomeOnly] {
+        let mut away = Away::with_card(&whole_screen(QUESTION), CHOICE);
+        let place = away.find(CHOICE).expect("the live card");
+        away.link.freeze();
+        away.press(Key::Num1, Some("1"));
+        assert!(away.find("Sending").is_some());
+        assert_eq!(away.sent(), 1);
 
-    away.cut(Break::Link);
-    assert!(away.find(HOME_SIGN).is_some(), "the person must see the break");
-    assert_eq!(away.find(CHOICE), Some(place), "the card moved");
-    assert!(away.find("Sending").is_some(), "the answer has no result");
-    away.press(Key::Num1, Some("1"));
-    assert_eq!(away.sent(), 1, "one card got two answers");
+        away.cut(by);
+        assert!(away.find(HOME_SIGN).is_some(), "the person must see the break");
+        assert_eq!(away.find(CHOICE), Some(place), "the card moved");
+        assert!(away.find("Waiting for network").is_some(), "the answer has no result");
+        away.press(Key::Num1, Some("1"));
+        assert_eq!(away.sent(), 1, "one card got two answers");
 
-    away.composer().draft.text.clear();
-    away.link.unfreeze();
-    away.restore();
-    away.assert_delivered();
-    assert_eq!(away.sent(), 1);
-    assert!(away.find("Sending").is_none(), "the answer has its result");
-    away.pass_the_answer_limit();
-    assert!(away.find("Sent").is_none());
-    away.press(Key::Num1, Some("1"));
-    assert_eq!(away.sent(), 2, "the open card must take an answer again");
-    away.assert_delivered();
+        away.composer().draft.text.clear();
+        away.link.unfreeze();
+        away.restore();
+        away.assert_delivered();
+        assert_eq!(away.sent(), 1);
+        assert!(away.find("Sending").is_none(), "the answer has its result");
+        away.pass_the_answer_limit();
+        assert!(away.find("Sent").is_none());
+        away.press(Key::Num1, Some("1"));
+        assert_eq!(away.sent(), 2, "the open card must take an answer again");
+        away.assert_delivered();
+    }
 }
 
 /// An answer that did not reach the home before its lifetime ended must not hold the card.

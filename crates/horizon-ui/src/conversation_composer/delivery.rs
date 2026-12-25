@@ -75,6 +75,7 @@ pub(crate) struct Deliveries {
     confirmed_until: Option<Instant>,
     /// The answer of the open card, on this device or another one.
     pub(super) answered: Option<super::card_space::AnsweredCard>,
+    pub(super) card_answers: super::card_space::CardAnswers,
 }
 
 impl fmt::Debug for Deliveries {
@@ -111,6 +112,7 @@ impl Deliveries {
             warning_until: None,
             confirmed_until: None,
             answered: None,
+            card_answers: super::card_space::CardAnswers::new(),
         }
     }
 
@@ -131,6 +133,11 @@ impl Deliveries {
 
     pub(crate) fn cancel(&mut self) {
         self.waiting = None;
+    }
+
+    /// No answer of this panel expects its Enter after this.
+    pub(crate) fn forget_answer_enter(&mut self) {
+        self.card_answers.forget_enter();
     }
 
     pub(crate) fn waiting(&self) -> bool {

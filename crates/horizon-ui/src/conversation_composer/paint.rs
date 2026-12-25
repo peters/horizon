@@ -81,11 +81,12 @@ pub(super) fn paint_option_indicator(
     scale: f32,
     selected: bool,
     multi_select: bool,
+    selected_color: Color32,
 ) {
     if multi_select {
         let box_rect = Rect::from_center_size(center, vec2(13.0 * scale, 13.0 * scale));
         if selected {
-            painter.rect_filled(box_rect, CornerRadius::same(3), theme::ACCENT());
+            painter.rect_filled(box_rect, CornerRadius::same(3), selected_color);
             let check = Stroke::new(1.6 * scale, theme::BG());
             painter.line_segment(
                 [
@@ -110,7 +111,7 @@ pub(super) fn paint_option_indicator(
             );
         }
     } else if selected {
-        painter.circle_stroke(center, 4.5 * scale, Stroke::new(4.0 * scale, theme::ACCENT()));
+        painter.circle_stroke(center, 4.5 * scale, Stroke::new(4.0 * scale, selected_color));
     } else {
         painter.circle_stroke(center, 5.75 * scale, Stroke::new(1.5, theme::FG_DIM()));
     }

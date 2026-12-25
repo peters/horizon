@@ -3526,9 +3526,10 @@ keeps no document.
 Limit: the away device needs some time to see a lost link. An answer that the
 person gives before that time is an accepted input. The outbox keeps it and
 sends it after the return. The home refuses it if a different question is
-open at that time. The kept card says **Sending** until this input has a
-result or its lifetime of 30 seconds ends. After that, and after the return,
-the same card takes a new answer.
+open at that time. The kept card says **Waiting for network** (`CONV-305`)
+until the link returns or the input lifetime of 30 seconds ends. After the
+return, and when this input has a result or is expired, the same card takes a
+new answer.
 
 The panel builds the conversation from the terminal mirror in these cases:
 

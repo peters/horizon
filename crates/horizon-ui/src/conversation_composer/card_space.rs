@@ -9,6 +9,7 @@
 //! smallest composer, the card has the body alone and the composer is not
 //! shown (`SpacePlan::card_owns_body`).
 
+pub(crate) mod answer_sign;
 mod answered;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -27,6 +28,7 @@ use super::card_text::{card_scale, card_size};
 use super::choice_confirm::ChoiceMark;
 use super::paint::SECTION_GAP;
 use super::space_order::{Flex, SpacePlan};
+pub(super) use answer_sign::CardAnswers;
 pub(super) use answered::AnsweredCard;
 
 /// The smallest card body at the default text size: one line of a command

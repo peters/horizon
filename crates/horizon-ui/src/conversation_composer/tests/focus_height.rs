@@ -107,7 +107,7 @@ pub(super) fn synthetic_doc(block_count: usize) -> ConversationDocument {
     }
 }
 
-fn find_shape_text_rect(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Rect> {
+pub(super) fn find_shape_text_rect(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Rect> {
     fn walk(shape: &egui::Shape, needle: &str) -> Option<Rect> {
         match shape {
             egui::Shape::Text(text) if text.galley.text().contains(needle) => Some(text.visual_bounding_rect()),

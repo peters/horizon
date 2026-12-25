@@ -27,6 +27,7 @@ pub(super) type Asked = (&'static str, &'static str);
 
 pub(super) const FIRST_OF_TWO: Asked = (screen!("terminal/q4-two-questions"), "SQLite (Recommended)");
 pub(super) const SECOND_OF_TWO: Asked = (screen!("claude-2-1-355-tabs-second"), "Red");
+const QUESTION_CHANGED: &str = "The question changed. Read it before you answer.";
 const REVIEW_PAGE: Asked = (screen!("claude-2-1-355-tabs-review"), "Submit answers");
 
 /// Show the question at home and paint its card on the away device.
@@ -37,7 +38,7 @@ pub(super) fn open_card(pair: &mut SyncedAway, (screen, choice): Asked) {
 }
 
 /// Paint the away device until its card has its place and the keyboard.
-fn paint_away(pair: &mut SyncedAway) {
+pub(super) fn paint_away(pair: &mut SyncedAway) {
     pair.away_app.board.focus(pair.away_panel_id);
     for _ in 0..4 {
         let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
@@ -63,9 +64,15 @@ pub(super) fn is_asked(pair: &SyncedAway, choice: &str) -> bool {
         .is_some_and(|first| first.label == choice)
 }
 
-fn away_state(pair: &SyncedAway) -> PanelAgentState {
+pub(super) fn away_state(pair: &SyncedAway) -> PanelAgentState {
     let state = pair.away_app.live_panel_agent_state(pair.away_panel_id, pair.t0);
     state.expect("the state of the away panel")
+}
+
+/// The sentence of the sign of an answer that has no good result.
+pub(super) fn card_sign(pair: &SyncedAway) -> Option<&str> {
+    let composer = &pair.away_app.panel_render_caches.conversation_composers[&pair.away_panel_id];
+    composer.submit_error()
 }
 
 /// Press the key of the first choice on the away device.
@@ -99,6 +106,8 @@ fn sync_answer_of_each_open_card_of_an_away_device_is_delivered() {
             "{}",
             asked.1
         );
+        paint_away(&mut pair);
+        assert_eq!(card_sign(&pair), None, "{}", asked.1);
     }
 }
 
@@ -147,6 +156,19 @@ fn sync_late_answer_of_an_away_card_answers_neither_the_next_question_nor_a_perm
         assert_eq!(sent_inputs(&pair), sent + 1, "{text}");
         let changed = "this question changed or closed; nothing was typed";
         assert_eq!(last_result(&mut pair), ("PromptStale".into(), changed.into()), "{text}");
+        paint_away(&mut pair);
+        if text == SECOND_OF_TWO.1 {
+            assert_eq!(card_sign(&pair), Some(QUESTION_CHANGED));
+        } else {
+            // This prompt has no card, so the panel shows the terminal. The banner reports the answer there.
+            assert_eq!(away_state(&pair), PanelAgentState::WaitingForInput);
+            assert!(
+                pair.away_app
+                    .sync
+                    .notice_text()
+                    .is_some_and(|notice| notice.contains(changed))
+            );
+        }
     }
 }
 
@@ -173,6 +195,7 @@ fn sync_answer_of_an_away_card_is_not_sent_for_a_question_that_the_card_does_not
     assert_eq!(sent_inputs(&pair), 0);
 
     paint_away(&mut pair);
+    assert_eq!(card_sign(&pair), Some(QUESTION_CHANGED));
     let painted = away_state(&pair);
     answer(&mut pair, painted);
     assert_eq!(sent_inputs(&pair), 1);

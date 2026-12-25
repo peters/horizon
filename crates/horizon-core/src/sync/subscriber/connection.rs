@@ -4,10 +4,11 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
-    CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome,
-    InputStatus, LogApplyOutcome, MAX_PENDING_INPUTS_PER_DEVICE, PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState,
-    PanelSyncRequest, Ping, Pong, ScreenApplyOutcome, Welcome, decode_and_sanitize_envelope, is_input_expired,
+    CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_INPUT_SUBMIT_V1,
+    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload, DeviceRole,
+    EnvelopePayload, InputOutcome, InputStatus, LogApplyOutcome, MAX_PENDING_INPUTS_PER_DEVICE,
+    PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState, PanelSyncRequest, Ping, Pong, ScreenApplyOutcome, Welcome,
+    decode_and_sanitize_envelope, is_input_expired,
 };
 use tungstenite::Message;
 
@@ -165,6 +166,7 @@ pub(super) fn run_connected(
                 (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                 m.hub_panel_restart = caps.iter().any(|c| c == CAPABILITY_PANEL_RESTART_V1);
                 m.message_submit.connected(caps);
+                m.hub_reads_answers = caps.iter().any(|c| c == CAPABILITY_INPUT_SUBMIT_V1);
                 m.panel_files.connected(caps);
                 let simulated = m.simulated_link.snapshot().0.is_some();
                 m.settings

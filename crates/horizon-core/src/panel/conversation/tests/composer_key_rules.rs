@@ -248,7 +248,9 @@ fn assert_visible_messages_for_cell(
 
     assert!(!msgs.placeholder.is_empty(), "placeholder must be non-empty in {label}");
 
-    let active_guidance_count = usize::from(msgs.card_notice.is_some())
+    let keeps_key_help =
+        matches!(state, PanelAgentState::QuestionOpen(_)) && last_send_result == ComposerLastSendResult::RefusedAction;
+    let active_guidance_count = usize::from(msgs.card_notice.is_some() && !keeps_key_help)
         + usize::from(msgs.show_inline_refusal)
         + usize::from(msgs.action_row_hint.is_some());
     assert!(
@@ -268,9 +270,14 @@ fn assert_visible_messages_for_cell(
         "inline refusal visibility must follow total rule in {label}"
     );
     if expected_inline_refusal {
+        let expected_notice = if keeps_key_help {
+            plan_composer_messages(state, None, has_draft, ComposerLastSendResult::None).card_notice
+        } else {
+            None
+        };
         assert_eq!(
-            msgs.card_notice, None,
-            "active refusal must replace card_notice in {label}"
+            msgs.card_notice, expected_notice,
+            "only a question card keeps its card_notice beside a refusal in {label}"
         );
         assert_eq!(
             msgs.action_row_hint, None,
@@ -291,6 +298,7 @@ fn assert_visible_messages_for_cell(
         visible.push(("action_row_hint", hint_text.to_owned()));
     }
     if msgs.show_inline_refusal
+        && !keeps_key_help
         && let Some(err) = state.send_blocked_error()
     {
         visible.push(("inline_refusal", err.to_string()));

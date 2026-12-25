@@ -7,8 +7,8 @@ use horizon_sync_protocol::{
 };
 
 use super::{
-    InputKind, PubResult, SharedSub, StagedInput, SyncError, SyncSubscriber, expire_records, now_ms, prepare_input,
-    record_from_input,
+    InputKind, PubResult, SharedSub, StagedInput, SubscriberMem, SyncError, SyncInputRecord, SyncSubscriber,
+    expire_records, now_ms, prepare_input, record_from_input,
 };
 
 /// Local result of one classified write. Only the subscriber can confirm delivery.
@@ -22,7 +22,8 @@ pub enum SyncInputDispatch {
 }
 
 /// A handle to one batch. It contains neither the input bytes nor a reference to the subscriber.
-#[derive(Clone)]
+/// The default handle belongs to no batch, so its result is unknown.
+#[derive(Clone, Default)]
 pub struct SyncInputReceipt {
     pub(super) generation: Arc<()>,
     pub(super) sequences: Range<u64>,
@@ -99,6 +100,31 @@ pub(super) fn enqueue_marked_chunks(
     Ok(SyncInputDispatch::Tracked(receipt))
 }
 
+impl SyncInputReceipt {
+    /// The records of this write, in the order of its chunks. `None` when a record is gone or belongs to another
+    /// write.
+    pub(super) fn records<'a>(
+        &self,
+        mem: &'a SubscriberMem,
+        device: &str,
+        dst: (&str, &str),
+    ) -> Option<&'a [SyncInputRecord]> {
+        if !Arc::ptr_eq(&self.generation, &mem.input_generation) || self.sequences.is_empty() {
+            return None;
+        }
+        let records = &mem.outbox.2;
+        let first = records.partition_point(|record| record.input_seq < self.sequences.start);
+        let count = usize::try_from(self.sequences.end - self.sequences.start).ok()?;
+        let records = records.get(first..first.checked_add(count)?)?;
+        let own = records.iter().zip(self.sequences.clone()).all(|(record, seq)| {
+            record.input_seq == seq
+                && record.device_id == device
+                && (record.target_node_id.as_str(), record.target_panel_id.as_str()) == dst
+        });
+        own.then_some(records)
+    }
+}
+
 impl SyncSubscriber {
     /// Check only the original records. An acknowledgement from the hub is insufficient
     /// and a timeout cannot tell the caller whether a delayed key was applied.
@@ -107,25 +133,12 @@ impl SyncSubscriber {
         use SyncInputDelivery::{Delivered, Failed, Pending, Unknown};
 
         let mem = self.0.lock();
-        if !Arc::ptr_eq(&receipt.generation, &mem.input_generation) || receipt.sequences.is_empty() {
+        let Some(records) = receipt.records(&mem, &self.0.0.0, (node, panel)) else {
             return Unknown;
-        }
-        let records = &mem.outbox.2;
-        let first = records.partition_point(|record| record.input_seq < receipt.sequences.start);
-        let mut results = records[first..].iter();
+        };
         let now = now_ms();
         let mut status = Delivered;
-        for seq in receipt.sequences.clone() {
-            let Some(record) = results.next() else {
-                return Unknown;
-            };
-            if record.input_seq != seq
-                || record.device_id != self.0.0.0
-                || record.target_node_id != node
-                || record.target_panel_id != panel
-            {
-                return Unknown;
-            }
+        for record in records {
             match record.outcome {
                 Some(InputOutcome::Delivered) => {}
                 Some(InputOutcome::Unspecified) => return Unknown,
@@ -154,24 +167,11 @@ impl SyncSubscriber {
     #[must_use]
     pub fn input_refusal(&self, receipt: &SyncInputReceipt, node: &str, panel: &str) -> Option<String> {
         let mem = self.0.lock();
-        if !Arc::ptr_eq(&receipt.generation, &mem.input_generation) {
-            return None;
-        }
-        let records = &mem.outbox.2;
-        let first = records.partition_point(|record| record.input_seq < receipt.sequences.start);
-        let mut results = records[first..].iter();
-        let mut reason = None;
-        for seq in receipt.sequences.clone() {
-            let record = results.next().filter(|record| {
-                record.input_seq == seq
-                    && record.outcome == Some(InputOutcome::Refused)
-                    && record.device_id == self.0.0.0
-                    && record.target_node_id == node
-                    && record.target_panel_id == panel
-            })?;
-            reason.get_or_insert_with(|| record.detail.clone());
-        }
-        reason
+        let records = receipt.records(&mem, &self.0.0.0, (node, panel))?;
+        let refused = records
+            .iter()
+            .all(|record| record.outcome == Some(InputOutcome::Refused));
+        refused.then(|| records[0].detail.clone())
     }
 }
 

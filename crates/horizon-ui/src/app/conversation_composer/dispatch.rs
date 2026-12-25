@@ -2,6 +2,7 @@
 //! writes still pass through the same composer and interrupt guards.
 
 use crate::conversation_composer::ComposerWidgetState;
+use crate::conversation_composer::card_space::answer_sign::AnswerKeys;
 use egui::Context;
 use horizon_conversation::{
     AgentKind, ComposerAction, ComposerDraft, ComposerError, ConversationDocument, DelayedWrite, SUBMIT_ENTER_BYTES,
@@ -10,7 +11,7 @@ use horizon_core::PanelId;
 use horizon_core::sync::SyncInputDispatch;
 use horizon_core::{
     InterruptDecision, OutgoingPanelAction, PanelAgentState, PanelView, active_permission, active_question,
-    active_status_text, classify_interrupt_like_action,
+    active_status_text, classify_interrupt_like_action, completes_card,
 };
 use std::path::PathBuf;
 use std::time::Instant;
@@ -108,6 +109,9 @@ impl HorizonApp {
             };
         }
         if let Some(sent) = self.answer_mirrored_question(write) {
+            if let Some(ctx) = ctx {
+                ctx.request_repaint();
+            }
             return sent.into();
         }
         // The files of a Send on a mirrored panel are paths on the home. They name no file of this device, so
@@ -146,24 +150,51 @@ impl HorizonApp {
         ctx.request_repaint();
     }
 
-    /// Send the answer of a question card on a mirrored panel with the name of its question. The home can then refuse
-    /// an answer that arrives late. `None`: `write` is another write.
-    fn answer_mirrored_question(&self, write: &ComposerPtyWrite<'_>) -> Option<bool> {
-        let ComposerAction::AnswerQuestion { option } = write.action else {
-            return None;
-        };
+    /// Send the answer of a question card on a mirrored panel. A choice has the name of its question, so the home can
+    /// refuse a choice that arrives late. The card shows the result. `None`: `write` is another write.
+    fn answer_mirrored_question(&mut self, write: &ComposerPtyWrite<'_>) -> Option<bool> {
         if !matches!(write.agent_state, PanelAgentState::QuestionOpen(_)) {
             return None;
         }
+        let completes = completes_card(write.action, write.agent_state);
+        let option = match write.action {
+            ComposerAction::AnswerQuestion { option } => Some(*option),
+            // The own answer of the person is a message of the composer.
+            ComposerAction::Submit { .. } => return None,
+            _ if completes => None,
+            _ => return None,
+        };
         let (node, remote) = self.sync.remote_panel_key(write.panel_id)?;
         let subscriber = self.sync.subscriber()?;
-        let composer = self.panel_render_caches.conversation_composers.get(&write.panel_id);
-        // The home can publish another question between the paint of the card and this write.
-        let question = active_question(write.current_doc)
-            .filter(|question| composer.is_some_and(|composer| composer.last_card_shows(question)));
-        Some(
-            question.is_some_and(|question| subscriber.answer_question(&node, &remote, question, *option, write.bytes)),
-        )
+        let composer = self.panel_render_caches.conversation_composers.get_mut(&write.panel_id);
+        let question = active_question(write.current_doc);
+        let keys = match (question, option) {
+            // The home can publish another question between the paint of the card and this write.
+            (Some(question), Some(option)) if composer.as_ref().is_some_and(|c| c.last_card_shows(question)) => {
+                let receipt = subscriber.answer_question(&node, &remote, question, option, write.bytes);
+                receipt.map_or(AnswerKeys::NotQueued, |receipt| AnswerKeys::Queued {
+                    receipt,
+                    compared: subscriber.hub_reads_answers(),
+                })
+            }
+            (_, Some(_)) => AnswerKeys::OtherQuestion,
+            (_, None) => {
+                let terminal = self.board.panel(write.panel_id)?.terminal()?;
+                match terminal.write_input_with_receipt(write.bytes) {
+                    SyncInputDispatch::Tracked(receipt) => AnswerKeys::Queued {
+                        receipt,
+                        compared: false,
+                    },
+                    SyncInputDispatch::Refused => AnswerKeys::NotQueued,
+                    SyncInputDispatch::Untracked => return Some(true),
+                }
+            }
+        };
+        let sent = matches!(keys, AnswerKeys::Queued { .. });
+        if let (Some(composer), Some(question)) = (composer, question) {
+            composer.note_mirrored_answer(write.now, question, keys, completes);
+        }
+        Some(sent)
     }
 
     /// Send the text of a message. Its Enter follows as a second input.
@@ -187,6 +218,14 @@ impl HorizonApp {
     pub(super) fn cancel_delivery(&mut self, panel_id: PanelId) {
         if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
             composer.deliveries.cancel();
+        }
+    }
+
+    /// The person sends a message or stops the agent. No older input of the panel expects its Enter after this.
+    pub(super) fn forget_older_input(&mut self, panel_id: PanelId) {
+        if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+            composer.deliveries.cancel();
+            composer.deliveries.forget_answer_enter();
         }
     }
 
@@ -224,14 +263,20 @@ impl HorizonApp {
             self.cancel_delivery(panel_id);
             return false;
         };
-        let Some(composer) = self
-            .panel_render_caches
-            .conversation_composers
-            .get_mut(&panel_id)
-            .filter(|composer| composer.deliveries.waiting())
-        else {
-            panel.write_input(bytes);
-            return true;
+        let composer = self.panel_render_caches.conversation_composers.get_mut(&panel_id);
+        let composer = match composer {
+            Some(composer) if composer.deliveries.waiting() => composer,
+            composer => {
+                let write = || match panel.terminal() {
+                    Some(terminal) => terminal.write_input_with_receipt(bytes),
+                    None => SyncInputDispatch::Refused,
+                };
+                let ends_answer = bytes == SUBMIT_ENTER_BYTES && composer.is_some_and(|c| c.send_answer_enter(write));
+                if !ends_answer {
+                    panel.write_input(bytes);
+                }
+                return true;
+            }
         };
         let key = self.sync.remote_panel_key(panel_id);
         let target = key
