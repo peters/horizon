@@ -47,6 +47,20 @@ device could not see that another request was open.
    the same check. The wire does not change, because the ID stands for the menu.
 6. **Horizon reads the screen during an open permission also while the title
    spins.** For other work, a title that spins makes this read unnecessary.
+7. **The end of each read asks for a frame while a permission is open.** This
+   applies also when the read found no change. Reason: a title that spins is new
+   terminal output, but it changes nothing in the document. A quiet window
+   without this frame looks again only after the title changed again. The read is
+   then old, and the prompt does not close.
+8. **A read that cannot start gets a time for the next try.** The interval
+   between two reads of a panel is at least 50 ms. When it stops a read,
+   Horizon asks for a frame at the end of this interval. When the queue of the
+   reader is full, Horizon tries again after 50 ms. At most eight reads start in
+   500 ms for all panels, as before.
+
+   A panel whose last output was read asks for no frame. Thus an open prompt on
+   a quiet panel causes no steady redraw. A faster timer for quiet windows was
+   rejected for this reason.
 
 Limits:
 
@@ -61,6 +75,9 @@ Limits:
 - A long command that the menu cuts at the same place looks the same.
 - After a restart of Horizon the count of the board starts again. The count in
   the work record stays.
+- An idle window draws one frame each second. The state thus changes at most
+  about 1.5 seconds after the answer: up to 1 second to the next frame, the read,
+  and the 400 ms. Output that comes at the same time can add up to 100 ms.
 - A question and an elicitation do not follow the screen. Their rules do not
   change.
 
@@ -71,6 +88,7 @@ Run these commands:
 ```sh
 cargo nextest run -p horizon-core approved_permission
 cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_decision a_quiet_window
+cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_document
 ```
 
 | Case | Expected result | Check |
@@ -78,6 +96,11 @@ cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_deci
 | A permission is approved and the command runs | **Working**, without a hook event. | `a_permission_that_was_approved_shows_working_while_the_command_runs` |
 | The working row is not on the screen | The title gives the sign. | `a_title_that_starts_to_spin_closes_the_prompt_without_a_status_line` |
 | The screen has no more output after the first sign of work | Horizon asks for the next look at the end of the 400 ms. | `a_quiet_screen_after_the_answer_names_the_time_of_the_next_look`, `a_quiet_window_asks_for_the_look_that_closes_the_prompt` |
+| The title changes before each frame of a quiet window | The prompt closes in 2 seconds. | `a_title_that_changes_before_each_frame_does_not_keep_an_answered_prompt_open` |
+| A read finds no change | It asks for a frame while a permission is open, one time for each request. | `a_read_that_changes_nothing_asks_for_a_frame_while_a_permission_is_open`, `an_unchanged_document_asks_for_a_frame_one_time_for_a_caller_that_waits` |
+| The menu comes less than 50 ms after other output, and then nothing | Horizon asks for a frame at the end of the 50 ms, and knows the menu. | `a_menu_directly_after_other_output_is_read_when_the_limit_ends` |
+| The reader refuses a read | Horizon tries again after 50 ms. | `a_read_that_the_worker_refuses_is_asked_again` |
+| The prompt is open and the panel is quiet | No frame is requested. | `a_quiet_panel_with_an_open_prompt_asks_for_no_frame` |
 | Nobody answers: an old screen, a screen without the menu, a view on top of the prompt, or a title that spins at the menu | **Needs you** stays, with the same ID. | `a_prompt_that_nobody_answered_stays_open` |
 | One read of work between two reads of the menu | **Needs you** stays, with the same ID. | `one_read_of_work_between_two_reads_of_the_prompt_does_not_close_it` |
 | The menu shows after an answer | **Needs you**, with a new ID. | `a_prompt_that_opens_after_an_answer_needs_the_person_under_a_new_id` |

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -123,6 +124,7 @@ pub struct ConversationSource {
     reply_tx: Option<Sender<SourceWorkerOutcome>>,
     reply_rx: Option<Receiver<SourceWorkerOutcome>>,
     repaint: Option<RepaintHook>,
+    repaint_unchanged: Arc<AtomicBool>,
     attached_files: Vec<PathBuf>,
     attached_files_version: u64,
     stop_guard: StopGuard,
@@ -146,7 +148,7 @@ impl std::fmt::Debug for ConversationSource {
 impl ConversationSource {
     /// Create a conversation source for `panel_id` of `panel_kind`.
     ///
-    /// Performs no heap allocations and starts no threads.
+    /// Starts no threads.
     #[must_use]
     pub fn new(panel_id: PanelId, panel_kind: PanelKind) -> Self {
         Self {
@@ -172,6 +174,7 @@ impl ConversationSource {
             reply_tx: None,
             reply_rx: None,
             repaint: None,
+            repaint_unchanged: Arc::default(),
             attached_files: Vec::new(),
             attached_files_version: 0,
             stop_guard: StopGuard::new(),
@@ -263,6 +266,12 @@ impl ConversationSource {
     /// Set or clear the repaint hook for this panel.
     pub fn set_repaint_hook(&mut self, hook: Option<RepaintHook>) {
         self.repaint = hook;
+    }
+
+    /// Makes the next read that ends call the repaint hook, also when it did not change the document. For a caller
+    /// that needs a settled document. Call it before the poll, so that a read cannot end in between.
+    pub fn repaint_when_read(&self) {
+        self.repaint_unchanged.store(true, Ordering::Release);
     }
 
     /// Whether a repaint hook is currently attached to this panel.
@@ -790,6 +799,7 @@ impl ConversationSource {
             snapshot,
             reply_tx,
             repaint: self.repaint.clone(),
+            repaint_unchanged: Arc::clone(&self.repaint_unchanged),
         };
 
         if worker.submit_paged_tail(req) {
@@ -875,6 +885,7 @@ impl ConversationSource {
             snapshot,
             reply_tx,
             repaint: self.repaint.clone(),
+            repaint_unchanged: Arc::clone(&self.repaint_unchanged),
         };
         let submitted = worker.submit_paged_tail(req);
         if submitted {

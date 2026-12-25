@@ -208,6 +208,35 @@ fn coalescing_limits_100_change_notices_to_a_handful_of_builds_and_repaints_only
 }
 
 #[test]
+fn an_unchanged_document_asks_for_a_frame_one_time_for_a_caller_that_waits() {
+    let worker = ConversationWorker::with_builder(CONVERSATION_WORKER_QUEUE_LIMIT, Arc::new(document::build));
+    let repaints = Arc::new(AtomicUsize::new(0));
+    let hook = Arc::clone(&repaints);
+    let terminal = make_mirror_terminal(24, 100, 256);
+    let mut source = ConversationSource::new(PanelId(12), PanelKind::Claude).with_repaint_hook(Arc::new(move || {
+        hook.fetch_add(1, Ordering::Release);
+    }));
+
+    terminal.feed_test_bytes("❯ Hello\r\n".as_bytes());
+    // The first read is a change. The later reads change only the spinner glyph.
+    let mut now = Instant::now();
+    for (glyph, waits, expected) in [("·", false, 1), ("✻", false, 1), ("·", true, 2), ("✻", false, 2)] {
+        terminal.feed_test_bytes(format!("\x1b[2;1H\x1b[2K{glyph} Thinking…").as_bytes());
+        if waits {
+            source.repaint_when_read();
+        }
+        source.update_at(&terminal, &worker, true, true, now);
+        assert!(worker.wait_until_idle(Duration::from_secs(5)));
+        let _ = source.poll();
+        assert!(source.is_settled(&terminal));
+        assert_eq!(repaints.load(Ordering::Acquire), expected);
+        now += CONVERSATION_MIN_BUILD_INTERVAL;
+    }
+
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
+
+#[test]
 fn ui_calls_never_block_and_close_or_drop_during_slow_build_returns_immediately() {
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();

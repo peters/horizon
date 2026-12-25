@@ -925,22 +925,36 @@ value of the panel.
    Result: Within two seconds the row shows **Working**. The badge of `Alpha`
    changes with it.
 
+   An idle window draws one frame each second, and the sign of work must stay for
+   400 ms. The usual time is thus between 0.5 and 1.5 seconds.
+
 4. Make the stand-in write the title and the screen of step 2 again. Send no hook
    event.
 
    Result: Within two seconds the row shows **Needs you**.
 
-5. Do step 3 again. Then send `PostToolUse` with the tool ID, and `Stop`.
+5. Move the `Claude` panel out of the view. Do not move the pointer in the window
+   during this step. Do this sequence ten times, each time with a new tool ID:
+   send `PreToolUse` and `PermissionRequest`, write the title and the screen of
+   step 2 immediately after them, wait 2.5 seconds, do step 3 for four seconds,
+   and send `PostToolUse`. In five of the sequences, turn the title each 100 ms
+   and not each second.
+
+   Result: In each sequence the row shows **Needs you** while the prompt is open,
+   and **Working** within two seconds after step 3 starts.
+
+6. Do step 2 and step 3 again. Then send `PostToolUse` with the tool ID, and
+   `Stop`.
 
    Result: The row shows **Working**, and then **Done**.
 
-6. If a real `Claude` with default permission prompts is available, start a turn
+7. If a real `Claude` with default permission prompts is available, start a turn
    that runs a `Bash` command of 20 seconds, and allow it in the terminal.
 
    Result: The row shows **Needs you** while the prompt is open. It shows
    **Working** within two seconds after the answer, while the command runs.
 
-7. With a paired away device, do step 2, and then step 3. Do not answer on the
+8. With a paired away device, do step 2, and then step 3. Do not answer on the
    away device.
 
    Result: The permission notice shows on the away device in step 2, and goes

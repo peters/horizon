@@ -2,6 +2,7 @@
 //! for building [`horizon_conversation::ConversationDocument`]s off the UI thread.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -59,6 +60,8 @@ pub(crate) struct PagedTailRequest {
     pub(crate) snapshot: GridSnapshot,
     pub(crate) reply_tx: Sender<SourceWorkerOutcome>,
     pub(crate) repaint: Option<RepaintHook>,
+    /// Whether the end of this read calls `repaint` also with an unchanged document.
+    pub(crate) repaint_unchanged: Arc<AtomicBool>,
 }
 
 pub(crate) struct BuildOutcome {
@@ -676,6 +679,8 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
             paged: Box::new(paged),
         })
         .is_ok();
+    // After the send: who asks later than this finds the result in the channel.
+    let should_repaint = req.repaint_unchanged.swap(false, Ordering::AcqRel) || should_repaint;
     finish_tail_delivery(caches, req.panel_id, delivered, built, should_repaint, req.repaint);
     true
 }

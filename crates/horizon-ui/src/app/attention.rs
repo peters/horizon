@@ -25,7 +25,7 @@ use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKin
 use crate::theme;
 
 pub(in crate::app) use self::brief_source::MirroredBrief;
-use self::screen::{observe_claude_title, reconcile_panel_screen};
+use self::screen::{observe_claude_title, read_panel_screen, reconcile_panel_screen, screen_read_hook};
 use self::worker::AttentionWorker;
 use super::HorizonApp;
 use super::panel_chrome::{ContextReadout, context_readouts};
@@ -667,6 +667,7 @@ impl HorizonApp {
         };
         let mut background_parses = 0usize;
         let mut needs_background_wake = false;
+        let mut read_retry = None;
         let mut repaint_hook = self.conversation_repaint_hook.clone();
 
         for panel in &mut self.board.panels {
@@ -687,22 +688,21 @@ impl HorizonApp {
             {
                 continue;
             }
+            let waits_for_permission = self.attention.states.waits_for_permission(&panel.local_id);
+            if waits_for_permission {
+                // A title that spins changes no document, and only a frame directly after the read finds it settled.
+                panel.conversation().repaint_when_read();
+            }
             let _ = panel.conversation_mut().poll();
             let title_working = title_shows_working_spinner(panel.kind, &panel.terminal_title);
             // The title of a working agent changes all the time. Only an open permission needs the screen then.
-            let reads_screen = !title_working || self.attention.states.waits_for_permission(&panel.local_id);
+            let reads_screen = !title_working || waits_for_permission;
             if panel.kind.conversation_agent_kind().is_some() && !panel.conversation_is_settled() && reads_screen {
-                if (background_due || title_wait) && background_parses < available {
-                    if !panel.conversation().has_repaint_hook() {
-                        let hook = repaint_hook.get_or_insert_with(|| {
-                            let repaint_ctx = ctx.clone();
-                            std::sync::Arc::new(move || repaint_ctx.request_repaint())
-                        });
-                        panel
-                            .conversation_mut()
-                            .set_repaint_hook(Some(std::sync::Arc::clone(hook)));
-                    }
-                    panel.update_conversation_at(&self.conversation_worker, true, true, now);
+                let retries = panel.conversation().next_rebuild_delay(now).is_some();
+                if (background_due || title_wait || retries) && background_parses < available {
+                    let hook = repaint_hook.get_or_insert_with(|| screen_read_hook(ctx));
+                    let retry = read_panel_screen(panel, &self.conversation_worker, hook, now);
+                    read_retry = read_retry.into_iter().chain(retry).min();
                     background_parses += 1;
                 } else {
                     needs_background_wake = true;
@@ -738,7 +738,11 @@ impl HorizonApp {
             ctx.request_repaint_after(remaining);
         }
         let states = &self.attention.states;
-        let waits = [states.early_stop_wait(now_millis), states.open_prompt_wait(now_millis)];
+        let waits = [
+            states.early_stop_wait(now_millis),
+            states.open_prompt_wait(now_millis),
+            read_retry,
+        ];
         if let Some(wait) = waits.into_iter().flatten().min() {
             ctx.request_repaint_after(wait);
         }
@@ -974,6 +978,8 @@ impl HorizonApp {
 
 #[cfg(test)]
 mod permission_tests;
+#[cfg(test)]
+mod prompt_wake_tests;
 #[cfg(test)]
 mod restart_tests;
 #[cfg(test)]

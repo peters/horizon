@@ -1,8 +1,11 @@
 //! What one panel shows now, given to the attention board.
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use horizon_core::{
-    AgentProcessLife, AgentStatus, AttentionBoard, Panel, PanelKind, TerminalStateObservation, active_permission,
-    derive_agent_state,
+    AgentProcessLife, AgentStatus, AttentionBoard, CONVERSATION_MIN_BUILD_INTERVAL, ConversationWorker, Panel,
+    PanelKind, RepaintHook, TerminalStateObservation, active_permission, derive_agent_state,
 };
 
 /// Gives the title of a Claude Code panel to the board, in every state of the
@@ -18,6 +21,28 @@ pub(super) fn observe_claude_title(states: &mut AttentionBoard, panel: &Panel, n
         lone_escape_at_millis,
         now_millis,
     )
+}
+
+pub(super) fn screen_read_hook(ctx: &egui::Context) -> RepaintHook {
+    let ctx = ctx.clone();
+    Arc::new(move || ctx.request_repaint())
+}
+
+/// Asks the worker for the screen of `panel`. Answers after which time to ask again, when the read could not start.
+pub(super) fn read_panel_screen(
+    panel: &mut Panel,
+    worker: &ConversationWorker,
+    hook: &RepaintHook,
+    now: Instant,
+) -> Option<Duration> {
+    if !panel.conversation().has_repaint_hook() {
+        panel.conversation_mut().set_repaint_hook(Some(Arc::clone(hook)));
+    }
+    panel.update_conversation_at(worker, true, true, now);
+    let delay = panel.conversation().next_rebuild_delay(now)?;
+    // No delay is left when the queue of the worker is full.
+    let full = delay.is_zero();
+    Some(if full { CONVERSATION_MIN_BUILD_INTERVAL } else { delay })
 }
 
 pub(super) fn reconcile_panel_screen(
