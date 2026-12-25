@@ -4907,8 +4907,10 @@ board for the run before and the run after.
   6. Delete the folder `/tmp/not-here`.
 
 - **CV-196** Check the report of a finished agent (`CONV-195`, `CONV-196`).
-  1. Run `cargo nextest run --locked -p horizon-conversation --test agent_reports --test program_notices --test wrapped_continuation`.
-     Result: all tests pass.
+  1. Run `cargo nextest run --locked -p horizon-conversation --test agent_reports --test agent_report_styled_space --test program_notices --test wrapped_continuation`.
+     Result: all tests pass. Then run
+     `cargo nextest run --locked -p horizon-core --lib agent_report_history`.
+     Result: the test passes.
   2. Run `cargo nextest run --locked -p horizon-sync-protocol --test conversation_agent_report`.
      Result: all tests pass.
   3. In an isolated test panel, start Claude Code. Ask it to start two teammate
@@ -4922,13 +4924,19 @@ board for the run before and the run after.
      the sentence.
   6. Open the same panel on an away desktop.
      Result: the two reports have the same text as on the home.
-  7. Ask Claude Code to start one more teammate agent, and stop that agent
+  7. Open the same panel on a client that reads the tool events of the wire
+     (`CONV-195`), for example a phone. Use the panel of step 3 with the real
+     output of Claude Code, not only the fixture, because a new version can
+     paint the row differently. Write down the version of Claude Code.
+     Result: the client gets one `Agent report` event for each of the two
+     agents. No report is a reply of the agent.
+  8. Ask Claude Code to start one more teammate agent, and stop that agent
      before it ends.
      Result: Conversation shows the row about the stopped agent as text.
 
 - **CV-310** Check the report of an ended agent on two or more rows
   (`CONV-310`).
-  1. Run `cargo nextest run --locked -p horizon-conversation --test agent_reports`.
+  1. Run `cargo nextest run --locked -p horizon-conversation --test agent_reports --test agent_report_styled_space`.
      Result: all tests pass.
   2. In an isolated test panel with 60 columns, print the file
      `crates/horizon-conversation/tests/fixtures/program-notices/claude-agent-reports.txt`

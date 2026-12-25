@@ -176,6 +176,7 @@ fn calls_of_another_form_stay_a_tool_run() {
         vec![call(AGENT_REPORT_TOOL_NAME, "@", &["Done."])],
         vec![call(AGENT_REPORT_TOOL_NAME, "tide", &["Done."])],
         vec![call(AGENT_REPORT_TOOL_NAME, "@tide pool", &["Done."])],
+        vec![call(AGENT_REPORT_TOOL_NAME, "@tide ", &["Done."])],
         vec![call(AGENT_REPORT_TOOL_NAME, "@tide", &["One.", "Two."])],
         vec![call(AGENT_REPORT_TOOL_NAME, "@tide", &["One.\n\nTwo."])],
     ] {

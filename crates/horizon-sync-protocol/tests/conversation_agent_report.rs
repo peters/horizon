@@ -2,7 +2,7 @@
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AGENT_REPORT_TOOL_NAME, AgentKind, Block, BlockBody, BlockId, ToolCall};
+use horizon_conversation::{AGENT_REPORT_TOOL_NAME, AgentKind, Block, BlockBody, BlockId, Node, ToolCall};
 use horizon_sync_protocol::{
     ConversationBlockKind, conversation_block_from_model, conversation_block_into_model, conversation_block_to_model,
 };
@@ -43,6 +43,32 @@ fn a_report_is_an_event_on_the_wire_and_comes_back_as_the_same_text() {
         assert_eq!(&conversation_block_to_model(pb).expect("model"), block);
         assert_eq!(&conversation_block_into_model(pb.clone()).expect("model"), block);
     }
+}
+
+/// The paint of the second renderer of Claude Code: the space is in the bold name.
+#[test]
+fn the_name_on_the_wire_has_no_space_when_the_program_paints_one() {
+    let rows = [
+        "\x1b[38;2;78;186;101m● \x1b[mTeammate \x1b[38;2;106;155;204;1m@buoy-reader \x1b[mfinished",
+        "  \x1b[38;2;168;168;168mAll buoys answer.\x1b[m",
+    ];
+    let mut lines = vec!["❯ Check the harbour.", ""];
+    lines.extend(rows);
+    let home = build(AgentKind::Claude, &TerminalLines::from_raw_lines(0, lines), None).blocks;
+    let wire = conversation_block_from_model(home.last().expect("a report"));
+    assert_eq!(wire.kind, ConversationBlockKind::ToolRun as i32, "{wire:#?}");
+    assert_eq!(wire.tool_calls[0].argument, "@buoy-reader");
+    assert_eq!(wire.tool_calls[0].preview, ["All buoys answer."]);
+
+    let away = conversation_block_into_model(wire).expect("model");
+    let BlockBody::Agent(nodes) = away.body else {
+        panic!("not agent text: {:#?}", away.body);
+    };
+    let [Node::Paragraph(runs)] = &nodes[..] else {
+        panic!("not one paragraph: {nodes:#?}");
+    };
+    let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(text, "Teammate @buoy-reader finished All buoys answer.");
 }
 
 #[test]

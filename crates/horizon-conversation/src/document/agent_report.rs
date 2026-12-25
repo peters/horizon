@@ -78,13 +78,15 @@ pub fn agent_report_from_tool_calls(calls: &[ToolCall]) -> Option<BlockBody> {
     );
     mark(&mut nodes);
     let body = BlockBody::Agent(nodes);
-    agent_report_tool_call(&body).is_some().then_some(body)
+    let made = agent_report_tool_call(&body)?;
+    (made.argument == call.argument).then_some(body)
 }
 
 /// Read the name of the agent and the text of its report, each as one row.
 ///
 /// A narrow terminal divides them: a long name has a part per row, and the
-/// reader shows a report of more than one row as preformatted text.
+/// reader shows a report of more than one row as preformatted text. The space
+/// after the name can have the style of the name and is not a part of it.
 fn name_and_text(nodes: &[Node]) -> Option<(String, String)> {
     let (runs, rows) = match nodes {
         [Node::Paragraph(runs)] => (runs, ""),
@@ -103,6 +105,7 @@ fn name_and_text(nodes: &[Node]) -> Option<(String, String)> {
     let mut name = String::new();
     while let [part, after @ ..] = rest
         && part.style == InlineStyle::BOLD
+        && !name.ends_with(' ')
     {
         name.push_str(&part.text);
         rest = match after {
@@ -110,6 +113,7 @@ fn name_and_text(nodes: &[Node]) -> Option<(String, String)> {
             _ => after,
         };
     }
+    let name = name.trim_end_matches(' ');
     let is_name =
         name.len() > 1 && name.starts_with('@') && !name.contains(|c: char| c.is_whitespace() || c.is_control());
     if !is_name || !rest.first()?.style.is_empty() {
@@ -121,7 +125,7 @@ fn name_and_text(nodes: &[Node]) -> Option<(String, String)> {
         return None;
     }
     let text: Vec<&str> = text.split_whitespace().chain(rows.split_whitespace()).collect();
-    Some((name, text.join(" ")))
+    Some((name.to_owned(), text.join(" ")))
 }
 
 /// Write the runs with the marks that the reader of agent text reads.
@@ -148,4 +152,42 @@ fn marked_text(runs: &[Inline]) -> String {
         out.extend(marks.iter().rev().filter(|mark| mark.0).map(|mark| mark.1));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the document decides here. The reader has its own test of the same
+    /// space, so each of the two places needs its own rule.
+    fn event_name(bold: &[&str], words: &str) -> Option<String> {
+        let inline = |text: &str, style| Inline {
+            text: text.to_owned(),
+            style,
+            link: None,
+        };
+        let mut runs = vec![inline(FIRST_WORD, InlineStyle::NONE)];
+        runs.extend(bold.iter().map(|part| inline(part, InlineStyle::BOLD)));
+        runs.push(inline(words, InlineStyle::NONE));
+        let mut nodes = vec![Node::Paragraph(runs)];
+        mark(&mut nodes);
+        agent_report_tool_call(&BlockBody::Agent(nodes)).map(|call| call.argument)
+    }
+
+    #[test]
+    fn the_document_accepts_the_space_after_the_name_in_the_style_of_the_name() {
+        let name = Some("@buoy-reader".to_owned());
+        assert_eq!(event_name(&["@buoy-reader"], " finished"), name);
+        assert_eq!(event_name(&["@buoy-reader "], "finished"), name);
+        assert_eq!(event_name(&["@buoy-", "reader "], "finished"), name);
+        for bold in [
+            &["@buoy reader "][..],
+            &["@buoy ", "reader "],
+            &[" @buoy-reader "],
+            &["@buoy-reader\u{a0}"],
+            &["@ "],
+        ] {
+            assert_eq!(event_name(bold, "finished"), None, "{bold:?}");
+        }
+    }
 }
