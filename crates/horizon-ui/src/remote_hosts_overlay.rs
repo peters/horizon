@@ -249,6 +249,17 @@ impl RemoteHostsOverlay {
         self.notice = Some((text.into(), Instant::now()));
     }
 
+    /// Keeps the current notice on the screen for longer than a test runs, so
+    /// a slow frame of a busy computer does not end it.
+    #[cfg(test)]
+    pub(crate) fn hold_notice(&mut self) {
+        const LONGER_THAN_A_TEST: Duration = Duration::from_secs(3_600);
+
+        if let Some((_, shown_at)) = self.notice.as_mut() {
+            *shown_at += LONGER_THAN_A_TEST;
+        }
+    }
+
     fn current_notice(&mut self) -> Option<&str> {
         if self
             .notice

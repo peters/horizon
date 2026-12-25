@@ -736,6 +736,7 @@ fn pinning_and_removing_tailscale_host_from_overlay_updates_machines_json_and_no
     override_conn.user = Some("ops".into());
     app.pin_registered_machine_async(&ctx, &ts_host, override_conn);
     app.settle_browser_host_io();
+    app.remote_hosts_overlay.as_mut().expect("open overlay").hold_notice();
 
     let stored = horizon_core::machines_file::load_registered_machines(&machines_path).expect("load machines.json");
     assert_eq!(stored.len(), 1);
@@ -764,6 +765,7 @@ fn pinning_and_removing_tailscale_host_from_overlay_updates_machines_json_and_no
     // Unpinning removes ts-box from machines.json off-thread and refreshes the catalog.
     app.remove_registered_machine_async(&ctx, "ts-box".into());
     app.settle_browser_host_io();
+    app.remote_hosts_overlay.as_mut().expect("open overlay").hold_notice();
     let remaining = horizon_core::machines_file::load_registered_machines(&machines_path).expect("reload");
     assert_eq!(remaining.len(), 0);
     assert!(
