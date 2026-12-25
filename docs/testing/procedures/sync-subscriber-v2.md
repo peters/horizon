@@ -110,11 +110,14 @@ They cover result recovery for the input path in `RIG-08` (SYNC-21 through SYNC-
 
    ```sh
    cargo test --locked -p horizon-hub --test input_results
+   cargo test --locked -p horizon-hub --lib outbound::tests::results
    ```
 
-   Result: The hub has 200 confirmed results and one result without a receipt.
+   Result: The first command runs two tests, and the second command runs one test.
+   The hub has 200 confirmed results and one result without a receipt.
    The new connection gets the one result first and then the confirmed results in batches of 64.
    A new result goes out before the next batch of confirmed results.
+   Each result arrives with its own outcome and detail, also after two cuts and with a full control queue.
 
 5. Run the separate-hub compatibility test for SYNC-53.
 
