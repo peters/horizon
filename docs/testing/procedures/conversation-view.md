@@ -4899,6 +4899,22 @@ board for the run before and the run after.
      Result: the `Bash` call shows `cd $(git rev-parse --show-toplevel)` and
      also `cargo test --workspace`. The `Measure` call, which has a name that
      Horizon does not know, is a tool call with its result.
+- **CV-318** Check a wrapped argument and a bold call in a reply (`CONV-318`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_marker_paint`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture crates/horizon-conversation/tests/fixtures/claude-2-1-358-call-arguments-60-columns.txt`.
+     Scroll to the start of the conversation.
+  3. Click the tool row below `I write the notes.`.
+     Result: the argument starts with `cat > notes.txt` and ends with
+     `ls notes.txt`. It also has `Lake path, 7 km` and `Ridge way (south)`.
+  4. Click the tool row below `I save a note with brackets.`.
+     Result: the argument ends with `(red or blue) before the summer"`.
+     Click the tool row below `I count in the plan.`.
+     Result: the argument ends with `path: "/home/demo/garden"`.
+  5. Look at the replies to `[sayblank]`, `[boldblank]` and `[boldcall]`.
+     Result: each reply starts with `build_order`. There is no tool row below
+     these three prompts.
 - **CV-317** Check an expanded call of an MCP tool (`CONV-317`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_marker_paint`.
      Result: all tests pass.

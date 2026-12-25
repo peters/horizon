@@ -241,3 +241,12 @@ with colors, in verbose mode, at 60 and at 100 columns. The start screen is not
 in the files. A local test server gave the replies, and a small local MCP server
 with the name `demo` gave the results. The first five prompts have calls. The
 last four prompts have replies with the same words as a call. See `CONV-317`.
+
+## Claude Code 2.1.358 call arguments
+
+The `claude-2-1-358-call-arguments-*.txt` files are screens of Claude Code
+2.1.358 with colors, in verbose mode, at 60 and at 100 columns. The start screen
+is not in the files. A local test server gave the replies, and all names and
+addresses are synthetic. The first five prompts have calls with an argument of
+some rows. The last three prompts have replies that start with a name and a
+bracket. See `CONV-318`.

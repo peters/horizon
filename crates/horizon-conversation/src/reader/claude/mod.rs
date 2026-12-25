@@ -4,6 +4,7 @@ mod activity_row;
 pub(super) mod agent_report;
 mod answered_plan;
 mod blank_marker;
+mod call_rows;
 mod collapsed_row;
 mod continued;
 mod earlier_form;
@@ -21,7 +22,7 @@ mod tool_paint;
 mod waiting_row;
 
 pub(crate) use marker::{detect_marker, is_tool_call_row};
-use marker::{detect_marker_at, is_call_row, settle_call_marker};
+use marker::{detect_marker_at, settle_call_marker};
 
 use std::ops::Range;
 
@@ -349,8 +350,7 @@ struct ClaudeParserState {
     block_count: usize,
     active: Option<ActiveBlock>,
     active_start_line: u64,
-    /// Line of the last `Name(...)` row. Only such a call has argument rows.
-    call_line: Option<u64>,
+    call_rows: call_rows::CallRows,
     latest_status: Option<RawStatus>,
     latest_status_idx: Option<usize>,
     saw_marker: bool,
@@ -377,7 +377,7 @@ impl ClaudeParserState {
             block_count: 0,
             active: None,
             active_start_line: window_base,
-            call_line: None,
+            call_rows: call_rows::CallRows::default(),
             latest_status: None,
             latest_status_idx: None,
             saw_marker: false,
@@ -582,7 +582,7 @@ impl ClaudeParserState {
                 self.active = Some(prose(false, &text));
             }
             ClaudeMarker::Tool { name, arg, closed } => {
-                self.call_line = is_call_row(&ctx.plain_slice[idx]).then_some(line_no);
+                self.call_rows.start(&ctx.plain_slice[idx], terminal_line, line_no);
                 self.active = Some(ActiveBlock::Tool { name, arg, closed });
             }
             ClaudeMarker::Result {
@@ -659,8 +659,8 @@ impl ClaudeParserState {
         }
 
         if let Some(block) = self.active.as_mut() {
-            if self.call_line == Some(self.active_start_line) {
-                block.reopen_call(plain);
+            if self.call_rows.contain(plain, self.active_start_line) {
+                block.reopen_call();
             }
             if let Some(sink) = on_answer.as_deref_mut() {
                 let mut forward = |text: &str, quoted: bool| {
@@ -699,6 +699,7 @@ impl ClaudeParserState {
         let plain = &ctx.plain_slice[idx];
         let in_fence = self.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
         if plain.is_empty() {
+            self.call_rows.end_wrapped_rows();
             if let Some(block) = self.active.as_mut() {
                 block.append_blank();
             }
@@ -761,7 +762,7 @@ impl ClaudeParserState {
             return;
         }
         let marker = detected.or_else(|| {
-            if Some(idx) == blank_marker_idx {
+            if Some(idx) == blank_marker_idx && !self.call_rows.contain(plain, self.active_start_line) {
                 detect_blank_marker(plain, self.active.as_ref(), ctx.painted)
             } else {
                 None

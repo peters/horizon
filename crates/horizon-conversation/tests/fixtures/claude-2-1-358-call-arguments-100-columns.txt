@@ -1,0 +1,110 @@
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [heredoc][39m
+
+[38;2;255;255;255m[49m●[39m I write the notes.
+
+[38;2;78;186;101m●[39m [1mBash[0m(cat > notes.txt <<'EOF'
+      Pine loop (north)
+
+      Lake path, 7 km
+
+
+      Ridge way (south)
+      EOF
+
+      ls notes.txt)
+[38;2;168;168;168m [39m [38;2;168;168;168m⎿[39m [38;2;168;168;168m [39mnotes.txt
+[38;2;168;168;168m  ⎿  (file diff unavailable for this command)[39m
+
+[38;2;255;255;255m●[39m The notes are written.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mChurned for 0s · done 4:25 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [script][39m
+
+[38;2;255;255;255m[49m●[39m I run a script.
+
+[38;2;78;186;101m●[39m [1mBash[0m(python3 - <<'PY'
+      for name in ('pine', 'lake'):
+          print(name)
+
+          if name == 'pine':
+              print('first (north)')
+
+      print('Mark each bench (see the map of the north side for this) and each bridge on the way
+      (see the list) and each sign')
+      PY
+      echo $(date +%Y))
+[38;2;168;168;168m [39m [38;2;168;168;168m⎿[39m [38;2;168;168;168m [39mpine
+     first (north)
+     lake
+     Mark each bench (see the map of the north side for this) and each bridge on the way (see
+     the list) and each sign
+     2026
+
+[38;2;255;255;255m●[39m The script is done.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCogitated[39m [38;2;168;168;168mfor[39m [38;2;168;168;168m0s[39m [38;2;168;168;168m·[39m [38;2;168;168;168mdone[39m [38;2;168;168;168m4:25[39m [38;2;168;168;168mAM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [paren][39m
+
+[38;2;255;255;255m[49m●[39m I save a note with brackets.
+
+[38;2;78;186;101m●[39m [1mdemo - save_trail (MCP)[0m(region: "north", note: "Mark each bench (see the map of the north side for
+  this) and each bridge on the way (see the list) and write down which of them need paint (red or
+  blue) before the summer")
+[38;2;168;168;168m  ⎿  [39mPine loop, 4 km
+     Lake path, 7 km
+     Ridge way, 12 km
+
+[38;2;255;255;255m●[39m The note is saved.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mWorked for 0s · done 4:25 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [code][39m
+
+[38;2;255;255;255m[49m●[39m I count in the plan.
+
+[38;2;255;107;128m●[39m [1mSearch[0m(pattern: "Mark each bench (see the map of the north side for this) and each bridge on the
+  way (see the list) and write down which of them need paint", path: "/home/demo/garden")
+[38;2;168;168;168m  ⎿  [38;2;255;107;128mError: No such tool available: Grep. Grep is not available in this session — search file [39m
+     [38;2;255;107;128mcontents with `grep` via the Bash tool instead.[39m
+
+[38;2;255;255;255m●[39m The count is ready.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mChurned for 0s · done 4:25 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [fetch][39m
+
+[38;2;255;255;255m[49m●[39m I read a page.
+
+[38;2;255;107;128m●[39m [1mFetch[0m(url: "https://trails.invalid/a/long/path/to/the/map(north)/and/each/bridge(south)/and/each/s
+       ign/of/the/summer", prompt: "List each bench (see the map of the north side for this) and
+       each bridge on the way (see the list)")
+[38;2;168;168;168m  ⎿  [38;2;255;107;128mError: getaddrinfo ENOTFOUND trails.invalid[39m
+
+[38;2;255;255;255m●[39m The page is not there.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mSautéed for 0s · done 4:25 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [sayblank][39m
+
+[38;2;255;255;255m[49m●[39m build_order(beds)
+  now returns the total.
+
+  The rest is the same.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCooked for 0s · done 4:25 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [boldblank][39m
+
+[38;2;255;255;255m[49m●[39m [1mbuild_order[0m(beds)
+
+  The rest is the same.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCrunched for 0s · done 4:25 AM[39m
+
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [boldcall][39m
+
+[38;2;255;255;255m[49m●[39m [1mbuild_order[0m(items) now returns the total.
+
+[38;2;168;168;168m✻[39m [38;2;168;168;168mCooked for 0s · done 4:25 AM[39m

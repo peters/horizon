@@ -58,10 +58,6 @@ pub(crate) enum ActiveBlock {
     },
 }
 
-/// Spaces before each next row of the argument in `Name(...)`. The text of a
-/// result has five.
-const ARGUMENT_INDENT: &str = "      ";
-
 impl ActiveBlock {
     #[must_use]
     pub const fn is_result(&self) -> bool {
@@ -181,12 +177,11 @@ impl ActiveBlock {
         )
     }
 
-    /// Open a call again when `row` is one more row of its argument (CONV-232).
+    /// Open a closed call again for one more row of its argument (CONV-232).
     /// The `)` at the end of the row before it is then part of the argument.
-    pub(super) fn reopen_call(&mut self, row: &str) {
+    pub(super) fn reopen_call(&mut self) {
         if let Self::Tool { arg, closed, .. } = self
             && *closed
-            && row.starts_with(ARGUMENT_INDENT)
         {
             if arg.len() < ReaderLimits::MAX_TEXT_BYTES {
                 arg.push(')');
