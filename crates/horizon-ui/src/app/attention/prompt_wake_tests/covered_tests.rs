@@ -10,9 +10,8 @@ const MENU: &str = include_str!("screens/menu.txt");
 const TRANSCRIPT_VIEW: &str = include_str!("screens/transcript-view.txt");
 const REFUSED: &str = include_str!("screens/refused.txt");
 const SMALLEST_MENU: &str = include_str!("screens/smallest-menu.txt");
-const DRAFT_BELOW_THE_MENU: &str = "● Bash(make tide)\n  ⎿  Waiting…\n\n────────────────────\n Bash command\n\n make tide\n\n \
-    Do you want to proceed?\n   1. Yes\n   2. No\n\n  Send or clear your message to answer · ctrl+s to stash\n\
-    ────────────────────\n❯\u{a0}half a sentence\n────────────────────\n  ⏸ manual mode on\n";
+const DRAFT_FIELD: &str = "  Send or clear your message to answer · ctrl+s to stash\n\n────────────────────\n\
+    ❯\u{a0}half a sentence\n────────────────────\n  ⏸ manual mode on\n";
 
 /// The rows and columns of the panel when the screens were recorded.
 const RECORDED: (u16, u16) = (30, 113);
@@ -105,7 +104,10 @@ fn a_screen_that_covers_an_open_prompt_keeps_it() {
 
 #[test]
 fn a_draft_that_returns_below_an_open_menu_does_not_close_the_prompt() {
-    assert!(stays_open_below(RECORDED, DRAFT_BELOW_THE_MENU));
+    let menu = MENU.replace(" ❯ 1. Yes", "   1. Yes");
+    let draft = menu.replace(" tab to amend · esc to cancel\n", DRAFT_FIELD);
+    assert!(menu != MENU && draft != menu);
+    assert!(stays_open_below(RECORDED, &draft));
 }
 
 #[test]

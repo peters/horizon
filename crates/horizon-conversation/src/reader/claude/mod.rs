@@ -36,8 +36,8 @@ use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8
 use crate::reader::layout::{AnswerLine, CodeStyle, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
 use crate::reader::live_status::{claude_live_status_span, has_claude_interrupt_footer};
 use crate::reader::permission::{
-    extract_trailing_permission_with_claude_positions, is_prompt_option_line_in_list, permission_tail_lookback_start,
-    strip_embedded_prompt_menus,
+    extract_trailing_permission_with_claude_positions, is_prompt_option_line_in_list, menu_above_draft,
+    permission_tail_lookback_start, strip_embedded_prompt_menus,
 };
 use crate::reader::program_notices::{
     background_notice_tool_name, is_claude_background_notice_pending_at_tail, is_claude_collapsed_thinking_line,
@@ -251,7 +251,7 @@ fn detect_claude_trailing_card(
     {
         return ClaudeTrailingCard {
             question: None,
-            permission: None,
+            permission: menu_above_draft(terminal_slice, plain_slice),
         };
     }
     let raw_question = extract_trailing_question(terminal_slice, plain_slice);

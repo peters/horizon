@@ -129,6 +129,30 @@ device could not see that another request was open.
     To see the menu, Horizon reads the screen also after the screen closed the
     prompt. New output starts such a read, and a quiet panel has none. A hook event
     that ends the request ends this rule. A menu in a late read then changes nothing.
+11. **A menu above a message field with text is an open prompt without choices.**
+    When its message field holds text, Claude Code draws the field below the menu,
+    and the field has the keyboard. The program then writes `Send or clear your
+    message to answer` below the choices. In this state the key `1` goes into the
+    text and does not answer.
+
+    The reader gives the same prompt as for the menu without a draft: the same
+    kind, title, target and command, but no choices. The ID thus does not change
+    when the draft comes or goes. The card shows, and it has no buttons for the
+    choices. **Allow** and **Deny** in other places, and on an away device, send no
+    key. The reason tells the person to send or clear the text first. Horizon does
+    not clear, send or stash the text of a person by itself.
+
+    The words of the program can also stand in an answer. The reader thus accepts
+    the layout only when all these conditions are true:
+    - The words are the last text above the message field.
+    - The rows above them are a full permission form below its upper rule.
+    - The title of the form is a question for permission.
+
+    **Stop** keeps the key that it had in this state (`Ctrl+C`). Measured with
+    Claude Code 2.1.358, this key closes the prompt, refuses the command and keeps
+    the text in the message field (2 of 2). The program sends no hook event and
+    does not change its title. Thus only the screen shows that the prompt closed,
+    and the prompt ends when a read finds the message field without the menu.
 
 Limits:
 
@@ -170,9 +194,9 @@ Limits:
 - When the program shows its input field in a form that Horizon does not know,
   for example in a very small panel, a refused prompt keeps **Needs you** until
   the next hook event. A late end is better than the loss of an open request.
-- When a draft is on the screen from before the request, Horizon does not read the
-  menu above it. **Needs you** then stays after an approval or a refusal, until the
-  next hook event.
+- Horizon knows the menu above a draft only for a command prompt of Claude Code. A
+  file edit prompt or a question above a draft was not recorded. When the reader
+  does not know the layout, **Needs you** stays until the next hook event.
 - When a prompt closed too early and its menu returns, a notice that a person put
   away shows again. An answer to the first ID that is on its way gets
   `PromptStale`, and the person must answer again. One notice too many is better
@@ -190,6 +214,7 @@ Run these commands:
 
 ```sh
 cargo nextest run -p horizon-core approved_permission covered_prompt free_field permission_decision
+cargo nextest run -p horizon-conversation --test claude_draft_menu
 cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_decision local_permission a_quiet_window a_home_without_a_window
 cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_document answer_input a_wheel_that_sends
 ```
@@ -219,6 +244,13 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | Nobody answers: an old screen, a screen without the menu, or a title that spins at the menu | **Needs you** stays, with the same ID. | `a_prompt_that_nobody_answered_stays_open` |
 | One read of work between two reads of the menu | **Needs you** stays, with the same ID. | `one_read_of_work_between_two_reads_of_the_prompt_does_not_close_it` |
 | The full transcript, a panel that is too small, a draft below the menu, an empty screen or a menu that is not painted covers the open prompt for 10 seconds | **Needs you** stays, with the same ID. | `a_screen_that_covers_an_open_prompt_keeps_it`, `a_view_over_an_open_prompt_does_not_close_it`, `a_draft_that_returns_below_an_open_menu_does_not_close_the_prompt`, `a_draft_below_an_open_menu_is_not_a_free_field` |
+| A menu shows above a message field with text | An open prompt with the same kind, title, target and command, and no choices. No row of it is in the conversation. | `a_menu_above_a_draft_is_an_open_prompt_without_options`, `a_draft_changes_nothing_but_the_options_of_the_prompt`, `the_conversation_keeps_no_row_of_the_menu_above_a_draft`, `a_narrow_panel_wraps_the_hint` |
+| An answer has the words of the program, a numbered list, or both, above the field | No prompt. | `a_part_of_the_layout_above_a_field_is_no_prompt` |
+| The layout has no message field below it | A prompt without choices. | `the_layout_without_a_field_has_no_options` |
+| The draft comes and goes while the prompt is open | The ID does not change. | `a_draft_below_the_menu_does_not_change_the_prompt` |
+| Horizon saw the request only with a draft, and the program then shows a free field | The prompt ends. | `a_request_that_only_a_draft_screen_showed_closes_with_the_field` |
+| **Allow** or **Deny** while a draft has the keyboard | No key, and the reason about the text in the field. | `sync_decision_sends_no_key_into_a_draft_below_the_menu`, `local_permission_buttons_send_no_key_into_a_draft_below_the_menu` |
+| **Stop** while a draft has the keyboard | `Ctrl+C`, as before. The end of the prompt after it comes only from the screen, as in the next row. No test does the two together. | `stop_keeps_its_key_when_a_draft_has_the_keyboard` |
 | The person refuses the request, with and without a draft in the field | **Idle** within 1 second of the test clock. | `a_refused_prompt_closes_within_a_second`, `a_field_below_the_transcript_is_free` |
 | The full transcript covers the approved command | **Working** stays. | `a_view_over_the_approved_command_keeps_working` |
 | The same menu returns after the screen closed the prompt | **Needs you**, with a new ID. An earlier input does not close it again. | `a_menu_that_returns_after_a_close_is_a_new_prompt`, `a_menu_that_returns_after_a_close_needs_the_person_within_one_read` |
@@ -237,7 +269,7 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | The program sends a late notification about the open request | The same ID. | `a_notice_about_an_open_prompt_keeps_its_id` |
 | A question is open | The screen does not end it. | `a_question_does_not_follow_the_screen` |
 | An answer to a menu that another menu replaced | No key, and a refusal with the reason. | `sync_decision_never_answers_another_menu_than_the_published_one` |
-| An answer comes while the full transcript, a panel that is too small or a draft covers the open prompt | No key. The reason does not say that the prompt closed. | `sync_decision_never_says_closed_while_another_view_covers_the_prompt`, `local_permission_buttons_never_say_closed_while_another_view_covers_the_prompt` |
+| An answer comes while the full transcript or a panel that is too small covers the open prompt | No key. The reason does not say that the prompt closed. | `sync_decision_never_says_closed_while_another_view_covers_the_prompt`, `local_permission_buttons_never_say_closed_while_another_view_covers_the_prompt` |
 | An answer comes after the end of the prompt, also while the approved command runs | No key. The reason says that the prompt is no longer open. | `sync_decision_says_closed_while_the_approved_command_runs`, `sync_decision_without_an_open_permission_prompt_sends_no_key`, `a_prompt_of_an_agent_that_ended_is_closed` |
 | A real terminal with a stand-in agent that repaints all the time | The published panel is **Working** without a prompt. When the same menu returns without a hook event, it has a new ID. | `sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_a_new_id` |
 

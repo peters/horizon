@@ -20,6 +20,9 @@ pub const PERMISSION_PROMPT_CLOSED: &str = "the permission prompt is no longer o
 /// Another view can cover an open prompt, and a small panel can cut it. The home then does not say that it closed.
 pub const PERMISSION_PROMPT_OUT_OF_VIEW: &str =
     "the terminal does not show the permission prompt now; choose in the terminal";
+/// The message field has the keyboard, so a digit goes into the text of the person.
+pub const PERMISSION_BELOW_DRAFT: &str =
+    "the message field holds text. Send or clear the text in the message field first";
 pub const PERMISSION_NEEDS_TERMINAL: &str =
     "this prompt has no option that allows only this request; choose in the terminal";
 
@@ -53,6 +56,8 @@ pub(crate) struct LiveAgentScreen {
     pub(crate) field: AgentInputField,
     /// The agent waits for a message, with no open menu.
     field_is_free: bool,
+    /// The message field below the open prompt has the keyboard.
+    draft_has_keys: bool,
 }
 
 impl LiveAgentScreen {
@@ -73,11 +78,16 @@ impl LiveAgentScreen {
             )
         };
         let state = derive_agent_state(document.as_ref(), terminal.process_life(), is_alternate_screen);
+        let prompt = document
+            .as_ref()
+            .and_then(|document| document.permission_prompt.as_ref());
+        let draft_has_keys = prompt.is_some_and(|prompt| draft_has_the_keys(kind, prompt, &field));
         Self {
             document,
             state,
             field,
             field_is_free,
+            draft_has_keys,
         }
     }
 
@@ -87,7 +97,11 @@ impl LiveAgentScreen {
             _ => None,
         };
         let shown = prompt.filter(|prompt| menu.is_none_or(|menu| menu == permission_menu(prompt)));
-        permission_key(shown.ok_or_else(|| self.missing_prompt())?, decision)
+        let shown = shown.ok_or_else(|| self.missing_prompt())?;
+        if self.draft_has_keys {
+            return Err(PERMISSION_BELOW_DRAFT);
+        }
+        permission_key(shown, decision)
     }
 
     /// Why no key goes to a prompt that the screen does not show. A screen without it is no proof that it closed.
@@ -102,6 +116,17 @@ impl LiveAgentScreen {
             _ => PERMISSION_PROMPT_OUT_OF_VIEW,
         }
     }
+}
+
+/// Whether the message field of Claude Code is open below the menu of `prompt`. The field then has the keyboard.
+pub(super) fn draft_has_the_keys(kind: AgentKind, prompt: &PermissionPrompt, field: &AgentInputField) -> bool {
+    kind == AgentKind::Claude
+        && prompt.options.is_empty()
+        && !matches!(
+            prompt.kind,
+            PermissionPromptKind::AgentOverlay | PermissionPromptKind::Unknown
+        )
+        && *field != AgentInputField::Unavailable
 }
 
 /// Tells two permission menus apart by what they ask. The width of the terminal changes only the line breaks, so

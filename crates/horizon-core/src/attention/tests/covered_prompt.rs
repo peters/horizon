@@ -7,6 +7,7 @@ use super::approved_permission::{
 };
 use crate::PanelAgentState;
 use crate::agent_work::TurnLedger;
+use horizon_conversation::{PermissionPrompt, PermissionPromptForm, PermissionPromptKind};
 
 /// A screen that the reader takes for an idle agent, with or without a free input field.
 fn idle_screen(board: &mut AttentionBoard, ledger: &TurnLedger, shows_free_field: bool, at: i64) {
@@ -244,4 +245,58 @@ fn a_menu_that_returns_after_a_restart_of_horizon_needs_the_person() {
     tick(&mut board, &ledger, permission_open(), 4_000);
     assert_eq!(board.state("p"), Attention::NeedsYou);
     assert_ne!(prompt_id(&board), first);
+}
+
+/// The menu above a message field with text has no options in the document.
+fn permission_above_a_draft() -> TerminalStateObservation {
+    observation(PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown), false)
+}
+
+#[test]
+fn a_request_that_only_a_draft_screen_showed_closes_with_the_field() {
+    let (mut board, ledger) = one_request();
+    tick(&mut board, &ledger, permission_above_a_draft(), 200);
+    assert_eq!(board.state("p"), Attention::NeedsYou);
+    for at in [1_000, 1_500, 2_000] {
+        idle_screen(&mut board, &ledger, true, at);
+    }
+    assert_eq!(board.state("p"), Attention::Idle);
+}
+
+#[test]
+fn a_menu_that_the_reader_does_not_know_closes_nothing() {
+    let (mut board, ledger) = one_request();
+    let unknown = PermissionPrompt {
+        kind: PermissionPromptKind::Unknown,
+        ..menu("make tide")
+    };
+    show(
+        &mut board,
+        &ledger,
+        permission_above_a_draft(),
+        read(200, None),
+        Some(&unknown),
+        200,
+    );
+    for at in [1_000, 1_500, 2_000] {
+        idle_screen(&mut board, &ledger, true, at);
+    }
+    assert_eq!(board.state("p"), Attention::NeedsYou);
+}
+
+#[test]
+fn a_draft_below_the_menu_does_not_change_the_prompt() {
+    let (mut board, ledger) = one_request();
+    tick(&mut board, &ledger, permission_open(), 200);
+    let first = prompt_id(&board);
+    for at in (1_000..70_000).step_by(500) {
+        tick_after_input(&mut board, &ledger, permission_above_a_draft(), at);
+        assert_eq!(
+            (board.state("p"), prompt_id(&board)),
+            (Attention::NeedsYou, first.clone()),
+            "{at}"
+        );
+    }
+    tick_after_input(&mut board, &ledger, permission_open(), 70_000);
+    assert_eq!(prompt_id(&board), first);
 }

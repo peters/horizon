@@ -1376,6 +1376,13 @@ until validated.
   that digit or that text, the same as for the question cards of the other
   agents. The card never approves an action. Inspect the original rows in
   **Terminal**.
+- **Permission menu above a message field with text.** The words of the Claude Code
+  layout can stand in terminal output. The reader accepts them only directly above
+  the live message field and below a complete permission form. Output that imitates
+  all of this can show a card without choices. The prompt has no options, so no
+  digit and no `Esc` goes out for **Allow** or **Deny**, and Horizon does not change
+  the text in the field. See
+  [the ADR](../../architecture/permission-prompt-close.md).
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, environment, agent description, diff,
   structured fields, plan Markdown, path, title, option labels) is untrusted

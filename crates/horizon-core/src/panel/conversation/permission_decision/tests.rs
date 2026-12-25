@@ -1,5 +1,6 @@
-use horizon_conversation::PermissionPromptOption;
+use horizon_conversation::{ComposerAction, PermissionPromptForm, PermissionPromptOption, TerminalWritePlan};
 
+use super::super::{ComposerWriteOutcome, plan_composer_action_with_context};
 use super::*;
 use crate::{AgentProcessLife, Terminal};
 
@@ -238,6 +239,48 @@ fn permission_allow_accepts_only_a_digit_as_its_key() {
     );
 }
 
+/// What **Stop** writes for the prompt of `kind` above `field`.
+fn stop(agent: AgentKind, prompt: &PermissionPrompt, field: &AgentInputField) -> ComposerWriteOutcome {
+    let state = PanelAgentState::PermissionOpen(PermissionPromptForm::from_prompt(prompt));
+    plan_composer_action_with_context(
+        &ComposerAction::Interrupt,
+        agent,
+        state,
+        Some(prompt),
+        true,
+        field,
+        false,
+    )
+}
+
+#[test]
+fn stop_keeps_its_key_when_a_draft_has_the_keyboard() {
+    let writes = |bytes: &[u8]| {
+        ComposerWriteOutcome::Write(TerminalWritePlan {
+            initial: bytes.to_vec(),
+            follow_up: None,
+        })
+    };
+    let draft = AgentInputField::NonEmpty {
+        text: "half a sentence".into(),
+        line_count: 1,
+    };
+    let (open, above_draft) = (
+        prompt(PermissionPromptKind::Command, &["Yes", "No"]),
+        prompt(PermissionPromptKind::Command, &[]),
+    );
+    let unknown = prompt(PermissionPromptKind::Unknown, &[]);
+    assert_eq!(stop(AgentKind::Claude, &above_draft, &draft), writes(b"\x03"));
+    for (agent, prompt, field) in [
+        (AgentKind::Claude, &open, &AgentInputField::Unavailable),
+        (AgentKind::Claude, &above_draft, &AgentInputField::Unavailable),
+        (AgentKind::Claude, &unknown, &draft),
+        (AgentKind::Codex, &above_draft, &draft),
+    ] {
+        assert_eq!(stop(agent, prompt, field), writes(b"\x1b"), "{agent:?} {field:?}");
+    }
+}
+
 #[test]
 fn a_prompt_of_an_agent_that_ended_is_closed() {
     let live = |state| LiveAgentScreen {
@@ -245,6 +288,7 @@ fn a_prompt_of_an_agent_that_ended_is_closed() {
         state,
         field: AgentInputField::Unavailable,
         field_is_free: false,
+        draft_has_keys: false,
     };
     for decision in [PermissionDecision::Allow, PermissionDecision::Deny] {
         assert_eq!(

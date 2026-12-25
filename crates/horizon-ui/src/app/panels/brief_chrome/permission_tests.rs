@@ -126,7 +126,7 @@ fn local_permission_buttons_send_no_key_after_the_prompt_closed() {
 
 #[test]
 fn local_permission_buttons_never_say_closed_while_another_view_covers_the_prompt() {
-    for screen in [TRANSCRIPT_VIEW, CUT_MENU, DRAFT_BELOW_MENU] {
+    for screen in [TRANSCRIPT_VIEW, CUT_MENU] {
         for decision in [SyncPromptDecision::Approve, SyncPromptDecision::Reject] {
             let (keys, notice) = click(PanelKind::Claude, screen, decision, 1);
             assert_eq!(keys, END, "{screen}");
@@ -135,6 +135,19 @@ fn local_permission_buttons_never_say_closed_while_another_view_covers_the_promp
                 Some("No key was sent: the terminal does not show the permission prompt now; choose in the terminal.")
             );
         }
+    }
+}
+
+/// The message field has the keyboard, so a key would go into the text of the person.
+#[test]
+fn local_permission_buttons_send_no_key_into_a_draft_below_the_menu() {
+    for decision in [SyncPromptDecision::Approve, SyncPromptDecision::Reject] {
+        let (keys, notice) = click(PanelKind::Claude, DRAFT_BELOW_MENU, decision, 1);
+        assert_eq!(keys, END);
+        assert_eq!(
+            notice.as_deref(),
+            Some("No key was sent: the message field holds text. Send or clear the text in the message field first.")
+        );
     }
 }
 
