@@ -977,4 +977,4 @@ pub fn current_unix_millis() -> i64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

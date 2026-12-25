@@ -71,9 +71,16 @@ device could not see that another request was open.
 5. **An answer goes only to the menu that the ID stands for.** The home compares
    the tool, the target, the command and the other fields of the live menu with
    the menu that it read when it published the ID. Another menu gets no key. The
-   result is then `Refused` with the reason that the prompt is no longer open.
+   result is then `Refused` with a reason.
    An answer with an old ID gets `PromptStale`, as before. The local buttons use
    the same check. The wire does not change, because the ID stands for the menu.
+
+   The reason says that the prompt is no longer open only when the screen shows
+   another menu or the free input field (decision 9), or when the program ended.
+   In all other cases the reason says that the terminal does not show the prompt
+   now. A menu that the reader does not know is no proof, because it can be the
+   lower part of the open prompt. Reason: a device puts the notice away when it reads that the prompt
+   closed. A view that covers an open prompt must not cause this.
 6. **Horizon reads the screen during an open permission also while the title
    spins.** For other work, a title that spins makes this read unnecessary.
 7. **The end of each read asks for a frame while a permission is open.** This
@@ -182,8 +189,8 @@ Limits:
 Run these commands:
 
 ```sh
-cargo nextest run -p horizon-core approved_permission covered_prompt free_field
-cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_decision a_quiet_window a_home_without_a_window
+cargo nextest run -p horizon-core approved_permission covered_prompt free_field permission_decision
+cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_decision local_permission a_quiet_window a_home_without_a_window
 cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_document answer_input a_wheel_that_sends
 ```
 
@@ -217,7 +224,8 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | The same menu returns after the screen closed the prompt | **Needs you**, with a new ID. An earlier input does not close it again. | `a_menu_that_returns_after_a_close_is_a_new_prompt`, `a_menu_that_returns_after_a_close_needs_the_person_within_one_read` |
 | The menu of a second request shows before Horizon reads its hook event | The menu has a new ID, and the hook event gives one more. No ID comes back. | `a_request_whose_menu_comes_before_its_hook_event_never_has_an_old_id` |
 | An answer to the first menu comes when an equal menu is open | No key, and `PromptStale`. | `sync_decision_for_a_closed_prompt_never_answers_an_equal_menu` |
-| A read of the menu with newer output after a refusal | **Idle** stays until a read without newer output shows the menu. | `a_menu_with_newer_output_does_not_open_a_refused_prompt_again` |
+| A read of the menu with newer output after a refusal, or after the person stopped an allowed command | **Idle** stays until a read without newer output shows the menu. | `a_menu_with_newer_output_does_not_open_a_closed_prompt_again` |
+| A permission screen whose menu Horizon cannot read, after a close | **Idle** stays. The old ID does not come back. | `a_permission_screen_without_a_menu_does_not_open_a_closed_prompt_again` |
 | Another menu shows after the close | **Needs you**, with a new ID. | `another_menu_after_a_close_is_a_new_prompt` |
 | A hook event ended the request, and a late read shows its menu | Nothing changes. The next request has a new ID when Horizon reads its hook event, before a read of its menu. | `a_request_after_a_close_is_a_new_prompt` |
 | Horizon starts again after the close, and the menu shows | **Needs you**, with a new ID. | `a_menu_that_returns_after_a_restart_of_horizon_needs_the_person` |
@@ -229,6 +237,8 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | The program sends a late notification about the open request | The same ID. | `a_notice_about_an_open_prompt_keeps_its_id` |
 | A question is open | The screen does not end it. | `a_question_does_not_follow_the_screen` |
 | An answer to a menu that another menu replaced | No key, and a refusal with the reason. | `sync_decision_never_answers_another_menu_than_the_published_one` |
+| An answer comes while the full transcript, a panel that is too small or a draft covers the open prompt | No key. The reason does not say that the prompt closed. | `sync_decision_never_says_closed_while_another_view_covers_the_prompt`, `local_permission_buttons_never_say_closed_while_another_view_covers_the_prompt` |
+| An answer comes after the end of the prompt, also while the approved command runs | No key. The reason says that the prompt is no longer open. | `sync_decision_says_closed_while_the_approved_command_runs`, `sync_decision_without_an_open_permission_prompt_sends_no_key`, `a_prompt_of_an_agent_that_ended_is_closed` |
 | A real terminal with a stand-in agent that repaints all the time | The published panel is **Working** without a prompt. When the same menu returns without a hook event, it has a new ID. | `sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_a_new_id` |
 
 On an isolated desktop, do

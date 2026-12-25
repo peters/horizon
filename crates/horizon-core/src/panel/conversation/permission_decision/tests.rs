@@ -237,3 +237,23 @@ fn permission_allow_accepts_only_a_digit_as_its_key() {
         Err(PERMISSION_NEEDS_TERMINAL)
     );
 }
+
+#[test]
+fn a_prompt_of_an_agent_that_ended_is_closed() {
+    let live = |state| LiveAgentScreen {
+        document: None,
+        state,
+        field: AgentInputField::Unavailable,
+        field_is_free: false,
+    };
+    for decision in [PermissionDecision::Allow, PermissionDecision::Deny] {
+        assert_eq!(
+            live(PanelAgentState::Exited).permission_key(None, decision),
+            Err(PERMISSION_PROMPT_CLOSED)
+        );
+        assert_eq!(
+            live(PanelAgentState::AlternateScreen).permission_key(None, decision),
+            Err(PERMISSION_PROMPT_OUT_OF_VIEW)
+        );
+    }
+}

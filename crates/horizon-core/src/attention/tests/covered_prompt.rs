@@ -84,6 +84,17 @@ fn returned(board: &mut AttentionBoard, ledger: &TurnLedger) -> String {
     prompt_id(board)
 }
 
+/// The IDs of a menu and of an equal menu after each kind of close.
+pub(crate) fn ids_of_equal_menus() -> [[String; 2]; 2] {
+    CLOSES.map(|close| {
+        let (mut board, ledger) = one_request();
+        tick(&mut board, &ledger, permission_open(), 150);
+        let first = prompt_id(&board);
+        close(&mut board, &ledger);
+        [first, returned(&mut board, &ledger)]
+    })
+}
+
 #[test]
 fn a_menu_that_returns_after_a_close_is_a_new_prompt() {
     for close in CLOSES {
@@ -131,18 +142,49 @@ fn a_request_whose_menu_comes_before_its_hook_event_never_has_an_old_id() {
     }
 }
 
+/// The person allows the command and then stops it.
+fn closed_by_work_and_the_field(board: &mut AttentionBoard, ledger: &TurnLedger) {
+    closed_by_work(board, ledger);
+    for at in [2_000, 2_300, 2_600] {
+        idle_screen(board, ledger, true, at);
+    }
+    assert_eq!(board.state("p"), Attention::Idle);
+}
+
 #[test]
-fn a_menu_with_newer_output_does_not_open_a_refused_prompt_again() {
+fn a_menu_with_newer_output_does_not_open_a_closed_prompt_again() {
+    for close in [closed_by_the_field as Close, closed_by_work_and_the_field] {
+        let (mut board, ledger) = one_request();
+        close(&mut board, &ledger);
+        let unsettled = TerminalStateObservation {
+            settled: false,
+            ..permission_open()
+        };
+        tick(&mut board, &ledger, unsettled, 2_800);
+        assert_eq!(board.state("p"), Attention::Idle);
+        tick(&mut board, &ledger, permission_open(), 3_000);
+        assert_eq!(board.state("p"), Attention::NeedsYou);
+    }
+}
+
+/// Without the menu there is no new ID, and the old ID must not come back.
+#[test]
+fn a_permission_screen_without_a_menu_does_not_open_a_closed_prompt_again() {
     let (mut board, ledger) = one_request();
     closed_by_the_field(&mut board, &ledger);
-    let unsettled = TerminalStateObservation {
-        settled: false,
-        ..permission_open()
-    };
-    tick(&mut board, &ledger, unsettled, 2_800);
+    show(&mut board, &ledger, permission_open(), read(3_000, None), None, 3_000);
     assert_eq!(board.state("p"), Attention::Idle);
-    tick(&mut board, &ledger, permission_open(), 3_000);
-    assert_eq!(board.state("p"), Attention::NeedsYou);
+}
+
+/// The next hook event tells about the next turn. A screen of work does not open the ended request again.
+#[test]
+fn work_after_a_close_by_the_field_does_not_change_the_closed_prompt() {
+    let (mut board, ledger) = one_request();
+    closed_by_the_field(&mut board, &ledger);
+    for at in [3_000, 3_500, 4_000] {
+        round(&mut board, &ledger, work(), read(at, Some(2_900)), at);
+        assert_eq!(board.state("p"), Attention::Idle, "{at}");
+    }
 }
 
 #[test]
