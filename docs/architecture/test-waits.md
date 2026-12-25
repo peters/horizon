@@ -39,6 +39,10 @@ random on a slow machine, although the application is correct.
 - A test holds the news of a home back with a simulated slow link, and does some
   steps before the news arrives. With a delay of 300 ms, one frame on a busy
   computer can be longer than the delay.
+- An away device can end a slow connection that is alive, and then connect again
+  (`SYNC-113`). Over `slow_link`, the new connection takes 6 seconds. The result
+  of a message then arrives after 7.6 seconds on a fast computer, and after more
+  than 8 seconds on a slow one.
 - The hub counts a time limit from the last byte that it receives. When a test
   takes its own start time after it sent that byte, the test can stand still
   between the two. The measured time is then too short, although the hub kept
@@ -76,6 +80,9 @@ a wakeup from another value that the program shows first.
   it after each frame, before the test examines that the start has ended.
 - When a test must act before news arrives, make the delay of the news much
   longer than the steps of the test: `slow_link` uses 1 second.
+- Give a wait over `slow_link` enough time for a new connection. `HANG_LIMIT` (60
+  seconds) only stops a test that hangs. A result that does not arrive still
+  fails the test.
 - To prove that a limit does not end too early, take the start time before the
   last event that the program counts. The measured time is then never shorter
   than the time of the program, and the check needs no tolerance. Send the last
@@ -118,6 +125,9 @@ sends a wakeup.
 | Boundary case, a long wait for a worker: for this check only, run 120 more frames at the end of `wait_for_panels_settled` | All tests pass. | the same command |
 | Boundary case, slow frames: for this check only, add a sleep of 150 ms at the start of `run_app_frame_with_input` in `app/test_support.rs` | All tests pass. | `cargo nextest run -p horizon-ui -j 100 -- conversation_composer_tests` |
 | Boundary case, a busy computer: run the full group of tests while 350 busy loops run | All tests pass. | `cargo nextest run -p horizon-ui -j 32 -- conversation_composer_tests` |
+| Normal case, the result of a message over a slow link | All tests pass. | `cargo nextest run -p horizon-ui -- one_input::` |
+| Boundary case, a slower link: for this check only, change `1_000` to `1_200` in `slow_link` | All tests pass. | the same command |
+| Failure case, an away device that does not use the result: for this check only, remove the call of `settle_one_input_messages` in `poll_delayed_composer_writes_at` | The test fails after 60 seconds. | `cargo nextest run -p horizon-ui -- sync_result_of_a_message_counts_when_its_panel_is_not_drawn` |
 | Normal case, the silence limit and the write limit of the hub | All tests pass. | `cargo nextest run -p horizon-hub -- back_pressure::` |
 | Boundary case, a test that stands still: for this check only, add a sleep of 1.5 seconds before each call of `assert_ends_by_silence`, and a sleep of 700 ms at the start of the `current != unread` block in `stall_until_full` | All tests pass. | the same command |
 | Failure case, a hub that ends a silent session too early: for this check only, subtract 100 ms from `self.silence_to` in the silence check of `session/connection.rs` | `a_silent_client_ends_after_the_silence_limit_while_output_waits` and `a_client_that_stops_in_a_frame_ends_after_the_silence_limit` fail. | the same command |

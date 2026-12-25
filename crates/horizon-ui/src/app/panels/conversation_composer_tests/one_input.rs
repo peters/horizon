@@ -10,7 +10,7 @@ use horizon_core::sync::{SyncInputDispatch, SyncInputOutcome, SyncSubmitResult};
 
 use super::background_shell::{SyncedAway, synced_away_claude_panel};
 use super::refused_delivery::{
-    composer, cut_for_slow_link, enter, permission_reason, run_until, sent_inputs, slow_link, typed,
+    HANG_LIMIT, composer, cut_for_slow_link, enter, permission_reason, run_until, sent_inputs, slow_link, typed,
 };
 use super::stop_recovery::{empty_claude_screen, permission_claude_screen};
 use super::{collect_texts, frame, key_press};
@@ -285,7 +285,7 @@ fn sync_message_on_the_older_way_is_not_a_second_send() {
     }
     screen += "────────────────────\r\n❯\u{a0}\r\n────────────────────\r\n";
     pair.show_at_home(screen.as_bytes(), "Station 40 is nominal");
-    let until = std::time::Instant::now() + Duration::from_secs(8);
+    let until = std::time::Instant::now() + HANG_LIMIT;
     while !painted(&mut pair).contains("Station 40 is nominal") {
         assert!(std::time::Instant::now() < until, "waiting for the conversation");
         let _ = frame(&pair.home_ctx, &mut pair.home_app, Vec::new());
@@ -339,7 +339,7 @@ fn sync_result_of_a_message_counts_when_its_panel_is_not_drawn() {
     slow_link(&mut pair);
     pair.show_at_home(permission_claude_screen(), "Esc to cancel");
     send(&mut pair, "North");
-    let until = std::time::Instant::now() + Duration::from_secs(8);
+    let until = std::time::Instant::now() + HANG_LIMIT;
     while composer(&pair).submit_error().is_none() {
         assert!(std::time::Instant::now() < until, "waiting for the refusal");
         let _ = frame(&pair.home_ctx, &mut pair.home_app, Vec::new());
