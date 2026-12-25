@@ -1,5 +1,6 @@
 //! A home restart starts a new stream epoch while the away view reads older history.
 
+pub(super) mod address;
 mod fallback;
 mod late;
 mod off_screen;
