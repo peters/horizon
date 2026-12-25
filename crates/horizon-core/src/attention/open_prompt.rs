@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use horizon_conversation::PermissionPrompt;
+use horizon_conversation::{PermissionPrompt, PermissionPromptKind};
 
 use super::{AttentionBoard, Panel, TerminalStateObservation};
 use crate::agent_work::{BlockedCause, TurnState};
@@ -201,6 +201,13 @@ impl AttentionBoard {
             .get_mut(panel)
             .filter(|held| held.waits_for_permission())
             .is_some_and(|held| {
+                // The program accepts no answer while its message field holds text, so that menu has no options.
+                held.saw_permission_screen |= prompt.is_some_and(|prompt| {
+                    !matches!(
+                        prompt.kind,
+                        PermissionPromptKind::Unknown | PermissionPromptKind::AgentOverlay
+                    )
+                });
                 let menu = prompt.map(permission_menu);
                 let closed = held.reconciled_idle_at_millis.is_some();
                 let changed = held.open_prompt.note_screen(seen, read, menu, closed, now_millis);

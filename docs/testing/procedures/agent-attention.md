@@ -985,6 +985,15 @@ value of the panel.
    Result: The row does not show **Needs you** after two seconds. Send
    `PostToolUse`.
 
+   If a real `Claude` with default permission prompts is available, type a text in
+   its message field and do not send it. Then let it ask for a `Bash` command, and
+   click **Allow** and **Deny** on a paired away device and in the brief of the
+   panel.
+
+   Result: The row shows **Needs you**. The text in the message field does not
+   change, and the command does not start. The reason tells you to send or clear
+   the text. Clear the text with `Ctrl+U`. **Allow** then starts the command.
+
 9. Do step 2 and step 3 again. Then send `PostToolUse` with the tool ID, and
    `Stop`.
 

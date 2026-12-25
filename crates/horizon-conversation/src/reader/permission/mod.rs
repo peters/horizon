@@ -8,6 +8,7 @@
 mod agy;
 mod body;
 mod codex_screens;
+mod draft;
 mod frame;
 mod plan;
 mod proceed;
@@ -31,6 +32,7 @@ use body::{
     extract_command_target_and_description, extract_edit_target_and_diff, extract_plan_markdown,
     extract_tool_target_description_and_payload, strip_outer_dashed_rules, trim_outer_blank_lines,
 };
+pub(crate) use draft::menu_above_draft;
 use frame::{claude_form_frame, is_opening_rule};
 use plan::{is_claude_plan_prompt, name_change_field};
 use proceed::claude_form;
@@ -76,8 +78,10 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
     let last_idx = plain_slice
         .iter()
         .rposition(|l| !l.trim().is_empty() && !is_border(l))?;
+    if kind == AgentKind::Claude && input_box_span(plain_slice, terminal_slice).is_some() {
+        return menu_above_draft(terminal_slice, plain_slice);
+    }
     if (kind == AgentKind::Codex && has_live_codex_composer(terminal_slice, plain_slice))
-        || (kind == AgentKind::Claude && input_box_span(plain_slice, terminal_slice).is_some())
         || (kind == AgentKind::Agy && has_live_agy_composer(terminal_slice, plain_slice))
     {
         return None;
@@ -100,7 +104,7 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
                 return Some((tail_start + rel_start, overlay));
             }
             let is_open_above = tail_start > 0 && is_opening_rule(&plain_slice[tail_start - 1]);
-            if let Some((rel_start, prompt)) = parse_claude_permission(tail, term_tail, is_open_above) {
+            if let Some((rel_start, prompt)) = parse_claude_permission(tail, term_tail, is_open_above, 1) {
                 return Some((tail_start + rel_start, prompt));
             }
         }
@@ -488,10 +492,12 @@ fn format_overlay_title(raw: &str) -> String {
     words.join(" ")
 }
 
+/// `markers` is the number of options that have the cursor `❯`: one, or none while the field below has it.
 fn parse_claude_permission(
     tail: &[String],
     term_tail: &[TerminalLine],
     is_open_above: bool,
+    markers: usize,
 ) -> Option<(usize, PermissionPrompt)> {
     if let Some(question) = question_above_unnumbered_options(tail) {
         let above = &without_command_gutter(tail, question)[..=question];
@@ -502,7 +508,7 @@ fn parse_claude_permission(
         return None;
     }
     let cursor_count = options.iter().filter(|o| o.cursor).count();
-    if cursor_count != 1 {
+    if cursor_count != markers {
         return None;
     }
     let first_opt_idx = options[0].line_idx;

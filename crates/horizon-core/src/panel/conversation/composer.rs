@@ -17,6 +17,7 @@ use horizon_conversation::{
     TerminalWritePlan, is_slash_command, plan_submit_bytes,
 };
 
+use super::permission_decision::draft_has_the_keys;
 use super::source::AgentProcessLife;
 use crate::agents::AgentStatus;
 
@@ -734,7 +735,13 @@ pub fn plan_composer_action_with_context(
             Err(err) => ComposerWriteOutcome::Refused(err),
         },
         ComposerAction::Interrupt => {
-            let bytes = interrupt_bytes_for_agent(kind, state);
+            let draft_has_keys = active_prompt.is_some_and(|prompt| draft_has_the_keys(kind, prompt, input_field));
+            let shown = if draft_has_keys {
+                PanelAgentState::WaitingForInput
+            } else {
+                state
+            };
+            let bytes = interrupt_bytes_for_agent(kind, shown);
             if bytes.is_empty() {
                 ComposerWriteOutcome::NoWrite
             } else {

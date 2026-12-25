@@ -1,7 +1,7 @@
 //! **Allow** and **Deny** of a hook prompt against the live screen of the home (SYNC-28).
 use super::*;
 use crate::panel::conversation::permission_decision::{
-    LiveAgentScreen, PERMISSION_NEEDS_TERMINAL, PERMISSION_NOT_SHOWN, PERMISSION_PROMPT_CLOSED,
+    LiveAgentScreen, PERMISSION_BELOW_DRAFT, PERMISSION_NEEDS_TERMINAL, PERMISSION_NOT_SHOWN, PERMISSION_PROMPT_CLOSED,
     PERMISSION_PROMPT_OUT_OF_VIEW,
 };
 
@@ -31,6 +31,13 @@ const CLAUDE_TRANSCRIPT_VIEW: &str = concat!(
 );
 const CODEX_TRANSCRIPT_VIEW: &str = "\x1b[?1049h/ T R A N S C R I P T /\n\n• Running make tide\n";
 const CLAUDE_CUT_MENU: &str = " Do you want to proceed?\n ❯ 1. Yes\n ↑ 12 more lines\n tab to amend · esc to cancel\n";
+const CLAUDE_MENU: &str = concat!(
+    "⏺ Bash(make tide)\n  ⎿  Waiting…\n\n",
+    "────────────────────────────────────────\n",
+    " Bash command\n\n   make tide\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n",
+    " Esc to cancel · Tab to amend\n"
+);
+/// The same menu while the message field holds text.
 const CLAUDE_DRAFT_BELOW_MENU: &str = concat!(
     "⏺ Bash(make tide)\n  ⎿  Waiting…\n\n",
     "────────────────────────────────────────\n",
@@ -125,7 +132,6 @@ fn sync_decision_never_says_closed_while_another_view_covers_the_prompt() {
     for (kind, open, cover) in [
         (PanelKind::Claude, CLAUDE_COMMAND, CLAUDE_TRANSCRIPT_VIEW),
         (PanelKind::Claude, CLAUDE_COMMAND, CLAUDE_CUT_MENU),
-        (PanelKind::Claude, CLAUDE_COMMAND, CLAUDE_DRAFT_BELOW_MENU),
         (PanelKind::Claude, CLAUDE_COMMAND, IDLE),
         (PanelKind::Codex, CODEX_COMMAND, CODEX_TRANSCRIPT_VIEW),
         (PanelKind::Codex, CODEX_COMMAND, IDLE),
@@ -141,6 +147,22 @@ fn sync_decision_never_says_closed_while_another_view_covers_the_prompt() {
             );
             assert_eq!(home.writes(), b"");
         }
+    }
+}
+
+/// The message field has the keyboard, so a key would go into the text of the person.
+#[test]
+fn sync_decision_sends_no_key_into_a_draft_below_the_menu() {
+    for decision in [PromptDecision::Approve, PromptDecision::Reject] {
+        let mut home = hooked(PanelKind::Claude, CLAUDE_MENU);
+        home.panel.prompt_menu = Some(shown_menu(PanelKind::Claude, CLAUDE_MENU));
+        home.show(CLAUDE_DRAFT_BELOW_MENU);
+        assert_eq!(home.input(&decide(decision)), refused(PERMISSION_BELOW_DRAFT));
+        assert_eq!(home.writes(), b"");
+        // The person clears the text, and the menu takes the keys again.
+        home.show(CLAUDE_MENU);
+        assert_eq!(home.input(&decide(decision)), Ok(()));
+        assert_ne!(home.writes(), b"");
     }
 }
 
