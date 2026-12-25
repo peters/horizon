@@ -72,6 +72,11 @@ random on a slow machine, although the application is correct.
   streams. After a restart of the home, the view can return to its message before
   the terminal knows that the program takes a paste. A Send then goes out as two
   inputs, which is correct. A test that expects one input fails.
+  One run on the macOS computer of the CI failed in this way. Its cause is not
+  proven. There are two explanations. (a) The setup started the home again some
+  times, and it did not wait for the terminal after the last start. (b) The paste
+  mode that the setup saw was the one of the old terminal, and the first lines of
+  the new terminal then removed it before its screen arrived.
 - Some tests let a transcript grow slowly by more than a thousand turns. In steps
   of 5 turns with fixed waits, one such test took 52 to 54 seconds on the macOS
   computer of the CI. A test must end in 60 seconds.
@@ -163,8 +168,18 @@ a wakeup from another value that the program shows first.
   too many also fails.
 
 - Before a test sends a message that must go out as one input, wait until the
-  terminal of the away device knows the paste mode. When the message must go out
-  during a return, start the home again if the return ended before that.
+  terminal of the away device knows the paste mode. After a restart of the home,
+  this must be the mode of the new terminal: wait for a new terminal epoch and for
+  its screen, and then for the paste mode.
+- When the message must also go out during a return, make the order certain. Do not
+  start the home again until the order is correct by chance. Only a frame of the view
+  asks for the page of the message. Thus run no frame until the new conversation and
+  the new screen are here, then make the link slow, and then run the first frame.
+  `restart_with_a_paste` does this. Limits: only a call with `Input::Send`
+  waits for the terminal and its screen. A call without it waits for the
+  conversation only. A test can also use such a call before a send to a program
+  without a paste mode. The wait stops after 20 seconds and says which part did not
+  arrive.
 - When a test must let a transcript grow slowly, write large steps, and wait until
   the away device shows the last row of a step before the next step. The home
   follows a step line by line when the new rows and the screen are not more than
@@ -270,6 +285,9 @@ measured, and no real case is known.
 | Normal case, a stand-in for `git` | The tests pass, and `find crates -name 'core.sshCommand*'` finds nothing. | `cargo nextest run -p horizon-core --test sync -- sync_repo_clone_client_e2e` |
 | Failure case, a stand-in that takes each call as a clone: for this check only, remove the line with `= clone ]` from the two scripts | The tests pass, but the `find` command shows the folder `crates/horizon-core/core.sshCommand`. | the same command |
 | Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |
+| Normal case, a message and other inputs during a return after a home restart | All tests pass. | `cargo nextest run -p horizon-ui -- live_end:: send_during_return::` |
+| Boundary case, a late screen: for this check only, let the home hold the first screen of each new terminal epoch for 4 seconds, and in a second run for 8 seconds, after it sent the lines | All tests pass. With the earlier setup, which started the home again up to four times, some copies fail with "the mirror must know that the program takes a paste". | the same command |
+| Boundary case, a busy computer: run each of these tests 210 times, 90 at the same time, with 40 busy loops on 16 processors | All copies pass. | the test program of `horizon-ui` with `--exact` and the full name of each test |
 | Normal case, the same place after 5 restarts of the home | The test passes: the total movement is 0.05 points or less. | `cargo nextest run -p horizon-ui -- sync_away_view_does_not_walk_through_five_home_restarts` |
 | Failure case, a small walk: for this check only, add `0.015 / height` of the message to `place.part` at the start of `restore_seen_place`, and in a second run subtract it | The test fails in both directions. The height at that time is an estimate, thus the message moves about 0.02 points at each restart. | the same command |
 | Normal case, the check of the place itself | The check accepts a rounded offset that differs by one. It refuses a difference of two, another message or neighbour, and a place one point beside the old one. | `cargo nextest run -p horizon-ui -- sync_away_view_place_check` |

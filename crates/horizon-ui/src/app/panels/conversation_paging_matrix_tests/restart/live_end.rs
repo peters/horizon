@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::term::TermMode;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use horizon_conversation::BlockId;
-use horizon_core::sync::{SyncPanelRef, SyncSubmitResult, SyncSubscriber};
+use horizon_core::sync::{SyncPanelMirrorState, SyncPanelRef, SyncSubmitResult, SyncSubscriber};
 use horizon_core::{Panel, ReadingPosition};
 use horizon_netsim::{LinkProxy, ProfileName};
 
@@ -99,18 +99,7 @@ pub(super) fn returning(place: Place, input: Option<Input>) -> (AwayMirrorFixtur
             !fx.ctx.input(egui::InputState::is_scrolling) && reading(fx).is_some()
         }));
     }
-    let mut epoch = restart_with_a_paste(&mut fx, place, input);
-    // The terminal can come after the page of the message. Then no message can go during this return.
-    for _ in 0..4 {
-        let returns = |fx: &AwayMirrorFixture| returns_after(fx, epoch, place);
-        if input != Some(Input::Send)
-            || step_until(&mut fx, Duration::from_secs(5), |fx| !returns(fx) || knows_paste(fx)) && returns(&fx)
-        {
-            break;
-        }
-        epoch = restart_with_a_paste(&mut fx, place, input);
-    }
-    link.set_profile(ProfileName::GeoSatellite.profile());
+    let epoch = restart_with_a_paste(&mut fx, &link, place, input);
     for _ in 0..3 {
         frame(&mut fx, Vec::new());
     }
@@ -139,11 +128,33 @@ fn returns_after(fx: &AwayMirrorFixture, epoch: u64, place: Place) -> bool {
 
 /// Restart the home with a program that takes a paste, and wait until the view returns to its
 /// message. Gives the stream epoch from before the restart.
-fn restart_with_a_paste(fx: &mut AwayMirrorFixture, place: Place, input: Option<Input>) -> u64 {
+///
+/// Only a frame of the view asks for the page of the message. Thus no frame runs until the new
+/// conversation is here. An input that needs the paste mode also waits for the new terminal and
+/// its screen. The link is slow before the first frame, so the page comes later.
+fn restart_with_a_paste(fx: &mut AwayMirrorFixture, link: &LinkProxy, place: Place, input: Option<Input>) -> u64 {
     let epoch = snapshot(fx).stream_epoch;
+    let old_terminal = terminal_mirror(fx).map(|mirror| mirror.epoch());
     let mut transcript = PASTE_ON.to_vec();
     transcript.extend(build_synthetic_claude_history("harbour", 1, TURNS));
     restart_with_transcript(fx, transcript);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    // The terminal of the old home can still know the paste mode. Only the screen of the new one counts.
+    while [0, epoch].contains(&snapshot(fx).stream_epoch)
+        || input == Some(Input::Send) && !(has_new_screen(fx, old_terminal) && knows_paste(fx))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "{place:?}, {input:?}: the restarted home does not arrive: stream epoch {epoch} to {}, terminal epoch {old_terminal:?} to {:?}, new screen {}, paste {}, connection error {:?}",
+            snapshot(fx).stream_epoch,
+            terminal_mirror(fx).map(|mirror| mirror.epoch()),
+            has_new_screen(fx, old_terminal),
+            knows_paste(fx),
+            fx.app.sync.subscriber().and_then(SyncSubscriber::last_error),
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    link.set_profile(ProfileName::GeoSatellite.profile());
     if !step_until(fx, Duration::from_secs(20), |fx| returns_after(fx, epoch, place)) {
         let (snap, state) = (snapshot(fx), view(fx).paging_state());
         panic!(
@@ -156,6 +167,15 @@ fn restart_with_a_paste(fx: &mut AwayMirrorFixture, place: Place, input: Option<
         );
     }
     epoch
+}
+
+fn terminal_mirror(fx: &AwayMirrorFixture) -> Option<SyncPanelMirrorState> {
+    let subscriber = fx.app.sync.subscriber().expect("subscriber");
+    subscriber.panel_mirror("home-paging", "p-mirror-1")
+}
+
+fn has_new_screen(fx: &AwayMirrorFixture, old_terminal: Option<u64>) -> bool {
+    terminal_mirror(fx).is_some_and(|mirror| Some(mirror.epoch()) != old_terminal && mirror.screen().is_some())
 }
 
 pub(super) fn return_is_active(fx: &AwayMirrorFixture) -> bool {
