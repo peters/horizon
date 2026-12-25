@@ -3403,8 +3403,10 @@ the status line.
   empty. Without it, the bar showed **Reply** and the composer went away. The
   link can return while the bar reads its state. The bar then reads the live
   page again, so that no frame has the **Reply** layout. Limit: this rule gives
-  the bar no control. The composer stays on screen. It keeps a draft and sends
-  nothing during the break, and it sends nothing by itself after the return.
+  the bar no control. The kept page does not become the live document, so code
+  that sends input still finds none. The composer stays on screen. It keeps a
+  draft and sends nothing during the break, and it sends nothing by itself
+  after the return.
   When the zoomed-out title and prompt bars would crowd out the
   question, [CZR-8](canvas-zoom-readability.md) limits their height.
   The access label and the text and controls in **Reply** keep their
@@ -5468,10 +5470,13 @@ with the plan open and closing the plan sends no input and preserves both
 drafts. **Full access** keeps the ordinary composer instead.
 For the bar during a network break, run
 `cargo nextest run -p horizon-ui -- sync_offline_question_bar_`. In each frame of
-the break and of the return, the bar has the same height and text and the card
-has the same place. The tests refuse the link, let the link give no answer,
-and take only the home offline. As the boundary case, no input leaves the
-device during the break. One test starts without the keyboard in the composer.
+the break and of the return, the bar has the same height and text. The card,
+the area of the conversation and its scroll place are also the same. The tests
+refuse the link, let the link give no answer, and take only the home offline.
+As the boundary case, no input leaves the device during the break. The live
+document also stays empty while the link is broken, because queued answers use
+that document. One test starts without the keyboard in the composer and with
+the conversation scrolled up.
 The composer stays, keeps the text of a person and sends nothing after the
 return. `CV-296` is the check in a real window.
 
