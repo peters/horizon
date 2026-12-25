@@ -2,15 +2,19 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Event, Key, Pos2};
+use egui::{Event, Key, Pos2, Rect};
 use horizon_core::PanelId;
 use horizon_core::agent_work::{HookEvent, PromptDetail, TurnLedger};
 
 use super::super::super::brief_chrome::{PromptBarControls, prompt_bar_height};
+use super::super::super::conversation_body::current_conversation_doc;
 use super::super::{collect_texts, frame};
 use super::{Away, Break, CHOICE, HOME_SIGN, QUESTION, is_online, run_until, whole_screen};
+use crate::conversation_view::ConversationView;
 
 const DETAIL: &str = "Which database must the first version use?";
+const REPLY: &str = "I have two short questions";
+const LOWER_BY: f32 = 90.0;
 const FIELD: &str = "Or write your own answer";
 
 #[derive(Debug, PartialEq)]
@@ -19,6 +23,8 @@ struct Shown {
     bar_text: Option<Pos2>,
     card: Option<Pos2>,
     field: Option<Pos2>,
+    /// The rectangle of the conversation and its scroll offset.
+    list: (Rect, f32),
 }
 
 impl Away {
@@ -77,13 +83,42 @@ impl Away {
                 .find(|(shown, _)| shown == text)
                 .map(|(_, rect)| rect.center())
         };
-        let app = &self.pair.away_app;
+        let view = self.view();
         Shown {
-            bar_height: app.panel_prompt_bar_height(self.pair.away_panel_id),
+            bar_height: self.pair.away_app.panel_prompt_bar_height(self.pair.away_panel_id),
             bar_text: place(DETAIL),
             card: place(CHOICE),
             field: place(FIELD),
+            list: (view.last_scroll_rect(), view.scroll_offset_y()),
         }
+    }
+
+    fn view(&self) -> &ConversationView {
+        &self.pair.away_app.panel_render_caches.conversation_views[&self.pair.away_panel_id]
+    }
+
+    fn scroll_up(&mut self, points: f32) {
+        let texts = collect_texts(&self.send(Vec::new()));
+        let reply = texts.iter().find(|(text, _)| text.starts_with(REPLY));
+        let over = reply.expect("the reply").1.center();
+        self.send(vec![Event::PointerMoved(over)]);
+        self.send(vec![Event::MouseWheel {
+            source: egui::MouseWheelSource::Wheel,
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, points),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+
+    /// Queued answers and the composer use this document, so a kept page must not come through it.
+    fn assert_no_live_document(&self) {
+        let (app, id) = (&self.pair.away_app, self.pair.away_panel_id);
+        let panel = app.board.panel(id).expect("away panel");
+        assert!(
+            current_conversation_doc(panel, &app.sync, id).is_none(),
+            "a kept page must stay read only"
+        );
     }
 
     fn assert_shown_until(&mut self, live: &Shown, when: &str, done: impl Fn(&Self) -> bool) {
@@ -103,11 +138,18 @@ impl Away {
 fn live_question(keyboard_in_field: bool) -> (Away, Shown) {
     let mut away = Away::with_a_question_bar();
     assert!(away.find(CHOICE).is_some(), "no live card");
+    // Too low for the whole conversation, so that a higher bar would also change the scroll place.
+    let panel = away.pair.away_app.board.panel_mut(away.pair.away_panel_id);
+    panel.expect("away panel").layout.size[1] -= LOWER_BY;
     if !keyboard_in_field {
         away.release_keyboard();
+        away.frames_of_both(20);
+        away.scroll_up(24.0);
     }
     away.frames_of_both(20);
     let live = away.shown();
+    assert!(live.list.1 > 0.0, "the conversation must scroll");
+    assert_eq!(away.view().is_following_tail(), keyboard_in_field, "the reading place");
     assert_eq!(live.bar_height, prompt_bar_height(PromptBarControls::ReplyDetail));
     assert!(
         live.bar_text.is_some() && live.card.is_some() && live.field.is_some(),
@@ -136,6 +178,7 @@ fn sync_offline_question_bar_stays_when_the_link_is_refused() {
     let (mut away, live) = live_question(true);
     away.link.set_blackout(true);
     away.assert_shown_until(&live, "the break", |away| !is_online(&away.pair));
+    away.assert_no_live_document();
     assert_offline_without_an_answer(&mut away);
     away.link.set_blackout(false);
     away.assert_shown_until(&live, "the return", |away| is_online(&away.pair));
@@ -147,6 +190,7 @@ fn sync_offline_question_bar_stays_without_the_keyboard_and_the_field_sends_noth
     let (mut away, live) = live_question(false);
     away.link.set_blackout(true);
     away.assert_shown_until(&live, "the break", |away| !is_online(&away.pair));
+    away.assert_no_live_document();
     away.click(live.field.expect("field"));
     let ctx = away.pair.away_ctx.clone();
     assert!(
@@ -168,6 +212,7 @@ fn sync_offline_question_bar_stays_when_the_link_gives_no_answer() {
     let (mut away, live) = live_question(true);
     away.link.set_blackout(true);
     away.assert_shown_until(&live, "the break", |away| !is_online(&away.pair));
+    away.assert_no_live_document();
     away.link.freeze();
     away.link.set_blackout(false);
     away.assert_shown_until(&live, "the retry without an answer", |away| {
