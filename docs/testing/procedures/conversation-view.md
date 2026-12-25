@@ -5149,6 +5149,30 @@ board for the run before and the run after.
      Result: the strip shows `Draw a map`. The older message and the older plan
      do not come back, and the open sheet does not show them.
 
+- **CV-306** Check the why in the catalog of a home without a window during
+  much output (`CONV-306`).
+  1. Run `cargo nextest run --locked -p horizon-core -p horizon-ui -E 'test(bounded_lock) + test(sync::agent_why)'`.
+     Result: all tests pass.
+  2. Start an isolated home with `horizon home run`. Give it one Claude Code
+     panel that is 5120 px wide and 600 px high, with the stand-in program of
+     `CV-291`. Pair a second isolated device that decodes field `39`.
+     Result: the catalog on the second device has the panel.
+  3. Let the program print the start banner, the message
+     `Compare the tide tables` and the reply
+     `[lane tide] working | title: Tide report | plan: read; compare; report`.
+     Wait 13 seconds.
+     Result: `newest_ask` is `Compare the tide tables`. The lane has three
+     steps.
+  4. Let the program print 50 rows of tool calls each second for 60 seconds, in
+     equal parts. Then let it print the reply `[lane tide] working | 1 done`.
+     Wait 13 seconds.
+     Result: `newest_ask` does not change. The lane has three steps, and the
+     first step is done.
+  5. Do steps 2 to 4 again with 8 panels and 40 rows each second.
+     Result: each of the 8 panels has the message and the lane.
+  6. Do steps 2 to 4 again with one panel and 200 rows each second.
+     Result: field `39` is not in the catalog. This is the known limit.
+
 ## 7. Pass criteria
 
 - Each task has the result that it names, for each agent kind that is

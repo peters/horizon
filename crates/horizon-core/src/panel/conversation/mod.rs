@@ -271,6 +271,16 @@ impl Panel {
             .is_some_and(|terminal| self.conversation.is_settled(terminal))
     }
 
+    /// Whether so many rows passed since the last read of this panel that a later read can miss some. Never waits for the
+    /// terminal lock: `true` when it is busy, because output runs at this moment. Holds the lock for a short search, so
+    /// do not call it for each output event or frame.
+    #[must_use]
+    pub fn conversation_read_falls_behind(&self) -> bool {
+        self.content
+            .terminal()
+            .is_some_and(|terminal| self.conversation.read_falls_behind(terminal))
+    }
+
     /// Request loading the history page containing absolute `line` for this panel.
     pub fn request_conversation_page_containing(
         &mut self,

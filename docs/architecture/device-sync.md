@@ -2310,10 +2310,12 @@ The why strip of the home shows the same summary, so the two cannot disagree.
 The summary keeps the asks and the plan when one turn is longer than the
 reader input (`CONV-291`). A
 conversation document exists only when a view or the attention reader asked
-for it. So at most once each second, before a catalog plan, the home asks the
-conversation worker for the documents of the visible agent panels. It starts
-at most `2` parses in one pass and at most `1` parse for each panel in `10`
-seconds. It starts a parse
+for it. So at most once in `250` ms, before a catalog plan, the home asks the
+conversation worker for the document of one visible agent panel. The panel
+with the oldest parse goes first.
+A panel gets `1` parse in `10` seconds. A panel whose rows go past so fast that
+a parse can miss some gets the next parse sooner, at most `1` each second
+(`CONV-306`). The home starts a parse
 only when the terminal changed after the last document. The parse runs on the
 conversation worker, never on the UI thread. The home keeps the converted
 value of each panel and converts again only when the worker gives a new
@@ -2331,7 +2333,9 @@ The desktop away view does not show the value. A home that publishes a
 catalog keeps the conversation document of each visible agent panel in memory.
 A lane line is agent text, so its state and plan can be wrong. A panel whose
 document needs more than `10` seconds to change again shows an older why until
-the next parse.
+the next parse. A panel that writes more rows between two reads than one read can
+copy loses the why until the next ask or `plan:` line (`CONV-306` gives the
+rates).
 
 ### 23. Open waiting questions from an away device (`SYNC-170`)
 

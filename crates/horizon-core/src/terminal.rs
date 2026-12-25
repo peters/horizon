@@ -281,6 +281,12 @@ impl Terminal {
         f(&term)
     }
 
+    /// As [`Self::with_term_lock`], or `None` when the lock is busy.
+    pub(crate) fn try_with_term_lock<R>(&self, f: impl FnOnce(&Term<TerminalEventProxy>) -> R) -> Option<R> {
+        let term = self.term.try_lock_unfair()?;
+        Some(f(&term))
+    }
+
     #[cfg(test)]
     pub(crate) fn feed_test_bytes(&self, bytes: &[u8]) {
         let mut parser =

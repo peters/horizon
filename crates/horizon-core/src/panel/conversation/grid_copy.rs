@@ -287,6 +287,45 @@ pub(super) fn capture_screen_only(mut reader: GridRowReader<'_>) {
     }
 }
 
+/// Whether the rows that passed since the last copy of `tracker` fill a third of the history rows that one tail copy
+/// can read, or their number is not known. A copy that comes too late finds no row of the last one, and the line
+/// numbers start again.
+///
+/// The check runs at intervals. With a third, steady output that is just below the limit in one check has at most two
+/// thirds in the next check, so a late check still finds the last copy.
+///
+/// Copies nothing: looks for the newest history row of the last copy among the newest rows of `term`, by the rule of
+/// [`copy_bounded_grid`]. Each answer `true` ends with the next copy, which takes the new width, length and row.
+pub(super) fn passed_rows_near_budget<T>(term: &Term<T>, tracker: &ConversationScrollTracker) -> bool {
+    let grid = term.grid();
+    let (grid_cols, hist) = (grid.columns(), grid.history_size());
+    let cols = grid_cols.min(CONVERSATION_MAX_CELLS_PER_LINE);
+    // One copy also reads the screen, the oldest history row and the row above the copied ones.
+    let history_rows = conversation_lock_row_budget(cols).saturating_sub(grid.screen_lines().saturating_add(2));
+    let near = history_rows / 3;
+    let had = tracker.prev_history_size();
+    // A copy reads nothing from the alternate screen, and the rows of the main screen wait below it.
+    if !tracker.is_initialized() || near == 0 || term.mode().contains(TermMode::ALT_SCREEN) || (hist == 0 && had == 0) {
+        return false;
+    }
+    if grid_cols != tracker.prev_cols() || hist < had {
+        return true;
+    }
+    let grown = hist - had;
+    if grown >= near {
+        return true;
+    }
+    // Without a row, the last copy saw an empty history, so `grown` is the number of rows.
+    let Some((address, content)) = tracker.row_anchor() else {
+        return false;
+    };
+    // A full history gives the storage of its oldest row to the newest one, so the address alone is no proof.
+    !(grown + 1..=near.min(hist)).any(|dist| {
+        let row = &grid[Line(-(i32::try_from(dist).unwrap_or(i32::MAX)))];
+        row_ptr_token(row, cols) == address && row_content_hash(row, cols, grid_cols) == content
+    })
+}
+
 /// Copy at most [`conversation_lock_row_budget`] grid rows under the terminal
 /// lock without performing any logical-line hashing or reflow matching.
 pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &ConversationScrollTracker) -> RawGridCopy {
