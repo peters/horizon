@@ -279,8 +279,6 @@ pub struct ConversationViewOutput {
     /// Half-open absolute line range currently visible in the scroll viewport
     /// (`None` when the viewport is strictly inside the unloaded top reserve).
     pub visible_line_range: Option<LineRange>,
-    /// `true` on each frame of an explicit jump to live, also the frame where it ends.
-    pub(crate) jumping_to_latest: bool,
     /// Scroll viewport height in logical points for this frame.
     pub scroll_viewport_height: f32,
     /// Top scroll padding in logical points for this frame.
@@ -778,7 +776,6 @@ impl ConversationView {
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         self.set_find_open_tool_run(find_paint.as_ref().and_then(|fp| fp.find_open), metrics.scroll_pad_top);
         self.stage_frame_inputs(ui, full_rect, doc, options, metrics);
-        let jumping_to_latest = self.virtual_list.is_jumping_to_latest();
         let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, embed_painter, content_pad_y);
 
         let mut actions = Vec::new();
@@ -842,7 +839,6 @@ impl ConversationView {
             &metrics,
             viewport_height,
             outline_has_focus,
-            jumping_to_latest,
         );
         if options.pointer_interactive {
             self.apply_pointer_tool_run_toggles(&output.actions, doc, options.expand_tool_runs_by_default, pad_top);
@@ -904,7 +900,6 @@ impl ConversationView {
         metrics: &ConversationMetrics,
         viewport_height: f32,
         outline_has_focus: bool,
-        jumping_to_latest: bool,
     ) -> ConversationViewOutput {
         let top = self.virtual_list.capture_anchor(metrics.scroll_pad_top);
         let visible_line_range = self
@@ -927,7 +922,6 @@ impl ConversationView {
                 fits,
             ),
             visible_line_range,
-            jumping_to_latest,
             scroll_viewport_height: viewport_height,
             scroll_pad_top: metrics.scroll_pad_top,
             user_scrolled_this_frame: self.virtual_list.take_user_moved_scroll_this_frame(),

@@ -15,8 +15,12 @@ use crate::conversation_view::ConversationView;
 const SIGN: &str = "Home offline. Check the connection.";
 
 pub(super) fn away_on_a_link() -> (AwayMirrorFixture, LinkProxy) {
+    away_with_replay_on_a_link(build_synthetic_claude_history("harbour", 1, TURNS))
+}
+
+pub(in super::super) fn away_with_replay_on_a_link(replay: Vec<u8>) -> (AwayMirrorFixture, LinkProxy) {
     let mut link = None;
-    let mut fx = setup_away_via(build_synthetic_claude_history("harbour", 1, TURNS), |home| {
+    let mut fx = setup_away_via(replay, |home| {
         let url = home.loopback_ws_url();
         let target = url
             .strip_prefix("ws://")

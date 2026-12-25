@@ -263,12 +263,6 @@ impl VirtualListState {
         self.scroll_anim.is_targeting_bottom()
     }
 
-    /// Includes the landing frame of a live jump, even when its destination is already visible.
-    #[must_use]
-    pub const fn is_jumping_to_latest(&self) -> bool {
-        self.is_animating_to_bottom() || (self.pending_explicit_jump && self.pending_scroll_to_bottom)
-    }
-
     #[must_use]
     pub const fn applied_scroll_to_bottom_this_frame(&self) -> bool {
         self.applied_scroll_to_bottom_this_frame

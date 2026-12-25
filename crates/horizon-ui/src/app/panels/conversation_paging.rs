@@ -311,7 +311,7 @@ fn drive_remote_conversation_paging(
 }
 
 /// Loaded pages stay at the bottom while the live tail does not fill the view.
-/// A jump to live and a gap before the tail still release them.
+/// A gap before the tail still releases them.
 fn keep_remote_history_at_live_bottom(
     snap: &RemoteConversationSnapshot,
     view: &ConversationView,
@@ -321,7 +321,7 @@ fn keep_remote_history_at_live_bottom(
     let (Some(current), Some(tail_first_line)) = (snap.history_document.as_deref(), snap.tail_first_line()) else {
         return false;
     };
-    if output.jumping_to_latest || snap.history_hole_line().is_some() {
+    if snap.history_hole_line().is_some() {
         return false;
     }
     // A replacement that arrived during paint needs its own layout before we release it.

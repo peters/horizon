@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use super::super::{build_synthetic_claude_history, text_shapes};
 use super::{
-    AwayMirrorFixture, ScrollInputKind, assert_returns_to_tail, assert_steady_zero_repaints, collect_output_texts,
-    ctrl_end, drive_input_to_top, make_stream_chunk, setup_away_with_replay, snapshot, step_panels_only, step_until,
-    view, wheel,
+    AwayMirrorFixture, ScrollInputKind, assert_keeps_the_page_at_the_tail, assert_returns_to_tail,
+    assert_steady_zero_repaints, collect_output_texts, ctrl_end, drive_input_to_top, make_stream_chunk,
+    setup_away_with_replay, snapshot, step_panels_only, step_until, view, wheel,
 };
 
 fn painted_rows(fx: &mut AwayMirrorFixture) -> Vec<String> {
@@ -81,10 +81,14 @@ fn sync_away_a_short_tail_that_grows_past_the_view_releases_the_page() {
 }
 
 #[test]
-fn sync_away_a_live_jump_releases_the_page_above_a_short_tail() {
+fn sync_away_a_live_jump_keeps_the_page_until_the_tail_fills_the_view() {
     let mut fx = back_at_the_end_with_a_page();
     ctrl_end(&mut fx);
+    assert_keeps_the_page_at_the_tail(&mut fx);
+    let output: Vec<_> = (0..32).flat_map(make_stream_chunk).collect();
+    fx.src_term.write_input(&output);
     assert_returns_to_tail(&mut fx);
+    assert!(view(&fx).is_following_tail());
 }
 
 /// The distance from the top of the view to the end of the conversation.

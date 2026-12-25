@@ -2725,7 +2725,7 @@ the single S3 scroll-anchor path (`CONV-69`):
   fit, a local or away panel waits for an upward scroll over the messages.
   A wheel or trackpad gesture that moves a code block sideways stays in
   that block. The view requests one page and waits for it. A jump to
-  live ends the wait.
+  live ends the wait for the first page.
 
   At the live bottom, the view releases the older pages to save memory.
   In a tall panel, the live tail can be shorter than the view. A release
@@ -2737,16 +2737,36 @@ the single S3 scroll-anchor path (`CONV-69`):
   no page by itself. On an away panel, the pages must join the tail.
 
   If a new document arrives during the frame, check its height in the
-  next frame. On an away panel, a jump to live still releases the page. So
-  does new output that makes the tail fill the view. Find can still
-  keep the page.
+  next frame. New output that makes the tail fill the view releases the
+  pages. Find can still keep the page.
+- **A jump to live above a short tail (`CONV-311`).** A jump to live and a
+  scroll back to the end give the same picture. The jump keeps the loaded
+  pages by the condition of `CONV-138`. Before this rule, the jump released
+  them on an away panel. The view was then almost empty, and the person had
+  to scroll up to see text that was already loaded.
+
+  The view does not ask for a page to fill the empty area at the live
+  bottom. Such a request costs traffic in each panel with a short tail,
+  and `CONV-138` permits no request without a scroll.
+
+  The rule does not change the limits on memory and traffic. The limit of
+  `MAX_LOADED_HISTORY_PAGES` applies. A panel that is off the screen has no
+  subscription and no open request, and the limits on its kept state are
+  the same.
+
+  Limits: more loaded pages than `MAX_LOADED_HISTORY_PAGES` leave a gap
+  above the tail. A jump then releases all pages, because the older text
+  does not join the tail. The tail shows alone, and one scroll up loads a
+  page. If no older page is loaded, there is no text to keep. A jump then
+  cancels the request for the first page.
 - **Away hole rule.** The home moves the start of its live tail forward while
   the agent writes, and the page limit can drop the older page next to the
   tail. Then some lines are in no loaded part. The away receiver keeps the
   older pages and puts one divider, `"Some messages are not loaded here"`,
   between the older pages and the tail, so the two parts never join silently.
   A return to the live bottom releases the older pages and removes the
-  divider, and the next scroll up loads the history from the tail again.
+  divider, also when the tail is short. The next scroll up loads the history
+  from the tail again.
 - **Home page rule.** The home answers a history request with the page that
   ends directly below the requested line. When its history source has a gap
   at that line, the home loads the page for that line first. It does not
@@ -6282,9 +6302,21 @@ line of its result. Repeat after a small scroll. The header must stay
 in place when these lines fit.
 The tests in `compact::tall` have more than one older page above a short
 tail. After a scroll back to the end, the older text stays and the view
-asks for no page. A longer tail and a jump to live release the page. See
+asks for no page. A longer tail releases the page. See
 [CV-297](../testing/procedures/conversation-view.md) for the same check in
 a real window.
+
+For `CONV-311`, run
+`cargo nextest run -p horizon-ui -- conversation_paging_matrix_tests::compact`
+and [CV-311](../testing/procedures/conversation-view.md). With three loaded
+pages above a short tail, each jump must keep the pages and ask for no page.
+The older text must fill a usual panel and a panel 5,040 points wide. A page
+that is open at the jump must come in while the last reply stays within half
+a point. No second request follows. A new reply moves the view by its own
+height. The boundary cases are a tail that fills the view, which releases the
+pages, and more than 16 loaded pages, which leave the tail alone until one
+scroll up. Off the screen, the panel must have no subscription for longer than
+a round trip of a slow link. After the return, the open request is gone.
 
 For `CONV-301`, run
 `cargo nextest run -p horizon-ui -- compact::tall first_page_joins parked_at_top_with_reserve`
