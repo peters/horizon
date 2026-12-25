@@ -13,11 +13,8 @@
 //! No single key selects **Yes** here. The prompt therefore has no options in the document, and the person
 //! answers in the terminal.
 
-use super::rows::{has_question_frame, without_command_gutter};
-use super::{clamp_text, classify_claude_prompt, find_prompt_block_start};
-use crate::model::{DocumentLimits, PermissionPrompt};
+use crate::model::DocumentLimits;
 use crate::reader::common::trim_spaces;
-use crate::reader::input::TerminalLine;
 
 /// The question row above options without numbers, when such options end `tail`.
 ///
@@ -47,35 +44,6 @@ pub(super) fn question_above_unnumbered_options(tail: &[String]) -> Option<usize
         return (options >= 2 && markers == 1 && line.starts_with(' ') && row.ends_with('?')).then_some(idx);
     }
     None
-}
-
-pub(super) fn claude_prompt_without_numbers(
-    tail: &[String],
-    term_tail: &[TerminalLine],
-    question_idx: usize,
-) -> Option<(usize, PermissionPrompt)> {
-    if has_question_frame(&tail[..question_idx]) {
-        return None;
-    }
-    let plain = without_command_gutter(tail, question_idx);
-    let start = find_prompt_block_start(&plain, question_idx);
-    let title = trim_spaces(&plain[question_idx]);
-    let (kind, target, description, fields, code) =
-        classify_claude_prompt(title, &plain[start..question_idx], &term_tail[start..question_idx], &[]);
-    Some((
-        start,
-        PermissionPrompt {
-            kind,
-            title: clamp_text(title),
-            target: target.map(|t| clamp_text(&t)),
-            environment: None,
-            description: description.map(|d| clamp_text(&d)),
-            fields,
-            code,
-            options: Vec::new(),
-            default_option: None,
-        },
-    ))
 }
 
 fn is_yes_or_no(label: &str) -> bool {

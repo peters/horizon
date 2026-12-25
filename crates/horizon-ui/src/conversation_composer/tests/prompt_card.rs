@@ -203,7 +203,7 @@ fn permission_card_keeps_command_like_description_out_of_code_block_and_preserve
     );
 }
 
-fn render_texts_by_family(props: &ComposerProps<'_>) -> (Vec<String>, Vec<String>) {
+pub(super) fn render_texts_by_family(props: &ComposerProps<'_>) -> (Vec<String>, Vec<String>) {
     let ctx = egui::Context::default();
     let mut state = ComposerWidgetState::new();
     let full = ctx
@@ -328,7 +328,7 @@ fn recorded_prompt_screens() -> [(&'static str, AgentKind, &'static str); 7] {
         (
             "claude_command",
             AgentKind::Claude,
-            "❯ Clean build.\n● Checking.\n────────────────────────────────────────\nBash command\n\n  rm -rf build_dir\n  Remove stale build output\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No\n\nEsc to cancel",
+            "❯ Clean build.\n● Checking.\n────────────────────────────────────────\n Bash command\n\n  rm -rf build_dir\n  Remove stale build output\n\n Do you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No\n\nEsc to cancel",
         ),
         (
             "claude_edit",

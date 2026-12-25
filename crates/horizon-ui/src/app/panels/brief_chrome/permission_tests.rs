@@ -12,6 +12,8 @@ const COMMAND: &str =
     include_str!("../../../../../horizon-conversation/tests/fixtures/claude-2-1-355-command-60-columns.txt");
 const PLAN: &str =
     include_str!("../../../../../horizon-conversation/tests/fixtures/terminal/claude-perm-plan-approval.txt");
+const SERVER_TOOL: &str =
+    include_str!("../../../../../horizon-conversation/tests/fixtures/claude-2-1-358-mcp-prompt-described.txt");
 const IDLE: &str = "\x1b[2m⏺ \x1b[0mAll done.\n";
 
 /// The byte that the test types after the click. The agent reads nothing after it.
@@ -114,4 +116,17 @@ fn local_permission_buttons_send_no_key_after_the_prompt_closed() {
             Some("No key was sent: the permission prompt is no longer open.")
         );
     }
+}
+
+/// The row names neither the tool of the server nor its arguments, so its **Allow** gives no permission.
+#[test]
+fn local_allow_of_a_tool_of_a_server_leaves_the_choice_to_the_terminal() {
+    let (keys, notice) = click(PanelKind::Claude, SERVER_TOOL, SyncPromptDecision::Approve, 1);
+    assert_eq!(keys, END);
+    assert_eq!(
+        notice.as_deref(),
+        Some("No key was sent: this notice does not show the whole request; choose in the terminal.")
+    );
+    let (keys, notice) = click(PanelKind::Claude, SERVER_TOOL, SyncPromptDecision::Reject, 2);
+    assert_eq!((keys, notice), (format!("\x1b{END}"), None));
 }

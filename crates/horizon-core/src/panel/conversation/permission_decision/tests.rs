@@ -156,6 +156,30 @@ fn permission_allow_takes_the_option_for_one_request() {
 }
 
 #[test]
+fn permission_allow_needs_the_name_of_a_tool_of_a_server() {
+    let read_file = screen!("claude-2-1-358-read-file-prompt-60-columns");
+    assert_eq!(
+        key(AgentKind::Claude, read_file, PermissionDecision::Allow),
+        Ok(b"1".to_vec())
+    );
+    // The notice does not show the name and the arguments of these.
+    for screen in [
+        screen!("claude-2-1-358-mcp-prompt-described"),
+        screen!("claude-2-1-358-mcp-prompt-plain"),
+        screen!("claude-2-1-358-web-search-prompt-60-columns"),
+    ] {
+        assert_eq!(
+            key(AgentKind::Claude, screen, PermissionDecision::Allow),
+            Err(PERMISSION_NOT_SHOWN)
+        );
+        assert_eq!(
+            key(AgentKind::Claude, screen, PermissionDecision::Deny),
+            Ok(b"\x1b".to_vec())
+        );
+    }
+}
+
+#[test]
 fn permission_allow_reads_the_rows_of_a_plan_above_the_panel() {
     let plan = screen!("claude-2-1-357-plan-long");
     assert!(plan.lines().count() > 90);

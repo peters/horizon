@@ -176,7 +176,13 @@ fn show_prompt_body(ui: &mut Ui, id_salt: &str, prompt: &PermissionPrompt, actio
         }
 
         if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
-            show_prompt_description(ui, description);
+            // The text of a tool of a server is not the agent's own.
+            let label = if prompt.is_claude_tool_use() {
+                "Tool description: "
+            } else {
+                "Agent description: "
+            };
+            show_prompt_description(ui, label, description);
         }
     } else {
         if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
@@ -406,11 +412,11 @@ fn show_prompt_environment(ui: &mut Ui, environment: &str) {
     ui.label(job);
 }
 
-fn show_prompt_description(ui: &mut Ui, description: &str) {
+fn show_prompt_description(ui: &mut Ui, label: &str, description: &str) {
     let safe_desc = escape_untrusted_display_text(description);
     let mut job = LayoutJob::default();
     job.append(
-        "Agent description: ",
+        label,
         0.0,
         typeface::format(
             &FontId::proportional(card_size(ui, 12.0)),

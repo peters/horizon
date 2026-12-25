@@ -4943,6 +4943,34 @@ board for the run before and the run after.
   5. Look at the replies to `[sayblank]`, `[boldblank]` and `[boldcall]`.
      Result: each reply starts with `build_order`. There is no tool row below
      these three prompts.
+- **CV-323** Check the approval of a tool of an MCP server (`CONV-323`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_mcp_prompt`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture crates/horizon-conversation/tests/fixtures/claude-2-1-358-mcp-prompt-described-60-columns.txt`.
+     Result: the card shows `demo — List Trails Tool: (MCP)`, the argument
+     `region: "north"`, `Tool description: List the trails of a region` and three
+     answers. The second answer is
+     `Yes, and don't ask again for this tool in this project`. The word `Bash` is
+     not on the card.
+  3. Do step 2 again with `claude-2-1-358-mcp-prompt-form-in-argument-60-columns.txt`.
+     Result: the card has the same name and the same three answers. The rows
+     `About the demo` and `Read only` are in the box of the arguments.
+  4. Do step 2 again with `claude-2-1-358-web-search-prompt-60-columns.txt`.
+     Result: the card shows `Web Search`, and its description ends with
+     `(ctrl+o to expand description)`.
+  5. Use a real Claude Code panel with a synthetic MCP server that records each
+     call. Ask for one call of its tool, and click `Yes`. Ask again, and click
+     `No`. Ask again, and click the answer that starts with
+     `Yes, and don't ask again`. Then ask one more time.
+     Result: the server records no call for `No`, and one call for each other
+     request. The last request shows no card.
+  6. With the permission hook, open the same form in a panel in Terminal. Click
+     **Allow** in the notice below the terminal.
+     Result: the notice tells that it does not show the whole request. The form
+     stays open, and the server records no call.
+  7. Click **Deny** in the notice.
+     Result: the form closes, and the server records no call.
 - **CV-317** Check an expanded call of an MCP tool (`CONV-317`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_marker_paint`.
      Result: all tests pass.

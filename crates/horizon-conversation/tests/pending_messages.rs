@@ -214,7 +214,7 @@ fn the_current_question_or_permission_keeps_its_own_role() {
         Some(BlockBody::Question(_))
     ));
     let permission = read(&format!(
-        "{body}Bash command\n\n  echo tide\n  Show tide\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend"
+        "{body}─────────────────────────────\n Bash command\n\n  echo tide\n  Show tide\n\n Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend"
     ));
     assert_eq!(permission.queued_previews, NO_PREVIEWS);
     assert!(permission.permission_prompt.is_some());

@@ -4424,6 +4424,53 @@ Limits: the form without numbers and the notice give no `PermissionRequest`
 hook. The reader does not set **Needs you**, because the attention state comes
 from hook events.
 
+#### A tool of an MCP server is not a command (CONV-323)
+
+Claude Code asks `Do you want to proceed?` below a command, below a tool of an
+MCP server, below a web search and below a file that it wants to read. The
+reader took each of these forms for a command. The card of a tool thus had the
+name `Bash`. A tool with a description had no answer buttons, because its
+description has the same `│` at the left as a question of Claude Code.
+
+- The heading directly below the opening rule tells which form this is. The
+  opening rule must be there. Without it, a row of a long command can look like
+  a heading, and the card then shows only a part of the request. The rule is
+  thus the same for a command: a form without its opening rule stays in the
+  fallback card, without answer buttons. Each row below the opening rule must be
+  empty, start with a space or be a dashed rule.
+- The heading `Tool use` is above text of the server and text of the model. The
+  reader accepts only the full recorded form: the name with the server, `—` and
+  `(MCP)`, then no arguments or arguments between exactly two dashed rules, then
+  no description or `About the <name>:` with a `│` before each row, then the
+  question. A name in `About the` must be the start of the name row and hold the
+  server and the `—`. A row `This tool: <name>` is accepted too. Each different
+  row gives the fallback card.
+- Claude Code indents each row of an argument and puts `│` before each row of a
+  description. Thus the text of a server or of the model cannot draw a dashed
+  rule in the first column, a heading or a question of the form.
+- The card shows the name, the arguments, the description and all answers. Each
+  answer sends its own number. The label of the description is
+  `Tool description`, because it is not text of the agent. The name and the
+  description are plain text: the card shows control characters as escapes and
+  does not use Markdown or links.
+- Claude Code cuts a long name and a long description. The `…` and the hint
+  `(ctrl+o to expand description)` stay on the card. Claude Code did not cut an
+  argument in the recordings.
+- The notice below a terminal shows one value of the request. For a tool of an MCP
+  server, it shows neither the name nor all the arguments. **Allow** in the
+  notice thus sends no key for this form and for a web search, and the person
+  chooses on the card or in the terminal. **Deny** stays Escape (`SYNC-28`).
+
+The limits:
+
+- The name and the description come from the server. A server can give a tool a
+  name that does not agree with its function.
+- A command with a description of two or more rows stays in the fallback card,
+  and so does a form with more than 2000 rows.
+- When the panel does not hold the start of a plan, the card has the answers of
+  the plan but not its text.
+- The reader does not use colors for these forms.
+
 #### Codex questions that can wait (CONV-127)
 
 In default mode Codex can ask several questions and keep its main input box
@@ -6292,6 +6339,24 @@ compares the full, the incremental and the paged build after each row and for
 each page size. Then run `cargo nextest run -p horizon-core long_turn_pages`. The
 two `show_no_thinking` tests put a page seam on each row of a thinking below a
 prompt, a reply and a result.
+
+For `CONV-323`, run
+`cargo nextest run -p horizon-conversation --test claude_mcp_prompt`.
+`a_described_mcp_tool_shows_its_name_its_arguments_and_the_text_of_the_server`
+reads a screen of Claude Code at 60 and at 110 columns and checks the name, the
+argument, the description, and the number of each answer. Boundary cases:
+`text_of_the_server_or_of_the_model_stays_text` reads recorded forms in which an
+argument, a description and a name have the rows of a form.
+`a_form_without_its_first_rows_has_no_answer_button` removes the start of 13
+recorded forms, row by row. `a_form_with_an_unknown_row_has_no_answer_button`
+changes one row at a time.
+`the_text_of_a_server_is_plain_text_on_the_card` in `horizon-ui` checks a name
+with Markdown, a link and control characters.
+`permission_allow_takes_the_option_for_one_request` and
+`sync_allow_of_a_tool_of_a_server_leaves_the_choice_to_the_terminal` in
+`horizon-core` and
+`local_allow_of_a_tool_of_a_server_leaves_the_choice_to_the_terminal` in
+`horizon-ui` check the notice.
 
 For `CONV-145`, run `cargo nextest run -p horizon-conversation -- why`.
 `attached_file_paths_leave_the_ask_and_a_picture_only_message_is_no_ask`

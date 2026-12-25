@@ -17,7 +17,8 @@ use crate::app::test_support::{
 
 const REPLY: &str = "\u{276f} Wait for the tide.\r\n\r\n\u{23fa} I will wait for the tide.\r\n";
 const APPROVAL: &str = "\u{276f} Wait for the tide.\r\n\r\n\u{23fa} I will wait for the tide.\r\n\r\n\
-    Bash command\r\n\r\n  sleep 14\r\n  Wait for the tide\r\n\r\n\
+    ────────────────────────────────────────────────────\r\n\x20\
+    Bash command\r\n\r\n  sleep 14\r\n  Wait for the tide\r\n\r\n\x20\
     Do you want to proceed?\r\n\u{276f} 1. Yes\r\n  2. Yes, and don't ask again for sleep\r\n  3. No\r\n\r\n\
     Esc to cancel";
 

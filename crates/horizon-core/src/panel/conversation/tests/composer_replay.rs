@@ -604,11 +604,11 @@ fn permission_prompt_replays_claude_and_codex_answers_and_refuses_typed_text() {
 ❯ Remove stale build_dir.
 ● I will remove build_dir now.
 ──────────────────────────────────────────────────────────
-Bash command
+ Bash command
 
   rm -rf build_dir
 
-Do you want to proceed?
+ Do you want to proceed?
 ❯ 1. Yes
   2. Yes, and don't ask again for rm commands
   3. No
@@ -764,11 +764,12 @@ fn open_model_picker_and_picked_commands_replay_through_total_write_rule_per_kin
     let claude_perm = "\
 \u{276f} Run rm -rf build_dir.
 
-  Bash command
+────────────────────────────────────────────────────
+ Bash command
 
   rm -rf build_dir
 
-  Do you want to proceed?
+ Do you want to proceed?
 \u{276f} 1. Yes
   2. Yes, and don't ask again for rm commands
   3. No";

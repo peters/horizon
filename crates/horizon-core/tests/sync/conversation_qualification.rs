@@ -550,11 +550,12 @@ fn conversation_qualification_permission_prompt_refuses_delayed_composer_paste_o
         concat!(
             "\r\n\u{276f} Run build\r\n\r\n",
             "\u{23fa} Preparing command.\r\n",
-            "Bash command\r\n",
+            "────────────────────────────────────────────────────\r\n",
+            " Bash command\r\n",
             "\r\n",
             "  cargo test --workspace\r\n",
             "\r\n",
-            "Do you want to proceed?\r\n",
+            " Do you want to proceed?\r\n",
             "\u{276f} 1. Yes\r\n",
             "  2. No\r\n",
         )

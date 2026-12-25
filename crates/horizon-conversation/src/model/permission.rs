@@ -113,6 +113,23 @@ impl PermissionPrompt {
             && self.default_option.is_none()
     }
 
+    /// The name of a web search in the form with the heading `Tool use`.
+    pub(crate) const WEB_SEARCH: &str = "Web Search";
+
+    /// The end of the name of each MCP tool in a Claude Code form.
+    pub(crate) const MCP_MARK: &str = " (MCP)";
+
+    /// Whether this is the Claude Code form with the heading `Tool use`: a tool of an MCP server or a web search.
+    /// A notice about such a request names neither the tool nor all its arguments, so it gives no **Allow**.
+    #[must_use]
+    pub fn is_claude_tool_use(&self) -> bool {
+        self.kind == PermissionPromptKind::Tool
+            && self
+                .target
+                .as_deref()
+                .is_some_and(|name| name == Self::WEB_SEARCH || name.ends_with(Self::MCP_MARK))
+    }
+
     /// The label of the plan option that is a text field in Claude Code.
     pub(crate) const PLAN_CHANGE_LABEL: &str = "Tell Claude what to change";
 

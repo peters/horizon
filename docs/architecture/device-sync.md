@@ -1751,6 +1751,10 @@ local panel and the away devices use the same function.
 - If the prompt does not have exactly one such option, the home sends no key
   for **Allow**. The person chooses in the terminal. An example is the form of
   agy in which the first row is a text field.
+- The home sends no key for **Allow** when the prompt is for a tool of an MCP
+  server or for a web search in Claude Code (`CONV-323`). The notice does not
+  show the name of the tool and all its arguments, so the person does not see
+  what they allow. The person chooses in the terminal or on the card of the home.
 - The options of a Claude Code prompt can have no numbers (`CONV-182`). The
   home then sends no key for **Allow**, and **Deny** is Escape as usual. Only
   arrow keys and Enter answer such a prompt with **Yes**. Between the move and
@@ -1771,6 +1775,8 @@ Verification: `permission_allow_takes_the_option_for_one_request` and
 The first test also reads recorded screens with a plan, a command and a file
 that are longer than the panel. The boundary is the prompt without numbers:
 **Allow** sends no key and **Deny** sends Escape.
+`sync_allow_of_a_tool_of_a_server_leaves_the_choice_to_the_terminal` checks the
+same result for a tool of an MCP server and for a web search.
 `sync_decision_answers_the_open_permission_prompt`,
 `sync_decision_without_an_open_permission_prompt_sends_no_key`,
 `sync_allow_without_a_plain_yes_leaves_the_choice_to_the_terminal` and

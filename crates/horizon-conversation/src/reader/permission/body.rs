@@ -69,18 +69,9 @@ pub(super) fn extract_command_target_and_description(
         return (None, Vec::new(), None);
     }
 
-    let first = strip_right_aligned_key_hint(trimmed[0].0);
-    let first_lower = first.to_lowercase();
-    let (target, body_slice) =
-        if first_lower == "bash command" || first_lower == "run command" || first_lower == "shell command" {
-            let skip = trimmed[1..]
-                .iter()
-                .position(|(l, _)| !l.trim().is_empty())
-                .unwrap_or(trimmed.len() - 1);
-            (Some(first), &trimmed[(1 + skip)..])
-        } else {
-            (Some("Bash".to_owned()), trimmed)
-        };
+    let target = Some(strip_right_aligned_key_hint(trimmed[0].0));
+    let below = trimmed[1..].iter().position(|(l, _)| !l.trim().is_empty());
+    let body_slice = below.map_or(&trimmed[..0], |skip| &trimmed[(1 + skip)..]);
 
     if body_slice.is_empty() {
         return (target, Vec::new(), None);
@@ -152,29 +143,21 @@ pub(super) fn extract_command_target_and_description(
 }
 
 fn clean_command_lines(slice: &[(&str, &TerminalLine)]) -> Vec<String> {
-    let start = slice
-        .iter()
-        .position(|(l, _)| !l.trim().is_empty())
-        .unwrap_or(slice.len());
-    let end = slice
-        .iter()
-        .rposition(|(l, _)| !l.trim().is_empty())
-        .map_or(start, |i| i + 1);
-    let trimmed = &slice[start..end];
-    let min_indent = trimmed
-        .iter()
-        .filter(|(l, _)| !l.trim().is_empty())
-        .map(|(l, _)| l.bytes().take_while(|&b| b == b' ').count())
-        .min()
-        .unwrap_or(0)
-        .min(2);
-    trimmed
-        .iter()
-        .map(|(l, _)| {
-            let strip = min_indent.min(l.bytes().take_while(|&b| b == b' ').count());
-            l[strip..].to_owned()
-        })
-        .collect()
+    let rows: Vec<&str> = slice.iter().map(|(row, _)| *row).collect();
+    clean_rows(&rows)
+}
+
+/// The rows without the empty rows around them and without the margin that all of them have.
+pub(super) fn clean_rows(rows: &[&str]) -> Vec<String> {
+    let mut rows = trim_outer_blank_lines(rows);
+    let indent = |row: &String| row.bytes().take_while(|&byte| byte == b' ').count();
+    let margin = rows.iter().filter(|row| !row.trim().is_empty()).map(indent).min();
+    let margin = margin.unwrap_or(0).min(2);
+    for row in &mut rows {
+        let strip = margin.min(indent(row));
+        row.drain(..strip);
+    }
+    rows
 }
 
 pub(super) fn is_dashed_rule(line: &str) -> bool {
