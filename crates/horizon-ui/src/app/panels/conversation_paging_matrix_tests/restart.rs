@@ -8,6 +8,7 @@ mod off_screen;
 mod offline;
 mod offline_tail;
 mod return_place;
+mod same_place;
 mod send_during_return;
 mod silent_link;
 mod stopped_home;
@@ -15,6 +16,7 @@ mod tail_edge;
 
 pub(super) use live_end::click_jump_to_live;
 pub(super) use offline_tail::away_with_replay_on_a_link;
+use same_place::assert_same_place;
 
 use std::time::{Duration, Instant};
 
@@ -331,20 +333,18 @@ fn restart_with_short_tail(fx: &mut AwayMirrorFixture) {
 }
 
 fn assert_restored(fx: &mut AwayMirrorFixture, before: RemoteReading) {
+    // The limit only stops a test that hangs. A busy computer can load many pages slowly.
     assert!(
-        step_until(fx, Duration::from_secs(10), |fx| {
+        step_until(fx, Duration::from_secs(60), |fx| {
             older_history_is_loaded(&snapshot(fx)) && reading(fx).is_some()
         }),
         "paging stopped before the recorded message"
     );
     // The live tail can move on after the restore. The gap then starts directly below the
     // message, so another block follows it.
-    let after = before.position.after;
-    assert_eq!(
-        reading(fx).map(|r| ReadingPosition { after, ..r.position }),
-        Some(before.position),
-        "the same part of the same message must be at the top without input"
-    );
+    let mut before = before;
+    before.position.after = reading(fx).expect("restored message").position.after;
+    assert_same_place(fx, before);
 }
 
 /// The same wheel distance can stop exactly on a block boundary on another desktop.
@@ -440,11 +440,7 @@ fn sync_away_view_restores_a_deep_message_while_the_home_streams() {
         tail_moves >= 3,
         "the live tail must move during the restore: {page_changes} page changes, {tail_moves} tail moves"
     );
-    assert_eq!(
-        reading(&fx).map(|r| r.position),
-        Some(before.position),
-        "the same part of the same message must be at the top without input"
-    );
+    assert_same_place(&fx, before);
 }
 
 /// Print turns in the home panel until the first line of the live tail moves. No frame runs
