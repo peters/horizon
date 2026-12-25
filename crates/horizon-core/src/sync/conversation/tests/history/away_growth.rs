@@ -155,10 +155,6 @@ impl<'a> Link<'a> {
     /// Write `turns` in steps. The away document has the last row of a step before the next step
     /// starts, so the home never has more than one step to follow, also on a slow computer.
     fn stream_turns(&mut self, term: &Terminal, turns: std::ops::RangeInclusive<usize>, step: usize) {
-        let has_last_row_of = |away: &RemoteConversationState, turn: usize| {
-            let doc = away.document();
-            doc.is_some_and(|doc| transcript_rows(&doc.blocks).last() == Some(&(turn * 4 + 3)))
-        };
         let end = *turns.end();
         for first in turns.step_by(step) {
             let last = end.min(first + step - 1);
@@ -169,6 +165,18 @@ impl<'a> Link<'a> {
             });
         }
         self.settle(term, |away| has_last_row_of(away, end));
+    }
+
+    /// Write `turns` in one burst. The home reads again only after its terminal has the last row, so
+    /// it does not follow the burst in small parts, also on a slow computer.
+    fn write_burst(&mut self, term: &Terminal, turns: std::ops::RangeInclusive<usize>) {
+        let last = *turns.end();
+        let last_row = format!("Channel B-{last:04}");
+        term.write_input(claude_turns(turns).as_bytes());
+        self.pump_until("the last row of the burst in the terminal", |_| {
+            term.last_lines_text(10).contains(&last_row)
+        });
+        self.settle(term, |away| has_last_row_of(away, last));
     }
 
     /// Wait until the terminal does not change and the away device is `done`.
@@ -196,12 +204,17 @@ impl<'a> Link<'a> {
     }
 }
 
+fn has_last_row_of(away: &RemoteConversationState, turn: usize) -> bool {
+    let doc = away.document();
+    doc.is_some_and(|doc| transcript_rows(&doc.blocks).last() == Some(&(turn * 4 + 3)))
+}
+
 /// How the transcript grows while the away view stays at the start of the conversation.
 #[derive(Clone, Copy)]
 enum Growth {
     /// In steps of [`STEP_TURNS`]. The home keeps the line space and the stream epoch.
     Slow,
-    /// All turns in one write.
+    /// All turns in one write. The home starts a new line space and a new stream epoch.
     Burst,
 }
 
@@ -241,7 +254,10 @@ fn assert_history_loads_again_after_growth(
             link.stream_turns(&term, turns_at_start + 1..=turns_total, STEP_TURNS);
             assert_eq!(link.away.stream_epoch(), stream_epoch, "the home followed each step");
         }
-        Growth::Burst => link.stream_turns(&term, turns_at_start + 1..=turns_total, turns_total),
+        Growth::Burst => {
+            link.write_burst(&term, turns_at_start + 1..=turns_total);
+            assert_ne!(link.away.stream_epoch(), stream_epoch, "the home followed the burst");
+        }
     }
 
     // The away view goes to the live bottom, which releases the older pages, and goes up again.

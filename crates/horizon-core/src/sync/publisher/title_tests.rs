@@ -21,9 +21,9 @@ struct Recorder {
 impl Recorder {
     fn new() -> Self {
         // A sleeping child cannot interpret input. The observer sees the exact PTY writes.
-        let terminal = Terminal::spawn(TerminalSpawnOptions {
+        let mut terminal = Terminal::spawn(TerminalSpawnOptions {
             program: "/bin/sleep".into(),
-            args: vec!["30".into()],
+            args: vec!["600".into()],
             cwd: None,
             rows: 8,
             cols: 60,
@@ -36,6 +36,7 @@ impl Recorder {
             kitty_keyboard: false,
         })
         .expect("record input on a PTY");
+        terminal.ignore_event_loop_wakes();
         let writes = Arc::new(Mutex::new(Vec::new()));
         let output = Arc::clone(&writes);
         let handle = terminal.sync_handle().with_input_observer(Arc::new(move |bytes, _| {

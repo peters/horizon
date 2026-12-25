@@ -298,6 +298,14 @@ impl Terminal {
         self.output_wake.bump_generation();
     }
 
+    /// From here on, only `feed_test_bytes` and the test raise the output generation of this terminal.
+    /// The event loop keeps the former state, because it can also wake without output after an input.
+    /// Call this before `sync_handle`. The end of the program does not show in the new state.
+    #[cfg(test)]
+    pub(crate) fn ignore_event_loop_wakes(&mut self) {
+        self.output_wake = Arc::default();
+    }
+
     #[cfg(test)]
     pub(crate) fn resize_test_grid(&mut self, rows: u16, cols: u16) {
         let old_cols = self.cols;

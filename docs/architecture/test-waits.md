@@ -75,6 +75,18 @@ random on a slow machine, although the application is correct.
 - Some tests let a transcript grow slowly by more than a thousand turns. In steps
   of 5 turns with fixed waits, one such test took 52 to 54 seconds on the macOS
   computer of the CI. A test must end in 60 seconds.
+- The event loop of a terminal can report output after it took an input, although
+  the program wrote nothing. When this occurs during a look at the screen, the
+  home looks again 50 ms later, which is correct. A test that examines the first
+  look only then finds no answer.
+- The echo of an input can arrive after a test took the number of the next
+  screen. The home then refuses the answer to that screen, which is correct.
+- A home can follow a large burst of output in small parts, when it reads while
+  the burst arrives. A test of a burst that the home cannot follow then examines
+  a different case and still passes.
+- Before a clone, Horizon asks `git` if the person chose an SSH command. A
+  stand-in for `git` that takes each call as a clone gives a wrong answer. It also
+  makes a folder with the name of the setting in the source tree.
 
 ## Decision
 
@@ -144,9 +156,20 @@ a wakeup from another value that the program shows first.
   `conversation_lock_row_budget`. With a larger step it starts a new line space,
   which is a different case. Thus the test also examines that the stream epoch
   stays the same.
+- For a burst, wait until the terminal has the last row before the home reads
+  again. Then examine that the stream epoch is a new one.
+- When a test draws each screen itself, call `Terminal::ignore_event_loop_wakes`
+  before `sync_handle`. Then only the test counts output, and the first look has a
+  fixed result. The test does not see the end of the program or its output. Thus
+  use this call only for a program that writes nothing. Let the program run much
+  longer than the test, because a slow computer can need more than 30 seconds.
+- Let a stand-in program answer only the command that it stands for. For each other
+  command it writes nothing and ends with the exit status that the real program
+  has when it finds no value.
 
 Limits: this rule is for tests only. It does not change when the application
-sends a wakeup.
+sends a wakeup. The home still looks again when the terminal reports output during
+a look, also when the program wrote nothing.
 
 ## Verification
 
@@ -193,4 +216,10 @@ sends a wakeup.
 | Failure case, a page that crosses a gap: for this check only, compare with `>` in place of `!=` in the last guard of the loop in `slice_loaded_page` | `sync_conversation_history_loads_again_after_the_home_released_the_pages_below_the_tail` fails with "the page must end directly above the live tail". | the same command |
 | Failure case, a home that does not load a page in a gap: for this check only, return `NoMoreHistory` from `request_page_containing` for a line in a gap | The same test fails. | the same command |
 | Failure case, a source that misses the growth: for this check only, remove the condition `self.feed == SourceFeed::Idle` in front of the submit in `publisher/history.rs` | The three tests with a slow growth fail. | the same command |
+| Normal case, a test that draws each screen itself | All tests pass. | `cargo nextest run -p horizon-core -- message_guard publisher::title_tests` |
+| Boundary case, an event loop that is slow after an input: for this check only, use a copy of `alacritty_terminal` with a sleep of 2 ms in `event_loop.rs` before the comment "Handle synchronized update timeout", when `events` is not empty | All tests pass. Without the call of `ignore_event_loop_wakes`, `sync_named_digit_answers_each_recorded_question_and_no_other` fails each time: no answer from the first look. | the same command, with the copy set by `--config` |
+| Boundary case, a test that stands still between a screen and its answer: for this check only, add a sleep of 20 ms after `TitlePermission::new` in `Recorder::show` | All tests pass. Without the call of `ignore_event_loop_wakes`, `sync_screen_decisions_require_a_current_unconsumed_screen` fails each time: `PromptStale` and not `Delivered`. | `cargo nextest run -p horizon-core -- publisher::title_tests` |
+| Failure case, a burst that the home follows: for this check only, let `restarts_line_space` always return `false` | `sync_conversation_history_loads_again_after_one_burst_moved_the_tail` fails with "the home followed the burst". | `cargo nextest run -p horizon-core -- sync_conversation_history_loads_again_after` |
+| Normal case, a stand-in for `git` | The tests pass, and `find crates -name 'core.sshCommand*'` finds nothing. | `cargo nextest run -p horizon-core --test sync -- sync_repo_clone_client_e2e` |
+| Failure case, a stand-in that takes each call as a clone: for this check only, remove the line with `= clone ]` from the two scripts | The tests pass, but the `find` command shows the folder `crates/horizon-core/core.sshCommand`. | the same command |
 | Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |
