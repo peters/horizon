@@ -1,6 +1,7 @@
 //! A message of an away device that goes to the home as one input with its Enter (SYNC-204).
 
 use std::fmt::Write as _;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use alacritty_terminal::term::TermMode;
@@ -10,10 +11,10 @@ use horizon_core::sync::{SyncInputDispatch, SyncInputOutcome, SyncSubmitResult};
 
 use super::background_shell::{SyncedAway, synced_away_claude_panel};
 use super::refused_delivery::{
-    HANG_LIMIT, composer, cut_for_slow_link, enter, permission_reason, run_until, sent_inputs, slow_link, typed,
+    HANG_LIMIT, composer, cut_for_slow_link, permission_reason, run_until, sent_inputs, slow_link, typed,
 };
 use super::stop_recovery::{empty_claude_screen, permission_claude_screen};
-use super::{collect_texts, frame, key_press};
+use super::{collect_texts, frame, key_press, key_release};
 use crate::conversation_composer::delivery::OneInputMessage;
 
 const UNKNOWN: &str = "Delivery unknown. Check the terminal before sending again.";
@@ -33,12 +34,31 @@ fn ready_pair() -> SyncedAway {
     pair
 }
 
+/// Send `text` as one input. The home can answer a few milliseconds later. When it cannot confirm the text in its
+/// field, this device sends the text again as two inputs. It acts on an answer only at the start of a pass, so the
+/// first count comes directly after the one pass of the key press.
 fn send(pair: &mut SyncedAway, text: &str) {
     let before = sent_inputs(pair);
     typed(pair, text);
-    enter(pair);
+    let passes = pair
+        .away_ctx
+        .options_mut(|options| std::mem::replace(&mut options.max_passes, NonZeroUsize::MIN));
+    let press = vec![key_press(Key::Enter, Modifiers::NONE)];
+    let _ = frame(&pair.away_ctx, &mut pair.away_app, press);
+    pair.away_ctx.options_mut(|options| options.max_passes = passes);
+    assert_waits_as_one_input(pair, before + 1);
+
+    let release = vec![key_release(Key::Enter, Modifiers::NONE)];
+    let _ = frame(&pair.away_ctx, &mut pair.away_app, release);
+    if composer(pair).deliveries.oldest_one_input().is_some() {
+        assert_waits_as_one_input(pair, before + 1);
+    }
+}
+
+/// A message waits for its result, and no other input goes out or waits for its time.
+fn assert_waits_as_one_input(pair: &SyncedAway, inputs: usize) {
     let state = composer(pair);
-    assert_eq!(sent_inputs(pair), before + 1, "{:?}", state.submit_error());
+    assert_eq!(sent_inputs(pair), inputs, "{:?}", state.submit_error());
     assert!(!state.deliveries.waiting(), "no second input waits for its time");
     assert!(state.deliveries.oldest_one_input().is_some());
     assert!(
