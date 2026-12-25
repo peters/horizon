@@ -39,10 +39,12 @@ fn key_event(key: Key, modifiers: Modifiers) -> Event {
 }
 
 /// The program of the home panel shows each file that a test puts at [`NEXT_SCREEN`]. It takes the file away before
-/// it shows it, because a test can put the next one there as soon as the terminal has the text.
+/// it shows it, because a test can put the next one there as soon as the terminal has the text. All that the home
+/// types stays in [`TYPED_INPUT`].
 const SHOW_NEXT_SCREENS: &str = "for _ in $(seq 1500); do if [ -f next-screen ]; then \
      mv next-screen shown-screen; cat shown-screen; fi; sleep 0.02; done";
 const NEXT_SCREEN: &str = "next-screen";
+const TYPED_INPUT: &str = "typed-input";
 
 fn spawn_home_claude_panel(home_tmp: &tempfile::TempDir, home_ctx: &egui::Context, home_app: &mut HorizonApp) {
     let transcript_path = home_tmp.path().join("claude_bg.bin");
@@ -51,7 +53,10 @@ fn spawn_home_claude_panel(home_tmp: &tempfile::TempDir, home_ctx: &egui::Contex
         program: "/bin/sh".into(),
         args: vec![
             "-c".into(),
-            format!("stty -echo; cat '{}'; {SHOW_NEXT_SCREENS}", transcript_path.display()),
+            format!(
+                "stty -echo -icanon -icrnl; cat < /dev/tty > {TYPED_INPUT} & cat '{}'; {SHOW_NEXT_SCREENS}",
+                transcript_path.display()
+            ),
         ],
         cwd: Some(home_tmp.path().to_path_buf()),
         rows: 40,
@@ -220,6 +225,11 @@ impl SyncedAway {
     pub(super) fn use_two_inputs(&self) {
         let subscriber = self.away_app.sync.subscriber().expect("subscriber");
         subscriber.use_two_inputs_for_tests();
+    }
+
+    /// Each byte that the program of the home panel got.
+    pub(super) fn typed_at_home(&self) -> String {
+        std::fs::read_to_string(self.home_tmp.path().join(TYPED_INPUT)).unwrap_or_default()
     }
 
     /// Let the program of the home panel paint `screen`, and wait until the home terminal shows `text`.

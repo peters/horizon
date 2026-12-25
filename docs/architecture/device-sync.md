@@ -3934,6 +3934,13 @@ itself and gives one result. The away desktop does one thing for each result:
 - **Two inputs stay for the other cases:** an older hub or home, an answer to a
   question, a message above the size of one input, and a program that does not take a
   bracketed paste.
+- **The connection decides, not the window.** A result can come at the start of a new
+  connection. The window reads the state of the homes some times each second, so it can
+  still show the home as offline at that moment. The hub sends the state of the homes
+  before it sends a stored result. The device thus reads this state from the connection
+  when a result asks for two inputs. If the home is offline there, the draft comes back
+  with a notice. If the device cannot put the text into its outbox, the draft comes
+  back with that reason.
 - **A message is sent when its result says so.** A view that the person scrolled up
   goes to the end (`CONV-299`) when the result is `Delivered`, or when the text goes
   out as two inputs. It does not move at the Send, because a refused message must keep
@@ -3946,7 +3953,9 @@ The wire format does not change.
 **Limits.** On a slow link, the view of a person who scrolled up moves only after the
 round trip to the home. The composer shows **Sending** in that time. A view that
 follows the end stays at the end and has no such wait. When no result comes, the
-unknown state shows after 30 seconds.
+unknown state shows after 30 seconds. The hub can need some time to see that a home is
+gone. A text that goes out in that time waits at the hub, as the text of each other
+Send.
 
 ### 52. A long tool run goes in pieces (`SYNC-205`)
 
@@ -5090,6 +5099,17 @@ Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync_`.
 - Two inputs: `sync_message_that_the_home_cannot_submit_goes_one_time_as_two_inputs`
   and `sync_message_goes_one_time_as_two_inputs_when_its_result_comes_after_a_cut`
   count the inputs.
+- A new connection:
+  `sync_message_goes_as_two_inputs_when_its_result_comes_before_the_window_reads_the_new_board`
+  keeps the offline state in the window while the result comes. The message goes one time.
+- No connection, or a different target:
+  `sync_message_comes_back_when_its_connection_ended_and_the_window_still_says_online` and
+  `sync_message_never_goes_as_two_inputs_to_another_home_or_panel`. The draft comes back,
+  and the device sends nothing.
+- A full outbox:
+  `sync_message_that_this_device_cannot_send_again_comes_back_with_the_reason`.
+- A break between the two inputs:
+  `sync_message_arrives_one_time_when_the_connection_ends_between_its_two_inputs`.
 - The view: `sync_only_a_message_that_went_out_moves_the_view_of_a_scrolled_up_away_device`
   examines each result.
   `sync_a_late_result_does_not_move_a_view_that_the_person_moved_after_the_send`
