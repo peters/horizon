@@ -3080,6 +3080,24 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   The limits: a label without a tool marker, for example restored text without
   paint, is not a call by this rule. When a long title of a tool continues on the
   next row, the call shows only the first row of the title.
+- **The time above a message is not conversation text
+  (`reader/claude/history/time_row.rs`, `CONV-319`).** In the detailed
+  transcript, Claude Code writes the time and the model directly above each text
+  message, for example `04:20 AM claude-opus-5-6`. The row is at the right edge.
+  The reader joined it to the message of the person or to the tool result above
+  it. The history pass now clears the row before it looks for turns. Four signs
+  together prove the row: each word is muted, the indent is twelve or more
+  columns, the row has only a time and one word, and the first row of a message
+  is directly below it. A command can print the same muted words, and a reply can
+  contain them, thus no sign is sufficient alone. The indent does not depend on
+  the width of the window, because an old row keeps its indent after a resize.
+  The row is only cleared, so the position of each other row stays.
+
+  The limits: the row stays text without cell styles, and in a panel that has
+  fewer than about 37 columns, where its indent is less than twelve. All
+  recordings have the time with `AM` or `PM`, also with a Norwegian, a British and
+  a German locale. A different format stays text. Tool output that has all four
+  signs loses that row.
 - **An activity row does not need its key hint
   (`reader/claude/activity_row.rs`, `CONV-159`).** Claude Code writes
   `(ctrl+o to expand)` at the end of an activity row in some sessions and omits
@@ -6093,6 +6111,15 @@ list and a code example. Boundary case:
 `only_the_marker_of_a_tool_makes_an_mcp_label_a_tool` checks each marker of a tool
 and its blank frame, with and without a result. It also checks that the label
 stays reply text with the marker of a reply, without paint and without a marker.
+
+For `CONV-319`, run
+`cargo nextest run -p horizon-conversation --test claude_time_row`.
+`recorded_time_rows_are_not_in_the_conversation` reads a screen of Claude Code at
+60 and at 100 columns. No time row is in a message of the person or in a tool
+result, and a reply and a command with the same words keep them. Boundary case:
+`each_part_of_the_proof_is_necessary` removes one sign at a time, and the row
+stays. `time_rows_are_out_of_each_build` compares the full, the incremental and
+the paged build after each row and for page sizes from 1 to 64 rows.
 
 For `CONV-145`, run `cargo nextest run -p horizon-conversation -- why`.
 `attached_file_paths_leave_the_ask_and_a_picture_only_message_is_no_ask`

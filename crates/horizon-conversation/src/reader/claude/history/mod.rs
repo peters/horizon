@@ -15,6 +15,7 @@ pub(super) mod local_commands;
 pub(super) mod notices;
 mod open_notice;
 pub(super) mod position;
+mod time_row;
 pub(super) mod welcome;
 
 pub(crate) use crate::reader::input::is_chromatic_color as is_claude_accent_fg;
