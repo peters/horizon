@@ -532,8 +532,10 @@ fn takes_navigation(pair: &mut SyncedAway) -> bool {
 fn sync_a_message_from_a_scrolled_up_away_device_brings_its_view_to_the_end() {
     let mut pair = scrolled_up_away_device();
     let (ctx, id) = (pair.away_ctx.clone(), pair.away_panel_id);
+    let line = pair.home_line();
     send_from_away(&mut pair);
 
+    run_until(&mut pair, "the text at the home", |pair| pair.home_typed_since(&line));
     let field = INPUT_FIELD.replace("❯\u{a0}", &format!("❯\u{a0}{MESSAGE}"));
     pair.show_at_home(format!("\x1b[3A\x1b[J{field}").as_bytes(), MESSAGE);
     run_until(&mut pair, "the result", |pair| {

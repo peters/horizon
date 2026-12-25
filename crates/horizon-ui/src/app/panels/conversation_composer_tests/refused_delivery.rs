@@ -20,7 +20,7 @@ pub(super) fn typed(pair: &mut SyncedAway, text: &str) {
     let _ = frame(&pair.away_ctx, &mut pair.away_app, vec![Event::Text(text.into())]);
 }
 
-pub(super) fn enter(pair: &mut SyncedAway) {
+fn enter(pair: &mut SyncedAway) {
     for event in [
         key_press(Key::Enter, Modifiers::NONE),
         key_release(Key::Enter, Modifiers::NONE),
