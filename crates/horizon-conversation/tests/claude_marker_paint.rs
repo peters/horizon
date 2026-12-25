@@ -1,6 +1,6 @@
 //! The paint of Claude Code markers decides the kind of a row while the
 //! program draws a turn (`CONV-149`), and tells a tool call from reply text
-//! (`CONV-230` to `CONV-232`, `CONV-317`).
+//! (`CONV-230` to `CONV-232`, `CONV-317`, `CONV-318`).
 //!
 //! The rows in this file are synthetic. They have the text layout and the cell styles that
 //! Claude Code 2.1.355 gives to a reply marker, a tool marker, the blank frame
@@ -18,6 +18,10 @@ const RESET: &str = "\x1b[0m";
 const MCP_CALLS: [&str; 2] = [
     include_str!("fixtures/claude-2-1-358-mcp-calls-60-columns.txt"),
     include_str!("fixtures/claude-2-1-358-mcp-calls-100-columns.txt"),
+];
+const CALL_ARGUMENTS: [&str; 2] = [
+    include_str!("fixtures/claude-2-1-358-call-arguments-60-columns.txt"),
+    include_str!("fixtures/claude-2-1-358-call-arguments-100-columns.txt"),
 ];
 const RULE: &str = "────────────────────────────────────────────────────────────";
 
@@ -548,7 +552,112 @@ fn only_argument_rows_open_a_closed_call_again() {
         "tool Bash a $(b) c $(d) e [\"ok\"]"
     );
     assert_eq!(argument(&["(a", "      b)", "      )"]), "tool Bash (a b) [\"ok\"]");
+    // The program keeps the empty lines of a command.
+    assert_eq!(argument(&["a $(b)", "", "      c)"]), "tool Bash a $(b) c [\"ok\"]");
+    // A wrapped row touches the row above it.
+    assert_eq!(
+        argument(&["a (b)", "  c (d)", "  e)"]),
+        "tool Bash a (b) c (d) e [\"ok\"]"
+    );
+    assert_eq!(argument(&["a)", "", "  note"]), "tool Bash a [\"ok\"]");
+    // The rest of an erased box is five columns in, directly below the call.
     assert_eq!(argument(&["a)", "     note"]), "tool Bash a [\"ok\"]");
+    // Without paint, only the indent of a command proves the row.
+    assert_eq!(last_plain_block(&["● Bash(a)", "  note"]), "tool Bash a []");
+    assert_eq!(
+        last_plain_block(&["● Bash(a $(b)", "", "      c)"]),
+        "tool Bash a $(b) c []"
+    );
+}
+
+#[test]
+fn a_wrapped_argument_is_complete_in_each_frame_of_the_marker() {
+    let label = "\x1b[1mSearch\x1b[0m(pattern: \"(north)";
+    for row in [done_tool(label), format!("{} {label}", muted("●")), blank_tool(label)] {
+        for result in [None, Some(format!("  {}  Running…", muted("⎿")))] {
+            let mut rows = vec![prompt("Find it"), String::new(), row.clone()];
+            rows.extend(["  (south)".to_owned(), "  (east)\")".to_owned()]);
+            rows.extend(result);
+            let found = summary(&read(&rows));
+            assert!(
+                found.len() == 2 && found[1].starts_with("tool Search pattern: \"(north) (south) (east)\" ["),
+                "{row:?}: {found:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn recorded_arguments_are_complete_and_a_bold_call_in_a_reply_is_text() {
+    let note = "Mark each bench (see the map of the north side for this) and each bridge on the way (see the list) and";
+    let calls = [
+        "cat > notes.txt <<'EOF' Pine loop (north) Lake path, 7 km Ridge way (south) EOF ls notes.txt".to_owned(),
+        format!(
+            "python3 - <<'PY' for name in ('pine', 'lake'): print(name) if name == 'pine': print('first (north)') \
+             print('{note} each sign') PY echo $(date +%Y)"
+        ),
+        format!(
+            r#"region: "north", note: "{note} write down which of them need paint (red or blue) before the summer""#
+        ),
+        format!(r#"pattern: "{note} write down which of them need paint", path: "/home/demo/garden""#),
+        r#"url: "https://trails.invalid/a/long/path/to/the/map(north)/and/each/bridge(south)/and/each/sign/of/the/summer",
+           prompt: "List each bench (see the map of the north side for this) and each bridge on the way (see the list)""#
+            .to_owned(),
+    ];
+    // The width decides where the program breaks a long word.
+    let without_spaces = |text: &str| text.split_whitespace().collect::<String>();
+    for screen in CALL_ARGUMENTS {
+        let doc = build(
+            AgentKind::Claude,
+            &TerminalLines::from_raw_lines(0, screen.lines()),
+            None,
+        );
+        let arguments: Vec<String> = doc
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.body {
+                BlockBody::ToolRun(calls) => Some(calls),
+                _ => None,
+            })
+            .flatten()
+            .map(|call| without_spaces(&call.argument))
+            .collect();
+        assert_eq!(arguments, calls.each_ref().map(|call| without_spaces(call)));
+        let found = summary(&doc);
+        let replies: Vec<&str> = found.iter().filter_map(|block| block.strip_prefix("agent ")).collect();
+        assert_eq!(
+            replies[10..],
+            [
+                "build_order(beds) now returns the total. / The rest is the same.",
+                "build_order(beds) / The rest is the same.",
+                "build_order(items) now returns the total.",
+            ]
+        );
+    }
+}
+
+#[test]
+fn the_color_of_the_marker_decides_before_the_bold_name() {
+    let label = "\x1b[1mbuild_order\x1b[0m(beds)";
+    let kind = |row: String| {
+        let rows = [prompt("What changed?"), String::new(), row];
+        let found = summary(&read(&rows)).pop().unwrap_or_default();
+        found.split(' ').next().map(str::to_owned)
+    };
+    // The reply color of the dark, the light and the two ANSI themes.
+    for color in ["38;2;255;255;255", "38;2;0;0;0", "97", "30"] {
+        let row = format!("\x1b[{color}m●{RESET} {label}");
+        assert_eq!(kind(row).as_deref(), Some("agent"), "{color}");
+    }
+    // Without a color, the bold name still proves a tool.
+    for row in [
+        done_tool(label),
+        format!("{} {label}", muted("●")),
+        format!("● {label}"),
+        blank_tool(label),
+    ] {
+        assert_eq!(kind(row.clone()).as_deref(), Some("tool"), "{row:?}");
+    }
 }
 
 #[test]
@@ -574,26 +683,47 @@ fn calls_and_replies_are_equal_in_each_build() {
         "  limit: 3)".to_owned(),
         format!("  {}  Pine loop", muted("⎿")),
         String::new(),
-        reply("All done."),
+        done_tool("\x1b[1mdemo - save_trail (MCP)\x1b[0m(note: \"Mark each"),
+        "  bench (see the map)".to_owned(),
+        "  and each bridge (see the list)".to_owned(),
+        "  and each sign\")".to_owned(),
+        format!("  {}  Pine loop", muted("⎿")),
+        String::new(),
+        done_tool("\x1b[1mBash\x1b[0m(cat > notes.txt <<'EOF'"),
+        "      Pine loop (north)".to_owned(),
+        String::new(),
+        "      Ridge way (south)".to_owned(),
+        "      EOF)".to_owned(),
+        format!("  {}  ok", muted("⎿")),
+        String::new(),
+        reply("\x1b[1mbuild_order\x1b[0m(beds) is ready."),
         String::new(),
     ];
     let plain = painted.iter().map(|row| {
         let line = horizon_conversation::reader::TerminalLine::from_raw(row);
         line.text.trim_end().to_owned()
     });
-    for turn in [painted.to_vec(), plain.collect()] {
+    let note = "save_trail (MCP) note: \"Mark each bench (see the map) and each bridge (see the list) and each sign\"";
+    for (turn, notes) in [(painted.to_vec(), 4), (plain.collect(), 0)] {
         let rows: Vec<String> = std::iter::repeat_n(turn, 4).flatten().collect();
         let full = TerminalLines::from_raw_lines_cols(0, 120, &rows);
         let one_shot = build(AgentKind::Claude, &full, None);
         let found = summary(&one_shot);
         for text in [
             "Bash cd $(pwd) ls beds [\"ok\"]",
+            "Bash cat > notes.txt <<'EOF' Pine loop (north) Ridge way (south) EOF [\"ok\"]",
             "NewTool beds [\"ok\"]",
             "agent build_order() now returns the total.",
+            "agent build_order(beds) is ready.",
         ] {
             let count = found.iter().filter(|block| block.contains(text)).count();
             assert_eq!(count, 4, "{text}: {found:#?}");
         }
+        assert_eq!(
+            found.iter().filter(|block| block.contains(note)).count(),
+            notes,
+            "{found:#?}"
+        );
 
         let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
         let mut before = None;
@@ -603,7 +733,7 @@ fn calls_and_replies_are_equal_in_each_build() {
             assert_eq!(builder.build(&part), &whole, "{end} rows");
             before = Some(whole);
         }
-        for size in [9, 20, 31] {
+        for size in 9..=48 {
             let paged = build_paged_document(AgentKind::Claude, &full, size).to_document();
             assert_eq!(paged.blocks, one_shot.blocks, "{size} rows in a page");
         }

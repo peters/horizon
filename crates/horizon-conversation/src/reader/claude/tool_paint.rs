@@ -43,18 +43,29 @@ pub(super) fn has_tool_marker(line: &TerminalLine) -> bool {
 /// Return whether the paint of a `● name(...)` row is the paint of a tool, or
 /// `None` when the row has no paint that decides.
 ///
-/// Claude Code gives the name of a tool bold cells and the bracket after it
-/// normal cells. Bold text in a reply goes on after the name.
+/// The color of the marker decides. For a marker without a color, the name
+/// decides: Claude Code gives the name of a tool bold cells and the bracket
+/// after it normal cells.
 #[must_use]
 pub(super) fn call_row_paint(line: &TerminalLine) -> Option<bool> {
     let start = line.text.chars().next()?.len_utf8() + 1;
     let open = line.text.find('(')?;
-    let is_bold =
-        |start, end| all_visible_runs_match(line, start, end, |run| run.attributes.contains(CellAttributes::BOLD));
-    if has_tool_marker(line) || (is_bold(start, open) && !is_bold(open, open + 1)) {
+    if has_tool_marker(line) {
         return Some(true);
     }
-    (run_at_byte(line, 0)?.fg != TerminalColor::DefaultForeground).then_some(false)
+    if run_at_byte(line, 0).is_some_and(|run| run.fg != TerminalColor::DefaultForeground) {
+        return Some(false);
+    }
+    let is_bold =
+        |start, end| all_visible_runs_match(line, start, end, |run| run.attributes.contains(CellAttributes::BOLD));
+    (is_bold(start, open) && !is_bold(open, open + 1)).then_some(true)
+}
+
+/// Return `true` when the paint of a tool row, in one of the two frames of its
+/// marker, proves that the row is a call.
+#[must_use]
+pub(super) fn has_call_paint(line: &TerminalLine) -> bool {
+    is_blank_marker_frame(line) || call_row_paint(line) == Some(true)
 }
 
 /// Return `true` when the rows have paint. The blank frame of a tool marker

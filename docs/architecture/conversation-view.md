@@ -3021,12 +3021,14 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   cut a reply into parts, and a command lost each row below a row that ends
   with `)`. Three rules correct this.
   - The paint of a `● name(...)` row decides between a tool and a reply. A tool
-    has a muted or colored marker, or a bold name before a bracket that is not
-    bold. The name is not part of this rule, so a tool that Horizon does not
-    know stays a tool. A row without paint, for example restored text, is a
-    reply only when more text follows the end of the call, the name is not a
-    known tool or an `mcp__` name, and no result is below it. The history pass,
-    the body and the interrupt marker use this one decision.
+    has a muted or colored marker, and a reply has a marker in the reply color.
+    Only for a marker without a color, a bold name before a bracket that is not
+    bold proves a tool. The words of the name are not part of this rule, so a
+    tool that Horizon does not know stays a tool. A row without paint, for
+    example restored text, is a reply only when more text follows the end of the
+    call, the name is not a known tool or an `mcp__` name, and no result is below
+    it. The history pass, the body and the interrupt marker use this one
+    decision.
   - An indented `Name(...)` row is a tool when a result is below it. In rows with
     paint, the blank frame of a marker already has its own proof (`CONV-149`).
     Thus a row without that proof and without a result is a code example. In
@@ -3035,11 +3037,33 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     a result five columns in. A row with an indent of six or more columns opens
     a closed call again, and the `)` above it becomes a part of the argument.
 
-  The limits: a reply in the reply color that starts with a bold name and then a
-  bracket that is not bold is read as a tool. In rows without paint, a tool
-  with an unknown name, no result and text after its bracket is read as a
-  reply. A reply that is only `name(...)`, or that starts with the name of a
+  The limits: in rows without paint, a tool with an unknown name, no result and
+  text after its bracket is read as a reply. A reply that is only `name(...)`, or that starts with the name of a
   known tool and a bracket, is read as a tool.
+- **A wrapped argument touches its call
+  (`reader/claude/call_rows.rs`, `reader/claude/tool_paint.rs`, `CONV-318`).**
+  Claude Code puts each line of a command six columns in, and it keeps the empty
+  lines of the command. It puts the wrapped rows of other arguments only two
+  columns in, for example for an MCP tool or a search. The reader accepted only
+  the indent of six columns below a row that ends with `)`. Thus an argument with
+  such a row in the middle lost its last rows. The text of a reply has an indent
+  of two columns too, so the indent alone is no proof. The reader now continues
+  an argument at two columns when two conditions are true: the paint proves the
+  call, and no empty row is between the call and the row. A row with an indent of
+  three to five columns is not a part of the argument. The rest of an erased box
+  can be there, directly below the call. In all recordings, the wrapped rows go to
+  the result without an empty row. An empty row ends only this rule. A row with an
+  indent of six columns below it is still a part of the command. This rule comes before the recovery of a reply with a
+  hidden marker. Thus a call that waits for a permission keeps its argument too.
+
+  The color of the marker now decides before the bold name. A reply can start
+  with a bold name and a bracket, and the reader showed that reply as a tool
+  call. The marker of a reply has the reply color in each theme of the program,
+  and no recorded tool has it. The bold name decides only when the marker has no
+  color.
+
+  The limits: rows without paint keep the rule of six columns. Where the program
+  breaks a long word at the end of a row, the argument has a space.
 - **The label of an MCP call is a tool only with the marker of a tool
   (`reader/claude/marker.rs`, `CONV-317`).** In the expanded view, Claude Code
   writes `● demo - list_trails (MCP)(region: "north")` for a tool of an MCP
@@ -3055,9 +3079,7 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
 
   The limits: a label without a tool marker, for example restored text without
   paint, is not a call by this rule. When a long title of a tool continues on the
-  next row, the call shows only the first row of the title. Claude Code indents
-  the next rows of an MCP argument by two columns. When one of the rows before
-  the last ends with `)`, the argument ends at that row.
+  next row, the call shows only the first row of the title.
 - **An activity row does not need its key hint
   (`reader/claude/activity_row.rs`, `CONV-159`).** Claude Code writes
   `(ctrl+o to expand)` at the end of an activity row in some sessions and omits
@@ -6042,9 +6064,24 @@ with and without a result. `a_call_without_paint_is_a_tool_unless_reply_text_fol
 checks text without cell styles.
 `a_painted_example_with_the_name_of_a_tool_is_reply_text` checks an example
 with the name of a known tool. `only_argument_rows_open_a_closed_call_again`
-checks a smaller indent and a bracket alone on its row.
+checks a smaller indent, an empty line in a command and a bracket alone on its
+row.
 `calls_and_replies_are_equal_in_each_build` compares the full, the incremental
-and the paged build with and without paint.
+and the paged build with and without paint. The pages start at each row of a
+turn, also in the middle of an argument.
+
+For `CONV-318`, run
+`cargo nextest run -p horizon-conversation --test claude_marker_paint`.
+`recorded_arguments_are_complete_and_a_bold_call_in_a_reply_is_text` reads a
+screen of Claude Code at 60 and at 100 columns. It checks a command with empty
+lines, a script, an MCP call, a search and a fetch, and three replies that start
+with a call. `a_wrapped_argument_is_complete_in_each_frame_of_the_marker` checks
+a call that has no result yet, and the blank frame of its marker. Boundary cases:
+`only_argument_rows_open_a_closed_call_again` checks that a row with a small
+indent below an empty row or below a call without paint, and a row with an indent
+of five columns, are not a part of the argument.
+`the_color_of_the_marker_decides_before_the_bold_name` checks the reply colors of
+the themes, and the same words with each marker of a tool.
 
 For `CONV-317`, run
 `cargo nextest run -p horizon-conversation --test claude_marker_paint`.
