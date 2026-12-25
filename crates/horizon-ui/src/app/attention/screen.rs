@@ -53,7 +53,7 @@ pub(super) fn reconcile_panel_screen(
     (now, now_millis): (Instant, i64),
 ) -> bool {
     if title_wait {
-        return states.reconcile_title_screen(panel);
+        return states.reconcile_title_screen(panel, now);
     }
     let Some(doc) = panel.conversation().current() else {
         return false;

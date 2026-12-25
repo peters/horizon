@@ -6,6 +6,7 @@ mod input_modes;
 mod lifecycle;
 mod line_marks;
 mod mirror;
+mod prompt_look;
 mod replay;
 mod resize;
 mod selection;
@@ -43,6 +44,7 @@ use self::line_marks::LineMarks;
 pub use self::line_marks::{LineMarkJump, LineMarkStep};
 pub use self::mirror::{MirrorInputKind, SyncMirrorHandle, SyncMirrorInputSink};
 pub(crate) use self::mirror::{MirrorStateStamp, MirrorUpdate, MirrorUpdateOutcome, WeakMirrorHandle};
+pub(crate) use self::prompt_look::{PromptLook, PromptScreen};
 pub(crate) use self::replay::ReplayStart;
 use self::replay::{ReplayRestoreState, drain_replay_events};
 pub use self::resize::{
@@ -184,9 +186,22 @@ impl EventListener for TerminalEventProxy {
         if matches!(event, Event::Exit | Event::ChildExit(_)) {
             self.output_wake.note_program_end();
         }
+        let title = match &event {
+            Event::Title(title) => Some(Some(title.as_str())),
+            Event::ResetTitle => Some(None),
+            _ => None,
+        };
+        if let Some(incoming) = title {
+            self.output_wake.note_title(incoming);
+        }
+        let sets_title = title.is_some();
         let _ = self.event_tx.send(event);
         // The event is in the channel before the wake that asks for its reader.
-        self.output_wake.wake_on_event();
+        if sets_title {
+            self.output_wake.wake_on_title();
+        } else {
+            self.output_wake.wake_on_event();
+        }
     }
 }
 

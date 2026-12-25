@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use egui::{
     Align, Color32, CornerRadius, FontId, Id, Key, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
@@ -19,8 +19,10 @@ use crate::app::sync::prompt::{SyncPromptBarOutcome, format_prompt_detail_toolti
 use crate::text::single_line_label_job;
 use crate::theme;
 
+mod first_id;
 mod kept_page;
 mod local_permission;
+mod screen_row;
 
 /// Height of the single-line `Goal` strip directly under the panel title bar.
 pub(in crate::app) const GOAL_LINE_HEIGHT: f32 = 26.0;
@@ -34,7 +36,6 @@ const GOAL_FONT_SIZE: f32 = 12.0;
 const GOAL_HORIZONTAL_PAD: f32 = 12.0;
 const GOAL_LABEL_GAP: f32 = 8.0;
 
-const SCREEN_ROW_GRACE: Duration = Duration::from_millis(500);
 const PROMPT_FONT_SIZE: f32 = 12.5;
 const PROMPT_HORIZONTAL_PAD: f32 = 12.0;
 const PROMPT_BUTTON_HEIGHT: f32 = 28.0;
@@ -145,6 +146,7 @@ struct CachedLineGalley {
 pub(in crate::app) struct PanelBriefGalleyCache {
     atlas_epoch: u64,
     screen_rows: HashMap<PanelId, Option<Instant>>,
+    first_ids: HashMap<PanelId, first_id::FirstId>,
     entries: HashMap<(PanelId, BriefLineSlot), CachedLineGalley>,
     goal_label: Option<((u32, u32, Color32), Arc<egui::Galley>)>,
 }
@@ -174,33 +176,7 @@ impl PanelBriefGalleyCache {
         self.entries.remove(&(panel_id, BriefLineSlot::Goal));
         self.entries.remove(&(panel_id, BriefLineSlot::PromptText));
         self.screen_rows.remove(&panel_id);
-    }
-
-    // A recheck withdraws the buttons immediately. Keep only the space,
-    // so the terminal cannot receive a release meant for those buttons.
-    fn keep_empty_screen_row(&mut self, ui: &Ui, panel: PanelId, rect: Rect) {
-        let Some(until) = self.screen_rows.get_mut(&panel) else {
-            return;
-        };
-        let now = Instant::now();
-        let deadline = *until.get_or_insert(now + SCREEN_ROW_GRACE);
-        if deadline > now {
-            ui.ctx().request_repaint_after(deadline - now);
-            return;
-        }
-        let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
-        let held = ui.input(|i| {
-            i.focused
-                && i.pointer.any_down()
-                && i.pointer.latest_pos().is_some()
-                && i.pointer
-                    .press_origin()
-                    .is_some_and(|p| rect.contains(from_global.map_or(p, |t| t * p)))
-        });
-        if !held {
-            self.screen_rows.remove(&panel);
-            ui.ctx().request_repaint();
-        }
+        self.first_ids.remove(&panel_id);
     }
 
     fn goal_label_galley(&mut self, ui: &Ui, color: Color32, boost: f32) -> Arc<egui::Galley> {
@@ -411,8 +387,8 @@ impl HorizonApp {
         let cause = source.needs_you_cause(&panel.local_id);
         let title_wait = source.waits_on_title(&panel.local_id);
         let active_prompt = if title_wait {
-            let approval = source.title_permission(&panel.local_id)?;
-            if !self.prompt_input_clear(panel_id) || !approval.is_current(panel.terminal()?) {
+            let approval = self.published_title_permission(panel)?;
+            if !approval.is_current(panel.terminal()?) {
                 return None;
             }
             approval.prompt()
@@ -539,9 +515,15 @@ impl HorizonApp {
         fullscreen: bool,
     ) -> SyncPromptBarOutcome {
         let Some(state) = self.panel_prompt_state(panel_id) else {
+            // A row that goes away changes the size of the terminal. The program draws its open menu again after each
+            // change, so the row keeps its place while the program waits.
+            let waits = self
+                .board
+                .panel(panel_id)
+                .is_some_and(|panel| self.attention.board().waits_on_title(&panel.local_id));
             self.panel_render_caches
                 .brief_galleys
-                .keep_empty_screen_row(ui, panel_id, bar_rect);
+                .keep_empty_screen_row(ui, panel_id, bar_rect, waits);
             return SyncPromptBarOutcome::default();
         };
         let rows = &mut self.panel_render_caches.brief_galleys.screen_rows;
@@ -909,10 +891,14 @@ impl HorizonApp {
                     Some(Ok(key)) => Some(key),
                     None => active_prompt.resolve_action_bytes(&action),
                 };
-                if let Some(bytes) = bytes
-                    && (!TitlePermission::recognizes_id(&active_prompt.prompt_id)
-                        || (active_prompt.prompt_id == action.prompt_id
-                            && self.claim_local_decision(panel_id, &action.prompt_id)))
+                if TitlePermission::recognizes_id(&active_prompt.prompt_id) {
+                    if let Some([key]) = bytes.as_deref()
+                        && active_prompt.prompt_id == action.prompt_id
+                        && self.answer_title_permission(panel_id, &action.prompt_id, *key)
+                    {
+                        ctx.request_repaint();
+                    }
+                } else if let Some(bytes) = bytes
                     && let Some(panel) = self.board.panel_mut(panel_id)
                 {
                     let (head, tail) = split_prompt_submit_bytes(&bytes);
@@ -931,19 +917,15 @@ impl HorizonApp {
         }
     }
 
-    fn claim_local_decision(&self, id: PanelId, prompt_id: &str) -> bool {
+    /// Send `key` to the menu that the home proved on the screen, after one more look at it.
+    fn answer_title_permission(&self, id: PanelId, prompt_id: &str, key: u8) -> bool {
         self.board.panel(id).is_some_and(|panel| {
-            self.prompt_input_clear(id)
-                && !panel.child_exited()
-                && self
-                    .attention
-                    .board()
-                    .title_permission(&panel.local_id)
-                    .is_some_and(|approval| {
-                        panel
-                            .terminal()
-                            .is_some_and(|term| approval.take_local(prompt_id, term))
-                    })
+            !panel.child_exited()
+                && self.published_title_permission(panel).is_some_and(|approval| {
+                    panel
+                        .terminal()
+                        .is_some_and(|term| approval.answer_local(prompt_id, key, term))
+                })
         })
     }
 
@@ -980,7 +962,13 @@ fn prompt_hover_tooltip(tool: &str, detail: &str, display_text: &str, elided: bo
 }
 
 #[cfg(test)]
+mod first_id_tests;
+
+#[cfg(test)]
 mod permission_tests;
+
+#[cfg(test)]
+mod title_row_tests;
 
 #[cfg(test)]
 mod title_tests;

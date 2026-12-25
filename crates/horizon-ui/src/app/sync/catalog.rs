@@ -74,10 +74,7 @@ impl HorizonApp {
         let (att, since_ms) = self.panel_attention_and_since(panel);
         let source = self.attention.board();
         let title_wait = source.waits_on_title(&panel.local_id);
-        let screen = source
-            .title_permission(&panel.local_id)
-            .filter(|_| self.prompt_input_clear(panel.id))
-            .cloned();
+        let screen = self.published_title_permission(panel).cloned();
         PanelAttentionInfo {
             att,
             since_ms,

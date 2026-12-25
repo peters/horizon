@@ -22,6 +22,7 @@ use self::early_stop::EarlyStop;
 use self::open_prompt::OpenPrompt;
 pub use self::open_prompt::ScreenEvidence;
 use self::outcome::{LedgerOutcome, ledger_outcome};
+pub(crate) use self::title_source::TitleAnswer;
 pub use self::title_source::TitlePermission;
 use self::title_source::TitleSource;
 use crate::agent_work::{BlockedCause, BlockedKind, PanelMark, TitleClaim, TitleState, TurnLedger, TurnState};

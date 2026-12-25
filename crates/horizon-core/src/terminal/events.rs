@@ -102,6 +102,7 @@ impl Terminal {
     pub(crate) fn keep_title(&mut self, title: &str) {
         if self.title.as_str().is_empty() {
             self.title = RuntimeTitle::Open(title.to_owned());
+            self.output_wake.keep_title(title);
         }
     }
 

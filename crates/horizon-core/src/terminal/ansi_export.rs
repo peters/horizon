@@ -290,6 +290,17 @@ impl SyncTerminalHandle {
         self.term.lock()
     }
 
+    pub(super) fn grid(&self) -> &FairMutex<Term<TerminalEventProxy>> {
+        &self.term
+    }
+
+    /// Hold the grid as a busy reader does, until the result is dropped.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn hold_grid_for_test(&self) -> impl Sized + '_ {
+        self.term.lock()
+    }
+
     #[cfg(test)]
     pub(crate) fn feed_test_bytes(&self, bytes: &[u8]) {
         let mut parser =

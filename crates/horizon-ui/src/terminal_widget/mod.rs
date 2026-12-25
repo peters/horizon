@@ -57,8 +57,10 @@ pub(crate) use self::pty_size::{
 pub(crate) use self::render::TerminalGridCache;
 use self::render::{render_cursor, render_grid, render_predictions};
 use self::resize_budget::resize_within_frame_budget;
+#[cfg(test)]
+pub(crate) use self::resize_budget::spend_frame_resize_budget;
 pub(crate) use self::scroll_state::{
-    TerminalScrollState, scroll_terminal_to_rows_from_bottom, scroll_terminal_to_search_match,
+    GridDraw, TerminalScrollState, scroll_terminal_to_rows_from_bottom, scroll_terminal_to_search_match,
 };
 use self::scroll_state::{reset_scrollback_for_input, vertical_to_combined};
 use self::scrollbar::{render_horizontal_scrollbar, render_scrollbar};
@@ -577,6 +579,9 @@ impl<'a> TerminalView<'a> {
                 if settle == zoom_boost::ZoomSettle::Settling
                     && let Some((rows, cols)) = current
                 {
+                    if let (true, Some(state)) = (grid_changes, self.scroll_state.as_deref_mut()) {
+                        state.note_grid_size_waits();
+                    }
                     (TerminalGridSize::new(rows, cols), GridFit::FitBoth)
                 } else if !grid_changes {
                     let _ = apply_panel_pty_resize(
@@ -599,6 +604,9 @@ impl<'a> TerminalView<'a> {
                     );
                 }) && let Some((rows, cols)) = current
                 {
+                    if let Some(state) = self.scroll_state.as_deref_mut() {
+                        state.note_grid_size_waits();
+                    }
                     (TerminalGridSize::new(rows, cols), GridFit::FitBoth)
                 } else {
                     (target, target_fit)
@@ -703,6 +711,9 @@ impl<'a> TerminalView<'a> {
         ctx: &Context,
         available: Vec2,
     ) -> (GridViewport, layout::TerminalLayout) {
+        if let Some(state) = self.scroll_state.as_deref_mut() {
+            state.note_grid_draw();
+        }
         let (base, grid, fit) = self.sync_pty_grid(ctx, available, true);
         let offsets = self
             .scroll_state

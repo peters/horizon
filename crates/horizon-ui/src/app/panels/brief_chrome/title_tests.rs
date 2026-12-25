@@ -22,6 +22,13 @@ fn replace_screen(app: &HorizonApp, id: PanelId, text: &str) {
     terminal.feed_static_bytes(format!("\x1b[0m\x1b[2J\x1b[3J\x1b[H{screen}").as_bytes());
 }
 
+/// A mirror takes no title from its bytes, so give it to the panel and to the terminal as a program does.
+fn set_title(app: &mut HorizonApp, id: PanelId, title: &str) {
+    let panel = app.board.panel_mut(id).expect("panel");
+    panel.terminal_title = title.into();
+    panel.terminal().expect("terminal").set_program_title_for_test(title);
+}
+
 fn settle(app: &mut HorizonApp, ctx: &egui::Context, panel: PanelId) {
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
@@ -46,10 +53,10 @@ fn setup(app: &mut HorizonApp) -> (PanelId, Arc<Mutex<Vec<u8>>>) {
     )));
     let id = PanelId(132);
     let mut panel = Panel::from_content(id, workspace, PanelKind::Codex, PanelContent::Terminal(terminal));
-    panel.terminal_title = "[ ! ] Action Required | Badge".into();
     panel.set_view(PanelView::Terminal);
     app.board.panels.push(panel);
     app.board.workspace_mut(workspace).expect("workspace").add_panel(id);
+    set_title(app, id, "[ ! ] Action Required | Badge");
 
     (id, writes)
 }
@@ -62,11 +69,10 @@ fn sync_title_permission_does_not_compete_with_waiting_or_open_questions() {
     let recording = include_str!("../../../../../horizon-conversation/tests/fixtures/codex-queued.pty");
     let mut frames = recording.split_inclusive("\x1b[?2026l");
     for index in 0..4 {
-        let panel = app.board.panel_mut(id).expect("panel");
         if index == 1 {
-            panel.terminal_title = "[ . ] Action Required | Badge".into();
+            set_title(&mut app, id, "[ . ] Action Required | Badge");
         }
-        let terminal = panel.terminal().expect("terminal");
+        let terminal = app.board.panel(id).expect("panel").terminal().expect("terminal");
         if index == 0 {
             terminal.feed_static_bytes(b"\x1b[?2004h");
         }
@@ -152,6 +158,12 @@ fn sync_title_permission_requires_the_same_live_screen_on_a_windowless_home() {
     replace_screen(&app, id, QUESTION);
     let action = SyncPromptAction::reject(&stale.prompt_id);
     app.dispatch_panel_prompt_action(id, stale.target, action, &ctx);
+    assert_eq!(
+        *writes.lock().expect("writes"),
+        b"",
+        "the answer went to another screen"
+    );
+    app.refresh_attention(&ctx);
     assert!(app.panel_prompt_state(id).is_none());
     settle(&mut app, &ctx, id);
     assert!(app.panel_prompt_state(id).is_none());
@@ -171,18 +183,18 @@ fn sync_title_permission_requires_the_same_live_screen_on_a_windowless_home() {
     replace_screen(&app, id, APPROVAL);
     settle(&mut app, &ctx, id);
     assert!(app.panel_prompt_state(id).is_none(), "redraw allowed two decisions");
-    app.board.panel_mut(id).expect("panel").terminal_title = "⠂ Working".into();
+    set_title(&mut app, id, "⠂ Working");
     app.refresh_attention(&ctx);
-    app.board.panel_mut(id).expect("panel").terminal_title = "[ ! ] Action Required | Badge".into();
+    set_title(&mut app, id, "[ ! ] Action Required | Badge");
     settle(&mut app, &ctx, id);
     assert!(
         app.panel_prompt_state(id).is_none(),
         "a title spinner alone rearmed a visible menu"
     );
-    app.board.panel_mut(id).expect("panel").terminal_title = "⠂ Working".into();
+    set_title(&mut app, id, "⠂ Working");
     replace_screen(&app, id, QUESTION);
     app.refresh_attention(&ctx);
-    app.board.panel_mut(id).expect("panel").terminal_title = "[ ! ] Action Required | Badge".into();
+    set_title(&mut app, id, "[ ! ] Action Required | Badge");
     replace_screen(&app, id, APPROVAL);
     settle(&mut app, &ctx, id);
     let next = app.panel_prompt_state(id).expect("new wait");
@@ -201,16 +213,11 @@ fn sync_title_permission_keeps_only_an_identical_screen_through_a_title_blink() 
     replace_screen(&app, id, APPROVAL);
     settle(&mut app, &ctx, id);
     let first = app.panel_prompt_state(id).expect("first approval");
-    let panel = app.board.panel_mut(id).expect("panel");
-    panel.terminal_title = "[ . ] Action Required | Badge".into();
-    panel
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(b"\x1b]0;[ . ] Action Required | Badge\x07");
+    set_title(&mut app, id, "[ . ] Action Required | Badge");
     app.refresh_attention(&ctx);
     let same = app.panel_prompt_state(id).expect("only the title blinked");
     assert_eq!(first.prompt_id, same.prompt_id);
-    app.board.panel_mut(id).expect("panel").terminal_title = "[ ! ] Action Required | Badge".into();
+    set_title(&mut app, id, "[ ! ] Action Required | Badge");
     replace_screen(&app, id, &APPROVAL.replace("low tide", "new tide"));
     app.refresh_attention(&ctx);
     let action = SyncPromptAction::reject(&same.prompt_id);
@@ -291,13 +298,31 @@ fn sync_title_permission_reserves_only_empty_space_during_a_recheck() {
     settle(&mut app, &ctx, id);
     frame(&mut app, RawInput::default());
     replace_screen(&app, id, QUESTION);
+    settle(&mut app, &ctx, id);
     assert!(app.panel_prompt_state(id).is_none());
     assert!(app.panel_prompt_bar_height(PanelId(id.0 + 1)).abs() < f32::EPSILON);
     let mut delay = Duration::ZERO;
     for _ in 0..5 {
         delay = frame(&mut app, RawInput::default());
     }
-    assert!(delay > Duration::ZERO && delay <= super::SCREEN_ROW_GRACE);
+    // While the program waits, the space has no time limit and needs no frame.
+    assert_eq!(delay, Duration::MAX);
+    assert!((app.panel_prompt_bar_height(id) - super::PERMISSION_PROMPT_BAR_HEIGHT).abs() < f32::EPSILON);
+    assert_eq!(app.panel_render_caches.brief_galleys.screen_rows.get(&id), Some(&None));
+    set_title(&mut app, id, "⠋ Badge");
+    app.refresh_attention(&ctx);
+    for _ in 0..5 {
+        delay = frame(&mut app, RawInput::default());
+    }
+    assert!(delay > Duration::ZERO && delay <= super::screen_row::SCREEN_ROW_GRACE);
+    // A wait that comes back stops this time. The next end starts it again.
+    set_title(&mut app, id, "[ . ] Action Required | Badge");
+    app.refresh_attention(&ctx);
+    frame(&mut app, RawInput::default());
+    assert_eq!(app.panel_render_caches.brief_galleys.screen_rows.get(&id), Some(&None));
+    set_title(&mut app, id, "⠋ Badge");
+    app.refresh_attention(&ctx);
+    frame(&mut app, RawInput::default());
     let pos = pos2(20.0, 20.0);
     frame(
         &mut app,
@@ -350,17 +375,17 @@ fn sync_title_permission_can_reopen_only_after_a_settled_wait_and_absent_menu() 
     assert_eq!(*writes.lock().expect("writes"), b"3");
 
     // A partial redraw within the settle window cannot release the guard.
-    app.board.panel_mut(id).expect("panel").terminal_title = "Badge".into();
+    set_title(&mut app, id, "Badge");
     replace_screen(&app, id, QUESTION);
     app.refresh_attention(&ctx);
     assert!(app.attention.has_pending_settle());
-    app.board.panel_mut(id).expect("panel").terminal_title = "[ ! ] Action Required | Badge".into();
+    set_title(&mut app, id, "[ ! ] Action Required | Badge");
     replace_screen(&app, id, APPROVAL);
     settle(&mut app, &ctx, id);
     assert!(app.panel_prompt_state(id).is_none());
     // A plain title can outlast the settle window without changing the screen.
     for absent in [false, true] {
-        app.board.panel_mut(id).expect("panel").terminal_title = "Badge".into();
+        set_title(&mut app, id, "Badge");
         if absent {
             replace_screen(&app, id, QUESTION);
         }
@@ -372,7 +397,7 @@ fn sync_title_permission_can_reopen_only_after_a_settled_wait_and_absent_menu() 
         std::thread::sleep(Duration::from_millis(425));
         app.refresh_attention(&ctx);
         assert!(!app.attention.has_pending_settle());
-        app.board.panel_mut(id).expect("panel").terminal_title = "[ ! ] Action Required | Badge".into();
+        set_title(&mut app, id, "[ ! ] Action Required | Badge");
         replace_screen(&app, id, APPROVAL);
         settle(&mut app, &ctx, id);
         assert_eq!(
@@ -384,4 +409,109 @@ fn sync_title_permission_can_reopen_only_after_a_settled_wait_and_absent_menu() 
     let next = app.panel_prompt_state(id).expect("menu reopened");
     assert_ne!(before.prompt_id, next.prompt_id);
     assert_eq!(*writes.lock().expect("writes"), b"3");
+}
+
+#[test]
+fn sync_title_permission_keeps_its_id_while_the_same_menu_stays_open() {
+    let (_temp, mut app) = test_app();
+    let ctx = egui::Context::default();
+    let (id, _writes) = setup(&mut app);
+    replace_screen(&app, id, APPROVAL);
+    settle(&mut app, &ctx, id);
+    let first = app.panel_prompt_state(id).expect("first approval").prompt_id;
+    let mut ids = Vec::new();
+    let mut gaps = 0;
+    for _ in 0..3 {
+        // The program draws the same menu again. Nothing on the screen changes.
+        replace_screen(&app, id, APPROVAL);
+        app.refresh_attention(&ctx);
+        gaps += usize::from(app.panel_prompt_state(id).is_none());
+        settle(&mut app, &ctx, id);
+        ids.push(app.panel_prompt_state(id).expect("same approval").prompt_id);
+    }
+    assert!(
+        gaps == 0 && ids.iter().all(|next| *next == first),
+        "gaps {gaps}, first {first}, then {ids:?}"
+    );
+}
+
+#[test]
+fn sync_title_permission_keeps_its_id_through_two_blinks_in_one_poll() {
+    let (_temp, mut app) = test_app();
+    let ctx = egui::Context::default();
+    let (id, _writes) = setup(&mut app);
+    replace_screen(&app, id, APPROVAL);
+    settle(&mut app, &ctx, id);
+    let first = app.panel_prompt_state(id).expect("first approval").prompt_id;
+    set_title(&mut app, id, "[ . ] Action Required | Badge");
+    set_title(&mut app, id, "[ ! ] Action Required | Badge");
+    app.refresh_attention(&ctx);
+    let gap = app.panel_prompt_state(id).is_none();
+    settle(&mut app, &ctx, id);
+    let next = app.panel_prompt_state(id).expect("same approval").prompt_id;
+    assert!(!gap && next == first, "gap {gap}, first {first}, then {next}");
+}
+
+/// The delay until the next frame, after a frame that checks the panels while another reader holds the grid.
+fn delay_of_a_missed_look(app: &mut HorizonApp, ctx: &egui::Context, id: PanelId) -> Duration {
+    // The reader is ready before the frame.
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let worker = &app.conversation_worker;
+        let panel = app.board.panel_mut(id).expect("panel");
+        panel.update_conversation_at(worker, true, true, Instant::now());
+        let _ = panel.conversation_mut().poll();
+        if panel.conversation_is_settled() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "reader");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // This frame takes the wake of the reader itself.
+    let _ = ctx.run_ui(egui::RawInput::default(), |_ui| {}).discard_textures();
+    let panel = app.board.panel(id).expect("panel");
+    let handle = panel.terminal().expect("terminal").sync_handle();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let _held = handle.hold_grid_for_test();
+            held_tx.send(()).expect("held");
+            let _ = done_rx.recv_timeout(Duration::from_secs(5));
+        });
+        held_rx.recv().expect("held");
+        let started = Instant::now();
+        let out = ctx
+            .run_ui(egui::RawInput::default(), |_ui| app.refresh_attention(ctx))
+            .discard_textures();
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "the frame waited for the grid"
+        );
+        done_tx.send(()).expect("done");
+        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    })
+}
+
+#[test]
+fn sync_title_permission_asks_for_a_new_look_after_a_missed_one() {
+    let (_temp, mut app) = test_app();
+    let ctx = egui::Context::default();
+    let (id, _writes) = setup(&mut app);
+    let soon = Duration::from_millis(20);
+    replace_screen(&app, id, APPROVAL);
+    // The first look at a menu.
+    assert!(delay_of_a_missed_look(&mut app, &ctx, id) <= soon);
+    assert!(app.panel_prompt_state(id).is_none(), "a card without a proof");
+    settle(&mut app, &ctx, id);
+    let first = app.panel_prompt_state(id).expect("first approval").prompt_id;
+    // Later looks at the same menu.
+    for _ in 0..3 {
+        replace_screen(&app, id, APPROVAL);
+        assert!(delay_of_a_missed_look(&mut app, &ctx, id) <= soon);
+        let kept = app.panel_prompt_state(id).expect("a missed look closed the card");
+        assert_eq!(kept.prompt_id, first);
+    }
+    settle(&mut app, &ctx, id);
+    assert_eq!(app.panel_prompt_state(id).expect("same approval").prompt_id, first);
 }

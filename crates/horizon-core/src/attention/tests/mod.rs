@@ -1,3 +1,4 @@
+use super::title_source::Proof as TitleProof;
 use super::{Attention, AttentionBoard, AttentionTarget, Waiting, next_attention_target};
 use crate::PanelId;
 use crate::agent_work::{BlockedCause, HookEvent, TITLE_SETTLE_MILLIS, TitleState, TurnLedger, TurnState};
@@ -375,31 +376,37 @@ fn a_permission_prompt_on_the_screen_gives_a_waiting_title_its_cause() {
     assert!(!board.waits_on_title(panel));
     board.observe_title(panel, LAUNCH, TitleState::NeedsYou, LAUNCH + 20);
     assert!(board.waits_on_title(panel));
-    let proof = Some((b'3', [1; 32]));
+    let proof = Some(TitleProof::for_test([1; 32]));
     board.panels.get_mut(panel).expect("panel").title.observe((1, 7), proof);
     let first = board.title_permission(panel).expect("fresh decision").clone();
     assert_eq!(board.needs_you_cause(panel), Some(BlockedCause::Permission));
-    assert!(!first.take("a different prompt", (1, 7)));
-    assert!(!first.take(first.id(), (1, 8)));
-    assert!(!first.take(first.id(), (2, 7)), "new terminal, same generation number");
-    assert!(first.take(first.id(), (1, 7)));
-    assert!(!first.take(first.id(), (1, 7)));
+    assert!(!first.take("a different prompt"));
+    assert!(!first.is_open((1, 1)), "an input came after the look");
+    assert!(!first.is_open((2, 0)), "new terminal, same count of inputs");
+    assert!(first.take(first.id()));
+    assert!(!first.take(first.id()));
     assert_eq!(board.needs_you_cause(panel), None);
 
     let title = &mut board.panels.get_mut(panel).expect("panel").title;
     title.withdraw();
     assert!(!title.observe((1, 8), proof), "a redraw cannot grant another decision");
-    assert!(title.observe((1, 9), Some((b'3', [2; 32]))), "a different command");
+    assert!(
+        title.observe((1, 9), Some(TitleProof::for_test([2; 32]))),
+        "a different command"
+    );
     let second = board.title_permission(panel).expect("next decision").clone();
     board.observe_title(panel, LAUNCH, TitleState::Plain, LAUNCH + 21);
     assert_eq!(board.state(panel), Attention::NeedsYou);
-    assert!(!second.take(second.id(), (1, 9)), "an earlier catalog has expired");
+    assert!(!second.take(second.id()), "an earlier catalog has expired");
     assert_eq!(board.needs_you_cause(panel), None);
     board.observe_title(panel, LAUNCH, TitleState::Working, LAUNCH + 22);
     board.observe_title(panel, LAUNCH, TitleState::NeedsYou, LAUNCH + 23);
     let title = &mut board.panels.get_mut(panel).expect("panel").title;
     assert!(!title.observe((1, 10), proof), "a spinner alone cannot rearm");
-    assert!(title.observe((1, 11), Some((b'3', [2; 32]))), "still unanswered");
+    assert!(
+        title.observe((1, 11), Some(TitleProof::for_test([2; 32]))),
+        "still unanswered"
+    );
     board.observe_title(panel, LAUNCH + 25, TitleState::NeedsYou, LAUNCH + 25);
     assert!(board.title_permission(panel).is_none());
     board
@@ -418,14 +425,14 @@ fn pruning_a_panel_withdraws_its_old_catalog_decision() {
     for forget in [true, false] {
         board.observe_title("panel", LAUNCH, TitleState::NeedsYou, LAUNCH);
         let source = &mut board.panels.get_mut("panel").expect("panel").title;
-        source.observe((1, 7), Some((b'3', [1; 32])));
+        source.observe((1, 7), Some(TitleProof::for_test([1; 32])));
         let copy = board.title_permission("panel").expect("registered prompt").clone();
         if forget {
             board.forget("panel");
         } else {
             board.retain(|_| false);
         }
-        assert!(!copy.take(copy.id(), (1, 7)));
+        assert!(!copy.take(copy.id()));
     }
 }
 

@@ -24,10 +24,13 @@ panel holder over a framed Unix socket.
 ## The guarantees
 
 - **A screen check has a separate bound.** For an unhooked permission
-  (`CONV-130`), the terminal reads at most 32,768 live cells without
-  waiting for a lock. A busy grid, alternate screen, hidden cell or
-  excessive combining sequence gives no proof. The digest stays in
-  memory and adds no data to socket frames.
+  (`CONV-130`), the terminal reads at most 32,768 live cells. The window
+  never waits for the lock of the grid, also not for a click on **Allow**
+  or **Deny**. An answer from an away device waits at most 50 ms, on the
+  thread of the publisher.
+  A busy grid, alternate screen, hidden cell or excessive combining
+  sequence gives no proof and lets no answer out. The digest and the last
+  title stay in memory and add no data to socket frames.
 - **Every frame and attach replay is bounded.** Payload length is checked
   against `MAX_PAYLOAD` (1 MiB) before allocation. `holder_hello` rejects
   `ring_len > MAX_REPLAY_BYTES` (2 MiB), empty `Replay` frames, and any

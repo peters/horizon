@@ -412,6 +412,7 @@ impl HorizonApp {
             self.attention.notice = None;
         }
 
+        self.step_first_ids(ctx);
         self.save_attention_marks();
         self.notifications.decide(self.board.workspaces.len() > 1, now, ctx);
         self.sync_attention_worker_targets(ctx);
@@ -705,10 +706,7 @@ impl HorizonApp {
                 if (background_due || title_wait || retries) && background_parses < available {
                     let hook = repaint_hook.get_or_insert_with(|| screen_read_hook(ctx));
                     let retry = read_panel_screen(panel, &self.conversation_worker, hook, now);
-                    read_retry = read_retry
-                        .into_iter()
-                        .chain(retry.filter(|_| waits_for_permission))
-                        .min();
+                    read_retry = earliest(read_retry, retry.filter(|_| waits_for_permission));
                     background_parses += 1;
                 } else {
                     needs_background_wake = true;
@@ -720,6 +718,7 @@ impl HorizonApp {
                 changed = true;
                 moved.push(panel.local_id.clone());
             }
+            read_retry = earliest(read_retry, self.attention.states.title_look_wait(&panel.local_id));
         }
         if self.conversation_repaint_hook.is_none()
             && let Some(hook) = repaint_hook
@@ -980,6 +979,10 @@ impl HorizonApp {
                     });
             });
     }
+}
+
+fn earliest(first: Option<Duration>, second: Option<Duration>) -> Option<Duration> {
+    first.into_iter().chain(second).min()
 }
 
 #[cfg(test)]

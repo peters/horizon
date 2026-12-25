@@ -251,9 +251,9 @@ movements were up and down, thus no walk was found. An application that walks le
 than 0.01 points for each restart passes the test of 5 restarts.
 
 Known limits of the application: a wakeup without output can also occur in a real
-home. The checks with a slow event loop and with a pause, below, show its two
-results in a test home. The effects on a person are from the code. They are not
-measured, and no real case is known.
+home. The check with a slow event loop, below, shows its result in a test home.
+The effects on a person are from the code. They are not measured, and no real
+case is known.
 
 - When the wakeup comes during a look, the digit for a question or the Enter of a
   message goes out at the next look, 50 ms later. The home reads the screen again
@@ -261,8 +261,8 @@ measured, and no real case is known.
   Thus it types nothing wrong. When too many inputs wait already, the home refuses
   the digit and types nothing.
 - When the wakeup comes between a prompt from the terminal title and its decision,
-  the home can refuse the decision. It types nothing. It offers the prompt again
-  after it reads the screen again.
+  nothing changes. The decision looks at the screen again and does not use the
+  number of outputs (`CONV-130`).
 
 ## Verification
 
@@ -309,9 +309,8 @@ measured, and no real case is known.
 | Failure case, a page that crosses a gap: for this check only, compare with `>` in place of `!=` in the last guard of the loop in `slice_loaded_page` | `sync_conversation_history_loads_again_after_the_home_released_the_pages_below_the_tail` fails with "the page must end directly above the live tail". | the same command |
 | Failure case, a home that does not load a page in a gap: for this check only, return `NoMoreHistory` from `request_page_containing` for a line in a gap | The same test fails. | the same command |
 | Failure case, a source that misses the growth: for this check only, remove the condition `self.feed == SourceFeed::Idle` in front of the submit in `publisher/history.rs` | The three tests with a slow growth fail. | the same command |
-| Normal case, a test that draws each screen itself | All tests pass. | `cargo nextest run -p horizon-core -- message_guard publisher::title_tests` |
+| Normal case, a test that draws each screen itself | All tests pass. | `cargo nextest run -p horizon-core -- message_guard` |
 | Boundary case, an event loop that is slow after an input: for this check only, use a copy of `alacritty_terminal` with a sleep of 2 ms in `event_loop.rs` before the comment "Handle synchronized update timeout", when `events` is not empty | All tests pass. Without the call of `ignore_event_loop_wakes`, `sync_named_digit_answers_each_recorded_question_and_no_other` fails each time: no answer from the first look. | the same command, with the copy set by `--config` |
-| Boundary case, a test that stands still between a screen and its answer: for this check only, add a sleep of 20 ms after `TitlePermission::new` in `Recorder::show` | All tests pass. Without the call of `ignore_event_loop_wakes`, `sync_screen_decisions_require_a_current_unconsumed_screen` fails each time: `PromptStale` and not `Delivered`. | `cargo nextest run -p horizon-core -- publisher::title_tests` |
 | Failure case, a burst that the home follows: for this check only, let `restarts_line_space` always return `false` | `sync_conversation_history_loads_again_after_one_burst_moved_the_tail` fails with "the home followed the burst". | `cargo nextest run -p horizon-core -- sync_conversation_history_loads_again_after` |
 | Normal case, a stand-in for `git` | The tests pass, and `find crates -name 'core.sshCommand*'` finds nothing. | `cargo nextest run -p horizon-core --test sync -- sync_repo_clone_client_e2e` |
 | Failure case, a stand-in that takes each call as a clone: for this check only, remove the line with `= clone ]` from the two scripts | The tests pass, but the `find` command shows the folder `crates/horizon-core/core.sshCommand`. | the same command |

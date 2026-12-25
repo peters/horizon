@@ -134,37 +134,6 @@ impl Terminal {
         (self.output_wake.instance_id(), self.content_generation())
     }
 
-    /// Small, live screen for checking a decision menu. Do not follow the
-    /// viewport into history or wait on a busy PTY. Ambiguous text, large
-    /// grids and the alternate screen leave the action to the terminal.
-    pub(crate) fn try_prompt_rows(&self) -> Option<Vec<String>> {
-        let term = self.term.try_lock_unfair()?;
-        let grid = term.grid();
-        if term.mode().contains(super::TermMode::ALT_SCREEN)
-            || grid.columns().saturating_mul(grid.screen_lines()) > 32_768
-        {
-            return None;
-        }
-        let mut lines = Vec::with_capacity(grid.screen_lines());
-        for row in 0..grid.screen_lines() {
-            let line = &grid[alacritty_terminal::index::Line(i32::try_from(row).ok()?)];
-            let (mut text, mut columns) = (String::new(), 0);
-            for column in 0..grid.columns() {
-                let cell = &line[Column(column)];
-                if cell.flags.contains(Flags::HIDDEN)
-                    || cell
-                        .zerowidth()
-                        .is_some_and(|chars| chars.len() > crate::CONVERSATION_MAX_COMBINING_SCALARS)
-                {
-                    return None;
-                }
-                append_cell_text(&mut text, &mut columns, column, cell);
-            }
-            lines.push(text);
-        }
-        Some(lines)
-    }
-
     /// Extract all text from the terminal grid including scrollback history.
     ///
     /// Returns `(lines, grid_total)` where `grid_total` is the total number
