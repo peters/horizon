@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentInputField, AgentKind, ComposerAction, ComposerError};
+use horizon_conversation::{AgentKind, ComposerAction, ComposerError};
 
 use crate::panel::conversation::{
     AgentProcessLife, ComposerLastSendResult, ComposerWriteOutcome, ConversationFallback, ConversationSource,
@@ -233,7 +233,6 @@ fn not_started_refuses_send_and_model_switch_with_typed_starting_error() {
                 current_model_id: None,
                 current_effort: None,
                 switch_in_flight: false,
-                input_field: &AgentInputField::Empty,
                 clearing_stopped_prompt: false,
             },
         }),

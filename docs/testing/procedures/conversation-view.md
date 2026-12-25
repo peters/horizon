@@ -2309,6 +2309,23 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      the key. Repeat in a narrow panel. Check both themes.
   5. Run `cargo test -p horizon-ui model_picker::access`. When the panel
      becomes read-only or an approval appears, `Enter` must send nothing.
+- **CV-313** Check that a model choice keeps a text in the terminal (`CONV-313`).
+  1. Run `cargo nextest run --locked -p horizon-ui -- model_picker::live_line`.
+     Result: all tests pass.
+
+  > **CAUTION:** USE A NEW TEST PANEL. A FAULT REMOVES THE TEXT IN THE INPUT LINE
+  > OF THE AGENT.
+
+  2. In an isolated test panel, start Claude Code. Send a short prompt and wait
+     for the answer. Type `composer draft` in the composer.
+  3. Change to the terminal view and type `terminal draft` without Enter. Change to
+     the Conversation view. Select a different model in the picker.
+     Result: the composer shows that the terminal input has unsent text. The two
+     drafts stay, and the model does not change.
+  4. Change to the terminal view and remove the text with Ctrl-U. Change to the
+     Conversation view and select the different model immediately.
+     Result: the model changes. `composer draft` stays in the composer.
+  5. Do steps 3 and 4 again in Codex.
 - **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
   in Codex, check the composer with an empty field and with a multi-line draft.
   Repeat with a truecolor theme that draws the live chevron in bold neutral

@@ -611,6 +611,8 @@ fn assert_home_picker_contended_frames_and_select(harness: &mut HomePickerHarnes
     );
     let contended_after_enter = harness.home.try_lock().is_err();
     let contended_elapsed = contended_start.elapsed();
+    let typed = paint_until_first_keys(harness);
+    let contended_when_typed = harness.home.try_lock().is_err();
 
     let _ = release_tx.send(());
     holder.join().expect("holder thread joined");
@@ -642,7 +644,31 @@ fn assert_home_picker_contended_frames_and_select(harness: &mut HomePickerHarnes
         assert_home_repaint_causes_quiet(&causes, step, delay, "contended home mode");
     }
 
+    assert!(
+        contended_when_typed,
+        "home service lock must still be held at the first keys"
+    );
+    assert_eq!(
+        typed,
+        vec![b"\x15".to_vec(), b"/model gpt-5.4-mini --reasoning=medium".to_vec()],
+        "selection under contention must execute exactly once"
+    );
     assert_contended_selection_state(harness);
+}
+
+/// Paint frames until the change types, because a worker reads the live input line first. The clock of the harness goes
+/// to that moment. Gives no keys when none come in time.
+fn paint_until_first_keys(harness: &mut HomePickerHarness) -> Vec<Vec<u8>> {
+    let (start, began) = (harness.t0, Instant::now());
+    let mut typed = Vec::new();
+    while typed.is_empty() && began.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+        harness.t0 = start + began.elapsed();
+        set_test_stop_guard_now(&harness.ctx, Some(harness.t0));
+        let _ = frame(&harness.ctx, &mut harness.app, Vec::new());
+        typed = take_writes(&harness.writes);
+    }
+    typed
 }
 
 fn assert_contended_selection_state(harness: &HomePickerHarness) {
@@ -663,11 +689,6 @@ fn assert_contended_selection_state(harness: &HomePickerHarness) {
         "selection during home-lock contention must transition to Pending, never Failed"
     );
     assert!(harness.app.sync.has_active_model_switch(harness.panel_id));
-    assert_eq!(
-        take_writes(&harness.writes),
-        vec![b"\x15".to_vec(), b"/model gpt-5.4-mini --reasoning=medium".to_vec()],
-        "selection in a contended frame must execute once immediately"
-    );
 }
 
 fn assert_home_model_switch_completes_and_stops(harness: &mut HomePickerHarness) {

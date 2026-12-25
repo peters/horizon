@@ -988,8 +988,8 @@ panel is not on the home, and `Refused` with a detail in each of these states:
   open in the panel.
 - The agent process stopped.
 - A full-screen program uses the alternate screen of the terminal.
-- The agent terminal input field holds unsent text. For a change from an away
-  device, the home reads the field in the live terminal
+- The agent terminal input field holds unsent text. The home reads the field in the
+  live terminal
   ([decision 42](#42-the-live-input-line-decides-a-model-change-sync-195)).
 - A Stop-restore clear runs on the panel.
 - Another model change runs for the panel, or for another panel that shares its
@@ -3400,9 +3400,10 @@ seconds. The stored line was thus old, with two faults:
   command of an away device is in the line for a fraction of a second. A read in
   that time blocked each model change until the next read.
 
-**Decision.** For a change from an away device, the home reads the live terminal
-directly before the first key (`panel/conversation/live_line.rs` in `horizon-core`,
-`sync/actions/model_switch/live_line.rs` in `horizon-ui`):
+**Decision.** For each model change, the home reads the live terminal directly
+before the first key (`panel/conversation/live_line.rs` in `horizon-core`,
+`sync/actions/model_switch/live_line.rs` in `horizon-ui`). The change can come from an
+away device or from the model picker on the desktop of the home (`CONV-313`):
 
 - One read gives the input line, the state of the agent and an open card. It runs on
   a worker thread, because it copies and parses the terminal.
@@ -3418,7 +3419,8 @@ directly before the first key (`panel/conversation/live_line.rs` in `horizon-cor
 - If the line has text, the agent works or a card is open, the home reads again
   after 50 milliseconds, for at most 1 second. A message of another device is gone
   by then. A draft stays, and the change ends with `Refused`, the reason and zero
-  bytes. The home does not put saved settings back, because nothing changed them.
+  bytes. For the model picker on the desktop, the composer shows the reason. The home
+  does not put saved settings back, because nothing changed them.
 - The change is in the list of running changes from its start. A second change for
   the panel gets `Refused` at once and starts no read.
 
@@ -3432,7 +3434,11 @@ When the agent waits but the reader does not find its input line, the home reads
 1 second and then sends the command, as before. A refusal would stop each model
 change in an agent version that the reader does not know.
 
-The model picker on the desktop of the home still uses the stored line.
+The model picker on the desktop used the stored line until `CONV-313`. An open
+Conversation view reads the terminal again after each output, so its line was old only
+for a part of a second. But a key in that time was enough to lose a draft. A second
+rule for the picker thus had no use, and `decide_model_switch` does not get the stored
+line now.
 
 The two sides of a model change have their own files. The home side, with the read
 and the keys, is in `sync/actions/model_switch.rs` and its modules `live_line.rs` and
@@ -4781,6 +4787,13 @@ side has `away_panel_model_switch_refuses_offline_and_reconciles_outcomes` and
   `live_line_names_why_no_command_may_go_out`,
   `live_line_is_not_found_on_a_screen_that_the_reader_does_not_know` and
   `live_line_is_current_until_its_terminal_shows_something_or_is_another_one`.
+- The model picker on the desktop of the home (`CONV-313`):
+  `a_choice_never_erases_a_terminal_draft_that_the_last_read_does_not_show`,
+  `a_choice_goes_out_when_only_the_last_read_shows_text`,
+  `a_draft_that_comes_while_the_settings_are_read_stays`,
+  `a_choice_ends_with_the_reason_when_the_agent_starts_to_work`,
+  `a_choice_ends_with_the_reason_when_the_terminal_never_stands_still` and
+  `a_choice_waits_until_the_terminal_stands_still`.
 - With a real Claude Code, do MODEL-06 of
   [the procedure](../testing/procedures/sync-agent-models.md).
 

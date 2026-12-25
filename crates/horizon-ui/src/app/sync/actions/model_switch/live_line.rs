@@ -1,4 +1,4 @@
-//! The last check of a remote model change before its first key (SYNC-195): the live input line must be empty.
+//! The last check of a model change before its first key (SYNC-195, CONV-313): the live input line must be empty.
 //!
 //! The command clears the line before it types, so a text that is there would be lost.
 
