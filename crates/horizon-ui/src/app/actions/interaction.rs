@@ -173,7 +173,11 @@ impl HorizonApp {
             } else {
                 self.board.focused
             };
-        } else if exit_fullscreen && self.fullscreen_panel.is_some() && self.command_palette.is_none() {
+        } else if exit_fullscreen
+            && self.fullscreen_panel.is_some()
+            && self.command_palette.is_none()
+            && !self.fullscreen_device_captures_escape()
+        {
             self.consume_navigation_key(ctx, self.shortcuts.exit_fullscreen_panel);
             self.fullscreen_panel = None;
         }
@@ -183,6 +187,25 @@ impl HorizonApp {
         {
             self.fullscreen_panel = None;
         }
+    }
+
+    fn fullscreen_device_captures_escape(&self) -> bool {
+        if self.shortcuts.exit_fullscreen_panel.key != horizon_core::ShortcutKey::Escape {
+            return false;
+        }
+        let Some(panel_id) = self.fullscreen_panel else {
+            return false;
+        };
+        let is_device = self
+            .board
+            .panel(panel_id)
+            .is_some_and(|panel| panel.kind == horizon_core::PanelKind::Device && panel.device().is_some());
+        is_device
+            && self
+                .panel_render_caches
+                .device_ui_state
+                .get(&panel_id)
+                .is_some_and(crate::device_widget::DeviceUiState::keyboard_captured)
     }
 
     /// The panel under the pointer that zooms its own content, ignoring
@@ -862,6 +885,100 @@ mod tests {
             MiddlePanMode::Default,
             Vec2::ZERO
         ));
+    }
+
+    #[test]
+    fn escape_does_not_exit_fullscreen_when_device_panel_captures_keyboard() {
+        use horizon_core::sync::{SyncDevicePanelMeta, SyncDeviceRole};
+        use horizon_core::{DevicePanelState, Panel, PanelContent, PanelId, PanelKind};
+
+        use crate::app::test_support::test_app;
+        use crate::test_egui::DiscardTextures;
+
+        let (_tmp, mut app) = test_app();
+        let ws_id = app.board.create_workspace_at("Lab", [0.0, 0.0]);
+        let (device, mirror) = DevicePanelState::synced_mirror(
+            Some(&SyncDevicePanelMeta {
+                framebuffer_width: 640,
+                framebuffer_height: 480,
+                connected: true,
+                desktop_name: "Lab".into(),
+                view_only: false,
+            }),
+            SyncDeviceRole::Full,
+        );
+        assert!(device.bridge().frame_slot().store_rgba(8, 8, vec![200u8; 8 * 8 * 4]));
+        assert!(mirror.set_interactive(true));
+
+        let panel_id = PanelId(8_100);
+        app.board.panels.push(Panel::from_content(
+            panel_id,
+            ws_id,
+            PanelKind::Device,
+            PanelContent::Device(device),
+        ));
+        app.board.workspace_mut(ws_id).expect("ws").add_panel(panel_id);
+        app.board.focused = Some(panel_id);
+        app.fullscreen_panel = Some(panel_id);
+
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let run_pass = |app: &mut super::super::super::HorizonApp, events: Vec<Event>, toggle: bool| {
+            let _ = ctx
+                .run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if toggle {
+                            app.handle_fullscreen_toggle(ui.ctx());
+                        }
+                        app.render_fullscreen_panel(ui, false);
+                    },
+                )
+                .discard_textures();
+        };
+        let click_at = |pos: egui::Pos2| {
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        let escape = Event::Key {
+            key: Key::Escape,
+            physical_key: Some(Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let is_captured = |app: &super::super::super::HorizonApp| {
+            app.panel_render_caches
+                .device_ui_state
+                .get(&panel_id)
+                .is_some_and(crate::device_widget::DeviceUiState::keyboard_captured)
+        };
+
+        // Upload texture, then click inside the image to capture keyboard focus.
+        run_pass(&mut app, vec![], false);
+        run_pass(&mut app, click_at(egui::pos2(300.0, 300.0)), false);
+        assert!(is_captured(&app), "clicking fullscreen device image must capture");
+
+        // Pressing Escape while captured must NOT exit fullscreen.
+        run_pass(&mut app, vec![escape.clone()], true);
+        assert_eq!(app.fullscreen_panel, Some(panel_id));
+
+        // Clicking outside the image releases capture; Escape then exits fullscreen.
+        run_pass(&mut app, click_at(egui::pos2(8.0, 8.0)), false);
+        assert!(!is_captured(&app));
+        run_pass(&mut app, vec![escape], true);
+        assert_eq!(app.fullscreen_panel, None);
     }
 
     #[test]
