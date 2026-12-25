@@ -17,6 +17,7 @@ use super::{
     CellAttributes, CodeContext, CodeStyle, TerminalColor, TerminalLine, agent_marker_prefix_len,
     classify_marker_code_line, prose_row,
 };
+use crate::reader::claude::agent_report;
 
 /// An uncolored first row with this many words is text.
 const MIN_TEXT_WORDS: usize = 3;
@@ -29,6 +30,19 @@ pub(super) struct TextRows {
     pub(super) breaks: HashSet<usize>,
     /// These rows are code, also when they start with a list sign.
     pub(super) code: HashSet<usize>,
+}
+
+/// Add the rows that the program itself wrote as text to the rows of the tables.
+pub(super) fn never_code(
+    mut rows: HashSet<usize>,
+    out: &[String],
+    lines: &[TerminalLine],
+    style: CodeStyle,
+) -> HashSet<usize> {
+    if style == CodeStyle::PartlyColored {
+        rows.extend(agent_report::text_rows(out, lines));
+    }
+    rows
 }
 
 pub(super) fn find(out: &[String], lines: &[TerminalLine], context: &CodeContext<'_>) -> TextRows {

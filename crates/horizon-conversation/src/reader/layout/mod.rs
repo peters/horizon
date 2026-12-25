@@ -161,8 +161,9 @@ where
         .collect();
     let has_styled_answer_lines = !body.is_empty();
     let prov = provisional_prose_color_info(&body, terminal_lines);
+    let not_code = text_rows::never_code(normalized.in_table, &normalized.lines, terminal_lines, rules.code_style);
     let context = CodeContext {
-        skip: &normalized.in_table,
+        skip: &not_code,
         answers: body.iter().filter(|a| !a.quoted).map(|a| a.index).collect(),
         prose_color: prov.color,
         wrap: &wrap,

@@ -119,7 +119,11 @@ fn a_client_gets_the_name_and_the_text_of_each_finished_agent() {
 
 #[test]
 fn a_document_holds_a_report_as_the_same_agent_text_as_a_reply() {
-    let as_reply = |line: &str| line.replace(REPORT_BULLET, REPLY_BULLET);
+    // Two muted rows of a reply look like code, so the reply has the default color.
+    let as_reply = |line: &str| {
+        line.replace(REPORT_BULLET, REPLY_BULLET)
+            .replace("  \x1b[38;2;168;168;168m", "  ")
+    };
     let three = fixture(str::to_owned);
     assert_eq!(unmarked(&three), fixture(as_reply).blocks);
     assert!(!three.blocks.iter().any(|b| matches!(b.body, BlockBody::ToolRun(_))));
@@ -195,6 +199,74 @@ fn failed_and_interrupted_agents_are_not_reports() {
     }
     let events = format!("{:?}", reports(&doc));
     assert!(!events.contains("dredge") && !events.contains("night"), "{events}");
+}
+
+/// The rows of one agent with a text of two muted rows, below a header.
+fn two_rows_below(header: &str) -> [String; 3] {
+    let muted = |text: &str| format!("  \x1b[38;2;168;168;168m{text}\x1b[39m");
+    [
+        header.to_owned(),
+        muted("All buoys answer, and the slowest"),
+        muted("answer takes two seconds."),
+    ]
+}
+
+fn code_blocks(doc: &ConversationDocument) -> usize {
+    doc.blocks
+        .iter()
+        .filter_map(|block| match &block.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .flatten()
+        .filter(|node| matches!(node, Node::Code { .. }))
+        .count()
+}
+
+#[test]
+fn the_text_of_an_ended_agent_is_never_a_code_block() {
+    const NAME: &str = "Teammate \x1b[1m\x1b[38;2;87;105;247m@buoy-reader\x1b[0m";
+    let failed = format!(
+        "\x1b[38;2;255;107;128m●\x1b[39m {NAME} failed\x1b[38;2;168;168;168m: the plan has no depth for the north\x1b[39m"
+    );
+    let stopped = format!("\x1b[38;2;255;193;7m●\x1b[39m {NAME} was interrupted");
+    for (what, header) in [("finished", FINISHED), ("failed", &failed), ("interrupted", &stopped)] {
+        // The color of the replies decides which rows look like code.
+        for reply in ["", "\x1b[38;2;255;255;255m●\x1b[39m The agents work now."] {
+            let report = two_rows_below(header);
+            let mut rows = vec![PROMPT, "", reply, ""];
+            rows.extend(report.iter().map(String::as_str));
+            rows.extend(["", reply]);
+            let lines = TerminalLines::from_raw_lines(0, &rows);
+            let doc = build(AgentKind::Claude, &lines, None);
+            assert_eq!(code_blocks(&doc), 0, "{what}: {:#?}", doc.blocks);
+            assert_eq!(reports(&doc).len(), usize::from(what == "finished"), "{what}");
+            let text = agent_text(&doc);
+            assert!(text.contains("the slowest answer takes two seconds."), "{what}: {text}");
+
+            let mut builder = IncrementalDocumentBuilder::new(AgentKind::Claude);
+            for end in 1..rows.len() {
+                builder.build(&TerminalLines::from_raw_lines(0, &rows[..end]));
+            }
+            assert_eq!(builder.build(&lines).blocks, doc.blocks, "{what}");
+        }
+    }
+    assert_eq!(code_blocks(&fixture(str::to_owned)), 0);
+}
+
+#[test]
+fn colored_rows_that_are_not_of_an_ended_agent_stay_code() {
+    const CODE: [&str; 2] = [
+        "  \x1b[38;5;5mlet\x1b[39m depth = \x1b[38;5;2m\"north\"\x1b[39m;",
+        "  \x1b[38;5;5mlet\x1b[39m width = \x1b[38;5;2m\"south\"\x1b[39m;",
+    ];
+    // Code below a report, with and without a blank row.
+    assert_eq!(code_blocks(&document(&[FINISHED, REPORT, "", CODE[0], CODE[1]])), 1);
+    assert_eq!(code_blocks(&document(&[FINISHED, CODE[0], CODE[1]])), 1);
+    // The bullet of a reply is no proof, so the muted rows are read as before.
+    let reply = two_rows_below(&FINISHED.replace(REPORT_BULLET, REPLY_BULLET));
+    let rows: Vec<&str> = reply.iter().map(String::as_str).collect();
+    assert_eq!(code_blocks(&document(&rows)), 1);
 }
 
 #[test]

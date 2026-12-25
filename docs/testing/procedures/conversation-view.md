@@ -4726,6 +4726,17 @@ board for the run before and the run after.
      before it ends.
      Result: Conversation shows the row about the stopped agent as text.
 
+- **CV-310** Check the report of an ended agent on two or more rows
+  (`CONV-310`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test agent_reports`.
+     Result: all tests pass.
+  2. In an isolated test panel with 60 columns, print the file
+     `crates/horizon-conversation/tests/fixtures/program-notices/claude-agent-reports.txt`
+     as the screen of Claude Code, with each `\x1b` as the escape character.
+  3. Open Conversation.
+     Result: each report is text in one paragraph. The row about the failed
+     agent and the row below it are text too. There is no code box.
+
 - **CV-184** Check that a picture does not come and go while Claude Code works
   (`CONV-184`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_tool_pictures`.

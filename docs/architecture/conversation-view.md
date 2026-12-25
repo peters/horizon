@@ -3006,6 +3006,10 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   in the middle of a long name. If one part is different, there is no mark.
   An agent that failed or was interrupted gets no mark, so that a client cannot
   fold it away.
+  The layout pass reads two muted rows below each other as code. The rows of an
+  ended agent are thus not a part of its search for code (`CONV-310`), also when
+  the agent failed or was interrupted. The accent bullet and the styled name
+  start these rows. The first row with another style or a blank row ends them.
   The limits: the program shows only the start of a report, at most about 200
   characters, and the event holds no more than that. A report with a second
   paragraph, a list or a picture in its block stays text. An away desktop
