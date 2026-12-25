@@ -46,6 +46,7 @@ mod paint;
 pub(crate) mod popup_place;
 mod prompt_card;
 mod prompt_plan;
+mod prompt_reason;
 mod question_card;
 mod queued_open;
 mod recovery;
@@ -94,19 +95,13 @@ use self::input::{lock_composer_focus, panel_agent_state, resolve_placeholder};
 use self::model_picker::ModelPickerState;
 pub use self::paint::FieldText;
 use self::paint::{COMPOSER_MARGIN, SECTION_GAP};
+use self::prompt_reason::ComposerInlineRefusal;
 pub use self::recovery::RecoveryStash;
 use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 use self::slash_popup::{SlashPopupState, slash_popup_blocked};
 use self::submit::clear_error_if_valid;
 #[cfg(test)]
 pub(crate) use self::submit::commit_submit;
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ComposerInlineRefusal {
-    message: String,
-    kind: ComposerLastSendResult,
-    recorded_in_state: Option<PanelAgentState>,
-}
-
 #[derive(Clone, Copy, Debug)]
 enum FocusIntent {
     RequestField,
@@ -326,6 +321,7 @@ impl ComposerWidgetState {
             message: message.into(),
             kind: ComposerLastSendResult::RefusedAction,
             recorded_in_state: None,
+            prompt_seen: false,
         });
     }
 
@@ -343,6 +339,7 @@ impl ComposerWidgetState {
             message: message.into(),
             kind: ComposerLastSendResult::RefusedSend,
             recorded_in_state: Some(panel_state),
+            prompt_seen: false,
         });
     }
 
@@ -352,6 +349,7 @@ impl ComposerWidgetState {
             message: message.into(),
             kind: ComposerLastSendResult::RefusedAction,
             recorded_in_state: Some(panel_state),
+            prompt_seen: false,
         });
     }
 

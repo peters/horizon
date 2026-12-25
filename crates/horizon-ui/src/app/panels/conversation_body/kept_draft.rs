@@ -121,7 +121,7 @@ pub(in crate::app::panels) fn show_fallback_composer(
 
 /// The home sends no document while the agent waits for an approval or while a
 /// question form is open. An older hub can report an approval as `Unavailable`.
-const fn terminal_can_show_a_prompt(remote: Option<ConversationFallback>) -> bool {
+pub(super) const fn terminal_can_show_a_prompt(remote: Option<ConversationFallback>) -> bool {
     matches!(
         remote,
         Some(ConversationFallback::ApprovalOpen | ConversationFallback::Unavailable)

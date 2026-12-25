@@ -2222,6 +2222,29 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      Result: nothing goes to the home. The line below the field is
      `Draft not queued. Send it when connected.` Release the packets.
      Result: the line goes when the home is back. The draft stays.
+- **CV-327** Check that the reason of a refused message goes with its prompt
+  (`CONV-327`). Use an isolated test home and an isolated away desktop with
+  **Full access**.
+  1. Run `cargo nextest run --locked -p horizon-ui -- prompt_reason`.
+     Result: all tests pass.
+  2. Open the Conversation of the test agent on the away desktop. Open a
+     permission prompt at the home and immediately send `North` from the away
+     desktop.
+     Result: `North` is back in the field. The line below the field tells you to
+     choose a permission option or to press Esc.
+  3. Answer the prompt at the home. Let the agent work.
+     Result: the conversation shows again, and the line is gone. `North` is in
+     the field.
+  4. Do step 2 again. Press Esc in the prompt at the home, so that the agent
+     waits.
+     Result: the line is gone, and `North` is in the field.
+  5. Do step 2 again. Use a test agent that opens a second prompt directly after
+     the first. Answer only the first prompt.
+     Result: the line stays. It goes after the answer to the second prompt.
+  6. Type text in the input field of the terminal at the home. Send `North` from
+     the away desktop. Then start a turn at the home.
+     Result: the line about the text in the terminal stays when the agent starts
+     to work.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
   image from the clipboard (repeat on a local panel and on an away mirror panel).
   Try an 11th file and a file above 20 MB. Result: each picture tile shows a

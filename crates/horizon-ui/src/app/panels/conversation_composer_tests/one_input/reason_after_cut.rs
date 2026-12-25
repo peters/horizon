@@ -18,7 +18,7 @@ use super::super::{frame, key_press, key_release};
 use super::{end, ready_pair, sent_message};
 use crate::conversation_composer::delivery::OneInputMessage;
 
-const PROMPT: ComposerError = ComposerError::PermissionRequiresChoice;
+pub(super) const PROMPT: ComposerError = ComposerError::PermissionRequiresChoice;
 const OFFLINE: &str = "Draft not queued. Send it when connected.";
 
 /// A message is on its way. Then the program of the home shows `screen`, and both terminals show `text`.
@@ -41,7 +41,7 @@ fn message_before(screen: &[u8], text: &str, state_at_home: PanelAgentState) -> 
 ///
 /// The home shows a prompt only in the terminal, and withdraws the conversation. The terminal can arrive first. After a
 /// cut between the two, the panel keeps the earlier page, and its state does not come from the terminal.
-fn message_to_an_open_prompt() -> (SyncedAway, OneInputMessage) {
+pub(super) fn message_to_an_open_prompt() -> (SyncedAway, OneInputMessage) {
     let (mut pair, message) = message_before(
         permission_claude_screen(),
         "Esc to cancel",
@@ -55,21 +55,21 @@ fn message_to_an_open_prompt() -> (SyncedAway, OneInputMessage) {
     (pair, message)
 }
 
-fn state(pair: &SyncedAway) -> Option<PanelAgentState> {
+pub(super) fn state(pair: &SyncedAway) -> Option<PanelAgentState> {
     pair.away_app.live_panel_agent_state(pair.away_panel_id, pair.t0)
 }
 
-fn draw(pair: &mut SyncedAway) {
+pub(super) fn draw(pair: &mut SyncedAway) {
     let _ = frame(&pair.away_ctx, &mut pair.away_app, Vec::new());
 }
 
-fn refuse(pair: &mut SyncedAway, message: OneInputMessage, reason: &ComposerError) {
+pub(super) fn refuse(pair: &mut SyncedAway, message: OneInputMessage, reason: &ComposerError) {
     end(pair, message, &SyncSubmitResult::NotTyped(reason.to_string()));
     assert_reason_and_draft(pair, reason);
 }
 
 /// End the connection, and draw the panel until its state comes from the terminal of the mirror.
-fn cut(pair: &mut SyncedAway) {
+pub(super) fn cut(pair: &mut SyncedAway) {
     cut_for_slow_link(pair, 1_000);
     run_until(pair, "the prompt in the terminal of the mirror", |pair| {
         matches!(state(pair), Some(PanelAgentState::PermissionOpen(_)))
@@ -94,7 +94,7 @@ fn draw_with_the_new_connection(pair: &mut SyncedAway) {
     });
 }
 
-fn assert_reason_and_draft(pair: &SyncedAway, reason: &ComposerError) {
+pub(super) fn assert_reason_and_draft(pair: &SyncedAway, reason: &ComposerError) {
     assert_eq!(composer(pair).submit_error(), Some(reason.to_string().as_str()));
     assert_eq!(composer(pair).draft.text, "North");
 }

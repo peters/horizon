@@ -60,6 +60,7 @@ pub(crate) use images::{
 use images::{resolve_composer_attachment_thumbs, show_conversation_list_with_images};
 pub(super) use input::primary_press_inside as primary_press_inside_rect;
 use input::{click_claims_field, filter_terminal_nav_key_events, handle_conversation_actions, primary_press_inside};
+use kept_draft::terminal_can_show_a_prompt;
 pub(super) use kept_draft::{DockedComposerFrame, FallbackComposer, FallbackComposerInput, show_fallback_composer};
 use live_state::panel_process_life_and_alt_screen;
 pub(in crate::app) use live_state::{
@@ -253,6 +254,9 @@ pub(super) fn show_conversation_body(
         // Carry the state used for this frame instead of reading the subscriber again for the draft.
         let remote = remote_conversation_active
             .then(|| remote_fallback(remote_snap.as_ref()).unwrap_or(ConversationFallback::NotBuiltYet));
+        if terminal_can_show_a_prompt(remote) {
+            composer.note_prompt_at_home();
+        }
         return ConversationBodyOutcome::Fallback(remote);
     };
     let takes_keys_back = composer.leave_fallback(terminal_can_take_keys(ui, panel.id));
@@ -297,6 +301,9 @@ pub(super) fn show_conversation_body(
         panel
             .stop_guard()
             .effective_agent_state(raw_agent_state, panel.agent_status(), status_text, now);
+    if remote_conversation_active {
+        composer.end_reason_of_closed_prompt(raw_effective_state);
+    }
     // The agent works behind the card of waiting questions: the composer shows Stop.
     let stop_behind_card =
         status_text.is_some() && agent_state == PanelAgentState::QuestionOpen(QuestionCardForm::Queued);
