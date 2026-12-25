@@ -7,9 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use horizon_conversation::{
-    AgentKind, Block, BlockBody, CONVERSATION_HISTORY_PAGE_LINES, ConversationDocument, changed_blocks,
-};
+use horizon_conversation::{AgentKind, Block, BlockBody, CONVERSATION_HISTORY_PAGE_LINES, ConversationDocument};
 use horizon_sync_protocol::{
     CONVERSATION_HISTORY_MAX_ROWS, ConversationDelta, ConversationFull, ConversationHistoryOutcome,
     ConversationHistoryRequest, EnvelopePayload, conversation_full_chunks_with_prompt_suggestion,
@@ -18,6 +16,7 @@ use horizon_sync_protocol::{
 
 use super::super::pictures::without_guesses;
 use super::parts::DeltaFrame;
+use super::pieces::changed;
 use super::resume::ServedPages;
 use super::{ConversationPublisher, PanelConversationState};
 use crate::panel::conversation::{
@@ -687,7 +686,7 @@ pub(super) fn build_delta(
     }
     if state.history.newest_in_parts(base_rev).is_none() {
         let base_doc = state.history.find(base_rev)?;
-        let diff = changed_blocks(&base_doc, doc);
+        let diff = changed(&base_doc, doc);
         let frame = DeltaFrame::new(node_id, panel_id, subscriber_id, state);
         let whole = frame.whole(&base_doc, doc, &diff)?;
         let cuts = frame.cuts(&base_doc, doc, &diff, &whole);
@@ -712,6 +711,7 @@ pub(super) fn build_full_payloads(
         subscriber_id,
         state.stream_epoch,
         doc,
+        doc.runs(),
         state.prompt_suggestion.as_deref(),
     )
     .ok()?;

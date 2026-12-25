@@ -13,7 +13,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::mem::size_of;
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::AgentKind;
@@ -218,7 +218,7 @@ impl PanelConversationState {
                     .is_none_or(|at| now >= at + CONVERSATION_MIN_UPDATE_INTERVAL)
         });
         if answer_due {
-            let doc = Arc::clone(doc);
+            let doc = doc.clone();
             self.commit_published_document(doc, 0);
         }
     }

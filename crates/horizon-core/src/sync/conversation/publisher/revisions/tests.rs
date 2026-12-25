@@ -1,21 +1,22 @@
-use horizon_conversation::{Block, BlockBody, BlockId, Inline, InlineStyle, Node};
+use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
 
 use super::*;
 
-fn document(revision: u64, bytes: usize) -> Arc<ConversationDocument> {
+fn document(revision: u64, bytes: usize) -> PublishedDocument {
     let text = Inline {
         text: "x".repeat(bytes),
         style: InlineStyle::NONE,
         link: None,
     };
-    Arc::new(ConversationDocument {
+    let document = ConversationDocument {
         blocks: vec![Block {
             id: BlockId::new(revision),
             body: BlockBody::Agent(vec![Node::Paragraph(vec![text])]),
         }],
         revision,
         ..ConversationDocument::default()
-    })
+    };
+    Arc::new(document).into()
 }
 
 fn revisions(history: &RevisionHistory) -> Vec<u64> {
@@ -24,7 +25,7 @@ fn revisions(history: &RevisionHistory) -> Vec<u64> {
 
 /// Publish a change in two parts from the newest document.
 fn push_in_two_parts(history: &mut RevisionHistory, bytes: usize) {
-    let base = Arc::clone(history.newest().expect("a base"));
+    let base = history.newest().expect("a base").clone();
     history.mark_newest_sent();
     let whole = document(base.revision + 1, bytes);
     history.push(whole);

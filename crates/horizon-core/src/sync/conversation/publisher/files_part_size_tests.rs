@@ -160,7 +160,7 @@ fn sync_file_parts_do_not_use_the_time_beside_a_large_change_in_parts() {
     assert_eq!(transfer.ack_after(quick), 128 * KIB);
 
     let panel = transfer.publisher.panels.get_mut(PANEL).expect("panel");
-    let mut doc = (**panel.current_doc.as_ref().expect("document")).clone();
+    let mut doc = ConversationDocument::clone(panel.current_doc.as_ref().expect("document"));
     doc.revision += 1;
     doc.blocks
         .extend((12..36).map(|line| text_block(line, &"text ".repeat(KIB / 5))));

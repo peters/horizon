@@ -171,6 +171,7 @@ impl PanelConversationState {
             .filter(|d| d.revision == revision)
             .cloned()
             .or_else(|| self.history.find(revision))?;
+        let revision_doc = Arc::clone(revision_doc.document());
         if revision_doc.blocks.first().is_none_or(|first| line >= first.id.line()) {
             return Some(EmbedDocument {
                 document: revision_doc,

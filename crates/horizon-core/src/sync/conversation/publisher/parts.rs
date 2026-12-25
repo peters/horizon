@@ -9,28 +9,28 @@
 //! line on. [`Division::allows`] has the rules that make each such document correct by itself.
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use horizon_conversation::{
-    AssetRef, Block, BlockBody, BlockDelta, ConversationDocument, DocumentLimits, EmbedKind, StatusLine, changed_blocks,
+    AssetRef, Block, BlockBody, BlockDelta, ConversationDocument, DocumentLimits, EmbedKind, StatusLine,
 };
 use horizon_sync_protocol::{
-    ConversationDelta, EnvelopePayload, conversation_block_from_model, conversation_delta_with_prompt_suggestion,
-    for_each_block_embed,
+    ConversationBlock, ConversationDelta, ConversationRunNumbers, EnvelopePayload, conversation_block_from_model,
+    conversation_delta_with_prompt_suggestion, for_each_block_embed,
 };
 
 use super::super::document_size::count_block_embeds;
 use super::history::TailHistoryExtent;
+use super::pieces::{PublishedDocument, changed};
 use super::{PanelConversationState, blocks_are_strictly_ascending};
 
 /// Size of a part, and the limit below which a change goes in one message. One block that is
-/// larger goes alone in a larger part.
+/// larger goes alone in a larger part. A piece of a long tool run has calls up to this size too.
 pub(super) const PART_BYTES: usize = 8 * 1024;
 
 /// A change that went out in parts. The parts have consecutive revisions, and the last one is the
 /// revision of the new document.
 pub(super) struct DividedChange {
-    base: Arc<ConversationDocument>,
+    base: PublishedDocument,
     first_revision: u64,
     /// For each part but the last one: the line from which the client still shows `base`.
     cuts: Vec<u64>,
@@ -38,7 +38,7 @@ pub(super) struct DividedChange {
 
 impl DividedChange {
     /// `None` when the revisions of the epoch do not have enough numbers left.
-    pub(super) fn after(published_revision: u64, base: Arc<ConversationDocument>, cuts: Vec<u64>) -> Option<Self> {
+    pub(super) fn after(published_revision: u64, base: PublishedDocument, cuts: Vec<u64>) -> Option<Self> {
         let first_revision = published_revision.checked_add(1)?;
         first_revision.checked_add(cuts.len() as u64)?;
         Some(Self {
@@ -48,7 +48,7 @@ impl DividedChange {
         })
     }
 
-    pub(super) fn base(&self) -> &Arc<ConversationDocument> {
+    pub(super) fn base(&self) -> &PublishedDocument {
         &self.base
     }
 
@@ -67,16 +67,17 @@ impl DividedChange {
     }
 
     /// What a client at `revision` shows, while `new` is the document of the last part.
-    pub(super) fn document_at(&self, revision: u64, new: &ConversationDocument) -> Option<Arc<ConversationDocument>> {
+    pub(super) fn document_at(&self, revision: u64, new: &PublishedDocument) -> Option<PublishedDocument> {
         let Some(part) = self.parts_until(revision)?.checked_sub(1) else {
-            return Some(Arc::clone(&self.base));
+            return Some(self.base.clone());
         };
         let between = Between::new(&self.base, new);
         let cut = self.cuts[part];
-        Some(Arc::new(ConversationDocument {
+        let document = ConversationDocument {
             blocks: between.blocks(cut).cloned().collect(),
             ..between.fields(cut, revision)
-        }))
+        };
+        Some(PublishedDocument::between(document, &self.base, new, cut))
     }
 }
 
@@ -166,16 +167,24 @@ impl<'a> DeltaFrame<'a> {
     pub(super) fn whole(
         &self,
         base: &ConversationDocument,
-        doc: &ConversationDocument,
+        doc: &PublishedDocument,
         diff: &BlockDelta,
     ) -> Option<ConversationDelta> {
-        self.message(base, doc, diff, self.prompt_suggestion, doc.has_clear_divider())
+        self.message(
+            base,
+            doc,
+            doc.runs(),
+            diff,
+            self.prompt_suggestion,
+            doc.has_clear_divider(),
+        )
     }
 
     fn message(
         &self,
         base: &ConversationDocument,
         doc: &ConversationDocument,
+        runs: &ConversationRunNumbers,
         diff: &BlockDelta,
         prompt_suggestion: Option<&str>,
         has_clear_divider: bool,
@@ -188,6 +197,7 @@ impl<'a> DeltaFrame<'a> {
             base,
             doc,
             diff,
+            runs,
             prompt_suggestion,
         )
         .ok()??;
@@ -199,11 +209,11 @@ impl<'a> DeltaFrame<'a> {
     pub(super) fn parts(
         &self,
         change: &DividedChange,
-        new: &ConversationDocument,
+        new: &PublishedDocument,
         done: usize,
     ) -> Option<Vec<EnvelopePayload>> {
         let between = Between::new(&change.base, new);
-        let BlockDelta { upsert, remove } = changed_blocks(&change.base, new);
+        let BlockDelta { upsert, remove } = changed(&change.base, new);
         let (mut upsert, mut remove) = (upsert.into_iter().peekable(), remove.into_iter().peekable());
         let mut previous = Cow::Borrowed(&*change.base);
         let mut messages = Vec::with_capacity(change.cuts.len() + 1 - done);
@@ -214,11 +224,11 @@ impl<'a> DeltaFrame<'a> {
                 upsert: std::iter::from_fn(|| upsert.next_if(|block| in_part(block.id.line()))).collect(),
                 remove: std::iter::from_fn(|| remove.next_if(|id| in_part(id.line()))).collect(),
             };
-            let document = cut.map_or(Cow::Borrowed(new), |cut| Cow::Owned(between.fields(cut, revision)));
+            let document = cut.map_or(Cow::Borrowed(&**new), |cut| Cow::Owned(between.fields(cut, revision)));
             if part >= done {
                 let message = if let Some(cut) = cut {
                     let has_clear_divider = between.blocks(cut).any(Block::is_clear_divider);
-                    self.message(&previous, &document, &diff, None, has_clear_divider)
+                    self.message(&previous, &document, new.runs(), &diff, None, has_clear_divider)
                 } else {
                     self.whole(&previous, new, &diff)
                 };
@@ -233,8 +243,8 @@ impl<'a> DeltaFrame<'a> {
     /// the change goes in that one message: it is small, or no line of it is safe to divide at.
     pub(super) fn cuts(
         &self,
-        old: &ConversationDocument,
-        new: &ConversationDocument,
+        old: &PublishedDocument,
+        new: &PublishedDocument,
         diff: &BlockDelta,
         whole: &ConversationDelta,
     ) -> Vec<u64> {
@@ -275,15 +285,22 @@ impl<'a> DeltaFrame<'a> {
             },
             ..ConversationDocument::default()
         };
-        let message = self.whole(&base, &largest, &BlockDelta::default())?;
+        let message = self.message(
+            &base,
+            &largest,
+            &ConversationRunNumbers::new(),
+            &BlockDelta::default(),
+            self.prompt_suggestion,
+            false,
+        )?;
         Some(EnvelopePayload::ConversationDelta(message).encoded_len())
     }
 }
 
 /// The search for the lines at which one change can be divided.
 struct Division<'a> {
-    old: &'a ConversationDocument,
-    new: &'a ConversationDocument,
+    old: &'a PublishedDocument,
+    new: &'a PublishedDocument,
     /// Line and message bytes of each changed block, with the removed blocks that go with it.
     steps: Vec<(u64, usize)>,
     /// Message bytes that must be there before the last block of `old` is covered.
@@ -294,8 +311,8 @@ struct Division<'a> {
 
 impl<'a> Division<'a> {
     fn new(
-        old: &'a ConversationDocument,
-        new: &'a ConversationDocument,
+        old: &'a PublishedDocument,
+        new: &'a PublishedDocument,
         diff: &BlockDelta,
         whole: &ConversationDelta,
     ) -> Option<Self> {
@@ -319,9 +336,12 @@ impl<'a> Division<'a> {
         }
         let old_end = old.blocks.last();
         let old_end_stays = old_end.is_some_and(|end| block_at(new, end.id.line()) == Some(end));
-        let old_end_bytes = old_end
-            .filter(|_| !old_end_stays)
-            .map_or(0, |end| upsert_bytes(conversation_block_from_model(end)));
+        let old_end_bytes = old_end.filter(|_| !old_end_stays).map_or(0, |end| {
+            upsert_bytes(ConversationBlock {
+                run: old.runs().get(&end.id.line()).copied().unwrap_or_default(),
+                ..conversation_block_from_model(end)
+            })
+        });
         Some(Self {
             old,
             new,
@@ -366,8 +386,10 @@ impl<'a> Division<'a> {
         let old_end = self.old.blocks.last();
         let end = if old_end.is_some_and(|end| end.id.line() >= cut) {
             // A block is a range of rows from its line on. Both documents must have a block that
-            // starts at the cut, or some rows would be there two times or not at all.
-            if block_at(self.old, cut).is_none() {
+            // starts at the cut, or some rows would be there two times or not at all. The line of a
+            // piece is its first call and not its rows, so a run that starts before the cut must
+            // continue with the same piece in both documents.
+            if block_at(self.old, cut).is_none() || self.old.open_run(cut) != self.new.open_run(cut) {
                 return false;
             }
             old_end
@@ -410,7 +432,7 @@ fn line_after_new_files(old: &ConversationDocument, new: &ConversationDocument) 
     last_line(new, &is_new).map_or(0, |line| line + 1)
 }
 
-fn upsert_bytes(block: horizon_sync_protocol::ConversationBlock) -> usize {
+fn upsert_bytes(block: ConversationBlock) -> usize {
     EnvelopePayload::ConversationDelta(ConversationDelta {
         upsert_blocks: vec![block],
         ..ConversationDelta::default()
@@ -418,6 +440,6 @@ fn upsert_bytes(block: horizon_sync_protocol::ConversationBlock) -> usize {
     .encoded_len()
 }
 
-fn varint_bytes(value: u64) -> usize {
+pub(super) fn varint_bytes(value: u64) -> usize {
     (value.max(1).ilog2() / 7 + 1) as usize
 }

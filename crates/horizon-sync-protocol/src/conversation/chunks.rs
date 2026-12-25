@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use horizon_conversation::{AssetRef, Block, BlockDelta, ConversationDocument, DocumentLimits};
 use prost::Message as _;
@@ -23,6 +23,10 @@ use ProtocolValidationError as VErr;
 /// client can go between two of them. A document that needs more than
 /// [`MAX_CONVERSATION_FULL_CHUNKS`] such chunks gets larger ones.
 const CONVERSATION_FULL_CHUNK_BYTES: usize = 32 * 1024;
+
+/// Line of each later piece of a tool run, with the line of the first piece
+/// ([`ConversationBlock::run`]). The other blocks have no entry.
+pub type ConversationRunNumbers = BTreeMap<u64, u64>;
 
 const CONVERSATION_FULL_CHUNK_INDEX_TAG: u32 = 5;
 const CONVERSATION_FULL_BLOCKS_TAG: u32 = 8;
@@ -58,11 +62,19 @@ pub fn conversation_full_chunks_from_document(
     stream_epoch: u64,
     doc: &ConversationDocument,
 ) -> Result<Vec<ConversationFull>, ProtocolValidationError> {
-    conversation_full_chunks_with_prompt_suggestion(node_id, panel_id, subscriber_id, stream_epoch, doc, None)
+    conversation_full_chunks_with_prompt_suggestion(
+        node_id,
+        panel_id,
+        subscriber_id,
+        stream_epoch,
+        doc,
+        &ConversationRunNumbers::new(),
+        None,
+    )
 }
 
-/// Encode a validated [`ConversationDocument`] with an optional sanitized
-/// `prompt_suggestion` (carried on the final chunk only) into one or more
+/// Encode a validated [`ConversationDocument`] with the numbers of its tool runs in pieces and an
+/// optional sanitized `prompt_suggestion` (carried on the final chunk only) into one or more
 /// ordered [`ConversationFull`] chunks in linear time, each bounded by
 /// [`MAX_CONVERSATION_MESSAGE_BYTES`].
 ///
@@ -77,6 +89,7 @@ pub fn conversation_full_chunks_with_prompt_suggestion(
     subscriber_id: u64,
     stream_epoch: u64,
     doc: &ConversationDocument,
+    runs: &ConversationRunNumbers,
     prompt_suggestion: Option<&str>,
 ) -> Result<Vec<ConversationFull>, ProtocolValidationError> {
     // Exhaustive destructuring: adding a field to `ConversationDocument` breaks
@@ -141,7 +154,7 @@ pub fn conversation_full_chunks_with_prompt_suggestion(
         VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
     )?;
 
-    let (blocks, block_lens) = wire_blocks(blocks)?;
+    let (blocks, block_lens) = wire_blocks(blocks, runs)?;
     let chunk_lens = split_into_chunks(&block_lens, chunk0_header_len, last_fields_len)?;
     let mut blocks = blocks.into_iter();
     let chunk_blocks = chunk_lens
@@ -151,14 +164,24 @@ pub fn conversation_full_chunks_with_prompt_suggestion(
     Ok(finalize_full_chunks(template, chunk_blocks))
 }
 
+fn numbered_block(block: &Block, runs: &ConversationRunNumbers) -> ConversationBlock {
+    ConversationBlock {
+        run: runs.get(&block.id.line()).copied().unwrap_or_default(),
+        ..conversation_block_from_model(block)
+    }
+}
+
 /// The sanitized blocks of a document, and the encoded length of each one.
-fn wire_blocks(blocks: &[Block]) -> Result<(Vec<ConversationBlock>, Vec<usize>), ProtocolValidationError> {
+fn wire_blocks(
+    blocks: &[Block],
+    runs: &ConversationRunNumbers,
+) -> Result<(Vec<ConversationBlock>, Vec<usize>), ProtocolValidationError> {
     let mut wire = Vec::with_capacity(blocks.len());
     let mut lens = Vec::with_capacity(blocks.len());
     let mut seen_ids = HashSet::with_capacity(blocks.len());
     let mut total_embeds = 0usize;
     for model_block in blocks {
-        let mut block = conversation_block_from_model(model_block);
+        let mut block = numbered_block(model_block, runs);
         ensure(
             seen_ids.insert(block.id),
             VErr::IdentityConflict("conversation_full.blocks"),
@@ -306,12 +329,13 @@ pub fn conversation_delta_from_diff(
         base_doc,
         new_doc,
         delta,
+        &ConversationRunNumbers::new(),
         None,
     )
 }
 
-/// Build a [`ConversationDelta`] from a [`BlockDelta`], target document, and
-/// optional sanitized `prompt_suggestion` (complete replacement; `None` sends
+/// Build a [`ConversationDelta`] from a [`BlockDelta`], target document, the numbers of its tool
+/// runs in pieces, and optional sanitized `prompt_suggestion` (complete replacement; `None` sends
 /// an empty string to clear it) in linear time.
 ///
 /// Returns `Ok(None)` as soon as the running encoded size exceeds [`MAX_CONVERSATION_MESSAGE_BYTES`],
@@ -330,6 +354,7 @@ pub fn conversation_delta_with_prompt_suggestion(
     base_doc: &ConversationDocument,
     new_doc: &ConversationDocument,
     delta: &BlockDelta,
+    runs: &ConversationRunNumbers,
     prompt_suggestion: Option<&str>,
 ) -> Result<Option<ConversationDelta>, ProtocolValidationError> {
     // Exhaustive destructuring: adding a field to `ConversationDocument` breaks
@@ -413,7 +438,7 @@ pub fn conversation_delta_with_prompt_suggestion(
     let mut seen_upsert = HashSet::with_capacity(delta.upsert.len());
     let mut total_embeds = 0usize;
     for model_block in &delta.upsert {
-        let mut block = conversation_block_from_model(model_block);
+        let mut block = numbered_block(model_block, runs);
         ensure(
             seen_upsert.insert(block.id),
             VErr::IdentityConflict("conversation_delta.upsert_blocks"),

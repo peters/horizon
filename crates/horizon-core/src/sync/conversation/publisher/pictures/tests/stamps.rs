@@ -391,7 +391,8 @@ impl Home {
         self.publisher
             .panels
             .get(panel_id)
-            .and_then(|state| state.current_doc.clone())
+            .and_then(|state| state.current_doc.as_ref())
+            .map(|doc| Arc::clone(doc.document()))
             .expect("current document of the home")
     }
 

@@ -3,8 +3,8 @@
 
 use horizon_conversation::{AssetRef, changed_blocks};
 use horizon_sync_protocol::{
-    ConversationDelta, conversation_delta_with_prompt_suggestion, conversation_full_chunks_from_document,
-    join_conversation_deltas, sanitize_conversation_delta,
+    ConversationDelta, ConversationRunNumbers, conversation_delta_with_prompt_suggestion,
+    conversation_full_chunks_from_document, join_conversation_deltas, sanitize_conversation_delta,
 };
 
 use super::property::Rng;
@@ -55,7 +55,17 @@ fn next_document(rng: &mut Rng, before: &ConversationDocument) -> Arc<Conversati
 fn change(rng: &mut Rng, before: &ConversationDocument, after: &ConversationDocument) -> ConversationDelta {
     let suggestion = [None, Some("run the tests"), Some("show the log")][rng.gen_range(3)];
     let diff = changed_blocks(before, after);
-    let delta = conversation_delta_with_prompt_suggestion(NODE_ID, "p1", 0, 100, before, after, &diff, suggestion);
+    let delta = conversation_delta_with_prompt_suggestion(
+        NODE_ID,
+        "p1",
+        0,
+        100,
+        before,
+        after,
+        &diff,
+        &ConversationRunNumbers::new(),
+        suggestion,
+    );
     ConversationDelta {
         has_more_above: rng.gen_range(2) == 0,
         unloaded_older_rows: u32::try_from(rng.gen_range(100)).expect("rows"),

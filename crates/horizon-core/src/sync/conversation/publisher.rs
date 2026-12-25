@@ -4,6 +4,7 @@ mod files;
 mod history;
 mod parts;
 mod pictures;
+mod pieces;
 mod resume;
 mod revisions;
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub(crate) use self::files::tests::sent_file_fixture;
 use self::history::{PanelHistoryState, TailHistoryExtent, build_delta, build_full_payloads, generate_stream_epoch};
 use self::parts::DividedChange;
 use self::pictures::PictureStampInput;
+use self::pieces::PublishedDocument;
 use self::revisions::RevisionHistory;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
@@ -122,9 +124,9 @@ struct PanelConversationState {
     next_request_seq: u64,
     last_applied_seq: u64,
     alternate_screen: bool,
-    current_doc: Option<Arc<ConversationDocument>>,
+    current_doc: Option<PublishedDocument>,
     /// Newest worker document with its stamps and all guessed pictures. `current_doc` has only
-    /// the guesses that were found.
+    /// the guesses that were found, and its long tool runs are in pieces.
     source_doc: Option<Arc<ConversationDocument>>,
     prompt_suggestion: Option<String>,
     history: RevisionHistory,
@@ -209,28 +211,26 @@ impl PanelConversationState {
         self.rotate_epoch();
     }
 
-    fn commit_published_document(&mut self, mut doc: Arc<ConversationDocument>, min_revision: u64) {
+    fn commit_published_document(&mut self, mut doc: PublishedDocument, min_revision: u64) {
         let next_revision = if let Some(min_next) = self.published_revision.checked_add(1) {
             min_revision.max(min_next)
         } else {
             self.rotate_epoch();
             1
         };
-        if doc.revision != next_revision {
-            Arc::make_mut(&mut doc).revision = next_revision;
-        }
+        doc.set_revision(next_revision);
         debug_assert!(next_revision > self.published_revision);
         self.published_revision = next_revision;
         if !self.tail_extent.effective_for_doc(&doc).has_more_above {
             self.clear_history_access();
         }
-        self.history.push(Arc::clone(&doc));
+        self.history.push(doc.clone());
         self.current_doc = Some(doc);
     }
 
     /// Give the current document the revision of the last part, so that each part of its change
     /// from `base` has a revision of its own. `false` when the change cannot go in parts.
-    fn commit_in_parts(&mut self, base: Arc<ConversationDocument>, cuts: Vec<u64>) -> bool {
+    fn commit_in_parts(&mut self, base: PublishedDocument, cuts: Vec<u64>) -> bool {
         let Some(change) = DividedChange::after(self.published_revision, base, cuts) else {
             return false;
         };
@@ -238,8 +238,8 @@ impl PanelConversationState {
             return false;
         };
         self.published_revision = change.last_revision();
-        Arc::make_mut(&mut doc).revision = self.published_revision;
-        self.history.push_divided(Arc::clone(&doc), change);
+        doc.set_revision(self.published_revision);
+        self.history.push_divided(doc.clone(), change);
         self.current_doc = Some(doc);
         true
     }
@@ -279,7 +279,7 @@ impl PanelConversationState {
         }
         self.prompt_suggestion = prompt_suggestion;
         self.last_source_revision = Some(source_revision);
-        let published = without_unfound_guesses(&doc);
+        let published = PublishedDocument::with_runs_in_pieces(without_unfound_guesses(&doc));
         self.source_doc = Some(doc);
         self.commit_published_document(published, source_revision);
     }
@@ -293,7 +293,7 @@ impl PanelConversationState {
         if !self.pictures.stamp_document(source) {
             return false;
         }
-        let published = without_unfound_guesses(source);
+        let published = PublishedDocument::with_runs_in_pieces(without_unfound_guesses(source));
         self.commit_published_document(published, 0);
         true
     }

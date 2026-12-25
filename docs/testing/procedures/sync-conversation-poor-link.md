@@ -237,14 +237,32 @@ Do this task with a home on Linux. On macOS the order is the same, but the send 
 
 ### 5.12 CONVO-LINK-12: A tool run in pieces
 
-1. Run the tests for a tool run that comes in pieces:
+1. Run the tests for a tool run that goes in pieces and that comes in pieces:
 
    ```bash
+   cargo nextest run --locked -p horizon-core --lib -E 'test(parts::tool_runs::) + test(publisher::pieces::tests::)'
    cargo nextest run --locked -p horizon-core --lib -E 'test(conversation::tests::run_pieces::)'
    cargo nextest run --locked -p horizon-sync-protocol --test conversation_tool_run_pieces
    ```
 
    Result: All tests pass.
+
+2. Prepare a synthetic agent panel, and shape the traffic as in step 2 of CONVO-LINK-11, with `rate 200kbit delay 200ms loss 3%` to the away device and `rate 120kbit delay 200ms loss 3%` from it. Connect the away device, and open the agent panel.
+3. Let the synthetic agent make 12 edits of 64 lines, one directly after the other, with 5 seconds between them and no text between them. After the second edit, open the tool run on the away device.
+
+   Result: The away device shows one tool run. Its number of calls increases. The run stays open. When the view is above the end, it does not move. Each edit shows one time and in the correct order.
+
+4. Close the tool run, and let the agent make 4 more edits.
+
+   Result: The run stays closed, and its number of calls is 16.
+
+5. Disconnect the away device for 30 seconds while the agent makes 4 more edits, and connect it again.
+
+   Result: The away device shows one run with 20 calls. The text matches the home.
+
+6. Let the agent write one paragraph and then run 40 commands with a short output.
+
+   Result: The away device shows the first run, the paragraph and one new run with 40 calls.
 
 ## 6. Pass criteria
 

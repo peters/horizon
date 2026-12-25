@@ -10,9 +10,9 @@ use horizon_sync_protocol::{
     ConversationBlockKind, ConversationCodeToken, ConversationDelta, ConversationEmbed, ConversationFallback,
     ConversationFallbackReason, ConversationFull, ConversationFullReassembler, ConversationInline,
     ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionOption,
-    ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationResync, ConversationStatusLine,
-    ConversationSubscribe, ConversationTableCell, ConversationTableRow, ConversationTokenClass, ConversationToolCall,
-    ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_FULL_BYTES,
+    ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationResync, ConversationRunNumbers,
+    ConversationStatusLine, ConversationSubscribe, ConversationTableCell, ConversationTableRow, ConversationTokenClass,
+    ConversationToolCall, ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_FULL_BYTES,
     MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES, MAX_FRAME_BYTES, PROTOCOL_VERSION,
     ProtocolValidationError, SyncEnvelope, Welcome, WireCodecError, conversation_block_from_model,
     conversation_block_to_model, conversation_delta_from_diff, conversation_delta_with_prompt_suggestion,
@@ -21,6 +21,10 @@ use horizon_sync_protocol::{
     has_conversation_epoch_capabilities,
 };
 use prost::Message as _;
+
+fn no_runs() -> ConversationRunNumbers {
+    ConversationRunNumbers::new()
+}
 
 fn roundtrip(payload: EnvelopePayload) -> SyncEnvelope {
     let env = SyncEnvelope { payload: Some(payload) };
@@ -1882,8 +1886,8 @@ fn prompt_suggestion_validates_chunks_deltas_limits_and_backward_compatibility()
         ..ConversationDocument::default()
     };
     let suggestion = "Check the afternoon tide log";
-    let chunks =
-        conversation_full_chunks_with_prompt_suggestion("n1", "p1", 0, 7, &doc, Some(suggestion)).expect("pack");
+    let chunks = conversation_full_chunks_with_prompt_suggestion("n1", "p1", 0, 7, &doc, &no_runs(), Some(suggestion))
+        .expect("pack");
     assert!(chunks.len() >= 2);
     for (idx, chunk) in chunks.iter().enumerate() {
         let env = SyncEnvelope {
@@ -1919,10 +1923,19 @@ fn prompt_suggestion_validates_chunks_deltas_limits_and_backward_compatibility()
         ..base.clone()
     };
     for text in [Some(suggestion), Some("Inspect harbour logs"), None] {
-        let delta =
-            conversation_delta_with_prompt_suggestion("n1", "p1", 0, 7, &base, &next, &BlockDelta::default(), text)
-                .expect("valid delta")
-                .expect("fits");
+        let delta = conversation_delta_with_prompt_suggestion(
+            "n1",
+            "p1",
+            0,
+            7,
+            &base,
+            &next,
+            &BlockDelta::default(),
+            &no_runs(),
+            text,
+        )
+        .expect("valid delta")
+        .expect("fits");
         assert_eq!(delta.prompt_suggestion, text.unwrap_or(""));
         let env = SyncEnvelope {
             payload: Some(EnvelopePayload::ConversationDelta(delta.clone())),
@@ -1935,7 +1948,7 @@ fn prompt_suggestion_validates_chunks_deltas_limits_and_backward_compatibility()
 
     // 4. Exact byte limit (MAX_PROMPT_SUGGESTION_BYTES) is accepted.
     let at_limit = "a".repeat(MAX_PROMPT_SUGGESTION_BYTES);
-    let ok_full = conversation_full_chunks_with_prompt_suggestion("n1", "p1", 0, 7, &base, Some(&at_limit))
+    let ok_full = conversation_full_chunks_with_prompt_suggestion("n1", "p1", 0, 7, &base, &no_runs(), Some(&at_limit))
         .expect("at-limit full");
     assert_eq!(ok_full[0].prompt_suggestion, at_limit);
     let ok_delta = conversation_delta_with_prompt_suggestion(
@@ -1946,6 +1959,7 @@ fn prompt_suggestion_validates_chunks_deltas_limits_and_backward_compatibility()
         &base,
         &next,
         &BlockDelta::default(),
+        &no_runs(),
         Some(&at_limit),
     )
     .expect("at-limit delta")
@@ -1978,12 +1992,22 @@ fn assert_invalid_prompt_suggestions(
         "bom\u{feff}hidden",
     ] {
         assert!(
-            conversation_full_chunks_with_prompt_suggestion("n1", "p1", 0, 7, base, Some(bad)).is_err(),
+            conversation_full_chunks_with_prompt_suggestion("n1", "p1", 0, 7, base, &no_runs(), Some(bad)).is_err(),
             "full encoder must reject {bad:?}"
         );
         assert!(
-            conversation_delta_with_prompt_suggestion("n1", "p1", 0, 7, base, next, &BlockDelta::default(), Some(bad),)
-                .is_err(),
+            conversation_delta_with_prompt_suggestion(
+                "n1",
+                "p1",
+                0,
+                7,
+                base,
+                next,
+                &BlockDelta::default(),
+                &no_runs(),
+                Some(bad)
+            )
+            .is_err(),
             "delta encoder must reject {bad:?}"
         );
         assert_invalid(

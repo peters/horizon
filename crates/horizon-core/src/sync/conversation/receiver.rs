@@ -1993,6 +1993,7 @@ mod tests {
             base,
             &next,
             &horizon_conversation::BlockDelta::default(),
+            &horizon_sync_protocol::ConversationRunNumbers::new(),
             suggestion,
         )
         .expect("valid")
@@ -2030,6 +2031,7 @@ mod tests {
             0,
             10,
             &doc_r1,
+            &horizon_sync_protocol::ConversationRunNumbers::new(),
             Some("Check the afternoon tide log"),
         )
         .expect("chunks");

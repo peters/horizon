@@ -1,6 +1,8 @@
 //! A large change goes to a device in parts (SYNC-203). Each document that the device shows between
 //! two parts must be correct by itself.
 
+mod tool_runs;
+
 use horizon_conversation::{AssetRef, Embed, EmbedKind};
 use horizon_sync_protocol::{ConversationDelta, MAX_CONVERSATION_MESSAGE_BYTES};
 
@@ -252,6 +254,7 @@ fn sync_a_change_of_one_part_or_less_keeps_its_message() {
         &old,
         &new,
         &horizon_conversation::changed_blocks(&old, &new),
+        &horizon_sync_protocol::ConversationRunNumbers::new(),
         None,
     )
     .expect("valid")

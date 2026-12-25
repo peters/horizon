@@ -6,11 +6,10 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use horizon_conversation::ConversationDocument;
-
 use super::super::document_size::document_bytes;
 use super::MAX_CONVERSATION_REVISION_HISTORY;
 use super::parts::DividedChange;
+use super::pieces::PublishedDocument;
 
 /// Limit for the revisions of one live panel in memory. The oldest go first, and the newest stays,
 /// also when it alone is larger than this limit.
@@ -20,7 +19,7 @@ pub(super) const MAX_REVISION_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 pub(super) struct RevisionHistory(VecDeque<PublishedChange>);
 
 struct PublishedChange {
-    document: Arc<ConversationDocument>,
+    document: PublishedDocument,
     bytes: usize,
     /// How the change to `document` went out, and the size of its base document.
     divided: Option<(DividedChange, usize)>,
@@ -28,13 +27,13 @@ struct PublishedChange {
 }
 
 impl RevisionHistory {
-    pub(super) fn push(&mut self, document: Arc<ConversationDocument>) {
+    pub(super) fn push(&mut self, document: PublishedDocument) {
         self.push_change(document, None);
     }
 
     /// Add the last part of a divided change. The number that the document had before the division
     /// leaves the history if no client got it, so the change uses one entry.
-    pub(super) fn push_divided(&mut self, document: Arc<ConversationDocument>, change: DividedChange) {
+    pub(super) fn push_divided(&mut self, document: PublishedDocument, change: DividedChange) {
         if self.0.back().is_some_and(|newest| !newest.sent) {
             self.0.pop_back();
         }
@@ -42,7 +41,7 @@ impl RevisionHistory {
         self.push_change(document, Some((change, base_bytes)));
     }
 
-    fn push_change(&mut self, document: Arc<ConversationDocument>, divided: Option<(DividedChange, usize)>) {
+    fn push_change(&mut self, document: PublishedDocument, divided: Option<(DividedChange, usize)>) {
         self.0.push_back(PublishedChange {
             bytes: document_bytes(&document),
             document,
@@ -77,7 +76,7 @@ impl RevisionHistory {
             .map(|change| (&change.document, change.bytes))
             .chain(bases.map(|(change, bytes)| (change.base(), *bytes)))
         {
-            let address = Arc::as_ptr(document);
+            let address = Arc::as_ptr(document.document());
             if !counted.contains(&address) {
                 counted.push(address);
                 total += bytes;
@@ -93,10 +92,10 @@ impl RevisionHistory {
     }
 
     /// The document that `revision` names: a whole change, its base, or a state between two parts.
-    pub(super) fn find(&self, revision: u64) -> Option<Arc<ConversationDocument>> {
+    pub(super) fn find(&self, revision: u64) -> Option<PublishedDocument> {
         self.0.iter().find_map(|published| {
             if published.document.revision == revision {
-                return Some(Arc::clone(&published.document));
+                return Some(published.document.clone());
             }
             let (change, _) = published.divided.as_ref()?;
             change.document_at(revision, &published.document)
@@ -119,7 +118,7 @@ impl RevisionHistory {
         Some((change, change.parts_until(revision)?))
     }
 
-    pub(super) fn newest(&self) -> Option<&Arc<ConversationDocument>> {
+    pub(super) fn newest(&self) -> Option<&PublishedDocument> {
         self.0.back().map(|change| &change.document)
     }
 
@@ -137,7 +136,7 @@ impl RevisionHistory {
     }
 
     #[cfg(test)]
-    pub(super) fn iter(&self) -> impl Iterator<Item = &Arc<ConversationDocument>> {
+    pub(super) fn iter(&self) -> impl Iterator<Item = &PublishedDocument> {
         self.0.iter().map(|change| &change.document)
     }
 }
