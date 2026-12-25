@@ -8,17 +8,33 @@ and the owner value from its environment, `HORIZON_WORK_PANEL` and
 the hook.
 
 Codex 0.160.0 and later can run conversations in one shared background process
-(the daemon). The first Codex program starts it, and later programs connect to
-it. The daemon keeps the environment of the program that started it, and it runs
-the hooks of each conversation itself. Thus an event of one panel can have the
-owner value of a different panel, or of a panel that is closed. The hook input
-of Codex names no client and no panel.
+(the daemon). The first Codex program that uses it starts it, and later programs
+connect to it. The daemon keeps the environment of the program that started it,
+and it runs the hooks of each conversation itself. Thus an event of one panel
+can have the owner value of a different panel, or of a panel that is closed. The
+hook input of Codex names no client and no panel.
+
+Codex does not use the daemon when its command line has a `-c` option. Horizon
+gives such options for its browser tools to a panel with the default command.
+Thus the fault shows in panels that have their own command without `-c`.
+
+The order of the turns decides what the fault shows. A work record keeps the
+first Codex session that it gets, and it takes a different session only under
+the rules for a [new session](../review/trust-boundaries/agent-work-ledger.md).
+For example, panel L started the daemon and panel M uses it. When M has the
+first turn, the record of L follows M, and the later turns of L change nothing.
+When L has the first turn, its record refuses the events of M, and the fault
+does not show.
 
 The Codex documentation gives `--no-daemon` and the fields of the hook input. It
 does not tell which process runs a hook. These facts about the daemon come from
 the source and the behavior of Codex 0.180.0 and are not a documented contract:
-the daemon runs the hooks as its own children, and it has its own session
-without a terminal. If a later version changes them, do task A15 again.
+
+- The daemon runs the hooks as its own children.
+- The daemon has its own session without a terminal.
+- A `-c` option keeps a conversation out of the daemon.
+
+If a later version changes them, do task A15 again.
 
 ## Decision
 
@@ -54,7 +70,8 @@ without a terminal. If a later version changes them, do task A15 again.
    details do not change.
 
 Rules 1 to 4 give the safety. Rule 5 keeps the reports of a panel that otherwise
-uses the daemon.
+uses the daemon. A default panel gets the option too. Its reports then do not
+depend on the `-c` options of the browser tools.
 
 Limits:
 
@@ -85,4 +102,8 @@ Limits:
   Codex version with and without the option, with one `--help` run, and the
   launches that do not get the option.
 - [The agent attention procedure](../testing/procedures/agent-attention.md),
-  task A15, uses real Codex panels and a running daemon.
+  task A15, uses real Codex panels and a daemon that a different panel started.
+  The first turn is in the second panel with its own command. No record changes
+  with this rule. Without it, the record of the first panel changes. The
+  procedure also does turns in two default panels, before and after a restart of
+  the home.
