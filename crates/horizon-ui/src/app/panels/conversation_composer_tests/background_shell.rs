@@ -2,13 +2,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers};
-use horizon_conversation::{ComposerError, PROMPT_SUBMIT_ENTER_DELAY};
+use horizon_conversation::{AgentKind, ComposerError, PROMPT_SUBMIT_ENTER_DELAY};
 use horizon_core::sync::{
     SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncPanelRef, SyncSubscriber, SyncSubscriberAuth,
     SyncSubscriberConfig,
 };
 use horizon_core::{
-    AgentStatus, Panel, PanelAgentState, PanelContent, PanelId, PanelKind, SyncMode, Terminal, TerminalSpawnOptions,
+    AgentProcessLife, AgentStatus, LiveInputLine, Panel, PanelAgentState, PanelContent, PanelId, PanelKind, SyncMode,
+    Terminal, TerminalSpawnOptions,
 };
 
 use super::super::super::HorizonApp;
@@ -227,13 +228,29 @@ impl SyncedAway {
         let written = self.home_tmp.path().join("written-screen");
         std::fs::write(&written, screen).expect("write screen");
         std::fs::rename(&written, self.home_tmp.path().join(NEXT_SCREEN)).expect("show screen");
-        let terminal = self.home_app.board.panel(PanelId(1)).and_then(|panel| panel.terminal());
-        let terminal = terminal.expect("home terminal");
+        let terminal = self.home_terminal();
         let until = Instant::now() + Duration::from_secs(5);
         while !terminal.last_lines_text(40).contains(text) {
             assert!(Instant::now() < until, "the home terminal never showed {text:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    fn home_terminal(&self) -> &Terminal {
+        let panel = self.home_app.board.panel(PanelId(1));
+        panel.and_then(|panel| panel.terminal()).expect("home terminal")
+    }
+
+    /// The home terminal as it is now. Take this before the send of a message, for [`Self::home_typed_since`].
+    pub(super) fn home_line(&self) -> LiveInputLine {
+        let terminal = self.home_terminal().sync_handle();
+        LiveInputLine::read(AgentKind::Claude, AgentProcessLife::Alive, &terminal)
+    }
+
+    /// Whether the home typed something after `line`. Its program shows only the screens of the test, so nothing else
+    /// changes the terminal between two of them.
+    pub(super) fn home_typed_since(&self, line: &LiveInputLine) -> bool {
+        !line.is_current(&self.home_terminal().sync_handle())
     }
 }
 

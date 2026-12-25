@@ -53,6 +53,9 @@ random on a slow machine, although the application is correct.
   gives the result of the message by hand then finds the device offline when its
   frames are slow. The application puts the text back into the field, which is
   correct, and sends no other input.
+- A home types the text of a message some milliseconds after the away device sent
+  it. When a test shows the text in the field of the agent before that, the home
+  finds a text that it did not type. It then writes no Enter, which is correct.
 - The hub counts a time limit from the last byte that it receives. When a test
   takes its own start time after it sent that byte, the test can stand still
   between the two. The measured time is then too short, although the hub kept
@@ -107,6 +110,9 @@ a wakeup from another value that the program shows first.
 - When a test gives the result of a message by hand over `slow_link`, first wait
   for one answer over the slow connection, as `sent_message` does. The device then
   knows the time of this connection and keeps it.
+- Before a test shows the text of a message in the field of the agent, wait until
+  the home typed it. Take `home_line` before the send, and then wait for
+  `home_typed_since`.
 - To prove that a limit does not end too early, take the start time before the
   last event that the program counts. The measured time is then never shorter
   than the time of the program, and the check needs no tolerance. Send the last
@@ -156,6 +162,7 @@ sends a wakeup.
 | Boundary case, an answer before the release of the key: for this check only, add a sleep of 50 ms after the frame of the key press in `send` | All tests pass. With the first count moved after the frame of the release, `sync_message_that_the_home_cannot_read_in_the_field_still_arrives_one_time` fails: 2 inputs and not 1. | the same command |
 | Boundary case, slow frames after a message: for this check only, add a sleep of 100 ms after each frame of `settle` in `sync_message_on_the_older_way_is_not_a_second_send` | The test passes. Without the wait in `sent_message` it fails each time: 1 input and not 3. | the same command |
 | Failure case, an application that sends a message two times: for this check only, call `submit_message` two times in `send_as_one_input` | All tests fail: 2 inputs and not 1. | the same command |
+| Boundary case, a home that types late: for this check only, add a sleep of 300 ms before `let count = terminal.input_count();` in `panel_input/text_submit.rs` | All tests pass. Without the wait for `home_typed_since`, the two tests that have it fail each time: the home writes no Enter for a text that it did not type. | `cargo nextest run -p horizon-ui -- one_input:: send_while_scrolled_up::` |
 | Failure case, an away device that does not use the result: for this check only, remove the call of `settle_one_input_messages` in `poll_delayed_composer_writes_at` | The test fails after 60 seconds. | `cargo nextest run -p horizon-ui -- sync_result_of_a_message_counts_when_its_panel_is_not_drawn` |
 | Normal case, the silence limit and the write limit of the hub | All tests pass. | `cargo nextest run -p horizon-hub -- back_pressure::` |
 | Boundary case, a test that stands still: for this check only, add a sleep of 1.5 seconds before each call of `assert_ends_by_silence`, and a sleep of 700 ms at the start of the `current != unread` block in `stall_until_full` | All tests pass. | the same command |

@@ -144,12 +144,15 @@ fn painted(pair: &mut SyncedAway) -> String {
 #[test]
 fn sync_message_goes_as_one_input_and_the_home_writes_its_enter() {
     let mut pair = ready_pair();
+    let line = pair.home_line();
     send(&mut pair, "North");
     let shown = painted(&mut pair);
     assert!(shown.contains("Sending") && shown.contains("North"), "{shown}");
 
-    // The person writes the next message. The program of the home shows the text in its field.
+    // The person writes the next message. The home types the text, and then its program shows it in the field. The
+    // home writes no Enter for a text that was in the field before.
     typed(&mut pair, "East");
+    run_until(&mut pair, "the text at the home", |pair| pair.home_typed_since(&line));
     let screen = String::from_utf8(empty_claude_screen().to_vec()).expect("text");
     let with_text = screen.replace("❯\u{a0}", "❯\u{a0}North");
     assert_ne!(with_text, screen);
