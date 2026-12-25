@@ -184,4 +184,4 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | A real terminal with a stand-in agent that repaints all the time | The published panel is **Working** without a prompt, and then has a new ID. | `sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_a_new_id` |
 
 On an isolated desktop, do
-[A15](../testing/procedures/agent-attention.md#615-a15-permission-prompt-that-the-person-answers).
+[A16](../testing/procedures/agent-attention.md#616-a16-permission-prompt-that-the-person-answers).

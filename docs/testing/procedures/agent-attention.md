@@ -903,7 +903,7 @@ value of the panel.
 
    Result: The shared process of step 2 stops. The two default panels continue.
 
-### 6.15 A15: Permission prompt that the person answers
+### 6.16 A16: Permission prompt that the person answers
 
 1. Start the candidate on a workspace `Alpha` with one stand-in `Claude` panel
    and a workspace `Beta` with one `Shell` panel. Click `Beta`.
@@ -1058,7 +1058,7 @@ value of the panel.
   a shared process that a different panel started, and after a restart of the
   home. The first turn in the second `Linked` panel changes no work record. A
   build without this change shows the fault in that step.
-- 6.15 keeps **Needs you** while nobody answers a permission prompt, shows
+- 6.16 keeps **Needs you** while nobody answers a permission prompt, shows
   **Working** while the approved command runs, shows **Needs you** again for the
   next prompt, and removes the notice on an away device without an answer there.
 
