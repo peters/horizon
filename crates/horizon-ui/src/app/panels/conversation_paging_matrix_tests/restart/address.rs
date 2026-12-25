@@ -1,15 +1,37 @@
 //! The address of a home that a test stops and starts again.
 
 use std::error::Error as _;
+use std::fs::File;
 use std::io;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use horizon_core::sync::{SyncHomeConfig, SyncHomeService};
 
+/// The ports of this process. The system releases the locks when the process ends.
+static OWNED: Mutex<Vec<File>> = Mutex::new(Vec::new());
+
 /// A port that the system does not give to other tests, because it is below the range for port 0.
 /// A home can thus release its port for a restart, and find it free again.
+///
+/// The lock keeps the port for this process while its home is stopped. Without it, the home of
+/// another test can take the port. The away device then connects to that home, gets the answer
+/// of a removed device, and does not connect again.
 fn next_home_port() -> u16 {
+    let ports = std::env::temp_dir().join("horizon-test-home-ports");
+    std::fs::create_dir_all(&ports).expect("directory of the port locks");
+    loop {
+        let port = next_candidate();
+        let lock = File::create(ports.join(port.to_string())).expect("port lock");
+        if lock.try_lock().is_ok() {
+            OWNED.lock().unwrap_or_else(PoisonError::into_inner).push(lock);
+            return port;
+        }
+    }
+}
+
+fn next_candidate() -> u16 {
     /// Test processes that run together have near process numbers. A short step would thus lead
     /// from a busy port to the first port of another test.
     const STEP: u32 = 6_181;

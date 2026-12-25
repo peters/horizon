@@ -54,6 +54,7 @@ pub(super) fn drive(
     // the person started.
     let person_took_over = navigated || output.user_scrolled_this_frame || view.is_scroll_animating();
     let seen = view.seen_place();
+    let to_live_end = view.goes_to_live_end();
     let state = view.paging_state_mut();
     // A frame that did not show the mirrored document can show another document, for example
     // the terminal mirror while the connection is lost. That document moves the scroll
@@ -92,7 +93,13 @@ pub(super) fn drive(
         // Only a frame of a live connection with a stream epoch can move the reading
         // position.
         if epoch != 0 && remote.0.is_online() {
-            state.remote_reading = record(state.remote_reading, render_doc, snap, output, seen);
+            // The messages that a jump to the live end passes are not a place to return to. The
+            // link can go before the jump ends, and then no later frame deletes the position.
+            state.remote_reading = if to_live_end {
+                None
+            } else {
+                record(state.remote_reading, render_doc, snap, output, seen)
+            };
         }
         return false;
     };

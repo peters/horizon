@@ -87,7 +87,7 @@ fn sync_away_a_scroll_after_the_send_keeps_the_view_with_the_person() {
     let (mut fx, link, _) = sent_while_it_waits();
     wheel(&mut fx, 160.0, 2);
     let at_rest = step_until(&mut fx, Duration::from_secs(5), |fx| {
-        !fx.ctx.input(egui::InputState::is_scrolling)
+        !fx.ctx.input(egui::InputState::is_scrolling) && view(fx).paging_state().remote_reading.is_some()
     });
     assert!(at_rest && !return_is_active(&fx) && !view(&fx).is_following_tail());
     let put = view(&fx)
