@@ -12,6 +12,7 @@ use horizon_sync_protocol::{
 };
 
 mod lines;
+mod results;
 
 use super::*;
 use crate::auth::AuthenticatedDevice;

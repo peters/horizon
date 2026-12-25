@@ -3500,8 +3500,13 @@ stood between two batches, the new result waited behind that message too. When t
 session then ended, the next session started again with the oldest result.
 
 A device holds at most 64 inputs without a result (`MAX_PENDING_INPUTS_PER_DEVICE`) and
-then refuses each new key. A device that sent 256 inputs or more has 256 confirmed
-results at each new connection.
+then refuses each new key.
+
+Each write to a terminal is one input, and a typed key is usually one write. The input
+number continues over all connections of a device. After some minutes of typing in total,
+a device thus has about 256 confirmed results at each new connection. That is the normal
+state of a device in use. Only a device that sent fewer than 256 inputs since its pairing
+has fewer.
 
 **Decision.** After a connect, the hub sends the results without a receipt first, in
 sequence order. The results that had their receipt before this connection go again
@@ -3542,9 +3547,13 @@ keys of all runs, and the medians of the slowest result and of the complete chan
 | 24 kbit/s, 10 keys, then 3 s of silence | 2499 of 3221 | 148 of 4416 | 207 s | 52 s | 211 s | 288 s |
 | 24 kbit/s, 10 keys, then 10 s of silence | 855 of 1550 | 0 of 1833 | 229 s | 55 s | 235 s | 264 s |
 
-The change arrived in each run, before and now. On `weak-cell` and `lossy-mobile`, a change
-of 48 or 128 KiB gave no clear difference. The same is true for a return with 0 or 64
-confirmed results, and for a person who types when the device has no confirmed results.
+The change arrived in each run, before and now. On `weak-cell`, the refused keys were
+fewer in 5 of 8 runs and zero before and now in the other 3 (p = 0.06). This does not
+prove a difference in refused keys on that link.
+
+The gain needs a device with many confirmed results. On `weak-cell` and `lossy-mobile`, a
+change of 48 or 128 KiB gave no clear difference. The same is true for a return with 0 or
+64 confirmed results, and for a person who types when the device has no confirmed results.
 
 An alternative was to never send a confirmed result again. A device that lost its copy
 then keeps the input as pending, because the hub answers its query only for a pruned
@@ -4973,13 +4982,24 @@ Run `cargo nextest run -p horizon-core -E 'test(ended_program_input::) + test(an
 
 ### New results before the confirmed results (`SYNC-200`)
 
-Run `cargo nextest run -p horizon-hub -E 'test(input_status::) + binary(input_results)'`.
+Run `cargo nextest run -p horizon-hub -E 'test(input_status::) + test(outbound::tests::results::) + binary(input_results)'`.
 
 - Normal case with a real hub: `a_new_result_passes_the_results_that_the_device_has_confirmed`
   stores 200 confirmed results and one without a receipt. The new connection gets that
   one first and then the confirmed ones in batches of 64. A new input that the hub
   refuses gets its result before the next confirmed batch. After the last batch, nothing
   goes out. A second connection gets all results again.
+- Two returns with a real hub:
+  `each_result_keeps_its_number_when_old_and_new_results_change_place_over_two_returns`
+  gives each result its own outcome and detail. The first cut comes before the receipt of
+  the new results, and the second one in the confirmed results while a new input arrives.
+  After the last return, the device has each result one time and under its own number, the
+  new one first.
+- A full control queue:
+  `sync_each_result_keeps_its_number_and_none_is_lost_behind_a_full_control_queue` keeps
+  512 messages in the queue. While the queue has no room, no result goes out. Then small
+  batches go out in the correct order, and a late result of an old input goes before the
+  next confirmed batch. No result is lost, and each one has its own content.
 - Failure and boundary cases:
   `sync_confirmed_results_go_again_after_a_lost_receipt_and_behind_a_new_result` loses
   the receipt of a confirmed batch. The batch goes again, and a new result passes it.
