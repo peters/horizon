@@ -100,10 +100,9 @@ impl ComposerWidgetState {
                 .unsent
                 .full(self.deliveries.outstanding())
                 .then_some(SubmitHold::DraftsFull));
-        if self.submit_hold == Some(SubmitHold::Pasting)
-            && self.submit_hold != hold
-            && self.submit_error() == Some(SubmitHold::Pasting.message())
-        {
+        // The line of a hold ends with that hold. A change of the panel state does not end it.
+        let ended = self.submit_hold.map(SubmitHold::message);
+        if ended.is_some() && ended != hold.map(SubmitHold::message) && self.submit_error() == ended {
             self.clear_submit_error();
         }
         self.submit_hold = hold;

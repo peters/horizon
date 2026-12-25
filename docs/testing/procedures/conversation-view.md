@@ -2217,6 +2217,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      that a line with a reason shows. Hold the packets. Let the agent
      end its turn. Then release the packets.
      Result: the line goes after the new connection. The draft stays.
+  7. Hold the packets until the panel shows that the home is offline. Press
+     Enter in the field.
+     Result: nothing goes to the home. The line below the field is
+     `Draft not queued. Send it when connected.` Release the packets.
+     Result: the line goes when the home is back. The draft stays.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
   image from the clipboard (repeat on a local panel and on an away mirror panel).
   Try an 11th file and a file above 20 MB. Result: each picture tile shows a

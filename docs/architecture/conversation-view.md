@@ -4822,9 +4822,15 @@ does for the same change on a connection that did not end. Thus a reason
 that came while the agent waited also stays when the agent starts to work,
 before, during or after the break, and goes when that work ends. A new
 draft, an empty field and a sent message remove the reason also while the
-home is offline. Limit: if the agent changed and came back to the same state during
-the break, the panel cannot see it, and the reason stays until the draft
-changes or a message goes. A local panel has no such break.
+home is offline. Enter during the break sends nothing. The line below the
+field is then `Draft not queued. Send it when connected.`, also when the
+terminal of the mirror shows a prompt. That line ends with the break, because
+the state of the agent does not tell when the home is back. The lines for a
+paste in progress and for a full list of unsent messages follow the same rule:
+each line goes when its cause goes. Limit: if the agent changed and came back
+to the same state during the break, the panel cannot see it, and the reason
+stays until the draft changes or a message goes. A local panel has no such
+break.
 
 On an away desktop, the field checks the connection and the online
 state of the home that owns the panel before it takes a draft. The
@@ -6829,8 +6835,11 @@ For `CONV-324`, run `cargo nextest run -p horizon-ui -- reason_after_cut`.
 The tests use a real home and a real away session with a slow connection.
 The home shows a prompt, and the test ends the connection. In one normal case
 the refusal comes with the new connection. In the other normal case it comes
-before the break. The reason and the draft stay in both cases. In the boundary
-case the turn of the agent ends during the break, and the reason goes. The
+before the break. The reason and the draft stay in both cases. In one boundary
+case the turn of the agent ends during the break, and the reason goes. In the
+other one, a person presses Enter during the break, with an agent that waits
+and with an open prompt. The line about the draft that is not queued shows,
+and it goes with the new connection. The draft stays. The
 procedure is [CV-324](../testing/procedures/conversation-view.md).
 
 For `CONV-164`, run `cargo nextest run -p horizon-conversation --test codex_screens`.

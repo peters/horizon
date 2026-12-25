@@ -5,19 +5,21 @@
 
 use std::time::{Duration, Instant};
 
+use egui::{Key, Modifiers};
 use horizon_conversation::ComposerError;
 use horizon_core::PanelAgentState;
 use horizon_core::sync::SyncSubmitResult;
 
 use super::super::super::conversation_body::current_conversation_doc;
 use super::super::background_shell::SyncedAway;
-use super::super::frame;
-use super::super::refused_delivery::{HANG_LIMIT, composer, cut_for_slow_link, is_online, run_until, slow_link};
+use super::super::refused_delivery::{HANG_LIMIT, composer, cut_for_slow_link, is_online, run_until, slow_link, typed};
 use super::super::stop_recovery::{empty_claude_screen, permission_claude_screen, working_claude_screen};
+use super::super::{frame, key_press, key_release};
 use super::{end, ready_pair, sent_message};
 use crate::conversation_composer::delivery::OneInputMessage;
 
 const PROMPT: ComposerError = ComposerError::PermissionRequiresChoice;
+const OFFLINE: &str = "Draft not queued. Send it when connected.";
 
 /// A message is on its way. Then the program of the home shows `screen`, and both terminals show `text`.
 fn message_before(screen: &[u8], text: &str, state_at_home: PanelAgentState) -> (SyncedAway, OneInputMessage) {
@@ -118,6 +120,38 @@ fn sync_refusal_from_before_the_cut_keeps_its_reason() {
     draw_with_the_new_connection(&mut pair);
     assert_eq!(state(&pair), Some(PanelAgentState::WaitingForInput));
     assert_reason_and_draft(&pair, &PROMPT);
+}
+
+/// Press Enter during the break. The break is the reason, and the reason ends with it.
+fn assert_offline_reason_ends_with_the_break(pair: &mut SyncedAway) {
+    for key in [key_press, key_release] {
+        let enter = vec![key(Key::Enter, Modifiers::NONE)];
+        let _ = frame(&pair.away_ctx, &mut pair.away_app, enter);
+    }
+    assert_eq!(composer(pair).submit_error(), Some(OFFLINE));
+    draw_with_the_new_connection(pair);
+    assert_eq!(state(pair), Some(PanelAgentState::WaitingForInput));
+    assert_eq!(composer(pair).submit_error(), None);
+    assert_eq!(composer(pair).draft.text, "North");
+}
+
+#[test]
+fn sync_offline_reason_ends_with_the_break_for_an_agent_that_waits() {
+    let mut pair = ready_pair();
+    typed(&mut pair, "North");
+    cut_for_slow_link(&mut pair, 1_000);
+    draw(&mut pair);
+    assert!(composer(&pair).home_offline());
+    assert_offline_reason_ends_with_the_break(&mut pair);
+}
+
+#[test]
+fn sync_offline_reason_ends_with_the_break_for_an_open_prompt() {
+    let (mut pair, message) = message_to_an_open_prompt();
+    refuse(&mut pair, message, &PROMPT);
+    draw(&mut pair);
+    cut(&mut pair);
+    assert_offline_reason_ends_with_the_break(&mut pair);
 }
 
 /// The agent ends its turn during the break, so the reason is not true after it.

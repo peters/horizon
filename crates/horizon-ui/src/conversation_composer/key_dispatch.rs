@@ -333,6 +333,10 @@ fn handle_submit_key(
     }
     match rule.terminal_write {
         ComposerKeyWrite::Write => submit_from_field(ctx, frame_ctx.text_edit_id, state, actions),
+        // The state comes from the terminal of the mirror. The break is the reason, not that state.
+        ComposerKeyWrite::Refuse if state.home_offline() => {
+            submit_from_field(ctx, frame_ctx.text_edit_id, state, actions);
+        }
         ComposerKeyWrite::Refuse => {
             if let Some(message) = super::input::blocked_send_message(panel_state, kind) {
                 state.set_send_refusal(message, panel_state);
