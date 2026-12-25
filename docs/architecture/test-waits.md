@@ -49,6 +49,10 @@ random on a slow machine, although the application is correct.
   (`SYNC-113`). Over `slow_link`, the new connection takes 6 seconds. The result
   of a message then arrives after 7.6 seconds on a fast computer, and after more
   than 8 seconds on a slow one.
+- After a fast connection, this end comes 1.5 seconds after a message. A test that
+  gives the result of the message by hand then finds the device offline when its
+  frames are slow. The application puts the text back into the field, which is
+  correct, and sends no other input.
 - The hub counts a time limit from the last byte that it receives. When a test
   takes its own start time after it sent that byte, the test can stand still
   between the two. The measured time is then too short, although the hub kept
@@ -100,6 +104,9 @@ a wakeup from another value that the program shows first.
 - Give a wait over `slow_link` enough time for a new connection. `HANG_LIMIT` (60
   seconds) only stops a test that hangs. A result that does not arrive still
   fails the test.
+- When a test gives the result of a message by hand over `slow_link`, first wait
+  for one answer over the slow connection, as `sent_message` does. The device then
+  knows the time of this connection and keeps it.
 - To prove that a limit does not end too early, take the start time before the
   last event that the program counts. The measured time is then never shorter
   than the time of the program, and the check needs no tolerance. Send the last
@@ -147,6 +154,7 @@ sends a wakeup.
 | Normal case, the result of a message over a slow link | All tests pass. | `cargo nextest run -p horizon-ui -- one_input::` |
 | Boundary case, a slower link: for this check only, change `1_000` to `1_200` in `slow_link` | All tests pass. | the same command |
 | Boundary case, an answer before the release of the key: for this check only, add a sleep of 50 ms after the frame of the key press in `send` | All tests pass. With the first count moved after the frame of the release, `sync_message_that_the_home_cannot_read_in_the_field_still_arrives_one_time` fails: 2 inputs and not 1. | the same command |
+| Boundary case, slow frames after a message: for this check only, add a sleep of 100 ms after each frame of `settle` in `sync_message_on_the_older_way_is_not_a_second_send` | The test passes. Without the wait in `sent_message` it fails each time: 1 input and not 3. | the same command |
 | Failure case, an application that sends a message two times: for this check only, call `submit_message` two times in `send_as_one_input` | All tests fail: 2 inputs and not 1. | the same command |
 | Failure case, an away device that does not use the result: for this check only, remove the call of `settle_one_input_messages` in `poll_delayed_composer_writes_at` | The test fails after 60 seconds. | `cargo nextest run -p horizon-ui -- sync_result_of_a_message_counts_when_its_panel_is_not_drawn` |
 | Normal case, the silence limit and the write limit of the hub | All tests pass. | `cargo nextest run -p horizon-hub -- back_pressure::` |
