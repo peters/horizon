@@ -105,7 +105,7 @@ fn header_end(plain: &[String], rows: &[TerminalLine], idx: usize, end: usize) -
         words.push(' ');
         match words.split_whitespace().collect::<Vec<_>>().as_slice() {
             [HEADER_START] => {}
-            [HEADER_START, HEADER_END] if name.len() > 1 => return Some(row + 1),
+            [HEADER_START, HEADER_END] if name.trim_end().len() > 1 => return Some(row + 1),
             _ => return None,
         }
     }
@@ -119,8 +119,10 @@ fn read_header_row(line: &TerminalLine, start: usize, name: &mut String, words: 
         if text.trim().is_empty() {
             words.push_str(text);
         } else if is_name_style(run) {
-            // The name is one word directly after the first word.
-            let is_name = !text.contains(char::is_whitespace) && words.trim() == HEADER_START;
+            // The name is one word directly after the first word. The program can
+            // paint the space after the name in the style of the name.
+            let part = text.trim_end_matches(' ');
+            let is_name = !part.contains(char::is_whitespace) && !name.ends_with(' ') && words.trim() == HEADER_START;
             if !is_name || (name.is_empty() && !text.starts_with('@')) {
                 return None;
             }
@@ -154,4 +156,34 @@ fn is_report_row(line: &TerminalLine) -> bool {
 
 fn is_report_style(run: &StyleRun) -> bool {
     run.bg == TerminalColor::DefaultBackground && is_muted_fg(run.fg, run.attributes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the reader decides here. The document has its own test of the same
+    /// space, so each of the two places needs its own rule.
+    fn is_report(rows: &[&str]) -> bool {
+        let rows: Vec<TerminalLine> = rows.iter().map(|row| TerminalLine::from_raw(row)).collect();
+        let plain: Vec<String> = rows.iter().map(|row| row.text.clone()).collect();
+        starts_at(&plain, &rows, 0, rows.len())
+    }
+
+    #[test]
+    fn the_reader_accepts_the_space_after_the_name_in_the_style_of_the_name() {
+        let row =
+            |name: &str| format!("\x1b[38;2;78;186;101m● \x1b[mTeammate \x1b[38;2;106;155;204;1m{name}\x1b[mfinished");
+        let muted = "  \x1b[38;2;168;168;168mAll buoys answer.\x1b[m";
+        for (name, expected) in [
+            ("@buoy-reader ", true),
+            ("@buoy-reader\x1b[m ", true),
+            ("@buoy reader ", false),
+            ("@buoy \x1b[38;2;22;163;74;1mreader ", false),
+            (" @buoy-reader ", false),
+            ("@ ", false),
+        ] {
+            assert_eq!(is_report(&[&row(name), muted]), expected, "{name:?}");
+        }
+    }
 }

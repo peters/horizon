@@ -468,6 +468,7 @@ fn paged_and_incremental_parity_on_all_program_notice_fixtures() {
         (AgentKind::Claude, "claude-thinking-summaries.txt"),
         (AgentKind::Claude, "claude-task-still-running.txt"),
         (AgentKind::Claude, "claude-agent-reports.txt"),
+        (AgentKind::Claude, "claude-agent-reports-styled-space.txt"),
         (AgentKind::Codex, "codex-background-terminals.txt"),
     ];
 

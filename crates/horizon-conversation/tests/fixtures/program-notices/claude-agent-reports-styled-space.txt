@@ -1,0 +1,29 @@
+\x1b[48;2;50;50;50;38;2;168;168;168m❯ \x1b[38;2;255;255;255mCheck the harbour with three agents.\x1b[39m                      \x1b[m
+
+\x1b[38;2;255;255;255m● \x1b[mThree agents work. I wait for them.
+
+\x1b[38;2;78;186;101m● \x1b[mTeammate \x1b[38;2;106;155;204;1m@buoy-reader \x1b[mfinished
+  \x1b[38;2;168;168;168mThe buoy table is complete. All twelve buoys answer, and\x1b[m
+  \x1b[38;2;168;168;168mthe slowest answer takes two seconds…\x1b[m
+
+\x1b[38;2;255;255;255m● \x1b[mNoted.
+
+\x1b[38;2;78;186;101m● \x1b[mTeammate \x1b[38;2;202;138;4;1m@tide-clock \x1b[mfinished
+  \x1b[38;2;168;168;168m[lane tide] done | title: Tables…\x1b[m
+
+\x1b[38;2;78;186;101m● \x1b[mTeammate \x1b[38;2;22;163;74;1m@chart-keeper \x1b[mfinished
+
+\x1b[38;2;255;255;255m● \x1b[mThree reports are here. Two agents are left.
+
+\x1b[38;2;255;107;128m● \x1b[mTeammate \x1b[38;2;106;155;204;1m@dredge-plan \x1b[mfailed\x1b[38;2;168;168;168m: the plan has no depth for the\x1b[m
+  \x1b[38;2;168;168;168mnorth basin\x1b[m
+  \x1b[38;2;168;168;168mThe south basin is ready.\x1b[m
+
+\x1b[38;2;255;193;7m● \x1b[mTeammate \x1b[38;2;202;138;4;1m@night-watch \x1b[mwas interrupted
+
+\x1b[38;2;255;255;255m● \x1b[mThe dredge plan needs a depth from you.
+
+\x1b[38;2;136;136;136m────────────────────────────────────────────────────────────
+\x1b[m❯ 
+\x1b[38;2;136;136;136m────────────────────────────────────────────────────────────
+  \x1b[38;2;168;168;168m⏸ manual mode on · ? for shortcuts\x1b[m

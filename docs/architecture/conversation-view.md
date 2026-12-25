@@ -3421,6 +3421,14 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   accent color, the name is bold with its own color, all other words have the
   default style, and each row of the text is muted. A row can also be wrapped
   in the middle of a long name. If one part is different, there is no mark.
+  Claude Code 2.1.353 to 2.1.358 has two renderers, and they paint the space
+  after the name differently. One moves the cursor over the space, so the space
+  has the default style. The other writes the space in the bold name. The reader
+  and the document accept both forms, because a rule for one form only shows the
+  reports of the other form as replies. They accept only spaces at the end of
+  the name. A name with a space in it is not the name of an agent. The event has
+  the name without the space, and the desktop text keeps the space where the
+  program wrote it.
   An agent that failed or was interrupted gets no mark, so that a client cannot
   fold it away.
   The layout pass reads two muted rows below each other as code. The rows of an
@@ -3432,7 +3440,9 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   paragraph, a list or a picture in its block stays text. An away desktop
   shows the rows of a report as one paragraph, because the event has no row
   breaks. An older client shows the event as a tool call. The words are the
-  English text of Claude Code 2.1.358, and the light theme was not recorded.
+  English text of Claude Code 2.1.358. A later version can paint the row in a
+  third form, and its reports are then text again. No synthetic row can show
+  this, so the procedure `CV-196` has a step with the real program.
 - **Text below a lane line starts its own row (`reader/wrap.rs`, `CONV-196`).**
   Without a prompt band, the width of the terminal is not known, and the reader
   joins a short row to the row above with a space. Below a lane line, the text
@@ -6357,6 +6367,18 @@ rows or the call has no result.
 `a_report_that_arrives_in_parts_ends_the_same` and
 `paged_and_incremental_parity_on_all_program_notice_fixtures` compare the
 incremental read and the paged read with the full read.
+Add `--test agent_report_styled_space` for the renderer that writes the space in
+the name. `a_client_gets_the_name_without_the_space` reads both forms, also in
+pages. `a_row_with_another_wrong_part_stays_text` has the boundary cases, for
+example a space in the name.
+`the_desktop_shows_the_same_runs_as_before` checks the desktop text, and
+`the_rows_of_an_ended_agent_are_never_a_code_block` checks `CONV-310` in this
+form. The unit tests `the_reader_accepts_the_space_after_the_name_in_the_style_of_the_name`
+and `the_document_accepts_the_space_after_the_name_in_the_style_of_the_name`
+examine the two places separately, because each one can refuse the row alone.
+`a_thinking_row_beside_a_report_changes_nothing` puts a row of `CONV-326` above
+and below a report. In `horizon-core`, `a_report_in_the_history_is_an_event_for_both_renderers`
+sends both forms through the terminal grid and reads them from the history.
 
 For `CONV-196`, run
 `cargo nextest run -p horizon-conversation --test wrapped_continuation`.
