@@ -405,6 +405,7 @@ fn sync_repo_clone_client_e2e_search_probe_clone_done_cancel_and_role_denied() {
         "fake-git",
         concat!(
             "#!/bin/sh\n",
+            "[ \"$1\" = clone ] || exit 1\n",
             "for arg in \"$@\"; do dest=\"$arg\"; done\n",
             "case \"$*\" in\n",
             "  *slow-repo*) mkdir -p \"$dest/.git\"; sleep 10; exit 0 ;;\n",
@@ -456,6 +457,7 @@ fn sync_repo_clone_client_e2e_disconnect_mid_clone_reconnect_and_probe_learns_re
         &format!(
             concat!(
                 "#!/bin/sh\n",
+                "[ \"$1\" = clone ] || exit 1\n",
                 "for arg in \"$@\"; do dest=\"$arg\"; done\n",
                 "mkdir -p \"$dest/.git\"\n",
                 "while [ ! -f \"{}\" ]; do sleep 0.05; done\n",

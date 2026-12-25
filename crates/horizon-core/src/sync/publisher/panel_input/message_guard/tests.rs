@@ -80,9 +80,9 @@ struct Home {
 
 impl Home {
     fn new(kind: PanelKind, screen: &str) -> Self {
-        let terminal = Terminal::spawn(TerminalSpawnOptions {
+        let mut terminal = Terminal::spawn(TerminalSpawnOptions {
             program: "/bin/sh".into(),
-            args: vec!["-c".into(), "stty -echo raw; printf READY; exec sleep 30".into()],
+            args: vec!["-c".into(), "stty -echo raw; printf READY; exec sleep 600".into()],
             cwd: None,
             rows: 60,
             cols: 200,
@@ -103,6 +103,7 @@ impl Home {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+        terminal.ignore_event_loop_wakes();
         let writes = Arc::new(Mutex::new(Vec::new()));
         let output = Arc::clone(&writes);
         let handle = terminal.sync_handle().with_input_observer(Arc::new(move |bytes, _| {
