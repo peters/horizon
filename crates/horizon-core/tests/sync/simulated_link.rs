@@ -16,6 +16,9 @@ const fn ms(val: u64) -> Duration {
     Duration::from_millis(val)
 }
 
+/// The long-haul profile adds at least 260 ms to each round trip, so no measurement with it is shorter than this.
+const SIMULATED_MIN: Duration = ms(240);
+
 fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -35,16 +38,17 @@ fn connected_count(sub: &SyncSubscriber) -> usize {
         .count()
 }
 
-fn latest_rtt_after_last_connect(sub: &SyncSubscriber) -> Option<Duration> {
+fn quickest_rtt_after_last_connect(sub: &SyncSubscriber) -> Option<Duration> {
     let history = sub.hub_latency();
     let samples = history.samples();
     let last_conn = samples
         .iter()
         .rposition(|s| matches!(s.event, HubLatencyEvent::Connected))?;
-    samples.range(last_conn + 1..).rev().find_map(|s| match s.event {
+    let replies = samples.range(last_conn + 1..).filter_map(|s| match s.event {
         HubLatencyEvent::Reply(rtt) => Some(rtt),
         _ => None,
-    })
+    });
+    replies.min()
 }
 
 fn measure_echo(
@@ -67,6 +71,25 @@ fn measure_echo(
         let _ = wake_pair.1.wait_timeout(guard, ms(10)).expect("wait");
     }
     panic!("timed out waiting for echo of {token}");
+}
+
+/// One slow echo says nothing about the link, because a busy computer can cause it. A simulated link delays each echo,
+/// so one quick echo proves a direct link.
+fn assert_direct_echo(
+    sub: &SyncSubscriber,
+    mirror_term: &Terminal,
+    wake_pair: &Arc<(Mutex<u64>, Condvar)>,
+    token: &str,
+) {
+    let mut echoes = Vec::new();
+    for attempt in 0..10 {
+        let echo = measure_echo(sub, mirror_term, wake_pair, &format!("{token}_{attempt}"));
+        if echo < SIMULATED_MIN {
+            return;
+        }
+        echoes.push(echo);
+    }
+    panic!("each echo of {token} on the direct link was delayed: {echoes:?}");
 }
 
 struct TestHarness {
@@ -190,14 +213,22 @@ fn attach_echo_mirror(sub: &mut SyncSubscriber) -> (Terminal, Arc<(Mutex<u64>, C
     (mirror_term, wake_pair)
 }
 
-fn wait_for_reconnect_rtt(sub: &SyncSubscriber, min_connects: usize, msg: &str) -> Duration {
+/// Wait for a new connection with a ping reply that `is_expected` accepts, and return the quickest reply.
+fn wait_for_reconnect_rtt(
+    sub: &SyncSubscriber,
+    min_connects: usize,
+    is_expected: impl Fn(Duration) -> bool,
+) -> Duration {
+    let quickest = || quickest_rtt_after_last_connect(sub);
     assert!(
         wait_until(Duration::from_secs(8), || {
-            sub.is_online() && connected_count(sub) >= min_connects && latest_rtt_after_last_connect(sub).is_some()
+            sub.is_online() && connected_count(sub) >= min_connects && quickest().is_some_and(&is_expected)
         }),
-        "{msg}"
+        "no expected ping reply after connection {min_connects}: {} connections, quickest reply {:?}",
+        connected_count(sub),
+        quickest()
     );
-    latest_rtt_after_last_connect(sub).expect("ping rtt after connect")
+    quickest().expect("ping rtt after connect")
 }
 
 #[test]
@@ -218,11 +249,7 @@ fn subscriber_simulated_link_adds_profile_delay_and_clears_back_to_direct() {
     );
     assert!(sub.simulated_link().is_none());
 
-    let direct_before = measure_echo(&sub, &mirror_term, &wake_pair, "ECHO_DIRECT_BEFORE");
-    assert!(
-        direct_before < ms(240),
-        "direct link echo unexpectedly slow: {direct_before:?}"
-    );
+    assert_direct_echo(&sub, &mirror_term, &wake_pair, "ECHO_DIRECT_BEFORE");
 
     // Enable long-haul (150 ms +- 20 ms each way => >= 260 ms round trip).
     let req = SimulatedLinkRequest::new(ProfileName::LongHaul)
@@ -234,14 +261,14 @@ fn subscriber_simulated_link_adds_profile_delay_and_clears_back_to_direct() {
     assert!(status.remaining <= Duration::from_secs(300));
     assert!(status.remaining > Duration::from_secs(200));
 
-    let sim_rtt = wait_for_reconnect_rtt(&sub, 2, "subscriber did not reconnect through simulated link");
+    let sim_rtt = wait_for_reconnect_rtt(&sub, 2, |_| true);
     assert!(
-        sim_rtt >= ms(240),
+        sim_rtt >= SIMULATED_MIN,
         "simulated long-haul hub ping RTT too low: {sim_rtt:?}"
     );
     let sim_echo = measure_echo(&sub, &mirror_term, &wake_pair, "ECHO_SIM_LONG_HAUL");
     assert!(
-        sim_echo >= ms(240),
+        sim_echo >= SIMULATED_MIN,
         "simulated long-haul typing echo did not include profile delay: {sim_echo:?}"
     );
 
@@ -249,20 +276,8 @@ fn subscriber_simulated_link_adds_profile_delay_and_clears_back_to_direct() {
     sub.set_simulated_link(None);
     assert!(sub.simulated_link().is_none());
 
-    let direct_rtt = wait_for_reconnect_rtt(
-        &sub,
-        3,
-        "subscriber did not reconnect directly after clearing simulated link",
-    );
-    assert!(
-        direct_rtt < ms(150),
-        "direct hub ping RTT after clear remained delayed: {direct_rtt:?}"
-    );
-    let direct_after = measure_echo(&sub, &mirror_term, &wake_pair, "ECHO_DIRECT_AFTER");
-    assert!(
-        direct_after < ms(240),
-        "direct link echo after clear remained delayed: {direct_after:?}"
-    );
+    wait_for_reconnect_rtt(&sub, 3, |rtt| rtt < ms(150));
+    assert_direct_echo(&sub, &mirror_term, &wake_pair, "ECHO_DIRECT_AFTER");
 
     // A restart (new subscriber on the same cache file) always starts direct.
     sub.set_simulated_link(Some(SimulatedLinkRequest::new(ProfileName::MidHaul)));

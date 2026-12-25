@@ -47,6 +47,9 @@ random on a slow machine, although the application is correct.
   the keys that the terminal had. This move ends in the next frame. A test that
   releases the focus before that frame gets it back, and the caret then blinks
   in frames that must be quiet.
+- A test of a simulated link compares the time of one echo with the delay of the
+  link. A slow computer can make one echo on the direct link as slow as the
+  simulated link.
 
 ## Decision
 
@@ -80,6 +83,10 @@ a wakeup from another value that the program shows first.
 - To prove that a limit does not end too late, count from the start of the wait.
 - When a test releases the focus of a message field, first run one frame after
   the first frame of the conversation view.
+- To prove that a link has no added delay, use the quickest of some measurements.
+  A slow computer can only add time, and a link with a delay adds it to each
+  measurement. To prove that a link has the delay, each measurement must have
+  it.
 - A limit for the start of the application only stops a test that hangs. It is
   not a repair for a wait that does not end.
 - To prove that a frame does not wait for a lock, hold the lock for much longer
@@ -116,4 +123,7 @@ sends a wakeup.
 | Failure case, a hub that ends a silent session too early: for this check only, subtract 100 ms from `self.silence_to` in the silence check of `session/connection.rs` | `a_silent_client_ends_after_the_silence_limit_while_output_waits` and `a_client_that_stops_in_a_frame_ends_after_the_silence_limit` fail. | the same command |
 | Normal case, a mirrored panel that must be quiet after its first summary | The test passes. | `cargo nextest run -p horizon-ui -- mirrored_panel_first_summary_arrival` |
 | Boundary case, a summary that arrives before the first frame of the conversation view: for this check only, add a sleep of 1.5 s after `notify_output` in this test, and run 48 copies at the same time, 4 times | All copies pass. Without the frame before the release of the focus, about a third of the copies fail. | the test program of `horizon-ui` with `--exact` and the full name of the test |
+| Normal case, a simulated link that is set and then cleared | The test passes. | `cargo nextest run -p horizon-core -- subscriber_simulated_link_adds_profile_delay` |
+| Boundary case, slow echoes on the direct link: for this check only, add a sleep of 250 ms in `measure_echo` after `started`, for the direct tokens that end with `_0`, `_1` or `_2` | The test passes. | the same command |
+| Failure case, a clear that does not remove the delay: for this check only, let `run_subscriber_worker` use the last simulated link when `set(None)` gave none | The test fails: no ping reply is quicker than 150 ms. | the same command |
 | Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |
