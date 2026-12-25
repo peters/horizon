@@ -39,6 +39,9 @@ random on a slow machine, although the application is correct.
 - A test holds the news of a home back with a simulated slow link, and does some
   steps before the news arrives. With a delay of 300 ms, one frame on a busy
   computer can be longer than the delay.
+- A test uses the scroll bar before the first older page arrives. The press on the
+  bar asks for the page, and a home on the same computer answers quickly. On a
+  slow computer the page arrives before the button is released.
 - An away device can end a slow connection that is alive, and then connect again
   (`SYNC-113`). Over `slow_link`, the new connection takes 6 seconds. The result
   of a message then arrives after 7.6 seconds on a fast computer, and after more
@@ -54,6 +57,11 @@ random on a slow machine, although the application is correct.
 - A test of a simulated link compares the time of one echo with the delay of the
   link. A slow computer can make one echo on the direct link as slow as the
   simulated link.
+- When the application cancels the work of a panel, a page job that is still in
+  the queue gets no answer. The application then also resets, closes or replaces
+  the source of the pages. A test that only cancels keeps a source that waits for
+  that answer and never ends its wait. On a slow computer the job is still in
+  the queue when the test cancels.
 
 ## Decision
 
@@ -80,6 +88,9 @@ a wakeup from another value that the program shows first.
   it after each frame, before the test examines that the start has ended.
 - When a test must act before news arrives, make the delay of the news much
   longer than the steps of the test: `slow_link` uses 1 second.
+- When the steps of the test and the news can have a fixed order, hold the link:
+  call `LinkProxy::freeze` before the steps and `LinkProxy::unfreeze` after them.
+  This order does not depend on the speed of the computer.
 - Give a wait over `slow_link` enough time for a new connection. `HANG_LIMIT` (60
   seconds) only stops a test that hangs. A result that does not arrive still
   fails the test.
@@ -98,6 +109,8 @@ a wakeup from another value that the program shows first.
   not a repair for a wait that does not end.
 - To prove that a frame does not wait for a lock, hold the lock for much longer
   than all frames can take, and examine that it is still held after them.
+- Before a test cancels the work of a panel and keeps its source, wait until the
+  conversation worker is idle. Then no page job is in the queue.
 - For the number of wakeups, wait until the worker is idle, then examine the
   exact number. The worker is idle when it has taken each event and asks for the
   next one. For the last wakeup, wait until the worker has ended. Thus a wakeup
@@ -136,4 +149,10 @@ sends a wakeup.
 | Normal case, a simulated link that is set and then cleared | The test passes. | `cargo nextest run -p horizon-core -- subscriber_simulated_link_adds_profile_delay` |
 | Boundary case, slow echoes on the direct link: for this check only, add a sleep of 250 ms in `measure_echo` after `started`, for the direct tokens that end with `_0`, `_1` or `_2` | The test passes. | the same command |
 | Failure case, a clear that does not remove the delay: for this check only, let `run_subscriber_worker` use the last simulated link when `set(None)` gave none | The test fails: no ping reply is quicker than 150 ms. | the same command |
+| Normal case, a local page request that ends without a page | The view stops the wait and shows the oldest loaded message. | `cargo nextest run -p horizon-ui -- a_local_page_that_fails_ends_the_wait` |
+| Boundary case, a page job that stays in the queue: for this check only, add a sleep of 300 ms in `worker_loop` before it takes a page job, with the lock released | The test passes. Without the wait for the idle worker it fails each time after 20 seconds. | the same command |
+| Failure case, a wait that does not end: for this check only, let `older_history_is_stalled` always return `false` | The test fails. | the same command |
+| Normal case, the scroll bar before the first older page | The page arrives after the steps, and the view keeps its place. | `cargo nextest run -p horizon-ui -- sync_away_the_scroll_bar_keeps_its_place` |
+| Boundary case, slow steps: for this check only, add a sleep of 1 second after each step in `place_with_the_scroll_bar` | The test passes. Without the freeze of the link it fails each time with "the page comes after the scroll bar". | the same command |
+| Failure case, a page that moves the view: for this check only, let `placed_by_wheel` always be `true` when a scroll sets it in `virtual_list/scroll_state.rs` | The test fails with "scroll bar place". | the same command |
 | Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |

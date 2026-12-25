@@ -359,7 +359,8 @@ impl ConversationWorker {
     }
 
     /// Drop any queued build and page job for `panel_id` and clear its cached
-    /// state on the worker thread.
+    /// state on the worker thread. A queued page job gets no answer, so the
+    /// caller must reset or close its source.
     pub fn cancel_panel(&self, panel_id: PanelId) {
         let mut state = self.shared.lock();
         state.queued.remove(&panel_id);

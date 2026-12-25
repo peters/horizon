@@ -2,6 +2,9 @@
 
 use std::time::Duration;
 
+use horizon_netsim::LinkProxy;
+
+use super::super::restart::away_with_replay_on_a_link;
 use super::super::{build_synthetic_claude_history, text_shapes};
 use super::{
     AwayMirrorFixture, ScrollInputKind, assert_keeps_the_page_at_the_tail, assert_returns_to_tail,
@@ -13,19 +16,27 @@ fn painted_rows(fx: &mut AwayMirrorFixture) -> Vec<String> {
     collect_output_texts(&step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new()))
 }
 
-/// A one-row live tail at the bottom edge of the view, with no older page loaded.
-fn at_a_short_tail() -> AwayMirrorFixture {
+fn short_tail_replay() -> Vec<u8> {
     let mut replay = build_synthetic_claude_history("harbour", 1, 300);
     replay.extend_from_slice("\r\n● Bash(show-stock)\r\n  ⎿  first\r\n".as_bytes());
     replay.extend_from_slice("\r\n".repeat(908).as_bytes());
     replay.extend_from_slice("\r\n● Sorted.\r\n".as_bytes());
-    let mut fx = setup_away_with_replay(replay);
-    let tail = snapshot(&fx);
+    replay
+}
+
+/// A one-row live tail at the bottom edge of the view, with no older page loaded.
+fn at_a_short_tail() -> AwayMirrorFixture {
+    let mut fx = setup_away_with_replay(short_tail_replay());
+    assert_short_tail(&mut fx);
+    fx
+}
+
+fn assert_short_tail(fx: &mut AwayMirrorFixture) {
+    let tail = snapshot(fx);
     assert!(tail.has_more_above && tail.history_document.is_none());
-    let before = painted_rows(&mut fx);
+    let before = painted_rows(fx);
     assert!(before.iter().any(|row| row.contains("Sorted.")));
     assert!(before.iter().all(|row| !row.contains("harbour-")), "short tail");
-    fx
 }
 
 /// Load one older page above a short tail, then scroll back to the live end.
@@ -148,11 +159,12 @@ fn sync_away_a_long_wheel_movement_keeps_its_distance_when_the_first_page_joins(
     assert!(rows.iter().any(|row| row.contains("harbour-")), "{rows:?}");
 }
 
-/// Use the scroll bar before the first page arrives, and return the place of the view after it.
-fn place_with_the_scroll_bar(fx: &mut AwayMirrorFixture, steps: &[(f32, Option<bool>)]) -> f32 {
+/// Use the scroll bar while the link holds the first page back, and return the place of the view after it.
+fn place_with_the_scroll_bar(fx: &mut AwayMirrorFixture, link: &LinkProxy, steps: &[(f32, Option<bool>)]) -> f32 {
     let bar_id = view(fx).last_scroll_area_id_for_test().expect("scroll id").with(1usize);
     let bar = fx.ctx.read_response(bar_id).expect("scroll bar").rect;
     let _ = painted_rows(fx);
+    link.freeze();
     for &(fraction, pressed) in steps {
         let pos = egui::pos2(bar.center().x, egui::lerp(bar.y_range(), fraction));
         let mut events = vec![egui::Event::PointerMoved(pos)];
@@ -174,6 +186,7 @@ fn place_with_the_scroll_bar(fx: &mut AwayMirrorFixture, steps: &[(f32, Option<b
         place > reserve * 0.2 && place < reserve * 0.8,
         "the scroll bar puts the view in the reserved space: {place} of {reserve}"
     );
+    link.unfreeze();
     place
 }
 
@@ -182,8 +195,9 @@ fn sync_away_the_scroll_bar_keeps_its_place_when_the_first_page_joins() {
     let click: &[_] = &[(0.5, None), (0.5, Some(true)), (0.5, Some(false))];
     let drag: &[_] = &[(0.99, None), (0.99, Some(true)), (0.7, None), (0.5, Some(false))];
     for steps in [click, drag] {
-        let mut fx = at_a_short_tail();
-        let place = place_with_the_scroll_bar(&mut fx, steps);
+        let (mut fx, link) = away_with_replay_on_a_link(short_tail_replay());
+        assert_short_tail(&mut fx);
+        let place = place_with_the_scroll_bar(&mut fx, &link, steps);
         assert!(step_until(&mut fx, Duration::from_secs(10), |fx| {
             snapshot(fx).history_document.is_some()
         }));
