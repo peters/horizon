@@ -108,7 +108,10 @@ cargo test --locked -p horizon-ui an_early_stop
 | The spinner turns after `Stop` | No change. | `a_spinner_after_a_stop_never_shows_working` |
 | Horizon starts again | A result stays. Without a result **Working** stays. The first early stop after the start ends **Working**. | `an_early_stop_stays_idle_over_a_home_restart`, `a_restart_between_the_esc_and_the_result_keeps_working`, `a_spinner_from_before_a_home_restart_is_no_sign_of_this_turn`, `the_first_early_stop_after_a_home_restart_ends_working` |
 | The agent program starts again | **Working** stays in the first turn. | `a_first_turn_after_a_launch_counts_as_work` |
-| A real terminal with a stand-in agent | **Idle** without a frame from the person. | `an_early_stop_ends_working_without_a_hook` |
+| A real terminal with a stand-in agent | **Idle** without a frame from the person. The window asks for a frame after exactly the time that is left. | `an_early_stop_ends_working_without_a_hook` |
+
+The test with a real terminal reads the clock one time for the expected delay and
+for the frame request. Thus a slow computer does not change its result.
 
 On an isolated desktop, do steps 16 to 18 of
 [A2](../testing/procedures/agent-attention.md#62-a2--background-work-and-failed-turns).
