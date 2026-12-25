@@ -18,6 +18,7 @@ use super::{collect_texts, frame, key_press, key_release};
 use crate::conversation_composer::delivery::OneInputMessage;
 
 mod after_reconnect;
+mod reason_after_cut;
 
 const UNKNOWN: &str = "Delivery unknown. Check the terminal before sending again.";
 const CHECK: &str = "The message was not sent. Check the terminal, then send it again.";

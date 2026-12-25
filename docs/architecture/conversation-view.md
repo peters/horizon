@@ -4865,6 +4865,32 @@ the text. The panel then keeps the cautious warning and gives no draft
 back, because a second send could double the message. Nothing is sent
 again by itself.
 
+The reason of a refusal stays while the agent stays in its state
+(`CONV-324`). The panel reads this state from the conversation of the
+home. While the home is offline, the panel can read it from the terminal
+of the mirror. A prompt that is on that screen gives the state "a permission
+is open", although the home told the state of an agent that waits. Before
+this decision, the panel took the other source for a change of the agent,
+and the reason was gone after the new connection. The draft was there
+without an explanation. Thus a state that the panel reads while the home
+is offline does not remove a reason and does not become the state of the
+reason. The panel compares the first state of the new connection with the
+last state of the connection before it. A break then has the same result as no
+break. If the agent changed during the break, the reason goes or stays as it
+does for the same change on a connection that did not end. Thus a reason
+that came while the agent waited also stays when the agent starts to work,
+before, during or after the break, and goes when that work ends. A new
+draft, an empty field and a sent message remove the reason also while the
+home is offline. Enter during the break sends nothing. The line below the
+field is then `Draft not queued. Send it when connected.`, also when the
+terminal of the mirror shows a prompt. That line ends with the break, because
+the state of the agent does not tell when the home is back. The lines for a
+paste in progress and for a full list of unsent messages follow the same rule:
+each line goes when its cause goes. Limit: if the agent changed and came back
+to the same state during the break, the panel cannot see it, and the reason
+stays until the draft changes or a message goes. A local panel has no such
+break.
+
 On an away desktop, the field checks the connection and the online
 state of the home that owns the panel before it takes a draft. The
 panel checks again before it starts a send. When either check fails,
@@ -6884,6 +6910,17 @@ at home before the message arrives. The normal case is a refusal before the
 Enter. The second case has a slow connection, so the refusal comes after the
 Enter, with and without a next draft. The boundary cases are a partly
 refused text and a missing result: the draft does not come back.
+
+For `CONV-324`, run `cargo nextest run -p horizon-ui -- reason_after_cut`.
+The tests use a real home and a real away session with a slow connection.
+The home shows a prompt, and the test ends the connection. In one normal case
+the refusal comes with the new connection. In the other normal case it comes
+before the break. The reason and the draft stay in both cases. In one boundary
+case the turn of the agent ends during the break, and the reason goes. In the
+other one, a person presses Enter during the break, with an agent that waits
+and with an open prompt. The line about the draft that is not queued shows,
+and it goes with the new connection. The draft stays. The
+procedure is [CV-324](../testing/procedures/conversation-view.md).
 
 For `CONV-164`, run `cargo nextest run -p horizon-conversation --test codex_screens`.
 The tests read recorded Codex 0.179.0 screens of 120 and 60 columns. The lock

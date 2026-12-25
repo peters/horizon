@@ -360,6 +360,10 @@ impl ComposerWidgetState {
         self.submit_error = None;
     }
 
+    /// Clear a refusal when the agent goes to another state.
+    ///
+    /// While the home is offline, the state comes from the terminal of the mirror. Another source is not another state
+    /// of the agent, so the first state of the next connection is compared with the last state of the one before.
     fn sync_panel_state_transition(&mut self, panel_state: PanelAgentState, model_change_pending: bool) {
         if self.last_model_change_pending
             && !model_change_pending
@@ -371,18 +375,22 @@ impl ComposerWidgetState {
             self.submit_error = None;
         }
         self.last_model_change_pending = model_change_pending;
+        let draft_is_empty = self.draft.is_empty_or_whitespace();
+        self.submit_error
+            .take_if(|err| err.kind == ComposerLastSendResult::RefusedSend && draft_is_empty);
+        if self.home_offline() && self.last_panel_state.is_some() {
+            return;
+        }
         if let Some(err) = self.submit_error.as_mut() {
-            let empty_send_refusal =
-                err.kind == ComposerLastSendResult::RefusedSend && self.draft.is_empty_or_whitespace();
             let bound_state_changed = err.recorded_in_state.is_some_and(|s| s != panel_state);
             let unbound_state_changed =
                 err.recorded_in_state.is_none() && self.last_panel_state.is_some_and(|prev| prev != panel_state);
-            if empty_send_refusal || bound_state_changed {
+            if bound_state_changed {
                 self.submit_error = None;
             } else if unbound_state_changed {
                 let entering_blocked_with_draft = self.last_panel_state == Some(PanelAgentState::WaitingForInput)
                     && !panel_state.accepts_free_text()
-                    && !self.draft.is_empty_or_whitespace();
+                    && !draft_is_empty;
                 if entering_blocked_with_draft {
                     err.recorded_in_state = Some(panel_state);
                 } else {
