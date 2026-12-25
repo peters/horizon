@@ -1475,6 +1475,15 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   removal, refusal or stop invalidates this use. The opaque session number
   is local. It grants no access. A refusal clears it before another retry
   can clear the error. No update to the hub or the outbox follows.
+  A board that lists the source as offline is not a removal. A home that
+  stops reports this state before its hub closes the connection. The node and
+  the panel must still be in that board. If one of them is not there, the use
+  ends. The hub also lists a home as offline after a revoke of that home. The
+  text can then stay on screen. This is text that this device already had and
+  showed. It is read only, and no new data comes. A revoke of this device does
+  not use the offline state. The hub closes the connection and answers the
+  next try with `401` or `403`. That refusal ends the use, also after a board
+  that lists the source as offline.
   This check does not erase the separate terminal mirror. The fallback
   view can still show rows that the device received before removal.
 - **Restore rule.** When the view was above the live bottom, it searches

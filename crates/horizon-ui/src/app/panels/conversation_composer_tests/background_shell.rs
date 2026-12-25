@@ -216,7 +216,7 @@ pub(super) struct SyncedAway {
     pub(super) away_panel_id: PanelId,
     pub(super) t0: Instant,
     home_tmp: tempfile::TempDir,
-    _home_svc: Arc<Mutex<SyncHomeService>>,
+    pub(super) home_svc: Arc<Mutex<SyncHomeService>>,
 }
 
 impl SyncedAway {
@@ -326,7 +326,7 @@ pub(super) fn synced_away_claude_panel_via(route: impl FnOnce(String) -> String)
         away_panel_id,
         t0,
         home_tmp,
-        _home_svc: home_svc,
+        home_svc,
     }
 }
 

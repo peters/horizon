@@ -11,6 +11,8 @@ repository.workspace = true
 [features]
 default = []
 trace-profiling = ["profiling/profile-with-tracing"]
+# Calls that only the tests of other crates use. No release build turns this on.
+test-support = []
 
 [lints]
 workspace = true

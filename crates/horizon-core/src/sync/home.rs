@@ -601,6 +601,12 @@ impl SyncHomeService {
         }
     }
 
+    /// The first part of [`Self::stop`]: the hub reports this home as offline and stays up.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stop_publisher_for_test(&mut self, timeout: Duration) {
+        let _ = self.publisher.shutdown(timeout);
+    }
+
     pub fn stop(&mut self, timeout: Duration) {
         if !self.stopped {
             self.stopped = true;

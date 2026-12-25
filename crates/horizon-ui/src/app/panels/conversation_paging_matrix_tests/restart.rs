@@ -10,6 +10,7 @@ mod offline_tail;
 mod return_place;
 mod send_during_return;
 mod silent_link;
+mod stopped_home;
 mod tail_edge;
 
 pub(super) use live_end::click_jump_to_live;

@@ -3510,9 +3510,8 @@ board for the run before and the run after.
      recipient add 571. Type a short draft in the visible message field.
      The same reply must stay in view. No key may reach the recipient.
   3. Break only the test link for five seconds. Check that the home reports
-     the device offline. Leave the home running. A separate check,
-     `sync_offline_reader_rejects_a_node_reported_offline_before_the_break`,
-     covers a board that already marked the source offline.
+     the device offline. Leave the home running. `CV-322` covers a home
+     that stops.
      Compare the same two lines during the break and
      after the connection returns. Keep the draft and the same paragraph.
      The Conversation tab stays selected, with no empty document notice.
@@ -3602,6 +3601,24 @@ board for the run before and the run after.
   4. Continue the process. Do not use the mouse or the keyboard.
      Result: the older messages show without input.
   5. Run `cargo nextest run -p horizon-core -p horizon-ui -- sync_silent_link_ sync_offline_reader_`.
+     Result: all tests pass.
+- **CV-322** Keep the place while the home stops and starts. Use an isolated
+  home with a conversation of 600 numbered turns and an isolated away window.
+  1. Scroll up until turn 421 is at the top of the view. Click the message field
+     and type `Ask about pier 7`. Do not press Enter.
+  2. Stop the home normally with `kill -TERM` and its process number.
+     Result: the sign `Home offline. Check the connection.` shows. Turn 421
+     stays at its position in each frame. The draft stays, and the text cursor
+     stays in the message field. The terminal and the last turn do not show.
+  3. Start the home again with the same conversation and the same address. Do
+     not use the mouse or the keyboard.
+     Result: the sign goes. The view shows turn 421 at the same position. The
+     last turn can show for a moment before that, until the older pages are
+     loaded again. The draft and the text cursor stay. The agent gets no input.
+     Wait 15 seconds before you stop the home again.
+  4. Do steps 1 to 3 again with the view at the last turn.
+     Result: the last turn stays at its position.
+  5. Run `cargo nextest run -p horizon-core -p horizon-ui -- sync_away_a_stopped_home_ sync_offline_`.
      Result: all tests pass.
 - **CV-61** Send a message at the home workstation. Result: the away device
   shows the new blocks. The trace of the away device shows only changed
