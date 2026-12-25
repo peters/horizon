@@ -3,7 +3,8 @@
 //! The buttons come from a hook, and the screen can change before the click arrives. The home therefore reads
 //! the live terminal first. Without an open permission prompt no key goes to the agent. **Deny** is Escape and
 //! never depends on the marked row. **Allow** is the digit of the one option that permits only this request. A
-//! prompt without exactly one such option gets no key, and the person chooses in the terminal.
+//! prompt without exactly one such option gets no key, and the person chooses in the terminal. Neither does a tool of
+//! an MCP server or a web search: the notice beside the buttons does not show what the person would allow.
 
 use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_controls};
 use horizon_conversation::{AgentKind, ConversationDocument, PermissionPrompt, PermissionPromptKind};
@@ -14,6 +15,9 @@ use crate::{PanelKind, SyncTerminalHandle};
 pub const PERMISSION_PROMPT_CLOSED: &str = "the permission prompt is no longer open";
 pub const PERMISSION_NEEDS_TERMINAL: &str =
     "this prompt has no option that allows only this request; choose in the terminal";
+
+/// The notice of a tool of an MCP server does not name the tool or show its arguments.
+pub const PERMISSION_NOT_SHOWN: &str = "this notice does not show the whole request; choose in the terminal";
 
 /// Escape refuses the request whatever row is marked, and no Enter follows it.
 pub const PERMISSION_DENY_KEY: &[u8] = b"\x1b";
@@ -86,6 +90,9 @@ pub fn live_permission_key(
 fn permission_key(prompt: &PermissionPrompt, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {
     if decision == PermissionDecision::Deny {
         return Ok(PERMISSION_DENY_KEY.to_vec());
+    }
+    if prompt.is_claude_tool_use() {
+        return Err(PERMISSION_NOT_SHOWN);
     }
     let mut once = prompt
         .options

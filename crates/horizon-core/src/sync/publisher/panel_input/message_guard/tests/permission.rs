@@ -1,6 +1,8 @@
 //! **Allow** and **Deny** of a hook prompt against the live screen of the home (SYNC-28).
 use super::*;
-use crate::panel::conversation::permission_decision::{PERMISSION_NEEDS_TERMINAL, PERMISSION_PROMPT_CLOSED};
+use crate::panel::conversation::permission_decision::{
+    PERMISSION_NEEDS_TERMINAL, PERMISSION_NOT_SHOWN, PERMISSION_PROMPT_CLOSED,
+};
 
 const CODEX_COMMAND: &str = screen!("terminal/codex-perm-command-open");
 const AGY_AMEND: &str = screen!("agy-1-6-2-command-amend");
@@ -90,6 +92,26 @@ fn sync_allow_without_a_plain_yes_leaves_the_choice_to_the_terminal() {
     assert_eq!(home.writes(), b"");
     assert_eq!(home.input(&decide(PromptDecision::Reject)), Ok(()));
     assert_eq!(home.writes(), b"\x1b");
+}
+
+/// An away device gets no new way to allow a tool of an MCP server: the card stays on the home, and the notice does
+/// not show the request.
+#[test]
+fn sync_allow_of_a_tool_of_a_server_leaves_the_choice_to_the_terminal() {
+    for screen in [
+        screen!("claude-2-1-358-mcp-prompt-described"),
+        screen!("claude-2-1-358-mcp-prompt-plain"),
+        screen!("claude-2-1-358-web-search-prompt-60-columns"),
+    ] {
+        let mut home = hooked(PanelKind::Claude, screen);
+        assert_eq!(
+            home.input(&decide(PromptDecision::Approve)),
+            refused(PERMISSION_NOT_SHOWN)
+        );
+        assert_eq!(home.writes(), b"");
+        assert_eq!(home.input(&decide(PromptDecision::Reject)), Ok(()));
+        assert_eq!(home.writes(), b"\x1b");
+    }
 }
 
 /// An agent without measured keys has no prompt bytes. A click from an older device must not reach it.

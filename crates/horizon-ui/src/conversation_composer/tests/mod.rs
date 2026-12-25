@@ -14,6 +14,7 @@ mod model_picker_running;
 mod option_wrap;
 mod prompt_card;
 mod prompt_messages_and_combo;
+mod server_tool_card;
 mod shortcuts;
 mod slash_and_model;
 mod space_order;

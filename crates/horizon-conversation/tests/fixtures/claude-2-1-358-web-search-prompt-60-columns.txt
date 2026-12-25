@@ -1,0 +1,39 @@
+[38;2;168;168;168m[48;2;50;50;50m❯ [38;2;255;255;255mPlease do [bweblong][39m                                      
+
+[38;2;255;255;255m[49m●[39m I search the web.                                         
+                                                            
+[38;2;168;168;168m●[39m [1mWeb Search[0m("Mark each bench, each bridge and each sign on 
+            the way, and write down which of them need paint
+            before the summer. Mark each bench, each bridge 
+            and each sign on the way, and write down which  
+            of them need paint before the summer. Mark each 
+            bench, each bridge and each sign on the way, and
+            write down which of them need paint before the  
+            summer. Mark each bench, each bridge and each   
+            sign on the way, and write down which of them   
+            need paint before the summer.")                 
+
+[38;2;177;185;249m────────────────────────────────────────────────────────────
+[39m [1m[38;2;177;185;249mTool use[0m                     
+ [2m│[0m [38;2;168;168;168mClaude wants to search the web for: Mark each bench,[39m     
+ [2m│[0m [38;2;168;168;168meach bridge and each sign on the way, and write down…[39m    
+ [38;2;168;168;168m(ctrl+o to expand description)[39m                             
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [2m│[0m Web Search("Mark each bench, each bridge and each sign   
+ [2m│[0m on the way, and write down which of them need paint      
+ [2m│[0m before the summer. Mark each bench, each bridge and each 
+ [2m│[0m sign on the way, and write down which of them need       
+ [2m│[0m paint before the summer. Mark each bench, each bridge    
+ [2m│[0m and each sign on the way, and write down which of them   
+ [2m│[0m need paint before the summer. Mark each bench, each      
+ [2m│[0m bridge and each sign on the way, and write down which of 
+ [2m│[0m them need paint before the summer.")                     
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [2m│[0m This tool: Web Search      
+ Do you want to proceed?      
+ [38;2;177;185;249m❯[39m [38;2;168;168;168m1.[39m [38;2;177;185;249mYes[39m      
+   [38;2;168;168;168m2.[39m Yes, and don't ask again for this tool in this        
+      project  
+   [38;2;168;168;168m3.[39m No       
+
+ [38;2;168;168;168mtab[39m [38;2;168;168;168mto[39m [38;2;168;168;168mamend[39m [38;2;168;168;168m·[39m [38;2;168;168;168mesc[39m [38;2;168;168;168mto[39m [38;2;168;168;168mcancel[39m 

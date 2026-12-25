@@ -26,7 +26,7 @@ pub(super) fn claude_form_frame(lines: &[String], last_idx: usize) -> Option<For
         let line = &lines[idx];
         if is_dashed_rule(line) {
             dashed_rules += 1;
-        } else if line.starts_with('─') && is_border(line) {
+        } else if is_opening_rule(line) {
             if !is_lower_plan_rule(&lines[first..=last_idx], idx - first) {
                 return Some(FormFrame {
                     start: idx + 1,
@@ -38,6 +38,11 @@ pub(super) fn claude_form_frame(lines: &[String], last_idx: usize) -> Option<For
         }
     }
     None
+}
+
+/// Whether `line` is a solid rule in the first column, which opens a form.
+pub(super) fn is_opening_rule(line: &str) -> bool {
+    line.starts_with('─') && is_border(line)
 }
 
 /// Whether the solid rule at `idx` is the one between the plan and its question.

@@ -26,10 +26,10 @@ pub(super) fn temporary_prompt(fx: &mut AwayMirrorFixture, frames: usize) {
     // The test terminal only echoes these rows. Erase them without sending an answer.
     let display = concat!(
         "\r\n─────────────\r\n",
-        "Bash command\r\n\r\n",
+        " Bash command\r\n\r\n",
         "  printf demo\r\n",
         "  Show a sample\r\n\r\n",
-        "Do you want to proceed?\r\n",
+        " Do you want to proceed?\r\n",
         "❯ 1. Yes\r\n",
         "  2. Yes, and don't ask again for printf commands in sample projects\r\n",
         "  3. No\r\n\r\n",

@@ -279,8 +279,8 @@ pub(super) fn status(seconds: usize) -> String {
 }
 
 pub(super) fn question() -> String {
-    "────────────────────────────────────────────────────\r\n\
-     Bash command\r\n\r\n  rm -rf build_dir\r\n\x1b[2m  Remove stale build output\x1b[0m\r\n\r\n\
+    "────────────────────────────────────────────────────\r\n\x20\
+     Bash command\r\n\r\n  rm -rf build_dir\r\n\x1b[2m  Remove stale build output\x1b[0m\r\n\r\n\x20\
      Do you want to proceed?\r\n❯ 1. Yes\r\n  2. Yes, and don't ask again\r\n  3. No\r\n\r\nEsc to cancel"
         .to_owned()
 }

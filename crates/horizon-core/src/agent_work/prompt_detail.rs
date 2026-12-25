@@ -553,6 +553,23 @@ mod tests {
             .prompt_detail
     }
 
+    /// This is why the buttons of the notice do not allow a tool of an MCP server.
+    #[test]
+    fn a_notice_does_not_hold_the_arguments_of_a_tool_of_a_server() {
+        let input = json!({"region": "north", "note": "Close the bridge", "query": "bench"});
+        let detail = extract_prompt_detail_from_tool_call("mcp__demo__list", Some(&input)).expect("detail");
+        assert_eq!(
+            (detail.tool.as_str(), detail.detail.as_str()),
+            ("mcp__demo__list", "bench")
+        );
+        let input = json!({"region": "north"});
+        let detail = extract_prompt_detail_from_tool_call("mcp__demo__list", Some(&input)).expect("detail");
+        assert_eq!(detail.detail, "");
+        let input = json!({"command": "touch map"});
+        let detail = extract_prompt_detail_from_tool_call("Bash", Some(&input)).expect("detail");
+        assert_eq!(detail.detail, "touch map");
+    }
+
     #[test]
     fn classifier_checks_raw_command_before_truncation() {
         let long_attack = format!("cargo test {} ; rm -rf /", "a".repeat(350));

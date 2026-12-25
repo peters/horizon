@@ -270,3 +270,23 @@ with the footer of the detailed transcript. In the 120-column file, the empty
 input field of the same program replaces it. The start screen and some prompts are
 not in the files. A local test server gave the replies. The turns with `quote` in
 their name write the marker of a thinking themselves. See `CONV-321`.
+
+## Claude Code 2.1.358 forms that ask to proceed
+
+The `claude-2-1-358-mcp-prompt-*.txt`, `claude-2-1-358-web-search-prompt-*.txt`,
+`claude-2-1-358-read-file-prompt-*.txt` and
+`claude-2-1-358-command-with-heading-*.txt` files are screens of Claude Code
+2.1.358 with colors and with an open form. The screens without a width in the
+name have 110 columns. A local test server gave the requests, and a small local
+MCP server with the name `demo` has the tools. The start screen is not in the
+files. In `command-with-heading`, most rows of the long command are not in the
+file. See `CONV-323`.
+
+- In `mcp-prompt-form-in-argument`, an argument has the rows of a form.
+- In `mcp-prompt-option-text` and `mcp-prompt-rule-text`, the description has
+  them. In `mcp-prompt-odd-name`, the name has `(MCP)` and ` - `.
+
+Record a screen of Claude Code with `tmux capture-pane -e -p -N`. Then remove
+only the empty cells without a color at the end of each row, as Horizon does.
+Without `-N`, tmux removes the painted cells too, and a colored band looks
+shorter than in the program.

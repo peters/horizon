@@ -1417,7 +1417,13 @@ until validated.
   `FORM_SCAN_LIMIT` (2000) rows, up to the solid opening rule. It also needs
   both dashed rules. Without this proof, the prompt has only the last
   `TAIL_SCAN_LIMIT` (80) rows. The proof depends on Claude Code, which indents
-  each row of the payload. An agent process that draws the full screen itself
+  each row of the payload. A form that asks `Do you want to proceed?` must also
+  have its opening rule (`CONV-323`). Below the heading `Tool use`, the name and
+  the description come from an MCP server and the arguments come from the model.
+  All three are untrusted. `permission/proceed.rs` accepts only the full recorded
+  form with zero or two dashed rules, and each other row gives the fallback card
+  without answers. The marks of Claude Code for a cut name or description stay on
+  the card. An agent process that draws the full screen itself
   can draw any form. A prompt whose options have no numbers gets no options, so
   no button can send a key for it. Before painting any
   permission prompt text, `escape_untrusted_display_text` renders C0, DEL, C1,
@@ -1591,6 +1597,9 @@ until validated.
   files the user chooses to attach.
 - It does not prevent a user from deliberately typing a command into the
   composer and sending it to the agent.
+- It does not verify the name and the description of a tool of an MCP server.
+  Both are text of the server, and the card shows them as plain text. A server
+  can give a tool a name or a description that does not agree with its function.
 - It does not verify that a command approved in a permission prompt is safe to
   run; the user must inspect the displayed command or open Terminal view before
   choosing an option.

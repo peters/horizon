@@ -10,6 +10,7 @@ mod body;
 mod codex_screens;
 mod frame;
 mod plan;
+mod proceed;
 mod rows;
 mod unnumbered;
 
@@ -30,10 +31,11 @@ use body::{
     extract_command_target_and_description, extract_edit_target_and_diff, extract_plan_markdown,
     extract_tool_target_description_and_payload, strip_outer_dashed_rules, trim_outer_blank_lines,
 };
-use frame::claude_form_frame;
+use frame::{claude_form_frame, is_opening_rule};
 use plan::{is_claude_plan_prompt, name_change_field};
-use rows::{has_question_frame, join_wrapped_labels, without_command_gutter};
-use unnumbered::{claude_prompt_without_numbers, question_above_unnumbered_options};
+use proceed::claude_form;
+use rows::{join_wrapped_labels, without_command_gutter};
+use unnumbered::question_above_unnumbered_options;
 
 pub(crate) use agy::{AgyForm, AgyFormContent, is_full_rule, open_agy_form};
 pub(crate) use body::terminal_question;
@@ -97,7 +99,8 @@ pub(crate) fn extract_trailing_permission_with_claude_positions(
             if let Some((rel_start, overlay)) = parse_claude_agent_overlay(tail, tail_start, claude_positions) {
                 return Some((tail_start + rel_start, overlay));
             }
-            if let Some((rel_start, prompt)) = parse_claude_permission(tail, term_tail) {
+            let is_open_above = tail_start > 0 && is_opening_rule(&plain_slice[tail_start - 1]);
+            if let Some((rel_start, prompt)) = parse_claude_permission(tail, term_tail, is_open_above) {
                 return Some((tail_start + rel_start, prompt));
             }
         }
@@ -485,9 +488,14 @@ fn format_overlay_title(raw: &str) -> String {
     words.join(" ")
 }
 
-fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Option<(usize, PermissionPrompt)> {
-    if let Some(question_idx) = question_above_unnumbered_options(tail) {
-        return claude_prompt_without_numbers(tail, term_tail, question_idx);
+fn parse_claude_permission(
+    tail: &[String],
+    term_tail: &[TerminalLine],
+    is_open_above: bool,
+) -> Option<(usize, PermissionPrompt)> {
+    if let Some(question) = question_above_unnumbered_options(tail) {
+        let above = &without_command_gutter(tail, question)[..=question];
+        return claude_form(above, term_tail, question, is_open_above, &[]);
     }
     let mut options = collect_numbered_options(tail, &['❯']);
     if options.len() < 2 {
@@ -507,16 +515,10 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
         lower.contains("enter to select") || lower.contains("enter to submit")
     }) || options
         .iter()
-        .any(|o| o.label.starts_with("[ ] ") || o.label.starts_with("[✔] ") || o.label.starts_with("[x] "))
-        || has_question_frame(&tail[..first_opt_idx]);
+        .any(|o| o.label.starts_with("[ ] ") || o.label.starts_with("[✔] ") || o.label.starts_with("[x] "));
     if is_ask_user_question {
         return None;
     }
-
-    let has_footer = footer_slice.iter().any(|l| {
-        let lower = l.to_lowercase();
-        lower.contains("esc to cancel") || lower.contains("enter to confirm") || lower.contains("ctrl-g to edit")
-    });
 
     let plain = without_command_gutter(tail, first_opt_idx);
     let header_lines = &plain[..first_opt_idx];
@@ -541,7 +543,6 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
     if !is_known_heading {
         return None;
     }
-    let _ = has_footer;
 
     // Do not intercept Claude AskUserQuestion forms (which carry "Type something.").
     if options.iter().any(|o| {
@@ -554,44 +555,28 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
         return None;
     }
 
-    let start = find_prompt_block_start(header_lines, title_idx);
-    let body_before_title = &header_lines[start..title_idx];
-    let term_before_title = &term_tail[start..title_idx];
-
-    let (kind, target, description, fields, code) =
-        classify_claude_prompt(title_text, body_before_title, term_before_title, &options);
+    let (start, mut prompt) = claude_form(header_lines, term_tail, title_idx, is_open_above, &options)?;
     join_wrapped_labels(&mut options, tail, term_tail);
     name_change_field(&mut options, tail);
-    let (prompt_options, default_option) = build_numbered_prompt_options(&options);
-
-    Some((
-        start,
-        PermissionPrompt {
-            kind,
-            title: clamp_text(title_text),
-            target: target.map(|t| clamp_text(&t)),
-            environment: None,
-            description: description.map(|d| clamp_text(&d)),
-            fields,
-            code,
-            options: prompt_options,
-            default_option,
-        },
-    ))
+    (prompt.options, prompt.default_option) = build_numbered_prompt_options(&options);
+    Some((start, prompt))
 }
 
-fn classify_claude_prompt(
-    title: &str,
-    body: &[String],
-    body_terms: &[TerminalLine],
-    options: &[NumberedOption],
-) -> (
+type ClaudeCard = (
     PermissionPromptKind,
     Option<String>,
     Option<String>,
     Vec<PermissionPromptField>,
     Option<PermissionPromptCode>,
-) {
+);
+
+/// `None` means that the rows ask to proceed but are not a complete form.
+fn classify_claude_prompt(
+    title: &str,
+    body: &[String],
+    body_terms: &[TerminalLine],
+    options: &[NumberedOption],
+) -> Option<ClaudeCard> {
     let title_lower = title.to_lowercase();
     let non_border_pairs: Vec<(&str, &TerminalLine)> = body
         .iter()
@@ -615,7 +600,7 @@ fn classify_claude_prompt(
             .map(trim_spaces)
             .find(|l| l.starts_with('/') || l.starts_with("~/"))
             .map(str::to_owned);
-        return (PermissionPromptKind::TrustFolder, target, None, Vec::new(), None);
+        return Some((PermissionPromptKind::TrustFolder, target, None, Vec::new(), None));
     }
 
     let is_edit = title_lower.contains("edit")
@@ -627,32 +612,37 @@ fn classify_claude_prompt(
     if is_edit {
         let (target, code_lines) = extract_edit_target_and_diff(&non_border);
         let code = build_bounded_code(Some("diff"), &code_lines);
-        return (PermissionPromptKind::Edit, target, None, Vec::new(), code);
+        return Some((PermissionPromptKind::Edit, target, None, Vec::new(), code));
     }
 
     if is_claude_plan_prompt(&title_lower, &non_border, options) {
         let plan_lines = extract_plan_markdown(&non_border_pairs);
         let code = build_bounded_code(Some("markdown"), &plan_lines);
-        return (PermissionPromptKind::Plan, None, None, Vec::new(), code);
+        return Some((PermissionPromptKind::Plan, None, None, Vec::new(), code));
+    }
+    if title_lower == "would you like to proceed?" {
+        // A short terminal does not hold the plan. The first answer still proves the form.
+        return PermissionPrompt::is_plan_answer(&options.first()?.label)
+            .then(|| (PermissionPromptKind::Tool, None, None, Vec::new(), None));
     }
 
-    let is_command = first_lower
-        .as_deref()
-        .is_some_and(|l| l.starts_with("bash") || l.starts_with("run command") || l.starts_with("shell"))
-        || title_lower.contains("run ")
-        || title_lower.contains("proceed");
+    let is_command = first_lower.is_some_and(|l| {
+        ["bash command", "run command", "shell command"]
+            .iter()
+            .any(|heading| l.starts_with(heading))
+    });
     if is_command {
         let (target, cmd_lines, description) = extract_command_target_and_description(&non_border_pairs);
         if !cmd_lines.is_empty() {
             let code = build_bounded_code(Some("bash"), &cmd_lines);
-            return (PermissionPromptKind::Command, target, description, Vec::new(), code);
+            return Some((PermissionPromptKind::Command, target, description, Vec::new(), code));
         }
     }
 
     let (target, description, fields, code_lines) =
         extract_tool_target_description_and_payload(&title_lower, &non_border_pairs);
     let code = build_bounded_code(None, &code_lines);
-    (PermissionPromptKind::Tool, target, description, fields, code)
+    Some((PermissionPromptKind::Tool, target, description, fields, code))
 }
 
 fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt)> {

