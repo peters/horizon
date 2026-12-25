@@ -81,9 +81,13 @@ fn finish_enter(pair: &mut SyncedAway) {
     pair.away_app.poll_delayed_composer_writes_at(&pair.away_ctx, at);
 }
 
-/// Run both computers until `done`. The limit only stops a test that hangs.
+/// The limit of a wait for news from the home. It only stops a test that hangs. During the wait, the away device can
+/// end the connection of [`slow_link`] and connect again, which takes 6 seconds.
+pub(super) const HANG_LIMIT: Duration = Duration::from_secs(60);
+
+/// Run both computers until `done`.
 pub(super) fn run_until(pair: &mut SyncedAway, what: &str, done: impl Fn(&SyncedAway) -> bool) {
-    let until = Instant::now() + Duration::from_secs(60);
+    let until = Instant::now() + HANG_LIMIT;
     while !done(pair) {
         assert!(Instant::now() < until, "waiting for {what}");
         let _ = frame(&pair.home_ctx, &mut pair.home_app, Vec::new());
