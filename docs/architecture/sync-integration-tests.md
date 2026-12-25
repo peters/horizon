@@ -59,6 +59,13 @@ Rules and conventions:
   and a counter give each home a different first port. If a program uses that
   port, the fixture tries another one. It is 6181 numbers away, because the next
   number is the first port of a test process that can run at the same time.
+  Each of the first 12 ports that it tries after a busy port is at least 552
+  numbers away from the first one. Thus two processes with nearer numbers do not
+  get the same port in these tries. The step does not reserve the port. Two homes
+  can still share a port when the process numbers differ by a multiple of 10000,
+  by a multiple of the step, or when the range is almost full. A computer with a
+  changed port range, where the system also selects from 20000 to 29999, does not
+  have this protection.
 
 Limits and consequences:
 
