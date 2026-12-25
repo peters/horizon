@@ -238,6 +238,14 @@ pub enum BlockedKind {
     TerminalPrompt,
 }
 
+/// How the last turn of a session ended before the agent program was started
+/// again with that session. A new launch knows nothing about that turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RestingTurn {
+    pub state: TurnState,
+    pub since_millis: i64,
+}
+
 /// A matching Stop closes only its own prompt. Missing identifiers never
 /// establish an unfinished turn, even if the terminal shows a spinner.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -308,6 +316,11 @@ pub struct TurnLedger {
     pub(super) open_tool_input_fingerprints: Vec<(String, u64)>,
     #[serde(default = "legacy_stop_review")]
     pub(super) stop_review: StopReview,
+    /// Carried over a restart of the agent program that keeps the session, until
+    /// the next prompt. Attention shows it while [`Self::state`] is
+    /// [`TurnState::Unknown`]; it is never evidence for a turn to continue.
+    #[serde(default)]
+    pub(super) resting: Option<RestingTurn>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -336,6 +349,28 @@ impl TurnLedger {
     #[must_use]
     pub fn heard_an_event(&self) -> bool {
         self.updated_at_millis != 0
+    }
+
+    /// The turn that attention shows while this launch reported none: the end
+    /// of the last turn before the agent program was started again.
+    #[must_use]
+    pub fn resting(&self) -> Option<RestingTurn> {
+        self.resting.filter(|_| self.shown_state() == TurnState::Unknown)
+    }
+
+    /// What a new launch of the same session keeps from this ledger. An open
+    /// turn ends with its program, so it leaves nothing.
+    pub(super) fn rest(&self) -> Option<RestingTurn> {
+        let since_millis = if self.state_changed_at_millis > 0 {
+            self.state_changed_at_millis
+        } else {
+            self.updated_at_millis
+        };
+        match self.shown_state() {
+            TurnState::Working | TurnState::Blocked => None,
+            TurnState::Unknown if self.resting.is_some() => self.resting,
+            state => (since_millis > 0).then_some(RestingTurn { state, since_millis }),
+        }
     }
 
     /// Structured branch and pull-request metadata recorded in this ledger.
@@ -501,8 +536,10 @@ impl TurnLedger {
         match event.hook_event_name.as_str() {
             "SessionStart" if session_changed => {}
             "SessionStart" if event.source.as_deref() != Some("compact") => {
+                let resting = self.rest().filter(|_| event.source.as_deref() != Some("clear"));
                 let session_id = std::mem::take(&mut self.session_id);
                 self.reset_for_session(&session_id);
+                self.resting = resting;
             }
             "SessionStart" => return,
             "UserPromptSubmit" => {
@@ -630,6 +667,7 @@ impl TurnLedger {
         self.queued_prompt = false;
         self.stop_review = StopReview::Clear;
         self.background_tasks = 0;
+        self.resting = None;
     }
 
     fn apply_git_metadata(&mut self, event: &HookEvent) {
@@ -803,6 +841,7 @@ impl TurnLedger {
         self.previous_prompt_id = None;
         self.stop_review = StopReview::Clear;
         self.background_tasks = 0;
+        self.resting = None;
     }
 
     fn close_turn(&mut self, state: TurnState) {

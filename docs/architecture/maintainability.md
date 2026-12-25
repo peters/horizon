@@ -303,7 +303,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `transcript.rs` reads bounded
   provider tails without retaining their content; `policy.rs` makes conservative
   restart decisions from explicit evidence. `store.rs` owns bounded, private,
-  atomic metadata writes and one-shot handoff claims. The UI's internal
+  atomic metadata writes and one-shot handoff claims. `store/marks.rs` owns the
+  file with what the person saw of a panel ([marks ADR](agent-marks.md)); the
+  attention worker is its only writer. The UI's internal
   `--agent-work-hook` command records events before initializing plugins or the
   GUI; the dedicated opt-in plugin is leased with the owning host. These
   primitives do not launch turns. `lifecycle.rs` attaches opted-in launch

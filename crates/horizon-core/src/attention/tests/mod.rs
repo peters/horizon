@@ -350,6 +350,7 @@ fn needs_you_cause_and_since_millis_track_hooks_title_claims_and_screen_fallback
 mod parallel_calls;
 mod real_recordings;
 mod reconcile;
+mod restart;
 
 #[test]
 fn a_waiting_title_alone_names_no_cause() {

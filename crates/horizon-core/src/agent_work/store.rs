@@ -1,3 +1,5 @@
+mod marks;
+
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -10,6 +12,8 @@ use crate::PanelKind;
 use crate::horizon_home::safe_local_id;
 
 use super::{HookEvent, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState};
+
+pub use self::marks::PanelMark;
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_RECORD_BYTES: u64 = 256 * 1024;
@@ -109,11 +113,13 @@ impl WorkStore {
         self.read_raw(panel_local_id)
     }
 
-    /// Remove the record and the health markers of a panel that left the board.
+    /// Remove the record, the mark and the health markers of a panel that left
+    /// the board.
     ///
     /// # Errors
     /// Rejects an invalid identity and reports a file that it cannot remove.
     pub fn forget(&self, panel_local_id: &str) -> io::Result<()> {
+        let forgotten_mark = self.forget_mark(panel_local_id);
         let _lock = self.lock(panel_local_id)?;
         let path = self.record_path(panel_local_id)?;
         let removed_record = match fs::remove_file(&path) {
@@ -135,7 +141,7 @@ impl WorkStore {
         if removed_health {
             sync_parent_directory(&health_dir)?;
         }
-        Ok(())
+        forgotten_mark
     }
 
     /// Bind evidence to a new launch before starting its provider process.
@@ -170,6 +176,16 @@ impl WorkStore {
                 && Some(record.ledger.session_id.as_str()) == session_id
                 && self.check_health(panel, &record.owner_token).is_ok()
         });
+        // The new launch shows how the last turn of its session ended. A failed
+        // hook vetoes continuation, not attention, so health does not matter.
+        let resting = previous
+            .as_ref()
+            .filter(|record| {
+                record.kind == kind
+                    && !record.ledger.session_id.is_empty()
+                    && Some(record.ledger.session_id.as_str()) == session_id
+            })
+            .and_then(|record| record.ledger.rest());
         let mut record = if keep { previous } else { None }.unwrap_or_else(|| StoredWork {
             version: SCHEMA_VERSION,
             panel_local_id: panel.to_owned(),
@@ -186,6 +202,7 @@ impl WorkStore {
         record.ledger = TurnLedger {
             session_id: session_id.unwrap_or("").to_owned(),
             generation,
+            resting,
             ..TurnLedger::default()
         };
         if let Some(parent) = health_path.parent() {
