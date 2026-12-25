@@ -707,6 +707,22 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   to unfinished turns across a proved redraw seam, so genuine repeated user
   prompts (even within the same minute), verbatim repeated agent paragraphs,
   and repeated identical tool runs stay intact.
+
+  When a tall menu such as `/config` closes, Claude Code draws its start screen
+  and the conversation again from the first message (`CONV-309`). A redrawn
+  banner is thus stronger proof than another redraw signal: also one turn
+  directly below it can replace its copy above it. The copy above must have the
+  same question. When that copy has no turn footer, its reply can stop at any
+  row, but each row that it has must be in the later reply. When it has a
+  footer, the two footers must have equal text. One local command echo without
+  a result can be between the copies. A turn with another reply or another
+  footer stays. The repaint can also start inside the banner. Notice rows with
+  a colored `▎ ` at column 0 are part of the start screen only directly below a
+  proved banner or a proved part of it.
+  Limit: when a person stops a reply, starts Claude Code again in the same panel
+  and sends the same question, the first copy goes away if the new reply starts
+  with all its text. The Terminal view keeps it.
+
   Clearing a screen can leave an entire previous reply in scrollback,
   including its empty input field. For a growing plain reply, require
   adjacent copies with identical controls, an inverse cursor in each empty
@@ -786,7 +802,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   conversation body, and shows a neutral **Agent menu** card with the menu
   title and an **Open terminal view** button. Free-text submit, the slash
   command popup, and the model control stay refused while the overlay is open,
-  while `Esc` and `Ctrl+C` (empty draft) close it. When the panel leaves a
+  while `Esc` and `Ctrl+C` (empty draft) close it. A menu with tabs, such as
+  `/config`, has no close hint while its search field or its tab bar has the
+  focus. Its footer then has the hints `to navigate` and `to switch tabs`, and
+  the reader accepts these two hints together in place of `Esc to close`
+  (`CONV-308`). The full-width rule above the menu and the position directly
+  below the command stay necessary. When the panel leaves a
   blocking state and returns to `WaitingForInput`, any state-blocking composer
   refusal clears automatically. While the Conversation view is active, Horizon
   hides the legacy terminal bottom prompt bar so no second reply bar shows.

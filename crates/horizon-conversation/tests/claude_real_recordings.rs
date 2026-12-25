@@ -81,6 +81,16 @@ fn on_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The baseline reader put the open `/config` menu into the person turn of its
+/// echo. This reader shows the menu as an agent menu, thus only the echo stays.
+fn without_config_menu(text: &str) -> &str {
+    if text.starts_with("/config Settings Status Config ") {
+        "/config"
+    } else {
+        text
+    }
+}
+
 fn is_sent_prompt(prompts: &[String], text: &str) -> bool {
     let is_reply_prompt = text.strip_prefix("Reply with only: ").is_some_and(|token| {
         !token.is_empty()
@@ -122,7 +132,7 @@ fn every_real_recording_shows_only_person_turns_that_main_shows() {
 
         let mut budget: BTreeMap<&str, usize> = BTreeMap::new();
         for text in &main {
-            *budget.entry(text.as_str()).or_default() += 1;
+            *budget.entry(without_config_menu(text)).or_default() += 1;
         }
         for text in &actual {
             match budget.get_mut(text.as_str()) {

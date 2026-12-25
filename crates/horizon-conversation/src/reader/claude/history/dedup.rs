@@ -25,6 +25,24 @@ use crate::reader::common::trim_spaces;
 use crate::reader::raw::{RawBlock, RawBlockContent};
 use crate::reader::stability::{TurnDedupKey, fnv64_str};
 
+/// The proved Ink redraw signal between two turns.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum RedrawSeam {
+    #[default]
+    None,
+    /// An orphaned local command result or a collapsed orphan tail.
+    ///
+    /// This signal alone never deletes a person turn. It only unlocks
+    /// continuation-boundary prefix matching on the cut-off final turn of a
+    /// multi-turn replay that independently satisfies `last_cut_off` or
+    /// `shared_status`.
+    Row,
+    /// A redrawn startup banner or its notices. Claude Code then prints the
+    /// conversation again from its first message, so the turn below can also
+    /// replace one copy above the banner.
+    Banner,
+}
+
 /// One parsed Claude turn (or standalone boundary/preamble block) with its
 /// optional completion status line (`✻ <Verb> for <dur> · done <clock>`).
 pub(crate) struct ClaudeTurn {
@@ -35,15 +53,8 @@ pub(crate) struct ClaudeTurn {
     /// Whether this entry is a hard boundary (`Divider` or `Question`) that
     /// never merges across.
     pub is_boundary: bool,
-    /// Whether an Ink redraw seam (proved orphaned local command result
-    /// followed by a proved person prompt, ANSI redrawn banner/notice cut-in,
-    /// or collapsed orphan tail) occurred immediately before this turn.
-    ///
-    /// A seam alone never deletes a person turn; it only unlocks
-    /// continuation-boundary prefix matching on the cut-off final turn of a
-    /// multi-turn replay that independently satisfies `last_cut_off` or
-    /// `shared_status`.
-    pub had_redraw_seam_before: bool,
+    /// The proved Ink redraw signal immediately before this turn.
+    pub redraw_seam_before: RedrawSeam,
     /// Whether `collapse_orphaned_tails` Case 2 proved and stripped an earlier
     /// turn's stolen suffix + completion footer from the end of this turn
     /// right before its clean replay.
@@ -74,7 +85,7 @@ impl ClaudeTurn {
             start_line,
             person_hash,
             status_hash,
-            had_redraw_seam_before: self.had_redraw_seam_before,
+            had_redraw_seam_before: self.redraw_seam_before > RedrawSeam::None,
         })
     }
 
@@ -189,8 +200,8 @@ pub(crate) fn dedup_claude_redraw_turns(mut turns: Vec<ClaudeTurn>) -> Vec<Claud
             changed = true;
             continue;
         }
-        if let Some(drop_idx) = find_single_turn_redraw(&turns) {
-            turns.remove(drop_idx);
+        if let Some(range) = find_single_turn_redraw(&turns) {
+            turns.drain(range);
             changed = true;
             continue;
         }
@@ -242,7 +253,7 @@ fn collapse_orphaned_tails(turns: &mut Vec<ClaudeTurn>) -> bool {
             };
             if matched {
                 turns.remove(i);
-                turns[i].had_redraw_seam_before = true;
+                turns[i].redraw_seam_before = turns[i].redraw_seam_before.max(RedrawSeam::Row);
                 changed = true;
                 continue;
             }
@@ -296,7 +307,7 @@ fn collapse_orphaned_tails(turns: &mut Vec<ClaudeTurn>) -> bool {
                 turns[i].blocks.truncate(new_len);
                 turns[i].status = None;
                 turns[i].had_orphan_suffix_stripped = true;
-                turns[i + 1].had_redraw_seam_before = true;
+                turns[i + 1].redraw_seam_before = turns[i + 1].redraw_seam_before.max(RedrawSeam::Row);
                 changed = true;
                 continue;
             }
@@ -359,7 +370,7 @@ fn find_multi_turn_replay(turns: &[ClaudeTurn]) -> Option<std::ops::Range<usize>
                 {
                     continue;
                 }
-                let seam_replay = next[0].had_redraw_seam_before || skip_orphan == 1;
+                let seam_replay = next[0].redraw_seam_before > RedrawSeam::None || skip_orphan == 1;
                 let allow_last_prefix = seam_replay && prev[len - 1].status.is_none();
                 let all_match = (0..len).all(|j| {
                     if prev[j].person_text() != next[j].person_text() {
@@ -397,10 +408,17 @@ fn find_multi_turn_replay(turns: &[ClaudeTurn]) -> Option<std::ops::Range<usize>
     None
 }
 
-fn find_single_turn_redraw(turns: &[ClaudeTurn]) -> Option<usize> {
+fn find_single_turn_redraw(turns: &[ClaudeTurn]) -> Option<std::ops::Range<usize>> {
     for i in 0..turns.len().saturating_sub(1) {
         let prev = &turns[i];
-        let next = &turns[i + 1];
+        let next_start = i + 1 + usize::from(is_orphan_bare_local_echo_turn(&turns[i + 1]));
+        let Some(next) = turns.get(next_start) else {
+            continue;
+        };
+        let after_banner = next.redraw_seam_before == RedrawSeam::Banner;
+        if next_start > i + 1 && !after_banner {
+            continue;
+        }
         if !prev.starts_with_person || !next.starts_with_person || prev.is_boundary || next.is_boundary {
             continue;
         }
@@ -409,7 +427,8 @@ fn find_single_turn_redraw(turns: &[ClaudeTurn]) -> Option<usize> {
         }
         let prev_sigs = prev.normalized_signatures();
         let next_sigs = next.normalized_signatures();
-        if !is_subset_or_equal(&prev_sigs, &next_sigs, false) {
+        let allow_prefix = after_banner && prev.status.is_none();
+        if !is_subset_or_equal(&prev_sigs, &next_sigs, allow_prefix) {
             continue;
         }
         let stale_prev_status = i > 0
@@ -421,11 +440,16 @@ fn find_single_turn_redraw(turns: &[ClaudeTurn]) -> Option<usize> {
             continue;
         }
         let cut_off = !prev.has_agent_block() && prev.status.is_none() && prev_sigs.len() < next_sigs.len();
-        let orphan_suffix_replay = prev.had_orphan_suffix_stripped
-            && prev.status.is_none()
-            && next.status.as_deref().is_some_and(is_completion_status);
-        if cut_off || stale_prev_status || orphan_suffix_replay {
-            return Some(i);
+        let finished = next.status.as_deref().is_some_and(is_completion_status);
+        let orphan_suffix_replay = prev.had_orphan_suffix_stripped && prev.status.is_none() && finished;
+        let banner_replay = after_banner
+            && if prev.status.is_none() {
+                finished || is_strict_subset(&prev_sigs, &next_sigs, true)
+            } else {
+                finished && prev.status == next.status
+            };
+        if cut_off || stale_prev_status || orphan_suffix_replay || banner_replay {
+            return Some(i..next_start);
         }
     }
     None

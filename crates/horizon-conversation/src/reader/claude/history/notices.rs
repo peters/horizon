@@ -173,7 +173,7 @@ pub(crate) fn claude_banner_notices_end(
         if is_notice_section_stop(plain, &terminal_slice[idx]) {
             break;
         }
-        if let Some(next_idx) = match_known_notice(plain_slice, terminal_slice, idx, body_end) {
+        if let Some(next_idx) = match_notice_after_banner(plain_slice, terminal_slice, idx, body_end) {
             idx = next_idx;
             last_notice_end = idx;
             continue;
@@ -325,13 +325,34 @@ pub(super) fn scan_known_notices_without_positions(
         if is_notice_section_stop(plain, &terminal_slice[idx]) {
             break;
         }
-        let Some(next_idx) = match_known_notice(plain_slice, terminal_slice, idx, body_end) else {
+        let Some(next_idx) = match_notice_after_banner(plain_slice, terminal_slice, idx, body_end) else {
             break;
         };
         idx = next_idx;
         last_matched = idx;
     }
     last_matched
+}
+
+/// A known notice, or a notice row behind a colored bar. Only a proved banner
+/// above it makes a colored bar a notice: a reply can also paint one.
+fn match_notice_after_banner(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+) -> Option<usize> {
+    if is_accent_bar_notice(&plain_slice[idx], &terminal_slice[idx]) {
+        return Some(idx + 1);
+    }
+    match_known_notice(plain_slice, terminal_slice, idx, body_end)
+}
+
+/// A start-screen notice row behind a bar in the logo color at column 0.
+fn is_accent_bar_notice(plain: &str, terminal_line: &TerminalLine) -> bool {
+    plain.starts_with("▎ ")
+        && run_at_byte(terminal_line, 0)
+            .is_some_and(|run| run.fg != TerminalColor::DefaultForeground && !is_muted_fg(run.fg, run.attributes))
 }
 
 fn is_ansi_proved_start_notice_entry(

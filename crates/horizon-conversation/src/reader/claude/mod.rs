@@ -54,7 +54,7 @@ use collapsed_row::{is_program_row_below_result, promote_collapsed_tool_row};
 pub(crate) use earlier_form::ends_earlier_form;
 use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
-    CompactedPathNote, dedup_claude_redraw_turns, preprocess_claude_history,
+    CompactedPathNote, RedrawSeam, dedup_claude_redraw_turns, preprocess_claude_history,
 };
 use input_box::{MAX_INPUT_BOX_SCAN_LINES, is_input_box_line, is_styled_unshaded_claude_live_draft};
 pub(crate) use input_box::{drop_input_box_end, input_box_span};
@@ -355,7 +355,7 @@ struct ClaudeParserState {
     latest_status_idx: Option<usize>,
     saw_marker: bool,
     compacted_path: CompactedPathNote,
-    pending_redraw_seam: bool,
+    pending_redraw_seam: RedrawSeam,
     active_is_bare_local_echo: bool,
     notice_span: notice_span::ClaudeNoticeSpan,
     upload_rows: UploadRows,
@@ -382,7 +382,7 @@ impl ClaudeParserState {
             latest_status_idx: None,
             saw_marker: false,
             compacted_path: CompactedPathNote::None,
-            pending_redraw_seam: false,
+            pending_redraw_seam: RedrawSeam::None,
             active_is_bare_local_echo: false,
             notice_span: notice_span::ClaudeNoticeSpan::default(),
             upload_rows: UploadRows::default(),
@@ -408,14 +408,14 @@ impl ClaudeParserState {
                         && matches!(block.content, RawBlockContent::Tool { .. }))
             });
         if starts_new_turn {
-            let had_redraw_seam_before = std::mem::take(&mut self.pending_redraw_seam);
+            let redraw_seam_before = std::mem::take(&mut self.pending_redraw_seam);
             let is_proved_bare_local_command_echo = is_person && std::mem::take(&mut self.active_is_bare_local_echo);
             self.turns.push(ClaudeTurn {
                 blocks: vec![block],
                 status: None,
                 starts_with_person: is_person,
                 is_boundary,
-                had_redraw_seam_before,
+                redraw_seam_before,
                 had_orphan_suffix_stripped: false,
                 is_proved_bare_local_command_echo,
             });
@@ -917,12 +917,12 @@ fn scan_claude_body_lines(
         let terminal_line = &terminal_slice[idx];
         let line_no = window_base.saturating_add(idx as u64);
         if ctx.prepass.is_orphaned_local_command_result(idx) {
-            state.pending_redraw_seam = true;
+            state.pending_redraw_seam = state.pending_redraw_seam.max(RedrawSeam::Row);
         }
         if ctx.prepass.is_redrawn_banner_start(idx) {
             state.flush();
             state.latest_status = None;
-            state.pending_redraw_seam = true;
+            state.pending_redraw_seam = RedrawSeam::Banner;
         }
         if ctx.prepass.fallback_compact_divider_idx == Some(idx) {
             state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
