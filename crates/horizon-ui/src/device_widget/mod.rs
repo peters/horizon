@@ -85,8 +85,13 @@ pub(crate) struct DeviceUiState {
     pointer_global: Option<egui::Pos2>,
     /// Sequence number of the last uploaded mirrored frame from `DeviceFrameSlot`.
     mirror_frame_seq: u64,
+    /// Cached synced mirror handle so `finish_frame` can release held inputs
+    /// when a mirrored panel is hidden, culled, or covered.
+    mirror_handle: Option<horizon_core::SyncDeviceMirrorHandle>,
     /// Pointer button mask currently held on a synced mirror panel.
     mirror_buttons: u8,
+    /// Last local pointer position sent to a synced mirror panel, for move dedup.
+    mirror_last_local: Option<egui::Pos2>,
     /// Last normalized pointer position sent to a synced mirror panel.
     mirror_last_norm: Option<[f32; 2]>,
     /// Accumulated wheel points awaiting whole scroll notches on a synced mirror.
@@ -183,6 +188,10 @@ impl DeviceUiState {
         self.rendered
     }
 
+    pub(crate) fn keyboard_captured(&self) -> bool {
+        self.captured
+    }
+
     pub(crate) fn sync_framebuffer_size(&self) -> Option<(u32, u32)> {
         let [width, height] = self.desktop.or(self.server.desktop_size)?;
         Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
@@ -225,6 +234,9 @@ impl DeviceUiState {
         // workspace, another panel fullscreen) cannot see a release, so let go
         // of everything now rather than leave a key or button held remotely.
         if !self.rendered {
+            if let Some(mirror) = self.mirror_handle.take() {
+                self.release_mirror_input(&mirror);
+            }
             self.release_input();
             self.upload_in_background(ctx);
         }

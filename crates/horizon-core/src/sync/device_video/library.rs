@@ -3,8 +3,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use bzip2::read::BzDecoder;
 use openh264::OpenH264API;
@@ -25,6 +25,126 @@ pub const MAX_ARCHIVE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_LIBRARY_BYTES: usize = 4 * 1024 * 1024;
 /// Global timeout for one vendor archive download.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// Maximum number of verified library entries retained in the process-wide metadata cache.
+const MAX_VERIFIED_LIBRARY_CACHE_ENTRIES: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct VerifiedLibraryStamp {
+    canonical_path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    expected_sha256: &'static str,
+}
+
+struct CachedLibraryEntry {
+    stamp: VerifiedLibraryStamp,
+    /// Keeps one verified `OpenH264API` handle resident while the file stamp matches so
+    /// closing the last encoder or decoder does not unload and re-relocate the shared library
+    /// on the next key frame or encoder restart.
+    resident_api: Option<OpenH264API>,
+}
+
+static VERIFIED_LIBRARY_CACHE: OnceLock<Mutex<Vec<CachedLibraryEntry>>> = OnceLock::new();
+
+fn verified_library_cache() -> &'static Mutex<Vec<CachedLibraryEntry>> {
+    VERIFIED_LIBRARY_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn inspect_library_stamp(
+    path: &Path,
+    entry: &PinnedOpenH264Library,
+) -> Result<VerifiedLibraryStamp, OpenH264LibraryError> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(OpenH264LibraryError::UnsafePath(path.to_path_buf()));
+    }
+    if meta.len() > MAX_LIBRARY_BYTES as u64 {
+        let _ = fs::remove_file(path);
+        return Err(OpenH264LibraryError::LibraryTooLarge {
+            limit: MAX_LIBRARY_BYTES,
+        });
+    }
+    let canonical_path = fs::canonicalize(path)?;
+    #[cfg(unix)]
+    let (dev, ino) = {
+        use std::os::unix::fs::MetadataExt as _;
+        (meta.dev(), meta.ino())
+    };
+    Ok(VerifiedLibraryStamp {
+        canonical_path,
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        #[cfg(unix)]
+        dev,
+        #[cfg(unix)]
+        ino,
+        expected_sha256: entry.library_sha256,
+    })
+}
+
+fn cache_has_verified_stamp(stamp: &VerifiedLibraryStamp) -> bool {
+    if stamp.modified.is_none() {
+        return false;
+    }
+    let guard = verified_library_cache().lock().unwrap_or_else(PoisonError::into_inner);
+    guard.iter().any(|item| item.stamp == *stamp)
+}
+
+fn record_verified_stamp(stamp: VerifiedLibraryStamp, resident_api: Option<OpenH264API>) {
+    if stamp.modified.is_none() {
+        return;
+    }
+    let mut guard = verified_library_cache().lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(existing) = guard
+        .iter_mut()
+        .find(|item| item.stamp.canonical_path == stamp.canonical_path)
+    {
+        if existing.stamp != stamp {
+            existing.stamp = stamp;
+            existing.resident_api = resident_api;
+        } else if existing.resident_api.is_none() && resident_api.is_some() {
+            existing.resident_api = resident_api;
+        }
+        return;
+    }
+    if guard.len() >= MAX_VERIFIED_LIBRARY_CACHE_ENTRIES {
+        guard.remove(0);
+    }
+    guard.push(CachedLibraryEntry { stamp, resident_api });
+}
+
+fn evict_verified_path(canonical_path: &Path) {
+    let mut guard = verified_library_cache().lock().unwrap_or_else(PoisonError::into_inner);
+    guard.retain(|item| item.stamp.canonical_path != canonical_path);
+}
+
+/// Verify `path` against `entry`, reusing a cached verification when the canonical path,
+/// file length, modification time, inode identity (Unix), and pinned digest are unchanged.
+///
+/// Returns `(stamp, cache_hit)`.
+fn verify_library_file_cached(
+    path: &Path,
+    entry: &PinnedOpenH264Library,
+) -> Result<(VerifiedLibraryStamp, bool), OpenH264LibraryError> {
+    let stamp = inspect_library_stamp(path, entry)?;
+    if cache_has_verified_stamp(&stamp) {
+        return Ok((stamp, true));
+    }
+    if let Err(err) = verify_library_file(path, entry) {
+        evict_verified_path(&stamp.canonical_path);
+        return Err(err);
+    }
+    // Re-inspect after reading to guard against an in-place change during hashing.
+    let verified_stamp = inspect_library_stamp(path, entry)?;
+    if verified_stamp == stamp {
+        record_verified_stamp(verified_stamp.clone(), None);
+    }
+    Ok((verified_stamp, false))
+}
 
 /// Pinned metadata and SHA-256 digests for one vendor prebuilt `OpenH264` library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,13 +314,33 @@ pub fn verify_library_file(path: &Path, entry: &PinnedOpenH264Library) -> Result
     Ok(())
 }
 
-/// Verify the file SHA-256 and open it through `openh264`'s safe `from_blob_path` loader.
+/// Verify the file SHA-256 (caching verification by canonical path and file metadata) and open
+/// it through `openh264`'s safe `from_blob_path` loader.
 ///
 /// # Errors
 /// Returns [`OpenH264LibraryError`] if verification fails (removing a mismatched file) or loading fails.
 pub fn load_verified_api(path: &Path, entry: &PinnedOpenH264Library) -> Result<OpenH264API, OpenH264LibraryError> {
-    verify_library_file(path, entry)?;
-    OpenH264API::from_blob_path(path).map_err(|err| OpenH264LibraryError::LoadFailed(err.to_string()))
+    let (stamp, cache_hit) = verify_library_file_cached(path, entry)?;
+    match OpenH264API::from_blob_path(path) {
+        Ok(api) => Ok(api),
+        Err(err) => {
+            evict_verified_path(&stamp.canonical_path);
+            if cache_hit {
+                // Guard against a same-length, same-mtime overwrite: re-verify so a mismatched
+                // file is still removed and reported as `LibraryHashMismatch`.
+                verify_library_file(path, entry)?;
+            }
+            Err(OpenH264LibraryError::LoadFailed(err.to_string()))
+        }
+    }
+}
+
+fn load_and_pin_verified_api(path: &Path, entry: &PinnedOpenH264Library) -> Result<(), OpenH264LibraryError> {
+    let api = load_verified_api(path, entry)?;
+    if let Ok(stamp) = inspect_library_stamp(path, entry) {
+        record_verified_stamp(stamp, Some(api));
+    }
+    Ok(())
 }
 
 /// Ensure the pinned library for the current target is present, verified, and loadable under `horizon_root`.
@@ -229,11 +369,8 @@ pub fn ensure_library_installed(
 ) -> Result<PathBuf, OpenH264LibraryError> {
     let dest = entry.install_path(horizon_root);
     if dest.exists() {
-        match verify_library_file(&dest, entry) {
-            Ok(()) => {
-                let _api = load_verified_api(&dest, entry)?;
-                return Ok(dest);
-            }
+        match load_and_pin_verified_api(&dest, entry) {
+            Ok(()) => return Ok(dest),
             Err(OpenH264LibraryError::LibraryHashMismatch { .. } | OpenH264LibraryError::LibraryTooLarge { .. }) => {
                 tracing::warn!(
                     path = %dest.display(),
@@ -245,7 +382,7 @@ pub fn ensure_library_installed(
     }
     let archive_bytes = fetch_pinned_archive(entry)?;
     install_verified_archive(horizon_root, entry, &archive_bytes)?;
-    let _api = load_verified_api(&dest, entry)?;
+    load_and_pin_verified_api(&dest, entry)?;
     Ok(dest)
 }
 
@@ -657,6 +794,63 @@ mod tests {
         let disabled = DeviceVideoLibraryManager::new(None, false, None);
         disabled.mark_failed("encoder stopped");
         assert_eq!(disabled.state(), DeviceVideoLibraryState::Disabled);
+    }
+
+    #[test]
+    fn cached_verification_hits_on_unchanged_file_and_invalidates_on_change_or_symlink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let payload = b"synthetic library payload for cached verification test";
+        let expected_sha: &'static str = Box::leak(sha256_hex(payload).into_boxed_str());
+        let other_sha: &'static str = Box::leak(sha256_hex(b"different payload").into_boxed_str());
+        let entry = PinnedOpenH264Library {
+            os: "linux",
+            arch: "x86_64",
+            version: "test",
+            file_name: "libcached-test.so",
+            archive_name: "libcached-test.so.bz2",
+            archive_sha256: expected_sha,
+            library_sha256: expected_sha,
+        };
+        let path = dir.path().join(entry.file_name);
+        fs::write(&path, payload).expect("write payload");
+
+        // First verification hashes the file and populates the cache.
+        let (stamp1, hit1) = verify_library_file_cached(&path, &entry).expect("first verify");
+        assert!(!hit1, "first verification must hash from disk");
+
+        // Second verification on the unchanged file reuses the cached verification.
+        let (stamp2, hit2) = verify_library_file_cached(&path, &entry).expect("second verify");
+        assert!(hit2, "unchanged file must hit verification cache");
+        assert_eq!(stamp1, stamp2);
+
+        // Changing expected SHA misses cache, detects mismatch, and deletes the file.
+        let wrong_entry = PinnedOpenH264Library {
+            library_sha256: other_sha,
+            ..entry
+        };
+        let err = verify_library_file_cached(&path, &wrong_entry).expect_err("different sha must fail");
+        assert!(matches!(err, OpenH264LibraryError::LibraryHashMismatch { .. }));
+        assert!(!path.exists(), "mismatched file must be deleted");
+
+        // Rewriting a modified file at the same path misses cache and fails verification.
+        fs::write(&path, b"tampered contents with different length").expect("write tampered");
+        let err = verify_library_file_cached(&path, &entry).expect_err("tampered file must fail");
+        assert!(matches!(err, OpenH264LibraryError::LibraryHashMismatch { .. }));
+        assert!(!path.exists(), "tampered file must be deleted");
+
+        // Symlinks are always refused even if the target was cached.
+        #[cfg(unix)]
+        {
+            let target = dir.path().join("target.so");
+            fs::write(&target, payload).expect("write target");
+            let (_, target_hit) = verify_library_file_cached(&target, &entry).expect("verify target");
+            assert!(!target_hit);
+            let link = dir.path().join("link.so");
+            std::os::unix::fs::symlink(&target, &link).expect("symlink");
+            let err = verify_library_file_cached(&link, &entry).expect_err("symlink must be refused");
+            assert!(matches!(err, OpenH264LibraryError::UnsafePath(_)));
+            evict_verified_path(&fs::canonicalize(&target).expect("canonical"));
+        }
     }
 
     #[test]

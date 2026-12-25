@@ -345,6 +345,7 @@ impl BrowserFrameExporter {
         now: Instant,
         budget: &mut EncodeBudgetController,
     ) -> Vec<BrowserFrame> {
+        let _ = budget.expire_idle(now);
         let h264_factory = self.active_h264_factory();
         let pass = BrowserExportPass {
             node_id,
@@ -435,6 +436,7 @@ impl BrowserFrameExporter {
             asked_fps,
             force_key_frame: force_key,
             h264_factory: h264_factory.filter(|_| use_h264),
+            now,
         };
         let encoded = self.encode_browser_payload(panel_id, &job, budget)?;
         let state = self.panels.get_mut(panel_id)?;
@@ -471,6 +473,7 @@ impl BrowserFrameExporter {
             asked_fps,
             force_key_frame,
             h264_factory,
+            now,
         } = *job;
         let state = self.panels.get_mut(panel_id)?;
         if let Some(factory) = h264_factory {
@@ -491,12 +494,13 @@ impl BrowserFrameExporter {
                 max_fps: asked_fps,
                 force_key_frame,
                 max_frame_bytes: MAX_BROWSER_FRAME_BYTES,
+                now,
             };
             let res = H264PanelStream::encode_bounded(&mut state.h264, factory, &mut self.next_stream_id, &request);
             return match res {
                 Ok(Some(out)) => {
                     if !out.encoder_initialized {
-                        budget.record_encode_cost(panel_id, out.encode_duration);
+                        budget.record_encode_cost_at(panel_id, out.encode_duration, now);
                     }
                     state.h264_failures = 0;
                     if out.key_frame {
@@ -556,6 +560,7 @@ struct BrowserEncodeJob<'a> {
     asked_fps: u32,
     force_key_frame: bool,
     h264_factory: Option<&'a dyn DeviceH264EncoderFactory>,
+    now: Instant,
 }
 
 /// One encoded payload with the fields that its `BrowserFrame` needs.

@@ -11,6 +11,7 @@ use super::{DeviceUiState, visible_image};
 use crate::theme;
 
 const MAX_SCROLL_NOTCHES_PER_FRAME: i32 = 8;
+const MIRROR_MOVE_DEDUP_PX: f32 = 0.5;
 const ROLE_VIEW_ONLY_REASON: &str = "View only: device role is View & approve";
 const REMOTE_VIEW_ONLY_REASON: &str = "View only: home device panel is read-only";
 
@@ -23,6 +24,7 @@ impl DeviceUiState {
         interactive: bool,
         pointer_interactive: bool,
     ) {
+        self.mirror_handle = Some(mirror.clone());
         if mirror.needs_waker() {
             let ctx = ui.ctx().clone();
             let viewport = ui.ctx().viewport_id();
@@ -194,7 +196,7 @@ impl DeviceUiState {
             }
             let status = if mirror.can_interact() {
                 if self.captured {
-                    "Keyboard captured; click outside the image to release"
+                    "Keyboard captured, Escape included; click outside the image to release"
                 } else {
                     "Interactive: click the image to type into it"
                 }
@@ -245,6 +247,51 @@ impl DeviceUiState {
         }
     }
 
+    fn flush_pending_mirror_move(
+        &mut self,
+        mirror: &SyncDeviceMirrorHandle,
+        pending: &mut Option<(egui::Pos2, [f32; 2], u8)>,
+    ) {
+        if let Some((local, [nx, ny], buttons)) = pending.take() {
+            self.mirror_last_local = Some(local);
+            self.mirror_last_norm = Some([nx, ny]);
+            let _ = mirror.send_pointer(nx, ny, buttons);
+        }
+    }
+
+    fn apply_mirror_pointer_button(
+        &mut self,
+        mirror: &SyncDeviceMirrorHandle,
+        rect: egui::Rect,
+        local: egui::Pos2,
+        inside_on_top: Option<[f32; 2]>,
+        button: egui::PointerButton,
+        pressed: bool,
+    ) {
+        let Some(bit) = button_bit(button) else {
+            return;
+        };
+        let start = pressed && inside_on_top.is_some();
+        if !(start || (!pressed && self.mirror_buttons & bit != 0)) {
+            return;
+        }
+        if pressed {
+            self.mirror_buttons |= bit;
+        } else {
+            self.mirror_buttons &= !bit;
+        }
+        let norm = if pressed {
+            inside_on_top
+        } else {
+            normalize_point(rect, local).or(self.mirror_last_norm)
+        };
+        if let Some([nx, ny]) = norm {
+            self.mirror_last_local = Some(local);
+            self.mirror_last_norm = Some([nx, ny]);
+            let _ = mirror.send_pointer(nx, ny, self.mirror_buttons);
+        }
+    }
+
     fn forward_mirror_pointer(
         &mut self,
         ui: &Ui,
@@ -283,50 +330,45 @@ impl DeviceUiState {
         if self.pointer_global.is_none() {
             self.pointer_global = ui.input(|input| input.pointer.latest_pos());
         }
+        let mut pending_move: Option<(egui::Pos2, [f32; 2], u8)> = None;
         for event in pointer_events {
             if let egui::Event::PointerMoved(pos) | egui::Event::PointerButton { pos, .. } = event {
                 self.pointer_global = Some(pos);
             }
             match event {
                 egui::Event::PointerMoved(pos) => {
-                    let inside = norm_visible(pos).filter(|_| on_top_at(pos));
-                    if let Some([nx, ny]) = inside {
-                        self.mirror_last_norm = Some([nx, ny]);
-                        let _ = mirror.send_pointer(nx, ny, self.mirror_buttons);
-                    } else if self.mirror_buttons != 0
-                        && let Some([nx, ny]) = normalize_point(response.rect, to_local(pos))
-                    {
-                        self.mirror_last_norm = Some([nx, ny]);
-                        let _ = mirror.send_pointer(nx, ny, self.mirror_buttons);
+                    let local = to_local(pos);
+                    let norm = ((visible_rect.contains(local) && on_top_at(pos)) || self.mirror_buttons != 0)
+                        .then(|| normalize_point(response.rect, local))
+                        .flatten();
+                    if let Some([nx, ny]) = norm {
+                        if self
+                            .mirror_last_local
+                            .is_none_or(|last| (last - local).length() >= MIRROR_MOVE_DEDUP_PX)
+                        {
+                            pending_move = Some((local, [nx, ny], self.mirror_buttons));
+                        } else {
+                            pending_move = None;
+                        }
                     }
                 }
                 egui::Event::PointerButton {
                     pos, button, pressed, ..
                 } => {
-                    let Some(bit) = button_bit(button) else {
-                        continue;
-                    };
-                    let inside = norm_visible(pos);
-                    let start = pressed && inside.is_some() && on_top_at(pos);
-                    if start || (!pressed && self.mirror_buttons & bit != 0) {
-                        if pressed {
-                            self.mirror_buttons |= bit;
-                        } else {
-                            self.mirror_buttons &= !bit;
-                        }
-                        let norm = if pressed {
-                            inside
-                        } else {
-                            normalize_point(response.rect, to_local(pos)).or(self.mirror_last_norm)
-                        };
-                        if let Some([nx, ny]) = norm {
-                            self.mirror_last_norm = Some([nx, ny]);
-                            let _ = mirror.send_pointer(nx, ny, self.mirror_buttons);
-                        }
-                    }
+                    self.flush_pending_mirror_move(mirror, &mut pending_move);
+                    self.apply_mirror_pointer_button(
+                        mirror,
+                        response.rect,
+                        to_local(pos),
+                        norm_visible(pos).filter(|_| on_top_at(pos)),
+                        button,
+                        pressed,
+                    );
                 }
                 egui::Event::PointerGone => {
+                    self.flush_pending_mirror_move(mirror, &mut pending_move);
                     self.pointer_global = None;
+                    self.mirror_last_local = None;
                     if self.mirror_buttons != 0 {
                         self.mirror_buttons = 0;
                         if let Some([nx, ny]) = self.mirror_last_norm {
@@ -335,6 +377,7 @@ impl DeviceUiState {
                     }
                 }
                 egui::Event::MouseWheel { unit, delta, .. } => {
+                    self.flush_pending_mirror_move(mirror, &mut pending_move);
                     let at = self.pointer_global.filter(|pos| on_top_at(*pos)).and_then(norm_visible);
                     if let Some([nx, ny]) = at {
                         self.mirror_last_norm = Some([nx, ny]);
@@ -347,6 +390,7 @@ impl DeviceUiState {
                 _ => {}
             }
         }
+        self.flush_pending_mirror_move(mirror, &mut pending_move);
         if let Some(latest) = ui.input(|input| input.pointer.latest_pos()) {
             self.pointer_global = Some(latest);
         }
@@ -424,7 +468,7 @@ impl DeviceUiState {
         }
     }
 
-    fn release_mirror_input(&mut self, mirror: &SyncDeviceMirrorHandle) {
+    pub(super) fn release_mirror_input(&mut self, mirror: &SyncDeviceMirrorHandle) {
         self.release_mirror_keys(mirror);
         if self.mirror_buttons != 0 {
             self.mirror_buttons = 0;
@@ -436,6 +480,7 @@ impl DeviceUiState {
         }
         self.captured = false;
         self.pointer_global = None;
+        self.mirror_last_local = None;
         self.mirror_scroll_rem = [0.0; 2];
         self.input = InputState::default();
     }
@@ -648,5 +693,167 @@ mod tests {
         let _ = run_mirror_pass(&ctx, &mut state, &device, raw());
         assert_eq!(state.mirror_frame_seq, 2);
         assert_eq!(state.texture.as_ref().map(TextureHandle::resolution), Some([16, 12]));
+    }
+
+    #[test]
+    fn mirror_pointer_coalesces_moves_per_frame_and_dedups_sub_half_pixel_jitter() {
+        let ctx = Context::default();
+        let (device, mirror) = DevicePanelState::synced_mirror(Some(&meta(false)), SyncDeviceRole::Full);
+        assert!(mirror.set_interactive(true));
+        let actions: Arc<Mutex<Vec<SyncDeviceAction>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&actions);
+        mirror.set_action_sink(Some(Arc::new(move |action| {
+            recorded.lock().unwrap().push(action);
+            true
+        })));
+        assert!(device.bridge().frame_slot().store_rgba(8, 8, vec![200u8; 8 * 8 * 4]));
+
+        let mut state = DeviceUiState::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 300.0));
+        // Seed layout & texture on frame 0.
+        let _ = run_mirror_pass(
+            &ctx,
+            &mut state,
+            &device,
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+        );
+        actions.lock().unwrap().clear();
+
+        // 20 PointerMoved events in one frame must coalesce to a single Pointer action at the final point.
+        let sweep: Vec<egui::Event> = (0u8..20)
+            .map(|i| egui::Event::PointerMoved(egui::pos2(60.0 + f32::from(i) * 4.0, 150.0)))
+            .collect();
+        let _ = run_mirror_pass(
+            &ctx,
+            &mut state,
+            &device,
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: sweep,
+                ..Default::default()
+            },
+        );
+        let sent = actions.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "20 moves in one frame must coalesce to 1: {sent:?}");
+        let Some(SyncDeviceActionKind::Pointer(first_ptr)) = &sent[0].action else {
+            panic!("expected Pointer action");
+        };
+        assert_eq!(first_ptr.button_mask, 0);
+
+        // Sub-0.5 px jitter on the next frame sends zero actions.
+        actions.lock().unwrap().clear();
+        let _ = run_mirror_pass(
+            &ctx,
+            &mut state,
+            &device,
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(egui::pos2(136.3, 150.0))],
+                ..Default::default()
+            },
+        );
+        assert!(actions.lock().unwrap().is_empty(), "sub-0.5 px move must be deduped");
+
+        // Cumulative motion past 0.5 px (136.6 - 136.0 = 0.6 px) forwards 1 action.
+        let _ = run_mirror_pass(
+            &ctx,
+            &mut state,
+            &device,
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(egui::pos2(136.6, 150.0))],
+                ..Default::default()
+            },
+        );
+        assert_eq!(actions.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn mirror_finish_frame_releases_held_keys_and_buttons_when_hidden() {
+        let ctx = Context::default();
+        let (device, mirror) = DevicePanelState::synced_mirror(Some(&meta(false)), SyncDeviceRole::Full);
+        assert!(mirror.set_interactive(true));
+        let actions: Arc<Mutex<Vec<SyncDeviceAction>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&actions);
+        mirror.set_action_sink(Some(Arc::new(move |action| {
+            recorded.lock().unwrap().push(action);
+            true
+        })));
+        assert!(device.bridge().frame_slot().store_rgba(8, 8, vec![200u8; 8 * 8 * 4]));
+
+        let mut state = DeviceUiState::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 300.0));
+        // Frame 1: seed texture so the image is rendered and clickable.
+        state.begin_frame();
+        let _ = run_mirror_pass(
+            &ctx,
+            &mut state,
+            &device,
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+        );
+        state.finish_frame(&ctx);
+
+        // Frame 2: press mouse button and hold a key on the mirror image while rendered.
+        state.begin_frame();
+        let _ = run_mirror_pass(
+            &ctx,
+            &mut state,
+            &device,
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(120.0, 180.0)),
+                    egui::Event::PointerButton {
+                        pos: egui::pos2(120.0, 180.0),
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: Some(egui::Key::Escape),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+        state.finish_frame(&ctx);
+        assert!(state.keyboard_captured());
+        assert_ne!(state.mirror_buttons, 0);
+
+        // Frame 3: panel is hidden/culled (show is NOT called) -> finish_frame must release both!
+        actions.lock().unwrap().clear();
+        state.begin_frame();
+        state.finish_frame(&ctx);
+        let released = actions.lock().unwrap().clone();
+        assert!(
+            released
+                .iter()
+                .any(|a| matches!(a.action, Some(SyncDeviceActionKind::Key(ref k)) if !k.down)),
+            "hidden mirror must release held keys: {released:?}"
+        );
+        assert!(
+            released
+                .iter()
+                .any(|a| matches!(a.action, Some(SyncDeviceActionKind::Pointer(ref p)) if p.button_mask == 0)),
+            "hidden mirror must release held pointer buttons: {released:?}"
+        );
+        assert!(!state.keyboard_captured());
+        assert_eq!(state.mirror_buttons, 0);
+
+        // Frame 4: staying hidden sends no duplicate release actions.
+        actions.lock().unwrap().clear();
+        state.begin_frame();
+        state.finish_frame(&ctx);
+        assert!(actions.lock().unwrap().is_empty());
     }
 }

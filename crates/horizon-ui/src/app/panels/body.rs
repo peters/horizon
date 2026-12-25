@@ -539,6 +539,13 @@ impl HorizonApp {
             .frame(egui::Frame::default().fill(theme::PANEL_BG()))
             .show(ui, |ui| {
                 let rect = ui.available_rect_before_wrap();
+                let rect_changed =
+                    self.panel_screen_rects.len() != 1 || self.panel_screen_rects.get(&panel_id).copied() != Some(rect);
+                self.panel_screen_rects.clear();
+                self.panel_screen_rects.insert(panel_id, rect);
+                if rect_changed && self.sync.has_subscriber() {
+                    ui.ctx().request_repaint();
+                }
                 let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
                 let layout = panel_content_layout(rect, insets);
                 let why_goal = self.prepare_panel_goal_and_why(

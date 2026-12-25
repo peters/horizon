@@ -8,8 +8,8 @@ use horizon_sync_protocol::{
     MIN_BROWSER_QUALITY, MIN_DEVICE_FRAMEBUFFER_HEIGHT, MIN_DEVICE_FRAMEBUFFER_WIDTH, MIN_DEVICE_QUALITY,
 };
 use openh264::encoder::{
-    BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, Profile, SpsPpsStrategy,
-    UsageType,
+    BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, Profile, QpRange,
+    SpsPpsStrategy, UsageType,
 };
 use openh264::formats::{RgbSliceU8, RgbaSliceU8, YUVBuffer};
 
@@ -21,6 +21,18 @@ pub const H264_KEY_FRAME_INTERVAL: u32 = 90;
 
 /// Minimum encoder target bitrate when stepping down for oversized frames (250 kbit/s).
 pub const MIN_H264_BITRATE_BPS: u32 = 250_000;
+
+/// Lower quantizer bound preventing near-lossless QP bloat on static screen regions.
+pub const H264_MIN_QP: u8 = 18;
+
+/// Upper quantizer bound preventing severe QP 39–51 blockiness on screen text.
+pub const H264_MAX_QP: u8 = 38;
+
+/// Number of encoded frames before a degraded post-oversized stream retries target parameters.
+pub const H264_FALLBACK_RECOVERY_FRAMES: u32 = 15;
+
+/// Elapsed time before a degraded post-oversized stream retries target parameters.
+pub const H264_FALLBACK_RECOVERY_DURATION: Duration = Duration::from_secs(2);
 
 /// Parameters for creating one per-panel H.264 encoder stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,7 +258,7 @@ fn scale_pixels_into<const BPP: usize>(
 }
 
 /// Downscale packed pixel buffers (`BPP` bytes per pixel) to `(dst_w, dst_h)` using
-/// nearest-neighbor sampling when dimensions differ, or borrow without copying when unchanged.
+/// 8-bit fixed-point bilinear filtering when dimensions differ, or borrow without copying when unchanged.
 #[cfg(test)]
 #[must_use]
 fn scale_pixels_for_h264<const BPP: usize>(src_dims: (u32, u32), pixels: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
@@ -260,7 +272,7 @@ fn scale_pixels_for_h264<const BPP: usize>(src_dims: (u32, u32), pixels: &[u8], 
     Cow::Owned(out)
 }
 
-/// Downscale RGB pixels to `(dst_w, dst_h)` using nearest-neighbor sampling when dimensions differ.
+/// Downscale RGB pixels to `(dst_w, dst_h)` using 8-bit fixed-point bilinear filtering when dimensions differ.
 #[cfg(test)]
 #[must_use]
 pub fn scale_rgb_for_h264(src_dims: (u32, u32), rgb: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
@@ -322,6 +334,7 @@ impl OpenH264DeviceEncoder {
             .profile(Profile::Baseline)
             .rate_control_mode(openh264::encoder::RateControlMode::Bitrate)
             .bitrate(BitRate::from_bps(params.target_bitrate_bps.max(MIN_H264_BITRATE_BPS)))
+            .qp(QpRange::new(H264_MIN_QP, H264_MAX_QP))
             .max_frame_rate(FrameRate::from_hz(max_fps_hz))
             .skip_frames(false)
             .adaptive_quantization(true)
@@ -443,6 +456,7 @@ pub(crate) struct H264FrameRequest<'a> {
     pub(crate) max_fps: u32,
     pub(crate) force_key_frame: bool,
     pub(crate) max_frame_bytes: usize,
+    pub(crate) now: Instant,
 }
 
 /// Stateful per-panel H.264 stream managing encoder lifetime, key frame cadence (at least every
@@ -454,6 +468,8 @@ pub(crate) struct H264PanelStream {
     requested: H264EncodeParams,
     /// The parameters of the encoder. They are smaller than `requested` after an oversized frame.
     params: H264EncodeParams,
+    /// Timestamp when this stream stepped down from `requested` after an oversized frame.
+    degraded_since: Option<Instant>,
     stream_id: u64,
     frames_since_key_frame: u32,
     scale_buf: Vec<u8>,
@@ -461,12 +477,70 @@ pub(crate) struct H264PanelStream {
     scale_x_dims: (u32, u32),
 }
 
+/// Build a graduated retry ladder for an oversized H.264 access unit:
+/// step bitrate down smoothly at full target dimensions before halving dimensions,
+/// preserve moderate bitrate on the first half-resolution retry, and fall back to
+/// quarter-resolution floor bitrate before dropping the frame.
+fn oversized_retry_plans(desired: H264EncodeParams, current_params: H264EncodeParams) -> Vec<H264EncodeParams> {
+    let half_w = ((desired.width / 2) & !1).max(2);
+    let half_h = ((desired.height / 2) & !1).max(2);
+    let quarter_w = ((desired.width / 4) & !1).max(2);
+    let quarter_h = ((desired.height / 4) & !1).max(2);
+    let bps_60 = u32::try_from((u64::from(desired.target_bitrate_bps) * 3) / 5)
+        .unwrap_or(u32::MAX)
+        .max(MIN_H264_BITRATE_BPS);
+    let bps_35 = u32::try_from((u64::from(desired.target_bitrate_bps) * 7) / 20)
+        .unwrap_or(u32::MAX)
+        .max(MIN_H264_BITRATE_BPS);
+    let bps_50 = (desired.target_bitrate_bps / 2).max(MIN_H264_BITRATE_BPS);
+    let candidates = [
+        H264EncodeParams {
+            target_bitrate_bps: bps_60,
+            ..desired
+        },
+        H264EncodeParams {
+            target_bitrate_bps: bps_35,
+            ..desired
+        },
+        H264EncodeParams {
+            target_bitrate_bps: MIN_H264_BITRATE_BPS,
+            ..desired
+        },
+        H264EncodeParams {
+            width: half_w,
+            height: half_h,
+            target_bitrate_bps: bps_50,
+            max_fps: desired.max_fps,
+        },
+        H264EncodeParams {
+            width: half_w,
+            height: half_h,
+            target_bitrate_bps: MIN_H264_BITRATE_BPS,
+            max_fps: desired.max_fps,
+        },
+        H264EncodeParams {
+            width: quarter_w,
+            height: quarter_h,
+            target_bitrate_bps: MIN_H264_BITRATE_BPS,
+            max_fps: desired.max_fps,
+        },
+    ];
+    let mut plans = Vec::with_capacity(candidates.len());
+    for plan in candidates {
+        if plan != desired && plan != current_params && !plans.contains(&plan) {
+            plans.push(plan);
+        }
+    }
+    plans
+}
+
 impl H264PanelStream {
     /// Encode one frame into a bounded Annex B H.264 access unit, creating or restarting the
     /// encoder as needed. Never returns a frame above `request.max_frame_bytes`.
     ///
-    /// A stream that had to shrink after an oversized frame stays small until its next periodic
-    /// key frame, then tries the requested parameters again.
+    /// A stream that stepped down after an oversized frame retries the requested target
+    /// parameters once [`H264_FALLBACK_RECOVERY_FRAMES`] frames have elapsed or
+    /// [`H264_FALLBACK_RECOVERY_DURATION`] has passed.
     pub(crate) fn encode_bounded(
         slot: &mut Option<Self>,
         factory: &dyn DeviceH264EncoderFactory,
@@ -484,12 +558,11 @@ impl H264PanelStream {
             target_bitrate_bps: request.target_bitrate_bps.max(MIN_H264_BITRATE_BPS),
             max_fps: request.max_fps.max(1),
         };
-        let needs_restart = slot.as_ref().is_none_or(|active| {
-            active.requested != desired
-                || (active.params != desired && active.frames_since_key_frame >= H264_KEY_FRAME_INTERVAL)
-        });
+        let needs_restart = slot
+            .as_ref()
+            .is_none_or(|active| active.requested != desired || active.should_recover_degraded(desired, request.now));
         if needs_restart {
-            *slot = Some(Self::start_new(factory, next_stream_id, desired, desired)?);
+            *slot = Some(Self::start_new(factory, next_stream_id, desired, desired, None)?);
         }
         let Some(active) = slot.as_mut() else {
             return Ok(None);
@@ -497,7 +570,8 @@ impl H264PanelStream {
         let must_key = request.force_key_frame
             || active.frames_since_key_frame == 0
             || active.frames_since_key_frame >= H264_KEY_FRAME_INTERVAL;
-        let (cur_w, cur_h) = (active.params.width, active.params.height);
+        let cur_params = active.params;
+        let (cur_w, cur_h) = (cur_params.width, cur_params.height);
         let encode_started = Instant::now();
         let frame = active.encode_scaled(request, (cur_w, cur_h), must_key)?;
         let encode_duration = encode_started.elapsed();
@@ -514,27 +588,8 @@ impl H264PanelStream {
             }));
         }
 
-        // Oversized frame: retry smaller (lower bitrate first, then downscale up to two steps).
-        let retry_plans = [
-            H264EncodeParams {
-                target_bitrate_bps: (desired.target_bitrate_bps / 2).max(MIN_H264_BITRATE_BPS),
-                ..desired
-            },
-            H264EncodeParams {
-                width: ((desired.width / 2) & !1).max(2),
-                height: ((desired.height / 2) & !1).max(2),
-                target_bitrate_bps: MIN_H264_BITRATE_BPS,
-                max_fps: desired.max_fps,
-            },
-            H264EncodeParams {
-                width: ((desired.width / 4) & !1).max(2),
-                height: ((desired.height / 4) & !1).max(2),
-                target_bitrate_bps: MIN_H264_BITRATE_BPS,
-                max_fps: desired.max_fps,
-            },
-        ];
-        for plan in retry_plans {
-            let mut candidate = Self::start_new(factory, next_stream_id, desired, plan)?;
+        for plan in oversized_retry_plans(desired, cur_params) {
+            let mut candidate = Self::start_new(factory, next_stream_id, desired, plan, Some(request.now))?;
             let retry_started = Instant::now();
             let retry_frame = candidate.encode_scaled(request, (plan.width, plan.height), true)?;
             let retry_duration = retry_started.elapsed();
@@ -556,6 +611,16 @@ impl H264PanelStream {
         // Drop the broken stream so the next tick starts cleanly; never emit an oversized frame.
         *slot = None;
         Ok(None)
+    }
+
+    fn should_recover_degraded(&self, desired: H264EncodeParams, now: Instant) -> bool {
+        if self.params == desired {
+            return false;
+        }
+        self.frames_since_key_frame >= H264_FALLBACK_RECOVERY_FRAMES
+            || self
+                .degraded_since
+                .is_some_and(|since| now.saturating_duration_since(since) >= H264_FALLBACK_RECOVERY_DURATION)
     }
 
     fn encode_scaled(
@@ -607,6 +672,7 @@ impl H264PanelStream {
         next_stream_id: &mut u64,
         requested: H264EncodeParams,
         params: H264EncodeParams,
+        degraded_since: Option<Instant>,
     ) -> Result<Self, DeviceVideoError> {
         let encoder = factory.create(params)?;
         *next_stream_id = next_stream_id.saturating_add(1).max(1);
@@ -614,6 +680,7 @@ impl H264PanelStream {
             encoder,
             requested,
             params,
+            degraded_since,
             stream_id: *next_stream_id,
             frames_since_key_frame: 0,
             scale_buf: Vec::new(),
@@ -811,6 +878,216 @@ mod tests {
             filtered.iter().all(|&b| (98..=102).contains(&b)),
             "bilinear downscale must blend alternating strokes rather than aliasing: {filtered:?}"
         );
+
+        // 2:1 RGBA downscale preserves alpha and blends adjacent pixels without dropping strokes.
+        let mut rgba_stripe = vec![0u8; 4 * 4 * 4];
+        for y in 0..4 {
+            for x in 0..4 {
+                let off = (y * 4 + x) * 4;
+                let v = if (x + y) % 2 == 0 { 240 } else { 0 };
+                rgba_stripe[off..off + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let rgba_scaled = scale_pixels_for_h264::<4>((4, 4), &rgba_stripe, (2, 2));
+        assert_eq!(rgba_scaled.len(), 2 * 2 * 4);
+        for px in rgba_scaled.as_chunks::<4>().0 {
+            assert!((118..=122).contains(&px[0]), "unexpected RGBA bilinear luma: {px:?}");
+            assert_eq!(px[3], 255, "opaque alpha must stay 255");
+        }
+    }
+
+    #[test]
+    fn oversized_retry_ladder_steps_bitrate_smoothly_before_halving_dimensions() {
+        let desired = H264EncodeParams {
+            width: 1_920,
+            height: 1_080,
+            target_bitrate_bps: 2_500_000,
+            max_fps: 30,
+        };
+        let plans = oversized_retry_plans(desired, desired);
+        assert_eq!(
+            plans,
+            vec![
+                H264EncodeParams {
+                    width: 1_920,
+                    height: 1_080,
+                    target_bitrate_bps: 1_500_000,
+                    max_fps: 30,
+                },
+                H264EncodeParams {
+                    width: 1_920,
+                    height: 1_080,
+                    target_bitrate_bps: 875_000,
+                    max_fps: 30,
+                },
+                H264EncodeParams {
+                    width: 1_920,
+                    height: 1_080,
+                    target_bitrate_bps: MIN_H264_BITRATE_BPS,
+                    max_fps: 30,
+                },
+                H264EncodeParams {
+                    width: 960,
+                    height: 540,
+                    target_bitrate_bps: 1_250_000,
+                    max_fps: 30,
+                },
+                H264EncodeParams {
+                    width: 960,
+                    height: 540,
+                    target_bitrate_bps: MIN_H264_BITRATE_BPS,
+                    max_fps: 30,
+                },
+                H264EncodeParams {
+                    width: 480,
+                    height: 270,
+                    target_bitrate_bps: MIN_H264_BITRATE_BPS,
+                    max_fps: 30,
+                },
+            ]
+        );
+    }
+
+    struct ControlledFactory {
+        recorded: std::sync::Arc<std::sync::Mutex<Vec<H264EncodeParams>>>,
+        oversized_full_res: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    struct ControlledEncoder {
+        params: H264EncodeParams,
+        oversized_full_res: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl DeviceH264EncoderFactory for ControlledFactory {
+        fn create(&self, params: H264EncodeParams) -> Result<Box<dyn DeviceH264Encoder>, DeviceVideoError> {
+            self.recorded.lock().expect("lock").push(params);
+            Ok(Box::new(ControlledEncoder {
+                params,
+                oversized_full_res: std::sync::Arc::clone(&self.oversized_full_res),
+            }))
+        }
+    }
+
+    impl DeviceH264Encoder for ControlledEncoder {
+        fn encode_rgba(
+            &mut self,
+            _rgba: &[u8],
+            _width: u32,
+            _height: u32,
+            force_key_frame: bool,
+        ) -> Result<EncodedH264Frame, DeviceVideoError> {
+            let too_big = self.oversized_full_res.load(std::sync::atomic::Ordering::Acquire) && self.params.width > 320;
+            let mut data = vec![0x00, 0x00, 0x00, 0x01, if force_key_frame { 0x65 } else { 0x41 }];
+            data.resize(if too_big { 2_048 } else { 64 }, 0x33);
+            Ok(EncodedH264Frame {
+                data,
+                key_frame: force_key_frame,
+            })
+        }
+    }
+
+    #[test]
+    fn degraded_stream_recovers_after_recovery_duration_or_frame_count() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        let rgba = vec![120u8; 640 * 360 * 4];
+        let req = |now: Instant| H264FrameRequest {
+            fb_dims: (640, 360),
+            pixels: &rgba,
+            layout: H264PixelLayout::Rgba,
+            bounds: (640, 360),
+            target_bitrate_bps: 2_500_000,
+            max_fps: 30,
+            force_key_frame: false,
+            max_frame_bytes: 512,
+            now,
+        };
+
+        // Case 1: time-based recovery after H264_FALLBACK_RECOVERY_DURATION (2 s) on a slow desktop.
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let oversized = Arc::new(AtomicBool::new(true));
+        let factory = ControlledFactory {
+            recorded: Arc::clone(&recorded),
+            oversized_full_res: Arc::clone(&oversized),
+        };
+        let mut slot = None;
+        let mut next_id = 0u64;
+        let t0 = Instant::now();
+        let f1 = H264PanelStream::encode_bounded(&mut slot, &factory, &mut next_id, &req(t0))
+            .expect("encode 1")
+            .expect("frame 1");
+        assert_eq!((f1.encoded_width, f1.encoded_height), (320, 180));
+        assert_eq!(
+            recorded.lock().expect("lock").last().expect("plan").target_bitrate_bps,
+            1_250_000
+        );
+
+        oversized.store(false, Ordering::Release);
+        let f2 = H264PanelStream::encode_bounded(&mut slot, &factory, &mut next_id, &req(t0 + Duration::from_secs(1)))
+            .expect("encode 2")
+            .expect("frame 2");
+        assert_eq!(
+            (f2.stream_id, f2.encoded_width, f2.encoded_height),
+            (f1.stream_id, 320, 180)
+        );
+
+        let f3 = H264PanelStream::encode_bounded(
+            &mut slot,
+            &factory,
+            &mut next_id,
+            &req(t0 + H264_FALLBACK_RECOVERY_DURATION),
+        )
+        .expect("encode 3")
+        .expect("frame 3");
+        assert_ne!(f3.stream_id, f1.stream_id);
+        assert!(f3.key_frame);
+        assert_eq!((f3.encoded_width, f3.encoded_height), (640, 360));
+        assert_eq!(
+            recorded.lock().expect("lock").last().expect("plan").target_bitrate_bps,
+            2_500_000
+        );
+
+        // Case 2: frame-count recovery after H264_FALLBACK_RECOVERY_FRAMES (15 frames) within < 2 s.
+        oversized.store(true, Ordering::Release);
+        let mut slot2 = None;
+        let first = H264PanelStream::encode_bounded(&mut slot2, &factory, &mut next_id, &req(t0))
+            .expect("encode")
+            .expect("frame");
+        assert_eq!((first.encoded_width, first.encoded_height), (320, 180));
+        oversized.store(false, Ordering::Release);
+        for i in 1..H264_FALLBACK_RECOVERY_FRAMES {
+            let out = H264PanelStream::encode_bounded(
+                &mut slot2,
+                &factory,
+                &mut next_id,
+                &req(t0 + Duration::from_millis(u64::from(i) * 33)),
+            )
+            .expect("delta")
+            .expect("frame");
+            assert_eq!(out.stream_id, first.stream_id);
+        }
+        let recovered = H264PanelStream::encode_bounded(
+            &mut slot2,
+            &factory,
+            &mut next_id,
+            &req(t0 + Duration::from_millis(u64::from(H264_FALLBACK_RECOVERY_FRAMES) * 33)),
+        )
+        .expect("recovered")
+        .expect("frame");
+        assert_ne!(recovered.stream_id, first.stream_id);
+        assert!(recovered.key_frame);
+        assert_eq!((recovered.encoded_width, recovered.encoded_height), (640, 360));
+    }
+
+    #[test]
+    fn qp_bounds_stay_within_h264_range_and_avoid_extremes() {
+        const {
+            assert!(H264_MIN_QP >= 12);
+            assert!(H264_MAX_QP <= 42);
+            assert!(H264_MIN_QP < H264_MAX_QP);
+        }
+        let _ = QpRange::new(H264_MIN_QP, H264_MAX_QP);
     }
 
     #[test]

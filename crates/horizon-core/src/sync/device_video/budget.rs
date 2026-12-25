@@ -1,11 +1,15 @@
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::config::DeviceMirrorConfig;
 
 /// Floor below which the shared encode budget never reduces a watched panel's frame rate
 /// (unless the watcher itself asked for fewer than 5 fps).
 pub const MIN_BUDGET_FPS: u32 = 5;
+
+/// Activity window after which a watched panel with no encoded frames stops reserving CPU
+/// budget so completely static/idle panels never throttle active ones.
+pub(crate) const PANEL_IDLE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Exponential moving average weight for new encode duration samples.
 const EMA_ALPHA: f64 = 0.25;
@@ -21,6 +25,7 @@ const RAISE_STEP: f64 = 0.10;
 struct PanelBudgetState {
     asked_fps: u32,
     ema_cost_us: Option<f64>,
+    last_encoded_at: Option<Instant>,
 }
 
 /// Deterministic CPU budget controller shared across all watched device and browser H.264 panels
@@ -70,6 +75,7 @@ impl EncodeBudgetController {
                 PanelBudgetState {
                     asked_fps,
                     ema_cost_us: None,
+                    last_encoded_at: None,
                 },
             );
         }
@@ -82,7 +88,33 @@ impl EncodeBudgetController {
         }
     }
 
-    pub(crate) fn record_encode_cost(&mut self, panel_id: &str, cost: Duration) {
+    /// Drop stale encode-cost reservations for panels that have not encoded a frame within
+    /// [`PANEL_IDLE_WINDOW`], returning `true` if any panel transitioned from active to idle.
+    pub(crate) fn expire_idle(&mut self, now: Instant) -> bool {
+        let changed = self.expire_idle_without_recompute(now);
+        if changed {
+            self.recompute_scale();
+        }
+        changed
+    }
+
+    fn expire_idle_without_recompute(&mut self, now: Instant) -> bool {
+        let mut expired = false;
+        for entry in self.panels.values_mut() {
+            if entry
+                .last_encoded_at
+                .is_some_and(|last| now.saturating_duration_since(last) >= PANEL_IDLE_WINDOW)
+            {
+                entry.ema_cost_us = None;
+                entry.last_encoded_at = None;
+                expired = true;
+            }
+        }
+        expired
+    }
+
+    pub(crate) fn record_encode_cost_at(&mut self, panel_id: &str, cost: Duration, now: Instant) {
+        self.expire_idle_without_recompute(now);
         #[allow(clippy::cast_precision_loss)]
         let sample_us = cost.as_micros() as f64;
         if let Some(entry) = self.panels.get_mut(panel_id) {
@@ -90,8 +122,14 @@ impl EncodeBudgetController {
                 Some(prev) => prev * (1.0 - EMA_ALPHA) + sample_us * EMA_ALPHA,
                 None => sample_us,
             });
+            entry.last_encoded_at = Some(now);
             self.recompute_scale();
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_encode_cost(&mut self, panel_id: &str, cost: Duration) {
+        self.record_encode_cost_at(panel_id, cost, Instant::now());
     }
 
     #[must_use]
@@ -200,5 +238,43 @@ mod tests {
         // p1 alone at 25ms * 30 = 750ms/s; at scale 0.666 active load is 500ms/s (<= 800ms/s),
         // so scale starts recovering immediately.
         assert!(ctrl.scale_factor() > 0.67);
+    }
+
+    #[test]
+    fn idle_panel_stops_reserving_budget_after_activity_window_and_recovers_when_resumed() {
+        let mut ctrl = EncodeBudgetController::new(100);
+        ctrl.set_panel_asked_fps("active", 30);
+        ctrl.set_panel_asked_fps("static", 30);
+        let t0 = Instant::now();
+        // Both active: 25 ms * 30 fps each = 1500 ms/s > 1000 ms/s -> 20 fps.
+        ctrl.record_encode_cost_at("active", Duration::from_millis(25), t0);
+        ctrl.record_encode_cost_at("static", Duration::from_millis(25), t0);
+        assert_eq!(ctrl.effective_fps(30), 20);
+
+        // Before 2 s elapses, "static" still counts against the budget.
+        ctrl.record_encode_cost_at("active", Duration::from_millis(25), t0 + Duration::from_millis(1_500));
+        assert_eq!(ctrl.effective_fps(30), 20);
+
+        // Once "static" has encoded nothing for PANEL_IDLE_WINDOW (2 s), its reservation expires
+        // and "active" (750 ms/s <= 1000 ms/s) recovers back to 30 fps.
+        for step in 0..5u64 {
+            let ts = t0 + PANEL_IDLE_WINDOW + Duration::from_millis(step * 40);
+            ctrl.record_encode_cost_at("active", Duration::from_millis(25), ts);
+        }
+        assert_eq!(ctrl.effective_fps(30), 30);
+
+        // If all panels go idle for PANEL_IDLE_WINDOW, expire_idle resets scale to 1.0 immediately.
+        for step in 0..10u64 {
+            ctrl.record_encode_cost_at(
+                "active",
+                Duration::from_millis(50),
+                t0 + Duration::from_secs(3) + Duration::from_millis(step * 40),
+            );
+        }
+        assert!(ctrl.effective_fps(30) < 30);
+        assert!(ctrl.expire_idle(t0 + Duration::from_secs(4) + PANEL_IDLE_WINDOW));
+        assert_eq!(ctrl.effective_fps(30), 30);
+        // Repeated idle checks without newly expired panels are a no-op.
+        assert!(!ctrl.expire_idle(t0 + Duration::from_secs(5) + PANEL_IDLE_WINDOW));
     }
 }

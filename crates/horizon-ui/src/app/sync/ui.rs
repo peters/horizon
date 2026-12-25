@@ -39,6 +39,10 @@ pub(super) struct DismissedMirrorRow {
 }
 
 impl SyncController {
+    pub(in crate::app) fn has_subscriber(&self) -> bool {
+        self.pub_sub.1.is_some()
+    }
+
     pub(super) fn dismissed_mirror_rows(&self) -> Vec<DismissedMirrorRow> {
         let mut rows = Vec::new();
         for (node_id, panel_id) in &self.dismissed {
@@ -117,6 +121,7 @@ pub(super) struct SyncDraft {
     pub subscribe_remote: bool,
     pub pairing_code: Zeroizing<String>,
     pub popover_view: SyncPopoverView,
+    pub(super) watch_pixels_per_point: f32,
 }
 
 impl Default for SyncDraft {
@@ -133,6 +138,7 @@ impl Default for SyncDraft {
             subscribe_remote,
             pairing_code,
             popover_view: SyncPopoverView::Auto,
+            watch_pixels_per_point: 1.0,
         }
     }
 }
@@ -155,6 +161,7 @@ impl SyncDraft {
             subscribe_remote: sc.subscribe_remote,
             pairing_code: Zeroizing::new(String::new()),
             popover_view: SyncPopoverView::Auto,
+            watch_pixels_per_point: 1.0,
         }
     }
 }
@@ -469,12 +476,14 @@ impl HorizonApp {
             self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);
             self.sync.advance_remote_tidy(&recs);
         }
+        self.sync.draft.watch_pixels_per_point = sanitize_watch_scale(ctx.pixels_per_point());
         self.sync_visible_and_paged_mirrors();
         changed
     }
 
     pub(in crate::app) fn sync_visible_and_paged_mirrors(&mut self) {
         let Some(sub) = &self.sync.pub_sub.1 else { return };
+        let watch_scale = sanitize_watch_scale(self.sync.draft.watch_pixels_per_point);
         let (mut vis_in, mut pages, mut next_br, mut next_dev, mut next_convo) = (
             Vec::with_capacity(self.sync.panels.len()),
             Vec::new(),
@@ -485,7 +494,7 @@ impl HorizonApp {
         let d_map = &self.detached_workspaces;
         for ((nid, pid), (id, fresh, paged)) in &mut self.sync.panels {
             let det_rect = d_map.values().find_map(|d| d.panel_screen_rects.get(id).copied());
-            let root_rect = self.panel_screen_rects.get(id).copied();
+            let root_rect = root_panel_watch_rect(&self.panel_screen_rects, self.fullscreen_panel, *id);
             let full = self.fullscreen_panel == Some(*id);
             let drawn =
                 self.board.panel(*id).is_some_and(|p| p.visible) && (full || root_rect.is_some() || det_rect.is_some());
@@ -523,7 +532,7 @@ impl HorizonApp {
                         }
                     } else if is_browser_mirror {
                         let focused = self.board.focused == Some(*id) || full;
-                        let (w, h) = quantized_watch_size(root_rect.or(det_rect), 1_920, 1_200);
+                        let (w, h) = quantized_watch_size(root_rect.or(det_rect), watch_scale, 1_920, 1_200);
                         let rates = self
                             .panel_render_caches
                             .browser_ui_state
@@ -543,7 +552,7 @@ impl HorizonApp {
                         });
                     } else if is_device_mirror {
                         let focused = self.board.focused == Some(*id) || full;
-                        let (w, h) = quantized_watch_size(root_rect.or(det_rect), 3_840, 2_160);
+                        let (w, h) = quantized_watch_size(root_rect.or(det_rect), watch_scale, 3_840, 2_160);
                         next_dev.push(horizon_core::sync::SyncDeviceWatchTarget {
                             node_id: nid.clone(),
                             panel_id: pid.clone(),
@@ -608,11 +617,161 @@ fn apply_sync_subscriptions(
     }
 }
 
-fn quantized_watch_size(rect: Option<Rect>, max_w: u32, max_h: u32) -> (u32, u32) {
+fn root_panel_watch_rect(
+    rects: &std::collections::HashMap<PanelId, Rect>,
+    fullscreen_panel: Option<PanelId>,
+    id: PanelId,
+) -> Option<Rect> {
+    fullscreen_panel
+        .is_none_or(|fs| fs == id)
+        .then(|| rects.get(&id).copied())
+        .flatten()
+}
+
+fn sanitize_watch_scale(pixels_per_point: f32) -> f32 {
+    if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
+        pixels_per_point.clamp(1.0, 4.0)
+    } else {
+        1.0
+    }
+}
+
+fn quantized_watch_size(rect: Option<Rect>, pixels_per_point: f32, max_w: u32, max_h: u32) -> (u32, u32) {
+    let scale = sanitize_watch_scale(pixels_per_point);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     rect.map_or((1_280, 720), |r| {
-        let rw = ((r.width().round() as u32).saturating_add(8) / 16) * 16;
-        let rh = ((r.height().round() as u32).saturating_add(8) / 16) * 16;
+        let width = if r.width().is_finite() {
+            (r.width() * scale).round().max(0.0) as u32
+        } else {
+            0
+        };
+        let height = if r.height().is_finite() {
+            (r.height() * scale).round().max(0.0) as u32
+        } else {
+            0
+        };
+        let rw = (width.saturating_add(8) / 16) * 16;
+        let rh = (height.saturating_add(8) / 16) * 16;
         (rw.clamp(160, max_w), rh.clamp(120, max_h))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_core::sync::{
+        SyncDevicePanelMeta, SyncDeviceRole, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
+    };
+    use horizon_core::{DevicePanelState, Panel, PanelContent, PanelId, PanelKind};
+
+    use super::*;
+    use crate::app::test_support::test_app;
+    use crate::test_egui::DiscardTextures;
+
+    #[test]
+    fn quantized_watch_size_scales_by_pixels_per_point_and_clamps_to_bounds() {
+        let rect = Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 496.0)));
+        assert_eq!(quantized_watch_size(rect, 1.0, 3_840, 2_160), (800, 496));
+        assert_eq!(quantized_watch_size(rect, 2.0, 3_840, 2_160), (1_600, 992));
+        assert_eq!(quantized_watch_size(rect, 1.5, 3_840, 2_160), (1_200, 752));
+
+        // Large HiDPI fullscreen clamps to protocol caps cleanly.
+        let large = Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(2_560.0, 1_440.0)));
+        assert_eq!(quantized_watch_size(large, 2.0, 3_840, 2_160), (3_840, 2_160));
+        assert_eq!(quantized_watch_size(large, 2.0, 1_920, 1_200), (1_920, 1_200));
+
+        // Invalid or non-positive scale falls back safely to 1.0.
+        assert_eq!(quantized_watch_size(rect, 0.0, 3_840, 2_160), (800, 496));
+        assert_eq!(quantized_watch_size(rect, f32::NAN, 3_840, 2_160), (800, 496));
+        assert_eq!(quantized_watch_size(None, 2.0, 3_840, 2_160), (1_280, 720));
+    }
+
+    #[test]
+    fn fullscreen_render_updates_panel_screen_rects_and_hidpi_device_watch_resolution() {
+        let (tmp, mut app) = test_app();
+        let sub_cfg = SyncSubscriberConfig::new(
+            "ws://127.0.0.1:9/sync",
+            SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef"),
+            tmp.path().join("hidpi-watch.db"),
+            "away-hidpi",
+            "Away",
+            SyncDeviceRole::Full,
+        );
+        app.sync.pub_sub.1 = Some(SyncSubscriber::start(sub_cfg).expect("sub"));
+
+        let ws_id = app.board.create_workspace_at("Lab", [0.0, 0.0]);
+        let (dev_fs, _mirror_fs) = DevicePanelState::synced_mirror(
+            Some(&SyncDevicePanelMeta {
+                framebuffer_width: 2_560,
+                framebuffer_height: 1_440,
+                connected: true,
+                desktop_name: "Desktop".into(),
+                view_only: false,
+            }),
+            SyncDeviceRole::Full,
+        );
+        let (dev_bg, _mirror_bg) = DevicePanelState::synced_mirror(None, SyncDeviceRole::Full);
+        let fs_id = PanelId(9_001);
+        let bg_id = PanelId(9_002);
+        app.board.panels.push(Panel::from_content(
+            fs_id,
+            ws_id,
+            PanelKind::Device,
+            PanelContent::Device(dev_fs),
+        ));
+        app.board.panels.push(Panel::from_content(
+            bg_id,
+            ws_id,
+            PanelKind::Device,
+            PanelContent::Device(dev_bg),
+        ));
+        app.board.workspace_mut(ws_id).expect("ws").add_panel(fs_id);
+        app.board.workspace_mut(ws_id).expect("ws").add_panel(bg_id);
+        app.sync
+            .panels
+            .insert(("home".into(), "dev-fs".into()), (fs_id, false, None));
+        app.sync
+            .panels
+            .insert(("home".into(), "dev-bg".into()), (bg_id, false, None));
+
+        // Seed stale small canvas rects before entering fullscreen.
+        app.panel_screen_rects
+            .insert(fs_id, Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 300.0)));
+        app.panel_screen_rects
+            .insert(bg_id, Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 300.0)));
+        app.fullscreen_panel = Some(fs_id);
+
+        let ctx = Context::default();
+        let mut raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1_280.0, 720.0))),
+            ..Default::default()
+        };
+        raw.viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(2.0);
+        let _ = ctx
+            .run_ui(raw, |ui| {
+                app.render_fullscreen_panel(ui, true);
+            })
+            .discard_textures();
+
+        // Fullscreen rendering must replace stale canvas rects with only the fullscreen panel's rect.
+        assert_eq!(app.panel_screen_rects.len(), 1);
+        let fs_rect = app.panel_screen_rects.get(&fs_id).copied().expect("fullscreen rect");
+        assert!((fs_rect.width() - 1_280.0).abs() < 1.0);
+        assert!((fs_rect.height() - 720.0).abs() < 1.0);
+
+        // With 2x HiDPI scale, the watch target must request native 2560x1440 (not 1280x720 or stale 400x300).
+        app.sync.draft.watch_pixels_per_point = sanitize_watch_scale(ctx.pixels_per_point());
+        app.sync_visible_and_paged_mirrors();
+        assert_eq!(app.sync.device_watches.len(), 1);
+        assert_eq!(app.sync.device_watches[0].panel_id, "dev-fs");
+        assert_eq!(
+            (
+                app.sync.device_watches[0].max_width,
+                app.sync.device_watches[0].max_height
+            ),
+            (2_560, 1_440)
+        );
+    }
 }

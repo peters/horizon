@@ -525,7 +525,12 @@ device falls back to a placeholder on an older hub and upgrades to a live mirror
 when the hub declares `device-frames-v1`. Away devices send quantized
 `DeviceWatch` targets only while the panel is visible (10 FPS / q75 focused,
 4 FPS / q55 unfocused, zero off-screen) and never consume terminal
-`SetSubscription` slots. The hub relays frames after the urgent messages, in turn
+`SetSubscription` slots. `render_fullscreen_panel` updates `panel_screen_rects`
+to contain only the fullscreen panel's screen rect (dropping stale background
+canvas rects), and `quantized_watch_size` multiplies logical panel dimensions by
+the viewport's `pixels_per_point` (clamped to `1.0..=4.0`) before 16-pixel
+quantization so HiDPI and fullscreen away mirrors request native resolution
+within protocol caps. The hub relays frames after the urgent messages, in turn
 with the other bulk data ([decision 28](#28-urgent-messages-before-bulk-data-sync-181)),
 with a bounded 32 MiB RAM-only cache and zero SQLite writes. Mirrored device
 panels open in **View only** mode by default; **Interact** is enabled only for a
@@ -535,7 +540,17 @@ on. The home's live VNC input dispatcher tracks the remote held pointer button
 mask so `DeviceInputCommand::Scroll` preserves held buttons instead of clearing
 them to `0`, and translates `\r`, `\n` (collapsing `\r\n`), `\t`, and `\x08` in
 `DeviceInputCommand::Text` to X11 Return, Tab, and BackSpace keysyms in sequence
-with printable characters.
+with printable characters. To avoid flooding the 64-slot subscriber outbox,
+mirrored pointer moves coalesce adjacent `PointerMoved` events to at most one
+move per frame (flushed before button, wheel, and pointer-leave events) with a
+`0.5` logical pixel distance dedup against the last sent position. When a
+mirrored device panel stops rendering (hidden, culled, collapsed, or covered),
+`DeviceUiState::finish_frame` also releases any held mirrored keys and pointer
+buttons via `release_mirror_input`. While a fullscreen `Device` panel (local or
+mirrored) has keyboard capture active (`keyboard_captured() == true`),
+`handle_fullscreen_toggle` does not intercept `Escape` to exit fullscreen so
+`Escape` reaches the remote desktop while clicking outside the image or pressing
+the explicit fullscreen toggle shortcut still exits.
 
 The capability `device-video-v1` extends the device frame path with an Annex B
 H.264 stream format (`DeviceFrameFormat::H264`, one access unit per
@@ -572,9 +587,17 @@ the library. `DeviceVideoLibraryManager` does no file or network work at start.
 On the first request it starts one worker thread, `horizon-openh264-fetch`. The
 worker uses the stored file in `<horizon_root>/codecs/openh264/`, or downloads
 the pinned archive over HTTPS from `ciscobinary.openh264.org`, checks the two
-digests, and writes the file with mode `0600` in a `0700` folder. Each load
-checks the digest again. The manager reports its state as `Disabled`, `Idle`,
-`Downloading`, `Ready`, `UnsupportedTarget` or `Failed`.
+digests, and writes the file with mode `0600` in a `0700` folder. A bounded
+process-wide verification cache keyed by canonical path, file length,
+modification time, Unix device/inode, and pinned SHA-256 avoids repeating
+Horizon's full-file hash when the verified binary is unchanged and keeps one
+verified `OpenH264API` handle resident so closing the last encoder or decoder
+does not unload and re-relocate the shared library on encoder restarts or
+decoder key frames. Any metadata change, symlink, or load error invalidates the
+cache entry and runs full SHA-256 verification (removing mismatched files);
+`openh264-sys2`'s safe `from_blob_path` loader remains the sole DSO entry point
+under `#![forbid(unsafe_code)]`. The manager reports its state as `Disabled`,
+`Idle`, `Downloading`, `Ready`, `UnsupportedTarget` or `Failed`.
 
 When `sync.device_mirror.video_codec` is `auto` (the default), the first watched
 device panel asks the manager for the library (`SYNC-102`, `SYNC-103`). While the
@@ -585,31 +608,41 @@ connects again one time, without backoff, so that its `Hello` advertises
 
 Each watched H.264 panel runs one single-thread, low-complexity (`Complexity::Low`),
 screen-content real-time, constrained baseline encoder with adaptive quantization
-enabled (`adaptive_quantization(true)`)
-(no B-frames) on even downscaled dimensions (no upscaling, bounded by
-`sync.device_mirror.max_height`, default `1080`) using a reusable per-stream
-fixed-point bilinear pixel scaler (`scale_pixels_into`) with zero per-frame scaling
-heap allocations. Watcher `quality` (`30` to `90`) maps
-piecewise linearly to target bitrate: `30` -> `500` kbit/s, `50` -> `1.0` Mbit/s,
-`55` -> `1.25` Mbit/s, `70` -> `2.0` Mbit/s, `75` -> `2.5` Mbit/s, `90` -> `4.0` Mbit/s.
-The exporter emits a forced key frame on stream start, on a rising `key_frame_epoch`,
-and at least every `90` frames, bumps `stream_id` on restart or encoded size change,
-and retries at lower bitrate or smaller dimensions (or drops the frame) so no frame
-exceeds `512 KiB`. Protocol FPS bounds allow `1` to `60` fps for H.264
-(`MAX_DEVICE_H264_FPS`) while keeping JPEG capped at `15` fps (`MAX_DEVICE_FPS`).
-`sync.device_mirror.max_fps` defaults to `30` (`1` to `60`), and
-`sync.device_mirror.encode_budget_percent` defaults to `50` (`25` to `400`, share of
-one CPU core for all device encoders together). `EncodeBudgetController` measures a
-moving average of steady-state encode time per panel (excluding one-time library
-load and encoder initialization spikes so the first frame does not throttle the
-stream), scales all watched panels down equally (never
-below `5` fps) when total load exceeds the budget, and holds the reduced scale steady
-until load falls below `80%` of the budget. The encoders run on the publisher
-thread, which also sends terminal output, so the default leaves half of that
-thread free. The encoder parameters use the frame rate that the watchers asked
-for, not the rate after the budget: a budget change does not start a new stream.
-A stream that had to shrink after an oversized frame stays small until its next
-periodic key frame, then tries the asked size again. After `3` encode failures
+enabled (`adaptive_quantization(true)`) and bounded quantizer range
+(`QpRange::new(18, 38)`) to avoid both near-lossless QP bloat on static regions
+and severe QP 39–51 blockiness on screen text (no B-frames), on even downscaled
+dimensions (no upscaling, bounded by `sync.device_mirror.max_height`, default
+`1080`) using a reusable per-stream fixed-point bilinear pixel scaler
+(`scale_pixels_into`) with zero per-frame scaling heap allocations. Watcher
+`quality` (`30` to `90`) maps piecewise linearly to target bitrate: `30` -> `500`
+kbit/s, `50` -> `1.0` Mbit/s, `55` -> `1.25` Mbit/s, `70` -> `2.0` Mbit/s,
+`75` -> `2.5` Mbit/s, `90` -> `4.0` Mbit/s. The exporter emits a forced key
+frame on stream start, on a rising `key_frame_epoch`, and at least every `90`
+frames, bumps `stream_id` on restart or encoded size change, and retries
+oversized frames (`> 512 KiB`) along a graduated ladder (stepping bitrate down
+to `60%`, `35%`, and `250` kbit/s at full target dimensions before halving
+dimensions at `50%` bitrate, then half-resolution floor, then quarter-resolution
+floor, or dropping the frame) so no frame exceeds `512 KiB`. Protocol FPS bounds
+allow `1` to `60` fps for H.264 (`MAX_DEVICE_H264_FPS`) while keeping JPEG
+capped at `15` fps (`MAX_DEVICE_FPS`). `sync.device_mirror.max_fps` defaults to
+`30` (`1` to `60`), and `sync.device_mirror.encode_budget_percent` defaults to
+`50` (`25` to `400`, share of one CPU core for all H.264 encoders together).
+`EncodeBudgetController` tracks only H.264 panels (JPEG device and browser
+panels are excluded from the H.264 CPU budget), measures a moving average of
+steady-state encode time per active panel (excluding one-time library load and
+encoder initialization spikes so the first frame does not throttle the stream),
+expires stale reservations for panels that have not encoded a frame within
+`2` seconds (`PANEL_IDLE_WINDOW`) so static panels stop throttling active ones,
+scales all active H.264 panels down equally (never below `5` fps) when total
+load exceeds the budget, and holds the reduced scale steady until load falls
+below `80%` of the budget. The encoders run on the publisher thread, which also
+sends terminal output, so the default leaves half of that thread free. The
+encoder parameters use the frame rate that the watchers asked for, not the rate
+after the budget: a budget change does not start a new stream. A stream that
+stepped down after an oversized frame retries its full target dimensions and
+bitrate after `15` frames or `2` seconds (`H264_FALLBACK_RECOVERY_FRAMES` /
+`H264_FALLBACK_RECOVERY_DURATION`) rather than remaining degraded for a full
+`90`-frame key-frame interval. After `3` encode failures
 in a row for one panel, the home stops H.264 and sends JPEG until it starts
 again. The publisher then connects again one time without `device-video-v1`,
 so that the hub asks for JPEG. The exporter keeps a frame schedule: a frame
@@ -5360,6 +5393,42 @@ Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync`,
   JPEG device panel clears `next_frame_due_in` to `None`; unsupported control
   characters in `DeviceInputCommand::Text` are skipped while `\r\n` collapses to
   a single Return keysym.
+
+### OpenH264 quality, encode budget idle expiration, and away mirror ergonomics
+
+Run `cargo nextest run -p horizon-core -- device_video`,
+`cargo nextest run -p horizon-core -- device`,
+`cargo nextest run -p horizon-ui -- device`, and
+`cargo nextest run -p horizon-ui -- app::sync`.
+
+- Normal cases: `qp_bounds_stay_within_h264_range_and_avoid_extremes` verifies
+  OpenH264 quantizer bounds (`18..=38`);
+  `oversized_retry_ladder_steps_bitrate_smoothly_before_halving_dimensions` and
+  `degraded_stream_recovers_after_recovery_duration_or_frame_count` verify the
+  graduated oversized-frame ladder and `15`-frame / `2` s recovery back to
+  target dimensions and bitrate;
+  `cached_verification_hits_on_unchanged_file_and_invalidates_on_change_or_symlink`
+  verifies cached SHA-256 verification and resident API pinning on unchanged
+  binaries; `idle_panel_stops_reserving_budget_after_activity_window_and_recovers_when_resumed`,
+  `jpeg_device_panel_is_excluded_from_h264_encode_budget`, and
+  `static_h264_device_panel_stops_throttling_active_panel_after_idle_window`
+  verify JPEG exclusion and `2` s idle reservation expiration in
+  `EncodeBudgetController`;
+  `mirror_pointer_coalesces_moves_per_frame_and_dedups_sub_half_pixel_jitter`,
+  `mirror_finish_frame_releases_held_keys_and_buttons_when_hidden`,
+  `quantized_watch_size_scales_by_pixels_per_point_and_clamps_to_bounds`,
+  `fullscreen_render_updates_panel_screen_rects_and_hidpi_device_watch_resolution`,
+  and `escape_does_not_exit_fullscreen_when_device_panel_captures_keyboard`
+  verify per-frame pointer move coalescing (`0.5` px dedup), input release on
+  hide, HiDPI fullscreen watch scaling, and fullscreen `Escape` keyboard
+  capture.
+- Failure and boundary cases: modified library bytes, changed metadata, or a
+  symlink invalidate the verification cache and delete mismatched files;
+  recording encode cost against an unregistered JPEG panel is ignored; frames
+  smaller than `0.5` logical pixels from the last sent pointer position are
+  deduplicated while clicks still flush the latest cursor position; uncaptured
+  fullscreen `Escape` and explicit fullscreen toggle shortcuts still exit
+  fullscreen.
 
 ### Mandatory verification for changes
 
