@@ -1169,6 +1169,7 @@ mod tests {
             file_working_dir: None,
             conversation_assets: crate::conversation_assets::PanelConversationAssetSource::disallowed(),
             title_permission: None,
+            prompt_menu: None,
             active_prompt: Some(SyncActivePrompt {
                 prompt_id: "prompt:p1:1".into(),
                 label: crate::SYNC_PROMPT_LABEL_QUESTION.into(),

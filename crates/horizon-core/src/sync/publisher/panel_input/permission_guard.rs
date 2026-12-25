@@ -26,5 +26,5 @@ pub(super) fn key(
         return None;
     }
     let kind = crate::sync::conversation::agent_kind_from_sync_panel(panel.summary.kind)?;
-    Some(live_permission_key(kind, terminal?, decision).map_err(str::to_owned))
+    Some(live_permission_key(kind, terminal?, panel.prompt_menu, decision).map_err(str::to_owned))
 }

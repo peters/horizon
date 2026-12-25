@@ -24,6 +24,12 @@ impl HorizonApp {
         }
         let panel = self.board.panel(id)?;
         let kind = agent_kind_for_panel(panel.kind)?;
-        Some(live_permission_key(kind, &panel.terminal()?.sync_handle(), decision))
+        let menu = self.attention.board().open_menu(&panel.local_id);
+        Some(live_permission_key(
+            kind,
+            &panel.terminal()?.sync_handle(),
+            menu,
+            decision,
+        ))
     }
 }

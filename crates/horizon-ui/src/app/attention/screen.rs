@@ -1,7 +1,8 @@
 //! What one panel shows now, given to the attention board.
 
 use horizon_core::{
-    AgentProcessLife, AgentStatus, AttentionBoard, Panel, PanelKind, TerminalStateObservation, derive_agent_state,
+    AgentProcessLife, AgentStatus, AttentionBoard, Panel, PanelKind, TerminalStateObservation, active_permission,
+    derive_agent_state,
 };
 
 /// Gives the title of a Claude Code panel to the board, in every state of the
@@ -43,5 +44,7 @@ pub(super) fn reconcile_panel_screen(
         title_working,
         interrupt_marker: panel.conversation().interrupt_marker(),
     };
-    states.reconcile_terminal_state(&panel.local_id, observation, now_millis)
+    let prompt = active_permission(Some(&doc));
+    let answered = states.observe_open_prompt(&panel.local_id, observation, prompt, now_millis);
+    states.reconcile_terminal_state(&panel.local_id, observation, now_millis) || answered
 }

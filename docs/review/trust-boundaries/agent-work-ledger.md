@@ -132,6 +132,18 @@ untrusted input.
   run a sub-agent when another call is open. The turn stays blocked until these
   calls end. Any other type, a late event and an event for another prompt
   change nothing.
+- **The live screen can end the wait of a permission request, and nothing
+  else.** No hook event tells that a person answered.
+  `AttentionBoard::observe_open_prompt`
+  (`crates/horizon-core/src/attention/open_prompt.rs`) shows `Working` only
+  after a settled read showed the menu of this request and later settled reads
+  showed work without a menu for 400 ms. A screen without the menu, an old screen
+  or a title that already turned at the menu changes nothing. The overlay does
+  not change the ledger, and the next hook event or a menu on the screen replaces
+  it. The terminal text is untrusted: a program that draws a false menu and then
+  false work can remove a notice, but it cannot send a key. `TurnLedger::requests`
+  counts the requests, so each one has its own prompt ID. The rule and its limits
+  are in [the ADR](../../architecture/permission-prompt-close.md).
 - **Codex automatic approval review reads bounded rollout metadata and falls
   back to blocking.** The Codex JSONL rollout file at `transcript_path` is
   agent-written and untrusted. In the hook process

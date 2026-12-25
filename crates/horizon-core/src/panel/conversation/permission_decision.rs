@@ -6,6 +6,8 @@
 //! prompt without exactly one such option gets no key, and the person chooses in the terminal. Neither does a tool of
 //! an MCP server or a web search: the notice beside the buttons does not show what the person would allow.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_controls};
 use horizon_conversation::{AgentKind, ConversationDocument, PermissionPrompt, PermissionPromptKind};
 
@@ -65,16 +67,34 @@ impl LiveAgentScreen {
         Self { document, state, field }
     }
 
-    fn permission_key(&self, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {
+    fn permission_key(&self, menu: Option<u64>, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {
         let prompt = match self.state {
             PanelAgentState::PermissionOpen(_) => active_permission(self.document.as_ref()),
             _ => None,
         };
-        permission_key(prompt.ok_or(PERMISSION_PROMPT_CLOSED)?, decision)
+        let shown = prompt.filter(|prompt| menu.is_none_or(|menu| menu == permission_menu(prompt)));
+        permission_key(shown.ok_or(PERMISSION_PROMPT_CLOSED)?, decision)
     }
 }
 
-/// Reads the live terminal of an agent and gives the key for `decision`.
+/// Tells two permission menus apart by what they ask. The width of the terminal changes only the line breaks, so
+/// they do not count.
+#[must_use]
+pub fn permission_menu(prompt: &PermissionPrompt) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    prompt.kind.hash(&mut hasher);
+    let code = prompt.code.as_ref().map(|code| code.text.as_str());
+    let fields = prompt.fields.iter().flat_map(|field| [&field.label, &field.value]);
+    let texts = [Some(prompt.title.as_str()), prompt.target.as_deref(), code];
+    for text in texts.into_iter().chain(fields.map(|text| Some(text.as_str()))) {
+        let text: Option<String> = text.map(|text| text.split_whitespace().collect());
+        text.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Reads the live terminal of an agent and gives the key for `decision`. `menu` is the [`permission_menu`] that the
+/// person answers, when the screen showed it before. Another menu gets no key.
 ///
 /// # Errors
 ///
@@ -82,9 +102,10 @@ impl LiveAgentScreen {
 pub fn live_permission_key(
     kind: AgentKind,
     terminal: &SyncTerminalHandle,
+    menu: Option<u64>,
     decision: PermissionDecision,
 ) -> Result<Vec<u8>, &'static str> {
-    LiveAgentScreen::read(kind, terminal).permission_key(decision)
+    LiveAgentScreen::read(kind, terminal).permission_key(menu, decision)
 }
 
 fn permission_key(prompt: &PermissionPrompt, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {

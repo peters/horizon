@@ -903,6 +903,49 @@ value of the panel.
 
    Result: The shared process of step 2 stops. The two default panels continue.
 
+### 6.15 A15: Permission prompt that the person answers
+
+1. Start the candidate on a workspace `Alpha` with one stand-in `Claude` panel
+   and a workspace `Beta` with one `Shell` panel. Click `Beta`.
+
+   Result: `Beta` is the active workspace.
+
+2. Send `UserPromptSubmit`, `PreToolUse` with tool name `Bash` and a tool ID, and
+   `PermissionRequest` with tool name `Bash`. Make the stand-in write the idle
+   title `\u{2733} Ready status check` and the screen
+   `crates/horizon-conversation/tests/fixtures/claude-2-1-355-command-60-columns.txt`.
+   Keep them for ten seconds.
+
+   Result: The row shows **Needs you** for the full ten seconds.
+
+3. Make the stand-in write a screen with a working row, and turn its title
+   between `\u{25D0} Ready status check` and `\u{25D1} Ready status check` each
+   second. Send no hook event.
+
+   Result: Within two seconds the row shows **Working**. The badge of `Alpha`
+   changes with it.
+
+4. Make the stand-in write the title and the screen of step 2 again. Send no hook
+   event.
+
+   Result: Within two seconds the row shows **Needs you**.
+
+5. Do step 3 again. Then send `PostToolUse` with the tool ID, and `Stop`.
+
+   Result: The row shows **Working**, and then **Done**.
+
+6. If a real `Claude` with default permission prompts is available, start a turn
+   that runs a `Bash` command of 20 seconds, and allow it in the terminal.
+
+   Result: The row shows **Needs you** while the prompt is open. It shows
+   **Working** within two seconds after the answer, while the command runs.
+
+7. With a paired away device, do step 2, and then step 3. Do not answer on the
+   away device.
+
+   Result: The permission notice shows on the away device in step 2, and goes
+   away in step 3.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -973,6 +1016,9 @@ value of the panel.
   a shared process that a different panel started, and after a restart of the
   home. The first turn in the second `Linked` panel changes no work record. A
   build without this change shows the fault in that step.
+- 6.15 keeps **Needs you** while nobody answers a permission prompt, shows
+  **Working** while the approved command runs, shows **Needs you** again for the
+  next prompt, and removes the notice on an away device without an answer there.
 
 ## 8. Cleanup
 

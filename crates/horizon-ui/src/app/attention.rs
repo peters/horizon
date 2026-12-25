@@ -689,7 +689,9 @@ impl HorizonApp {
             }
             let _ = panel.conversation_mut().poll();
             let title_working = title_shows_working_spinner(panel.kind, &panel.terminal_title);
-            if panel.kind.conversation_agent_kind().is_some() && !panel.conversation_is_settled() && !title_working {
+            // The title of a working agent changes all the time. Only an open permission needs the screen then.
+            let reads_screen = !title_working || self.attention.states.waits_for_permission(&panel.local_id);
+            if panel.kind.conversation_agent_kind().is_some() && !panel.conversation_is_settled() && reads_screen {
                 if (background_due || title_wait) && background_parses < available {
                     if !panel.conversation().has_repaint_hook() {
                         let hook = repaint_hook.get_or_insert_with(|| {
@@ -735,7 +737,9 @@ impl HorizonApp {
                     });
             ctx.request_repaint_after(remaining);
         }
-        if let Some(wait) = self.attention.states.early_stop_wait(now_millis) {
+        let states = &self.attention.states;
+        let waits = [states.early_stop_wait(now_millis), states.open_prompt_wait(now_millis)];
+        if let Some(wait) = waits.into_iter().flatten().min() {
             ctx.request_repaint_after(wait);
         }
         if let Some(worker) = &self.attention.worker
@@ -968,6 +972,8 @@ impl HorizonApp {
     }
 }
 
+#[cfg(test)]
+mod permission_tests;
 #[cfg(test)]
 mod restart_tests;
 #[cfg(test)]

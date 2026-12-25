@@ -321,6 +321,10 @@ pub struct TurnLedger {
     /// [`TurnState::Unknown`]; it is never evidence for a turn to continue.
     #[serde(default)]
     pub(super) resting: Option<RestingTurn>,
+    /// How many times an event asked the person, over all turns of this record.
+    /// It tells two requests of one wait apart and never goes down.
+    #[serde(default)]
+    pub(crate) requests: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -892,9 +896,11 @@ impl TurnLedger {
             // The permission step of a question tool is still a question.
             if *existing != BlockedCause::Question {
                 *existing = cause;
+                self.requests = self.requests.saturating_add(1);
             }
         } else {
             self.pending_causes.push((id.clone(), cause));
+            self.requests = self.requests.saturating_add(1);
         }
         if let Some((_, existing)) = self.pending_kinds.iter_mut().find(|(pending, _)| pending == &id) {
             if matches!(*existing, BlockedKind::PermissionRequest | BlockedKind::TerminalPrompt) {

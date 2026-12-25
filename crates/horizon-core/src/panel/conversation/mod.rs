@@ -376,7 +376,7 @@ pub use model_switch_wait::{
 pub use paging::{
     HistoryGenerationChange, HistoryGenerationChangeReason, HistoryView, HistoryViewKey, PageRequestStatus,
 };
-pub use permission_decision::{PermissionDecision, live_permission_key, permission_keys_are_known};
+pub use permission_decision::{PermissionDecision, live_permission_key, permission_keys_are_known, permission_menu};
 pub use reading_position::{ReadingPosition, ReadingTarget};
 pub use scroll_tracker::{ConversationScrollTracker, TrackerTransition};
 #[cfg(test)]
