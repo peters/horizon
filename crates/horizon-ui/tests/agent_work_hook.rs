@@ -7,27 +7,63 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use horizon_core::PanelKind;
-use horizon_core::agent_work::{TurnState, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore};
+use horizon_core::agent_work::{
+    TurnState, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WORK_SESSION_ENV, WorkStore,
+};
 
 fn run_hook(root: &Path, panel: &str, owner: &str, kind: &str, stdin_bytes: &[u8]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_horizon"))
+    let hook = Command::new(env!("CARGO_BIN_EXE_horizon"));
+    // This test is the agent program, so its session is the one of the panel.
+    run_hook_command(hook, root, panel, owner, kind, Some(&own_session()), stdin_bytes)
+}
+
+fn own_session() -> String {
+    let session = rustix::process::getsid(None).expect("session of this test");
+    session.as_raw_nonzero().to_string()
+}
+
+/// A background process in its own session without a terminal that runs the
+/// hook, as the shared process of Codex does.
+fn background_process() -> Command {
+    let mut command = Command::new("perl");
+    command
+        .args([
+            "-MPOSIX=setsid",
+            "-e",
+            "setsid() > 0 or exit 9; system(@ARGV); exit($? >> 8);",
+        ])
+        .arg(env!("CARGO_BIN_EXE_horizon"));
+    command
+}
+
+fn run_hook_command(
+    mut command: Command,
+    root: &Path,
+    panel: &str,
+    owner: &str,
+    kind: &str,
+    session: Option<&str>,
+    stdin_bytes: &[u8],
+) -> Output {
+    let mut child = command
         .arg("--agent-work-hook")
         .env_clear()
         .env(WORK_ROOT_ENV, root)
         .env(WORK_PANEL_ENV, panel)
         .env(WORK_OWNER_ENV, owner)
         .env(WORK_KIND_ENV, kind)
+        .envs(session.map(|session| (WORK_SESSION_ENV, session)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn horizon --agent-work-hook");
-    child
-        .stdin
-        .take()
-        .expect("stdin pipe")
-        .write_all(stdin_bytes)
-        .expect("write hook stdin");
+    // A hook that drops its event does not read it, so the pipe can be closed.
+    let written = child.stdin.take().expect("stdin pipe").write_all(stdin_bytes);
+    assert!(
+        written.is_ok() || written.is_err_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe),
+        "write hook stdin"
+    );
     child.wait_with_output().expect("wait for hook")
 }
 
@@ -110,6 +146,91 @@ fn hook_entry_point_accepts_new_session_and_refuses_foreign_session_quietly() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "{}");
     assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn a_shared_codex_process_reports_for_no_panel() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let root = temp.path();
+    let store = WorkStore::new(root);
+    // Two panels in one folder, both with their current owner value.
+    let panels = [("panel-1", "owner-1", "s1"), ("panel-2", "owner-2", "s2")];
+    let event = |session: &str, name: &str| {
+        let rollout = root.join(format!("{session}.jsonl"));
+        write_rollout(&rollout, session, "cli");
+        json_bytes(&serde_json::json!({
+            "session_id": session, "turn_id": "t1", "hook_event_name": name, "source": "startup",
+            "cwd": root, "transcript_path": rollout,
+        }))
+    };
+    for (panel, owner, session) in panels {
+        store
+            .register_owner(panel, PanelKind::Codex, owner, None, root)
+            .expect("register");
+        for name in ["SessionStart", "UserPromptSubmit"] {
+            let out = run_hook(root, panel, owner, "codex", &event(session, name));
+            assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        }
+    }
+    let ledgers = || panels.map(|(panel, ..)| format!("{:?}", store.read(panel).expect("healthy").expect("record")));
+    let before = ledgers();
+    assert!(before[0].contains("\"s1\"") && before[1].contains("\"s2\""));
+
+    // The background process has the environment of the first panel, and runs
+    // the hooks of both conversations.
+    let own = own_session();
+    for named in [Some(own.as_str()), Some(""), None] {
+        for session in ["s1", "s2"] {
+            let stop = event(session, "Stop");
+            let out = run_hook_command(background_process(), root, "panel-1", "owner-1", "codex", named, &stop);
+            assert_eq!(out.status.code(), Some(0), "Codex must see no error: {out:?}");
+            assert_eq!(out.stdout, b"");
+            let line = String::from_utf8_lossy(&out.stderr);
+            assert!(line.lines().count() == 1 && line.contains("dropped an event"), "{line}");
+            assert!(!line.contains("owner-1"), "{line}");
+            assert_eq!(ledgers(), before, "{named:?} {session}");
+        }
+    }
+
+    // Each Codex program that runs its own hooks reports for its panel.
+    for (panel, owner, session) in panels {
+        assert!(
+            run_hook(root, panel, owner, "codex", &event(session, "Stop"))
+                .status
+                .success()
+        );
+    }
+    for (panel, _, session) in panels {
+        let ledger = store.read(panel).expect("healthy").expect("record").ledger;
+        assert_eq!(ledger.session_id, session);
+        assert_ne!(ledger.state, TurnState::Working);
+    }
+}
+
+#[test]
+fn the_session_of_the_agent_program_matters_only_for_codex() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let root = temp.path();
+    let store = WorkStore::new(root);
+    store
+        .register_owner("panel-claude", PanelKind::Claude, "owner-1", Some("s1"), root)
+        .expect("register");
+    let start = json_bytes(&serde_json::json!({
+        "session_id": "s1", "hook_event_name": "SessionStart", "source": "startup", "cwd": root,
+        "transcript_path": root.join("s1.jsonl"),
+    }));
+    let out = run_hook_command(
+        background_process(),
+        root,
+        "panel-claude",
+        "owner-1",
+        "claude",
+        None,
+        &start,
+    );
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let ledger = store.read("panel-claude").expect("healthy").expect("record").ledger;
+    assert_eq!(ledger.session_id, "s1");
 }
 
 #[test]

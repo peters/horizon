@@ -53,6 +53,14 @@ untrusted input.
 - **One panel cannot write another panel.** `HORIZON_WORK_PANEL` and
   `HORIZON_WORK_OWNER` come from the launch environment, and `valid_id` restricts
   identifiers to 1–128 ASCII alphanumeric, `-`, or `_` bytes.
+- **A shared Codex process reports for no panel.** A Codex background process
+  runs hooks with the environment of the program that started it. Before
+  `WorkStore::begin_hook`, `codex_hook_is_from_its_panel`
+  (`crates/horizon-core/src/agent_work/codex_session.rs`) compares the session
+  ID of the parent process with `HORIZON_WORK_SESSION`. Without a value, the
+  parent must have a controlling terminal. An event that fails the check
+  changes no file and gives exit code `0`. The check adds to the owner value
+  and does not replace it (see [the ADR](../../architecture/codex-hook-owner.md)).
 - **Inputs and records are bounded.** Lifecycle JSON is capped at 1 MiB.
   One Codex `PostToolUse` result for `view_image` may also carry one inline
   picture. `HookInput::read_bytes` bounds the extra bytes by the base64

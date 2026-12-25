@@ -253,6 +253,7 @@ is `runtime/agent-plugins/<encoded host>` in the Horizon home.
 | `HORIZON_BROWSER_HOST_INSTANCE=<host>` | Each agent, and the tool server that it starts | The next Horizon takes the same identity, so it answers the tools of the program. |
 | `HORIZON_BROWSER_ACTOR` | Each agent | It names the panel, and it does not change. |
 | `HORIZON_WORK_ROOT`, `HORIZON_WORK_PANEL`, `HORIZON_WORK_OWNER`, `HORIZON_WORK_KIND` | Claude and pi, when the panel continues its work | They name the home, the panel and the owner in the work ledger of the home. They do not change, and an attach writes no new owner. |
+| `HORIZON_WORK_SESSION` | Codex | It names the login shell of the panel, which the holder keeps. It does not change. See [the ADR](codex-hook-owner.md). |
 | `HORIZON_WORK_EXECUTABLE` | The same panels | The path of the program file of Horizon. It is correct while that file is on the disk. |
 | `HORIZON_EXECUTABLE`, and `HORIZON_BROWSER_MCP_EXECUTABLE` of Grok | Each agent | On Linux it is `/proc/<pid>/exe` of the Horizon that ended, which names no file. On macOS it is the path of the program file. |
 | `-c mcp_servers.horizon-browser.command=...` | Codex | The same value as `HORIZON_EXECUTABLE`. The tool server that Codex started continues. Codex cannot start it again on Linux. |

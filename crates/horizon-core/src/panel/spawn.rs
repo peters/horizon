@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use uuid::Uuid;
 
-use crate::agent_auto_mode::{AutoModeStart, CheckedModeArgs};
+use crate::agent_auto_mode::{AutoModeStart, codex_daemon};
 use crate::agents::{AgentStatus, CODEX_INLINE_SCREEN_ARG};
 use crate::error::Result;
 use crate::horizon_home::HorizonHome;
@@ -615,7 +615,14 @@ fn resolve_agent_launch_command(
     }
 
     let checked_mode = checked_mode.and_then(|mode| mode.for_launch(&launch_args));
-    wrap_in_login_shell(&program, checked_mode, &launch_args)
+    let shell = default_shell();
+    let checked_words = if codex_daemon::runs_without(kind, &program, &launch_args) {
+        codex_daemon::shell_words(&shell, checked_mode)
+    } else {
+        checked_mode.and_then(|mode| mode.shell_words(&shell))
+    };
+    let joined = launch_line(&program, checked_words, &launch_args);
+    (shell, vec!["-ic".to_string(), joined])
 }
 
 pub fn current_unix_millis() -> i64 {
@@ -681,17 +688,11 @@ fn resolve_session_binding(
     (session_binding, should_resume_binding)
 }
 
-fn wrap_in_login_shell(program: &str, checked_mode: Option<CheckedModeArgs>, args: &[String]) -> (String, Vec<String>) {
-    let shell = default_shell();
-    let joined = launch_line(&shell, program, checked_mode, args);
-    (shell, vec!["-ic".to_string(), joined])
-}
-
 /// The command line of an agent launch: the program word, the checked words
-/// of its automatic mode when `shell` can read them, and the arguments.
-fn launch_line(shell: &str, program: &str, checked_mode: Option<CheckedModeArgs>, args: &[String]) -> String {
+/// that its shell reads, and the arguments.
+fn launch_line(program: &str, checked_words: Option<String>, args: &[String]) -> String {
     std::iter::once(shell_escape(program))
-        .chain(checked_mode.and_then(|mode| mode.shell_words(shell)))
+        .chain(checked_words)
         .chain(args.iter().map(|argument| shell_escape(argument)))
         .collect::<Vec<_>>()
         .join(" ")

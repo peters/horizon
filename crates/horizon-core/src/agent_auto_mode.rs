@@ -6,6 +6,8 @@
 //! from [`AutoModeStart::of`]: a launch on this computer and a launch in a
 //! `tmux` session on a machine use the same rule.
 
+pub(crate) mod codex_daemon;
+
 use std::path::Path;
 
 use crate::agents::agent_definition;
@@ -189,6 +191,12 @@ pub(crate) struct CheckedModeArgs {
     own_choice: Option<&'static str>,
 }
 
+/// Whether `shell` is known to read the checked words of a launch.
+pub(crate) fn reads_checked_words(shell: &str) -> bool {
+    let name = Path::new(shell).file_name().and_then(|name| name.to_str());
+    matches!(name, Some("bash" | "zsh" | "sh" | "dash" | "ksh"))
+}
+
 impl AutoModeStart {
     /// The arguments with which `kind` starts from `command` and `args`.
     ///
@@ -263,14 +271,17 @@ impl CheckedModeArgs {
     /// arguments of the command line stay as they were. The shell splits its
     /// output into the arguments of the mode.
     pub(crate) fn shell_words(&self, shell: &str) -> Option<String> {
-        let name = Path::new(shell).file_name()?.to_str()?;
+        reads_checked_words(shell).then(|| format!("$({} && {})", self.help_names_mode(), self.print_command()))
+    }
+
+    /// The shell command that prints the arguments of the mode, unless the
+    /// configuration of the program names its reviewer.
+    fn print_command(&self) -> String {
         let print = format!("printf %s \"{}\"", self.args.join(" "));
-        let print = match self.own_choice {
+        match self.own_choice {
             Some(own_choice) => format!("{{ {own_choice} || {print}; }}"),
             None => print,
-        };
-        matches!(name, "bash" | "zsh" | "sh" | "dash" | "ksh")
-            .then(|| format!("$({} && {print})", self.help_names_mode()))
+        }
     }
 
     /// The command that starts the program with `quoted_args` in a `tmux`
@@ -309,14 +320,19 @@ impl CheckedModeArgs {
 }
 
 /// The program word of a launch of the default program of `kind` in a test,
-/// with the checked words of its mode when the shell of the test reads them.
+/// with the checked words of a new conversation when the shell of the test
+/// reads them.
 #[cfg(test)]
 pub(crate) fn program_words_for_test(kind: PanelKind) -> String {
     let program = agent_definition(kind).map_or("", |definition| definition.default_command);
-    AutoModeStart::of(kind, None, &[])
-        .checked
-        .and_then(|mode| mode.shell_words(&crate::panel::default_shell()))
-        .map_or_else(|| program.to_string(), |words| format!("{program} {words}"))
+    let shell = crate::panel::default_shell();
+    let mode = AutoModeStart::of(kind, None, &[]).checked;
+    let words = if kind == PanelKind::Codex {
+        codex_daemon::shell_words(&shell, mode)
+    } else {
+        mode.and_then(|mode| mode.shell_words(&shell))
+    };
+    words.map_or_else(|| program.to_string(), |words| format!("{program} {words}"))
 }
 
 #[cfg(test)]

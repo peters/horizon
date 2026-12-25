@@ -78,14 +78,36 @@ pub(crate) fn unix_start_time(pid: u32, bound: Duration) -> Option<String> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn linux_start_time(pid: u32) -> Option<u64> {
+    linux_stat_number(pid, 19)
+}
+
+/// The number at `index` of `/proc/<pid>/stat`, counted after the program name.
+#[cfg(target_os = "linux")]
+fn linux_stat_number(pid: u32, index: usize) -> Option<u64> {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()?
         .rsplit_once(')')?
         .1
         .split_whitespace()
-        .nth(19)?
+        .nth(index)?
         .parse()
         .ok()
+}
+
+/// Whether `pid` has a controlling terminal, or `None` when this computer
+/// cannot tell.
+#[must_use]
+pub(crate) fn has_controlling_terminal(pid: u32) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        linux_stat_number(pid, 4).map(|terminal| terminal != 0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let stdout = run_ps(&["-p", &pid.to_string(), "-o", "tty="], START_TIME_BOUND)?;
+        let terminal = std::str::from_utf8(&stdout).ok()?.trim();
+        (!terminal.is_empty()).then(|| !terminal.starts_with(['?', '-']))
+    }
 }
 
 /// The boot time of this computer in seconds after the Unix epoch, from

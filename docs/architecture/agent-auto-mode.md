@@ -167,6 +167,10 @@ On the home, the command line holds a command substitution:
 codex $(codex --help 2>/dev/null </dev/null | grep -F -e "--approve-for-me" >/dev/null && { grep -q -s -E -e "^[[:space:]]*approvals_reviewer[[:space:]]*=" "${CODEX_HOME:-$HOME/.codex}/config.toml" .codex/config.toml || printf %s "--approve-for-me"; }) --no-alt-screen
 ```
 
+For an interactive Codex launch on the home, one `--help` result also selects
+`--no-daemon`, see [the ADR](codex-hook-owner.md). A launch that resumes or
+forks a conversation then reads `--help` too, but only for `--no-daemon`.
+
 On a machine, `sh` reads the check, because the login shell there is not known:
 
 ```sh

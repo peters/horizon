@@ -2,6 +2,7 @@
 //! Reading a conversation is not permission to start another turn.
 
 mod brief;
+mod codex_session;
 mod command;
 mod context_use;
 mod discovery;
@@ -25,6 +26,7 @@ pub(crate) use startup::{RestoreBudget, WorkContinuation, append_seed, configure
 
 pub use crate::runtime_state::live_claude_session_ids_for_horizon_root;
 pub use brief::{AgentBrief, MAX_BRIEF_HEAD_BYTES, MAX_BRIEF_HEAD_LINE_BYTES, MAX_BRIEF_HEAD_LINES};
+pub use codex_session::codex_hook_is_from_its_panel;
 pub use context_use::{AgentContextUse, MAX_CONTEXT_TOKENS};
 pub use lifecycle::{
     ReconciledPanelSession, ResolvedSessionFacts, SessionFactsCache, WatchedAgentPanel, WatchedAgentPoll,
@@ -59,17 +61,21 @@ pub const WORK_OWNER_ENV: &str = "HORIZON_WORK_OWNER";
 pub const WORK_KIND_ENV: &str = "HORIZON_WORK_KIND";
 pub const WORK_EXECUTABLE_ENV: &str = "HORIZON_WORK_EXECUTABLE";
 pub const WORK_RESTORED_SESSION_ENV: &str = "HORIZON_WORK_RESTORED_SESSION";
+/// The terminal session of a Codex panel. The shell of the launch writes it,
+/// because Horizon does not know the number before the shell runs.
+pub const WORK_SESSION_ENV: &str = "HORIZON_WORK_SESSION";
 pub const HOOK_COMMAND: &str = "\"${HORIZON_WORK_EXECUTABLE}\" --agent-work-hook";
 pub const HOOK_SHELL: &str = "bash";
 /// The Pi extension of the work plugin, relative to the plugin folder.
 pub const PI_EXTENSION_FILE: &str = "pi/horizon-work.ts";
-pub(crate) const WORK_ENV_KEYS: [&str; 6] = [
+pub(crate) const WORK_ENV_KEYS: [&str; 7] = [
     WORK_ROOT_ENV,
     WORK_PANEL_ENV,
     WORK_OWNER_ENV,
     WORK_KIND_ENV,
     WORK_EXECUTABLE_ENV,
     WORK_RESTORED_SESSION_ENV,
+    WORK_SESSION_ENV,
 ];
 
 #[cfg(all(test, unix))]

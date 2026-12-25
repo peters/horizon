@@ -810,6 +810,40 @@ and that these marks stay after a restart.
 
    Result: Its file in `agent-work/marks` is gone.
 
+### 6.15 A15: Codex panels and the shared background process
+
+Use a Codex version whose `--help` text names `--no-daemon`.
+
+1. In a terminal outside Horizon, type `codex app-server daemon start`.
+
+   Result: The daemon of Codex runs.
+
+2. Open two `Codex` panels in one folder in `Alpha`. Click `Beta`.
+
+   Result: The two panels start.
+
+3. Send a turn of approximately 30 seconds in the first `Codex` panel only.
+
+   Result: Only the first panel shows **Working**, and then **Done**. The work
+   record of the second panel does not change.
+
+4. Do step 3 again with the second `Codex` panel.
+
+   Result: Only the second panel shows **Working**, and then **Done**.
+
+5. Restart the Horizon home and keep the panels. Do steps 3 and 4 again.
+
+   Result: The results are the same.
+
+6. Make a preset with a custom command that is a link with the name `my-codex`
+   to the Codex program. Open a panel from the preset and send one turn.
+
+   Result: The work records of the two `Codex` panels do not change.
+
+7. In the terminal of step 1, type `codex app-server daemon stop`.
+
+   Result: The daemon stops. The two `Codex` panels continue.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -876,6 +910,8 @@ and that these marks stay after a restart.
 - 6.14 keeps the state, the order of the times, the name, what the operator saw
   and **Mark as unread** over a restart of the candidate and of the agent
   program, and starts with a damaged mark file.
+- 6.15 gives each `Codex` event to the panel that made it, or to no panel, with
+  a running daemon and after a restart of the home.
 
 ## 8. Cleanup
 
