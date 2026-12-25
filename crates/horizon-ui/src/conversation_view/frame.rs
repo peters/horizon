@@ -75,6 +75,8 @@ impl ConversationView {
     ///
     /// A press that ended the wait for older history took the thumb at the top of the
     /// bar, but the text is at the loaded top. This drag moves the text from there.
+    /// The press itself does not move the text up, also when a page arrives in its frame.
+    /// A press lower on the bar goes to that place.
     pub(super) fn correct_offset_of_held_thumb(&mut self, ui: &Ui, pass: &mut ScrollViewportPassOutput) -> bool {
         let held_bar = self
             .last_scroll_area_id
@@ -86,9 +88,11 @@ impl ConversationView {
         };
         let (pressed, delta) = ui.input(|input| (input.pointer.any_pressed(), input.pointer.delta()));
         if self.virtual_list.bar_ended_wait {
-            if !pressed {
-                pass.actual_scroll_y = pass.painted_y + delta.y * pass.actual_content_height / bar.rect.height();
-            }
+            pass.actual_scroll_y = if pressed {
+                pass.actual_scroll_y.max(pass.painted_y)
+            } else {
+                pass.painted_y + delta.y * pass.actual_content_height / bar.rect.height()
+            };
             pass.actual_scroll_y = pass.actual_scroll_y.max(self.virtual_list.top_reserve_height());
             return true;
         }

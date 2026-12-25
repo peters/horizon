@@ -29,8 +29,12 @@ pub(super) struct SteppedFrame {
 }
 
 pub(super) fn make_long_doc(block_count: u64, revision: u64) -> ConversationDocument {
+    make_doc_of(1..=block_count, revision)
+}
+
+pub(super) fn make_doc_of(blocks: std::ops::RangeInclusive<u64>, revision: u64) -> ConversationDocument {
     let mut builder = ConversationDocumentBuilder::new(revision).has_conversation_form(true);
-    for i in 1..=block_count {
+    for i in blocks {
         let body = if i % 2 == 1 {
             BlockBody::Person(vec![Node::Paragraph(vec![plain(&format!(
                 "Inspect tide-pool station {i:03} calibration log."

@@ -9,7 +9,7 @@ use egui::{
 use horizon_conversation::ConversationDocument;
 
 use super::nav_keys::PageScrollDirection;
-use super::scroll_anim_tests::{make_long_doc, step_frame};
+use super::scroll_anim_tests::{make_doc_of, make_long_doc, step_frame};
 use super::scrollbar_estimate::HistoryExtentInput;
 use super::tests::test_ctx;
 use super::{ConversationView, ConversationViewOptions, ScrollToBlock};
@@ -17,6 +17,8 @@ use crate::test_egui::with_theme;
 use crate::theme::ResolvedTheme;
 
 const SIZE: Vec2 = Vec2::new(760.0, 420.0);
+const FIRST_LOADED_BLOCK: u64 = 91;
+const LAST_BLOCK: u64 = 270;
 
 struct Fixture {
     ctx: Context,
@@ -38,7 +40,7 @@ impl Fixture {
         let mut fixture = Self {
             ctx: test_ctx(),
             clock: 1.0,
-            doc: make_long_doc(180, 1),
+            doc: make_doc_of(FIRST_LOADED_BLOCK..=LAST_BLOCK, 1),
             options: ConversationViewOptions {
                 history,
                 history_paging_supported,
@@ -99,12 +101,17 @@ impl Fixture {
         }
     }
 
-    /// Press the thumb of the scroll bar, which is at the top of the bar in the wait.
-    fn take_thumb(&mut self) -> (Rect, Pos2) {
+    /// Move the pointer to the thumb of the scroll bar, which is at the top of the bar in the wait.
+    fn point_at_thumb(&mut self) -> (Rect, Pos2) {
         let id = self.view.last_scroll_area_id_for_test().expect("scroll area");
         let bar = self.ctx.read_response(id.with(1usize)).expect("scroll bar").rect;
         let pos = pos2(bar.center().x, bar.top() + 6.0);
         let _ = self.frame(vec![Event::PointerMoved(pos)]);
+        (bar, pos)
+    }
+
+    fn take_thumb(&mut self) -> (Rect, Pos2) {
+        let (bar, pos) = self.point_at_thumb();
         self.button(pos, true);
         (bar, pos)
     }
@@ -112,6 +119,19 @@ impl Fixture {
     fn older_page(&mut self) {
         self.options.history.unloaded_older_rows -= 400;
         self.options.history.history_generation += 1;
+    }
+
+    /// A page with text above the loaded text. The next frame shows it.
+    fn older_page_with_text(&mut self) {
+        self.doc = make_long_doc(LAST_BLOCK, 2);
+        self.options.history.loaded_rows += 400;
+        self.older_page();
+    }
+
+    /// The height of the content from the top of the view to the end. A page above the
+    /// view does not change it when the text on the screen stays in its place.
+    fn above_the_end(&self) -> f32 {
+        self.view.last_layout().actual_content_height - self.view.scroll_offset_y()
     }
 
     /// The distance that the view is below the top of the loaded text. A negative
@@ -341,6 +361,64 @@ fn a_click_low_on_the_bar_ends_the_wait_and_goes_to_that_place() {
     let expected = fixture.below_the_loaded_top();
     assert!(expected > rect.height(), "{expected} points below the loaded top");
     fixture.assert_rests_below_the_loaded_top(expected, "a click on the bar");
+}
+
+#[test]
+fn a_page_in_the_frame_of_the_press_on_the_thumb_does_not_move_the_text() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let mut without_page = Fixture::waiting();
+    let _ = without_page.take_thumb();
+    let expected = without_page.above_the_end();
+
+    let mut fixture = Fixture::waiting();
+    let (bar, pos) = fixture.point_at_thumb();
+    let loaded = fixture.view.last_layout().actual_content_height - fixture.view.top_reserve_height();
+    fixture.older_page_with_text();
+    fixture.button(pos, true);
+    assert!(!fixture.waits(), "the thumb must end the wait");
+    let page = fixture.view.last_layout().actual_content_height - fixture.view.top_reserve_height() - loaded;
+    assert!(page > bar.height(), "a page of {page} points");
+    // The gap to the page above the text can be smaller than the padding at the loaded top.
+    let first = fixture.above_the_end();
+    let gap = fixture
+        .view
+        .place_hold
+        .metrics()
+        .expect("a painted view")
+        .scroll_pad_top;
+    assert!(
+        (expected - gap - 1.0..=expected + 1.0).contains(&first),
+        "the page moved the text by {}",
+        first - expected
+    );
+    for frame in 0..4 {
+        fixture.frames(1);
+        let moved = fixture.above_the_end() - first;
+        assert!(moved.abs() <= 1.0, "frame {frame}: the text moved by {moved}");
+    }
+}
+
+#[test]
+fn a_press_low_on_the_bar_goes_to_that_place_also_when_a_page_arrives_in_its_frame() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    for with_page in [false, true] {
+        let mut fixture = Fixture::waiting();
+        let (bar, thumb) = fixture.point_at_thumb();
+        let pos = pos2(thumb.x, bar.top() + 0.95 * bar.height());
+        let _ = fixture.frame(vec![Event::PointerMoved(pos)]);
+        if with_page {
+            fixture.older_page_with_text();
+        }
+        fixture.button(pos, true);
+        assert!(!fixture.waits(), "the scroll bar must end the wait");
+        let layout = fixture.view.last_layout();
+        let middle = fixture.view.scroll_offset_y() + 0.5 * layout.scroll_rect.height();
+        let place = middle / layout.actual_content_height;
+        assert!(
+            (place - 0.95).abs() <= 0.02,
+            "page {with_page}: the view is at {place} of the content"
+        );
+    }
 }
 
 #[test]
