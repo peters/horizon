@@ -1,5 +1,6 @@
 //! The activity row of Claude Code that starts with the thinking of the group:
-//! `Thought for 5s, read 1 file` (`CONV-325`).
+//! `Thought for 5s, read 1 file` (`CONV-325`), and the row of a thinking without
+//! a call: `Thought for 5s` (`CONV-326`).
 //!
 //! The fixtures are screens of Claude Code 2.1.358. The other rows are synthetic
 //! and have the text layout and the cell styles of these screens.
@@ -17,6 +18,9 @@ const DONE: &str = include_str!("fixtures/claude-2-1-358-joined-thinking-done-60
 const FAILED: &str = include_str!("fixtures/claude-2-1-358-joined-thinking-failed-60-columns.txt");
 const NOT_RUN: &str = include_str!("fixtures/claude-2-1-358-joined-thinking-not-run-60-columns.txt");
 const REPLY: &str = include_str!("fixtures/claude-2-1-358-joined-thinking-reply-60-columns.txt");
+const ALONE_MARKER: &str = include_str!("fixtures/claude-2-1-358-thinking-alone-marker-60-columns.txt");
+const ALONE_BLANK: &str = include_str!("fixtures/claude-2-1-358-thinking-alone-blank-60-columns.txt");
+const ALONE_ANSI_THEME: &str = include_str!("fixtures/claude-2-1-358-thinking-alone-ansi-theme-60-columns.txt");
 
 const MUTED: &str = "\x1b[38;2;168;168;168m";
 const WHITE: &str = "\x1b[38;2;255;255;255m";
@@ -320,4 +324,165 @@ fn a_stop_below_the_row_is_the_stop_of_a_tool() {
     assert_eq!(kind(joined), Some(InterruptMarkerKind::ToolInterrupted));
     // The same words in a reply are not a tool.
     assert_eq!(kind(reply(&format!("Thinking for 1s, calling demo… {HINT}"))), None);
+}
+
+#[test]
+fn a_thinking_without_a_call_is_in_no_block() {
+    for frame in [ALONE_MARKER, ALONE_BLANK] {
+        assert_eq!(summary(frame), ["person Please do [todohang]"]);
+        let status = document(frame).status.expect("the live status row");
+        assert!(status.text.starts_with("Marking each bench…"), "{status:?}");
+    }
+    assert_eq!(
+        summary(ALONE_ANSI_THEME),
+        [
+            "person Please do [think]",
+            "tool Called [demo] []",
+            "agent I compared them.",
+            "person Please do [thinkmd]",
+            "agent The plan is ready.",
+        ]
+    );
+    for duration in ["<1s", "5s", "1m 5s", "2h 3m 4s"] {
+        for row in [
+            done(&format!("Thought for {duration} {HINT}")),
+            works('●', &format!("Thinking for {duration}…")),
+            works(' ', &format!("Thinking for {duration}…")),
+        ] {
+            assert_eq!(summary(&screen(&[row])), ["person Look at the beds"], "{duration}");
+        }
+    }
+}
+
+#[test]
+fn a_thinking_without_a_call_can_wrap_on_a_narrow_panel() {
+    for rows in [
+        [done("Thought for 1m 5s (ctrl+o to"), done("expand)")],
+        [
+            format!("{MUTED}●{RESET} Thinking for 1m 5s… {MUTED}(ctrl+o to{RESET}"),
+            done("expand)"),
+        ],
+        [
+            format!("{MUTED} {RESET} Thinking for 1m 5s…"),
+            done("(ctrl+o to expand)"),
+        ],
+    ] {
+        assert_eq!(summary(&screen(&rows)), ["person Look at the beds"]);
+    }
+}
+
+#[test]
+fn the_rows_around_a_thinking_without_a_call_keep_their_place() {
+    let result = |text: &str| format!("{MUTED}  ⎿  {text}{RESET}");
+    let alone = [
+        done(&format!("Thought for 5s {HINT}")),
+        works('●', "Thinking for 5s…"),
+        works(' ', "Thinking for 5s…"),
+    ];
+    for thinking in alone {
+        // A call above it keeps its result, and a reply below it stays a reply.
+        let rows = [
+            format!("\x1b[38;2;78;186;101m●{RESET} \x1b[1mBash\x1b[0m(ls beds)"),
+            result("north.txt"),
+            String::new(),
+            thinking.clone(),
+            String::new(),
+            reply("The beds are dry."),
+        ];
+        assert_eq!(
+            summary(&screen(&rows)),
+            [
+                "person Look at the beds",
+                "tool Bash [ls beds] [\"north.txt\"]",
+                "agent The beds are dry.",
+            ]
+        );
+
+        // A reply above it does not get its text.
+        let rows = [reply("I look."), String::new(), thinking.clone()];
+        assert_eq!(summary(&screen(&rows)), ["person Look at the beds", "agent I look."]);
+
+        // A tool row and a result can be directly below it.
+        let rows = [thinking.clone(), done(&format!("Read \x1b[1m1\x1b[22m file {HINT}"))];
+        assert_eq!(
+            summary(&screen(&rows)),
+            ["person Look at the beds", "tool Read [1 file] []"]
+        );
+        let blocks = summary(&screen(&[thinking, result("Error: No such tool available: Rake.")]));
+        assert_eq!(blocks[0], "person Look at the beds");
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        assert!(blocks[1].contains("No such tool available: Rake."), "{blocks:?}");
+    }
+}
+
+#[test]
+fn the_same_words_without_the_paint_of_the_program_stay_text() {
+    let finished = format!("Thought for 5s {HINT}");
+    let working = format!("Thinking for 5s… {HINT}");
+    for words in [&finished, &working] {
+        for row in [
+            reply(words),
+            reply(&words.replace(HINT, &format!("{MUTED}{HINT}{RESET}"))),
+        ] {
+            let expected = format!("agent {words}");
+            assert_eq!(summary(&screen(&[row]))[1..], [expected]);
+        }
+        let in_a_reply = [reply("The row is:"), String::new(), format!("  {words}")];
+        assert_eq!(
+            summary(&screen(&in_a_reply))[1..],
+            [format!("agent The row is: / {words}")]
+        );
+
+        let band = "\x1b[48;2;50;50;50m";
+        let message = [
+            format!("{MUTED}{band}❯ {WHITE}{words}   {RESET}"),
+            format!("{band}  {WHITE}                              {RESET}"),
+            format!("{band}  {WHITE}{words}   {RESET}"),
+        ];
+        let blocks = summary(&screen(&message)).join("\n");
+        assert_eq!(blocks.matches(words.as_str()).count(), 2, "{blocks}");
+
+        let blocks = summary(&format!("❯ Look at the beds\n\n  {words}\n\n● Done.\n")).join("\n");
+        assert!(blocks.contains(words.as_str()), "{blocks}");
+    }
+    // A text that is not a duration, or a row without the key hint, has no proof.
+    for text in ["Thinking for a moment…", "Thinking for 5s and more…"] {
+        let blocks = summary(&screen(&[works('●', text)]));
+        assert_eq!(blocks[1..], [format!("agent {text} {HINT}")]);
+    }
+    let without_hint = format!("{MUTED}●{RESET} Thinking for 5s…");
+    let blocks = summary(&screen(&[without_hint])).join("\n");
+    assert!(blocks.contains("Thinking for 5s…"), "{blocks}");
+}
+
+/// Claude Code 2.1.358 paints a paragraph or a code block of a reply in these ways.
+#[test]
+fn a_reply_with_the_same_words_stays_text_in_each_style_of_the_program() {
+    for (words, timed) in [("Thought for", "5s"), ("Thinking for", "5s…")] {
+        for row in [
+            format!("{words} {timed} {HINT}"),
+            format!("{words} \x1b[1m{timed}\x1b[0m {HINT}"),
+            format!("{words} \x1b[1m{timed}\x1b[0m \x1b[3m{HINT}\x1b[0m"),
+            format!("\x1b[3m{words} {timed} {HINT}\x1b[0m"),
+            format!("\x1b[2m▎\x1b[0m \x1b[3m{words} {timed} {HINT}\x1b[0m"),
+            format!("- {words} {timed} {HINT}"),
+            format!("\x1b[38;2;177;185;249m{words} {timed} {HINT}\x1b[39m"),
+            format!("\x1b[32m{words} {timed} {HINT}\x1b[39m"),
+            format!("\x1b[94m{words}\x1b[90m {timed} ({RESET}\x1b[94mctrl\x1b[90m+o to expand)\x1b[39m"),
+        ] {
+            let rows = [
+                reply("I look."),
+                String::new(),
+                format!("  {row}"),
+                String::new(),
+                "  End.".to_owned(),
+            ];
+            let blocks = summary(&screen(&rows));
+            assert_eq!(blocks.len(), 2, "{row:?}: {blocks:?}");
+            assert!(
+                blocks[1].contains(&format!("{words} {timed} {HINT}")),
+                "{row:?}: {blocks:?}"
+            );
+        }
+    }
 }

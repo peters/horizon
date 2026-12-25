@@ -295,6 +295,11 @@ the files. `marker` and `blank` are the two frames of the blinking marker of one
 group. The reply in `reply` writes the words of an activity row itself. See
 `CONV-325`.
 
+The `claude-2-1-358-thinking-alone-*.txt` files are screens from the same server.
+Their row has a thinking and no call. `marker` and `blank` are the two frames of
+the blinking marker. `ansi-theme` is a finished row in a theme with ANSI colors.
+See `CONV-326`.
+
 Record a screen of Claude Code with `tmux capture-pane -e -p -N`. Then remove
 only the empty cells without a color at the end of each row, as Horizon does.
 Without `-N`, tmux removes the painted cells too, and a colored band looks

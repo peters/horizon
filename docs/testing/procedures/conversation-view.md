@@ -5027,6 +5027,20 @@ board for the run before and the run after.
   7. Use a real Claude Code panel. Ask for a task with some seconds of thinking
      and one call. Look at the message of the person while the marker blinks.
      Result: the message does not change, and the rows below it do not move.
+- **CV-326** Check the row of a thinking without a call (`CONV-326`).
+  1. Run `cargo nextest run --locked -p horizon-conversation --test claude_joined_thinking`.
+     Result: all tests pass.
+  2. On an isolated desktop, open a Claude Code panel in Conversation that runs
+     `scripts/conversation-smoke/replay_fixture.py --fixture crates/horizon-conversation/tests/fixtures/claude-2-1-358-thinking-alone-marker-60-columns.txt`.
+     Result: the message of the person is only `Please do [todohang]`. There is no
+     reply below it. The live status shows `Marking each bench…`.
+  3. Do step 2 again with `claude-2-1-358-thinking-alone-blank-60-columns.txt`.
+     Result: Conversation is the same as in step 2.
+  4. Do step 2 again with `claude-2-1-358-thinking-alone-ansi-theme-60-columns.txt`.
+     Result: the second message of the person is only `Please do [thinkmd]`. The
+     next message is `The plan is ready.`.
+  5. Do step 2 again with `claude-2-1-358-joined-thinking-reply-60-columns.txt`.
+     Result: the reply starts with `Thought for 1s, called demo`.
 - **CV-317** Check an expanded call of an MCP tool (`CONV-317`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_marker_paint`.
      Result: all tests pass.

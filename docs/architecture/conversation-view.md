@@ -3312,6 +3312,25 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   name of a tool row is not in the copied text, the same for each tool. Thus the
   copy of `Did not run 1 call` is `1 call`. A name that the panel breaks in a word
   has a space at the break. The other limits are in the contract row.
+- **The row of a thinking without a call is in no block
+  (`reader/claude/activity_row.rs`, `CONV-326`).** Claude Code writes
+  `Thinking for 5s… (ctrl+o to expand)` while it thinks, and then
+  `Thought for 5s (ctrl+o to expand)`. The rule for a thinking row
+  (`is_claude_collapsed_thinking_line`) finds a row only when all its text is
+  muted. Two rows did not agree with it. The ANSI themes do not mute the bold
+  duration of a finished row, so the row became a part of the message of the
+  person. The text of a row that works has the color of a reply, so the row was a
+  reply in one frame of the blinking marker and a part of the message in the next.
+
+  The pass of `CONV-325` knows the two paints and the wrap of such a row. It now
+  makes this row an empty row in its own copy of the text. Thus the rows above and
+  below it keep their place, and a tool row directly below it has the empty row
+  that it needs. The key hint is necessary, because the row has no call that
+  proves it. The proof by the paint is the same as for `CONV-325`: a reply and a
+  message of the person with the same words stay text.
+
+  The consequence: while Claude Code only thinks, Conversation shows the live
+  status row and no other row. Terminal shows the time of the thinking.
 - **The rest of an answered plan form is not conversation text
   (`reader/claude/answered_plan.rs`, `CONV-183`).** Claude Code erases an
   answered plan form only on the screen. When the plan is longer than the
@@ -6425,6 +6444,18 @@ number. Then run
 `cargo nextest run --locked -p horizon-ui an_open_tool_row_shows_and_copies_its_failed_calls`.
 It checks that the open row and the copied text have the failed calls and the
 calls that did not run. Then do `CV-325`.
+
+For `CONV-326`, run the same test file. The normal cases are the two frames of the
+blinking marker, a finished row in an ANSI theme, each form of the duration and a
+wrap in the key hint. `the_rows_around_a_thinking_without_a_call_keep_their_place`
+has a call with a result and a reply above the row, and a tool row, a result and a
+reply below it. The boundary cases in
+`the_same_words_without_the_paint_of_the_program_stay_text` are a reply, a message
+of the person, a screen without cell styles, a text that is not a duration and a
+row without the key hint.
+`a_reply_with_the_same_words_stays_text_in_each_style_of_the_program` has the
+paint that Claude Code gives a paragraph, a quotation, a list and a code block of a
+reply. Then do `CV-326`.
 
 For `CONV-323`, run
 `cargo nextest run -p horizon-conversation --test claude_mcp_prompt`.
