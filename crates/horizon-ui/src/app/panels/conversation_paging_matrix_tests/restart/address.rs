@@ -10,8 +10,12 @@ use horizon_core::sync::{SyncHomeConfig, SyncHomeService};
 /// A port that the system does not give to other tests, because it is below the range for port 0.
 /// A home can thus release its port for a restart, and find it free again.
 fn next_home_port() -> u16 {
+    /// Test processes that run together have near process numbers. A short step would thus lead
+    /// from a busy port to the first port of another test.
+    const STEP: u32 = 6_181;
     static STARTED: AtomicU32 = AtomicU32::new(0);
-    let number = std::process::id().wrapping_add(STARTED.fetch_add(1, Ordering::Relaxed));
+    let started = STARTED.fetch_add(1, Ordering::Relaxed);
+    let number = std::process::id().wrapping_add(started.wrapping_mul(STEP));
     20_000 + u16::try_from(number % 10_000).expect("port number")
 }
 

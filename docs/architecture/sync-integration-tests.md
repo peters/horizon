@@ -57,7 +57,8 @@ Rules and conventions:
   The restart fixture (`start_paging_home`) selects a port from 20000 to 29999,
   because Linux and macOS select from higher ports by default. The process number
   and a counter give each home a different first port. If a program uses that
-  port, the fixture tries the next one.
+  port, the fixture tries another one. It is 6181 numbers away, because the next
+  number is the first port of a test process that can run at the same time.
 
 Limits and consequences:
 
@@ -83,4 +84,4 @@ Run the following checks on Linux or macOS.
 | SIT-7 | Boundary case (an address without a listener): The simulated link connects to the first address that accepts, and a list with only the closed address `127.0.0.1:1` gives an error. The home probe finds no home at that address. | `cargo nextest run -p horizon-core -E 'test(simulated_path_targets_the_first_reachable_address) \| test(probe_home_endpoint_distinguishes_valid_hubs)'` |
 | SIT-8 | Normal case (a home starts again at the same address): All restart tests pass. | `cargo nextest run -p horizon-ui -E 'test(conversation_paging_matrix_tests::restart::)'` |
 | SIT-9 | Boundary case (many restarts at the same time): Run 48 copies of the test program at the same time, until each of the two tests ran 1200 times. No run fails. | `<test program> --exact <full name of a test in restart::late>` |
-| SIT-10 | Boundary case (ports in use): While another program listens on each second port from 20000 to 29999, all restart tests pass. | the command of SIT-8 |
+| SIT-10 | Boundary case (ports in use): While another program listens on each second port from 20000 to 29999, all restart tests pass in 25 runs. With a step of 1 in `next_home_port`, most runs fail. | the command of SIT-8 |
