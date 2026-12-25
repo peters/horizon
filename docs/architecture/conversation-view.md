@@ -4818,9 +4818,11 @@ is offline does not remove a reason and does not become the state of the
 reason. The panel compares the first state of the new connection with the
 last state of the connection before it. A break then has the same result as no
 break. If the agent changed during the break, the reason goes or stays as it
-does for the same change on a connection that did not end. A new draft, an
-empty field and a sent message remove the reason also while the home is
-offline. Limit: if the agent changed and came back to the same state during
+does for the same change on a connection that did not end. Thus a reason
+that came while the agent waited also stays when the agent starts to work,
+before, during or after the break, and goes when that work ends. A new
+draft, an empty field and a sent message remove the reason also while the
+home is offline. Limit: if the agent changed and came back to the same state during
 the break, the panel cannot see it, and the reason stays until the draft
 changes or a message goes. A local panel has no such break.
 
