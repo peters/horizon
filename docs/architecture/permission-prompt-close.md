@@ -153,6 +153,38 @@ device could not see that another request was open.
     the text in the message field (2 of 2). The program sends no hook event and
     does not change its title. Thus only the screen shows that the prompt closed,
     and the prompt ends when a read finds the message field without the menu.
+12. **A menu counts as open only when its end is on the live screen.** The reader
+    also reads the scrollback, because a tall menu starts there. An agent program
+    can clear its screen and paint the next rows later. In this gap the last rows
+    of the text are the old menu, although the live screen is empty. Without this
+    rule, Horizon opened the prompt again after the answer. It could also send
+    **Allow** or **Deny** to a screen without a menu.
+
+    The end of a menu is one of these:
+    - The last row of its last choice, with the complete text of the choice.
+      A cursor, an arrow of a shortened list or a box before the text does not
+      change the row.
+    - For a plan, the row of the text field directly below the choice before it.
+    - The row that names the keys, when the choices have no numbers. A row of the
+      menu above it must be live too.
+    - The words about the draft (decision 11), when the menu has no choices.
+
+    The upper part of an open menu can be in the scrollback.
+
+    A menu that lies above the live screen says nothing: not open and not closed.
+    The state, the time of the answer and the ID stay as they were. The title
+    can still give the sign of work (decision 2). If the screen stays empty, an
+    open prompt stays open, and a person can still put its notice away.
+
+    No key goes to such a menu. The rule is in one place
+    (`crates/horizon-core/src/panel/conversation/live_menu.rs`). It applies to
+    **Allow** and **Deny**, to the number keys of a question, to a message and to
+    the card on the computer. For them, the menu counts as a view that covers the
+    prompt.
+
+    Two alternatives were rejected. A check for an empty screen misses a screen
+    with only the first rows of the work. A rule that ignores each read of such a
+    screen also loses the title, and the prompt stayed open after the answer.
 
 Limits:
 
@@ -165,6 +197,14 @@ Limits:
 - Two requests with exactly the same menu look the same until the next hook event
   or until a read between them. The person then allows the same command.
 - A long command that the menu cuts at the same place looks the same.
+- While the program keeps its screen empty, the card on the computer can still
+  show the old menu. An answer on this card then sends no key. The card uses the
+  last read of the screen, and this read can be older than the screen.
+- A menu in the scrollback counts as open when a live row has the same number and
+  the same text as its last choice, for example in a list that the program writes.
+- In a very small panel the last choice can be above the live screen while the rows
+  below it are live. An answer then sends no key. The person can answer in the
+  terminal, or make the panel larger.
 - After a restart of Horizon the count of the board starts again. The count in
   the work record stays.
 - Horizon reads a panel that is out of the view at most two times each second.
@@ -175,7 +215,8 @@ Limits:
     program answered.
   - The input came before the hook program wrote the request to the work record.
   - No read showed the menu before the answer removed it.
-  - The first read of work comes more than 2 seconds after the answer.
+  - The first read of work comes more than 2 seconds after the answer. The time in
+    which the program keeps its screen empty is part of these 2 seconds.
   - The clock of the computer went back after the request.
 - **Needs you** also stays until the next hook event when the program writes
   output all the time while the menu is open, such that no read shows the menu
@@ -216,6 +257,7 @@ Run these commands:
 cargo nextest run -p horizon-core approved_permission covered_prompt free_field permission_decision
 cargo nextest run -p horizon-conversation --test claude_draft_menu
 cargo nextest run -p horizon-core -p horizon-ui sync_permission_closes sync_decision local_permission a_quiet_window a_home_without_a_window
+cargo nextest run -p horizon-core -p horizon-ui live_menu cleared_screen only_in_the_scrollback left_the_live
 cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_document answer_input a_wheel_that_sends
 ```
 
@@ -271,6 +313,15 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | An answer to a menu that another menu replaced | No key, and a refusal with the reason. | `sync_decision_never_answers_another_menu_than_the_published_one` |
 | An answer comes while the full transcript or a panel that is too small covers the open prompt | No key. The reason does not say that the prompt closed. | `sync_decision_never_says_closed_while_another_view_covers_the_prompt`, `local_permission_buttons_never_say_closed_while_another_view_covers_the_prompt` |
 | An answer comes after the end of the prompt, also while the approved command runs | No key. The reason says that the prompt is no longer open. | `sync_decision_says_closed_while_the_approved_command_runs`, `sync_decision_without_an_open_permission_prompt_sends_no_key`, `a_prompt_of_an_agent_that_ended_is_closed` |
+| Each recorded menu is on the live screen, also with its upper part in the scrollback | It stays open, in panels with 12 to 200 rows. | `each_recorded_menu_on_the_live_screen_stays_open` |
+| Each recorded menu is only in the scrollback, below it an empty screen, a counter, a glyph or a row of work | No key for **Allow** and **Deny**. | `no_recorded_menu_in_the_scrollback_gets_a_key`, `the_menu_below_a_draft_follows_the_same_rule` |
+| A narrow panel breaks the last choice, and only its last row is live | The menu is open. Without this row it is not. | `the_last_row_of_the_last_option_decides` |
+| The last visible choice has an arrow before its number, or the choices have boxes | The question is open on the live screen, and its digit works. In the scrollback it gets no key. | `each_mark_before_a_choice_is_part_of_its_row`, `a_visible_choice_of_a_shortened_question_sends_its_digit` |
+| The screen is empty for a long time while nobody answers | **Needs you** stays, with the same ID. | `an_empty_screen_that_stays_leaves_the_prompt_as_it_was` |
+| The screen is empty after the answer, or during the approved command | The answer counts, and the prompt does not open again. | `an_empty_screen_after_the_answer_keeps_the_answer`, `an_empty_screen_during_the_approved_command_does_not_open_the_prompt_again`, `the_title_can_show_work_above_an_empty_screen` |
+| The old menu is in the scrollback of a panel without a permission, or below another view | The state does not change. | `an_old_menu_does_not_change_another_screen` |
+| An away device answers a menu or a question that is only in the scrollback, and then again when it is back | No key and no message. Then the correct key. | `sync_decision_never_answers_a_menu_that_is_only_in_the_scrollback`, `sync_named_digit_never_reaches_a_question_that_is_only_in_the_scrollback` |
+| A click or a number key on the card of the computer, in the same two states | No key. Then the correct key. | `a_menu_that_left_the_live_screen_gets_no_key_until_it_returns` |
 | A real terminal with a stand-in agent that repaints all the time | The published panel is **Working** without a prompt. When the same menu returns without a hook event, it has a new ID. | `sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_a_new_id` |
 
 On an isolated desktop, do

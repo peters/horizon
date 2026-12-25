@@ -128,6 +128,14 @@ impl Home {
         self.terminal.sync_handle().output_wake.bump_generation();
     }
 
+    /// The agent clears its screen without the scrollback, and paints `rows`.
+    fn clear_and_show(&self, rows: &str) {
+        let rows = rows.replace('\n', "\r\n");
+        self.terminal
+            .feed_test_bytes(format!("\x1b[0m{}\x1b[H{rows}", "\r\n".repeat(130)).as_bytes());
+        self.terminal.sync_handle().output_wake.bump_generation();
+    }
+
     fn wait(&mut self, time: Duration) {
         self.now += time;
     }

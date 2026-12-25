@@ -278,7 +278,9 @@ untrusted input.
   settled screen must also show the input field of the agent with no open menu
   above it (`crates/horizon-core/src/panel/conversation/free_field.rs`,
   `AttentionBoard::screen_over_open_prompt`). A view that covers the menu is not
-  evidence. The reader knows no input field of `OpenCode`, `KiloCode` and `Pi`, so
+  evidence. A menu that is only in the scrollback is no evidence for an open and no
+  evidence for a closed prompt
+  (`crates/horizon-core/src/panel/conversation/live_menu.rs`). The reader knows no input field of `OpenCode`, `KiloCode` and `Pi`, so
   their idle screen is sufficient. `TerminalPrompt` comes from
   a `Notification` event. For it, a prompt that the reader does not know
   (`PermissionPromptForm::Unknown`) or a fresh interrupt marker is also

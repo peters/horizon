@@ -12,7 +12,7 @@ use horizon_conversation::{Block, BlockBody, ConversationDocument};
 use horizon_core::sync::{RemoteConversationStatus, SyncSubscriber};
 use horizon_core::{
     AgentProcessLife, ConversationFallback, Panel, PanelAgentState, PanelId, active_status_text,
-    derive_agent_state_with_status,
+    derive_agent_state_with_status, state_on_live_screen,
 };
 
 use super::super::super::panel_chrome::view_toggle::remote_fallback;
@@ -23,6 +23,18 @@ use crate::conversation_composer::ComposerWidgetState;
 pub(in crate::app) struct ConversationInput {
     pub(in crate::app) document: Option<Arc<ConversationDocument>>,
     pub(in crate::app) inactive: Option<PanelAgentState>,
+    menu_is_above_screen: bool,
+}
+
+impl ConversationInput {
+    /// The state for a write, from the state that was painted.
+    ///
+    /// The card of a local panel can show a menu that is only in the scrollback. An answer to it must write nothing.
+    /// For a mirrored panel, the home examines its own screen.
+    pub(in crate::app) fn state_for_write(&self, painted: PanelAgentState) -> PanelAgentState {
+        self.inactive
+            .unwrap_or_else(|| state_on_live_screen(painted, self.menu_is_above_screen))
+    }
 }
 
 pub(in crate::app) fn current_conversation_input(
@@ -42,11 +54,16 @@ pub(in crate::app) fn current_conversation_input(
                 RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
             }),
             inactive: inactive_mirror_state(fallback),
+            menu_is_above_screen: false,
         };
     }
     ConversationInput {
         document: panel.conversation().current(),
         inactive: None,
+        menu_is_above_screen: panel
+            .conversation()
+            .screen_read()
+            .is_some_and(|read| read.menu_is_above_screen),
     }
 }
 
@@ -141,7 +158,7 @@ pub(in crate::app) fn live_panel_agent_state_from_board(
     if let Some(state) = input.inactive {
         return Some(state);
     }
-    let current_doc = input.document;
+    let current_doc = input.document.clone();
     let (process_life, alternate_screen) =
         panel_process_life_and_alt_screen(panel, remote_conversation_active && current_doc.is_some(), true);
     let raw_state = derive_agent_state_with_status(
@@ -151,7 +168,7 @@ pub(in crate::app) fn live_panel_agent_state_from_board(
         panel.agent_status(),
     );
     Some(panel.stop_guard().effective_agent_state(
-        raw_state,
+        input.state_for_write(raw_state),
         panel.agent_status(),
         active_status_text(current_doc.as_deref()),
         now,

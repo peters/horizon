@@ -1,9 +1,9 @@
 use egui::{Event, Key, Modifiers, PointerButton};
-use horizon_core::{ConversationTextSize, PanelKind, PanelView, active_permission};
+use horizon_core::{ConversationTextSize, PanelAgentState, PanelKind, PanelView, active_permission};
 
-use super::stop_recovery::TestClock;
+use super::stop_recovery::{TestClock, feed_screen};
 use super::{
-    IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, collect_texts, frame, take_writes,
+    IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, collect_texts, frame, key_release, take_writes,
     wait_for_conversation, wait_for_doc,
 };
 
@@ -474,5 +474,47 @@ fn a_choice_that_opens_the_terminal_does_not_answer_the_card() {
             }
         }
         assert_eq!(take_writes(&writes).concat(), keys.as_bytes(), "{screen}");
+    }
+}
+
+/// The agent cleared its screen, so its old menu is only in the scrollback. The card can still show it.
+#[test]
+fn a_menu_that_left_the_live_screen_gets_no_key_until_it_returns() {
+    let clear = format!("\x1b[0m{}\x1b[H", "\r\n".repeat(200));
+    // Without the scrollback, only the card has the text of the option.
+    let painted_again = [b"\x1b[3J", CLAUDE_CMD_PERMISSION].concat();
+    for by_key in [false, true] {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let (panel_id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            CLAUDE_CMD_PERMISSION,
+            [40.0, 40.0],
+            [760.0, 560.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, panel_id);
+        for (rows, is_above) in [(clear.as_bytes(), true), (&painted_again, false)] {
+            feed_screen(&app, panel_id, rows);
+            let _ = wait_for_conversation(&ctx, &mut app, panel_id, "the new screen", |conversation| {
+                conversation
+                    .screen_read()
+                    .is_some_and(|read| read.menu_is_above_screen == is_above)
+            });
+            // A delayed key of an answer uses this state.
+            let state = app.live_panel_agent_state(panel_id, std::time::Instant::now());
+            assert_eq!(state == Some(PanelAgentState::OverlayOpen), is_above, "{state:?}");
+            if by_key {
+                send_key(&ctx, &mut app, Key::Num2, Modifiers::NONE);
+                let _ = frame(&ctx, &mut app, vec![key_release(Key::Num2, Modifiers::NONE)]);
+            } else {
+                click_text(&ctx, &mut app, "Yes, and don't ask again");
+            }
+            let expected: &[u8] = if is_above { b"" } else { b"2" };
+            assert_eq!(take_writes(&writes).concat(), expected, "by key: {by_key}");
+            // The next click is not the second half of a double click.
+            for _ in 0..60 {
+                let _ = frame(&ctx, &mut app, Vec::new());
+            }
+        }
     }
 }

@@ -2,11 +2,12 @@
 
 use std::time::Instant;
 
-use horizon_conversation::AgentKind;
 use horizon_conversation::reader::input_field::AgentInputField;
+use horizon_conversation::{AgentKind, ConversationDocument};
 
 use super::extract::ExtractedTerminalLines;
 use super::free_field::shows_free_field;
+use super::live_menu::menu_is_above_screen;
 use super::source::ConversationSource;
 use crate::terminal::Terminal;
 
@@ -18,6 +19,8 @@ pub struct ScreenRead {
     pub answer_at_millis: Option<i64>,
     /// The agent waits for a message: its input field shows and no menu is open above it.
     pub shows_free_field: bool,
+    /// The document has an open menu, but its end is only in the scrollback. The live screen does not show it.
+    pub menu_is_above_screen: bool,
 }
 
 impl ScreenRead {
@@ -27,11 +30,19 @@ impl ScreenRead {
             started_at: now,
             answer_at_millis: terminal.answer_at_millis(),
             shows_free_field: false,
+            menu_is_above_screen: false,
         }
     }
 
-    pub(super) fn end(self, kind: AgentKind, screen: &ExtractedTerminalLines, field: &AgentInputField) -> Self {
+    pub(super) fn end(
+        self,
+        kind: AgentKind,
+        screen: &ExtractedTerminalLines,
+        document: &ConversationDocument,
+        field: &AgentInputField,
+    ) -> Self {
         Self {
+            menu_is_above_screen: menu_is_above_screen(document, &screen.lines, screen.screen_start()),
             shows_free_field: shows_free_field(kind, &screen.lines, screen.screen_start(), field),
             ..self
         }

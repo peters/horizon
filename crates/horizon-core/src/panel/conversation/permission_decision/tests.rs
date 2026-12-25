@@ -28,9 +28,7 @@ fn key_in_panel(
     let screen = screen.replace("\\x1b", "\x1b").trim_end().replace('\n', "\r\n");
     terminal.feed_static_bytes(screen.as_bytes());
     // A mirror has no program, so its life is "ended". The agent of these screens runs.
-    let mut live = LiveAgentScreen::read(kind, &terminal.sync_handle());
-    live.state = derive_agent_state(live.document.as_ref(), AgentProcessLife::Alive, false);
-    live.permission_key(None, decision)
+    LiveAgentScreen::of_program(kind, &terminal.sync_handle(), AgentProcessLife::Alive).permission_key(None, decision)
 }
 
 fn prompt(kind: PermissionPromptKind, labels: &[&str]) -> PermissionPrompt {

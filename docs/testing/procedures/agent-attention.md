@@ -1019,6 +1019,24 @@ value of the panel.
     Result: The permission notice shows on the away device in step 2, and goes
     away in step 3.
 
+12. Make the `Claude` panel so low that the first rows of the menu of step 2 are
+    above its upper edge. Do step 2 with a new tool ID. Press `1`. Make the
+    stand-in clear its screen, wait one second, and then write the working row and
+    the title of step 3 each second for ten seconds. Between two of these writes,
+    make it clear the screen and wait one second.
+
+    Result: The row shows **Working** within two seconds after the work shows. It
+    does not show **Needs you** again.
+
+    Then send `PostToolUse`, and do step 2 with a new tool ID. Press no key. Make
+    the stand-in clear its screen for ten seconds. In this time, click **Allow** on
+    a paired away device. Then make the stand-in write the screen of step 2 again,
+    and click **Allow** again.
+
+    Result: The row shows **Needs you** all the time. The first click sends no key,
+    and the device shows that the terminal does not show the prompt now. The second
+    click sends `1`.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and

@@ -29,9 +29,17 @@ pub struct ScreenEvidence {
     pub answer_at_millis: Option<i64>,
     /// The agent waits for a message: its input field shows and no menu is open above it.
     pub shows_free_field: bool,
+    /// The reader found a menu, but its end is only in the scrollback. The live screen does not show it.
+    pub menu_is_above_screen: bool,
 }
 
 impl ScreenEvidence {
+    /// Whether the permission menu of this read is not on the live screen. It is then neither open nor closed: the
+    /// agent cleared its screen, and it paints the menu again or the first rows of its work.
+    fn has_only_an_old_menu(self, seen: TerminalStateObservation) -> bool {
+        self.menu_is_above_screen && matches!(seen.panel_state, PanelAgentState::PermissionOpen(_))
+    }
+
     /// Whether an input after `since` can have made the screen of this read.
     fn follows_an_answer(self, since_millis: i64) -> bool {
         self.answer_at_millis
@@ -197,6 +205,13 @@ impl AttentionBoard {
         prompt: Option<&PermissionPrompt>,
         now_millis: i64,
     ) -> bool {
+        // Without the old menu this is a screen that shows no menu. The title can still say that the agent works.
+        let (seen, prompt) = if read.has_only_an_old_menu(seen) {
+            let panel_state = PanelAgentState::WaitingForInput;
+            (TerminalStateObservation { panel_state, ..seen }, None)
+        } else {
+            (seen, prompt)
+        };
         self.panels
             .get_mut(panel)
             .filter(|held| held.waits_for_permission())
@@ -220,17 +235,18 @@ impl AttentionBoard {
 
     /// Gives [`Self::reconcile_terminal_state`] the screen of `panel`. While a permission is open, a screen without
     /// a free input field is a view over the menu: the full transcript, a panel that is too small, or a menu that the
-    /// program painted in part.
+    /// program painted in part. A menu that is only in the scrollback says as little, also when no permission is open.
     #[must_use]
     pub fn screen_over_open_prompt(
         &self,
         panel: &str,
         seen: TerminalStateObservation,
-        shows_free_field: bool,
+        read: Option<ScreenEvidence>,
     ) -> TerminalStateObservation {
         let covered = seen.panel_state == PanelAgentState::WaitingForInput
-            && !shows_free_field
+            && !read.is_some_and(|read| read.shows_free_field)
             && self.waits_for_permission(panel);
+        let covered = covered || read.is_some_and(|read| read.has_only_an_old_menu(seen));
         TerminalStateObservation {
             panel_state: if covered {
                 PanelAgentState::OverlayOpen
