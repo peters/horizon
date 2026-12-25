@@ -4954,7 +4954,7 @@ Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync_`.
 ### A long tool run goes in pieces (`SYNC-205`)
 
 For the home, run
-`cargo nextest run -p horizon-core --lib -E 'test(parts::tool_runs::) + test(publisher::pieces::tests::) + test(above_a_tool_run_in_pieces)'`.
+`cargo nextest run -p horizon-core --lib -E 'test(parts::tool_runs::) + test(publisher::pieces::tests::) + test(pages_above_a_tool_run_)'`.
 The tests use the real publisher and the real state of an away device.
 
 - Normal case: `sync_a_tool_run_that_grows_sends_only_its_last_piece_again` lets a run grow
@@ -4974,8 +4974,10 @@ The tests use the real publisher and the real state of an away device.
   a return after each part, and with a device that does not know the number.
 - Older pages: `sync_history_pages_above_a_tool_run_in_pieces_have_each_call_once` has a real
   terminal, and a live document that starts in the middle of a run. It loads all pages to
-  the start of the session, lets the run grow and loads them again. It does this with and
-  without the number. Each call is there one time.
+  the start of the session, lets the run grow until the loaded pages end above the live
+  document, and loads them again. Each call is there one time.
+  `sync_history_pages_above_a_tool_run_have_each_call_once_without_its_number` does the same
+  for a device that does not know the number.
 - Limits: `sync_each_message_of_a_long_document_keeps_its_limit_and_its_numbers` and
   `sync_a_document_that_cannot_have_more_blocks_keeps_its_runs`.
 - Random case: `sync_random_sessions_with_long_tool_runs_show_each_call_one_time` changes

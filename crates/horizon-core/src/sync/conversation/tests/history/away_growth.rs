@@ -502,36 +502,47 @@ fn load_the_calls_above_pieces(link: &mut Link<'_>, last_call: usize) {
 }
 
 /// The live tail starts in the middle of a long tool run and has it in pieces (SYNC-205). A device
-/// loads each call above it one time, also when it does not know the number of a piece. The run
-/// then grows until the loaded pages are far above the tail.
+/// loads each call above it one time. The run then grows until the loaded pages are far above the
+/// tail.
+fn check_the_calls_above_pieces(knows_pieces: bool) {
+    // The run grows in steps of some calls, because each step has a fixed wait time.
+    let (calls, all_calls, step) = (150, 400, 5);
+    let payload = format!("❯ Inspect\r\n\r\n{}", long_calls(1..=calls));
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut term = super::spawn_transcript_rows(dir.path(), payload, 16_000, 42);
+    let panel_id = "pieces";
+    let reg = SyncPanelRegistration::new(panel_id, "ws", "Tools", SyncPanelKind::Claude, Some(term.sync_handle()));
+    let mut link = Link::new(&reg, panel_id);
+    link.knows_pieces = knows_pieces;
+    let has_call = |away: &RemoteConversationState, n: usize| {
+        let tail = away.document().map(|doc| call_blocks(&doc));
+        tail.is_some_and(|tail| tail.last().is_some_and(|(_, calls)| calls.last() == Some(&n)))
+    };
+    link.settle(&term, |away| has_call(away, calls));
+    load_the_calls_above_pieces(&mut link, calls);
+
+    for first in (calls + 1..=all_calls).step_by(step) {
+        term.write_input(long_calls(first..=first + step - 1).as_bytes());
+        for _ in 0..3 {
+            let _ = link.pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    link.settle(&term, |away| has_call(away, all_calls));
+    let tail = call_blocks(&link.away.document().expect("tail"));
+    assert!(tail[0].1[0] > calls + 1, "the loaded pages end above the tail");
+    assert!(link.away.release_older_pages());
+    load_the_calls_above_pieces(&mut link, all_calls);
+    assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
+}
+
 #[test]
 fn sync_history_pages_above_a_tool_run_in_pieces_have_each_call_once() {
-    for knows_pieces in [true, false] {
-        let (calls, more_calls) = (150, 250);
-        let payload = format!("❯ Inspect\r\n\r\n{}", long_calls(1..=calls));
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut term = super::spawn_transcript_rows(dir.path(), payload, 16_000, 42);
-        let panel_id = "pieces";
-        let reg = SyncPanelRegistration::new(panel_id, "ws", "Tools", SyncPanelKind::Claude, Some(term.sync_handle()));
-        let mut link = Link::new(&reg, panel_id);
-        link.knows_pieces = knows_pieces;
-        let has_call = |away: &RemoteConversationState, n: usize| {
-            let tail = away.document().map(|doc| call_blocks(&doc));
-            tail.is_some_and(|tail| tail.last().is_some_and(|(_, calls)| calls.last() == Some(&n)))
-        };
-        link.settle(&term, |away| has_call(away, calls));
-        load_the_calls_above_pieces(&mut link, calls);
+    check_the_calls_above_pieces(true);
+}
 
-        for call in calls + 1..=calls + more_calls {
-            term.write_input(long_calls(call..=call).as_bytes());
-            for _ in 0..3 {
-                let _ = link.pump();
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-        link.settle(&term, |away| has_call(away, calls + more_calls));
-        assert!(link.away.release_older_pages());
-        load_the_calls_above_pieces(&mut link, calls + more_calls);
-        assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
-    }
+/// The device does not know the number of a piece (SYNC-205).
+#[test]
+fn sync_history_pages_above_a_tool_run_have_each_call_once_without_its_number() {
+    check_the_calls_above_pieces(false);
 }
