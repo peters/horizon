@@ -6,6 +6,7 @@
 //! fenced code block. Plain words in agent prose never match.
 
 use crate::model::AgentKind;
+use crate::reader::claude::activity_row::restore_expand_hints;
 use crate::reader::claude::history::{
     all_visible_runs_match, is_muted_fg, is_proved_claude_person_prompt_line, run_at_byte,
 };
@@ -278,7 +279,10 @@ fn match_question_declined(
 
 fn has_preceding_tool_context(plain_slice: &[String], terminal_slice: &[TerminalLine], hook_idx: usize) -> bool {
     let min_scan = hook_idx.saturating_sub(MAX_CONTEXT_LOOKBACK);
-    for idx in (min_scan..hook_idx).rev() {
+    let terminal_slice = &terminal_slice[min_scan..];
+    let mut plain_slice = plain_slice[min_scan..].to_vec();
+    restore_expand_hints(&mut plain_slice, terminal_slice);
+    for idx in (0..hook_idx - min_scan).rev() {
         let plain = &plain_slice[idx];
         if plain.is_empty() {
             continue;

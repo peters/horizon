@@ -1,6 +1,6 @@
 //! Claude Code terminal conversation reader.
 
-mod activity_row;
+pub(super) mod activity_row;
 pub(super) mod agent_report;
 mod answered_plan;
 mod blank_marker;

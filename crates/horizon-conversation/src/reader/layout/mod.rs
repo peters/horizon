@@ -981,11 +981,14 @@ pub(in crate::reader) const COLLAPSED_TOOL_VERBS: &[&str] = &[
 #[must_use]
 pub(crate) fn collapsed_tool(plain: &str) -> Option<(String, String)> {
     let t = trim_spaces(plain);
-    let suffix = "(ctrl+o to expand)";
-    if !t.ends_with(suffix) || t.starts_with('…') || t.starts_with('+') {
+    let body = trim_spaces(t.strip_suffix("(ctrl+o to expand)")?);
+    if t.starts_with(['…', '+']) {
         return None;
     }
-    let body = trim_spaces(&t[..t.len() - suffix.len()]);
+    if let Some(calls) = body.strip_prefix("Did not run ") {
+        let counts = calls.starts_with(char::is_numeric);
+        return counts.then(|| ("Did not run".to_owned(), calls.to_owned()));
+    }
     let mut parts = body.splitn(2, ' ');
     let name = parts.next()?.trim();
     let is_tool_head = COLLAPSED_TOOL_VERBS.contains(&name) || crate::reader::claude::is_known_tool_name(name);

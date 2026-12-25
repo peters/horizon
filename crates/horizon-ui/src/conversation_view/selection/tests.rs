@@ -5,8 +5,10 @@ use std::time::Duration;
 use egui::{
     Context, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2, ViewportId, pos2,
 };
+use horizon_conversation::document::build;
+use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
-    BACKGROUND_NOTICE_TOOL_NAME, Block, BlockBody, BlockId, ConversationDocument, ListItem, Node, Question,
+    AgentKind, BACKGROUND_NOTICE_TOOL_NAME, Block, BlockBody, BlockId, ConversationDocument, ListItem, Node, Question,
     QuestionFocus, QuestionReviewAnswer, ToolCall,
 };
 
@@ -316,6 +318,32 @@ fn copied_lists_keep_their_numbers_and_check_marks() {
         copied(false, [Some(true), Some(false)]),
         "- [x] Stop the job\n- [ ] Copy the file"
     );
+}
+
+/// The program puts its thinking and its calls in one row (`CONV-325`).
+#[test]
+fn an_open_tool_row_shows_and_copies_its_failed_calls() {
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let options = ConversationViewOptions {
+        expand_tool_runs_by_default: true,
+        ..ConversationViewOptions::default()
+    };
+    for (row, name, calls) in [
+        (
+            "read 1 file, called demo · 1 failed",
+            "Read",
+            "1 file, called demo · 1 failed",
+        ),
+        ("read 1 file, did not run 1 call", "Read", "1 file, did not run 1 call"),
+        ("did not run 1 call", "Did not run", "1 call"),
+    ] {
+        let row = format!("  \x1b[38;2;168;168;168mThought for 1s, {row} (ctrl+o to expand)\x1b[0m");
+        let source = TerminalLines::from_raw_lines(0, ["❯ Look at the beds.", "", &row, "", "● Done."]);
+        let bodies = build(AgentKind::Claude, &source, None).blocks.into_iter();
+        let mut scene = Scene::new(bodies.map(|block| block.body).collect(), options);
+        assert_eq!(scene.copy_between(calls, calls), calls);
+        scene.rect_of(name);
+    }
 }
 
 #[test]
