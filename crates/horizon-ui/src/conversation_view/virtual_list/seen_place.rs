@@ -72,12 +72,43 @@ impl ConversationView {
         self.place_hold.metrics().map_or(0.0, |metrics| metrics.scroll_pad_top)
     }
 
+    /// Record that the person moved the view with a key, a button, a link or a send. Only the
+    /// code that reads the input calls this. The functions that move the view do not: a return
+    /// to a message uses the same ones. The wheel, the scroll bar and a click in the turn outline
+    /// need no record: they show as a scroll or an animation in the same frame.
+    pub(crate) fn note_navigation(&mut self) {
+        self.virtual_list.navigated = true;
+    }
+
+    /// Consume the record of [`Self::note_navigation`].
+    pub(crate) fn take_navigation(&mut self) -> bool {
+        std::mem::take(&mut self.virtual_list.navigated)
+    }
+
+    /// `true` while an away view returns to its message after a restart or an interruption.
+    pub(crate) const fn is_returning(&self) -> bool {
+        self.paging_state.remote_restore.is_some()
+    }
+
+    /// `true` when the view is at the live end or on its way there.
+    pub(crate) fn goes_to_live_end(&self) -> bool {
+        self.virtual_list.is_following_tail() || self.virtual_list.is_animating_to_bottom()
+    }
+
     /// Place of the first visible message in the last frame.
     pub(crate) fn seen_place(&self) -> SeenPlace {
         self.virtual_list
             .capture_anchor(self.top_pad())
             .map(SeenPlace::from)
             .unwrap_or_default()
+    }
+
+    /// Message at the top of the view in the last frame.
+    #[cfg(test)]
+    pub(crate) fn seen_block_for_test(&self) -> Option<BlockId> {
+        self.virtual_list
+            .capture_anchor(self.top_pad())
+            .map(|anchor| anchor.block_id)
     }
 
     /// Put `block_id` back at `place` and stop following the tail.

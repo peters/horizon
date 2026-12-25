@@ -161,6 +161,8 @@ pub struct VirtualListState {
     pending_scroll_offset: Option<f32>,
     pending_scroll_to_bottom: bool,
     pending_explicit_jump: bool,
+    /// The person moved the view, and the owner of a return did not read that yet.
+    navigated: bool,
     applied_scroll_to_bottom_this_frame: bool,
     applied_scroll_target_this_frame: Option<f32>,
     stalled_scroll_clamp: Option<StalledScrollClamp>,
@@ -201,6 +203,7 @@ impl Default for VirtualListState {
             pending_scroll_offset: None,
             pending_scroll_to_bottom: false,
             pending_explicit_jump: false,
+            navigated: false,
             applied_scroll_to_bottom_this_frame: false,
             applied_scroll_target_this_frame: None,
             stalled_scroll_clamp: None,

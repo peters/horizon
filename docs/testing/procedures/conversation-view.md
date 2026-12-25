@@ -1500,6 +1500,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      This is the limit of the rule.
   10. Scroll up once over the messages.
       Result: older replies come in above the last reply.
+  11. Do steps 1 to 3 again. Stop the home and start it again with the same
+      conversation.
+      Result: only the last reply and **Scroll up for earlier messages** show.
+  12. Scroll up once over the messages.
+      Result: older replies come in above the last reply.
 - **CV-74** Open a Conversation panel and check view widths 476, 700, 740, 936
   and 1,816 points in dark and light themes. Result: the body text size is 15,
   16, 17, 18 and 18 points. The text column is 431, 652, 689, 882 and 1,447
@@ -4362,6 +4367,29 @@ board for the run before and the run after.
   5. Do step 2 again. Stop the home, make the panel narrower and start the home.
      Result: the recorded message starts near the top edge, and its first row
      shows.
+- **CV-316** Check each navigation during the return after a home restart
+  (`CONV-316`).
+  1. Run `cargo nextest run -p horizon-ui -- live_end send_during_return short_jump send_while_scrolled_up`.
+     Result: all tests pass.
+  2. Do step 2 of **CV-307**. Connect the away device through a simulated link
+     with a long delay.
+  3. Stop the home and start it again with the same conversation. When the last
+     reply shows and the older page still loads, press **Ctrl+End**.
+     Wait 20 seconds.
+     Result: the last reply stays in the view. The view does not go to the
+     recorded message.
+  4. Do steps 2 and 3 again, but press **Page Up** in place of **Ctrl+End**.
+     Result: the view moves up by one page and stays there.
+  5. Do steps 2 and 3 again, but click a turn in the turn outline in place of
+     **Ctrl+End**.
+     Result: the selected turn stays at the top of the view.
+  6. Do steps 2 and 3 again, but send a message in place of **Ctrl+End**.
+     Result: the view stays at the live end and shows the message.
+  7. Do step 2 again. Stop the home and start it again. Give the panel no
+     input.
+     Result: the view goes to the recorded message.
+  8. Press **Ctrl+End**. Stop the home and start it again.
+     Result: the view stays at the live end.
 - **CV-127** Start an agent program in a Conversation view panel. Send
   `In three sentences of two lines each, say what the files notes.txt and todo.txt are for. Write each file name as inline code. Then show a shell example of three lines in a fenced block, and one sentence below it.`
   Result: the sentences show as normal text with the file names as inline

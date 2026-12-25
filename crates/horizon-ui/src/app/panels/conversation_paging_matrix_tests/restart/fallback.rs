@@ -22,7 +22,7 @@ fn wait_without_frames(
     }
 }
 
-fn temporary_prompt(fx: &mut AwayMirrorFixture, frames: usize) {
+pub(super) fn temporary_prompt(fx: &mut AwayMirrorFixture, frames: usize) {
     // The test terminal only echoes these rows. Erase them without sending an answer.
     let display = concat!(
         "\r\n─────────────\r\n",

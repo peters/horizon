@@ -5,7 +5,7 @@
 //! message that was at its top as a content anchor ([`ReadingPosition`]), loads older pages
 //! again until the document holds that message, and holds the message at its top. Until the
 //! message is loaded, the view shows the new live tail. The restore ends when the message is
-//! in an older page that the view keeps. A scroll or a jump by the person also ends it, and so
+//! in an older page that the view keeps. Each navigation of the person also ends it, and so
 //! does `RESTORE_LIMIT`, for a new transcript that never gets the message.
 //!
 //! The search for a message that is gone ends by itself: a contiguous part decides each match in
@@ -48,9 +48,11 @@ pub(super) fn drive(
     hold_older_pages: bool,
 ) -> bool {
     let frame = ui.ctx().cumulative_frame_nr();
+    // A return can also start in this frame. The input of the person then ends that one too.
+    let navigated = end_return_at_navigation(view);
     // The restore itself moves the view only with a pin, so an animated scroll is a jump that
     // the person started.
-    let person_took_over = output.user_scrolled_this_frame || view.is_scroll_animating();
+    let person_took_over = navigated || output.user_scrolled_this_frame || view.is_scroll_animating();
     let seen = view.seen_place();
     let state = view.paging_state_mut();
     // A frame that did not show the mirrored document can show another document, for example
@@ -165,13 +167,36 @@ pub(super) fn drive(
     true
 }
 
+/// End an active return when the person moved the view. A jump without animation, a page key,
+/// or a jump from the live end itself does not show as a scroll in the output of the frame.
+///
+/// A reading position can wait for a return that did not start, for example while the link is
+/// down. Only the live end replaces it: there is no message to return to.
+///
+/// Each frame of a live connection takes the record before it can start a return. An old
+/// navigation, or one on an offline page, thus cannot end a later return.
+fn end_return_at_navigation(view: &mut ConversationView) -> bool {
+    if !view.take_navigation() {
+        return false;
+    }
+    let at_live_end = view.goes_to_live_end();
+    let state = view.paging_state_mut();
+    state.remote_restore = None;
+    if at_live_end {
+        state.remote_reading = None;
+    }
+    true
+}
+
 /// Mark that this frame did not show the mirrored document of a live connection.
 ///
-/// A scroll by the person in that frame ends the reading position, as it ends a restore.
+/// A scroll or another navigation by the person in that frame ends the reading position, as it
+/// ends a restore.
 pub(super) fn interrupt(view: &mut ConversationView, output: &ConversationViewOutput) {
+    let navigated = end_return_at_navigation(view);
     let state = view.paging_state_mut();
     state.remote_interrupted = true;
-    if output.user_scrolled_this_frame {
+    if output.user_scrolled_this_frame || navigated {
         state.remote_reading = None;
         state.remote_restore = None;
     }

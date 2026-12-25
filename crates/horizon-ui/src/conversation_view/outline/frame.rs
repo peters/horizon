@@ -108,4 +108,13 @@ impl ConversationView {
         }
         outline_out.has_focus
     }
+
+    /// The first row of the turn outline that the last frame showed in full.
+    #[cfg(test)]
+    pub(crate) fn first_outline_row_for_test(&self) -> Option<(horizon_conversation::BlockId, Rect)> {
+        let (list, header) = (self.outline.last_outline_rect()?, self.outline.last_header_rect()?);
+        let mut rows = self.outline.last_row_rects().iter();
+        rows.find(|(_, _, rect)| rect.top() >= header.bottom() && rect.bottom() <= list.bottom())
+            .map(|(block, _, rect)| (*block, *rect))
+    }
 }
