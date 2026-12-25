@@ -198,11 +198,24 @@ Equipment:
 
    Result: The agent gets the message one time.
 
-7. Send a message to Claude Code, and select a different panel immediately. Wait
+7. On the away desktop, call `sync_simulated_link` with
+   `{"operation": "start", "custom": {"delay_ms": 1000}, "duration_secs": 900}`.
+   Wait until the away desktop is connected again. Send a message to Pi from the
+   composer. Disconnect the network of the away desktop between one and two seconds
+   later. Connect it again after 10 seconds.
+
+   Result: The agent gets the message one time. The composer is empty and does not
+   show **Draft not queued. Send it when connected.**
+
+8. Call `sync_simulated_link` with `{"operation": "stop"}`.
+
+   Result: The away desktop connects again.
+
+9. Send a message to Claude Code, and select a different panel immediately. Wait
    10 seconds. Then select the panel of Claude Code.
 
    Result: The agent got the message one time. The composer is empty.
 
-8. Do step 2 on the away desktop that uses the older hub.
+10. Do step 2 on the away desktop that uses the older hub.
 
-   Result: The agent gets the message one time.
+    Result: The agent gets the message one time.

@@ -118,7 +118,7 @@ impl HorizonApp {
     /// The home typed nothing and cannot submit this message. The panel can have changed since the Send, so each
     /// check of a Send applies again.
     fn send_as_two_inputs(&mut self, ctx: &Context, panel_id: PanelId, message: OneInputMessage, now: Instant) {
-        if self.sync.composer_offline(panel_id) {
+        if !self.home_online_now(&message.node) {
             self.give_back(ctx, panel_id, message.draft, OFFLINE_DRAFT_NOTICE);
             return;
         }
@@ -138,7 +138,8 @@ impl HorizonApp {
             return;
         };
         if !self.send_mirrored_paste(panel_id, &message.paste, &message.draft) {
-            self.give_back(ctx, panel_id, message.draft, NOT_SENT);
+            let refusal = self.sync.subscriber().and_then(SyncSubscriber::last_input_error);
+            self.give_back(ctx, panel_id, message.draft, &not_sent(refusal.as_deref()));
             return;
         }
         if message.to_end {
@@ -154,6 +155,13 @@ impl HorizonApp {
         if let Some(delay) = self.delayed_composer_writes.next_due_delay(now) {
             ctx.request_repaint_after(delay);
         }
+    }
+
+    /// What the connection knows, not the copy of the window. A result can come at the start of a new connection,
+    /// when that copy still says that the home is offline. The hub sends the board before it sends a result.
+    fn home_online_now(&self, node: &str) -> bool {
+        let board = self.sync.subscriber().and_then(SyncSubscriber::board_summary);
+        board.is_some_and(|board| board.nodes.iter().any(|home| home.node_id == node && home.online))
     }
 
     pub(super) fn show_sent_message(&mut self, panel_id: PanelId) {
@@ -189,5 +197,16 @@ fn not_submitted(reason: &str) -> String {
     format!(
         "Not submitted: {}. Check the terminal before sending again.",
         refusal_text(reason)
+    )
+}
+
+/// `refusal` is the reason of this device, which has no final period, for example a full outbox.
+fn not_sent(refusal: Option<&str>) -> String {
+    let Some(refusal) = refusal else {
+        return NOT_SENT.to_owned();
+    };
+    format!(
+        "The message was not sent: {}. Check the terminal, then send it again.",
+        refusal_text(refusal)
     )
 }
