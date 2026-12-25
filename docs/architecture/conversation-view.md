@@ -2948,9 +2948,10 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     says that no older rows are above it, so the rule for a new session applies.
     When a long reply moves the divider out of the tail, a page that joins the
     tail can have it. When the tail or such a page has this divider and no
-    message after it, the strip does not show the value of the catalog. The divider **Conversation compacted** does not end the session, so
-    the strip stays. The result is in the cache of the summary, so the strip
-    does not look for the divider in each frame.
+    message after it, the strip does not show the value of the catalog. The
+    divider **Conversation compacted** does not end the session, so the strip
+    stays. The result is in the cache of the summary, so the strip does not
+    look for the divider in each frame.
   - The rule is also for a held document during a break of the link. The strip
     has a height of 34 points. If it went away at the break, the question card
     below it would move two times (`CONV-111`).
@@ -2970,6 +2971,9 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     banner. It is also true when the divider has left the tail and no loaded
     page has it. During a break of the link, the old value stays until the next
     value arrives after the break.
+    Output that is too fast for the reads of the home removes the value from
+    the catalog (the limit of `CONV-306`). The strip then goes away until the
+    next message or `plan:` line.
   - Verification: `sync_away_why_strip_stays_when_the_message_leaves_the_tail_of_a_long_turn`
     (the strip, and a new message that wins),
     `sync_away_why_strip_keeps_its_text_and_place_when_a_page_joins_and_leaves`

@@ -94,7 +94,8 @@ fn away_with_messages() -> SyncedAway {
     );
     pair.show_at_home(&whole_screen(&start), "[lane tide]");
     run_until(&mut pair, "the why of the home", |pair| {
-        named_by_home(pair).as_deref() == Some(REQUEST) && tail(pair).is_some_and(|tail| has_message(&tail))
+        named_by_home(pair).as_deref() == Some(REQUEST)
+            && tail(pair).is_some_and(|tail| format!("{tail:?}").contains(REQUEST))
     });
     let output = step(&mut pair, Vec::new());
     assert!(strip_names(&pair, &output, REQUEST), "the strip of the document");
@@ -112,6 +113,15 @@ fn work(pair: &mut SyncedAway, name: &str) {
         pair.show_at_home(rows.as_bytes(), &last);
         run_until(pair, "the new rows", |pair| {
             tail(pair).is_some_and(|document| format!("{document:?}").contains(&last))
+        });
+        // The home reads a busy panel at most one time in a second, and a read that comes too late forgets the
+        // messages. That limit is not the subject here, so wait until the home has read the rows.
+        run_until(pair, "the read of the home", |pair| {
+            pair.home_app
+                .board
+                .panels
+                .iter()
+                .all(|panel| !panel.conversation_read_falls_behind())
         });
     }
 }
