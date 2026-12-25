@@ -245,9 +245,34 @@ fn sync_first_pairing_without_an_answer_cannot_reach_the_home_and_keeps_the_code
 }
 
 #[test]
-fn sync_offline_reader_rejects_a_node_reported_offline_before_the_break() {
+fn sync_offline_reader_keeps_the_text_of_a_node_reported_offline_before_the_break() {
     let (sub, session) = with_page();
+    let painted = sub.remote_conversation(NODE, PANEL).expect("painted text");
+    let kept = || sub.offline_conversation_history(NODE, PANEL, session, DeviceRole::Full);
     sub.0.lock().core.3.as_mut().expect("board").nodes[0].online = false;
+    let page = |snap: &RemoteConversationSnapshot| Arc::as_ptr(snap.history_document.as_ref().expect("page"));
+    assert_eq!(page(&kept().expect("kept text")), page(&painted));
+
+    // The home still refuses a removed device, and that ends the text of an offline node too.
+    let err = SyncError::HttpRejected {
+        status: 403,
+        message: "no longer paired".to_owned(),
+    };
+    assert!(record_connect_error(&sub.0, &err, false));
+    assert!(kept().is_none());
+}
+
+#[test]
+fn sync_offline_reader_rejects_a_node_or_a_panel_that_left_the_board() {
+    let (sub, session) = with_page();
+    sub.0.lock().core.3.as_mut().expect("board").nodes.clear();
+    assert!(
+        sub.offline_conversation_history(NODE, PANEL, session, DeviceRole::Full)
+            .is_none()
+    );
+
+    let (sub, session) = with_page();
+    sub.0.lock().core.3.as_mut().expect("board").panels.clear();
     assert!(
         sub.offline_conversation_history(NODE, PANEL, session, DeviceRole::Full)
             .is_none()

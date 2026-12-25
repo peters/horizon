@@ -2060,8 +2060,9 @@ The view records the live board session and a weak reference to the document
 it painted. This is the live tail, or the tail with its loaded older pages.
 Until reconnection, the subscriber may supply that exact document
 for the same role, node and panel. It must still belong to the subscription.
-The last board must list the source as online. A board reporting that
-the source went offline ends this display. So does a stop, a refusal,
+The last board must list the source and the panel. It can list the source as
+offline, because a home that stops reports this first (`CONV-322`). A board
+without the source or the panel ends this display. So does a stop, a refusal,
 an ended panel, a new board session or a different document. A retry that gets
 no answer is not a refusal and does not end it (`CONV-302`). A retry cannot restore a rejected session. The view
 does not restore a permission prompt or a download from the document. An open question
@@ -3638,6 +3639,17 @@ this sign also replaces the reason for a raw terminal, such as an open approval
 or a full-screen program. The sign and the refusal of
 input use the same condition. Thus the sign also shows when the hub stays
 connected and only the home of this panel is offline.
+
+A home that stops is also a break (`CONV-322`). It first reports itself as
+offline, and then its hub closes the connection. The kept document stays
+through both steps. An earlier rule ended the document when the last board
+listed the home as offline. Then each normal stop of a home moved the reader
+to a different place, but a cut of the link did not. The offline state is not
+a removal: the node and its panels stay on the board. The document ends when
+the node or the panel is not on the last board, or when the home refuses this
+device. After a revoke of the home, the hub also lists that home as offline.
+Then the text that the device already showed can stay, read only, until the
+panel goes or the document is replaced.
 
 An open question is a part of the kept document, so its card stays at its place
 during the break. Without this rule, the terminal replaced the card for one

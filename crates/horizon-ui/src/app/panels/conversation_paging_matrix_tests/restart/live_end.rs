@@ -440,7 +440,7 @@ fn sync_away_a_return_without_input_goes_to_its_message() {
 
 /// The view shows the message of `position` at `place`. The return keeps a message in the live
 /// tail active, and ends when the message is in a loaded page.
-fn is_at_message(fx: &AwayMirrorFixture, position: &ReadingPosition, place: SeenPlace) -> bool {
+pub(super) fn is_at_message(fx: &AwayMirrorFixture, position: &ReadingPosition, place: SeenPlace) -> bool {
     let Some((Some(block), _)) = shown(fx) else {
         return false;
     };

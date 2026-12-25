@@ -7339,6 +7339,15 @@ and [CV-302](../testing/procedures/conversation-view.md). The test link accepts 
 retry and does not answer. The place must hold, and the older page must load
 after the return. As the boundary case, a refusal must end the kept document.
 
+For `CONV-322`, run `cargo nextest run -p horizon-core -p horizon-ui -- sync_away_a_stopped_home_ sync_offline_`
+and [CV-322](../testing/procedures/conversation-view.md). The home reports itself
+as offline, and then the link goes. In each frame the same lines must stay at the
+same place, at the live end, above it and in an older page. The draft and the
+keyboard focus must stay. After the home starts again, the same message must show
+at the same height. A card must send nothing, also when the hub answers again
+without the home. As the boundary cases, a board without the node or without the
+panel must end the kept document, and a refusal must end it after an offline board.
+
 For `CONV-111`, run `sync_offline_reader_keeps_the_painted_older_page_until_unsubscribed`.
 The same earlier reply lines stay on screen during the interruption and leave
 when the subscriber drops the panel. [CV-60a](../testing/procedures/conversation-view.md)
@@ -7358,7 +7367,8 @@ document cannot stay. For a card, run
 `sync_offline_card_stays_and_takes_an_answer_only_after_the_return`: keys, a
 click and a late answer send nothing during the break or after it, and the
 card works again after the return. The test does this with the full
-link cut and with only the home offline. The conversation of an away device
+link cut and with only the home offline. It also stops the home before
+the link cut. The conversation of an away device
 has no permission card, so the test sends a late permission answer instead.
 `sync_offline_card_keeps_the_own_answer_until_the_return` does it for the text
 field, and `sync_offline_model_choice_from_an_older_paint_is_refused_with_a_reason`

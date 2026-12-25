@@ -54,6 +54,7 @@ arboard.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "process", "signal", "sync"] }
 
 [dev-dependencies]
+horizon-core = { workspace = true, features = ["test-support"] }
 horizon-hub.workspace = true
 horizon-netsim.workspace = true
 horizon-sync-protocol.workspace = true

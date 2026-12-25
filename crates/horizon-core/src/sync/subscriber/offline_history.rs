@@ -31,7 +31,9 @@ impl SubscriberMem {
             return None;
         }
         let board = self.core.3.as_ref()?;
-        if !board.nodes.iter().any(|n| n.node_id == node && n.online)
+        // A home that stops reports itself offline before its hub closes the link. The node keeps its
+        // panels then, so only its absence is a removal.
+        if !board.nodes.iter().any(|n| n.node_id == node)
             || !board
                 .panels
                 .iter()

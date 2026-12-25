@@ -29,6 +29,8 @@ enum Break {
     Link,
     /// The hub answers, and only the home of the panel is offline.
     HomeOnly,
+    /// The home stops: it reports itself offline, and then the link goes. The hub returns without the home.
+    StoppedHome,
 }
 
 /// An away device that shows a card, on a link that a test can cut.
@@ -37,6 +39,7 @@ struct Away {
     link: LinkProxy,
     /// The board from before the home went offline. While it is here, the subscriber supplies no new board.
     online_board: Option<SyncBoardSummary>,
+    home_stopped: bool,
 }
 
 impl Away {
@@ -58,6 +61,7 @@ impl Away {
             pair,
             link: link.expect("test link"),
             online_board: None,
+            home_stopped: false,
         };
         away.pair.show_at_home(screen, choice);
         run_until(&mut away.pair, "the card", has_card);
@@ -70,6 +74,16 @@ impl Away {
                 self.link.set_blackout(true);
                 run_until(&mut self.pair, "the break", |pair| !is_online(pair));
             }
+            Break::StoppedHome => {
+                let mut home = self.pair.home_svc.lock().expect("home");
+                home.stop_publisher_for_test(Duration::from_millis(500));
+                drop(home);
+                self.home_stopped = true;
+                run_until(&mut self.pair, "the report of the stop", |pair| !is_online(pair));
+                assert!(hub_answers(&self.pair), "the report must come before the break");
+                self.link.set_blackout(true);
+                run_until(&mut self.pair, "the break", |pair| !hub_answers(pair));
+            }
             Break::HomeOnly => {
                 let sync = &mut self.pair.away_app.sync;
                 let subscriber = sync.subscriber().expect("subscriber");
@@ -79,20 +93,20 @@ impl Away {
                 home.expect("home").online = false;
                 sync.set_cached_summary_for_test(offline);
                 self.online_board = Some(board);
-                let subscriber = self.pair.away_app.sync.subscriber().expect("subscriber");
-                assert!(subscriber.hub_supports_conversation(), "the hub must answer");
+                assert!(hub_answers(&self.pair), "the hub must answer");
             }
         }
         assert!(!is_online(&self.pair));
     }
 
-    /// Bring the home back and run both computers for longer than a stored input needs to go out.
+    /// End the break and run both computers for longer than a stored input needs to go out.
     fn restore(&mut self) {
         self.link.set_blackout(false);
         if let Some(board) = self.online_board.take() {
             self.pair.away_app.sync.set_cached_summary_for_test(board);
         }
-        run_until(&mut self.pair, "the return", is_online);
+        let returned = if self.home_stopped { hub_answers } else { is_online };
+        run_until(&mut self.pair, "the return", returned);
         for _ in 0..30 {
             let _ = frame(&self.pair.home_ctx, &mut self.pair.home_app, Vec::new());
             self.send(Vec::new());
@@ -216,6 +230,11 @@ fn is_online(pair: &SyncedAway) -> bool {
     pair.away_app.sync.home_node_reachable(HOME)
 }
 
+fn hub_answers(pair: &SyncedAway) -> bool {
+    let subscriber = pair.away_app.sync.subscriber().expect("subscriber");
+    subscriber.hub_supports_conversation()
+}
+
 fn has_card(pair: &SyncedAway) -> bool {
     pair.away_app
         .live_panel_agent_state(pair.away_panel_id, pair.t0)
@@ -224,7 +243,7 @@ fn has_card(pair: &SyncedAway) -> bool {
 
 #[test]
 fn sync_offline_card_stays_and_takes_an_answer_only_after_the_return() {
-    for by in [Break::Link, Break::HomeOnly] {
+    for by in [Break::Link, Break::HomeOnly, Break::StoppedHome] {
         let mut away = Away::with_card(&whole_screen(QUESTION), CHOICE);
         let live = away.find(CHOICE).expect("the live card");
         assert!(away.find(HOME_SIGN).is_none(), "{by:?}");
@@ -252,6 +271,10 @@ fn sync_offline_card_stays_and_takes_an_answer_only_after_the_return() {
         away.composer().draft.text.clear();
         away.restore();
         assert_eq!(away.sent(), 0, "{by:?}: the return sent an old answer");
+        if by == Break::StoppedHome {
+            assert!(away.find(HOME_SIGN).is_some(), "the home is still offline");
+            continue;
+        }
         assert!(away.find(HOME_SIGN).is_none(), "{by:?}");
         assert!(away.find(CHOICE).is_some(), "{by:?}: the same card must show");
         away.press(Key::Num1, Some("1"));
@@ -374,7 +397,7 @@ fn sync_offline_card_goes_when_its_question_closed_during_the_break() {
 
 #[test]
 fn sync_offline_model_choice_from_an_older_paint_is_refused_with_a_reason() {
-    for by in [Break::Link, Break::HomeOnly] {
+    for by in [Break::Link, Break::HomeOnly, Break::StoppedHome] {
         let mut away = Away::with_card(&whole_screen(QUESTION), CHOICE);
         away.pair.show_at_home(empty_claude_screen(), "plan mode on");
         run_until(&mut away.pair, "the end of the card", |pair| !has_card(pair));
