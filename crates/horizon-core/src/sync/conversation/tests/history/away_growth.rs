@@ -19,6 +19,10 @@ use crate::sync::{SyncPanelKind, SyncPanelRegistration};
 
 const SUBSCRIBER: u64 = 42;
 
+/// The turns of one step of a slow growth: 300 terminal rows. The home follows a step line by line
+/// when its rows and the screen are below `conversation_lock_row_budget` (833 rows at 120 columns).
+const STEP_TURNS: usize = 50;
+
 struct Link<'a> {
     publisher: ConversationPublisher,
     reg: &'a SyncPanelRegistration,
@@ -148,25 +152,23 @@ impl<'a> Link<'a> {
         pages
     }
 
-    /// Write `turns`, and wait until the terminal is stable and the away document has their last row.
-    fn stream_turns(&mut self, term: &Terminal, turns: std::ops::RangeInclusive<usize>, batch: usize) {
-        let last_row = turns.end() * 4 + 3;
-        let all: Vec<usize> = turns.collect();
-        for chunk in all.chunks(batch) {
-            if let (Some(&first), Some(&last)) = (chunk.first(), chunk.last()) {
-                term.write_input(claude_turns(first..=last).as_bytes());
-            }
-            for _ in 0..3 {
-                let _ = self.pump();
-                std::thread::sleep(Duration::from_millis(10));
-            }
+    /// Write `turns` in steps. The away document has the last row of a step before the next step
+    /// starts, so the home never has more than one step to follow, also on a slow computer.
+    fn stream_turns(&mut self, term: &Terminal, turns: std::ops::RangeInclusive<usize>, step: usize) {
+        let has_last_row_of = |away: &RemoteConversationState, turn: usize| {
+            let doc = away.document();
+            doc.is_some_and(|doc| transcript_rows(&doc.blocks).last() == Some(&(turn * 4 + 3)))
+        };
+        let end = *turns.end();
+        for first in turns.step_by(step) {
+            let last = end.min(first + step - 1);
+            term.write_input(claude_turns(first..=last).as_bytes());
+            self.pump_until("the last row of the step on the away device", |link| {
+                let _ = link.pump();
+                has_last_row_of(&link.away, last)
+            });
         }
-        self.settle(term, |away| {
-            let away_last_row = away
-                .document()
-                .and_then(|doc| transcript_rows(&doc.blocks).last().copied());
-            away_last_row == Some(last_row)
-        });
+        self.settle(term, |away| has_last_row_of(away, end));
     }
 
     /// Wait until the terminal does not change and the away device is `done`.
@@ -194,13 +196,22 @@ impl<'a> Link<'a> {
     }
 }
 
+/// How the transcript grows while the away view stays at the start of the conversation.
+#[derive(Clone, Copy)]
+enum Growth {
+    /// In steps of [`STEP_TURNS`]. The home keeps the line space and the stream epoch.
+    Slow,
+    /// All turns in one write.
+    Burst,
+}
+
 /// The rule: the away device may show the start of the conversation only when its loaded lines
 /// start at the first line of the line space.
 fn assert_history_loads_again_after_growth(
     panel_id: &str,
     turns_at_start: usize,
     turns_total: usize,
-    batch: usize,
+    growth: Growth,
     scrollback: usize,
 ) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -224,7 +235,14 @@ fn assert_history_loads_again_after_growth(
     assert!(pages > 1);
     assert_eq!(link.drawn_rows().first().copied(), Some(4), "the first turn is loaded");
 
-    link.stream_turns(&term, turns_at_start + 1..=turns_total, batch);
+    let stream_epoch = link.away.stream_epoch();
+    match growth {
+        Growth::Slow => {
+            link.stream_turns(&term, turns_at_start + 1..=turns_total, STEP_TURNS);
+            assert_eq!(link.away.stream_epoch(), stream_epoch, "the home followed each step");
+        }
+        Growth::Burst => link.stream_turns(&term, turns_at_start + 1..=turns_total, turns_total),
+    }
 
     // The away view goes to the live bottom, which releases the older pages, and goes up again.
     let _ = link.away.release_older_pages();
@@ -262,14 +280,14 @@ fn assert_history_loads_again_after_growth(
 /// The growth is slow, so the home keeps the line space and the stream epoch.
 #[test]
 fn sync_conversation_history_loads_again_after_the_tail_left_the_loaded_pages() {
-    assert_history_loads_again_after_growth("p-grow", 300, 1_050, 5, 40_000);
+    assert_history_loads_again_after_growth("p-grow", 300, 1_050, Growth::Slow, 40_000);
 }
 
 /// The home cannot follow one large burst line by line, so it restarts the line space and the
 /// stream epoch. The away device then holds only the new live tail, and loads history from there.
 #[test]
 fn sync_conversation_history_loads_again_after_one_burst_moved_the_tail() {
-    assert_history_loads_again_after_growth("p-burst", 300, 1_000, 700, 40_000);
+    assert_history_loads_again_after_growth("p-burst", 300, 1_000, Growth::Burst, 40_000);
 }
 
 /// The history source of the home keeps a bounded window of pages. When the away device loads
@@ -277,13 +295,13 @@ fn sync_conversation_history_loads_again_after_one_burst_moved_the_tail() {
 /// below the tail.
 #[test]
 fn sync_conversation_history_loads_again_after_the_home_released_the_pages_below_the_tail() {
-    assert_history_loads_again_after_growth("p-window", 4_800, 6_100, 5, 40_000);
+    assert_history_loads_again_after_growth("p-window", 4_800, 6_100, Growth::Slow, 40_000);
 }
 
 /// The growth moves the oldest lines out of the terminal scrollback.
 #[test]
 fn sync_conversation_history_loads_again_after_the_scrollback_dropped_the_first_turns() {
-    assert_history_loads_again_after_growth("p-cap", 3_800, 4_900, 5, 24_000);
+    assert_history_loads_again_after_growth("p-cap", 3_800, 4_900, Growth::Slow, 24_000);
 }
 
 const CLEAR_REQUEST_ID: u64 = 700;

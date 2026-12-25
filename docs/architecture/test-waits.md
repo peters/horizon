@@ -72,6 +72,9 @@ random on a slow machine, although the application is correct.
   the source of the pages. A test that only cancels keeps a source that waits for
   that answer and never ends its wait. On a slow computer the job is still in
   the queue when the test cancels.
+- Some tests let a transcript grow slowly by more than a thousand turns. In steps
+  of 5 turns with fixed waits, one such test took 52 to 54 seconds on the macOS
+  computer of the CI. A test must end in 60 seconds.
 
 ## Decision
 
@@ -135,6 +138,13 @@ a wakeup from another value that the program shows first.
   next one. For the last wakeup, wait until the worker has ended. Thus a wakeup
   too many also fails.
 
+- When a test must let a transcript grow slowly, write large steps, and wait until
+  the away device shows the last row of a step before the next step. The home
+  follows a step line by line when the new rows and the screen are not more than
+  `conversation_lock_row_budget`. With a larger step it starts a new line space,
+  which is a different case. Thus the test also examines that the stream epoch
+  stays the same.
+
 Limits: this rule is for tests only. It does not change when the application
 sends a wakeup.
 
@@ -178,4 +188,9 @@ sends a wakeup.
 | Normal case, the scroll bar before the first older page | The page arrives after the steps, and the view keeps its place. | `cargo nextest run -p horizon-ui -- sync_away_the_scroll_bar_keeps_its_place` |
 | Boundary case, slow steps: for this check only, add a sleep of 1 second after each step in `place_with_the_scroll_bar` | The test passes. Without the freeze of the link it fails each time with "the page comes after the scroll bar". | the same command |
 | Failure case, a page that moves the view: for this check only, let `placed_by_wheel` always be `true` when a scroll sets it in `virtual_list/scroll_state.rs` | The test fails with "scroll bar place". | the same command |
+| Normal case, a transcript that grows in steps of 50 turns | All tests pass, and the stream epoch stays the same during a slow growth. | `cargo nextest run -p horizon-core -- sync_conversation_history_loads_again_after` |
+| Boundary case, steps that are too large: for this check only, set `STEP_TURNS` to 150 | The three tests with a slow growth fail with "the home followed each step". | the same command |
+| Failure case, a page that crosses a gap: for this check only, compare with `>` in place of `!=` in the last guard of the loop in `slice_loaded_page` | `sync_conversation_history_loads_again_after_the_home_released_the_pages_below_the_tail` fails with "the page must end directly above the live tail". | the same command |
+| Failure case, a home that does not load a page in a gap: for this check only, return `NoMoreHistory` from `request_page_containing` for a line in a gap | The same test fails. | the same command |
+| Failure case, a source that misses the growth: for this check only, remove the condition `self.feed == SourceFeed::Idle` in front of the submit in `publisher/history.rs` | The three tests with a slow growth fail. | the same command |
 | Failure case, a frame that waits for the home lock: for this check only, use `lock()` in place of `try_lock()` in `poll_home_service_and_tailscale` | `sync_home_mode_contended_lock_keeps_model_picker_open_executes_selection_and_idles` fails. | `cargo nextest run -p horizon-ui -- sync_home_mode_contended_lock` |
