@@ -111,12 +111,17 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
 - **Dead-link probing reads only local monotonic timers and hub RTT samples, and bounds probe rate (`SYNC-113`).**
   `DeadLinkProbe` (`crates/horizon-core/src/sync/subscriber/dead_link.rs`) reads
   only local monotonic send times of unacknowledged outbound `ClientInput`
-  frames (bounded by `MAX_PENDING_INPUTS_PER_DEVICE`), the local hub RTT p95
-  from `HubLatencyHistory`, and the local monotonic time of the last inbound
-  frame. It never trusts peer clocks and adds no protocol field. It sends a
+  frames (bounded by `MAX_PENDING_INPUTS_PER_DEVICE`), the local hub RTT
+  (`HubPings::dead_link_rtt`), and the local monotonic time of the last inbound
+  frame. The hub RTT is the larger one of the p95 from `HubLatencyHistory` and
+  the newest answer time on this connection. That time starts as the time from
+  the `Hello` to the `Welcome`. The away device measures it on its own clock,
+  never trusts peer clocks and adds no protocol field. It sends a
   probe `Ping` only when unacknowledged input is at least `ack_probe_after`
-  (`clamp(3 x hub RTT p95, 1.5 s, 6 s)`, or `6 s` with no samples) old and no
-  `Ping` is in flight. Any inbound frame clears an active probe, and a
+  (`clamp(3 x hub RTT, 1.5 s, 6 s)`, or `6 s` with no samples) old and no
+  `Ping` is in flight. A hub that delays its answers can make this limit longer,
+  but never longer than 6 s. This is not new, because the p95 follows the
+  answers of the hub too. Any inbound frame clears an active probe, and a
   per-connection cooldown (`last_probe_sent_at`) guarantees that a hub cannot make the
   away device send more than one probe `Ping` per `ack_probe_after` even if the
   hub sends other frames without `InputAck`. An unanswered probe ends only the

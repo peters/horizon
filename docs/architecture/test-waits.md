@@ -46,13 +46,9 @@ random on a slow machine, although the application is correct.
   confirm the text in the field, the away device sends the text again as a second
   input, which is correct. A test that then counts the inputs finds 2 and not 1.
 - An away device can end a slow connection that is alive, and then connect again
-  (`SYNC-113`). Over `slow_link`, the new connection takes 6 seconds. The result
-  of a message then arrives after 7.6 seconds on a fast computer, and after more
-  than 8 seconds on a slow one.
-- After a fast connection, this end comes 1.5 seconds after a message. A test that
-  gives the result of the message by hand then finds the device offline when its
-  frames are slow. The application puts the text back into the field, which is
-  correct, and sends no other input.
+  (`SYNC-113`). This occurs when an answer needs 3 seconds or more after faster
+  ones. Over `slow_link`, an answer needs 2 seconds on a fast computer and more on
+  a slow one, and a new connection takes 6 seconds.
 - A home types the text of a message some milliseconds after the away device sent
   it. When a test shows the text in the field of the agent before that, the home
   finds a text that it did not type. It then writes no Enter, which is correct.
@@ -131,9 +127,6 @@ a wakeup from another value that the program shows first.
 - Give a wait over `slow_link` enough time for a new connection. `HANG_LIMIT` (60
   seconds) only stops a test that hangs. A result that does not arrive still
   fails the test.
-- When a test gives the result of a message by hand over `slow_link`, first wait
-  for one answer over the slow connection, as `sent_message` does. The device then
-  knows the time of this connection and keeps it.
 - Before a test shows the text of a message in the field of the agent, wait until
   the home typed it. Take `home_line` before the send, and then wait for
   `home_typed_since`.
@@ -220,7 +213,7 @@ measured, and no real case is known.
 | Normal case, the result of a message over a slow link | All tests pass. | `cargo nextest run -p horizon-ui -- one_input::` |
 | Boundary case, a slower link: for this check only, change `1_000` to `1_200` in `slow_link` | All tests pass. | the same command |
 | Boundary case, an answer before the release of the key: for this check only, add a sleep of 50 ms after the frame of the key press in `send` | All tests pass. With the first count moved after the frame of the release, `sync_message_that_the_home_cannot_read_in_the_field_still_arrives_one_time` fails: 2 inputs and not 1. | the same command |
-| Boundary case, slow frames after a message: for this check only, add a sleep of 100 ms after each frame of `settle` in `sync_message_on_the_older_way_is_not_a_second_send` | The test passes. Without the wait in `sent_message` it fails each time: 1 input and not 3. | the same command |
+| Boundary case, slow frames after a message: for this check only, add a sleep of 100 ms after each frame of `settle` in `sync_message_on_the_older_way_is_not_a_second_send` | The test passes. When `dead_link_rtt` gives only the p95 and `MIN_ANSWER_WAIT` is zero, it fails each time: 1 input and not 3. | the same command |
 | Failure case, an application that sends a message two times: for this check only, call `submit_message` two times in `send_as_one_input` | All tests fail: 2 inputs and not 1. | the same command |
 | Boundary case, a home that types late: for this check only, add a sleep of 300 ms before `let count = terminal.input_count();` in `panel_input/text_submit.rs` | All tests pass. Without the wait for `home_typed_since`, the two tests that have it fail each time: the home writes no Enter for a text that it did not type. | `cargo nextest run -p horizon-ui -- one_input:: send_while_scrolled_up::` |
 | Failure case, an away device that does not use the result: for this check only, remove the call of `settle_one_input_messages` in `poll_delayed_composer_writes_at` | The test fails after 60 seconds. | `cargo nextest run -p horizon-ui -- sync_result_of_a_message_counts_when_its_panel_is_not_drawn` |

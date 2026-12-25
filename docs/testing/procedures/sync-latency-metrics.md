@@ -125,13 +125,15 @@ This procedure checks that an away device measures typing echo, hub delivery tim
 
 ### 6.8 LAT-08: Dead-link probe and fast reconnect during typed input
 
-1. Run the dead-link probe unit and blackhole integration tests.
+1. Run the unit and integration tests of the dead link rule.
 
    ```bash
    cargo nextest run -p horizon-core -- dead_link sync_dead_link_probe
    ```
 
-   Result: All dead-link unit tests and `sync_dead_link_probe_reconnects_on_blackhole_without_losing_or_repeating_input` pass. Under a silent blackhole with default 10-second `Ping` and 25-second silence timers, the away device ends the dead session in at most 13 seconds with reason `"no answer from the hub"`, records the outage in hub latency history, reconnects automatically, and delivers every typed line to the home PTY once and in order.
+   Result: All tests pass. Under a silent blackhole with default 10-second `Ping` and 25-second silence timers, the away device ends the dead session in at most 13 seconds with reason `"no answer from the hub"`, records the outage in hub latency history, reconnects automatically, and delivers every typed line to the home PTY once and in order.
+
+   When a fast link becomes slower and the hub needs 2 or 3.2 seconds for an answer, the away device keeps the connection. The home PTY gets each line one time and in order. When a link dies directly after a connect, the session ends at most 3 seconds after the input. When the hub needed 2 seconds for its answers, the session ends at most 6 seconds after the input.
 
 ## 7. Pass criteria
 

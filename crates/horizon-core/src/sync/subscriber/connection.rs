@@ -133,6 +133,7 @@ pub(super) struct ConnectedSessionArgs<'a> {
     pub(super) video_rt: &'a BrowserVideoRuntime,
     pub(super) known: &'a str,
     pub(super) connected_at: Instant,
+    pub(super) welcome_after: Duration,
     pub(super) advertised_browser_video: bool,
     pub(super) simulated_link_gen: u64,
 }
@@ -160,7 +161,7 @@ pub(super) fn run_connected(
             let (hs, folder_wakes, repo_clone_wakes) = {
                 let mut m = shared.lock();
                 m.hub_pings
-                    .connected(args.connected_at, args.cfg.ping_interval, changed);
+                    .connected(args.connected_at, args.cfg.ping_interval, changed, args.welcome_after);
                 m.input_latency.connected(args.connected_at, changed);
                 m.live_board_session = None;
                 (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
@@ -407,18 +408,18 @@ fn send_ping(ws: &mut Ws, shared: &SharedSub, seq: &mut u64) -> Option<Instant> 
 
 fn step_dead_link(ctx: &mut SubRun<'_>, seq: &mut u64, last_ping: &mut Option<Instant>, rx: Instant) -> DeadLinkStep {
     let eval_now = Instant::now();
-    let (rtt_p95, ping_in_flight) = {
+    let (hub_rtt, ping_in_flight) = {
         let m = ctx.2.lock();
-        (m.hub_pings.rtt_p95(), m.hub_pings.in_flight_sent_at())
+        (m.hub_pings.dead_link_rtt(), m.hub_pings.in_flight_sent_at())
     };
-    match ctx.3.dead_link.evaluate(eval_now, rtt_p95, ping_in_flight, rx) {
+    match ctx.3.dead_link.evaluate(eval_now, hub_rtt, ping_in_flight, rx) {
         DeadLinkAction::None => DeadLinkStep::Continue,
         DeadLinkAction::SendProbePing => {
             let Some(sent) = send_ping(ctx.0, ctx.2, seq) else {
                 return DeadLinkStep::End(SessionEnd::Closed);
             };
             *last_ping = Some(sent);
-            ctx.3.dead_link.record_probe_ping_sent(sent, ack_probe_after(rtt_p95));
+            ctx.3.dead_link.record_probe_ping_sent(sent, ack_probe_after(hub_rtt));
             DeadLinkStep::ProbeSent
         }
         DeadLinkAction::DeclareDead(reason) => {
@@ -452,7 +453,7 @@ fn next_sub_poll_timeout(
         has_file_transfer,
         folder_wait,
         repo_clone_wait,
-        rtt_p95,
+        hub_rtt,
         ping_in_flight,
         sim_expires_at,
         convo_resync_wait,
@@ -479,7 +480,7 @@ fn next_sub_poll_timeout(
             files,
             m.folder_list.next_timeout_wait(now),
             m.repo_clone.next_timeout_wait(now),
-            m.hub_pings.rtt_p95(),
+            m.hub_pings.dead_link_rtt(),
             m.hub_pings.in_flight_sent_at(),
             m.simulated_link.active_next_deadline(),
             m.conversation.next_resync_wait(now),
@@ -497,7 +498,7 @@ fn next_sub_poll_timeout(
     if has_unacked {
         wait = wait.min(OUTBOX_SWEEP_INTERVAL.saturating_sub(last_sweep.elapsed()));
     }
-    if let Some(dead_link_wait) = session.dead_link.next_deadline(now, rtt_p95, ping_in_flight) {
+    if let Some(dead_link_wait) = session.dead_link.next_deadline(now, hub_rtt, ping_in_flight) {
         wait = wait.min(dead_link_wait);
     }
     if let Some(kf_wait) = session.browser_video.next_key_frame_wait(now) {

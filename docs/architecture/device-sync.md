@@ -220,7 +220,7 @@ When the epoch, dimensions, and order match, `SyncMirrorHandle` appends only the
 
 To notice a silent dead link while the person types (`SYNC-113`), `horizon-sync-sub` runs a per-session
 `DeadLinkProbe` (`crates/horizon-core/src/sync/subscriber/dead_link.rs`) on its local monotonic clock.
-When the oldest unacknowledged outbound input is at least `ack_probe_after = clamp(3 x hub RTT p95, 1.5 s, 6 s)`
+When the oldest unacknowledged outbound input is at least `ack_probe_after = clamp(3 x hub RTT, 1.5 s, 6 s)`
 old (6 s when no hub RTT samples exist) and no `Ping` is in flight, the subscriber sends one existing `Ping`
 frame at once. If no frame arrives from the hub within `dead_after = ack_probe_after` after that probe,
 the subscriber ends the session with the typed reason `"no answer from the hub"`, records the outage in
@@ -230,6 +230,44 @@ unacknowledged input, the 10-second `Ping` and 25-second silence rules stay unch
 go out. The poll timeout (`next_sub_poll_timeout`) includes the probe deadlines so the loop wakes on time
 without polling. On reconnect, the outbox replays unacknowledged inputs and the hub deduplicates by
 sequence number. The replay keeps unexpired inputs in order.
+
+The hub RTT of this rule is the larger one of two times (`HubPings::dead_link_rtt`):
+
+- The p95 of the answers in the last 15 minutes (`HubLatencyHistory`). It includes the answers on earlier
+  connections.
+- The newest answer time on this connection. Until the first `Pong`, this is the time from the `Hello` to the
+  `Welcome`. A `Pong` does not count when it arrives two times, when it belongs to an earlier connection, or
+  when it needs 10 s or longer (`PING_INTERVAL_MS`).
+
+The time to the `Welcome` can include work of the hub. That work only makes the first limit longer, and never
+longer than 6 s. When the history has no answer, the limit is 6 s.
+
+A `Ping` can already be in flight, for example the 10-second `Ping` or the first `Ping` of a connection. The
+subscriber then sends no second one, and the session ends at the latest one of these three times:
+
+- `ack_probe_after` after the oldest unacknowledged input.
+- `ack_probe_after` after the `Ping`, or after the last frame from the hub if that frame is newer.
+- 3 s after the older one of the `Ping` and the input. An input without a `Ping` in flight gets at least the
+  same time: 1.5 s before the probe and 1.5 s after it.
+
+Reason: a connection that is alive must not end because the link became slower. The p95 of a full history shows
+a slower link only at the fifth slow answer. That is about 50 s on a connection that stays, and a connection that
+ends before its first `Pong` adds no answer. The first `Ping` of a connection and an input that goes out again
+start at the same time. The hub thus had only 1.5 s for both, and each new connection ended in the same way when
+an answer needed 2 s.
+
+An input directly after the 10-second `Ping` also had only 1.5 s for its answer. With this rule, the connection
+stays when the hub answers each `Ping` and each input in less than 3 s.
+
+Limits:
+
+- When the answer time goes up to 3 s or more, the rule can end a connection that is alive. This occurs one time,
+  and the input then needs about 15 s. The next connection gets its limit from the time to its `Welcome`.
+- After one slow answer, the limit is up to 6 s until the next answer. A link that dies in this time ends the
+  session at most 12 s after the input.
+- A link that dies directly after a connect ends the session after 3 s when the hub needed at most 1 s for its
+  answers, and after 6 s when it needed 2 s or more.
+- A hub that needs more than 5 s for its `Welcome` gets no connection (`HELLO_TIMEOUT_MS`).
 
 A classified mirror write can return an in-memory receipt for the sequence range
 reserved under the subscriber lock. Each write, including a delayed Enter, has
@@ -4891,6 +4929,32 @@ Run `cargo nextest run -p horizon-core -E 'test(ws_poll::) + test(sync_part_of_a
   `sync_end_of_a_connection_is_no_sign_of_life` closes and resets the connection.
 - For a slow link, do
   [CONVO-LINK-09](../testing/procedures/sync-conversation-poor-link.md#59-convo-link-09-keep-one-session-while-a-large-message-arrives).
+
+### A slower link keeps its connection (`SYNC-113`)
+
+Run `cargo nextest run -p horizon-core -- dead_link`.
+
+- Normal cases over a simulated link, where the hub first answers quickly:
+  `sync_slow_new_connection_stays_and_applies_a_repeated_input_once` connects again
+  while an answer needs 3.2 seconds, and the input goes out again.
+  `sync_input_directly_after_a_heartbeat_waits_for_a_slower_answer` sends an input
+  while the periodic `Ping` is in flight. The connection stays, and the shell of the
+  home gets each line one time and in order.
+- Boundary cases, a link that dies:
+  `sync_fast_link_that_dies_directly_after_a_connect_ends_within_three_seconds`,
+  `sync_slow_link_that_dies_directly_after_a_connect_ends_within_six_seconds` and
+  `sync_link_that_dies_before_a_heartbeat_ends_within_three_seconds_of_an_input`.
+  The next connection then brings the line one time.
+- The times of the rule:
+  `answers_within_three_seconds_keep_the_connection_at_each_place_of_the_heartbeat`
+  and `dead_link_ends_within_three_seconds_at_each_place_of_the_heartbeat` move an
+  input in steps through the time between two `Ping` frames.
+  `ping_in_flight_ends_a_dead_link_after_the_longest_of_its_waits` examines each of
+  the three times.
+- The hub RTT of the rule: `sync_dead_link_rtt_follows_the_newest_answer_of_this_connection`,
+  `sync_dead_link_rtt_uses_the_time_of_the_welcome_until_the_next_answer`,
+  `sync_dead_link_rtt_ignores_late_and_doubled_answers` and
+  `sync_dead_link_rtt_needs_an_answer_in_the_history`.
 
 ### The live input line decides a model change (`SYNC-195`)
 

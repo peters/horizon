@@ -661,7 +661,7 @@ fn run_subscriber_worker(
         );
         let _ = redeemed.as_ref().map(|t| shared.lock().core.2 = Some(t.clone()));
         match conn_res {
-            Ok((mut ws, welcome, sim_proxy)) => {
+            Ok((mut ws, welcome, welcome_after, sim_proxy)) => {
                 let connected_at = Instant::now();
                 let _ = flush_staged(&mut cache, shared, false);
                 let args = connection::ConnectedSessionArgs {
@@ -669,6 +669,7 @@ fn run_subscriber_worker(
                     video_rt,
                     known: &known,
                     connected_at,
+                    welcome_after,
                     advertised_browser_video,
                     simulated_link_gen: sim_gen,
                 };

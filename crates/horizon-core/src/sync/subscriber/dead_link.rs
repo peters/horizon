@@ -2,21 +2,24 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-/// Multiplier applied to the hub RTT p95 when choosing the dead-link probe delay.
+/// Multiplier applied to the hub RTT when choosing the dead-link probe delay.
 pub const DEAD_LINK_PROBE_RTT_MULTIPLIER: u32 = 3;
 /// Minimum delay before probing unacknowledged input and waiting for any reply.
 pub const MIN_ACK_PROBE_AFTER: Duration = Duration::from_millis(1_500);
 /// Maximum delay (and fallback with no hub RTT samples) for dead-link probing.
 pub const MAX_ACK_PROBE_AFTER: Duration = Duration::from_secs(6);
+/// Least time that the hub gets for an answer when a `Ping` is already on its way. An input without such a `Ping` gets
+/// the same time: the delay before the probe and the wait for the reply.
+const MIN_ANSWER_WAIT: Duration = MIN_ACK_PROBE_AFTER.saturating_mul(2);
 /// Human-readable reason shown in status and logs when a dead-link probe times out.
 pub const DEAD_LINK_REASON_MESSAGE: &str = "no answer from the hub";
 
-/// Computes `ack_probe_after = clamp(3 * hub_rtt_p95, 1.5 s, 6 s)`,
+/// Computes `ack_probe_after = clamp(3 * hub_rtt, 1.5 s, 6 s)`,
 /// using [`MAX_ACK_PROBE_AFTER`] when there are no RTT samples.
 #[must_use]
-pub fn ack_probe_after(hub_rtt_p95: Option<Duration>) -> Duration {
-    match hub_rtt_p95 {
-        Some(p95) => p95
+pub fn ack_probe_after(hub_rtt: Option<Duration>) -> Duration {
+    match hub_rtt {
+        Some(rtt) => rtt
             .saturating_mul(DEAD_LINK_PROBE_RTT_MULTIPLIER)
             .clamp(MIN_ACK_PROBE_AFTER, MAX_ACK_PROBE_AFTER),
         None => MAX_ACK_PROBE_AFTER,
@@ -47,10 +50,24 @@ pub enum DeadLinkAction {
     DeclareDead(DeadLinkReason),
 }
 
+/// A question to the hub, asked at `asked_at`. The link is dead when no answer arrives within `dead_after`.
 #[derive(Clone, Copy, Debug)]
 struct ActiveProbe {
-    sent_at: Instant,
+    asked_at: Instant,
     dead_after: Duration,
+}
+
+impl ActiveProbe {
+    fn evaluate(self, now: Instant) -> DeadLinkAction {
+        let wait_elapsed = now.saturating_duration_since(self.asked_at);
+        if wait_elapsed < self.dead_after {
+            return DeadLinkAction::None;
+        }
+        DeadLinkAction::DeclareDead(DeadLinkReason {
+            probe_after: self.dead_after,
+            wait_elapsed,
+        })
+    }
 }
 
 /// Per-session dead-link probe state for unacknowledged outbound inputs.
@@ -99,7 +116,7 @@ impl DeadLinkProbe {
 
     pub fn record_probe_ping_sent(&mut self, sent_at: Instant, probe_after: Duration) {
         self.active_probe = Some(ActiveProbe {
-            sent_at,
+            asked_at: sent_at,
             dead_after: probe_after,
         });
         self.last_probe_sent_at = Some(sent_at);
@@ -115,7 +132,7 @@ impl DeadLinkProbe {
     pub fn evaluate(
         &mut self,
         now: Instant,
-        hub_rtt_p95: Option<Duration>,
+        hub_rtt: Option<Duration>,
         ping_in_flight: Option<Instant>,
         last_inbound_at: Instant,
     ) -> DeadLinkAction {
@@ -124,33 +141,22 @@ impl DeadLinkProbe {
             return DeadLinkAction::None;
         };
         if let Some(probe) = self.active_probe {
-            let elapsed = now.saturating_duration_since(probe.sent_at);
-            if elapsed >= probe.dead_after {
-                return DeadLinkAction::DeclareDead(DeadLinkReason {
-                    probe_after: probe.dead_after,
-                    wait_elapsed: elapsed,
-                });
-            }
-            return DeadLinkAction::None;
+            return probe.evaluate(now);
         }
-        let probe_after = ack_probe_after(hub_rtt_p95);
+        let probe_after = ack_probe_after(hub_rtt);
         if now.saturating_duration_since(oldest) < probe_after {
             return DeadLinkAction::None;
         }
         if let Some(in_flight_sent_at) = ping_in_flight {
-            let probe_base = in_flight_sent_at.max(last_inbound_at);
-            let elapsed = now.saturating_duration_since(probe_base);
-            if elapsed >= probe_after {
-                return DeadLinkAction::DeclareDead(DeadLinkReason {
-                    probe_after,
-                    wait_elapsed: elapsed,
-                });
-            }
-            self.active_probe = Some(ActiveProbe {
-                sent_at: probe_base,
-                dead_after: probe_after,
-            });
-            return DeadLinkAction::None;
+            // The `Ping` and the input are both questions to the hub, and the older one gets its answer first.
+            let asked_at = in_flight_sent_at.min(oldest);
+            let dead_at = (in_flight_sent_at.max(last_inbound_at) + probe_after).max(asked_at + MIN_ANSWER_WAIT);
+            let probe = ActiveProbe {
+                asked_at,
+                dead_after: dead_at.saturating_duration_since(asked_at),
+            };
+            self.active_probe = Some(probe);
+            return probe.evaluate(now);
         }
         if let Some(last) = self.last_probe_sent_at
             && now.saturating_duration_since(last) < probe_after
@@ -166,7 +172,7 @@ impl DeadLinkProbe {
     pub fn next_deadline(
         &self,
         now: Instant,
-        hub_rtt_p95: Option<Duration>,
+        hub_rtt: Option<Duration>,
         ping_in_flight: Option<Instant>,
     ) -> Option<Duration> {
         let oldest = self.oldest_unacked_at()?;
@@ -174,10 +180,10 @@ impl DeadLinkProbe {
             return Some(
                 probe
                     .dead_after
-                    .saturating_sub(now.saturating_duration_since(probe.sent_at)),
+                    .saturating_sub(now.saturating_duration_since(probe.asked_at)),
             );
         }
-        let probe_after = ack_probe_after(hub_rtt_p95);
+        let probe_after = ack_probe_after(hub_rtt);
         let until_old = probe_after.saturating_sub(now.saturating_duration_since(oldest));
         if ping_in_flight.is_none()
             && let Some(last) = self.last_probe_sent_at
@@ -309,14 +315,105 @@ mod tests {
         let periodic_ping = t0 + ms(1_000);
         probe.record_input_sent(1, t0 + ms(1_200));
 
-        // At t0 + 2.7s (1.5s after typing), periodic ping is already 1.7s unanswered -> DeclareDead.
+        // At t0 + 2.7s (1.5s after typing) no second ping goes out. The hub still gets 3s for the periodic one, as
+        // for an input without a ping on its way: 1.5s before the probe and 1.5s after it.
+        let mut evaluate = |now: u64| probe.evaluate(t0 + ms(now), rtt, Some(periodic_ping), t0);
+        assert_eq!(evaluate(2_700), DeadLinkAction::None);
+        assert_eq!(evaluate(3_999), DeadLinkAction::None);
         assert_eq!(
-            probe.evaluate(t0 + ms(2_700), rtt, Some(periodic_ping), t0),
+            evaluate(4_000),
             DeadLinkAction::DeclareDead(DeadLinkReason {
-                probe_after: ms(1_500),
-                wait_elapsed: ms(1_700),
+                probe_after: ms(3_000),
+                wait_elapsed: ms(3_000),
             })
         );
+        assert_eq!(
+            probe.next_deadline(t0 + ms(2_700), rtt, Some(periodic_ping)),
+            Some(ms(1_300))
+        );
+    }
+
+    #[test]
+    fn ping_in_flight_ends_a_dead_link_after_the_longest_of_its_waits() {
+        // In ms: the ping, the input, the last message of the hub, the hub RTT, and the end of the connection.
+        for (ping, input, last_message, rtt, end) in [
+            (1_000, 1_200, 0, 100, 4_000),     // 3 s after the ping, the older one of the two
+            (1_000, 0, 0, 100, 3_000),         // 3 s after the input, the older one of the two
+            (1_000, 3_000, 0, 100, 4_500),     // 1.5 s after a new input, with an old ping
+            (1_000, 1_200, 3_000, 100, 4_500), // 1.5 s after a message
+            (1_000, 1_200, 0, 2_000, 7_200),   // 6 s after the input on a slow connection
+        ] {
+            let t0 = Instant::now();
+            let mut probe = DeadLinkProbe::default();
+            probe.record_input_sent(1, t0 + ms(input));
+            let (ping, last_message) = (t0 + ms(ping), t0 + ms(last_message));
+            let mut evaluate = |now: u64| probe.evaluate(t0 + ms(now), Some(ms(rtt)), Some(ping), last_message);
+            assert_eq!(evaluate(end - 1), DeadLinkAction::None, "before the end at {end} ms");
+            assert!(
+                matches!(evaluate(end), DeadLinkAction::DeclareDead(_)),
+                "no end at {end} ms"
+            );
+        }
+    }
+
+    /// Runs a connection with a heartbeat each 10 s and one input `input_at` after its start. All earlier answers took
+    /// 100 ms, and now each answer takes `answer_after`. When the link dies with the input, no answer arrives after it.
+    /// Returns the time from the input to the end of the connection, or `None` when the input got its answer.
+    fn time_to_end(input_at: Duration, answer_after: Duration, link_dies: bool) -> Option<Duration> {
+        let t0 = Instant::now();
+        let typed_at = t0 + input_at;
+        let rtt = Some(ms(100));
+        let mut probe = DeadLinkProbe::default();
+        let (mut last_ping, mut in_flight, mut last_inbound) = (t0, Some(t0), t0);
+        for now in (0..3_000).map(|step| t0 + ms(step * 10)) {
+            let answered = |sent: Instant| now >= sent + answer_after && !(link_dies && now >= typed_at);
+            if in_flight.is_some_and(answered) {
+                (in_flight, last_inbound) = (None, now);
+                probe.record_inbound_frame();
+            }
+            if answered(typed_at) {
+                return None;
+            }
+            if now == typed_at {
+                probe.record_input_sent(1, now);
+            }
+            if now >= last_ping + ms(10_000) {
+                (last_ping, in_flight) = (now, Some(now));
+            }
+            match probe.evaluate(now, rtt, in_flight, last_inbound) {
+                DeadLinkAction::None => {}
+                DeadLinkAction::SendProbePing => {
+                    (last_ping, in_flight) = (now, Some(now));
+                    probe.record_probe_ping_sent(now, ack_probe_after(rtt));
+                }
+                DeadLinkAction::DeclareDead(_) => return Some(now - typed_at),
+            }
+        }
+        panic!("the input got no answer and the connection did not end");
+    }
+
+    #[test]
+    fn answers_within_three_seconds_keep_the_connection_at_each_place_of_the_heartbeat() {
+        for input_at in (0..=10_000).step_by(100).map(ms) {
+            assert_eq!(
+                time_to_end(input_at, ms(2_900), false),
+                None,
+                "input {input_at:?} after a heartbeat"
+            );
+        }
+    }
+
+    #[test]
+    fn dead_link_ends_within_three_seconds_at_each_place_of_the_heartbeat() {
+        for input_at in (0..=10_000).step_by(100).map(ms) {
+            for answer_after in [ms(100), ms(2_900)] {
+                let end = time_to_end(input_at, answer_after, true).expect("the link is dead");
+                assert!(
+                    (ms(1_500)..=ms(3_000)).contains(&end),
+                    "end {end:?} after an input {input_at:?} after a heartbeat"
+                );
+            }
+        }
     }
 
     #[test]
