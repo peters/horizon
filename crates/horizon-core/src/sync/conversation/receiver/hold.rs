@@ -11,7 +11,9 @@ impl RemoteConversationState {
     /// that brings the panel back.
     pub(in crate::sync) fn prepare_to_hold(&mut self) -> Option<usize> {
         self.stream_epoch?;
-        let tail = document_bytes(self.document()?.as_ref());
+        // A tail with a tool run in pieces has a second copy, with the runs joined.
+        let joined = self.run_pieces.joined().map_or(0, |tail| document_bytes(tail));
+        let tail = document_bytes(self.document()?.as_ref()) + joined;
         self.reset_connection();
         self.needs_resync = true;
         self.returned = true;

@@ -16,6 +16,7 @@ use horizon_sync_protocol::{
 use super::document_size::count_block_embeds;
 
 mod hold;
+mod pieces;
 
 /// Label of the divider that the receiver puts where lines between the loaded older pages and the
 /// live tail are in no loaded part.
@@ -139,6 +140,7 @@ pub struct RemoteConversationState {
     /// The last fallback said that the agent asks for an approval.
     approval_open: bool,
     prompt_suggestion: Option<String>,
+    run_pieces: pieces::RunPieces,
     unobserved_since: Option<Instant>,
     /// The panel was off the screen, and the home did not answer its subscription yet.
     returned: bool,
@@ -173,6 +175,7 @@ impl RemoteConversationState {
             full_generation: 0,
             approval_open: false,
             prompt_suggestion: None,
+            run_pieces: pieces::RunPieces::default(),
             unobserved_since: None,
             returned: false,
         }
@@ -189,7 +192,7 @@ impl RemoteConversationState {
     pub fn snapshot_with_loading(&self, loading_older: bool) -> RemoteConversationSnapshot {
         let older_rows: usize = self.older_pages.iter().map(|p| p.rows as usize).sum();
         RemoteConversationSnapshot {
-            status: self.status.clone(),
+            status: self.shown_status(),
             stream_epoch: self.stream_epoch.unwrap_or(0),
             needs_resync: self.needs_resync,
             history_document: self.composed_doc.as_ref().map(|history| Arc::clone(&history.document)),
@@ -243,15 +246,19 @@ impl RemoteConversationState {
         self.history_generation = self.history_generation.saturating_add(1);
     }
 
+    fn forget_older_pages(&mut self) {
+        self.older_pages.clear();
+        self.older_end_line = None;
+        self.composed_doc = None;
+        self.history_reassembler.clear();
+    }
+
     /// Release all loaded older history pages (for example on return to live bottom).
     pub fn release_older_pages(&mut self) -> bool {
         if self.older_pages.is_empty() && self.composed_doc.is_none() {
             return false;
         }
-        self.older_pages.clear();
-        self.older_end_line = None;
-        self.composed_doc = None;
-        self.history_reassembler.clear();
+        self.forget_older_pages();
         self.has_more_above = self.tail_has_more_above;
         self.unloaded_older_rows = self.tail_unloaded_older_rows;
         self.history_generation = self.history_generation.saturating_add(1);
@@ -347,7 +354,7 @@ impl RemoteConversationState {
             self.composed_doc = None;
             return;
         }
-        let RemoteConversationStatus::Document(tail_doc) = &self.status else {
+        let RemoteConversationStatus::Document(tail_doc) = self.shown_status() else {
             self.composed_doc = None;
             return;
         };
@@ -506,6 +513,7 @@ impl RemoteConversationState {
     /// committed document or fallback state.
     pub fn clear_partial_full(&mut self) {
         self.reassembler.reset();
+        self.run_pieces.clear_arriving();
     }
 
     /// Apply one [`ConversationFull`] message (or chunk of a multi-chunk full document).
@@ -547,6 +555,7 @@ impl RemoteConversationState {
         if msg.chunk_index == 0 {
             self.clear_partial_full();
         }
+        self.run_pieces.arrive(&msg.blocks);
 
         match self.reassembler.push(msg) {
             Ok(Some(doc)) => self.commit_full_document(incoming_epoch, doc, extent, prompt_suggestion),
@@ -584,15 +593,13 @@ impl RemoteConversationState {
         self.tail_loaded_rows = extent.2;
         self.total_embeds = doc.blocks.iter().map(count_block_embeds).sum();
         self.stream_epoch = Some(stream_epoch);
+        self.run_pieces.commit(&doc);
         self.status = RemoteConversationStatus::Document(Arc::new(doc));
         self.approval_open = false;
         self.prompt_suggestion = prompt_suggestion;
         self.needs_resync = false;
         if epoch_changed {
-            self.older_pages.clear();
-            self.older_end_line = None;
-            self.composed_doc = None;
-            self.history_reassembler.clear();
+            self.forget_older_pages();
             self.has_more_above = self.tail_has_more_above;
             self.unloaded_older_rows = self.tail_unloaded_older_rows;
             self.history_generation = self.history_generation.saturating_add(1);
@@ -656,6 +663,7 @@ impl RemoteConversationState {
         let msg = sanitize_conversation_delta(msg).inspect_err(|_| {
             self.needs_resync = true;
         })?;
+        let run_numbers = pieces::wire_numbers(&msg.upsert_blocks);
         let mut upserts: Vec<Block> = msg
             .upsert_blocks
             .into_iter()
@@ -704,6 +712,7 @@ impl RemoteConversationState {
                 queued_previews: msg.queued_previews,
             },
         );
+        self.run_pieces.change(doc_arc, &removed, &run_numbers);
 
         self.tail_has_more_above = delta_extent.0;
         self.tail_unloaded_older_rows = if delta_extent.0 { delta_extent.1 } else { 0 };
@@ -744,10 +753,7 @@ impl RemoteConversationState {
         self.stream_epoch = None;
         self.total_embeds = 0;
         self.needs_resync = false;
-        self.older_pages.clear();
-        self.older_end_line = None;
-        self.composed_doc = None;
-        self.history_reassembler.clear();
+        self.forget_older_pages();
         self.tail_has_more_above = false;
         self.tail_unloaded_older_rows = 0;
         self.tail_loaded_rows = 0;
@@ -758,6 +764,7 @@ impl RemoteConversationState {
         self.returned = false;
         self.approval_open = false;
         self.prompt_suggestion = None;
+        self.run_pieces = pieces::RunPieces::default();
         self.status = RemoteConversationStatus::Fallback(reason);
     }
 

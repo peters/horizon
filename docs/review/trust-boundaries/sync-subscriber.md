@@ -1176,6 +1176,16 @@ enabled.
   client that offers the action sends only `OpenWaitingQuestions` with the
   count, and only when the hub lists `conversation-waiting-questions-v1`. The
   count proves nothing about the queue. The home makes that check.
+- **Number of a tool run (SYNC-205).** `ConversationBlock.run` is untrusted. It can
+  only put the calls of a tool run at the end of a tool run that is before it in the
+  same document and that has no number. The joined run has at most
+  `MAX_TOOL_CALLS_PER_RUN` (`256`) calls. In each other case, the block stays as it
+  came. The device reads the blocks one time from the first to the last. Thus no number
+  can remove or repeat a call, change a text or start a loop. The numbers stay in
+  memory only for the blocks of the tail and of one incomplete document. The view of a
+  panel with a joined run is a second document of at most the size of the tail. The
+  limit for panels off the screen counts both. A wrong number can show the calls of two
+  runs as one run. This gives the home no new right, because it also writes the calls.
 - **Waiting question opener (CONV-127, SYNC-121).** Only a person with Full
   access can ask to open the form. Require a live node, the same panel,
   stream epoch and current document, no resync and no earlier pending

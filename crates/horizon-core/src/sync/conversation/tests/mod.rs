@@ -4,6 +4,7 @@ mod history;
 mod join;
 mod parts;
 mod property;
+mod run_pieces;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

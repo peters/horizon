@@ -1326,6 +1326,11 @@ message ConversationBlock {
   // and shows only their count. Only the home sets it, after its reader proves the notice.
   // A peer that does not know the field displays the divider.
   uint32 waiting_questions = 7;
+  // A home can send a long tool run as several tool run blocks. Each block after the first one
+  // has here the `id` of the first one, which has no number itself. A receiver that knows the
+  // field shows these blocks as one run. A number that does not fit has no effect.
+  // A peer that does not know the field displays several tool runs, with all their calls.
+  uint64 run = 8;
 }
 
 // Single-line transient status indicator shown outside message blocks.

@@ -3839,6 +3839,50 @@ round trip to the home. The composer shows **Sending** in that time. A view that
 follows the end stays at the end and has no such wait. When no result comes, the
 unknown state shows after 30 seconds.
 
+### 52. An away device joins a tool run that comes in pieces (`SYNC-205`)
+
+The tool calls of an agent that come directly one after the other are one tool run, and
+a tool run is one block. A change of one call sends all calls of the block again. A run
+of 40 commands has 20 KiB, and it can go 40 times. Decision 50 does not help, because it
+does not divide a block. When a run is some smaller blocks, only the last one goes
+again. But then a person sees some runs in place of one.
+
+**Decision.** A home can send a tool run in pieces, and the away device shows one run.
+
+- A piece is an ordinary `ConversationBlock` with some calls of the run. The first
+  piece has the line of the run. Each later piece has the line of the first piece in the
+  field `run` (`8`). The first piece has no number, as each run that is one block.
+- The away device joins the pieces by the number, not by their position. A picture block
+  can be between two pieces, because the picture of a call has a line of its own.
+- The joined run has the line of the first piece. A person thus sees the same run as
+  without pieces: the same calls, open or closed as before, at the same place.
+- Only the view gets the joined runs. The document that deltas apply to keeps the pieces
+  as they came, because the next delta names them.
+- An older page has no numbers. A run that starts on an older page is two runs, as before.
+
+**A number that does not fit.** The number comes from the wire. A piece joins only a tool
+run that is before it, that has no number, and that has room for all calls of the piece
+(256 calls in a run). In each other case, the piece stays a run of its own. After a piece
+without room, the next pieces of that run also stay apart, so the calls keep their order.
+The away device reads the blocks one time from the first to the last, so no number can
+start a loop. No number can remove a call or change a text.
+
+**Older peers.** An older away device ignores the field and shows some runs one after the
+other, with all calls. An older hub removes the field, and each away device then shows
+the same.
+
+**The order of the two changes.** No home sends pieces with this change. The away devices
+must join the pieces before a home sends them.
+
+**Limits.** An away device keeps two documents for a panel with a joined run, and the
+limit for panels off the screen counts both (`SYNC-197`). Each change of this panel makes
+the joined document again. A panel without a number has no second document.
+
+This alternative was examined:
+
+- *Join tool runs that are neighbours, without a number.* Two different runs can be
+  neighbours, for example after 256 calls, and a picture can be between two pieces.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -4864,6 +4908,31 @@ Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync_`.
   scrolls and goes to the top before the result.
 - With agents, do
   [ONE-INPUT-03](../testing/procedures/sync-publisher-v2.md#one-input-03-messages-from-an-away-desktop).
+
+### An away device joins a tool run that comes in pieces (`SYNC-205`)
+
+Run `cargo nextest run -p horizon-core --lib -E 'test(conversation::tests::run_pieces::)'` and
+`cargo nextest run -p horizon-sync-protocol --test conversation_tool_run_pieces`.
+
+- Normal case: `sync_a_tool_run_in_pieces_is_one_run_in_the_view` has three pieces, a
+  picture between two of them and a different run. The view gets the same document as
+  without pieces. `sync_each_change_of_a_tool_run_in_pieces_shows_one_run` lets a run
+  grow, become shorter, get a picture, lose its first piece and become a text.
+- Older pages: `sync_a_tool_run_in_pieces_joins_the_older_pages_as_one_run`.
+- Older peers: `sync_an_older_peer_shows_a_tool_run_in_pieces_as_several_runs` decodes
+  and encodes a piece without the field. All calls stay.
+- A hub that joins changes: `sync_the_number_of_a_tool_run_stays_in_each_message`.
+- Failure cases: `sync_a_run_number_that_does_not_fit_leaves_the_block_as_a_run` has a
+  number of no block, a later block, the block itself, a text and a block with a number.
+  `sync_no_run_number_hides_a_call_or_moves_text` makes 2,100 documents with random
+  numbers. Each call and each text is in the view one time, and the view is a valid
+  document.
+- Boundary case: `sync_a_joined_run_has_at_most_the_calls_of_one_run` has 256 and
+  257 calls.
+- Incomplete data: `sync_run_numbers_of_an_incomplete_document_have_no_effect` stops
+  after one message of a document.
+- A panel that leaves the screen or gets no document:
+  `sync_a_panel_without_a_document_forgets_its_run_numbers`.
 
 ### Browser scroll overlay and CSS viewport input mapping
 
