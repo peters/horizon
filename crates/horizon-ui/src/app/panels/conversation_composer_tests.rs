@@ -13,6 +13,7 @@ use super::super::test_support::{
 
 mod answer_once;
 mod attachment_thumbnails;
+mod away_long_turn_why;
 mod background_shell;
 mod card_click;
 mod codex_queue;
@@ -190,7 +191,7 @@ fn collect_shape_texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
     }
 }
 
-fn find_text_rect(output: &FullOutput, needle: &str) -> Option<Rect> {
+pub(super) fn find_text_rect(output: &FullOutput, needle: &str) -> Option<Rect> {
     collect_texts(output)
         .into_iter()
         .find(|(text, _)| text.contains(needle))

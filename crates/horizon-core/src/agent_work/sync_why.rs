@@ -1,6 +1,6 @@
-//! Converts the derived why summary of an agent conversation to the `PanelSummary.agent_why` wire message.
+//! Converts the derived why summary of an agent conversation to the `PanelSummary.agent_why` wire message and back.
 
-use horizon_conversation::{LaneMark, LaneState, LaneSummary, WhySummary};
+use horizon_conversation::{BlockId, LaneMark, LaneState, LaneStep, LaneSummary, WhyAsk, WhySummary};
 use horizon_sync_protocol::sanitize_agent_why;
 pub use horizon_sync_protocol::{AgentLane, AgentLaneMark, AgentLaneState, AgentLaneStep, AgentWhy};
 
@@ -23,6 +23,64 @@ pub fn agent_why_from_summary(summary: &WhySummary) -> Option<AgentWhy> {
         lane: summary.lane.as_ref().map(agent_lane_from_summary),
     };
     sanitize_agent_why(Some(why))
+}
+
+/// Block of a request that has no line in a document, so that nothing can jump to it.
+const NO_BLOCK: BlockId = BlockId(u64::MAX);
+
+/// Returns the summary that `why` describes, or `None` when it names no request.
+///
+/// The wire has at most two requests, and no line of either. An open question is not on the wire.
+#[must_use]
+pub fn summary_from_agent_why(why: &AgentWhy) -> Option<WhySummary> {
+    let asks: Vec<_> = [&why.newest_ask, &why.first_ask]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .map(|text| WhyAsk {
+            block: NO_BLOCK,
+            text: text.clone(),
+            answers: None,
+        })
+        .collect();
+    (!asks.is_empty()).then(|| WhySummary {
+        asks,
+        asked: None,
+        lane: why.lane.as_ref().and_then(summary_from_agent_lane),
+    })
+}
+
+fn summary_from_agent_lane(lane: &AgentLane) -> Option<LaneSummary> {
+    let present = |text: &String| (!text.is_empty()).then(|| text.clone());
+    Some(LaneSummary {
+        slug: lane.slug.clone(),
+        state: match lane.state() {
+            AgentLaneState::Unspecified => return None,
+            AgentLaneState::Working => LaneState::Working,
+            AgentLaneState::NeedsYou => LaneState::NeedsYou,
+            AgentLaneState::Waits => LaneState::Waits,
+            AgentLaneState::Parked => LaneState::Parked,
+            AgentLaneState::Done => LaneState::Done,
+        },
+        title: present(&lane.title),
+        steps: lane
+            .steps
+            .iter()
+            .map(|step| LaneStep {
+                text: step.text.clone(),
+                mark: match step.mark() {
+                    AgentLaneMark::None => None,
+                    AgentLaneMark::Done => Some(LaneMark::Done),
+                    AgentLaneMark::Working => Some(LaneMark::Working),
+                    AgentLaneMark::Waits => Some(LaneMark::Waits),
+                },
+                note: present(&step.note),
+            })
+            .collect(),
+        next: present(&lane.next),
+        waits: present(&lane.waits),
+        block: NO_BLOCK,
+        fresh: !lane.stale,
+    })
 }
 
 fn agent_lane_from_summary(lane: &LaneSummary) -> AgentLane {
@@ -65,8 +123,6 @@ const fn wire_lane_mark(mark: LaneMark) -> AgentLaneMark {
 
 #[cfg(test)]
 mod tests {
-    use horizon_conversation::{BlockId, LaneStep, WhyAsk};
-
     use super::*;
 
     fn ask(text: &str, answers: Option<&str>) -> WhyAsk {
@@ -118,6 +174,38 @@ mod tests {
         assert_eq!(lane.steps[1].mark, AgentLaneMark::Waits as i32);
         assert_eq!(lane.steps[1].note, "your yes");
         assert_eq!(lane.waits, "your yes");
+
+        // The way back keeps the two requests and the whole lane, and no line to jump to.
+        let mut back = summary_from_agent_why(&agent_why_from_summary(&summary).expect("why")).expect("summary");
+        let texts: Vec<_> = back.asks.iter().map(|ask| ask.text.as_str()).collect();
+        assert_eq!(texts, ["Also show the plan", "Add the reason to the board"]);
+        assert!(back.asks.iter().all(|ask| ask.block == NO_BLOCK));
+        let lane = back.lane.as_mut().expect("lane");
+        assert_eq!(lane.block, NO_BLOCK);
+        lane.block = BlockId(9);
+        assert_eq!(back.lane, summary.lane);
+    }
+
+    #[test]
+    fn a_wire_message_without_a_request_or_a_lane_state_gives_no_summary_or_no_lane() {
+        let lane = AgentLane {
+            slug: "why-sync".into(),
+            stale: true,
+            ..AgentLane::default()
+        };
+        let mut why = AgentWhy {
+            lane: Some(lane),
+            ..AgentWhy::default()
+        };
+        assert_eq!(summary_from_agent_why(&why), None);
+        why.newest_ask = "Fix the build".into();
+        let summary = summary_from_agent_why(&why).expect("summary");
+        assert_eq!((summary.asks.len(), summary.lane), (1, None));
+        why.lane.as_mut().expect("lane").state = AgentLaneState::Waits as i32;
+        let lane = summary_from_agent_why(&why)
+            .and_then(|summary| summary.lane)
+            .expect("lane");
+        assert!(!lane.fresh && lane.waits.is_none() && lane.title.is_none());
     }
 
     #[test]

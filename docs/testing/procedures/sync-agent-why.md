@@ -15,13 +15,15 @@ owner: peters
 This procedure proves that a home sends the asks of the person and the newest
 lane plan of an agent panel in `PanelSummary` field `39` (`agent_why`), that
 each hop sanitizes the value, and that an older peer ignores it (`SYNC-169`).
+It also proves that an away desktop shows the value in a long turn
+(`CONV-314`).
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that has `SYNC-169`.
+- Candidate: a Horizon build that has `SYNC-169` and `CONV-314`.
 - Platforms: Linux and macOS.
-- This procedure does not test: how a Device Sync client shows the value. The
-  desktop away view does not show it.
+- This procedure does not test: how a Device Sync client other than the desktop
+  shows the value.
 
 ## 3. Safety
 
@@ -35,6 +37,7 @@ person.
 - The Rust toolchain and `cargo nextest`.
 - A paired home and a Device Sync client that decodes field `39`, for `WHY-02`
   only.
+- Two isolated Horizon devices with a window, for `CV-314` only.
 
 ## 5. Setup
 
@@ -87,9 +90,80 @@ person.
    Result: `newest_ask` is the second ask, `first_ask` is the ask of step 2,
    and the lane has `stale` set to true.
 
+### 6.3 CV-314 — The why strip of an away panel in a long turn
+
+1. Run `cargo nextest run --locked -p horizon-core -p horizon-ui -E 'test(sync_away_why) + test(remote_summary) + test(sync_away_question_card) + test(sync_why) + test(why_link) + test(the_first_page_joins)'`.
+
+   Result: all tests pass. The list includes
+   `sync_away_why_strip_keeps_its_text_and_place_when_a_page_joins_and_leaves`,
+   `sync_away_why_strip_does_not_go_back_to_a_message_above_a_gap`,
+   `local_why_sheet_goes_to_a_message_in_a_loaded_older_page`,
+   `sync_away_why_sheet_of_a_long_turn_has_no_link_and_a_click_does_nothing`,
+   `sync_away_why_strip_does_not_show_an_old_message_in_a_new_session`,
+   `sync_away_why_strip_does_not_show_an_old_message_after_a_clear_in_a_long_terminal`,
+   `sync_away_why_strip_does_not_show_an_old_message_when_only_a_page_has_the_clear`,
+   `sync_away_why_strip_stays_when_the_agent_compacts_its_session_in_a_long_turn`,
+   `remote_summary_is_empty_after_a_clear_and_unknown_after_a_compaction`,
+   `sync_away_why_strip_stays_when_the_message_leaves_the_tail_of_a_long_turn`,
+   `sync_away_question_card_keeps_its_place_through_a_break_in_a_long_turn`,
+   `sync_away_the_first_page_joins_directly_above_a_tail_that_the_wheel_moved_out_of_view`
+   and `a_wire_message_without_a_request_or_a_lane_state_gives_no_summary_or_no_lane`.
+
+2. Start an isolated home and an isolated away device on one display. Open a
+   stand-in program as a Claude Code panel on the home. The program prints the
+   start banner, the message `Compare the tide tables`, and the reply
+   `[lane tide] working | title: Tide report | plan: read; compare; report | 1 done`.
+
+   Result: the why strip on the away device shows the message and `1 of 3`.
+
+3. Let the program print 2,400 lines of tool calls in parts of 100 lines, with
+   one second between the parts. Look at the strip on the away device during
+   the output.
+
+   Result: the message and `1 of 3` stay in the strip. The rows below it do not
+   jump.
+
+4. Click the strip on the away device.
+
+   Result: the sheet shows the message and the three steps. It has no **Go to the
+   message**, and a click on its rows does nothing.
+
+5. Close the sheet. Scroll up until the message `Compare the tide tables` is in
+   view. Then scroll down some screens and click the strip.
+
+   Result: the text in the strip does not change while the older rows load. The
+   sheet now has **Go to the message**. Click it. The view goes to the message.
+
+6. Go back to the end of the conversation. Let the program show a question with
+   two choices. Stop the network of the away device, wait 30 seconds, and start
+   it again.
+
+   Result: the question card is in the same place before, during and after the
+   break. The strip stays.
+
+7. Let the program print the message `Draw a map` and a short reply.
+
+   Result: the strip shows `Draw a map`. The sheet has **Go to the message** for
+   it when the message is out of view.
+
+8. Let the program print 2,400 lines of tool calls. Then let it print the
+   start banner, a muted `❯ /clear` row and 60 short replies. Do not clear the
+   terminal.
+
+   Result: the conversation shows **Conversation cleared**. From the first frame
+   with that divider, the strip does not show `Draw a map` or `Compare the tide
+   tables`.
+
+9. Let the program clear the terminal and its scrollback, and print only the
+   start banner.
+
+   Result: the strip does not show `Draw a map` or `Compare the tide tables`.
+
 ## 7. Pass criteria
 
 - All tests of `WHY-01` pass.
+- In `CV-314`, the strip stays in the long turn and the question card does not
+  move.
 - In `WHY-02`, the client receives each value in 15 seconds or less, and the
   values agree with the why strip of the home.
 

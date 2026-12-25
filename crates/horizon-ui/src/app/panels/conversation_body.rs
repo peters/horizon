@@ -498,7 +498,7 @@ pub(super) fn show_conversation_body(
         panel,
         conversation_view,
         WhyFrameInput {
-            doc: &doc,
+            doc: &render_doc,
             remote_sync,
             remote_stream_epoch,
             agent_state,

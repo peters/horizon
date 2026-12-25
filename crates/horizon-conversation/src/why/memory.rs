@@ -3,8 +3,7 @@
 
 use super::{WHY_MAX_ASKS, WhyAsk, WhySummary, derive_asks};
 use crate::lane::{KeptLanes, derive_lane_after};
-use crate::model::{BlockBody, ConversationDocument};
-use crate::reader::claude::history::CONVERSATION_CLEARED_LABEL;
+use crate::model::{Block, ConversationDocument};
 
 /// Position of one tail document in the line stream of its terminal.
 #[derive(Clone, Copy, Debug)]
@@ -100,8 +99,7 @@ impl WhyMemory {
 }
 
 fn cleared_line(doc: &ConversationDocument) -> Option<u64> {
-    let cleared = |body: &BlockBody| matches!(body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL);
-    let divider = doc.blocks.iter().rev().find(|block| cleared(&block.body))?;
+    let divider = doc.blocks.iter().rfind(|block| Block::is_clear_divider(block))?;
     Some(divider.id.0)
 }
 

@@ -2329,7 +2329,9 @@ for the limits. The text is not new to the away device: the conversation
 stream already sends the full asks, and `brief_goal` sends the first ask.
 
 **Limits.** An older home sends no field `39`. An older away device ignores it.
-The desktop away view does not show the value. A home that publishes a
+The desktop away view shows the value only when its conversation document has
+no message of the person, has older rows above it and has no divider of a
+`/clear` (`CONV-314`). A home that publishes a
 catalog keeps the conversation document of each visible agent panel in memory.
 A lane line is agent text, so its state and plan can be wrong. A panel whose
 document needs more than `10` seconds to change again shows an older why until
