@@ -2199,7 +2199,10 @@ Long jumps in Conversation view use one bounded state machine in
     moves the text by the movement of the pointer, and it stops at the oldest
     loaded message. During the drag, the thumb can show a different place than
     the pointer. A press low on the bar goes to that place. The next drag is a
-    usual drag.
+    usual drag. When a page arrives in the frame of the press, `egui` gives an
+    offset at the top of the bar, and the top of the loaded text is then above
+    the painted message. Thus the press uses the painted place, or the offset of
+    `egui` when that is lower.
   - **Upward input in the wait.** An upward wheel movement can show a part of the
     empty space. The view then loads the next page, as for all other input.
   - **Why each page loads.** The first page alone is not sufficient. A `/clear`
@@ -2237,7 +2240,10 @@ Long jumps in Conversation view use one bounded state machine in
     with a delay of 25, 50 and 150 ms in each direction, 1, 4 and 16 presses had
     no effect. A local panel lost none.
   - **Verification.** `conversation_view::history_top_tests` covers the wait, its
-    end, and each input that ends it with the place where the text stops.
+    end, and each input that ends it with the place where the text stops. Two of
+    its tests press the bar in the frame in which a page arrives: a press on the
+    thumb keeps the oldest loaded message at the top, and a press low on the bar
+    goes to that place.
     `conversation_paging_matrix_tests::home_to_top`
     covers a local panel, a mirror and `End` during the wait. Its `wait_end` tests
     cover a failed page, an offline home, a slow link and Find during the wait.

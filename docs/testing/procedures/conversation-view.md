@@ -5085,6 +5085,9 @@ board for the run before and the run after.
   5. Do steps 1 to 4 on a local panel. Give the input in less than one second
      after `Home`, because the pages load fast.
      Result: the same as in steps 1 to 4.
+  6. Run `cargo nextest run -p horizon-ui -- conversation_view::history_top_tests`.
+     Result: all tests pass. They include a page that arrives in the same frame
+     as a press on the scroll bar, which a person cannot cause by hand.
 
 - **CV-291** Check the why strip during a long turn (`CONV-291`).
   1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -E 'test(why::memory) + test(why_long_turn) + test(sync::agent_why)'`.
