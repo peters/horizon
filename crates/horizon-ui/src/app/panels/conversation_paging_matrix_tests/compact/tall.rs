@@ -7,7 +7,7 @@ use horizon_netsim::LinkProxy;
 use super::super::restart::away_with_replay_on_a_link;
 use super::super::{build_synthetic_claude_history, text_shapes};
 use super::{
-    AwayMirrorFixture, ScrollInputKind, assert_keeps_the_page_at_the_tail, assert_returns_to_tail,
+    AwayMirrorFixture, ScrollInputKind, assert_keeps_the_page_until_the_tail_fills_the_view, assert_returns_to_tail,
     assert_steady_zero_repaints, collect_output_texts, ctrl_end, drive_input_to_top, make_stream_chunk,
     setup_away_with_replay, snapshot, step_panels_only, step_until, view, wheel,
 };
@@ -95,11 +95,7 @@ fn sync_away_a_short_tail_that_grows_past_the_view_releases_the_page() {
 fn sync_away_a_live_jump_keeps_the_page_until_the_tail_fills_the_view() {
     let mut fx = back_at_the_end_with_a_page();
     ctrl_end(&mut fx);
-    assert_keeps_the_page_at_the_tail(&mut fx);
-    let output: Vec<_> = (0..32).flat_map(make_stream_chunk).collect();
-    fx.src_term.write_input(&output);
-    assert_returns_to_tail(&mut fx);
-    assert!(view(&fx).is_following_tail());
+    assert_keeps_the_page_until_the_tail_fills_the_view(&mut fx);
 }
 
 /// The distance from the top of the view to the end of the conversation.

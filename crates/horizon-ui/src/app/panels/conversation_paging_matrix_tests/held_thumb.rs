@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use egui::PointerButton;
 
+use super::restart::{snapshot, step_until, view, wheel};
 use super::{
-    CanvasViewState, Event, Modifiers, Pos2, build_synthetic_claude_history, settle_paged_app, setup_paged_app,
-    step_panels_only, text_shapes,
+    CanvasViewState, Event, Modifiers, Pos2, build_synthetic_claude_history, settle_paged_app, setup_away_with_replay,
+    setup_paged_app, step_panels_only, text_shapes,
 };
 
 /// The movements of a question between two frames of a still thumb, for each stop of a slow drag,
@@ -133,4 +134,56 @@ fn a_dense_older_page_does_not_move_the_text_while_the_thumb_is_held_still() {
         out
     });
     assert_still(Some(&older));
+}
+
+/// The coast of the wheel lasts for some frames after the drag starts (`CONV-315`).
+#[test]
+fn sync_away_a_wheel_step_up_before_a_drag_to_the_end_does_not_leave_the_end() {
+    let mut fx = setup_away_with_replay(build_synthetic_claude_history("harbour", 1, 1_000));
+    for _ in 0..200 {
+        if snapshot(&fx).loading_older {
+            break;
+        }
+        wheel(&mut fx, 2_000.0, 1);
+    }
+    let loaded = step_until(&mut fx, Duration::from_secs(10), |fx| {
+        let snap = snapshot(fx);
+        snap.history_document.is_some() && !snap.loading_older
+    });
+    assert!(loaded, "no older page");
+    // Let the earlier wheel movement end, so that only one new step comes before the drag.
+    for _ in 0..60 {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![]);
+    }
+    wheel(&mut fx, 2_000.0, 1);
+
+    let id = view(&fx).last_scroll_area_id_for_test().expect("scroll area");
+    let bar = fx.ctx.read_response(id.with(1usize)).expect("scroll bar");
+    let to_screen = fx.ctx.layer_transform_to_global(bar.layer_id).unwrap_or_default();
+    let from = to_screen * Pos2::new(bar.rect.center().x, bar.rect.top() + 6.0);
+    let to = to_screen * Pos2::new(bar.rect.center().x, bar.rect.bottom() + 40.0);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    // A short drag ends while much of the wheel movement remains.
+    for event in [
+        Event::PointerMoved(from),
+        button(from, true),
+        Event::PointerMoved(from.lerp(to, 0.5)),
+        Event::PointerMoved(to),
+    ] {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![event]);
+    }
+    assert!(
+        fx.ctx.input(egui::InputState::is_scrolling),
+        "the wheel movement must continue during the drag"
+    );
+    let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![button(to, false)]);
+    for _ in 0..30 {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, vec![Event::PointerGone]);
+    }
+    assert!(view(&fx).is_following_tail());
 }

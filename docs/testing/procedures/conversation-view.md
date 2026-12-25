@@ -5099,6 +5099,25 @@ board for the run before and the run after.
      Result: the text does not move.
   3. Drag the scroll bar again. Then click on the track above the thumb.
      Result: each action scrolls the view.
+- **CV-315** Drag the scroll bar to the live end and back (`CONV-315`).
+  1. Use a synthetic conversation of more than 1,000 lines. Let the agent write
+     a long reply. Scroll up until **Jump to live** shows.
+  2. Drag the scroll bar to its end and hold the button. Move the pointer some
+     points sideways and down.
+     Result: the newest text stays in the view. The space of **Jump to live**
+     below the text is empty.
+  3. Release the button.
+     Result: the empty space goes away, and the view follows the reply.
+  4. Drag the scroll bar slowly up from the end. Do not release the button.
+     Result: the text moves with the pointer and does not jump. **Jump to live**
+     does not show.
+  5. Release the button in the middle.
+     Result: **Jump to live** shows, and the text does not move.
+  6. Turn the wheel up and drag the scroll bar to its end immediately. Release
+     the button.
+     Result: the view follows the reply.
+  7. Do steps 1 to 6 again in an away panel.
+     Result: the results are the same.
 - **CV-268** Get the first match of a search from new output (`CONV-268`).
   1. Open Find in a panel where the agent will write more text. Search for a
      word that is not in the conversation.

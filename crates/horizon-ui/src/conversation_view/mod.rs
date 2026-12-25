@@ -369,6 +369,7 @@ pub struct ConversationView {
     last_doc_has_embeds: bool,
     last_scroll_area_id: Option<egui::Id>,
     ignoring_wheel_coast: bool,
+    jump_strip_open: bool,
     #[cfg(test)]
     last_frame_shaped_galleys: usize,
     #[cfg(test)]
@@ -431,6 +432,7 @@ impl ConversationView {
             last_doc_has_embeds: false,
             last_scroll_area_id: None,
             ignoring_wheel_coast: false,
+            jump_strip_open: false,
             #[cfg(test)]
             last_frame_shaped_galleys: 0,
             #[cfg(test)]
@@ -843,7 +845,7 @@ impl ConversationView {
         if options.pointer_interactive {
             self.apply_pointer_tool_run_toggles(&output.actions, doc, options.expand_tool_runs_by_default, pad_top);
         }
-        let strip_closed = rects.jump_strip_rect.is_some() && self.virtual_list.is_following_tail();
+        let strip_closed = rects.jump_strip_rect.is_some() && !rects.bar_held && self.virtual_list.is_following_tail();
         if (needs_same_frame_discard || strip_closed) && pass_index == 0 {
             ui.ctx().request_discard("conversation scroll anchor");
         } else if self.virtual_list.has_pending_scroll() {
