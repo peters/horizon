@@ -211,7 +211,7 @@ fn call(ledger: &mut TurnLedger, at: i64, name: &str, fields: serde_json::Value)
 }
 
 /// Command `a` is open, `b` asks, two messages `c` and `d` wait behind it, and a sub-agent runs `e`.
-pub(super) fn five_open_calls() -> (AttentionBoard, TurnLedger) {
+fn five_open_calls() -> (AttentionBoard, TurnLedger) {
     let (mut board, mut ledger) = (AttentionBoard::default(), TurnLedger::default());
     hook(&mut ledger, 100, "UserPromptSubmit", None, "");
     hook(&mut ledger, 110, "PreToolUse", Some("a"), "make sand");

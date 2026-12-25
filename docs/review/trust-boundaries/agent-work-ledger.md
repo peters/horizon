@@ -151,8 +151,8 @@ untrusted input.
   counts the requests, so each one has its own prompt ID, and
   `TurnLedger::requested_at_millis` is the time of the last one. When the screen
   closed the prompt and no hook event followed, a settled read of its menu brings
-  `NeedsYou` back. The menu keeps the prompt ID only when it is the same, the wait
-  had one request, and no other call was open. The rule and its limits
+  `NeedsYou` back, always under a new prompt ID. An answer to the old ID gets no
+  key. The rule and its limits
   are in [the ADR](../../architecture/permission-prompt-close.md).
 - **Codex automatic approval review reads bounded rollout metadata and falls
   back to blocking.** The Codex JSONL rollout file at `transcript_path` is

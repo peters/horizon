@@ -1,9 +1,9 @@
-//! A screen without the menu does not say that a permission prompt closed. A menu that returns is the same prompt.
+//! A screen without the menu does not say that a permission prompt closed. A menu that returns after a close needs
+//! the person under a new ID.
 
 use super::super::{Attention, AttentionBoard, ScreenEvidence, TerminalStateObservation};
 use super::approved_permission::{
-    five_open_calls, hook, menu, observation, one_request, permission_open, prompt_id, read, round, show, tick,
-    tick_after_input, work,
+    hook, menu, observation, one_request, permission_open, prompt_id, read, round, show, tick, tick_after_input, work,
 };
 use crate::PanelAgentState;
 use crate::agent_work::TurnLedger;
@@ -72,31 +72,62 @@ fn a_view_over_the_approved_command_keeps_working() {
     assert_eq!(board.state("p"), Attention::Working);
 }
 
+/// The ID after the menu of the first request, or an equal menu, returned at 3,000.
+fn returned(board: &mut AttentionBoard, ledger: &TurnLedger) -> String {
+    let (seen, menu) = (permission_open(), menu("make tide"));
+    assert!(
+        board.observe_open_prompt("p", seen, read(3_000, Some(2_900)), Some(&menu), 3_000),
+        "the window must look again"
+    );
+    tick(board, ledger, seen, 3_100);
+    assert_eq!(board.state("p"), Attention::NeedsYou);
+    prompt_id(board)
+}
+
 #[test]
-fn a_menu_that_returns_after_a_wrong_close_is_the_same_prompt() {
+fn a_menu_that_returns_after_a_close_is_a_new_prompt() {
     for close in CLOSES {
         let (mut board, ledger) = one_request();
         tick(&mut board, &ledger, permission_open(), 150);
         let first = prompt_id(&board);
         close(&mut board, &ledger);
-        let seen = permission_open();
-        let menu = menu("make tide");
-        assert!(
-            board.observe_open_prompt("p", seen, read(3_000, Some(2_900)), Some(&menu), 3_000),
-            "the window must look again"
-        );
-        assert_eq!(board.state("p"), Attention::NeedsYou);
-        assert_eq!(prompt_id(&board), first);
+        let second = returned(&mut board, &ledger);
+        assert_ne!(second, first);
 
         // The input from before the menu returned did not answer it. A later one does.
         for at in [3_500, 4_000, 4_500] {
             round(&mut board, &ledger, work(), read(at, Some(2_900)), at);
         }
         assert_eq!(board.state("p"), Attention::NeedsYou);
+        assert_eq!(prompt_id(&board), second);
         for at in [5_000, 5_500] {
             round(&mut board, &ledger, work(), read(at, Some(4_900)), at);
         }
         assert_eq!(board.state("p"), Attention::Working);
+    }
+}
+
+/// The program asks for the same command again, and its menu shows before Horizon reads the hook events.
+#[test]
+fn a_request_whose_menu_comes_before_its_hook_event_never_has_an_old_id() {
+    for close in CLOSES {
+        let (mut board, mut ledger) = one_request();
+        let mut ids = vec![prompt_id(&board)];
+        close(&mut board, &ledger);
+        ids.push(returned(&mut board, &ledger));
+        for (at, name, tool) in [
+            (2_500, "PostToolUse", Some("one")),
+            (2_700, "PreToolUse", Some("two")),
+            (2_800, "PermissionRequest", None),
+        ] {
+            hook(&mut ledger, at, name, tool, "make tide");
+        }
+        board.observe_ledger("p", &ledger, 3_200);
+        let last = prompt_id(&board);
+        assert_eq!(board.state("p"), Attention::NeedsYou);
+        assert!(!ids.contains(&last), "{ids:?}: {last}");
+        tick(&mut board, &ledger, permission_open(), 3_300);
+        assert_eq!(prompt_id(&board), last);
     }
 }
 
@@ -134,34 +165,6 @@ fn another_menu_after_a_close_is_a_new_prompt() {
 }
 
 #[test]
-fn a_menu_that_returns_is_a_new_prompt_when_the_wait_had_a_second_request() {
-    for close in CLOSES {
-        let (mut board, mut ledger) = one_request();
-        hook(&mut ledger, 130, "PermissionRequest", None, "make tide");
-        board.observe_ledger("p", &ledger, 130);
-        let second = prompt_id(&board);
-        close(&mut board, &ledger);
-        tick(&mut board, &ledger, permission_open(), 3_000);
-        assert_eq!(board.state("p"), Attention::NeedsYou);
-        assert_ne!(prompt_id(&board), second);
-    }
-}
-
-#[test]
-fn a_menu_that_returns_is_a_new_prompt_when_another_call_is_open() {
-    let (mut board, ledger) = five_open_calls();
-    let first = prompt_id(&board);
-    tick(&mut board, &ledger, permission_open(), 300);
-    for at in [1_000, 1_500] {
-        tick_after_input(&mut board, &ledger, work(), at);
-    }
-    assert_eq!(board.state("p"), Attention::Working);
-    tick(&mut board, &ledger, permission_open(), 3_000);
-    assert_eq!(board.state("p"), Attention::NeedsYou);
-    assert_ne!(prompt_id(&board), first);
-}
-
-#[test]
 fn a_request_after_a_close_is_a_new_prompt() {
     for close in CLOSES {
         let (mut board, mut ledger) = one_request();
@@ -176,9 +179,11 @@ fn a_request_after_a_close_is_a_new_prompt() {
         hook(&mut ledger, 2_700, "PreToolUse", Some("two"), "make tide");
         hook(&mut ledger, 2_800, "PermissionRequest", None, "make tide");
         board.observe_ledger("p", &ledger, 2_800);
-        tick(&mut board, &ledger, permission_open(), 3_000);
+        let second = prompt_id(&board);
         assert_eq!(board.state("p"), Attention::NeedsYou);
-        assert_ne!(prompt_id(&board), first);
+        assert_ne!(second, first, "the hook event is sufficient");
+        tick(&mut board, &ledger, permission_open(), 3_000);
+        assert_eq!(prompt_id(&board), second);
     }
 }
 
@@ -196,5 +201,5 @@ fn a_menu_that_returns_after_a_restart_of_horizon_needs_the_person() {
     assert_eq!(board.state("p"), Attention::Idle);
     tick(&mut board, &ledger, permission_open(), 4_000);
     assert_eq!(board.state("p"), Attention::NeedsYou);
-    assert_eq!(prompt_id(&board), first);
+    assert_ne!(prompt_id(&board), first);
 }

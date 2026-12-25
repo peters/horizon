@@ -128,5 +128,5 @@ fn a_menu_that_returns_after_a_close_needs_the_person_within_one_read() {
     rig.show_text(MENU);
     let elapsed = rig.until(Attention::NeedsYou);
     assert!(elapsed <= Duration::from_millis(500), "{elapsed:?}");
-    assert_eq!(rig.number(), 1);
+    assert_eq!(rig.number(), 2);
 }

@@ -344,7 +344,7 @@ fn a_menu_that_shows_after_a_wrong_close_needs_the_person_within_one_read() {
         }
     }
     assert!(elapsed <= Duration::from_millis(500), "{elapsed:?}");
-    assert_eq!(rig.app.attention.board().prompt_number(&rig.local), 1);
+    assert_eq!(rig.app.attention.board().prompt_number(&rig.local), 2);
 }
 
 #[test]

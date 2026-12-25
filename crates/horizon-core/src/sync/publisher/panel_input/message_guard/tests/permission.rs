@@ -96,6 +96,20 @@ fn sync_decision_never_answers_another_menu_than_the_published_one() {
     }
 }
 
+/// The first menu closed, and an equal menu opened under its own ID before the click arrived.
+#[test]
+fn sync_decision_for_a_closed_prompt_never_answers_an_equal_menu() {
+    for decision in [PromptDecision::Approve, PromptDecision::Reject] {
+        let mut home = hooked(PanelKind::Claude, CLAUDE_COMMAND);
+        home.panel.prompt_menu = Some(shown_menu(CLAUDE_COMMAND));
+        home.panel.active_prompt.as_mut().expect("prompt").prompt_id = "hook-2".into();
+        let now = home.now;
+        let answer = evaluate_panel_input(&decide(decision), Some(&home.panel), 1_000, &mut home.held, false, now);
+        assert_eq!(answer.outcome, InputOutcome::PromptStale);
+        assert_eq!(home.writes(), b"");
+    }
+}
+
 fn shown_menu(screen: &str) -> u64 {
     let home = hooked(PanelKind::Claude, screen);
     let terminal = home.panel.terminal.as_ref().expect("terminal");

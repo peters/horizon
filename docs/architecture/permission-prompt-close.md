@@ -65,8 +65,8 @@ device could not see that another request was open.
    [an early stop](claude-early-stop.md). The next hook event replaces it.
 4. **Each request has its own ID.** The work record counts the permission
    requests and the questions. The board adds one when the screen shows another
-   menu in the same wait. The number is part of the
-   prompt ID. A notice that a person put away thus never hides a later request.
+   menu in the same wait, or a menu after the end of the prompt (decision 10).
+   The number is part of the prompt ID. A notice that a person put away thus never hides a later request.
    A late notification about an open request does not count.
 5. **An answer goes only to the menu that the ID stands for.** The home compares
    the tool, the target, the command and the other fields of the live menu with
@@ -105,14 +105,19 @@ device could not see that another request was open.
 10. **A menu that returns brings Needs you back.** This applies when the screen
     closed the prompt and no hook event followed. Then the program shows that the
     request is still open. After a refusal, the read of the menu must have no newer
-    output. The menu keeps its ID only when all these conditions are true:
-    - The menu is the same.
-    - The wait had one request.
-    - No other tool call was open in the wait.
+    output.
 
-    If not, the menu gets a new ID. Reason: with more than one request or call, the
-    same menu can be another request. A notice that a person put away must not hide
-    it. An input from before the menu returned does not answer it.
+    The menu then always gets a new ID, also when it is the same menu. Reason: the
+    program can ask for the same command again, and its menu can show before Horizon
+    reads the hook event. The screen does not tell these two cases apart. With the
+    old ID, a notice that a person put away could hide the new request, and an
+    answer to the first menu could reach the second one. An answer with the old ID
+    now gets `PromptStale` and no key. An input from before the menu returned does
+    not answer it. The next hook event of a request gives one more new ID.
+
+    An alternative was rejected: keep the ID when the wait had one request and no
+    other open call. The work record can be older than the screen, so these counts
+    do not prove that the request is the same.
 
     To see the menu, Horizon reads the screen also after the screen closed the
     prompt. New output starts such a read, and a quiet panel has none. A hook event
@@ -161,10 +166,12 @@ Limits:
 - When a draft is on the screen from before the request, Horizon does not read the
   menu above it. **Needs you** then stays after an approval or a refusal, until the
   next hook event.
-- The program can ask for the same command again before Horizon reads the hook
-  event of the first one. For this short time the second menu has the first ID.
-- After a restart of Horizon, a request that the screen closed gets a new ID when
-  the work record has more than one request.
+- When a prompt closed too early and its menu returns, a notice that a person put
+  away shows again. An answer to the first ID that is on its way gets
+  `PromptStale`, and the person must answer again. One notice too many is better
+  than a request that nobody sees.
+- When the hook event of a second request comes after its menu, the notice changes
+  its ID one more time.
 - An open question or elicitation keeps the older rule. A view that covers it can
   still remove **Needs you** until the next hook event.
 - A question and an elicitation do not follow the screen. Their rules do not
@@ -193,7 +200,7 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | Newer output follows each read, at 80, 90 and 100 ms, after the answer | The prompt closes in 1.5 seconds of the test clock. This clock does not count the time of a read. | `an_answered_prompt_closes_while_newer_output_follows_each_read`, `two_reads_of_work_close_an_answered_prompt_although_newer_output_followed_each` |
 | The same output for 60 seconds at an open menu, without a key and with an arrow key | **Needs you** stays. | `an_open_prompt_stays_for_a_minute_while_newer_output_follows_each_read` |
 | Nobody answers, and each read finds the menu painted in part | **Needs you** stays for 60 seconds. This is also true after a focus report, a reply of the terminal, pointer motion and the wheel. | `an_open_prompt_stays_when_each_read_finds_its_menu_half_painted` |
-| An arrow key, a menu painted in part in two reads, and then the full menu | **Needs you** is back in 0.5 seconds under the same ID. | `a_menu_that_shows_after_a_wrong_close_needs_the_person_within_one_read` |
+| An arrow key, a menu painted in part in two reads, and then the full menu | **Needs you** is back in 0.5 seconds under a new ID. | `a_menu_that_shows_after_a_wrong_close_needs_the_person_within_one_read` |
 | A live terminal reports the focus, the cursor and its attributes, changes its size, and gets the wheel | None of them is an answer. A key is one. | `a_live_terminal_that_reports_by_itself_gives_no_answer`, `a_wheel_that_sends_arrow_keys_is_not_an_answer` |
 | An input leaves the menu open, or the first work shows more than 2 seconds after it | A later screen of work does not close the prompt. | `an_input_that_left_the_menu_open_does_not_close_it_later`, `a_menu_that_shows_again_ends_the_effect_of_an_earlier_input`, `work_long_after_an_input_does_not_close_the_prompt` |
 | An input from before the request, or from before the menu that is open now | It does not close the prompt. | `an_input_answers_only_a_request_from_before_it`, `an_input_answers_only_the_menu_that_was_open_then` |
@@ -207,11 +214,13 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | The full transcript, a panel that is too small, a draft below the menu, an empty screen or a menu that is not painted covers the open prompt for 10 seconds | **Needs you** stays, with the same ID. | `a_screen_that_covers_an_open_prompt_keeps_it`, `a_view_over_an_open_prompt_does_not_close_it`, `a_draft_that_returns_below_an_open_menu_does_not_close_the_prompt`, `a_draft_below_an_open_menu_is_not_a_free_field` |
 | The person refuses the request, with and without a draft in the field | **Idle** within 1 second of the test clock. | `a_refused_prompt_closes_within_a_second`, `a_field_below_the_transcript_is_free` |
 | The full transcript covers the approved command | **Working** stays. | `a_view_over_the_approved_command_keeps_working` |
-| The same menu returns after the screen closed the prompt | **Needs you**, with the same ID. An earlier input does not close it again. | `a_menu_that_returns_after_a_wrong_close_is_the_same_prompt`, `a_menu_that_returns_after_a_close_needs_the_person_within_one_read` |
+| The same menu returns after the screen closed the prompt | **Needs you**, with a new ID. An earlier input does not close it again. | `a_menu_that_returns_after_a_close_is_a_new_prompt`, `a_menu_that_returns_after_a_close_needs_the_person_within_one_read` |
+| The menu of a second request shows before Horizon reads its hook event | The menu has a new ID, and the hook event gives one more. No ID comes back. | `a_request_whose_menu_comes_before_its_hook_event_never_has_an_old_id` |
+| An answer to the first menu comes when an equal menu is open | No key, and `PromptStale`. | `sync_decision_for_a_closed_prompt_never_answers_an_equal_menu` |
 | A read of the menu with newer output after a refusal | **Idle** stays until a read without newer output shows the menu. | `a_menu_with_newer_output_does_not_open_a_refused_prompt_again` |
-| Another menu shows after the close, the wait had a second request, or another call is open | **Needs you**, with a new ID. | `another_menu_after_a_close_is_a_new_prompt`, `a_menu_that_returns_is_a_new_prompt_when_the_wait_had_a_second_request`, `a_menu_that_returns_is_a_new_prompt_when_another_call_is_open` |
-| A hook event ended the request, and a late read shows its menu | Nothing changes. The next request has a new ID. | `a_request_after_a_close_is_a_new_prompt` |
-| Horizon starts again after the close, and the menu shows | **Needs you**, with the same ID. | `a_menu_that_returns_after_a_restart_of_horizon_needs_the_person` |
+| Another menu shows after the close | **Needs you**, with a new ID. | `another_menu_after_a_close_is_a_new_prompt` |
+| A hook event ended the request, and a late read shows its menu | Nothing changes. The next request has a new ID when Horizon reads its hook event, before a read of its menu. | `a_request_after_a_close_is_a_new_prompt` |
+| Horizon starts again after the close, and the menu shows | **Needs you**, with a new ID. | `a_menu_that_returns_after_a_restart_of_horizon_needs_the_person` |
 | Another menu in the same wait | A new ID. | `another_menu_in_one_wait_has_its_own_id` |
 | A second request in the same wait, also from a sub-agent | A new ID. | `two_permission_requests_in_one_wait_have_different_prompt_ids`, `a_request_of_a_sub_agent_during_the_wait_has_its_own_prompt_id` |
 | A late notification after the command | The old ID does not come back. | `a_late_notice_after_the_command_never_brings_its_prompt_id_back` |
@@ -220,7 +229,7 @@ cargo nextest run -p horizon-core -p horizon-ui prompt_wake an_unchanged_documen
 | The program sends a late notification about the open request | The same ID. | `a_notice_about_an_open_prompt_keeps_its_id` |
 | A question is open | The screen does not end it. | `a_question_does_not_follow_the_screen` |
 | An answer to a menu that another menu replaced | No key, and a refusal with the reason. | `sync_decision_never_answers_another_menu_than_the_published_one` |
-| A real terminal with a stand-in agent that repaints all the time | The published panel is **Working** without a prompt. When the same menu returns without a hook event, it has the same ID. | `sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_its_id` |
+| A real terminal with a stand-in agent that repaints all the time | The published panel is **Working** without a prompt. When the same menu returns without a hook event, it has a new ID. | `sync_permission_closes_while_the_approved_command_runs_and_opens_again_under_a_new_id` |
 
 On an isolated desktop, do
 [A16](../testing/procedures/agent-attention.md#616-a16-permission-prompt-that-the-person-answers).

@@ -61,14 +61,14 @@ enum Shown {
     Open(Menu),
     /// The screen showed the menu and then work.
     WorkSince(Menu, i64),
-    Answered(Menu, i64),
+    Answered(i64),
 }
 
 impl Shown {
     const fn menu(self) -> Option<Menu> {
         match self {
             Self::Open(menu) | Self::WorkSince(menu, _) => Some(menu),
-            Self::NotYet | Self::Answered(..) => None,
+            Self::NotYet | Self::Answered(_) => None,
         }
     }
 }
@@ -82,17 +82,11 @@ pub(super) struct OpenPrompt {
     /// The prompts that only the screen told apart. It never goes down, so the
     /// number of a prompt does not come back.
     replaced: u64,
-    /// The wait has one request and no other open call. Only then is the same menu surely the same request.
-    alone: bool,
-    waits: bool,
     shown: Shown,
 }
 
 impl OpenPrompt {
-    pub(super) fn note_ledger(&mut self, requests: u64, requested_at_millis: i64, blocked: bool, open_calls: usize) {
-        let first = !self.waits && requests == self.requests.saturating_add(1);
-        self.alone = blocked && open_calls == 1 && (first || (self.alone && requests == self.requests));
-        self.waits = blocked;
+    pub(super) fn note_ledger(&mut self, requests: u64, requested_at_millis: i64, blocked: bool) {
         if !blocked || requests != self.requests {
             self.shown = Shown::NotYet;
         }
@@ -120,7 +114,7 @@ impl OpenPrompt {
         menu.answered |= works && read.follows_an_answer(menu.since_millis);
         self.shown = match self.shown {
             _ if !works || !menu.answered => Shown::Open(menu),
-            Shown::WorkSince(_, since) if read.at_millis - since >= HOLD_MILLIS => Shown::Answered(menu, now_millis),
+            Shown::WorkSince(_, since) if read.at_millis - since >= HOLD_MILLIS => Shown::Answered(now_millis),
             Shown::WorkSince(_, since) => Shown::WorkSince(menu, since),
             _ => Shown::WorkSince(menu, read.at_millis),
         };
@@ -128,7 +122,7 @@ impl OpenPrompt {
     }
 
     /// Takes one read that shows a permission menu. `closed` says that an earlier read showed the end of the prompt.
-    /// Answers whether the panel needs the person again, or for another prompt.
+    /// A menu after that can be another request with the same command, so it never gets the old number.
     fn note_menu(
         &mut self,
         seen: TerminalStateObservation,
@@ -136,17 +130,12 @@ impl OpenPrompt {
         fingerprint: u64,
         closed: bool,
     ) -> bool {
-        let (menu, returned) = match self.shown {
-            Shown::NotYet => (None, false),
-            Shown::Open(menu) | Shown::WorkSince(menu, _) => (Some(menu), closed),
-            Shown::Answered(menu, _) => (Some(menu), true),
-        };
-        // The menu is open, so no input before this read answered it.
-        let held = menu.map(|menu| Menu {
+        // The menu is still open, so no input before this read answered it.
+        let held = self.shown.menu().map(|menu| Menu {
             answered: false,
             ..menu
         });
-        let same = held.filter(|menu| menu.fingerprint == fingerprint && (self.alone || !returned));
+        let same = held.filter(|menu| menu.fingerprint == fingerprint && !closed);
         if !seen.settled && self.answered_at_millis().is_none() {
             // This read can be from before the request, or the program still draws the menu. It names no new menu.
             if let Some(menu) = held {
@@ -154,25 +143,24 @@ impl OpenPrompt {
             }
             return false;
         }
-        let replaced = same.is_none() && self.shown != Shown::NotYet;
+        let replaced = same.is_none() && (closed || self.shown != Shown::NotYet);
         self.replaced += u64::from(replaced);
-        // The last input before a second menu answered the first one. The input before a menu that returned did not.
-        let earlier = read.answer_at_millis.filter(|_| replaced || returned).unwrap_or(0);
+        // The last input before a second menu answered the first one.
+        let earlier = read.answer_at_millis.filter(|_| replaced).unwrap_or(0);
         let mut menu = same.unwrap_or(Menu {
             fingerprint,
             title_stood_still: false,
             since_millis: self.requested_at_millis.max(earlier),
             answered: false,
         });
-        menu.since_millis = menu.since_millis.max(earlier);
         menu.title_stood_still |= !seen.title_working;
         self.shown = Shown::Open(menu);
-        replaced || returned
+        replaced
     }
 
     pub(super) const fn answered_at_millis(&self) -> Option<i64> {
         match self.shown {
-            Shown::Answered(_, at) => Some(at),
+            Shown::Answered(at) => Some(at),
             Shown::NotYet | Shown::Open(_) | Shown::WorkSince(..) => None,
         }
     }
@@ -216,11 +204,10 @@ impl AttentionBoard {
                 let menu = prompt.map(permission_menu);
                 let closed = held.reconciled_idle_at_millis.is_some();
                 let changed = held.open_prompt.note_screen(seen, read, menu, closed, now_millis);
-                if !closed || !seen.settled || !matches!(seen.panel_state, PanelAgentState::PermissionOpen(_)) {
-                    return changed;
+                if changed && seen.settled && matches!(seen.panel_state, PanelAgentState::PermissionOpen(_)) {
+                    held.reconciled_idle_at_millis = None;
                 }
-                held.reconciled_idle_at_millis = None;
-                true
+                changed
             })
     }
 
