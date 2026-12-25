@@ -202,9 +202,12 @@ pub(crate) fn on_browser_ack_timeout(st: &mut HubState, key: &PanelKey, now: Ins
     request_browser_key_frame(st, key, now);
 }
 
-fn wake_browser_watchers(st: &HubState, key: &PanelKey) {
+fn wake_browser_watchers(st: &HubState, key: &PanelKey, now: Instant) {
     for slot in st.sessions.values() {
-        if !slot.outbound_paused && slot.browser.watch_target(key).is_some() {
+        if !slot.outbound_paused
+            && slot.browser.watch_target(key).is_some()
+            && slot_has_ready_browser_frames(slot, &st.browser_frames, now)
+        {
             slot.wake();
         }
     }
@@ -225,7 +228,7 @@ pub(crate) fn ingest_browser_frame(st: &mut HubState, owned: Option<&str>, frame
                 if is_key && let Some(kf) = st.browser_key_frames.get_mut(&key) {
                     kf.on_key_frame_stored();
                 }
-                wake_browser_watchers(st, &key);
+                wake_browser_watchers(st, &key, now);
             }
             H264InsertOutcome::Ignored => {}
             H264InsertOutcome::NeedsKeyFrame => {
@@ -233,7 +236,7 @@ pub(crate) fn ingest_browser_frame(st: &mut HubState, owned: Option<&str>, frame
             }
         }
     } else if st.browser_frames.insert(frame) {
-        wake_browser_watchers(st, &key);
+        wake_browser_watchers(st, &key, now);
     }
     true
 }

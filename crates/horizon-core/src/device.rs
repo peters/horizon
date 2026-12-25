@@ -12,6 +12,7 @@ pub use frame_slot::{
     DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInputCommand, DeviceInputDispatcher,
     DeviceLiveFn, DeviceSessionBridge,
 };
+pub(crate) use frame_slot::{load_packed_dims, store_packed_dims};
 pub(crate) use sync_mirror::WeakDeviceMirrorHandle;
 pub use sync_mirror::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 

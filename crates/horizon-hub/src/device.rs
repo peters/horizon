@@ -199,9 +199,12 @@ pub(crate) fn on_device_ack_timeout(st: &mut HubState, key: &PanelKey, now: Inst
     request_device_key_frame(st, key, now);
 }
 
-fn wake_device_watchers(st: &HubState, key: &PanelKey) {
+fn wake_device_watchers(st: &HubState, key: &PanelKey, now: Instant) {
     for slot in st.sessions.values() {
-        if !slot.outbound_paused && slot.device.watch_target(key).is_some() {
+        if !slot.outbound_paused
+            && slot.device.watch_target(key).is_some()
+            && slot_has_ready_frames(slot, &st.device_frames, now)
+        {
             slot.wake();
         }
     }
@@ -222,7 +225,7 @@ pub(crate) fn ingest_device_frame(st: &mut HubState, owned: Option<&str>, frame:
                 if is_key && let Some(kf) = st.device_key_frames.get_mut(&key) {
                     kf.on_key_frame_stored();
                 }
-                wake_device_watchers(st, &key);
+                wake_device_watchers(st, &key, now);
             }
             H264InsertOutcome::Ignored => {}
             H264InsertOutcome::NeedsKeyFrame => {
@@ -230,7 +233,7 @@ pub(crate) fn ingest_device_frame(st: &mut HubState, owned: Option<&str>, frame:
             }
         }
     } else if st.device_frames.insert(frame) {
-        wake_device_watchers(st, &key);
+        wake_device_watchers(st, &key, now);
     }
     true
 }

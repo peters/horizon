@@ -224,10 +224,25 @@ pub struct DeviceSessionBridge {
     frame_slot: Arc<DeviceFrameSlot>,
     live: Mutex<Option<LiveDeviceSource>>,
     input_dispatcher: Mutex<Option<DeviceInputDispatcher>>,
+    cached_dims: Arc<AtomicU64>,
     sync_demanded_fps: AtomicU32,
     has_sync_wake: AtomicBool,
     sync_wake: Mutex<Option<DeviceEventWaker>>,
     sync_rate_listener: Mutex<Option<DeviceSyncRateListener>>,
+}
+
+pub(crate) fn store_packed_dims(slot: &AtomicU64, width: u32, height: u32) {
+    if width > 0 && height > 0 {
+        let packed = (u64::from(width) << 32) | u64::from(height);
+        slot.store(packed, Ordering::Release);
+    }
+}
+
+pub(crate) fn load_packed_dims(slot: &AtomicU64) -> Option<(u32, u32)> {
+    let packed = slot.load(Ordering::Acquire);
+    let width = u32::try_from(packed >> 32).unwrap_or(0);
+    let height = u32::try_from(packed & u64::from(u32::MAX)).unwrap_or(0);
+    (width > 0 && height > 0).then_some((width, height))
 }
 
 impl Default for DeviceSessionBridge {
@@ -253,6 +268,7 @@ impl fmt::Debug for DeviceSessionBridge {
             .field("frame_slot", &self.frame_slot)
             .field("has_live_source", &has_live_source)
             .field("has_input_dispatcher", &has_input_dispatcher)
+            .field("cached_dims", &self.cached_dims())
             .field("has_sync_wake", &self.has_sync_wake.load(Ordering::Acquire))
             .field("has_sync_rate_listener", &has_sync_rate_listener)
             .field("sync_demanded_fps", &self.sync_demanded_fps())
@@ -267,11 +283,30 @@ impl DeviceSessionBridge {
             frame_slot: Arc::new(DeviceFrameSlot::new()),
             live: Mutex::new(None),
             input_dispatcher: Mutex::new(None),
+            cached_dims: Arc::new(AtomicU64::new(0)),
             sync_demanded_fps: AtomicU32::new(0),
             has_sync_wake: AtomicBool::new(false),
             sync_wake: Mutex::new(None),
             sync_rate_listener: Mutex::new(None),
         }
+    }
+
+    /// Record the latest known live framebuffer `(width, height)` on this bridge so all
+    /// [`crate::sync::SyncDeviceHandle`] instances built across catalog rebuilds share it.
+    pub fn set_cached_dims(&self, width: u32, height: u32) {
+        store_packed_dims(&self.cached_dims, width, height);
+    }
+
+    /// Return the latest known live framebuffer `(width, height)`, if non-zero.
+    #[must_use]
+    pub fn cached_dims(&self) -> Option<(u32, u32)> {
+        load_packed_dims(&self.cached_dims)
+    }
+
+    /// Return the shared atomic framebuffer dimension slot for [`crate::sync::SyncDeviceHandle`].
+    #[must_use]
+    pub(crate) fn cached_dims_slot(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.cached_dims)
     }
 
     /// Attach a lazy live frame reader and liveness check for an active VNC session.
@@ -294,11 +329,12 @@ impl DeviceSessionBridge {
         });
     }
 
-    /// Detach any attached live session source, input dispatcher, and rate listener.
+    /// Detach any attached live session source, input dispatcher, rate listener, and cached dims.
     pub fn detach_live_source(&self) {
         *self.live.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.input_dispatcher.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.sync_rate_listener.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.cached_dims.store(0, Ordering::Release);
     }
 
     /// Register or clear an off-UI-thread VNC input dispatcher for an active local session.
@@ -366,11 +402,15 @@ impl DeviceSessionBridge {
                 LiveFrameReader::Owned(r) => ReaderKind::Owned(Arc::clone(r)),
                 LiveFrameReader::Shared(r) => ReaderKind::Shared(Arc::clone(r)),
             });
-        match reader {
+        let frame = match reader {
             Some(ReaderKind::Shared(r)) => r(),
             Some(ReaderKind::Owned(r)) => r().map(Arc::new),
             None => self.frame_slot.latest(),
+        };
+        if let Some(ref frame) = frame {
+            self.set_cached_dims(frame.width, frame.height);
         }
+        frame
     }
 
     /// Read the latest frame from the attached live source, or fall back to [`DeviceFrameSlot`].
@@ -632,5 +672,34 @@ mod tests {
         bridge.detach_live_source();
         bridge.set_sync_demanded_fps(15);
         assert_eq!(*seen_rates.lock().expect("lock"), vec![24, 30, 0]);
+    }
+
+    #[test]
+    fn session_bridge_shares_cached_dims_updates_on_frame_read_and_clears_on_detach() {
+        let bridge = DeviceSessionBridge::new();
+        assert_eq!(bridge.cached_dims(), None);
+
+        // Zero dimensions are ignored.
+        bridge.set_cached_dims(0, 1_080);
+        bridge.set_cached_dims(1_920, 0);
+        assert_eq!(bridge.cached_dims(), None);
+
+        bridge.set_cached_dims(2_560, 1_440);
+        assert_eq!(bridge.cached_dims(), Some((2_560, 1_440)));
+
+        // Shared atomic slot observes updates made through the bridge.
+        let slot = bridge.cached_dims_slot();
+        assert!(Arc::ptr_eq(&slot, &bridge.cached_dims_slot()));
+
+        // Reading a live frame updates cached_dims to the live framebuffer geometry.
+        let portrait = Arc::new(DeviceFrame::new(3, 5, vec![255; 3 * 5 * 4], 4).expect("frame"));
+        let source = Arc::clone(&portrait);
+        bridge.attach_live_arc_source(move || Some(Arc::clone(&source)), Arc::new(|| true));
+        let _ = bridge.latest_frame_arc();
+        assert_eq!(bridge.cached_dims(), Some((3, 5)));
+
+        // Detaching clears stale dimensions from the disconnected session.
+        bridge.detach_live_source();
+        assert_eq!(bridge.cached_dims(), None);
     }
 }

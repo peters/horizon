@@ -492,12 +492,12 @@ impl SessionCtx<'_> {
         (true, next_wake)
     }
 
-    /// The time until the publisher must look at a browser page or an H.264 device panel
+    /// The time until the publisher must look at a watched browser or device panel
     /// again, so that a stream keeps its frame rate. `None` gives the usual poll time.
     fn next_frame_wait(&self, now: Instant) -> Option<Duration> {
         earliest_wait(
             self.rt.browser_exporter.next_frame_wait(now, &self.rt.encode_budget),
-            self.rt.device_exporter.next_h264_frame_due_in(now),
+            self.rt.device_exporter.next_frame_due_in(now),
         )
     }
 

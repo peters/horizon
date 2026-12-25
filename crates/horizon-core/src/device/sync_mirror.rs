@@ -270,8 +270,11 @@ impl DevicePanelState {
         desktop_name: Option<&str>,
     ) -> DevicePanelMeta {
         let (fb_w, fb_h) = framebuffer_size
-            .or_else(|| self.bridge.frame_slot().latest().map(|f| (f.width, f.height)))
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .or_else(|| self.bridge.cached_dims())
+            .or_else(|| self.bridge.frame_slot().latest_dims())
             .unwrap_or((0, 0));
+        self.bridge.set_cached_dims(fb_w, fb_h);
         let clean_name = self
             .display_name(desktop_name)
             .map(sanitize_device_desktop_name)
