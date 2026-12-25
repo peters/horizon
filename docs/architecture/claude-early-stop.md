@@ -111,7 +111,11 @@ cargo test --locked -p horizon-ui an_early_stop
 | A real terminal with a stand-in agent | **Idle** without a frame from the person. The window asks for a frame after exactly the time that is left. | `an_early_stop_ends_working_without_a_hook` |
 
 The test with a real terminal reads the clock one time for the expected delay and
-for the frame request. Thus a slow computer does not change its result.
+for the frame request. It records each frame request of the pass, not only the
+requests that make the next frame come sooner. The same pass can ask for an
+earlier frame while the conversation still loads. That request is correct, and it
+must not hide the request of this rule. Thus a slow computer does not change the
+result of the test.
 
 On an isolated desktop, do steps 16 to 18 of
 [A2](../testing/procedures/agent-attention.md#62-a2--background-work-and-failed-turns).

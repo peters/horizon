@@ -212,16 +212,17 @@ fn an_early_stop_ends_working_without_a_hook() {
     run.frames_until("the wait for a sign of work", |run| wait(run).is_some());
     let delays = Arc::new(Mutex::new(Vec::new()));
     let asked = Arc::clone(&delays);
-    // Its own context: another part of the window can ask for an earlier frame.
+    // Its own context, and every request: an earlier frame for another reason would hide this one from the callback.
     let ctx = egui::Context::default();
-    ctx.set_request_repaint_callback(move |info| asked.lock().expect("delays").push(info.delay));
+    ctx.set_repaint_observer(move |info| asked.lock().expect("delays").push(info.delay));
     // The window asks for the time that is left, so one clock value gives both the expected and the asked delay.
     let now = current_unix_millis();
     let left = run.app.attention.states.early_stop_wait(now).expect("the wait goes on");
     let _ = run.app.reconcile_terminal_attention(&ctx, Instant::now(), now);
+    let delays = delays.lock().expect("delays").clone();
     assert!(
-        delays.lock().expect("delays").contains(&left),
-        "a quiet window asks for the frame that ends the turn"
+        delays.contains(&left),
+        "a quiet window asks for the frame that ends the turn: {left:?} is not in {delays:?}"
     );
     run.frames_until("the end of the turn", |run| {
         run.app.panel_attention(&run.local) == Attention::Idle
