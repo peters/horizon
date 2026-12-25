@@ -31,7 +31,10 @@ impl HorizonApp {
         }
         let terminal = self.board.panel(write.panel_id)?.terminal()?.instance_id();
         let views = &self.panel_render_caches.conversation_views;
-        let to_end = views.get(&write.panel_id).is_some_and(|view| !view.is_following_tail());
+        // A view that returns to its message can show the end and still leave it.
+        let to_end = views
+            .get(&write.panel_id)
+            .is_some_and(|view| !view.is_following_tail() || view.is_returning());
         let composer = self
             .panel_render_caches
             .conversation_composers
@@ -154,10 +157,11 @@ impl HorizonApp {
     }
 
     pub(super) fn show_sent_message(&mut self, panel_id: PanelId) {
-        if let Some(view) = self.panel_render_caches.conversation_views.get_mut(&panel_id)
-            && !view.is_following_tail()
-        {
-            view.animate_to_latest();
+        if let Some(view) = self.panel_render_caches.conversation_views.get_mut(&panel_id) {
+            view.note_navigation();
+            if !view.is_following_tail() {
+                view.animate_to_latest();
+            }
         }
     }
 

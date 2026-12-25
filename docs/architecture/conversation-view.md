@@ -2795,6 +2795,55 @@ the single S3 scroll-anchor path (`CONV-69`):
   does not join the tail. The tail shows alone, and one scroll up loads a
   page. If no older page is loaded, there is no text to keep. A jump then
   cancels the request for the first page.
+  After a restart of the home at the live end, a short tail also shows alone
+  with **Scroll up for earlier messages**, the same as at a first connection.
+  The next scroll up loads a page.
+- **A navigation ends a return (`CONV-316`).** After a home restart or an
+  interruption, the view returns to the message that the person read
+  (`CONV-111`). If the person moves the view during the return, the return
+  ends, and the view stays where the person put it. The last input of the person
+  decides. The scrolls of the program do not end a return. Before this rule, a
+  movement without animation, or from the live end itself, did not end the
+  return. The view then went back to the old message.
+
+  Such a movement does not show as a scroll or as an animation in the frame.
+  Thus the code that reads the input records it with `note_navigation`. There
+  are four such places:
+
+  - The Conversation keys (**Page Up**, **Page Down**, **Home**, **End**) and
+    **Find**: `conversation_body.rs`.
+  - **Jump to live**: `conversation_view/frame.rs`.
+  - The link to a message in the session why strip: `conversation_why.rs`.
+  - A message that went out: `show_sent_message` in the composer.
+
+  The wheel, the scroll bar and a click in the turn outline need no record.
+  They show as a scroll or as an animation in the same frame.
+
+  The functions that move the view must not make the record. The return uses
+  `follow_new_tail` and `restore_seen_place`, and a return that records its own
+  scroll ends itself. `remote_restore` consumes the record once in each frame,
+  before a return can start. An old navigation thus cannot end a later return. If a
+  return starts in the frame of the navigation, the navigation ends it too.
+  A navigation to the live end also deletes the saved reading position, because
+  there is no message to return to. After another navigation, the new place
+  becomes the reading position at once, also if the page of the old message is
+  not loaded. A second restart then returns to the new place. A local view
+  returns to no message, so it deletes the record in each frame.
+
+  A message that goes out as one input has its result later than the Send.
+  `end_one_input_message` moves the view to the live end on a delivery, if the
+  view was not at the live end at the Send or if a return was active then
+  (`is_returning`). The view can show the live end and still go back to its
+  message, so its position alone does not decide. The delivery can come before
+  the page of the message or after the return. The scroll of the return does not
+  cancel the movement to the live end, but a scroll of the person after the Send
+  does. If the message did not go out, or if its result is not known, the return
+  continues. If the message goes out in two inputs, the return ends when the
+  text goes out.
+
+  Limits: if a **Find** target is in a page that is not loaded, the rule gives
+  no guarantee. A click in the text is not a navigation, and a selection that
+  the person drags past the edge does not end the return.
 - **Away hole rule.** The home moves the start of its live tail forward while
   the agent writes, and the page limit can drop the older page next to the
   tail. Then some lines are in no loaded part. The away receiver keeps the
@@ -6464,6 +6513,24 @@ height. The boundary cases are a tail that fills the view, which releases the
 pages, and more than 16 loaded pages, which leave the tail alone until one
 scroll up. Off the screen, the panel must have no subscription for longer than
 a round trip of a slow link. After the return, the open request is gone.
+
+After a home restart at the live end, a short tail must show alone and ask for
+no page. One scroll up must load a page.
+
+For `CONV-316`, run
+`cargo nextest run -p horizon-ui -- live_end send_during_return short_jump send_while_scrolled_up`
+and [CV-316](../testing/procedures/conversation-view.md). The table in
+`live_end.rs` does each navigation during a return, with and without animation,
+when the message is in the live tail and when it is in an older page. The view
+must end where the navigation put it. As the control case, a return without an
+input must complete. This case fails if a scroll of the return itself makes a
+record. As the boundary cases, an old jump must not end a later return, a jump
+on a lost link must keep the live end, and a message that does not go out must
+leave no record. A second restart after **Page Up** must return to the new
+place. `send_during_return.rs` sends a message at the live end during a return.
+The view must stay at the live end if the delivery comes before the page and if
+it comes after it. It must stay with the person after a scroll. If the message
+does not go out, the return must complete.
 
 For `CONV-301`, run
 `cargo nextest run -p horizon-ui -- compact::tall first_page_joins parked_at_top_with_reserve`

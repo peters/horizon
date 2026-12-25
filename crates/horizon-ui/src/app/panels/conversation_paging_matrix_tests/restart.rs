@@ -3,13 +3,16 @@
 pub(super) mod address;
 mod fallback;
 mod late;
+mod live_end;
 mod off_screen;
 mod offline;
 mod offline_tail;
 mod return_place;
+mod send_during_return;
 mod silent_link;
 mod tail_edge;
 
+pub(super) use live_end::click_jump_to_live;
 pub(super) use offline_tail::away_with_replay_on_a_link;
 
 use std::time::{Duration, Instant};
@@ -132,6 +135,18 @@ fn restart_home_on_the_same_address(fx: &mut AwayMirrorFixture, turns: usize) {
 }
 
 fn restart_with_transcript(fx: &mut AwayMirrorFixture, replay_bytes: Vec<u8>) {
+    let port = stop_home(fx);
+    // Force a displaced view even when a network break can keep the older page visible.
+    // The restart must still restore the saved reading position from the new stream.
+    let _ = view_mut(fx).scroll_to_loaded_top();
+    for _ in 0..5 {
+        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
+    }
+    start_home(fx, port, replay_bytes);
+}
+
+/// Stop the home and wait until the away device sees the lost connection.
+fn stop_home(fx: &mut AwayMirrorFixture) -> u16 {
     let url = fx.home.loopback_ws_url();
     let port: u16 = url
         .trim_end_matches("/sync")
@@ -140,8 +155,6 @@ fn restart_with_transcript(fx: &mut AwayMirrorFixture, replay_bytes: Vec<u8>) {
         .and_then(|port| port.parse().ok())
         .expect("home port");
     fx.home.stop(Duration::from_millis(500));
-    // Force a displaced view even when a network break can keep the older page visible.
-    // The restart must still restore the saved reading position from the new stream.
     let deadline = Instant::now() + Duration::from_secs(10);
     while fx.app.sync.subscriber().expect("sub").hub_supports_conversation() {
         assert!(
@@ -151,13 +164,26 @@ fn restart_with_transcript(fx: &mut AwayMirrorFixture, replay_bytes: Vec<u8>) {
         let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
         std::thread::sleep(Duration::from_millis(15));
     }
-    let _ = view_mut(fx).scroll_to_loaded_top();
-    for _ in 0..5 {
-        let _ = step_panels_only(&fx.ctx, &mut fx.app, &mut fx.clock, Vec::new());
-    }
+    port
+}
+
+fn start_home(fx: &mut AwayMirrorFixture, port: u16, replay_bytes: Vec<u8>) {
     let (home, src_term) = start_home_service_with_claude_panel(&fx.temp, port, replay_bytes);
     fx.home = home;
     fx.src_term = src_term;
+}
+
+/// Restart the home without a movement of the view: the person did not scroll.
+pub(super) fn restart_in_place(fx: &mut AwayMirrorFixture, replay_bytes: Vec<u8>) {
+    let epoch = snapshot(fx).stream_epoch;
+    let port = stop_home(fx);
+    start_home(fx, port, replay_bytes);
+    assert!(
+        step_until(fx, Duration::from_secs(20), |fx| {
+            ![0, epoch].contains(&snapshot(fx).stream_epoch)
+        }),
+        "the restarted home must publish a new stream epoch"
+    );
 }
 
 /// Print the turns after `FIRST_TURNS` in the restarted panel, some turns for each frame.

@@ -521,6 +521,12 @@ fn send_from_away(pair: &mut SyncedAway) {
     assert!((after - before).abs() < 0.5, "{before} to {after}");
 }
 
+/// Whether the result left a record that ends a return to a message (CONV-316).
+fn takes_navigation(pair: &mut SyncedAway) -> bool {
+    let views = &mut pair.away_app.panel_render_caches.conversation_views;
+    views.get_mut(&pair.away_panel_id).expect("view").take_navigation()
+}
+
 /// A message with its Enter in one input is sent when the home delivered it, not when it left this device.
 #[test]
 fn sync_a_message_from_a_scrolled_up_away_device_brings_its_view_to_the_end() {
@@ -559,6 +565,7 @@ fn sync_only_a_message_that_went_out_moves_the_view_of_a_scrolled_up_away_device
         let sent = take_message(&mut pair);
         end(&mut pair, sent, &result);
         assert_eq!(view(&pair.away_app, id).is_scroll_animating(), moves, "{result:?}");
+        assert_eq!(takes_navigation(&mut pair), moves, "{result:?}");
         settle(&ctx, &mut pair.away_app);
         assert_eq!(view(&pair.away_app, id).is_following_tail(), moves, "{result:?}");
         if !moves {
@@ -604,6 +611,7 @@ fn sync_a_late_result_does_not_move_a_view_that_the_person_moved_after_the_send(
             let sent = take_message(&mut pair);
             end(&mut pair, sent, &result);
             assert!(!view(&pair.away_app, id).is_scroll_animating(), "{wheel} {result:?}");
+            assert!(!takes_navigation(&mut pair), "{wheel} {result:?}");
             settle(&ctx, &mut pair.away_app);
             assert!(!view(&pair.away_app, id).is_following_tail(), "{wheel} {result:?}");
         }

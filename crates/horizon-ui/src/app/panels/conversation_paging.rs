@@ -190,6 +190,8 @@ pub(super) fn drive_conversation_paging_post_show(
         drive_remote_conversation_paging(ui, remote, view, render_doc, output, hold_older_pages);
         return;
     }
+    // Only an away view returns to a message, so a local view keeps no record.
+    let _ = view.take_navigation();
 
     if hold::drive(ui, panel, worker, view, render_doc, output) {
         return;

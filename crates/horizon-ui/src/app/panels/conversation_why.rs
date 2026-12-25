@@ -289,6 +289,7 @@ impl WhyStripFrame {
         if let Some(target_block) = sheet_outcome.jump_to_block
             && conversation_view.scroll_to_block(target_block, BlockAlign::TopInset) == ScrollToBlock::Scheduled
         {
+            conversation_view.note_navigation();
             deliveries.keep_view();
             conversation_view.why_strip_mut().close();
             ui.ctx().request_repaint();

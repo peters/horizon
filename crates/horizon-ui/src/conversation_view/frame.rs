@@ -288,6 +288,7 @@ impl ConversationView {
         {
             jump_rect = Some(rect);
             if options.pointer_interactive && clicked {
+                self.note_navigation();
                 self.virtual_list.animate_to_latest();
             }
         }

@@ -594,6 +594,9 @@ pub(super) fn show_conversation_body(
     );
     let nav_actions = take_conversation_nav_actions(ui.ctx(), nav_ctx);
     let person_goes_to_block = !nav_actions.is_empty() || find_state.goes_to_match();
+    if person_goes_to_block {
+        conversation_view.note_navigation();
+    }
     if !nav_actions.is_empty() {
         dispatch_conversation_nav_actions(
             nav_actions,
