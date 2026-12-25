@@ -240,7 +240,7 @@ Do this task with a home on Linux. On macOS the order is the same, but the send 
 1. Run the tests for a tool run that goes in pieces and that comes in pieces:
 
    ```bash
-   cargo nextest run --locked -p horizon-core --lib -E 'test(parts::tool_runs::) + test(publisher::pieces::tests::)'
+   cargo nextest run --locked -p horizon-core --lib -E 'test(parts::tool_runs::) + test(publisher::pieces::tests::) + test(above_a_tool_run_in_pieces)'
    cargo nextest run --locked -p horizon-core --lib -E 'test(conversation::tests::run_pieces::)'
    cargo nextest run --locked -p horizon-sync-protocol --test conversation_tool_run_pieces
    ```

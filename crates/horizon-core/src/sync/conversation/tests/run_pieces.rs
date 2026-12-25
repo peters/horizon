@@ -203,6 +203,17 @@ fn sync_each_change_of_a_tool_run_in_pieces_shows_one_run() {
             vec![(13, 10)],
             vec![before(), run(10, 0..5)],
         ),
+        // The first piece goes away, and the later pieces still name it. Then it comes back.
+        (
+            vec![before(), run(13, 3..5), run(16, 5..9)],
+            vec![(13, 10), (16, 10)],
+            vec![before(), run(13, 3..5), run(16, 5..9)],
+        ),
+        (
+            vec![before(), run(10, 0..3), run(13, 3..5), run(16, 5..9)],
+            vec![(13, 10), (16, 10)],
+            vec![before(), run(10, 0..9)],
+        ),
         // The first piece leaves the tail, and the same block becomes the first piece.
         (vec![run(13, 3..5), run(16, 5..9)], vec![(16, 13)], vec![run(13, 3..9)]),
         // Two runs with the same blocks as before, and no number.
@@ -315,6 +326,17 @@ fn sync_a_joined_run_has_at_most_the_calls_of_one_run() {
     let most = DocumentLimits::MAX_TOOL_CALLS_PER_RUN;
     let exact = Sent::new(1, vec![run(10, 0..200), run(300, 200..most)], &[(300, 10)]);
     assert_eq!(shown(&exact.received()).blocks, [run(10, 0..most)]);
+
+    // As many pieces as calls, and one more.
+    let small = Sent::new(
+        1,
+        (0..=most).map(|n| run(10 + n as u64, n..n + 1)).collect(),
+        &(1..=most as u64).map(|n| (10 + n, 10)).collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        shown(&small.received()).blocks,
+        [run(10, 0..most), run(10 + most as u64, most..most + 1)]
+    );
 
     // The third piece has room, but its calls would then be before the calls of the second one.
     let over = Sent::new(

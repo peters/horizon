@@ -3898,9 +3898,20 @@ counts in the size of a message, so each message stays in its limit.
 at a line from which the old document and the new document continue a run with different
 pieces. If it did, the away device could show calls of the old run in the new run.
 
-**Limits.** The live document starts at most 2,000 lines above the end. When the first call
-of a run goes above that start, the run gets a new line, and all its pieces go again. The
-run went again at each such step before this decision too.
+**The first call of a run.** The line of a piece counts from the first call that the home
+holds in the live document. While that call stays, each call keeps its piece. The live
+document starts at most 2,000 lines above the end. When the first call of a run goes above
+that start, the run gets the line of its new first call. All its pieces then get new lines,
+and the change removes each old line or replaces its block. The run went again at each such
+step before this decision too. A device that comes back gets the pieces of the same published
+documents.
+
+**Older pages.** The first block of the live document is never a later piece, because the
+home divides a run from the first call that it holds. The away device asks for the page
+before that block, so it sends the line of a true call. A device that does not know the
+number sends the same line. The home cuts the page from the history without pieces, thus
+no call is missing and no call comes two times. The line of a later piece is in the live
+document, and a request with this line gets `Unavailable`.
 
 An away device keeps two documents for a panel with a joined run, and the limit for panels
 off the screen counts both (`SYNC-197`). Each change of this panel makes the joined
@@ -4943,7 +4954,7 @@ Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync_`.
 ### A long tool run goes in pieces (`SYNC-205`)
 
 For the home, run
-`cargo nextest run -p horizon-core --lib -E 'test(parts::tool_runs::) + test(publisher::pieces::tests::)'`.
+`cargo nextest run -p horizon-core --lib -E 'test(parts::tool_runs::) + test(publisher::pieces::tests::) + test(above_a_tool_run_in_pieces)'`.
 The tests use the real publisher and the real state of an away device.
 
 - Normal case: `sync_a_tool_run_that_grows_sends_only_its_last_piece_again` lets a run grow
@@ -4958,12 +4969,19 @@ The tests use the real publisher and the real state of an away device.
   `sync_each_piece_stays_between_its_run_and_the_next_block`.
 - A run that changes: `sync_a_tool_run_that_is_replaced_leaves_no_piece`,
   `sync_a_piece_that_goes_to_another_run_is_sent_again` and
-  `sync_a_tool_run_that_starts_on_an_older_page_stays_one_run`.
+  `sync_a_tool_run_that_loses_its_first_calls_leaves_no_old_piece`. The last one examines
+  the line of each call in its piece while the run grows and loses calls at its start, with
+  a return after each part, and with a device that does not know the number.
+- Older pages: `sync_history_pages_above_a_tool_run_in_pieces_have_each_call_once` has a real
+  terminal, and a live document that starts in the middle of a run. It loads all pages to
+  the start of the session, lets the run grow and loads them again. It does this with and
+  without the number. Each call is there one time.
 - Limits: `sync_each_message_of_a_long_document_keeps_its_limit_and_its_numbers` and
   `sync_a_document_that_cannot_have_more_blocks_keeps_its_runs`.
 - Random case: `sync_random_sessions_with_long_tool_runs_show_each_call_one_time` changes
   runs, texts and pictures at random, with returns. After each message, the document of the
-  away device is correct, and at the end each call is in the view one time.
+  away device is correct, and at the end each call is in the view one time. The first line
+  of the document is always the line of its first call.
 
 For the away device, run `cargo nextest run -p horizon-core --lib -E 'test(conversation::tests::run_pieces::)'` and
 `cargo nextest run -p horizon-sync-protocol --test conversation_tool_run_pieces`.
@@ -4971,7 +4989,8 @@ For the away device, run `cargo nextest run -p horizon-core --lib -E 'test(conve
 - Normal case: `sync_a_tool_run_in_pieces_is_one_run_in_the_view` has three pieces, a
   picture between two of them and a different run. The view gets the same document as
   without pieces. `sync_each_change_of_a_tool_run_in_pieces_shows_one_run` lets a run
-  grow, become shorter, get a picture, lose its first piece and become a text.
+  grow, become shorter, get a picture, lose its first piece and become a text. In one step,
+  the first piece goes away and the later pieces keep its number.
 - Older pages: `sync_a_tool_run_in_pieces_joins_the_older_pages_as_one_run`.
 - Older peers: `sync_an_older_peer_shows_a_tool_run_in_pieces_as_several_runs` decodes
   and encodes a piece without the field. All calls stay.
@@ -4982,7 +5001,7 @@ For the away device, run `cargo nextest run -p horizon-core --lib -E 'test(conve
   numbers. Each call and each text is in the view one time, and the view is a valid
   document.
 - Boundary case: `sync_a_joined_run_has_at_most_the_calls_of_one_run` has 256 and
-  257 calls.
+  257 calls, in two pieces and in one piece for each call.
 - Incomplete data: `sync_run_numbers_of_an_incomplete_document_have_no_effect` stops
   after one message of a document.
 - A panel that leaves the screen or gets no document:

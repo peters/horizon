@@ -298,24 +298,92 @@ fn sync_pictures_of_a_tool_run_stay_after_it_while_later_pieces_come() {
     assert_eq!(lines(&shown(&mirror)), [10, 18, 26, 34, 42, 50]);
 }
 
+/// Number of each call with the line of the piece that has it.
+fn piece_of_each_call(document: &ConversationDocument) -> Vec<(usize, u64)> {
+    let pieces = document.blocks.iter().filter_map(|block| match &block.body {
+        BlockBody::ToolRun(calls) => Some((block.id.line(), calls.len())),
+        _ => None,
+    });
+    let lines = pieces.flat_map(|(line, calls)| std::iter::repeat_n(line, calls));
+    call_numbers(document).into_iter().zip(lines).collect()
+}
+
+/// The line of a piece counts from the first call that the home holds. While that call stays, each
+/// call stays in its piece. When it leaves, the run has another line, and no old piece stays.
 #[test]
-fn sync_a_tool_run_that_starts_on_an_older_page_stays_one_run() {
+fn sync_a_tool_run_that_loses_its_first_calls_leaves_no_old_piece() {
     // Call `n` is at the line `10 * n`. The tail loses its first calls while the run grows.
     let source = |revision: u64, calls: Range<usize>| {
         let first = 10 * calls.start as u64;
         document(revision, vec![run(first, calls, 1_000), block_of(5_000, "end", 10)])
     };
-    let mut home = Home::new(source(1, 1..40));
+    let steps = [1..40, 1..41, 2..41, 5..45, 5..60, 30..70, 30..71, 69..71];
+    let mut home = Home::new(source(1, steps[0].clone()));
     let mut mirror = home.connect(DEVICE);
-    for (revision, calls) in (2..).zip([1..41, 2..41, 5..45, 30..70, 69..71]) {
-        show(&mut home, &mut mirror, &source(revision, calls.clone()));
-        let first = 10 * calls.start as u64;
-        assert_eq!(lines(&view(&mirror)), [first, 5_000]);
-        assert_eq!(
-            shown(&mirror).blocks[0].id.line(),
-            first,
-            "the first piece has the line of its first call"
-        );
+    let mut older = mirror_after(&without_numbers(&home.full(8)));
+    home.unsubscribe(8);
+    for (revision, change) in (2..).zip(steps.windows(2)) {
+        let (old, new) = (&change[0], &change[1]);
+        let before = shown(&mirror);
+        home.show(source(revision, new.clone()));
+        let messages = home.step();
+        apply(&mut mirror, messages.iter().cloned());
+        apply(&mut older, without_numbers(&messages));
+
+        let whole = numbered(&source(revision, new.clone()), mirror.last_revision());
+        assert_eq!(*view(&mirror), whole);
+        let published = shown(&mirror);
+        assert_eq!(published.blocks[0].id.line(), 10 * new.start as u64);
+        let calls: Vec<usize> = new.clone().collect();
+        for device in [&mirror, &older] {
+            assert_eq!(shown(device).blocks, published.blocks);
+            assert_eq!(call_numbers(&shown(device)), calls, "each call one time");
+            assert_eq!(device.oldest_loaded_line(), Some(10 * new.start as u64));
+        }
+
+        if old.start == new.start {
+            let before = piece_of_each_call(&before);
+            assert!(
+                piece_of_each_call(&published).starts_with(&before),
+                "a call went to another piece"
+            );
+        } else {
+            let removed: Vec<u64> = messages
+                .iter()
+                .flat_map(|part| delta(part).removed_block_ids.clone())
+                .collect();
+            let sent: Vec<u64> = messages.iter().flat_map(upserts).map(|(line, _)| line).collect();
+            for (_, line) in piece_of_each_call(&before) {
+                assert!(
+                    removed.contains(&line) || sent.contains(&line),
+                    "the old piece {line} stays"
+                );
+            }
+        }
+
+        comes_back_after_each_part(&source(1, old.clone()), &source(2, new.clone()));
+    }
+}
+
+/// A device that comes back before the change or after any of its parts gets the pieces that a new
+/// device gets, and its first line is always the line of its first call.
+fn comes_back_after_each_part(old: &ConversationDocument, new: &ConversationDocument) {
+    let mut home = Home::new(old.clone());
+    let start = home.full(DEVICE);
+    home.show(new.clone());
+    let parts = home.step();
+    let pieces = shown(&home.connect(8)).blocks.clone();
+    home.unsubscribe(8);
+    for received in 0..parts.len() {
+        let mut back = mirror_after(&start);
+        apply(&mut back, parts[..received].iter().cloned());
+        let first_call = call_numbers(&shown(&back))[0] as u64;
+        assert_eq!(back.oldest_loaded_line(), Some(10 * first_call));
+        home.unsubscribe(DEVICE);
+        home.subscribe(DEVICE, cursor(&back));
+        apply(&mut back, home.step());
+        assert_eq!(shown(&back).blocks, pieces);
+        assert_eq!(view(&back).blocks, new.blocks);
     }
 }
 
@@ -420,12 +488,12 @@ fn session(revision: u64, steps: &[Step], first: usize) -> ConversationDocument 
 
 #[test]
 fn sync_random_sessions_with_long_tool_runs_show_each_call_one_time() {
-    let (mut divided, mut in_pieces, mut returns) = (0, 0, 0);
+    let (mut divided, mut in_pieces, mut returns, mut later_starts) = (0, 0, 0, 0);
     for seed in 1..=150 {
         let mut rng = Rng(seed);
         let mut steps: Vec<Step> = Vec::new();
         let mut first = 0;
-        let mut home: Option<(Home, RemoteConversationState)> = None;
+        let mut home: Option<(Home, Devices)> = None;
         for revision in 1..=8 {
             let most = if rng.gen_range(3) == 0 { 40 } else { 4 };
             for _ in 0..=rng.gen_range(most) {
@@ -452,10 +520,14 @@ fn sync_random_sessions_with_long_tool_runs_show_each_call_one_time() {
             }
             first = first.max(steps.len().saturating_sub(200));
             let new = session(revision, &steps, first);
-            let Some((home, mirror)) = &mut home else {
+            let Some((home, devices)) = &mut home else {
                 let mut started = Home::new(new);
-                let mirror = started.connect(DEVICE);
-                home = Some((started, mirror));
+                let full = started.full(DEVICE);
+                let devices = Devices {
+                    mirror: mirror_after(&full),
+                    older: mirror_after(&without_numbers(&full)),
+                };
+                home = Some((started, devices));
                 continue;
             };
             home.show(new.clone());
@@ -463,33 +535,57 @@ fn sync_random_sessions_with_long_tool_runs_show_each_call_one_time() {
             divided += usize::from(messages.len() > 1);
             if messages.len() > 1 && rng.gen_range(2) == 0 {
                 messages.truncate(rng.gen_range(messages.len()));
-                apply_whole_sessions(mirror, messages);
+                devices.apply_whole_sessions(messages, &steps);
                 home.unsubscribe(DEVICE);
-                home.subscribe(DEVICE, cursor(mirror));
+                home.subscribe(DEVICE, cursor(&devices.mirror));
                 messages = home.step();
                 returns += 1;
             }
-            apply_whole_sessions(mirror, messages);
+            devices.apply_whole_sessions(messages, &steps);
+            let mirror = &devices.mirror;
             assert_eq!(*view(mirror), numbered(&new, mirror.last_revision()), "seed {seed}");
-            in_pieces += usize::from(shown(mirror).blocks.len() > new.blocks.len());
+            let has_pieces = shown(mirror).blocks.len() > new.blocks.len();
+            in_pieces += usize::from(has_pieces);
+            later_starts += usize::from(has_pieces && first > 0);
         }
     }
     assert!(
-        divided > 150 && in_pieces > 500 && returns > 50,
-        "{divided} changes in parts, {in_pieces} documents with pieces, {returns} returns"
+        divided > 150 && in_pieces > 500 && returns > 50 && later_starts > 300,
+        "{divided} changes in parts, {in_pieces} documents with pieces, {returns} returns, \
+         {later_starts} documents with pieces and without the first call"
     );
 }
 
-/// After each message the view has a range of calls of the session: no call is missing or there two
-/// times, and no piece is a run of its own.
-fn apply_whole_sessions(mirror: &mut RemoteConversationState, messages: Vec<EnvelopePayload>) {
-    for message in messages {
-        assert!(message.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
-        apply(mirror, [message]);
-        let view = view(mirror);
-        let calls = call_numbers(&view);
-        assert!(calls.windows(2).all(|pair| pair[0] + 1 == pair[1]), "{calls:?}");
-        let is_run = |block: &Block| matches!(block.body, BlockBody::ToolRun(_));
-        assert!(!view.blocks.windows(2).any(|pair| is_run(&pair[0]) && is_run(&pair[1])));
+/// Two devices that get the same messages. The older one does not know the number.
+struct Devices {
+    mirror: RemoteConversationState,
+    older: RemoteConversationState,
+}
+
+impl Devices {
+    /// After each message the view has a range of calls of the session: no call is missing or there
+    /// two times, and no piece is a run of its own. The older device has the same calls.
+    ///
+    /// A device asks for the page above its first line. So the first block is never a later piece:
+    /// its line is the line of its first call.
+    fn apply_whole_sessions(&mut self, messages: Vec<EnvelopePayload>, steps: &[Step]) {
+        for message in messages {
+            assert!(message.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
+            apply(&mut self.older, without_numbers(std::slice::from_ref(&message)));
+            apply(&mut self.mirror, [message]);
+            let view = view(&self.mirror);
+            let calls = call_numbers(&view);
+            assert!(calls.windows(2).all(|pair| pair[0] + 1 == pair[1]), "{calls:?}");
+            let is_run = |block: &Block| matches!(block.body, BlockBody::ToolRun(_));
+            assert!(!view.blocks.windows(2).any(|pair| is_run(&pair[0]) && is_run(&pair[1])));
+
+            let published = shown(&self.mirror);
+            assert_eq!(shown(&self.older).blocks, published.blocks);
+            if is_run(&published.blocks[0]) {
+                let line = Some(steps[calls[0]].line);
+                assert_eq!(self.mirror.oldest_loaded_line(), line);
+                assert_eq!(self.older.oldest_loaded_line(), line);
+            }
+        }
     }
 }

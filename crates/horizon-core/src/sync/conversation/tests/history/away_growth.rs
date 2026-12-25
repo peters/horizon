@@ -1,17 +1,19 @@
 //! A home publisher and an away receiver, joined in one test: the away device loads the complete
 //! history, the transcript grows, and the away device loads history again.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use horizon_conversation::{BlockBody, ConversationDocument, ToolCall};
 use horizon_sync_protocol::{
-    ConversationHistoryOutcome, ConversationHistoryRequest, ConversationResync, EnvelopePayload,
+    ConversationBlock, ConversationHistoryOutcome, ConversationHistoryRequest, ConversationResync, EnvelopePayload,
 };
 
 use super::super::NODE_ID;
 use super::{claude_turns, spawn_claude_terminal_with_scrollback, subscribe, transcript_rows, wait_for_assembled_page};
 use crate::Terminal;
-use crate::sync::conversation::receiver::{DeltaApplyOutcome, RemoteConversationState};
+use crate::sync::conversation::receiver::{DeltaApplyOutcome, RemoteConversationState, RemoteConversationStatus};
 use crate::sync::conversation::{CONVERSATION_MIN_UPDATE_INTERVAL, ConversationPublisher};
 use crate::sync::{SyncPanelKind, SyncPanelRegistration};
 
@@ -25,9 +27,27 @@ struct Link<'a> {
     now: Instant,
     away: RemoteConversationState,
     next_request_id: u64,
+    /// The away device knows the number of a piece of a long tool run (SYNC-205).
+    knows_pieces: bool,
 }
 
-impl Link<'_> {
+impl<'a> Link<'a> {
+    /// The away device subscribes to the panel of `reg`.
+    fn new(reg: &'a SyncPanelRegistration, panel_id: &'a str) -> Self {
+        let mut link = Self {
+            publisher: ConversationPublisher::default(),
+            reg,
+            panel_id,
+            wake: Arc::new(|| {}),
+            now: Instant::now(),
+            away: RemoteConversationState::new(),
+            next_request_id: 0,
+            knows_pieces: true,
+        };
+        subscribe(&mut link.publisher, reg, panel_id, SUBSCRIBER);
+        link
+    }
+
     /// One publisher step. The away receiver takes each message, as the subscriber does.
     fn pump(&mut self) -> Option<ConversationHistoryOutcome> {
         self.now += CONVERSATION_MIN_UPDATE_INTERVAL;
@@ -35,10 +55,12 @@ impl Link<'_> {
         let mut outcome = None;
         for payload in out {
             match payload {
-                EnvelopePayload::ConversationFull(full) => {
+                EnvelopePayload::ConversationFull(mut full) => {
+                    self.forget_numbers(&mut full.blocks);
                     let _ = self.away.apply_full(full).expect("full");
                 }
-                EnvelopePayload::ConversationDelta(delta) => {
+                EnvelopePayload::ConversationDelta(mut delta) => {
+                    self.forget_numbers(&mut delta.upsert_blocks);
                     if let DeltaApplyOutcome::NeedsResync {
                         stream_epoch,
                         last_revision,
@@ -67,6 +89,12 @@ impl Link<'_> {
         outcome
     }
 
+    fn forget_numbers(&self, blocks: &mut [ConversationBlock]) {
+        for block in blocks.iter_mut().filter(|_| !self.knows_pieces) {
+            block.run = 0;
+        }
+    }
+
     fn pump_until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !done(self) {
@@ -78,6 +106,10 @@ impl Link<'_> {
     /// The away view is at the top of the loaded lines and asks for the page above them.
     fn load_one_older_page(&mut self) -> ConversationHistoryOutcome {
         let before_line = self.away.oldest_loaded_line().expect("loaded lines");
+        self.request_older_page(before_line)
+    }
+
+    fn request_older_page(&mut self, before_line: u64) -> ConversationHistoryOutcome {
         self.next_request_id += 1;
         let refused = self.publisher.handle_history_request(
             NODE_ID,
@@ -129,6 +161,16 @@ impl Link<'_> {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+        self.settle(term, |away| {
+            let away_last_row = away
+                .document()
+                .and_then(|doc| transcript_rows(&doc.blocks).last().copied());
+            away_last_row == Some(last_row)
+        });
+    }
+
+    /// Wait until the terminal does not change and the away device is `done`.
+    fn settle(&mut self, term: &Terminal, done: impl Fn(&RemoteConversationState) -> bool) {
         let mut stable_since = Instant::now();
         let mut generation = term.content_generation();
         self.pump_until("stable terminal content and its last row on the away device", |link| {
@@ -138,11 +180,7 @@ impl Link<'_> {
                 generation = current;
                 stable_since = Instant::now();
             }
-            let away_last_row = link
-                .away
-                .document()
-                .and_then(|doc| transcript_rows(&doc.blocks).last().copied());
-            stable_since.elapsed() >= Duration::from_millis(400) && away_last_row == Some(last_row)
+            stable_since.elapsed() >= Duration::from_millis(400) && done(&link.away)
         });
     }
 
@@ -174,16 +212,7 @@ fn assert_history_loads_again_after_growth(
         SyncPanelKind::Claude,
         Some(term.sync_handle()),
     );
-    let mut link = Link {
-        publisher: ConversationPublisher::default(),
-        reg: &reg,
-        panel_id,
-        wake: Arc::new(|| {}),
-        now: Instant::now(),
-        away: RemoteConversationState::new(),
-        next_request_id: 0,
-    };
-    subscribe(&mut link.publisher, &reg, panel_id, SUBSCRIBER);
+    let mut link = Link::new(&reg, panel_id);
     link.pump_until("the first document", |link| {
         let _ = link.pump();
         link.away.document().is_some()
@@ -276,16 +305,7 @@ fn sync_conversation_history_request_from_before_a_clear_gets_no_lines() {
             SyncPanelKind::Claude,
             Some(term.sync_handle()),
         );
-        let mut link = Link {
-            publisher: ConversationPublisher::default(),
-            reg: &reg,
-            panel_id,
-            wake: Arc::new(|| {}),
-            now: Instant::now(),
-            away: RemoteConversationState::new(),
-            next_request_id: 0,
-        };
-        subscribe(&mut link.publisher, &reg, panel_id, SUBSCRIBER);
+        let mut link = Link::new(&reg, panel_id);
         link.pump_until("the first document", |link| {
             let _ = link.pump();
             link.away.document().is_some()
@@ -347,8 +367,6 @@ fn probe_number(n: usize) -> usize {
 }
 
 fn check_tool_pages(kind: SyncPanelKind, prompt: &str, header: &str, close: &str, hook: &str, reply: &str) {
-    use std::fmt::Write as _;
-
     let mut payload = format!("\r\x1b[2K\x1b[2J\x1b[3J\x1b[H\x1b[1;2m{prompt} \x1b[0mInspect\r\n\r\n");
     for i in 1..=513 {
         let n = probe_number(i);
@@ -359,16 +377,7 @@ fn check_tool_pages(kind: SyncPanelKind, prompt: &str, header: &str, close: &str
     let mut term = super::spawn_transcript_rows(dir.path(), payload, 16_000, 42);
     let panel_id = "tool-pages";
     let reg = SyncPanelRegistration::new(panel_id, "ws", "Tools", kind, Some(term.sync_handle()));
-    let mut link = Link {
-        publisher: ConversationPublisher::default(),
-        reg: &reg,
-        panel_id,
-        wake: Arc::new(|| {}),
-        now: Instant::now(),
-        away: RemoteConversationState::new(),
-        next_request_id: 0,
-    };
-    subscribe(&mut link.publisher, &reg, panel_id, SUBSCRIBER);
+    let mut link = Link::new(&reg, panel_id);
     link.pump_until("live commands", |link| {
         let _ = link.pump();
         link.away.document().is_some()
@@ -384,8 +393,6 @@ fn check_tool_pages(kind: SyncPanelKind, prompt: &str, header: &str, close: &str
 }
 
 fn check_commands(link: &Link<'_>) {
-    use horizon_conversation::BlockBody;
-
     let doc = link.away.snapshot().history_document.expect("loaded history");
     assert!(matches!(
         doc.blocks.first().map(|b| &b.body),
@@ -417,5 +424,114 @@ fn sync_history_tool_pages_keep_each_shell_call_and_result_once() {
     // Shift first the older page and then the live tail onto a result row.
     for reply in ["⏺", "\r\n⏺", "\r\n\r\n⏺"] {
         check_tool_pages(SyncPanelKind::Claude, "❯", "⏺ Bash(", ")", "⎿", reply);
+    }
+}
+
+/// Rows of the result of one call of [`long_calls`]. The tail then has less than 256 calls.
+const RESULT_ROWS: usize = 8;
+
+/// Calls with a long result, so the live tail has more of them than one piece can hold.
+fn long_calls(calls: std::ops::RangeInclusive<usize>) -> String {
+    let mut rows = String::new();
+    for n in calls {
+        let result = vec![format!("output-{n:03} {}", "x".repeat(100)); RESULT_ROWS].join("\r\n     ");
+        let _ = write!(rows, "⏺ Bash(probe-{n:03})\r\n  ⎿  {result}\r\n\r\n");
+    }
+    rows
+}
+
+/// Line and call numbers of each tool run block, and each call has its own complete result.
+fn call_blocks(doc: &ConversationDocument) -> Vec<(u64, Vec<usize>)> {
+    let runs = doc.blocks.iter().filter_map(|block| match &block.body {
+        BlockBody::ToolRun(calls) => Some((block.id.line(), calls)),
+        _ => None,
+    });
+    let numbers = |calls: &Vec<ToolCall>| {
+        let number = |call: &ToolCall| {
+            let n = call.argument["probe-".len()..].parse().expect("a number");
+            assert!(
+                call.preview.len() == RESULT_ROWS
+                    && call
+                        .preview
+                        .iter()
+                        .all(|row| row.starts_with(&format!("output-{n:03} ")))
+            );
+            n
+        };
+        calls.iter().map(number).collect()
+    };
+    runs.map(|(line, calls)| (line, numbers(calls))).collect()
+}
+
+/// The away device has a tail from the middle of a run, and it loads all calls before the tail.
+fn load_the_calls_above_pieces(link: &mut Link<'_>, last_call: usize) {
+    let tail = call_blocks(&link.away.document().expect("tail"));
+    assert!(tail.len() > 1, "the run is in pieces");
+    let (first_line, first_call) = (tail[0].0, tail[0].1[0]);
+    assert!(first_call > 1, "the run starts above the tail");
+    let RemoteConversationStatus::Document(view) = link.away.snapshot().status else {
+        panic!("no document");
+    };
+    let runs_of_the_tail = if link.knows_pieces { 1 } else { tail.len() };
+    assert_eq!(call_blocks(&view).len(), runs_of_the_tail);
+
+    // The first line of the tail is the line of a call. The line of a later piece is not, and the
+    // home has no page for it.
+    assert_eq!(link.away.oldest_loaded_line(), Some(first_line));
+    assert_eq!(
+        link.request_older_page(tail[1].0),
+        ConversationHistoryOutcome::Unavailable
+    );
+    assert!(link.away.snapshot().history_document.is_none());
+
+    // The first page ends with the call directly before the tail.
+    assert_eq!(link.load_one_older_page(), ConversationHistoryOutcome::Ok);
+    let loaded = call_blocks(&link.away.snapshot().history_document.expect("a page"));
+    let calls: Vec<usize> = loaded.iter().flat_map(|(_, calls)| calls.clone()).collect();
+    assert!(calls[0] < first_call);
+    assert_eq!(calls, (calls[0]..=last_call).collect::<Vec<_>>(), "each call one time");
+
+    link.load_to_the_start();
+    let loaded = call_blocks(&link.away.snapshot().history_document.expect("all pages"));
+    let calls: Vec<usize> = loaded.iter().flat_map(|(_, calls)| calls.clone()).collect();
+    assert_eq!(calls, (1..=last_call).collect::<Vec<_>>(), "each call one time");
+    let line_of = |call: usize| loaded[0].0 + ((RESULT_ROWS + 2) * (call - 1)) as u64;
+    assert_eq!(first_line, line_of(first_call));
+    assert_ne!(tail[1].0, line_of(tail[1].1[0]));
+    assert!(loaded.ends_with(&call_blocks(&view)), "the live tail stays as it is");
+}
+
+/// The live tail starts in the middle of a long tool run and has it in pieces (SYNC-205). A device
+/// loads each call above it one time, also when it does not know the number of a piece. The run
+/// then grows until the loaded pages are far above the tail.
+#[test]
+fn sync_history_pages_above_a_tool_run_in_pieces_have_each_call_once() {
+    for knows_pieces in [true, false] {
+        let (calls, more_calls) = (150, 250);
+        let payload = format!("❯ Inspect\r\n\r\n{}", long_calls(1..=calls));
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut term = super::spawn_transcript_rows(dir.path(), payload, 16_000, 42);
+        let panel_id = "pieces";
+        let reg = SyncPanelRegistration::new(panel_id, "ws", "Tools", SyncPanelKind::Claude, Some(term.sync_handle()));
+        let mut link = Link::new(&reg, panel_id);
+        link.knows_pieces = knows_pieces;
+        let has_call = |away: &RemoteConversationState, n: usize| {
+            let tail = away.document().map(|doc| call_blocks(&doc));
+            tail.is_some_and(|tail| tail.last().is_some_and(|(_, calls)| calls.last() == Some(&n)))
+        };
+        link.settle(&term, |away| has_call(away, calls));
+        load_the_calls_above_pieces(&mut link, calls);
+
+        for call in calls + 1..=calls + more_calls {
+            term.write_input(long_calls(call..=call).as_bytes());
+            for _ in 0..3 {
+                let _ = link.pump();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        link.settle(&term, |away| has_call(away, calls + more_calls));
+        assert!(link.away.release_older_pages());
+        load_the_calls_above_pieces(&mut link, calls + more_calls);
+        assert!(term.shutdown_with_timeout(Duration::from_secs(2)));
     }
 }
