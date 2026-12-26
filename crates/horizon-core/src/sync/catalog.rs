@@ -49,15 +49,15 @@ impl SyncPanelRegistration {
         }
     }
 
-    /// The catalog can lag behind the PTY. Check the home generation again
-    /// before advertising an approval or typing its answer.
+    /// The catalog can lag behind the PTY. An input that came after the look of the home ends an approval at once.
+    /// Other output does not: the home looks again, and an answer looks for itself.
     pub(super) fn current_prompt(&self) -> Option<&SyncActivePrompt> {
         let prompt = self.active_prompt.as_ref()?;
         if let Some(permission) = &self.title_permission {
             let terminal = self.terminal.as_ref()?;
             if prompt.prompt_id != permission.id()
                 || !terminal.is_live()
-                || !permission.matches((terminal.output_wake.instance_id(), terminal.output_wake.generation()))
+                || !permission.is_open(terminal.prompt_inputs())
             {
                 return None;
             }

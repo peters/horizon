@@ -565,6 +565,12 @@ not durable.
 - `Mutex::try_lock`, which returns at once when the lock is held. The UI then
   shows the old data, or tries again on a later frame. Do not loop on
   `try_lock`. A file lock is different: the open of the lock file is file I/O.
+  The lock of a terminal grid is an example. The reader thread of the panel
+  holds it while it parses, and it reads the PTY again under that lock. This
+  read does not block, but it is I/O. Thus, a click on **Allow** or **Deny**
+  at the home does one `try_lock` (`CONV-130`). When the grid is busy, the
+  click sends nothing and the controls stay. Only an answer from an away
+  device waits for the grid, on the thread of the publisher.
 - A short `Mutex::lock`, but only when no thread holds that mutex during I/O,
   a process or a wait.
 

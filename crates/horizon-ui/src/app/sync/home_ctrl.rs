@@ -706,7 +706,7 @@ impl HorizonApp {
         if stamp == u64::MAX { u64::MAX - 1 } else { stamp }
     }
 
-    fn collect_push_alert_prompts(&self) -> Vec<PromptInput> {
+    pub(in crate::app) fn collect_push_alert_prompts(&self) -> Vec<PromptInput> {
         let board = self.attention.board();
         let mut prompts = Vec::new();
         for panel in &self.board.panels {

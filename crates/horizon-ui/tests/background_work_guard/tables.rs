@@ -888,8 +888,8 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 213;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 355;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 215;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 357;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
@@ -1646,7 +1646,19 @@ pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
         "UI prompt-submit Enter delay",
     ),
     (
-        "crates/horizon-ui/src/app/panels/brief_chrome.rs",
+        "crates/horizon-ui/src/app/panels/brief_chrome/first_id.rs",
+        "impl FirstId / fn waits",
+        1,
+        "One-shot limit of the wait for the first ID of a screen decision",
+    ),
+    (
+        "crates/horizon-ui/src/app/panels/brief_chrome/first_id.rs",
+        "impl HorizonApp / fn step_first_ids",
+        1,
+        "UI repaint at the limit of the wait for the first ID",
+    ),
+    (
+        "crates/horizon-ui/src/app/panels/brief_chrome/screen_row.rs",
         "impl PanelBriefGalleyCache / fn keep_empty_screen_row",
         1,
         "One-shot expiry of the empty row after a screen decision disappears",

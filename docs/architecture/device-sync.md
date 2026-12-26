@@ -2106,9 +2106,10 @@ Only Full may send direct terminal input, including a question opener.
 The desktop binds the click to the live board, connection, panel and
 prompt. It refuses to pass earlier pending input for that panel and uses
 the ordered, single-dispatch outbox with a 500 ms lifetime. Losing the
-connection before dispatch discards the decision. The home checks the
-current prompt ID, live terminal generation and a shared single-use
-claim immediately before writing one digit. Neither a reply nor a
+connection before dispatch discards the decision. The home looks at the
+live screen again and checks the current prompt ID, the number of counted
+inputs and a shared single-use claim immediately before it writes one
+digit. A blink of the title does not refuse the decision. Neither a reply nor a
 persistent choice can use this path. No delayed Enter follows.
 
 Older clients can still send a decision with their normal 30 s lifetime.

@@ -846,18 +846,113 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   cancellation choices on the live screen gives **Deny** and **Allow**.
   The home checks the command or edit marker, complete numbered choices
   and confirmation footer at the bottom of the live screen. A pending
-  read cannot enable them. An alternating title blink keeps an existing
-  decision only on the same terminal with unchanged title suffix,
-  dimensions and visible text. The check stops at 32,768 cells.
-  The controls can disappear briefly while a new frame is checked.
-  Their row stays empty for 500 ms or until a longer press inside it
-  ends or loses focus. This keeps the terminal from sliding under a
-  press. The space holds no prompt text, decision or authority.
+  read cannot enable them. The check stops at 32,768 cells.
+
+  **One ID (`CONV-331`).** The program blinks its title each second and can
+  draw the same menu again. An away device knows a request by its ID, so an
+  open request keeps its ID and its controls through this. A size change
+  after the ID went out gives a new ID, because the size is a part of the
+  proof.
+
+  **The first ID (`CONV-333`).** The row of the controls takes space from
+  the terminal, so the first proof of a request can change the size and end
+  itself. Thus the empty row takes its place first, and only the publication
+  of the ID waits. During this wait the controls, the catalog and an answer
+  at the home have no ID. **Needs you**, its cause and the alert do not
+  wait. These rules end the wait:
+
+  - The next frame draws the terminal at the same size. The ID goes out one
+    frame after its proof. This is the usual case in a low panel, because an
+    agent keeps its smallest grid there.
+  - The next frame gives the terminal another size. The ID ends and never
+    goes out. The program draws its menu again, and the next proof is a new
+    request with its own ID. Nothing goes from the first proof to it.
+  - The frame leaves the change of the size to a later frame, for example
+    while the zoom of the canvas changes or while other terminals change
+    their size. The ID waits for that frame, but not more than 1 s.
+  - No window draws the panel. Then the ID goes out at once. If the window
+    stops during the wait, the ID goes out in the next pass that has no draw
+    of the panel.
+
+  When the row has its place already and no change of the size waits, a new
+  ID does not wait.
+
+  Limits of this rule:
+
+  - A request that got its ID while no window drew its panel gets a new ID
+    when the panel comes into view and the row changes the size.
+  - The program can need a moment to draw its menu again. If the home proves
+    the menu at the new size before that, and the new drawing has other
+    text, the request gets a second ID.
+  - If the size changes only after the limit of 1 s, the request gets a
+    second ID.
+  - The first Goal line of a session can appear after the ID went out. The
+    line makes the terminal smaller, so the request gets a second ID. This
+    can occur when the first request comes soon after the first message. An
+    answer with the first ID is refused, and the person must answer again.
+
+  The home looks at the live screen again after new output. A look has one
+  of these results:
+
+  - *The same request.* The rows, the size, the end of the title and the
+    number of counted inputs are the same as at the proof. Output that
+    comes during the look changes nothing, but the home looks again after
+    16 ms.
+  - *No answer.* Another thread holds the grid. The request stays, and the
+    home looks again after 16 ms. The home ends the request when 500 ms
+    went by after the first such look, without a look that got an answer.
+    Then the away device loses the card. If the menu is still open, a
+    later look gives it a new ID and a new card.
+  - *Another screen.* The request ends at once.
+
+  Each answer to a menu is a counted input to the process. So each look
+  compares the number of inputs first, also when it cannot read the rows.
+  Another number ends the request at once. Then the home gives no new ID
+  for 400 ms, because the answered menu can stay on the screen for a
+  moment. After this time a new ID needs new output of the program. Thus a
+  key that does not answer the menu, for example an arrow at the home, can
+  hide the controls until the next blink.
+
+  An answer does its own look at that moment. It goes out only when this
+  look gives the same request. A click at the home looks one time and never
+  waits for the grid. When another thread holds the grid, the click sends
+  nothing, the controls stay and the person can click again. An answer from
+  an away device waits at most 50 ms for the grid, on the thread of the
+  publisher. The write uses the number of inputs as a condition, so no other
+  input can go between the look and the digit. The terminal keeps its last
+  title beside the output counter for these looks. The title is not sent,
+  shown or logged from there.
+
+  Limits:
+
+  - The program can change its screen between the look and the digit. No
+    terminal can prevent this.
+  - Two equal menus are one request for the home when no counted input went
+    to the process between them. This occurs only when the program closes
+    its menu by itself and opens an equal one before the next look.
+  - An input that comes before the first proof of a menu does not count
+    against that menu.
+
+  **The row of the controls (`CONV-332`).** The controls can disappear
+  briefly when the text on the screen changes. Their row stays empty while
+  the title still asks for attention. If the row went away, the terminal
+  would get its rows back and the program would draw its menu again. The
+  controls would then take the row again, and this could repeat without an
+  end, with a new ID each time. The empty row needs no new frame. After the
+  wait ends or the program exits, the row stays for 500 ms or until a longer
+  press inside it ends or loses focus. This keeps the terminal from sliding
+  under a press. The space holds no prompt text, decision or authority. The
+  price: when the menu changes to a question under the same title, a row of
+  46 px stays empty until the question has its answer. A request that never
+  had controls gets no row. An example is a menu in a terminal of 60
+  columns, where a choice has two rows: the home does not know this menu,
+  and the person answers in the terminal.
+
   **Allow** sends the first numbered choice, `1`. **Deny** sends the
   last one, `2` or `3`. Each choice takes effect immediately, so no Enter
   follows. The middle choice in a three-item menu grants persistent
-  access and is never sent. A screen change ends the proof, even under
-  the same title. A redraw of an answered command cannot grant a second
+  access and is never sent. Another text on the screen ends the proof, even
+  under the same title. A redraw of an answered command cannot grant a second
   answer. A working title or 400 ms of plain title must end the wait
   and a live screen read must show that the menu has gone before the
   same command can be offered again. Use **Terminal** to inspect the
@@ -6881,9 +6976,23 @@ session. `exact_resume_without_saved_options_uses_the_inline_screen_once`
 checks both a restored binding and an explicit selection. The panel test
 checks the option and exact ID at the program boundary on launch and restart.
 
-For `CONV-130`, run [CV-135](../testing/procedures/conversation-view.md).
+For `CONV-130`, `CONV-331`, `CONV-332` and `CONV-333`, run
+[CV-135](../testing/procedures/conversation-view.md).
 Check the absence of approval bytes during questions and the return of
 the controls for a genuine permission prompt on a headless home.
+For the first ID of a request, run
+`cargo nextest run -p horizon-ui -E 'test(sync_title_permission_first_id)'`.
+In the normal case, the row takes three rows from the terminal, the program
+draws its menu again 300 ms later, and the request has one ID. The boundary
+cases have no window, a size that stays, a late change of the size, a change
+that does not come in 1 s, a window that stops, an answer during the wait, a
+request that closes during the wait, a second request and a later change of the
+size.
+The tests hold the start of the wait at the current time, because slow frames
+can pass the real limit of 1 s. Only the test of the limit lets it end. For a
+check with slow frames, set `TICK` in `first_id_tests.rs` to 100 ms for this
+check only: all tests pass. When `limit_is_ahead` is also `false`, the two tests
+of a late change of the size fail.
 
 The feature has three levels of checks. Each requirement in
 [the conversation contract](conversation-contract.md) names its check.

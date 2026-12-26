@@ -197,6 +197,7 @@ impl Terminal {
             replay_terminal_bytes(&term, replay_bytes);
             drain_replay_events(&event_rx)
         };
+        output_wake.restore_title(&replay_restore.title);
         Self {
             work_owner: None,
             shutdown_complete: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -334,6 +335,7 @@ impl Terminal {
             replay(&term, &replay_bytes);
             drain_replay_events(&event_rx)
         };
+        output_wake.restore_title(&replay_restore.title);
         let pty_term = match output {
             PtyOutput::Shown => term.clone(),
             PtyOutput::Discarded => Arc::new(FairMutex::new(Term::new(
@@ -453,6 +455,31 @@ impl Terminal {
             .output_wake
             .count_input_at(None, bytes, answer_at_millis, || self.write_protocol(bytes));
         SyncInputDispatch::Untracked
+    }
+
+    /// Write `bytes` as one answer, only while no other input was counted after `count`. Returns whether it went out.
+    pub(crate) fn write_input_if_untouched(&self, count: u64, bytes: &[u8]) -> bool {
+        if self.pending_start_input.is_some() {
+            return false;
+        }
+        if let Some(mirror) = &self.sync_mirror {
+            return self.output_wake.input_count() == count
+                && !matches!(
+                    mirror.forward_input(bytes, super::MirrorInputKind::Classified),
+                    SyncInputDispatch::Refused
+                );
+        }
+        let sent = self.output_wake.count_input(Some(count), bytes, || {
+            self.work_continuation.note_input(bytes);
+            if let Some(owner) = &self.work_owner {
+                owner.note_input(bytes);
+            }
+            self.write_protocol(bytes)
+        });
+        if sent.is_some() {
+            self.note_line_mark_input(bytes);
+        }
+        sent.is_some()
     }
 
     /// Forward pointer motion without treating a hover as a user decision.

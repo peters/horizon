@@ -1,14 +1,27 @@
 //! The terminal title reports a wait. Only the live screen can identify its choices.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use horizon_conversation::{PermissionPrompt, PermissionPromptKind};
 use sha2::{Digest, Sha256};
 
 use super::{AttentionBoard, LedgerOutcome, ledger_outcome};
 use crate::agent_work::{TitleClaim, TitleState, TurnState, title_state};
-use crate::{Panel, PanelAgentState, Terminal, derive_agent_state};
+use crate::terminal::{PromptLook, PromptScreen};
+use crate::{Panel, PanelAgentState, PanelKind, SyncTerminalHandle, Terminal, derive_agent_state};
+
+/// Look again after this time, when a look did not settle.
+const LOOK_AGAIN: Duration = Duration::from_millis(16);
+/// How long a permission stays open while no look can settle. The reader holds the grid only while it parses, so
+/// this is a stop for a home that cannot read its own screen, not a usual end.
+const UNSETTLED_LIMIT: Duration = Duration::from_millis(500);
+/// An answer from an away device waits at most this long for the grid, on the thread of the publisher.
+const AWAY_LOOK_LIMIT: Duration = Duration::from_millis(50);
+/// After an input at the computer, the answered menu can stay on the screen for a moment. A permission that is proved
+/// on it could pass to an equal menu that comes next.
+const AFTER_INPUT: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct TitleSource {
@@ -18,7 +31,11 @@ pub(super) struct TitleSource {
     answered: Option<[u8; 32]>,
     observed_generation: Option<(u64, u64)>,
     occupied_generation: Option<(u64, u64)>,
-    screen: Option<Screen>,
+    /// The first look at new output that did not settle. A settled look clears it.
+    unsettled_since: Option<Instant>,
+    /// No new permission before this time, see [`AFTER_INPUT`].
+    quiet_until: Option<Instant>,
+    look_wait: Option<Duration>,
 }
 
 /// One home-owned permission. All copies, including older catalog snapshots
@@ -26,23 +43,74 @@ pub(super) struct TitleSource {
 #[derive(Clone, Debug)]
 pub struct TitlePermission {
     terminal_id: u64,
-    generation: Arc<AtomicU64>,
+    /// The counted inputs of the process when its menu was proved. Each answer to a menu is a counted input, so a
+    /// later count can belong to a later menu.
+    inputs: u64,
+    screen: [u8; 32],
     pub(crate) refusal: u8,
     id: Arc<str>,
     fingerprint: [u8; 32],
     taken: Arc<AtomicBool>,
 }
 
+/// What the home did with an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TitleAnswer {
+    Sent,
+    /// The request is over, or the home could not see that it is still open. No key went out.
+    Stale,
+    /// The process takes no input.
+    NoProcess,
+}
+
+/// The menu of one settled look.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Proof {
+    refusal: u8,
+    fingerprint: [u8; 32],
+    inputs: u64,
+    screen: [u8; 32],
+}
+
+#[cfg(test)]
+impl Proof {
+    pub(super) fn for_test(fingerprint: [u8; 32]) -> Self {
+        Self {
+            refusal: b'3',
+            fingerprint,
+            inputs: 0,
+            screen: [0; 32],
+        }
+    }
+}
+
 impl TitlePermission {
+    /// A permission for the menu that `terminal` shows now.
+    #[cfg(test)]
+    pub(crate) fn on_screen(terminal: &Terminal, refusal: u8) -> Self {
+        let PromptLook::Shown(screen) = terminal.prompt_look() else {
+            panic!("no rows");
+        };
+        let (id, inputs) = terminal.prompt_inputs();
+        let proof = Proof {
+            refusal,
+            fingerprint: [0; 32],
+            inputs,
+            screen: digest(&screen).expect("the title waits"),
+        };
+        Self::new(id, proof)
+    }
+
     pub(crate) const PREFIX: &'static str = "screen:";
 
-    pub(crate) fn new((terminal_id, generation): (u64, u64), refusal: u8, fingerprint: [u8; 32]) -> Self {
+    fn new(terminal_id: u64, proof: Proof) -> Self {
         Self {
             terminal_id,
-            generation: Arc::new(AtomicU64::new(generation)),
-            refusal,
+            inputs: proof.inputs,
+            screen: proof.screen,
+            refusal: proof.refusal,
             id: format!("{}{}", Self::PREFIX, uuid::Uuid::new_v4().simple()).into(),
-            fingerprint,
+            fingerprint: proof.fingerprint,
             taken: Arc::default(),
         }
     }
@@ -53,25 +121,68 @@ impl TitlePermission {
         &self.id
     }
 
+    /// Whether the request can still take an answer. The screen can have new output that the home did not look at:
+    /// each answer looks for itself.
     #[must_use]
     pub fn is_current(&self, terminal: &Terminal) -> bool {
-        self.matches(terminal.prompt_generation())
+        self.is_open(terminal.prompt_inputs())
     }
 
-    pub(crate) fn matches(&self, (terminal_id, generation): (u64, u64)) -> bool {
-        self.terminal_id == terminal_id
-            && self.generation.load(Ordering::Acquire) == generation
-            && !self.taken.load(Ordering::Acquire)
+    pub(crate) fn is_open(&self, inputs: (u64, u64)) -> bool {
+        self.has_inputs(inputs) && !self.taken.load(Ordering::Acquire)
     }
 
-    /// Claim this decision immediately before writing its single digit.
+    fn has_inputs(&self, inputs: (u64, u64)) -> bool {
+        (self.terminal_id, self.inputs) == inputs
+    }
+
+    pub(super) fn take(&self, id: &str) -> bool {
+        self.id() == id && !self.taken.swap(true, Ordering::AcqRel)
+    }
+
+    /// Send the single key of a choice that a person made at this computer. Returns whether the key went out.
+    /// The window calls this, so it looks one time and never waits for the grid. A miss leaves the request open.
     #[must_use]
-    pub fn take_local(&self, id: &str, terminal: &Terminal) -> bool {
-        self.take(id, terminal.prompt_generation())
+    pub fn answer_local(&self, id: &str, key: u8, terminal: &Terminal) -> bool {
+        self.answer(id, &terminal.sync_handle(), Duration::ZERO, |inputs| {
+            send_local(terminal, inputs, key)
+        }) == TitleAnswer::Sent
     }
 
-    pub(crate) fn take(&self, id: &str, generation: (u64, u64)) -> bool {
-        self.id() == id && self.matches(generation) && !self.taken.swap(true, Ordering::AcqRel)
+    /// Send the single key of a choice that arrived from an away device.
+    pub(crate) fn answer_remote(&self, id: &str, key: u8, terminal: &SyncTerminalHandle) -> TitleAnswer {
+        self.answer(id, terminal, AWAY_LOOK_LIMIT, |inputs| {
+            terminal.write_input_if_untouched(inputs, &[key]).is_some()
+        })
+    }
+
+    /// Look at the live screen and send the key only when it still shows the proved menu. `send` writes only while the
+    /// process has the given count of inputs, so no other input can go between the look and the key.
+    fn answer(
+        &self,
+        id: &str,
+        terminal: &SyncTerminalHandle,
+        limit: Duration,
+        send: impl FnOnce(u64) -> bool,
+    ) -> TitleAnswer {
+        if self.id() != id || !self.is_open(terminal.prompt_inputs()) {
+            return TitleAnswer::Stale;
+        }
+        let PromptLook::Shown(screen) = terminal.prompt_look(limit) else {
+            return TitleAnswer::Stale;
+        };
+        if digest(&screen) != Some(self.screen) || !self.take(id) {
+            return TitleAnswer::Stale;
+        }
+        if send(self.inputs) {
+            return TitleAnswer::Sent;
+        }
+        if self.has_inputs(terminal.prompt_inputs()) {
+            return TitleAnswer::NoProcess;
+        }
+        // Another input was faster. This request took no answer, so an equal menu that follows is a new request.
+        self.taken.store(false, Ordering::Release);
+        TitleAnswer::Stale
     }
 }
 
@@ -86,7 +197,7 @@ impl TitleSource {
 
     pub(super) fn withdraw(&mut self) -> bool {
         self.observed_generation = None;
-        self.screen = None;
+        self.unsettled_since = None;
         let Some(old) = self.permission.take() else {
             return false;
         };
@@ -100,6 +211,8 @@ impl TitleSource {
         self.withdraw();
         self.answered = None;
         self.occupied_generation = None;
+        self.quiet_until = None;
+        self.look_wait = None;
     }
 
     fn observe_departure(&mut self, terminal: &Terminal) {
@@ -107,13 +220,14 @@ impl TitleSource {
         if self.occupied_generation == Some(generation) {
             return;
         }
-        let Some(rows) = terminal.try_prompt_rows() else {
+        let PromptLook::Shown(screen) = terminal.prompt_look() else {
             return;
         };
         if generation != terminal.prompt_generation() {
             return;
         }
-        if rows
+        if screen
+            .rows
             .iter()
             .any(|row| [COMMAND, EDIT, CONFIRM, FOOTER].iter().any(|part| row.contains(part)))
         {
@@ -124,20 +238,123 @@ impl TitleSource {
         }
     }
 
-    pub(super) fn observe(&mut self, generation: (u64, u64), proof: Option<(u8, [u8; 32])>) -> bool {
+    pub(super) fn observe(&mut self, generation: (u64, u64), proof: Option<Proof>) -> bool {
         let changed = self.withdraw();
         self.observed_generation = Some(generation);
-        let Some((refusal, fingerprint)) = proof else {
+        let Some(proof) = proof else {
             return changed;
         };
         self.claim.confirm_visible_permission();
         // Redrawing the title, cursor or same command cannot grant a second
         // answer while the previous menu remains on the screen.
-        if self.answered == Some(fingerprint) {
+        if self.answered == Some(proof.fingerprint) {
             return changed;
         }
-        self.permission = Some(TitlePermission::new(generation, refusal, fingerprint));
+        self.permission = Some(TitlePermission::new(generation.0, proof));
         true
+    }
+
+    /// End a request that the computer answered itself. A new permission needs new output after a short time.
+    fn end_by_input(&mut self, generation: (u64, u64), now: Instant) {
+        self.withdraw();
+        self.observed_generation = Some(generation);
+        self.quiet_until = Some(now + AFTER_INPUT);
+    }
+
+    /// Look at new output while a permission is open. Returns whether the permission is over, or `None` when this look
+    /// must prove the screen again.
+    ///
+    /// Codex blinks its title each second and can draw the same menu again. Each answer to a menu is an input to the
+    /// process, so the same text on the same grid without an input is the same request. A second request with the same
+    /// command comes only after an input, and that gives a new ID.
+    fn look_at_open(&mut self, terminal: &Terminal, generation: (u64, u64), now: Instant) -> Option<bool> {
+        let permission = self.permission.as_ref()?;
+        if permission.taken.load(Ordering::Acquire) {
+            return None;
+        }
+        // First the inputs: they also end a request on a screen that nobody can read now.
+        if !permission.has_inputs(terminal.prompt_inputs()) {
+            self.end_by_input(generation, now);
+            return Some(true);
+        }
+        if self.observed_generation == Some(generation) {
+            return Some(false);
+        }
+        let look = terminal.prompt_look();
+        // An answer always goes out before the menu that follows it, so the rows of this look can be the next menu.
+        let over = self.settle(&look, terminal.prompt_inputs(), generation, now)?;
+        if !over && generation != terminal.prompt_generation() {
+            self.look_wait = Some(LOOK_AGAIN);
+        }
+        Some(over)
+    }
+
+    /// Use one look at the open permission. `inputs` was read after the look, and `generation` before it.
+    fn settle(&mut self, look: &PromptLook, inputs: (u64, u64), generation: (u64, u64), now: Instant) -> Option<bool> {
+        let permission = self.permission.as_ref()?;
+        if !permission.has_inputs(inputs) {
+            self.end_by_input(generation, now);
+            return Some(true);
+        }
+        match look {
+            PromptLook::Busy => {
+                self.look_wait = Some(LOOK_AGAIN);
+                let since = *self.unsettled_since.get_or_insert(now);
+                Some(now.saturating_duration_since(since) >= UNSETTLED_LIMIT && self.withdraw())
+            }
+            PromptLook::Shown(screen) if digest(screen) == Some(permission.screen) => {
+                self.unsettled_since = None;
+                self.observed_generation = Some(generation);
+                Some(false)
+            }
+            PromptLook::Unreadable | PromptLook::Shown(_) => None,
+        }
+    }
+
+    /// Look for the menu of `prompt`, which the reader recognized, on the live screen. `generation` was read before.
+    fn prove(&mut self, terminal: &Terminal, generation: (u64, u64), prompt: Option<&PermissionPrompt>) -> bool {
+        let mut proof = None;
+        // Read before the rows, so an answer to the menu in these rows is always a later input.
+        let (_, inputs) = terminal.prompt_inputs();
+        if let Some(prompt) = prompt
+            && let Some((refusal, fingerprint)) = menu(prompt)
+        {
+            let screen = match terminal.prompt_look() {
+                PromptLook::Shown(screen) => screen,
+                PromptLook::Busy => {
+                    self.look_wait = Some(LOOK_AGAIN);
+                    return self.withdraw();
+                }
+                PromptLook::Unreadable => return self.withdraw(),
+            };
+            if shows(prompt, &screen.rows) {
+                proof = digest(&screen).map(|screen| Proof {
+                    refusal,
+                    fingerprint,
+                    inputs,
+                    screen,
+                });
+            }
+        }
+        if generation != terminal.prompt_generation() {
+            self.look_wait = Some(LOOK_AGAIN);
+            return self.withdraw();
+        }
+        self.observe(generation, proof)
+    }
+
+    /// Whether the process had an input a moment ago. Asks for a look at the end of that time.
+    fn waits_after_input(&mut self, now: Instant) -> bool {
+        let left = self
+            .quiet_until
+            .map(|until| until.saturating_duration_since(now))
+            .filter(|left| !left.is_zero());
+        if left.is_none() {
+            self.quiet_until = None;
+        } else {
+            self.look_wait = left;
+        }
+        left.is_some()
     }
 }
 
@@ -184,57 +401,55 @@ fn menu(prompt: &PermissionPrompt) -> Option<(u8, [u8; 32])> {
     Some((refusal, hash.finalize().into()))
 }
 
-#[derive(Clone, Debug)]
-struct Screen {
-    blink: bool,
-    digest: [u8; 32],
+/// The key of a click at the home. It goes out only if no other input was counted after `inputs`.
+fn send_local(terminal: &Terminal, inputs: u64, key: u8) -> bool {
+    terminal.write_input_if_untouched(inputs, &[key])
 }
 
-impl Screen {
-    fn read(terminal: &Terminal, title: &str, rows: &[String]) -> Option<Self> {
-        let mut hash = Sha256::new();
-        hash.update(terminal.rows().to_be_bytes());
-        hash.update(terminal.cols().to_be_bytes());
-        hash.update(title.get(5..)?.as_bytes());
-        for row in rows {
-            hash.update([0]);
-            hash.update(row.as_bytes());
-        }
-        Some(Self {
-            blink: title.starts_with("[ . ]"),
-            digest: hash.finalize().into(),
-        })
+/// One menu on one grid. The first characters of the title blink. No digest when the title does not wait for a person.
+fn digest(screen: &PromptScreen) -> Option<[u8; 32]> {
+    if title_state(PanelKind::Codex, &screen.title) != TitleState::NeedsYou {
+        return None;
     }
+    let mut hash = Sha256::new();
+    hash.update(screen.rows.len().to_be_bytes());
+    hash.update(screen.columns.to_be_bytes());
+    hash.update(screen.title.get(5..)?.as_bytes());
+    for row in &screen.rows {
+        hash.update([0]);
+        hash.update(row.as_bytes());
+    }
+    Some(hash.finalize().into())
+}
 
-    // The reader can recognize a permission in a longer tail. Require the
-    // options and footer to end the actual live screen without extra rows.
-    fn shows(prompt: &PermissionPrompt, rows: &[String]) -> bool {
-        let mut lines = rows.iter().rev().map(|line| line.trim()).filter(|s| !s.is_empty());
-        if lines.next() != Some(FOOTER) {
+// The reader can recognize a permission in a longer tail. Require the
+// options and footer to end the actual live screen without extra rows.
+fn shows(prompt: &PermissionPrompt, rows: &[String]) -> bool {
+    let mut lines = rows.iter().rev().map(|line| line.trim()).filter(|s| !s.is_empty());
+    if lines.next() != Some(FOOTER) {
+        return false;
+    }
+    for option in prompt.options.iter().rev() {
+        let Some(line) = lines.next() else {
+            return false;
+        };
+        let actual = line.trim_start_matches(['›', '❯']).trim_start().split_once(". ");
+        if actual != Some((option.key.as_str(), option.label.as_str())) {
             return false;
         }
-        for option in prompt.options.iter().rev() {
-            let Some(line) = lines.next() else {
-                return false;
-            };
-            let actual = line.trim_start_matches(['›', '❯']).trim_start().split_once(". ");
-            if actual != Some((option.key.as_str(), option.label.as_str())) {
-                return false;
-            }
-        }
-        let mut body = false;
-        for line in lines {
-            if line == prompt.title {
-                return body;
-            }
-            body |= match prompt.kind {
-                PermissionPromptKind::Command => line.starts_with("$ "),
-                PermissionPromptKind::Edit => line.starts_with(['+', '-']) || line.starts_with("@@ "),
-                _ => return false,
-            };
-        }
-        false
     }
+    let mut body = false;
+    for line in lines {
+        if line == prompt.title {
+            return body;
+        }
+        body |= match prompt.kind {
+            PermissionPromptKind::Command => line.starts_with("$ "),
+            PermissionPromptKind::Edit => line.starts_with(['+', '-']) || line.starts_with("@@ "),
+            _ => return false,
+        };
+    }
+    false
 }
 
 impl AttentionBoard {
@@ -269,16 +484,24 @@ impl AttentionBoard {
         (!permission.taken.load(Ordering::Acquire)).then_some(permission)
     }
 
+    /// After which time the open wait of `panel` needs a new look at its screen, because the last one did not settle.
+    #[must_use]
+    pub fn title_look_wait(&self, panel: &str) -> Option<Duration> {
+        self.panels.get(panel)?.title.look_wait
+    }
+
     /// Reconcile the title with the existing off-thread reader. Output can
-    /// change during this function, so both delivery paths check it again.
-    pub fn reconcile_title_screen(&mut self, panel: &Panel) -> bool {
-        if !self.waits_on_title(&panel.local_id) {
-            return false;
-        }
+    /// change during this function, so both delivery paths look again.
+    pub fn reconcile_title_screen(&mut self, panel: &Panel, now: Instant) -> bool {
+        let waits = self.waits_on_title(&panel.local_id);
         let Some(held) = self.panels.get_mut(&panel.local_id) else {
             return false;
         };
         let title = &mut held.title;
+        title.look_wait = None;
+        if !waits {
+            return false;
+        }
         let Some(terminal) = panel.terminal() else {
             return title.withdraw();
         };
@@ -287,50 +510,24 @@ impl AttentionBoard {
         if title_state(panel.kind, &panel.terminal_title) != TitleState::NeedsYou || title.claim.pending_settle() {
             return title.withdraw();
         }
+        if let Some(over) = title.look_at_open(terminal, generation, now) {
+            return over;
+        }
         if title.observed_generation == Some(generation) {
             return false;
         }
-        // An OSC title blink wakes the PTY even when no cells changed.
-        // Only a previously proved menu and an identical live grid can
-        // keep its ID. A blink cannot create or rearm a decision.
-        if let (Some(permission), Some(previous)) = (&title.permission, &mut title.screen)
-            && permission.terminal_id == generation.0
-            && !permission.taken.load(Ordering::Acquire)
-            && previous.blink != panel.terminal_title.starts_with("[ . ]")
-            && let Some(rows) = terminal.try_prompt_rows()
-            && let Some(next) = Screen::read(terminal, &panel.terminal_title, &rows)
-            && previous.digest == next.digest
-            && generation == terminal.prompt_generation()
-        {
-            *previous = next;
-            permission.generation.store(generation.1, Ordering::Release);
-            title.observed_generation = Some(generation);
-            return false;
-        }
-        if !source.is_settled(terminal) {
+        if title.waits_after_input(now) || !source.is_settled(terminal) {
             return title.withdraw();
         }
         let doc = source.current();
-        let mut screen = None;
-        let mut proof = None;
-        if let PanelAgentState::PermissionOpen(_) =
-            derive_agent_state(doc.as_deref(), source.process_life(), source.is_alternate_screen())
-            && let Some(prompt) = doc.as_ref().and_then(|d| d.permission_prompt.as_ref())
-            && let Some(choices) = menu(prompt)
-        {
-            let Some(rows) = terminal.try_prompt_rows() else {
-                return title.withdraw();
-            };
-            if Screen::shows(prompt, &rows) {
-                screen = Screen::read(terminal, &panel.terminal_title, &rows);
-                proof = Some(choices);
-            }
-        }
-        if generation != terminal.prompt_generation() {
-            return title.withdraw();
-        }
-        let changed = title.observe(generation, proof);
-        title.screen = screen;
-        changed
+        let open = matches!(
+            derive_agent_state(doc.as_deref(), source.process_life(), source.is_alternate_screen()),
+            PanelAgentState::PermissionOpen(_)
+        );
+        let prompt = doc.as_ref().and_then(|doc| doc.permission_prompt.as_ref());
+        title.prove(terminal, generation, prompt.filter(|_| open))
     }
 }
+
+#[cfg(test)]
+mod tests;

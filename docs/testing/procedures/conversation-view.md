@@ -444,7 +444,8 @@ that names the design.
   6. Open the same panel on an away device.
      Result: the away device shows the same dividers and replies.
 
-- **CV-135** Check when a waiting panel can accept a decision (`CONV-130`).
+- **CV-135** Check when a waiting panel can accept a decision (`CONV-130`,
+  `CONV-331`, `CONV-332`, `CONV-333`).
   1. Use a disposable panel with no hooks and a passive input recorder
      that cannot run commands. Repeat locally and on a desktop paired
      with a headless home. Replay `codex-queued.pty` from
@@ -463,8 +464,13 @@ that names the design.
      End the wait and clear the screen. Reopen that menu. Its ID must
      differ. **Allow** in the recorder sends only `1`. A menu with two
      supported choices instead refuses with `2`. Test both roles. Alternate
-     the two title prefixes twice a second. The ID stays stable during
-     the blink only while the same unconsumed screen remains visible.
+     the two title prefixes twice a second, and draw the same menu again
+     several times. The ID and the buttons stay while the same unconsumed
+     screen remains visible and the panel gets no input. The buttons must
+     not blink. Click **Allow** directly after a title change. The first
+     click must send its digit. Open the menu again and send one key to the
+     recorder. The buttons must disappear at once. Draw the same menu again
+     after 400 ms. Its ID must differ, and the old ID must send no byte.
      Add an unrelated line after the footer or change the advertised
      shortcut on the persistent option. Expect no buttons.
   3. Replace the menu with a question or change a choice before a click
@@ -476,9 +482,25 @@ that names the design.
      Hold **Deny** through a title blink and change the menu before
      releasing. Check for zero bytes including terminal mouse reports.
      If the controls disappear during a recheck, the empty row keeps
-     the terminal still. With no replacement prompt the row clears
-     after 500 ms or a longer press. Repeat after losing window focus
+     the terminal still. While the title still asks for attention, the
+     row stays and the terminal keeps its size, also for a question.
+     When the title stops, or the program exits, the row clears after
+     500 ms or a longer press. Repeat after losing window focus
      without a release. The idle panel must repaint at expiry and stop.
+     Make a panel of 113 columns and 18 rows with **Deny** and **Allow**
+     lower. When the recorder draws its menu again after 700 ms, the row
+     must stay until then, and the buttons must come back one time. The
+     ID differs, because the size changed. In a panel of 40 columns the
+     menu gives no buttons and no empty row.
+     Make a panel of 113 columns and 36 rows. End the wait and open the
+     menu again. Let the recorder draw its menu again 300 ms after each
+     size change. The empty row must come first and the buttons after the
+     new drawing. An away device must get only one ID for this request.
+     Do this check when the panel shows its Goal line already, or when it
+     has no Goal. Only the first request of a session can get a second ID
+     from its Goal line, when the line comes after the first ID. A second
+     ID for a later request is a failure of this check.
+     It must show **Needs you** before the ID comes.
   4. Run `cargo nextest run -p horizon-core -p horizon-ui -E 'test(sync_title_permission) | test(sync_screen_decisions) | test(attention::tests)'`.
      The tests use a captured terminal input sink or a sleeping process.
      Never exercise decision keys on a live command.

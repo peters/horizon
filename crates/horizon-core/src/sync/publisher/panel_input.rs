@@ -22,6 +22,7 @@ use horizon_sync_protocol::{
 use self::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL};
 use self::message_guard::Reply;
 use super::{SessionCtx, send_payload};
+use crate::attention::TitleAnswer;
 use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
@@ -935,16 +936,10 @@ fn screen_decision(
         PromptDecision::Reject => permission.refusal,
         _ => return InputOutcome::Refused,
     };
-    if !permission.take(
-        &action.prompt_id,
-        (terminal.output_wake.instance_id(), terminal.output_wake.generation()),
-    ) {
-        return InputOutcome::PromptStale;
-    }
-    if terminal.write_input(&[choice]) {
-        InputOutcome::Delivered
-    } else {
-        InputOutcome::TargetMissing
+    match permission.answer_remote(&action.prompt_id, choice, terminal) {
+        TitleAnswer::Sent => InputOutcome::Delivered,
+        TitleAnswer::Stale => InputOutcome::PromptStale,
+        TitleAnswer::NoProcess => InputOutcome::TargetMissing,
     }
 }
 

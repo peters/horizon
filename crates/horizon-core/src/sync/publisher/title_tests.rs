@@ -20,10 +20,10 @@ struct Recorder {
 
 impl Recorder {
     fn new() -> Self {
-        // A sleeping child cannot interpret input. The observer sees the exact PTY writes.
-        let mut terminal = Terminal::spawn(TerminalSpawnOptions {
-            program: "/bin/sleep".into(),
-            args: vec!["600".into()],
+        // A sleeping child cannot interpret input. The observer sees the exact PTY writes, and no echo draws them.
+        let terminal = Terminal::spawn(TerminalSpawnOptions {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "stty -echo; printf ready; exec sleep 600".into()],
             cwd: None,
             rows: 8,
             cols: 60,
@@ -36,7 +36,12 @@ impl Recorder {
             kitty_keyboard: false,
         })
         .expect("record input on a PTY");
-        terminal.ignore_event_loop_wakes();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !terminal.last_lines_text(8).contains("ready") {
+            assert!(Instant::now() < deadline, "the child did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        terminal.set_program_title_for_test("[ ! ] Action Required | Badge");
         let writes = Arc::new(Mutex::new(Vec::new()));
         let output = Arc::clone(&writes);
         let handle = terminal.sync_handle().with_input_observer(Arc::new(move |bytes, _| {
@@ -51,7 +56,7 @@ impl Recorder {
     }
 
     fn show(&mut self, reject: u8) -> String {
-        let permission = TitlePermission::new(self.terminal.prompt_generation(), reject, [0; 32]);
+        let permission = TitlePermission::on_screen(&self.terminal, reject);
         let id = permission.id().to_owned();
         self.panel.active_prompt = Some(permission.prompt());
         self.panel.title_permission = Some(permission);
@@ -117,7 +122,10 @@ fn sync_screen_decisions_require_a_current_unconsumed_screen() {
     );
     r.terminal.feed_test_bytes(b"Question 1/3");
     assert_eq!(r.send(&approve, 106, false), InputOutcome::PromptStale);
-    assert!(r.panel.current_prompt().is_none());
+    assert!(
+        r.panel.current_prompt().is_some(),
+        "only an input or a look of the home ends a published approval"
+    );
     let next = r.show(b'3');
     assert_eq!(r.send(&approve, 107, false), InputOutcome::PromptStale);
     assert_eq!(*r.writes.lock().expect("writes"), b"");
@@ -198,4 +206,58 @@ fn sync_screen_decisions_do_not_extend_the_home_deadline_during_a_hold() {
         "fresh legacy sender"
     );
     assert_eq!(*r.writes.lock().expect("writes"), b"3");
+}
+
+#[test]
+fn sync_screen_decisions_take_the_first_click_after_other_output() {
+    let mut r = Recorder::new();
+    let approve = input(PromptAction::approve(r.show(b'3')));
+    r.terminal.set_program_title_for_test("[ . ] Action Required | Badge");
+    assert!(r.panel.current_prompt().is_some(), "a blink took the button away");
+    assert_eq!(r.send(&approve, 104, false), InputOutcome::Delivered);
+    assert_eq!(*r.writes.lock().expect("writes"), b"1");
+}
+
+#[test]
+fn sync_screen_decisions_send_nothing_after_a_key_at_the_home() {
+    let mut r = Recorder::new();
+    let approve = input(PromptAction::approve(r.show(b'3')));
+    r.terminal.write_input(b"1");
+    assert!(
+        r.panel.current_prompt().is_none(),
+        "an answered approval stayed published"
+    );
+    // The next request has the same text and the same title.
+    r.terminal.feed_test_bytes(b"\r");
+    assert_eq!(r.send(&approve, 104, false), InputOutcome::PromptStale);
+    assert_eq!(*r.writes.lock().expect("writes"), b"");
+}
+
+#[test]
+fn sync_screen_decisions_send_nothing_after_a_key_that_came_while_they_waited_for_the_grid() {
+    let mut r = Recorder::new();
+    let approve = input(PromptAction::approve(r.show(b'3')));
+    let handle = r.terminal.sync_handle();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let _held = handle.lock_for_test();
+        held_tx.send(()).expect("held");
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(handle.output_wake.count_input(None, b"1", || true).is_some());
+    });
+    held_rx.recv().expect("held");
+    assert_eq!(r.send(&approve, 104, false), InputOutcome::PromptStale);
+    reader.join().expect("reader");
+    assert_eq!(*r.writes.lock().expect("writes"), b"");
+}
+
+#[test]
+fn an_answer_at_the_home_goes_out_only_while_no_other_input_was_counted() {
+    let r = Recorder::new();
+    let (_, count) = r.terminal.prompt_inputs();
+    r.terminal.write_input(b"x");
+    assert!(!r.terminal.write_input_if_untouched(count, b"1"));
+    assert_eq!(r.terminal.prompt_inputs().1, count + 1);
+    assert!(r.terminal.write_input_if_untouched(count + 1, b"1"));
+    assert_eq!(r.terminal.prompt_inputs().1, count + 2);
 }

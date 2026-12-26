@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Instant;
 
+use super::RuntimeTitle;
 use super::answer_input::can_answer;
 
 static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
@@ -62,6 +63,8 @@ pub(crate) struct OutputWakeState {
     id: AtomicU64,
     events: AtomicU8,
     generation: AtomicU64,
+    /// The title that the program set last. Only a look at a decision menu reads it, and it leaves this device in no form.
+    title: Mutex<RuntimeTitle>,
     exports: AtomicU64,
     program_ended: AtomicBool,
     inputs: Mutex<Inputs>,
@@ -89,6 +92,47 @@ impl OutputWakeState {
 
     pub(crate) fn bump_generation(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
+        self.wake_sync();
+    }
+
+    /// Take a title of the program, or its request for no title. The counter goes up under the same lock, so whoever
+    /// reads the new title can also see that something changed. The caller wakes the readers afterwards.
+    pub(crate) fn note_title(&self, incoming: Option<&str>) {
+        let mut title = self.title.lock().unwrap_or_else(PoisonError::into_inner);
+        match incoming {
+            Some(incoming) => title.apply_incoming(incoming),
+            None => title.reset(),
+        }
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Start with the title that a restored terminal has.
+    pub(super) fn restore_title(&self, restored: &RuntimeTitle) {
+        self.title
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone_from(restored);
+    }
+
+    /// Use `kept` until the program sets a title. The program can be faster than this call.
+    pub(super) fn keep_title(&self, kept: &str) {
+        let mut title = self.title.lock().unwrap_or_else(PoisonError::into_inner);
+        if title.as_str().is_empty() {
+            *title = RuntimeTitle::Open(kept.to_owned());
+        }
+    }
+
+    pub(super) fn title(&self) -> String {
+        let title = self.title.lock().unwrap_or_else(PoisonError::into_inner);
+        title.as_str().to_owned()
+    }
+
+    /// The process and how many counted inputs it has.
+    pub(super) fn prompt_inputs(&self) -> (u64, u64) {
+        (self.instance_id(), self.input_count())
+    }
+
+    fn wake_sync(&self) {
         if self.has_sync_wake.load(Ordering::Acquire) && !self.sync_dirty.swap(true, Ordering::AcqRel) {
             let wake = self
                 .sync_wake
@@ -204,6 +248,16 @@ impl OutputWakeState {
     /// the window read the terminal asks, and the later ones wait with it.
     pub(crate) fn wake_on_event(&self) {
         self.bump_generation();
+        self.wake_window();
+    }
+
+    /// As [`Self::wake_on_event`], after [`Self::note_title`] raised the counter.
+    pub(super) fn wake_on_title(&self) {
+        self.wake_sync();
+        self.wake_window();
+    }
+
+    fn wake_window(&self) {
         let before = self.events.fetch_or(UNREAD, Ordering::AcqRel);
         if before & UNREAD == 0
             && let Some(wake) = self.callback.get()

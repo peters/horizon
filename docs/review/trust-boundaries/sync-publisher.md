@@ -211,8 +211,10 @@ input.
   the next text before it goes to the PTY, so no entry is dropped without a
   result.
   For an unhooked screen decision (`CONV-130`), the home creates an opaque
-  ID and holds its own terminal generation and exact choices. It checks
-  the live PTY at publication and again at delivery. The first local or
+  ID and holds the exact choices, a digest of the live screen and the
+  number of counted inputs at its proof. At publication it checks the
+  terminal and the inputs. At delivery it reads the live screen again, and
+  it writes only while no other input was counted. The first local or
   paired decision consumes the shared claim. Reply text, pending pastes
   and pending submits are refused. Even a client with a 30 s TTL gets
   at most 500 ms from the hub-normalized timestamp, including model holds.

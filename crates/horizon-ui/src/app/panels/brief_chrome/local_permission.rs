@@ -7,7 +7,7 @@ use crate::app::HorizonApp;
 
 impl HorizonApp {
     /// The key of **Allow** or **Deny** for a hook prompt, from the live screen. A prompt that the title of the
-    /// agent gave has its own check in [`Self::claim_local_decision`].
+    /// agent gave has its own check in [`Self::answer_title_permission`].
     pub(super) fn local_permission_key(
         &self,
         id: PanelId,

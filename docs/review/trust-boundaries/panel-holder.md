@@ -25,7 +25,7 @@ The socket idiom follows [`crates/horizon-sync/src/link.rs`](../../../crates/hor
   the client reads.
 - **A decision belongs to one terminal.** For `CONV-130`, changing the
   attached terminal invalidates the previous decision even if the
-  generation counters match. A title alone gives no authority. The
+  screen and the number of inputs match. A title alone gives no authority. The
   holder cannot authenticate displayed menu text or keyboard bindings.
 - **The program can end itself at any time, with any status.** The holder keeps
   that status and sends it in one exit frame. A program that ends leaves its text

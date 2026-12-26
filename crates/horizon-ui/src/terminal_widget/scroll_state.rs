@@ -219,6 +219,15 @@ pub(super) fn follow_step(
     FollowStepOutcome { state, request_repaint }
 }
 
+/// How the last frame drew the grid of a terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GridDraw {
+    /// The grid has the size that this frame gives it.
+    SizeStays,
+    /// The frame gives the grid another size, and a later frame does the change.
+    SizeWaits,
+}
+
 /// Per-panel UI scroll and follow state. Lives in `PanelRenderCaches` as a
 /// sibling of `terminal_grid_cache` so terminal output invalidation does not
 /// reset manual scroll offsets.
@@ -230,6 +239,7 @@ pub(crate) struct TerminalScrollState {
     pending_external_arm: bool,
     measured_cells: [Option<MeasuredCellCache>; 2],
     input_marks: super::input_marks::InputMarksState,
+    grid_draw: Option<GridDraw>,
 }
 
 impl TerminalScrollState {
@@ -301,6 +311,20 @@ impl TerminalScrollState {
         self.vertical.had_overflow = false;
         self.vertical.last_visible_rows = 0;
         self.last = None;
+    }
+
+    pub(super) fn note_grid_draw(&mut self) {
+        self.grid_draw = Some(GridDraw::SizeStays);
+    }
+
+    /// Does nothing when only the size of a Conversation view changes, because that draws no terminal.
+    pub(super) fn note_grid_size_waits(&mut self) {
+        self.grid_draw = self.grid_draw.map(|_| GridDraw::SizeWaits);
+    }
+
+    /// The last draw since the previous call, or `None` when no window drew this terminal.
+    pub(crate) fn take_grid_draw(&mut self) -> Option<GridDraw> {
+        self.grid_draw.take()
     }
 
     /// Arms follow from an out-of-band paste write (primary selection or
@@ -701,7 +725,7 @@ fn set_rows_raw(
 #[cfg(test)]
 mod tests {
     use super::{
-        FollowStepOutcome, HorizontalFollowState, TerminalScrollState, VerticalFollowState, band_move,
+        FollowStepOutcome, GridDraw, HorizontalFollowState, TerminalScrollState, VerticalFollowState, band_move,
         combined_to_vertical, follow_step, vertical_follow_step, vertical_to_combined,
     };
 
@@ -737,6 +761,19 @@ mod tests {
 
     fn codex_trace() -> Vec<TraceChunk> {
         load_trace(include_str!("testdata/codex-alacritty-cursor-trace.jsonl"))
+    }
+
+    #[test]
+    fn a_size_that_waits_counts_only_for_a_drawn_grid() {
+        let mut state = TerminalScrollState::default();
+        state.note_grid_size_waits();
+        assert_eq!(state.take_grid_draw(), None);
+        state.note_grid_draw();
+        assert_eq!(state.take_grid_draw(), Some(GridDraw::SizeStays));
+        state.note_grid_draw();
+        state.note_grid_size_waits();
+        assert_eq!(state.take_grid_draw(), Some(GridDraw::SizeWaits));
+        assert_eq!(state.take_grid_draw(), None);
     }
 
     #[test]

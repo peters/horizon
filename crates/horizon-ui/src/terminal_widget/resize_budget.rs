@@ -56,6 +56,14 @@ pub(super) fn resize_within_frame_budget(ctx: &Context, resize: impl FnOnce()) -
     true
 }
 
+/// Leaves no budget for another resize in this pass.
+#[cfg(test)]
+pub(crate) fn spend_frame_resize_budget(ctx: &Context) {
+    let spent = FrameResizeBudget::default().record(ctx.cumulative_pass_nr(), FRAME_RESIZE_BUDGET);
+    let id = budget_id(ctx);
+    ctx.data_mut(|data| data.insert_temp(id, spent));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
