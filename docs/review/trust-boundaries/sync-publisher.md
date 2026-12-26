@@ -880,7 +880,9 @@ home`) only when `features.conversation_view` is enabled.
   reads the live terminal before each part of a message and before its Enter.
   An ordinary message, or its Enter up to 60 seconds later, never reaches an
   open question, permission prompt or overlay. The Enter of a prompt reply has
-  the same rule. An own answer reaches only the own-answer row of an open
+  the same rule. A question or a permission prompt that is only in the scrollback
+  counts as an overlay (`panel/conversation/live_menu.rs`), so it gets no message
+  and no digit. An own answer reaches only the own-answer row of an open
   question. A reply that is the number of an option is written as this one digit,
   so no Enter goes to the next question or prompt. The Tab and the Enter after an
   own answer of a multi-select question of Claude Code go through only when the

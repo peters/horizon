@@ -149,6 +149,20 @@ fn sync_named_digit_never_reaches_what_opened_after_its_question() {
     }
 }
 
+#[test]
+fn sync_named_digit_never_reaches_a_question_that_is_only_in_the_scrollback() {
+    for (kind, question) in QUESTIONS {
+        for rows in ["", "7", "◐"] {
+            let mut home = Home::new(kind, question);
+            home.wait(LONG_AFTER);
+            let tap = tap(&home.card(), b'1');
+            home.clear_and_show(rows);
+            assert_eq!(home.submit(&tap), Some(stale(QUESTION_CHANGED)), "{kind:?} {rows:?}");
+            assert_eq!(home.writes(), b"", "{kind:?} {rows:?}");
+        }
+    }
+}
+
 /// An older device sends no name. Its digit can be a key that the person pressed, so the home never holds it.
 #[test]
 fn sync_digit_without_a_name_stays_an_ordinary_key() {

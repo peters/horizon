@@ -52,7 +52,7 @@ pub(super) fn menu(command: &str) -> PermissionPrompt {
 }
 
 /// The time of the answer in most of these tests.
-const ANSWER: i64 = 900;
+pub(super) const ANSWER: i64 = 900;
 
 /// A read at `at_millis`, with the time of the last input of the person before it.
 pub(super) const fn read(at_millis: i64, answer_at_millis: Option<i64>) -> ScreenEvidence {
@@ -61,6 +61,7 @@ pub(super) const fn read(at_millis: i64, answer_at_millis: Option<i64>) -> Scree
         at_millis,
         answer_at_millis,
         shows_free_field: true,
+        menu_is_above_screen: false,
     }
 }
 
@@ -99,7 +100,7 @@ pub(super) fn show(
     at: i64,
 ) {
     board.observe_open_prompt("p", seen, read, prompt, at);
-    let screen = board.screen_over_open_prompt("p", seen, read.shows_free_field);
+    let screen = board.screen_over_open_prompt("p", seen, Some(read));
     board.reconcile_terminal_state("p", screen, at);
     if let Some(seq) = board.begin_fresh_ledger_read() {
         let _ = board.observe_ledger("p", ledger, at);

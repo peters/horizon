@@ -12,7 +12,8 @@ use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_c
 use horizon_conversation::{AgentKind, ConversationDocument, PermissionPrompt, PermissionPromptKind, QuestionCardForm};
 
 use super::free_field::shows_free_field;
-use super::{ConversationScrollTracker, PanelAgentState, active_permission, derive_agent_state};
+use super::live_menu::{menu_is_above_screen, state_on_live_screen};
+use super::{AgentProcessLife, ConversationScrollTracker, PanelAgentState, active_permission, derive_agent_state};
 use crate::{PanelKind, SyncTerminalHandle};
 
 pub const PERMISSION_PROMPT_CLOSED: &str = "the permission prompt is no longer open";
@@ -52,6 +53,7 @@ pub const fn permission_keys_are_known(kind: PanelKind) -> bool {
 /// The live screen of an agent, read from one copy of its terminal.
 pub(crate) struct LiveAgentScreen {
     pub(crate) document: Option<ConversationDocument>,
+    /// A menu that is not on the live screen counts as another view, so no writer sends it a key.
     pub(crate) state: PanelAgentState,
     pub(crate) field: AgentInputField,
     /// The agent waits for a message, with no open menu.
@@ -62,22 +64,27 @@ pub(crate) struct LiveAgentScreen {
 
 impl LiveAgentScreen {
     pub(crate) fn read(kind: AgentKind, terminal: &SyncTerminalHandle) -> Self {
+        Self::of_program(kind, terminal, terminal.process_life())
+    }
+
+    pub(super) fn of_program(kind: AgentKind, terminal: &SyncTerminalHandle, life: AgentProcessLife) -> Self {
         let snapshot = terminal.extract_conversation_snapshot(&mut ConversationScrollTracker::default());
         let is_alternate_screen = snapshot.is_alternate_screen();
-        let (document, field, field_is_free) = if is_alternate_screen {
-            (None, AgentInputField::Unavailable, false)
+        let (document, field, field_is_free, is_above) = if is_alternate_screen {
+            (None, AgentInputField::Unavailable, false, false)
         } else {
             let extracted = snapshot.into_terminal_lines_with_hrows();
             let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
             let field = extract_agent_controls(kind, &extracted.lines, screen_start).input_field;
             let is_free = shows_free_field(kind, &extracted.lines, screen_start, &field);
-            (
-                Some(horizon_conversation::document::build(kind, &extracted.lines, None)),
-                field,
-                is_free,
-            )
+            let document = horizon_conversation::document::build(kind, &extracted.lines, None);
+            let is_above = menu_is_above_screen(&document, &extracted.lines, screen_start);
+            (Some(document), field, is_free, is_above)
         };
-        let state = derive_agent_state(document.as_ref(), terminal.process_life(), is_alternate_screen);
+        let state = state_on_live_screen(
+            derive_agent_state(document.as_ref(), life, is_alternate_screen),
+            is_above,
+        );
         let prompt = document
             .as_ref()
             .and_then(|document| document.permission_prompt.as_ref());
@@ -91,7 +98,11 @@ impl LiveAgentScreen {
         }
     }
 
-    fn permission_key(&self, menu: Option<u64>, decision: PermissionDecision) -> Result<Vec<u8>, &'static str> {
+    pub(super) fn permission_key(
+        &self,
+        menu: Option<u64>,
+        decision: PermissionDecision,
+    ) -> Result<Vec<u8>, &'static str> {
         let prompt = match self.state {
             PanelAgentState::PermissionOpen(_) => active_permission(self.document.as_ref()),
             _ => None,

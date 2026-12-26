@@ -87,7 +87,8 @@ const fn clearable_blocker_screen(kind: BlockedKind) -> Option<ObservedBlockerSc
 /// uses the same observation to show `Working` after an approval, and it lifts
 /// the reconciliation of a permission whose menu shows again.
 /// [`AttentionBoard::screen_over_open_prompt`] keeps a view that covers the
-/// menu away from this reconciliation.
+/// menu, and a menu that is only in the scrollback, away from this
+/// reconciliation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalStateObservation {
     /// State derived by the conversation reader from a parsed

@@ -18,6 +18,7 @@ mod find_worker;
 mod free_field;
 mod grid_copy;
 mod live_line;
+mod live_menu;
 pub mod model_picker;
 mod model_switch_gate;
 mod model_switch_wait;
@@ -361,6 +362,7 @@ pub use find::{
 };
 pub use find_worker::{ConversationFindWorker, FindOutcome, FindRequest};
 pub use live_line::{LiveInputLine, LiveLineVerdict};
+pub use live_menu::state_on_live_screen;
 pub use model_picker::{
     EffortChoice, MAX_CATALOG_LABEL_CHARS, MAX_MODEL_LABEL_MATCH_CHARS, MODEL_CATALOG_UNAVAILABLE_REASON,
     MODEL_CHANGE_FAILURE_WINDOW, MODEL_CHANGE_SETTLE_WINDOW, MODEL_READ_ONLY_REASON, MODEL_UNSUPPORTED_REASON,

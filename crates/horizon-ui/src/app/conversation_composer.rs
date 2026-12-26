@@ -288,7 +288,7 @@ impl HorizonApp {
         };
 
         // The home can publish a fallback after paint but before the terminal grid refreshes.
-        let agent_state = input.inactive.unwrap_or(agent_state);
+        let agent_state = input.state_for_write(agent_state);
         let current_doc = input.document;
         let clearing_stopped = self
             .stop_prompt_recoveries

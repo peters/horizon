@@ -635,7 +635,7 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
     let stream_epoch = (req.reset_epoch, req.continuity_epoch);
     let extracted = (caches.covered_rows).extract(req.panel_id, req.agent_kind, stream_epoch, req.snapshot);
     let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, stream_epoch, &extracted);
-    let read = (req.read).map(|read| read.end(req.agent_kind, &extracted, &built.controls.input_field));
+    let read = (req.read).map(|read| read.end(req.agent_kind, &extracted, &built.doc, &built.controls.input_field));
     {
         let state = shared.lock();
         if state.shutdown {

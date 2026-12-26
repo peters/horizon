@@ -126,6 +126,33 @@ fn sync_decision_reads_the_screen_again_for_each_click() {
     assert_eq!(home.writes(), b"1");
 }
 
+/// The agent can paint the menu again or go on with its work, so the prompt is not closed.
+#[test]
+fn sync_decision_never_answers_a_menu_that_is_only_in_the_scrollback() {
+    for (kind, screen) in [
+        (PanelKind::Claude, CLAUDE_COMMAND),
+        (PanelKind::Claude, CLAUDE_EDIT),
+        (PanelKind::Claude, CLAUDE_MENU),
+        (PanelKind::Codex, CODEX_COMMAND),
+        (PanelKind::Agy, AGY_COMMAND),
+    ] {
+        for rows in ["", "7", "◐", "The harbor has four boats."] {
+            for decision in [PromptDecision::Approve, PromptDecision::Reject] {
+                let mut home = hooked(kind, screen);
+                home.clear_and_show(rows);
+                assert!(home.input(&decide(decision)).is_err(), "{kind:?} {rows:?} {decision:?}");
+                if rows.is_empty() {
+                    assert_eq!(home.input(&decide(decision)), refused(PERMISSION_PROMPT_OUT_OF_VIEW));
+                    assert!(home.send(PASTE).is_err(), "{kind:?}");
+                }
+                assert_eq!(home.writes(), b"", "{kind:?} {rows:?} {decision:?}");
+                home.show(&screen.replace("\\x1b", "\x1b"));
+                assert_eq!(home.input(&decide(decision)), Ok(()), "{kind:?} {rows:?} {decision:?}");
+            }
+        }
+    }
+}
+
 /// The words "no longer open" let a device put the notice away, so they need proof.
 #[test]
 fn sync_decision_never_says_closed_while_another_view_covers_the_prompt() {
