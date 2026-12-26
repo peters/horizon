@@ -385,7 +385,7 @@ fn bounded_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> usi
                         || ((t == "❯" || s.starts_with("❯ ")) && parse_numbered_option(s, &['❯']).is_none())
                 }
                 AgentKind::Codex => {
-                    s.starts_with("• ")
+                    ["• ", "✔ ", "✗ "].iter().any(|mark| s.starts_with(mark))
                         || ((t == "›" || s.starts_with("› ")) && parse_numbered_option(s, &['›']).is_none())
                 }
                 AgentKind::Agy | AgentKind::Grok => {

@@ -3386,6 +3386,22 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   that it had. A `⚠ ` row that is not bold stays in the result above it. A
   Codex reply that quotes a list with a cursor mark (`› 1. `) still reads as a
   menu.
+- **The row of an earlier answer is not the heading of an open Codex menu
+  (`CONV-330`).** Codex keeps a row in the history after each answer, such as
+  `✔ You approved codex to run ls this time` or `✗ You did not approve codex to
+  run ls`. An open menu can stand directly below this row, for example after a
+  change of the terminal height. The row has the word `approve`, so the reader
+  took it as the heading. The heading then did not agree with the menu on the
+  live screen, and `CONV-130` gave no controls. The search for the start of a
+  Codex menu now stops at a row that has `✔ ` or `✗ ` in the first column, as
+  it does at `• `. Codex starts each row of an open menu, also a row of the
+  command, with two spaces or with the cursor `› `. A mark in the command, in the
+  reason or in an option is thus never in the first column. If Codex did draw one
+  there, the menu would lose its heading and the reader would give no request.
+  It would not give a wrong one. The checks of `CONV-130` do not change. The
+  limit: an indented row above the menu that has the word `approve`, such as the
+  second row of a long earlier answer, can still read as the heading. The
+  terminal then gives no controls.
 - **A picture from a tool call shows only when its file is found
   (`embeds.rs`, `CONV-194`).** Horizon finds a picture path in the text of a
   command. The command can run on another computer
@@ -6298,6 +6314,15 @@ the two agents. Its boundary cases are
 in the result. `a_reply_that_begins_with_calling_or_called_stays_a_reply` has a
 real tool header as its boundary case. `agy_forms` and `permission_prompts` prove
 that an open menu still gives a card.
+
+For `CONV-330`, run
+`cargo nextest run -p horizon-conversation -p horizon-ui -E 'binary(codex_menu_below_old_answer) + test(buttons_below_an_earlier_answer)'`.
+In the normal case, a menu directly below an earlier answer keeps its heading,
+reason, command and choices, and the panel shows **Deny** and **Allow**. The
+boundary cases have an answer as the first row of a cut history, a mark in the
+command, in the reason and in an option, a menu that arrives row by row, and an
+answer without an open menu. The last one gives no request. Then do `CV-330` in
+the test procedure.
 
 For `CONV-250`, run
 `cargo nextest run -p horizon-core -p horizon-ui -- answer_once completes`. The

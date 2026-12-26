@@ -91,6 +91,31 @@ fn sync_title_permission_does_not_compete_with_waiting_or_open_questions() {
     assert_eq!(*writes.lock().expect("writes"), b"");
 }
 
+/// After a change of the size, Codex can draw its open menu directly below the row of an earlier answer.
+#[test]
+fn sync_title_permission_has_buttons_below_an_earlier_answer() {
+    let heading = APPROVAL.find("Would you like to run").expect("heading");
+    let menu = APPROVAL[..heading].rfind('\n').expect("row") + 1;
+    for answer in [
+        "✔ You approved codex to run echo first this time",
+        "✗ You did not approve codex to run echo first",
+    ] {
+        let (_temp, mut app) = test_app();
+        let ctx = egui::Context::default();
+        let (id, writes) = setup(&mut app);
+        replace_screen(&app, id, &format!("{answer}\n\n\n{}", &APPROVAL[menu..]));
+        settle(&mut app, &ctx, id);
+        let approval = app.panel_prompt_state(id).expect("the open menu has buttons");
+        assert_eq!(approval.controls, PromptBarControls::PermissionButtons);
+        let catalog = app.next_sync_catalog().expect("catalog");
+        let prompt = catalog.panels[0].active_prompt.as_ref().expect("away device");
+        assert_eq!(prompt.prompt_id, approval.prompt_id);
+        let action = SyncPromptAction::approve(&approval.prompt_id);
+        app.dispatch_panel_prompt_action(id, approval.target, action, &ctx);
+        assert_eq!(*writes.lock().expect("writes"), b"1", "{answer}");
+    }
+}
+
 #[test]
 fn sync_title_permission_requires_the_same_live_screen_on_a_windowless_home() {
     let (_temp, mut app) = test_app();

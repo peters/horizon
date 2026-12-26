@@ -4746,6 +4746,21 @@ board for the run before and the run after.
      `Calling this done: the tests pass.`
      Result: Conversation shows the sentence as a reply and shows no tool call.
 
+- **CV-330** Check a Codex request below an earlier answer (`CONV-330`).
+  1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-ui -E 'binary(codex_menu_below_old_answer) + test(buttons_below_an_earlier_answer)'`.
+     Result: all tests pass.
+  2. In an isolated test panel, open a stand-in program as a Codex panel. Set
+     the terminal title to `[ ! ] Action Required | Sample`. Print the row
+     `✔ You approved codex to run echo first this time` in the first column.
+     Print two empty rows, and then an open command menu with the heading
+     `Would you like to run the following command?`.
+     Result: the panel shows **Deny** and **Allow** below the terminal.
+  3. Click **Allow** one time.
+     Result: the program gets one key, `1`.
+  4. Do steps 2 and 3 again with the row
+     `✗ You did not approve codex to run echo first`.
+     Result: the result is the same.
+
 - **CV-245** Check a Claude Code question below a list and a table (`CONV-245`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_question_after_list`.
      Result: all tests pass.
