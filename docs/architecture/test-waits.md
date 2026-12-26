@@ -107,6 +107,25 @@ random on a slow machine, although the application is correct.
   923 and from 191 to 192. A person cannot see this movement.
 - A view that returns past the history limit loads many pages. With 100 busy loops
   on 16 processors, 12 of 100 runs of that test were not complete after 10 seconds.
+- When a test thread starts a program, the new process has a copy of each open
+  descriptor of the test program until it runs that program. A file lock lives as
+  long as one copy of its descriptor. Thus a lock can stay for a moment after the
+  test, or Horizon, closed its own descriptor.
+- In the same moment, the copy can be a descriptor that writes a stand-in program.
+  Linux then refuses to start that program. Two runs of
+  `sync_repo_clone_search_reports_gh_missing_signed_out_and_failed` got "failed" from
+  the stand-in and not "signed out". The limit of the wait was not the cause: it
+  gives "loading". With 16 threads that start programs, the test failed in the same
+  way in 20 of 200 runs. When a child process wrote the stand-in, it failed in 0 of
+  200 runs. The error number of the refused start was not recorded.
+- A notice in the list of remote hosts ends after 4 seconds on the real clock. On a
+  busy computer, two frames can take longer than that.
+- A shell runs its trap for a signal only after its current command ends. The
+  stand-in for `narrow_drag_in_terminal_view_sends_zero_pty_resizes` was in a
+  `sleep 1`. The first frame sends one correct resize, for the measured size of a
+  cell. The test usually ended before the shell reported it. On a busy computer the
+  report came first, and the test failed. For the same reason, the test did not see
+  a signal that came during the drag.
 
 ## Decision
 
@@ -209,6 +228,18 @@ a wakeup from another value that the program shows first.
   direction at each restart. Thus one test restarts the home 5 times and compares
   the last place with the first one. The limit is 0.05 points for all restarts
   together.
+- To end a file lock that the test itself holds, unlock it. An unlock ends the lock for
+  all copies of the descriptor, but a close does not. When Horizon ends its lock with a
+  close, wait until the lock is free. The limit of 10 seconds only stops a test that
+  hangs: a lock that Horizon does not end still fails the test.
+- Write a stand-in program with `stand_in_program_in`. A child process writes the file,
+  thus the test program has no descriptor that writes it.
+- Before a test draws a notice, call `RemoteHostsOverlay::hold_notice`. The end of a
+  notice has its own test.
+- A stand-in that counts signals reports each signal at once. First wait for the
+  signals that are correct. To prove that no other signal came, send a line after the
+  last step and wait until the program read it. The terminal handles a resize and an
+  input in the order of the calls.
 
 Limits: this rule is for tests only. It does not change when the application
 sends a wakeup.
@@ -292,3 +323,13 @@ measured, and no real case is known.
 | Failure case, a small walk: for this check only, add `0.015 / height` of the message to `place.part` at the start of `restore_seen_place`, and in a second run subtract it | The test fails in both directions. The height at that time is an estimate, thus the message moves about 0.02 points at each restart. | the same command |
 | Normal case, the check of the place itself | The check accepts a rounded offset that differs by one. It refuses a difference of two, another message or neighbour, and a place one point beside the old one. | `cargo nextest run -p horizon-ui -- sync_away_view_place_check` |
 | Failure case, a check that is too weak: for this check only, permit a difference of two, ignore the message, or remove `is_at_seen_place` in `is_same_place` | The test fails each time. | the same command |
+| Normal case, the lock of a browser profile | All tests pass. | `cargo nextest run -p horizon-core -- browser::shared_session` |
+| Boundary case, other threads that start programs: for this check only, start 16 threads at the start of the three tests that use `hold_external_profile_lock` or `probe_external_lock_busy`. Each thread starts `/bin/true` again and again until the test ends. Run each test 200 times. | All runs pass. With a close and one direct probe, almost all runs fail. | the same command |
+| Failure case, a lock that does not end: for this check only, keep a second handle of the file with `std::mem::forget(file.try_clone())` in `try_acquire_lock` | `same_process_siblings_share_single_lock_and_closing_holds_lock_until_teardown` and `untracked_close_retire_and_board_sweep_release_cross_process_lock_without_registry_call` fail. | the same command |
+| Normal case, a stand-in for `gh` | The test passes. | `cargo nextest run -p horizon-core -- sync_repo_clone_search_reports_gh` |
+| Boundary case, other threads that start programs: as above, 200 runs | All runs pass. When the test program writes the stand-in itself, some runs fail with `left: 5, right: 4`. | the same command |
+| Normal case, the notice after a host is pinned or removed | The test passes. | `cargo nextest run -p horizon-ui -- pinning_and_removing_tailscale_host` |
+| Boundary case, slow frames: for this check only, add a sleep of 5 seconds at the start of `run_app_frame_with_input` in `app/test_support.rs` | The test passes. Without `hold_notice` it fails each time. | the same command |
+| Normal case, a narrow drag | The test passes. | `cargo nextest run -p horizon-ui -- narrow_drag_in_terminal_view_sends_zero_pty_resizes` |
+| Boundary case, a slow test: for this check only, add a sleep of 1.5 seconds after the loop of the drag | The test passes. The earlier shell program fails each time with `winch 1`. | the same command |
+| Failure case, a resize that Horizon does not count: for this check only, send `Msg::Resize` with a cell that is one point wider when the size did not change in `resize_with_policy` | The test fails with `winch 2`. | the same command |

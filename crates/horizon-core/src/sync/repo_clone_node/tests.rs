@@ -20,11 +20,7 @@ use crate::repo_clone::{
 
 #[cfg(unix)]
 pub(in crate::sync) fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
-    let path = dir.join(name);
-    fs::write(&path, body).expect("write script");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod script");
-    path
+    crate::util::stand_in_program_in(dir, name, body).expect("write script")
 }
 
 fn search_req(id: u64, query: &str) -> RepoSearchRequest {

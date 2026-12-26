@@ -1319,6 +1319,26 @@ mod tests {
         file
     }
 
+    /// Ends the lock itself. A close alone does not: the child of a `fork` in
+    /// another test thread has a copy of the descriptor until its `exec`, and
+    /// the lock lives as long as that copy.
+    fn release_external_profile_lock(lock: &std::fs::File) {
+        lock.unlock().expect("release external lock");
+    }
+
+    /// Waits until the application closed its lock and no child of a `fork` in
+    /// another test thread has a copy of the descriptor.
+    fn external_lock_becomes_free(profile_root: &Path, profile_id: &str, backend_dir: &str) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while probe_external_lock_busy(profile_root, profile_id, backend_dir) {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+
     fn probe_external_lock_busy(profile_root: &Path, profile_id: &str, backend_dir: &str) -> bool {
         let lock_path = lock_file_path(profile_root, profile_id, backend_dir);
         let file = std::fs::OpenOptions::new()
@@ -1327,7 +1347,10 @@ mod tests {
             .open(&lock_path)
             .expect("open lock file for probe");
         match file.try_lock() {
-            Ok(()) => false,
+            Ok(()) => {
+                release_external_profile_lock(&file);
+                false
+            }
             Err(std::fs::TryLockError::WouldBlock) => true,
             Err(std::fs::TryLockError::Error(error)) => panic!("unexpected lock probe error: {error}"),
         }
@@ -1382,7 +1405,7 @@ mod tests {
 
         // Once the external Chromium lock drops, a new direct panel claims `default`,
         // while switching to a Firefox engine locked by another process falls back cleanly.
-        drop(external_chromium_lock);
+        release_external_profile_lock(&external_chromium_lock);
         let external_firefox_lock = hold_external_profile_lock(&profile_root, DEFAULT_BROWSER_PROFILE_ID, "firefox");
         let mut switched = panel(&profile_root, "panel-switch", DEFAULT_BROWSER_PROFILE_ID);
         let (completion, receiver) = std::sync::mpsc::channel();
@@ -1466,14 +1489,14 @@ mod tests {
             "cross-process advisory lock must stay held while closing teardown is in flight"
         );
 
-        // Once teardown finishes, the lock releases immediately on board sweep
+        // Once teardown finishes, the lock releases on board sweep
         // without requiring any registry call first.
         tx.send(()).expect("complete teardown");
         let _ = board.process_output();
         assert!(!board.has_pending_browser_cleanup());
         assert!(
-            !probe_external_lock_busy(&profile_root, DEFAULT_BROWSER_PROFILE_ID, "chromium"),
-            "cross-process advisory lock must release immediately once board sweeps completed teardown"
+            external_lock_becomes_free(&profile_root, DEFAULT_BROWSER_PROFILE_ID, "chromium"),
+            "cross-process advisory lock must release once board sweeps completed teardown"
         );
         assert!(!is_profile_closing(&config, DEFAULT_BROWSER_PROFILE_ID));
     }
@@ -1537,8 +1560,8 @@ mod tests {
         let _ = board.process_output();
         assert!(!board.has_pending_browser_cleanup());
         assert!(
-            !probe_external_lock_busy(&profile_root, DEFAULT_BROWSER_PROFILE_ID, "chromium"),
-            "board sweep of retired teardown must prune closing_registry and release the cross-process lock immediately"
+            external_lock_becomes_free(&profile_root, DEFAULT_BROWSER_PROFILE_ID, "chromium"),
+            "board sweep of retired teardown must prune closing_registry and release the cross-process lock"
         );
     }
 }

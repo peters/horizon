@@ -53,10 +53,6 @@ fn write_executable_file(dir: &std::path::Path, name: &str, contents: &str) -> s
     path
 }
 
-fn write_executable_script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
-    write_executable_file(dir, name, &format!("#!/bin/sh\n{body}\n"))
-}
-
 fn new_test_context() -> Context {
     let ctx = Context::default();
     ctx.set_fonts(crate::app::bootstrap::configure_fonts());
@@ -553,14 +549,26 @@ fn narrow_drag_in_terminal_view_sends_zero_pty_resizes() {
     let audit = PtyResizeAuditGuard::start();
     let temp = tempfile::tempdir().expect("tempdir");
     let winch_log = temp.path().join("winch.log");
-    let script_path = write_executable_script(
-        temp.path(),
-        "winch-logger.sh",
-        &format!(
-            "log={:?}\ncount=0\nprintf 'start\\n' > \"$log\"\ntrap 'count=$((count+1)); printf \"winch %d\\n\" \"$count\" >> \"$log\"' WINCH\nwhile :; do sleep 1; done",
-            winch_log.display().to_string()
-        ),
-    );
+    // The program reports a signal at once, and a line that it reads after all
+    // signals before that line.
+    let program = [
+        "#!/usr/bin/env python3",
+        "import signal, sys, time",
+        &format!("log = open({:?}, 'w', buffering=1)", winch_log.display().to_string()),
+        "count = 0",
+        "def on_winch(sig, frame):",
+        "    global count",
+        "    count += 1",
+        "    log.write(f'winch {count}\\n')",
+        "signal.signal(signal.SIGWINCH, on_winch)",
+        "log.write('start\\n')",
+        "for line in iter(sys.stdin.readline, ''):",
+        "    time.sleep(0.05)",
+        "    log.write(f'read {line}')",
+        "",
+    ]
+    .join("\n");
+    let script_path = write_executable_file(temp.path(), "winch-logger.py", &program);
     let mut harness = LiveWidgetHarness::new(
         PanelKind::Claude,
         &script_path.display().to_string(),
@@ -575,6 +583,9 @@ fn narrow_drag_in_terminal_view_sends_zero_pty_resizes() {
     let initial_term = harness.panel.terminal().expect("term");
     assert_eq!((initial_term.rows(), initial_term.cols()), FLOOR);
     let initial_count = initial_term.pty_resize_count();
+    // The first frame sends the measured size of a cell one time.
+    assert_eq!(initial_count, 1, "resizes of the first frame");
+    let _ = wait_for_file_contains(&winch_log, "winch 1\n", Duration::from_secs(15));
 
     for cols in [40_u16, 50, 59, 60, 61, 80, 100, 119, 59, 40] {
         let size = Vec2::new(panel_width_for_cols(&harness.ctx, cols), 340.0);
@@ -590,10 +601,13 @@ fn narrow_drag_in_terminal_view_sends_zero_pty_resizes() {
     let term = harness.panel.terminal().expect("term");
     assert_eq!((term.rows(), term.cols()), FLOOR);
     assert_eq!(term.pty_resize_count(), initial_count);
-    let logged = std::fs::read_to_string(&winch_log).expect("read winch log");
+    // The terminal handles a resize and an input in the order of the calls, so
+    // the signal of a resize comes before this line.
+    harness.panel.write_input(b"after the drag\n");
+    let logged = wait_for_file_contains(&winch_log, "read after the drag\n", Duration::from_secs(15));
     assert!(
-        !logged.contains("winch"),
-        "stand-in program received SIGWINCH: {logged}"
+        !logged.contains("winch 2"),
+        "stand-in program received SIGWINCH during the drag: {logged}"
     );
     harness.panel.request_shutdown();
 }
