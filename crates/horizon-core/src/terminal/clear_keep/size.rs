@@ -8,6 +8,7 @@ use alacritty_terminal::vte::ansi::{Handler, KeyboardModes, KeyboardModesApplyBe
 use super::ClearMark;
 use super::keep::{is_mark_row, line};
 use crate::terminal::TerminalDimensions;
+use crate::terminal::lower::resize_keeping_rows;
 
 /// Give `term` the size `size`, and leave `mark` and the rows above it in the history.
 ///
@@ -24,7 +25,7 @@ pub(in crate::terminal) fn resize_below_mark<T: EventListener>(
     let offset_before = term.grid().display_offset();
     let added = size.screen_lines().saturating_sub(term.screen_lines());
     let pulled = added.min(term.grid().history_size());
-    term.resize(size);
+    resize_keeping_rows(term, size);
     if !mark.is_written() {
         return;
     }

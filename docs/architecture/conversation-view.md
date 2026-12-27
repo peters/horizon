@@ -864,8 +864,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
     frame after its proof. This is the usual case in a low panel, because an
     agent keeps its smallest grid there.
   - The next frame gives the terminal another size. The ID ends and never
-    goes out. The program draws its menu again, and the next proof is a new
-    request with its own ID. Nothing goes from the first proof to it.
+    goes out. The next proof at the new size is a new request with its own
+    ID. Nothing goes from the first proof to it. The menu stays complete in
+    the [lower terminal](terminal-lower.md), so this proof usually comes
+    before the program draws its menu again. The drawing of Codex 0.180.0
+    has the same rows, thus the ID stays.
   - The frame leaves the change of the size to a later frame, for example
     while the zoom of the canvas changes or while other terminals change
     their size. The ID waits for that frame, but not more than 1 s.
@@ -882,7 +885,9 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
     when the panel comes into view and the row changes the size.
   - The program can need a moment to draw its menu again. If the home proves
     the menu at the new size before that, and the new drawing has other
-    text, the request gets a second ID.
+    text, the request gets a second ID. Codex 0.180.0 does this when its
+    menu is about as high as the terminal, because it then leaves out empty
+    rows.
   - If the size changes only after the limit of 1 s, the request gets a
     second ID.
   - The first Goal line of a session can appear after the ID went out. The
@@ -7158,11 +7163,11 @@ the controls for a genuine permission prompt on a headless home.
 For the first ID of a request, run
 `cargo nextest run -p horizon-ui -E 'test(sync_title_permission_first_id)'`.
 In the normal case, the row takes three rows from the terminal, the program
-draws its menu again 300 ms later, and the request has one ID. The boundary
-cases have no window, a size that stays, a late change of the size, a change
-that does not come in 1 s, a window that stops, an answer during the wait, a
-request that closes during the wait, a second request and a later change of the
-size.
+draws the same rows again 300 ms later, and the request has one ID. The boundary
+cases have a menu that the terminal cuts, a drawing with other text, no window,
+a size that stays, a late change of the size, a change that does not come in 1 s,
+a window that stops, an answer during the wait, a request that closes during the
+wait, a second request and a later change of the size.
 The tests hold the start of the wait at the current time, because slow frames
 can pass the real limit of 1 s. Only the test of the limit lets it end. For a
 check with slow frames, set `TICK` in `first_id_tests.rs` to 100 ms for this

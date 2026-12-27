@@ -43,6 +43,9 @@ message one time.
 
 A width increase does not duplicate lines. A width decrease does.
 
+A height decrease lost lines before Horizon moved them into the history. Refer
+to [A lower terminal keeps its rows](terminal-lower.md).
+
 ## Options that do not work
 
 Two repairs were measured and discarded. Record them here, because each one
@@ -227,8 +230,10 @@ all other programs keep their behavior.
 - When a person scrolls up in the main screen by a few rows and the terminal then
   gets more rows during the alternate screen, the main screen can be at its end
   after the alternate screen.
-- The rows below the newest clear are usual history. A new size can lose some of
-  them, the same as in a terminal without a clear.
+- The rows below the newest clear are usual history. The
+  [rule for a lower terminal](terminal-lower.md) keeps them in the main screen.
+  When a terminal gets lower during the alternate screen, some of them can be
+  lost, the same as in a terminal without a clear.
 - A panel without a holder that opens again after a restart replays its text
   only. It keeps no rows at the markers in that text.
 - When a restored panel gets the first part of a marker from the holder and the

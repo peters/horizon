@@ -6,6 +6,7 @@ mod events;
 mod input_modes;
 mod lifecycle;
 mod line_marks;
+mod lower;
 mod mirror;
 mod prompt_look;
 mod replay;
