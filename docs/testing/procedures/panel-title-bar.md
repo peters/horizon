@@ -200,7 +200,7 @@ Use the stand-in and the transcript file of `PTB-09`. One cycle is 10 `assistant
 
 4. Make the panel narrower in small steps, to 320 wide.
 
-   Result: The readout drops first, then the session id, and the warning last. In the drawer, the text of the note wraps inside the padding. No element overlaps.
+   Result: The readout drops first, then the session id, and the warning last. While the session id shows, the title has 140 px or more. In the drawer, the text of the note wraps inside the padding. No element overlaps.
 
 5. Append three cycles with 30 records each.
 

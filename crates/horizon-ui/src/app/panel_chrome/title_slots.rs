@@ -2,6 +2,10 @@
 
 use super::head::{HeadLayout, HeadLayoutInput, PanelHead, SESSION_ID_GAP};
 
+/// The title room that the context readout and the session id leave to the title when a warning also needs a place.
+/// Without this room, the warning would shorten the title to a few letters while those two items stay.
+const TITLE_ROOM_WITH_WARNING: f32 = 140.0;
+
 /// The items that fit after the title. An offset counts from the start of the first item.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct TitleSlots {
@@ -11,8 +15,9 @@ pub(super) struct TitleSlots {
 }
 
 /// Lays out the head with the items that fit after the title. The context readout leaves first and the session id
-/// next. The warning stays longest, because it tells the person that something is wrong. When an item leaves, the
-/// head is the same as in a panel without that item.
+/// next. The warning stays longest, because it tells the person that something is wrong. The two other items also
+/// leave when a warning would cost the title its [`TITLE_ROOM_WITH_WARNING`]. When an item leaves, the head is the
+/// same as in a panel without that item.
 pub(super) fn layout_title_slots(
     head: PanelHead,
     input: HeadLayoutInput,
@@ -50,7 +55,11 @@ pub(super) fn layout_title_slots(
                 ..input
             },
         );
-        if layout.session_id_fits {
+        let warning_is_alone = !slots.session_id && slots.context.is_none();
+        let title_has_room = slots.warning.is_none()
+            || warning_is_alone
+            || layout.title_max_right - layout.title_start_x >= TITLE_ROOM_WITH_WARNING * head.boost;
+        if layout.session_id_fits && title_has_room {
             return (layout, slots);
         }
     }
@@ -124,7 +133,10 @@ mod tests {
     fn the_context_leaves_first_then_the_session_id_and_the_warning_stays_longest() {
         let mut seen = Vec::new();
         for width in (100_u16..700).rev().map(f32::from) {
-            let slots = layout_for(width, ID, CONTEXT, WARNING).1;
+            let (layout, slots) = layout_for(width, ID, CONTEXT, WARNING);
+            if slots.session_id {
+                assert!(layout.title_max_right - layout.title_start_x >= TITLE_ROOM_WITH_WARNING);
+            }
             let shown = (slots.session_id, slots.context.is_some(), slots.warning.is_some());
             if seen.last() != Some(&shown) {
                 seen.push(shown);

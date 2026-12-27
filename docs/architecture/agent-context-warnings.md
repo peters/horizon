@@ -39,7 +39,9 @@ compare a Codex panel with it.
 6. **The head shows one short warning, and Details explains it.** The words
    `compacts often` stand after the context readout in the caution color. In a
    narrow head, the readout leaves first and the session id next. The warning
-   stays longest, because it is the only item that asks for an action.
+   stays longest, because it is the only item that asks for an action. The
+   readout and the session id also leave when the title would have less than
+   140 px, so a warning does not shorten the title to a few letters.
 7. **The warning changes no behavior.** Horizon does not change a limit, stop
    an agent or type a command.
 
@@ -56,5 +58,5 @@ warning: that needs a change of the sync protocol.
 | A `compacted` record longer than the line limit | The scan counts the compaction from the start of the line. A nested type does not count. | `a_codex_compaction_longer_than_the_line_limit_counts`, `only_the_type_of_a_long_line_makes_it_a_codex_compaction` |
 | Fewer than three full cycles, or a manual compaction | No pace. | `three_full_cycles_give_the_median_and_the_newest_sizes`, `a_compaction_that_the_person_asked_for_ends_and_starts_no_counted_cycle` |
 | A session with 20 requests or more in a cycle | Details shows the pace. The head shows no warning. | `a_session_with_room_does_not_compact_often_and_old_cycles_leave`, `a_healthy_session_shows_its_pace_without_a_warning_and_an_unknown_one_shows_nothing` |
-| A head that becomes narrower | The readout leaves first, then the session id, then the warning. | `the_context_leaves_first_then_the_session_id_and_the_warning_stays_longest` |
+| A head that becomes narrower | The readout leaves first, then the session id, then the warning. The title keeps 140 px while the session id shows. | `the_context_leaves_first_then_the_session_id_and_the_warning_stays_longest` |
 | The full flow in a real window | The head and the drawer agree in both themes. | [`PTB-09` and `PTB-11`](../testing/procedures/panel-title-bar.md) |
