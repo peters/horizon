@@ -16,6 +16,8 @@
 //!
 //! Some messages cannot give this proof, for example a long line that the agent folds into a placeholder without a count.
 //! For these the home types nothing and answers [`InputOutcome::SubmitUnavailable`], and the device sends two inputs.
+//! The one command with a proof is the one that clears the context of the agent (CONV-335). Its Enter goes out only while
+//! the agent waits, because a busy agent can keep the command for later.
 //! Some panels never give it. Each question costs the device the wait for an answer, so
 //! [`InputOutcome::SubmitUnsupported`] tells it not to ask again for this panel.
 
@@ -25,7 +27,7 @@ use horizon_conversation::composer::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
 };
 use horizon_conversation::reader::input_field::AgentInputField;
-use horizon_conversation::{AgentKind, QuestionCardForm};
+use horizon_conversation::{AgentKind, QuestionCardForm, clear_command_for_agent};
 use horizon_sync_protocol::{ClientInput, ClientInputPayload, InputOutcome, effective_client_input_ttl_ms};
 
 use super::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL, Look};
@@ -75,6 +77,8 @@ pub(super) struct TypedMessage {
     typed: u64,
     /// The notice of an agent that waits for a message. Any other prompt opened after the text.
     prompt_id: Option<String>,
+    /// The text is the command that clears the context, so its Enter waits for an idle agent.
+    clears_context: bool,
     /// The questions of Codex waited beside its input field when the text went out.
     questions_waited: bool,
     not_before: Instant,
@@ -204,7 +208,7 @@ fn start(
         return Err(refusal);
     }
     let was_empty = *guarded_field == AgentInputField::Empty && is_drawn(terminal, now, shown.draw_time());
-    if shown != Shown::Text && !was_empty {
+    if (shown != Shown::Text && !was_empty) || (shown == Shown::ClearCommand && !is_idle(state)) {
         return Err(Untyped::unavailable(NO_PROOF_TEXT));
     }
     let one_by_one = placeholder::one_paste_each(kind, text);
@@ -225,6 +229,7 @@ fn start(
         was_empty,
         typed,
         prompt_id: prompt.map(|prompt| prompt.prompt_id.clone()),
+        clears_context: shown == Shown::ClearCommand,
         questions_waited: matches!(state, PanelAgentState::QuestionOpen(_)),
         not_before: now + PROMPT_SUBMIT_ENTER_DELAY,
         until: now + life.min(shown.show_time()),
@@ -261,7 +266,8 @@ impl TypedMessage {
         if self.is_prompt_after_text(state) {
             return without_enter(PROMPT_OPENED);
         }
-        if !takes_message(kind, state) || !self.stands_in(&field) {
+        let takes_text = takes_message(kind, state) && (!self.clears_context || is_idle(state));
+        if !takes_text || !self.stands_in(&field) {
             self.seen = Some(output);
             return self.look_again(now + LOOK_INTERVAL);
         }
@@ -351,6 +357,10 @@ const fn takes_message(kind: AgentKind, state: PanelAgentState) -> bool {
     }
 }
 
+const fn is_idle(state: PanelAgentState) -> bool {
+    matches!(state, PanelAgentState::WaitingForInput)
+}
+
 fn shows(field: &AgentInputField, text: &str) -> bool {
     field.text().is_some_and(|shown| field_text_matches_sent(text, shown))
 }
@@ -364,6 +374,8 @@ fn is_drawn(terminal: &SyncTerminalHandle, now: Instant, draw_time: Duration) ->
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shown {
     Text,
+    /// The command that clears the context. It goes only into an empty field.
+    ClearCommand,
     /// One [`placeholder`] with the count of a long text.
     Placeholder,
     /// One [`placeholder`] for each picture, or the text.
@@ -374,7 +386,7 @@ impl Shown {
     /// The time without an input before the paste. After it, an empty field is empty.
     const fn draw_time(self) -> Duration {
         match self {
-            Self::Text | Self::Placeholder => DRAW_TIME,
+            Self::Text | Self::ClearCommand | Self::Placeholder => DRAW_TIME,
             Self::Pictures => PICTURE_LOAD_TIME,
         }
     }
@@ -382,7 +394,7 @@ impl Shown {
     /// The longest wait until the field shows the paste.
     const fn show_time(self) -> Duration {
         match self {
-            Self::Text | Self::Placeholder => FIELD_SHOW_TIME,
+            Self::Text | Self::ClearCommand | Self::Placeholder => FIELD_SHOW_TIME,
             Self::Pictures => PICTURE_LOAD_TIME,
         }
     }
@@ -429,6 +441,9 @@ fn expected_form(
         // The limits are those of one paste, so each path must keep them, and their sum has none.
         let is_picture = |path| expected_form(kind, path, unfolded, (rows, columns)) == Some(Shown::Pictures);
         return text.split(' ').all(is_picture).then_some(Shown::Pictures);
+    }
+    if clear_command_for_agent(kind) == Some(text) {
+        return Some(Shown::ClearCommand);
     }
     let message = text.trim();
     let has_only_pictures = placeholder::pictures(kind, text).is_some();
