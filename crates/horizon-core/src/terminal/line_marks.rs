@@ -435,7 +435,7 @@ impl Terminal {
         let mut term = self.term.lock();
         let mut marks = self.line_marks.lock().unwrap_or_else(PoisonError::into_inner);
         let snapshot = marks.before_resize(&term, self.scrollback_limit, old_cols, cols);
-        term.resize(super::TerminalDimensions::new(rows, cols));
+        super::lower::resize_keeping_rows(&mut *term, super::TerminalDimensions::new(rows, cols));
         marks.after_resize(&term, snapshot);
     }
 

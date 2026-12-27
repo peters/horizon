@@ -43,6 +43,9 @@ message one time.
 
 A width increase does not duplicate lines. A width decrease does.
 
+A height decrease lost lines before Horizon moved them into the history. Refer
+to [A lower terminal keeps its rows](terminal-lower.md).
+
 ## Options that do not work
 
 Two repairs were measured and discarded. Record them here, because each one

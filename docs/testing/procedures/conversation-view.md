@@ -4783,6 +4783,26 @@ board for the run before and the run after.
      `✗ You did not approve codex to run echo first`.
      Result: the result is the same.
 
+- **CV-337** Check that a lower terminal keeps the rows of an answer (`CONV-337`).
+  1. Run `cargo nextest run --locked -p horizon-core -- terminal::lower`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code in the Terminal view. Ask it to
+     write a list of the numbers 1 to 60, with one number in each row.
+     Result: the end of the list and the field are visible.
+  3. Make the panel two or three rows lower. Wait until the program draws its
+     field again. Scroll up through the full answer.
+     Result: each number is there one time.
+  4. Scroll down. Make the panel higher again, and then lower again. Scroll up.
+     Result: each number is there one time.
+  5. Change to the Conversation view.
+     Result: the answer shows each number one time.
+  6. Change to the Terminal view and back three times. Scroll through the answer
+     in the two views.
+     Result: no number is missing.
+  7. Type `/` so that the menu of commands opens. Make the panel two rows lower.
+     Scroll up through the answer.
+     Result: no number is missing. One or two numbers can be there two times.
+
 - **CV-245** Check a Claude Code question below a list and a table (`CONV-245`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_question_after_list`.
      Result: all tests pass.

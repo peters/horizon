@@ -267,6 +267,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   event handling, resize policy, selection logic, and content helpers belong in
   `terminal/` leaf modules. `terminal/content.rs` maps a viewport cell to a grid
   point and asks `horizon-terminal` what the cell opens.
+  `terminal/lower.rs` decides which rows go into the history when the grid gets
+  lower ([record](terminal-lower.md)).
   Terminal destruction sends shutdown, then a helper thread joins and destroys
   the PTY. A finished thread handle can still own a PTY that waits for its child.
   The bounded regression for this case lives in `terminal/lifecycle/tests.rs`.
