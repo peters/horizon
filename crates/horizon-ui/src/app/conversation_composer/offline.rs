@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use egui::Context;
 use horizon_conversation::ComposerAction;
-use horizon_core::{MODEL_READ_ONLY_REASON, PanelAgentState, PanelId};
+use horizon_core::{ClearContextRefusal, MODEL_READ_ONLY_REASON, PanelAgentState, PanelId};
 
 use super::super::HorizonApp;
 use super::super::sync::{PanelKey, SyncController};
@@ -48,6 +48,9 @@ impl HorizonApp {
             }
             ComposerAction::SelectModel { .. } => {
                 self.record_model_switch_refusal(ctx, panel_id, MODEL_READ_ONLY_REASON, None, now);
+            }
+            ComposerAction::ClearContext => {
+                self.show_submit_error(panel_id, ClearContextRefusal::HomeOffline.message());
             }
             _ => {}
         }

@@ -85,7 +85,7 @@ impl ClearContextRefusal {
             Self::ReadOnly => "This device can only read this panel. Clear the context on its home.",
             Self::HomeOffline => "The home of this panel is not connected. The context was not cleared.",
             Self::HomeCannotClear => {
-                "The home of this panel did not take the command. Check the agent there, or update Horizon on the home."
+                "The home of this panel did not take the command. Try again in a moment, or update Horizon on the home."
             }
         }
     }

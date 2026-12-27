@@ -1,6 +1,7 @@
 //! Panel-level execution of conversation composer actions, delayed Enter writes,
 //! off-UI-thread attachment validation, and the in-app composer file picker.
 
+mod clear_context;
 mod dispatch;
 mod offline;
 mod one_input;
@@ -40,6 +41,8 @@ use super::panels::conversation_body::{
     current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
     queued_questions_are_current,
 };
+use clear_context::ClearRequest;
+pub(in crate::app) use clear_context::PendingClear;
 pub(in crate::app) use dispatch::native_paste_pending;
 use dispatch::{Dispatched, OutgoingMessage};
 
@@ -300,6 +303,18 @@ impl HorizonApp {
             self.drop_offline_composer_action(ctx, panel_id, action, agent_state, now);
             return;
         }
+        let clear_request = ClearRequest {
+            panel_id,
+            kind,
+            bracketed_paste,
+            state: agent_state,
+            document: current_doc.as_deref(),
+            clearing_stopped,
+            now,
+        };
+        if self.take_clear_context_action(ctx, action, &clear_request) {
+            return;
+        }
 
         if let ComposerAction::SelectModel { model_id, effort } = action {
             self.execute_select_model_action(
@@ -470,6 +485,7 @@ impl HorizonApp {
             self.delayed_composer_writes.cancel_panel(panel_id);
             self.forget_older_input(panel_id);
             self.cancel_model_switch_for_panel(panel_id, now);
+            self.stop_clear_context(panel_id);
             let recovery = self.stop_prompt_recoveries.entry(panel_id).or_default();
             recovery.note_interrupt_in_state(agent_state, now);
             if recovery.is_active() {
@@ -674,6 +690,7 @@ impl HorizonApp {
     pub(in crate::app) fn poll_delayed_composer_writes_at(&mut self, ctx: &Context, now: Instant) {
         self.poll_stop_recoveries_at(ctx, now);
         self.settle_one_input_messages(ctx, now);
+        self.settle_clear_contexts(ctx, now);
         if self.delayed_composer_writes.is_empty() {
             return;
         }
