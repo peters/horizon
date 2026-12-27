@@ -2,11 +2,11 @@
 
 use super::{Resize, all_rows, lost_and_doubled, plain};
 
-struct Recording {
-    name: &'static str,
-    bytes: &'static [u8],
+pub(super) struct Recording {
+    pub(super) name: &'static str,
+    pub(super) bytes: &'static [u8],
     /// The rows and the cells that the terminal had from each byte on.
-    sizes: &'static [(usize, u16, u16)],
+    pub(super) sizes: &'static [(usize, u16, u16)],
 }
 
 const RECORDINGS: [Recording; 2] = [

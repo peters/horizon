@@ -5,6 +5,7 @@ mod drag;
 mod readers;
 mod recordings;
 mod rule;
+mod wait;
 
 use alacritty_terminal::grid::Dimensions as _;
 use alacritty_terminal::index::Line;

@@ -35,6 +35,11 @@ pub(super) fn resize_keeping_rows<T, S: Dimensions>(term: &mut Term<T>, size: S)
     term.resize(size);
 }
 
+/// Whether a terminal of `rows` rows puts rows into the history that the terminal library alone would cut.
+pub(super) fn moves_rows<T>(term: &Term<T>, rows: usize) -> bool {
+    rows_to_leave(term, rows) > 0
+}
+
 /// The number of rows that leave the screen at the top in a terminal of `rows` rows.
 ///
 /// The one row more than the text needs is the row that Claude Code leaves blank below its last row. Without it the
