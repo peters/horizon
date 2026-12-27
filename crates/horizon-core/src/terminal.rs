@@ -39,6 +39,8 @@ pub(crate) use self::ansi_export::{
 };
 pub use self::ansi_export::{SyncInputObserver, SyncTerminalHandle};
 pub(crate) use self::clear_keep::ClearMark;
+pub use self::clear_keep::clear_marker;
+use self::clear_keep::{ClearMarker, is_clear_title};
 pub use self::content::ClickableSpan;
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
@@ -150,6 +152,8 @@ pub(crate) struct TerminalEventProxy {
     /// Forwards only `Event::Exit`, for a scratch grid whose other events describe
     /// output nobody sees.
     exit_only: bool,
+    /// The marker of a program whose clear keeps the rows in view.
+    clear: Option<ClearMarker>,
     // Both the grid and event loop retain trust through detached/asynchronous teardown.
     _ssh_trust: TerminalSshTrust,
 }
@@ -166,8 +170,15 @@ impl TerminalEventProxy {
             event_tx,
             output_wake,
             exit_only: false,
+            clear: None,
             _ssh_trust: ssh_trust,
         }
+    }
+
+    /// The same proxy for a program that prints the marker `clear`.
+    fn with_clear_marker(mut self, clear: Option<ClearMarker>) -> Self {
+        self.clear = clear;
+        self
     }
 
     fn exit_only(event_tx: mpsc::Sender<Event>, output_wake: Arc<OutputWakeState>) -> Self {
@@ -175,6 +186,7 @@ impl TerminalEventProxy {
             event_tx,
             output_wake,
             exit_only: true,
+            clear: None,
             _ssh_trust: TerminalSshTrust::default(),
         }
     }
@@ -183,6 +195,15 @@ impl TerminalEventProxy {
 impl EventListener for TerminalEventProxy {
     fn send_event(&self, event: Event) {
         if self.exit_only && !matches!(event, Event::Exit) {
+            return;
+        }
+        if let Event::Title(title) = &event
+            && is_clear_title(title)
+        {
+            // It names no title for a person.
+            if let Some(clear) = &self.clear {
+                clear.note_title(title);
+            }
             return;
         }
         if matches!(event, Event::Exit | Event::ChildExit(_)) {

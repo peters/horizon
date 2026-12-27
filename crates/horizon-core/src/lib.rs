@@ -181,7 +181,7 @@ pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ss
 pub use terminal::{
     CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, ClickableSpan, ClipboardTarget, ClipboardWrite, LineMarkJump,
     LineMarkStep, OutputWake, PtySizePolicy, SyncInputObserver, SyncTerminalHandle, Terminal, TerminalGridSize,
-    TerminalSpawnOptions, Wake, file_url_to_path, open_url, resolve_pty_grid_size, reveal_path,
+    TerminalSpawnOptions, Wake, clear_marker, file_url_to_path, open_url, resolve_pty_grid_size, reveal_path,
 };
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;

@@ -233,6 +233,27 @@ fn the_session_of_the_agent_program_matters_only_for_codex() {
     assert_eq!(ledger.session_id, "s1");
 }
 
+/// Holds the lock of the ledger record of `panel`, so that no hook can save an event.
+fn hold_record(root: &Path, panel: &str) -> fs::File {
+    let lock_path = fs::read_dir(root.join("agent-work"))
+        .expect("agent-work dir")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.extension().and_then(|ext| ext.to_str()) == Some("lock")
+                && fs::read_to_string(path.with_extension("json"))
+                    .is_ok_and(|body| body.contains(&format!("\"{panel}\"")))
+        })
+        .expect("the lock file of the panel");
+    let lock_file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .expect("open lock");
+    lock_file.lock().expect("hold lock");
+    lock_file
+}
+
 #[test]
 fn hook_entry_point_exits_nonzero_for_malformed_owner_kind_io_and_invalidation_errors() {
     let temp = tempfile::tempdir().expect("fixture");
@@ -274,21 +295,7 @@ fn hook_entry_point_exits_nonzero_for_malformed_owner_kind_io_and_invalidation_e
     store
         .register_owner("panel-io", PanelKind::Codex, "owner-io", None, root)
         .expect("register io");
-    let lock_path = fs::read_dir(root.join("agent-work"))
-        .expect("agent-work dir")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.extension().and_then(|ext| ext.to_str()) == Some("lock")
-                && fs::read_to_string(path.with_extension("json")).is_ok_and(|body| body.contains("\"panel-io\""))
-        })
-        .expect("panel-io lock file");
-    let lock_file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .expect("open lock");
-    lock_file.lock().expect("hold lock");
+    let lock_file = hold_record(root, "panel-io");
     let out = run_hook(root, "panel-io", "owner-io", "codex", &valid_start);
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
@@ -420,4 +427,102 @@ fn hook_entry_point_refuses_nested_exec_and_bad_rollouts_on_idle_codex_panel_qui
     assert_eq!(adopted.ledger.session_id, "s2");
     assert_eq!(adopted.ledger.generation, gen_before + 1);
     assert_eq!(adopted.ledger.state, TurnState::Working);
+}
+
+fn claude_event(root: &Path, event: &str, extra: &serde_json::Value) -> Vec<u8> {
+    let mut input = serde_json::json!({
+        "session_id": "s1",
+        "hook_event_name": event,
+        "cwd": root,
+        "transcript_path": root.join("s1.jsonl"),
+    });
+    for (name, value) in extra.as_object().expect("fields of the event") {
+        input[name] = value.clone();
+    }
+    json_bytes(&input)
+}
+
+#[test]
+fn only_a_clear_of_claude_code_gives_its_terminal_a_marker() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let root = temp.path();
+    let store = WorkStore::new(root);
+    store
+        .register_owner("panel", PanelKind::Claude, "0f-owner", None, root)
+        .expect("register claude");
+    let run = |event: &str, extra: serde_json::Value| {
+        let out = run_hook(root, "panel", "0f-owner", "claude", &claude_event(root, event, &extra));
+        assert_eq!(out.status.code(), Some(0), "{event} {extra}");
+        assert!(out.stderr.is_empty(), "{event} {extra}");
+        String::from_utf8(out.stdout).expect("text")
+    };
+
+    let start = run("SessionStart", serde_json::json!({"source": "startup"}));
+    assert!(!start.contains("terminalSequence"));
+    for reason in [
+        serde_json::json!("resume"),
+        serde_json::json!("logout"),
+        serde_json::json!("prompt_input_exit"),
+        serde_json::json!("bypass_permissions_disabled"),
+        serde_json::json!("other"),
+        serde_json::json!("Clear"),
+        serde_json::json!("clear "),
+        serde_json::json!(["clear"]),
+        serde_json::Value::Null,
+    ] {
+        assert_eq!(run("SessionEnd", serde_json::json!({"reason": reason})), "", "{reason}");
+    }
+    assert_eq!(run("SessionEnd", serde_json::json!({})), "");
+    for (event, extra) in [
+        (
+            "SessionStart",
+            serde_json::json!({"source": "clear", "reason": "clear"}),
+        ),
+        (
+            "UserPromptSubmit",
+            serde_json::json!({"prompt": "/clear", "reason": "clear"}),
+        ),
+        ("Stop", serde_json::json!({"reason": "clear"})),
+    ] {
+        assert!(!run(event, extra).contains("terminalSequence"), "{event}");
+    }
+
+    let clear = run("SessionEnd", serde_json::json!({"reason": "clear"}));
+    let clear: serde_json::Value = serde_json::from_str(&clear).expect("one object");
+    assert_eq!(
+        clear,
+        serde_json::json!({"terminalSequence": "\u{1b}]2;HORIZON_CLEAR:0f-owner\u{7}"})
+    );
+
+    store
+        .register_owner("panel-codex", PanelKind::Codex, "0f-codex", None, root)
+        .expect("register codex");
+    let end = claude_event(root, "SessionEnd", &serde_json::json!({"reason": "clear"}));
+    let out = run_hook(root, "panel-codex", "0f-codex", "codex", &end);
+    assert!(out.stdout.is_empty(), "Codex gets no marker");
+}
+
+#[test]
+fn a_clear_gives_the_marker_when_the_ledger_takes_no_event() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let root = temp.path();
+    let store = WorkStore::new(root);
+    store
+        .register_owner("panel", PanelKind::Claude, "0f-owner", None, root)
+        .expect("register claude");
+    let _lock_file = hold_record(root, "panel");
+
+    let end = |reason| claude_event(root, "SessionEnd", &serde_json::json!({"reason": reason}));
+    let clear = run_hook(root, "panel", "0f-owner", "claude", &end("clear"));
+    assert_eq!(
+        clear.status.code(),
+        Some(0),
+        "Claude Code reads only a hook that succeeds"
+    );
+    assert!(String::from_utf8_lossy(&clear.stdout).contains("HORIZON_CLEAR:0f-owner"));
+    assert!(!clear.stderr.is_empty(), "the lost event is reported");
+
+    let other = run_hook(root, "panel", "0f-owner", "claude", &end("other"));
+    assert_eq!(other.status.code(), Some(1), "all other events fail as before");
+    assert!(other.stdout.is_empty());
 }

@@ -714,3 +714,23 @@ fn push_color_sgr(out: &mut String, color: TerminalColor, base: u8) {
         TerminalColor::DefaultForeground | TerminalColor::DefaultBackground => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::TerminalLine;
+
+    #[test]
+    fn a_clipped_line_is_still_the_row_of_a_clear() {
+        let mut line = TerminalLine::from_raw("\x1b[2mConversation cleared\x1b[0m");
+        line.mark_clear();
+
+        for cols in [0, 5, 20, 80] {
+            assert!(line.crop_to_cols(cols).is_clear_mark(), "{cols} columns");
+        }
+        assert!(
+            !TerminalLine::from_raw("Conversation cleared")
+                .crop_to_cols(5)
+                .is_clear_mark()
+        );
+    }
+}

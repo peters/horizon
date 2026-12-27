@@ -5,7 +5,7 @@ use horizon_pty_tap::frames::{self, Frame, Hello};
 use super::answer_input::can_answer;
 use super::line_marks::LineMarks;
 use super::{
-    Arc, AtomicUsize, ClearMark, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, OutputWake,
+    Arc, AtomicUsize, ClearMark, ClearMarker, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, OutputWake,
     OutputWakeState, PendingClipboard, PtyOptions, ReplayRestoreState, ReplayStart, Result, Shell, Term, Terminal,
     TerminalDimensions, TerminalEventProxy, TerminalSpawnOptions, TerminalSshTrust, WindowSize, drain_replay_events,
     mpsc, replay_live_bytes, replay_terminal_bytes, term, tty,
@@ -302,7 +302,7 @@ impl Terminal {
         options: TerminalSpawnOptions,
         trust: TerminalSshTrust,
         output: PtyOutput,
-        pty: horizon_pty_tap::PanelPty,
+        mut pty: horizon_pty_tap::PanelPty,
         child_pid: Option<u32>,
         child_start_time: Arc<std::sync::OnceLock<Option<String>>>,
         holder: Option<horizon_pty_tap::HolderClose>,
@@ -321,19 +321,21 @@ impl Terminal {
         let replay_bytes = options.replay_bytes;
         let (event_tx, event_rx) = mpsc::channel();
         let output_wake = Arc::new(OutputWakeState::default());
-        let event_loop_proxy = TerminalEventProxy::new(event_tx, Arc::clone(&output_wake), trust);
+        let clear_mark = ClearMark::new();
+        let clear_marker = ClearMarker::of_launch(&options.env);
+        let event_loop_proxy =
+            TerminalEventProxy::new(event_tx, Arc::clone(&output_wake), trust).with_clear_marker(clear_marker.clone());
         let term_proxy = event_loop_proxy.clone();
 
         let term = Arc::new(FairMutex::new(Term::new(terminal_config, &dimensions, term_proxy)));
         let replay_restore = if replay_bytes.is_empty() {
             ReplayRestoreState::default()
         } else {
-            let replay = if holder.is_some() {
-                replay_live_bytes
-            } else {
-                replay_terminal_bytes
-            };
-            replay(&term, &replay_bytes);
+            match (&holder, &clear_marker) {
+                (Some(_), Some(marker)) => marker.replay(&clear_mark, &mut *term.lock(), &replay_bytes),
+                (Some(_), None) => replay_live_bytes(&term, &replay_bytes),
+                (None, _) => replay_terminal_bytes(&term, &replay_bytes),
+            }
             drain_replay_events(&event_rx)
         };
         output_wake.restore_title(&replay_restore.title);
@@ -348,6 +350,12 @@ impl Terminal {
                 TerminalEventProxy::exit_only(event_loop_proxy.event_tx.clone(), Arc::clone(&output_wake)),
             ))),
         };
+        if let (PtyOutput::Shown, Some(marker)) = (output, clear_marker) {
+            let stop = marker.stop(clear_mark.clone(), Arc::clone(&term), event_loop_proxy.clone());
+            if let Err(error) = pty.stop_at(stop) {
+                tracing::warn!(%error, "a clear of this program keeps no rows in the history");
+            }
+        }
         let event_loop = EventLoop::new(pty_term, event_loop_proxy, pty, true, false)
             .map_err(|error| Error::Pty(format!("failed to initialize terminal event loop: {error}")))?;
         let event_sender = Some(event_loop.channel());
@@ -371,7 +379,7 @@ impl Terminal {
             } else {
                 ReplayStart::Ordinary
             },
-            clear_mark: ClearMark::new(),
+            clear_mark,
             holder,
             kept_through_restart: false,
             rows,

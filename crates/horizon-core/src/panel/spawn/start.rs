@@ -375,7 +375,7 @@ fn attach_restored_holder(
     request: StartRequest,
     title: &str,
     program: String,
-    env: std::collections::HashMap<String, String>,
+    mut env: std::collections::HashMap<String, String>,
     session_binding: Option<AgentSessionBinding>,
     link: panel_holder::Linked,
     cancelled: &AtomicBool,
@@ -387,6 +387,7 @@ fn attach_restored_holder(
     let kind = request.kind;
     let rows = request.rows;
     let cols = request.cols;
+    holder::restore_launch_env(&request.home, &request.local_id, &mut env);
     let spawn_options = build_spawn_options(request, program, Vec::new(), Vec::new(), env);
     let mut start = spawn_prepared_terminal(
         id,

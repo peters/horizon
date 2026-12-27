@@ -1,0 +1,141 @@
+7[r8[?25h[?25l[?2004h[?2031h[?1004h]0;Claude Code[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[12G[39m[49m[1mClaude[19GCode[24G[22m[38;2;168;168;168mv2.1.358[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[12G[38;2;168;168;168mOpus[17G5.6[21G·[23GAPI[27GUsage[33GBilling[39m
+[38;2;215;119;87m ▝▝[7G▝▝[12G[38;2;168;168;168m~/tide-pool[39m
+
+[38;2;215;119;87m▎[3G[39m[1mAuto[8Gmode[13Gis[16Gnow[20GClaude[27GCode's[34Gdefault[42Gpermission[53Gmode.[22m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mAuto[8Gmode[13Glets[18GClaude[25Ghandle[32Gpermission[43Gprompts[51Gautomatically.[66GClaude[73Gchecks[80Geach[85Gtool[90Gcall[95Gfor[39m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mrisky[9Gactions[17Gand[21Gprompt[28Ginjection[38Gbefore[45Gexecuting,[56Gruns[61Gthe[65Gones[70Git[73Gassesses[82Gas[85Glower-risk,[97Gand[39m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mblocks[10Gthe[14Grest.[39m
+[38;2;215;119;87m▎[3G]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes[38;2;168;168;168mhttps://code.claude.com/docs/en/permission-modes[39m]8;;
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[81G[38;2;168;168;168m◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A]0;✳ Claude Code[2D[3B[17C[1A[38;2;168;168;168m (shift+tab to cycle) · ← for agents[39m
+[2C[3A[>0q[?u]7501;?[c[<u[>5u[>4;2m[2D[3B[2C[3Atell[8Gme[11Gnote[16Gone[7m [38C[2B[27m               
+[18C[3A[18D[3B[4A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255mtell me note one[39m                                                                                  [1B[49m[K[1B[38;2;215;119;87m✢[39m [38;2;215;119;87mShimmyin[38;2;235;159;127mg…[38;2;215;119;87m [38;2;168;168;168m(running UserPromptSubmit hook · 0s)[39m[K[2C[1B[K
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;168;168;168m❯ [39m[7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A]0;◐ Claude Code[2D[3B[13C[6A[K
+
+
+
+
+
+[2C[3A]0;◐ Sample[2D[3B[6A[38;2;215;119;87m*[10G[38;2;235;159;127mn[39m
+
+
+
+
+
+[2C[3A[2D[3B[6A[38;2;255;255;255m●[3G[39mHere is note[16Gone.[21GThe[25Gtide[30Gpool[35Gis[38Gcalm.[2B[38;2;215;119;87m*[39m [38;2;235;159;127mShimmying…[38;2;215;119;87m [38;2;168;168;168m(running Stop hook · 0s)[39m[K[1B[K[2B[38;2;168;168;168m❯ [39m[7m [27m[K
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A[2D[3B[6A[38;2;168;168;168m✻[3GCogitated fo[16G 0s · done 10:43[33GAM[39m[K[3B❯ [41C[2B[38;2;168;168;168m← for agents[39m                   
+[2C[3A]0;✳ Sample[2D[3B[2C[3Atell[8Gme[11Gnote[16Gtwo[7m [38C[2B[27m               
+[18C[3A[18D[3B[4A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255mtell me note two[39m                                                                                  [1B[49m[K[1B[38;2;215;119;87m✢[39m [38;2;215;119;87mTop[38;2;235;159;127msy-[38;2;215;119;87mturvying… [38;2;168;168;168m(running UserPromptSubmit hook · 0s)[39m[K[1B[38;2;168;168;168m  ⎿  Tip: Start small, ask Claude for a plan, and check its edits[81G[39m[K
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;168;168;168m❯ [39m[7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A]0;◐ Sample[2D[3B[18C[7A[K
+
+
+
+
+
+
+[2C[3A[2D[3B[7A[38;2;255;255;255m●[3G[39mHere is note two.[21GThe[25Gtide[30Gpool[35Gis[38Gcalm.[1B[K[1B[38;2;215;119;87m✢[3G[38;2;233;154;122mTopsy-turvying…[38;2;215;119;87m [38;2;168;168;168m(running Stop hook · 0s)[1B[39m[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[1B[38;2;168;168;168m❯ [39m[7m [27m[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A[2D[3B[2C[6A[38;2;235;159;127mTopsy-turvying…[42G[38;2;168;168;168m · ↓[47G2 tokens)[39m
+
+
+
+
+
+[2C[3A]0;✳ Sample[2D[3B[6A[38;2;168;168;168m✻[3GCooked for 0s · done 10:43 AM[39m[K[3B❯ [41C[2B[38;2;168;168;168m← for agents[39m                   
+[2C[3A[2D[3B[2C[3A/[7m [2C[2B[27m[38;2;177;185;249m❯ /add-dir                    Add a working directory[81G[39m[K
+[3G[38;2;168;168;168m [5G/auto-mode-setup[33GTeach[39Gauto[44Gmode[49Gabout[55Gyour[60Genvironment[39m
+[3G[38;2;168;168;168m [5G/autocompact[33GSet[37Ghow[41Gfull[46Gthe[50Gcontext[58Ggets[63Gbefore[70Gauto-summarizing[39m
+[3G[38;2;168;168;168m [5G/background[33GSend[38Gthis[43Gsession[51Gto[54Gthe[58Gbackground[69Gand[73Gfree[78Gthe[82Gterminal[39m
+[3G[38;2;168;168;168m [5G/branch[33GCreate[40Ga[42Gbranch[49Gof[52Gthe[56Gcurrent[64Gconversation[77Gat[80Gthis[85Gpoint[39m
+[3G[38;2;168;168;168m [5G/btw[33GAsk[37Ga[39Gside[44Gquestion[53Gwithout[61Ginterrupting[74GClaude[39m
+[3G[38;2;168;168;168m [5G/bug[33GReport[40Ga[42Gbug[46Gor[49Gshare[55Gyour[60Gsession[39m
+[3G[38;2;168;168;168m [5G/cd[33GMove[38Gthis[43Gsession[51Gto[54Ga[56Gnew[60Gworking[68Gdirectory[39m
+[3G[38;2;168;168;168m [5G/changelog[33GView[38Grelease[46Gnotes[39m
+[3G[38;2;168;168;168m [5G/clear[33GStart[39Ga[41Gnew[45Gsession[53Gwith[58Gempty[64Gcontext;[73Gloops[79Gcarry[85Gover,[91Gand[95Gthe…[39m
+[3G[38;2;168;168;168m [5G/color[33GSet[37Gthe[41Gprompt[48Gbar[52Gcolor[58Gfor[62Gthis[67Gsession[39m
+[3G[38;2;168;168;168m [5G/compact[33GFree[38Gup[41Gcontext[49Gby[52Gsummarizing[64Gthe[68Gconversation[81Gso[84Gfar[39m
+[3G[38;2;168;168;168m [5G/config[33GOpen[38Gsettings[39m
+[3G[38;2;168;168;168m [5G/context[33GShow[38Gwhat[43Gfills[49Gthe[53Gcontext[39m
+[5G[38;2;168;168;168m↓[7G65[10Gmore[39m
+[3C[17A[3D[17B[3C[17Ac[7m [5C[2B[27m[38;2;177;185;249m[1mc[8G[22m     [33GMove this session to a new working dire[1mc[22mtory[5C[1B[39m[1mc[22m[38;2;168;168;168mopy           [33G[39m[1mC[22m[38;2;168;168;168mopy the last resp[52Gnse to clipboard (/copy 2 for the one before)[5C[1B[39m[1mc[22m[38;2;168;168;168mlear      [34Gtart a[41Gnew session with[58Gempty [39m[1mc[22m[38;2;168;168;168mont[69Gxt; loops carry over, and the…[5C[1B[39m[1mc[22m[38;2;168;168;168molor     [35Gt the prompt bar [39m[1mc[22m[38;2;168;168;168molor[58Gfor this session[39m[K[5C[1B[1mc[22m[38;2;168;168;168monfig[33GOp[36Gn settings[39m[K[5C[1B[1mc[22m[38;2;168;168;168mompact[33GFree up [39m[1mc[22m[38;2;168;168;168montext by summarizing the conversation so far[5C[1B[39m[1mc[22m[38;2;168;168;168montext[33GShow wh[41Gt fills[49Gt[51Ge [39m[1mc[22m[38;2;168;168;168montext[39m[K[5C[1B[1mc[22m[38;2;168;168;168mhangelog[33GView[38Grelea[45G notes[39m[K[5C[1B[1mc[22m[38;2;168;168;168ml[9Gud[12G-api[33GBuild and d[45Gbug apps that use the [39m[1mC[22m[38;2;168;168;168mlaude API[5C[1B[39m[1mc[22m[38;2;168;168;168mode-review[33GReview th[43G [39m[1mc[22m[38;2;168;168;168murrent diff or a PR for bugs[39m[K[5C[1B[38;2;168;168;168musage[12G([39m[1mc[22m[38;2;168;168;168most)[34Ghow s[40Gssi[44Gn [39m[1mc[22m[38;2;168;168;168most,[52Gplan usage, and act[72Gvity stats[5C[1Bd[8G[39m[1mc[22m[38;2;168;168;168mtor (checkup)[33GHealth-[39m[1mc[22m[38;2;168;168;168mheck your setup and fix issues: ins[77Gallation, unused exte…[5C[1Bresume[13G([39m[1mc[22m[38;2;168;168;168montinue)[33GResume a previous session[5C[1Brewind ([39m[1mc[22m[38;2;168;168;168mheckpoint)[33GRestore earlier[49G[39m[1mc[22m[38;2;168;168;168mode, conversation, or both[6C[1B46[39m
+[4C[17A[4D[17B[4C[17Al[7m [6C[2B[27m[38;2;177;185;249m[1ml[22mear[33GStart a new [46Gession with empty context; l[75Gops carry over, and the[2C[1B[39m                              [38;2;177;185;249mold one stays in /resume[39m[K[6C[1B[1ml[22m[38;2;168;168;168maude-api[33GBuild[40Gnd debug apps that use the [39m[1mCl[22m[38;2;168;168;168maude API[39m[K[5C[1B[38;2;168;168;168mc[8Gde-review[33GR[35Gview the current[52Gdiff or a[62GPR for bugs[39m[K[5C[1B[38;2;168;168;168md[8Gctor[33GHealth-check your setup and fix issues: installation, unused exte…[5C[1Bfewer-permission-prompts[33GP[36G-ap[40Grove safe read-only commands bas[73Gd on your us[86Gge[5C[1Bplugin-authoring[33GWrite a mod: a liv[53Gpa[56Ge, view or behaviour change in [39m[1mCl[22m[38;2;168;168;168maude Code[5C[1Binit     [33GInitialize a[47Gew [39m[1mCL[22m[38;2;168;168;168mAUDE.md file with codebase documentation[5C[1Bmemory    [33GEd[36Gt [39m[1mCL[22m[38;2;168;168;168mAUDE.md file[54Gand memory settings[39m[K[5C[1B[38;2;168;168;168mdeep[13Gsearch[33G[dynamic workflow][52GDeep[57Gresearch harnes[73G — fan-out web searches, …[6C[1Bpdate-c[15Gnfig[33GC[35Gange [41Gettings: hooks,[57Gpermissions, en[74Gronmen[81G variables[5C[1Bsimplify        [33G[39m[1mCl[22m[38;2;168;168;168mean up the[46Gchanged code without changing behavior[39m[K[6C[1B[38;2;168;168;168mun   [13G          [33GLaunch[40Gthis pr[48Gject’[54G app to see your change working[6C[1Bun-skill-generator[33GCreate a skill that knows how [64Go run this project’s app[6C[1B14[39m
+[5C[17A[5D[17B[5C[17Ae[7m [7C[2B[27m[38;2;177;185;249m[1me[5C[2B[22m[38;2;168;168;168mcode-review[33GReview the current diff or a PR for b[71Ggs[39m[K[5C[1B[38;2;168;168;168msimplify   [33G[39m[1mCle[22m[38;2;168;168;168man up the cha[50Gge[53G code without chan[72Ging behavior[92C[1B[39m[K[2C[1B                              [38;2;168;168;168mextensions,[45Gduplicated or bl[62Gated memory files, slow hooks, updat…[5C[1Brun-skill-generator[33GC[35Geate a skill[48Gthat[53Gknows[59Ghow t[65G run th[73Gs project’s app[39m[K[2C[1B[K[2C[1B[K[2C[1B[K[2C[1B[K[2C[1B[K[2C[1B[K[2C[1B[K[4C[1B[K
+[6C[17A[6D[17B[6C[17Aa[7m [8C[2B[27m[38;2;177;185;249m[1ma[5C[2B[39mcl[22m[38;2;168;168;168maud[39m[1me[22m[38;2;168;168;168m-[39m[1ma[22m[38;2;168;168;168mpi [33GBuild and debug apps that use the Cla[71Gde API[5C[1Bchangelog[33GView releas[46Gnotes[39m[K[5C[1B[38;2;168;168;168mc[8Gde-[12Geview[33GR[35Gview t[43G current diff[57Gor a PR[65Gfor bugs[39m[K[2C[1B[38;2;168;168;168m  /simplify                   [39m[1mClea[38G[22m[38;2;168;168;168m up the changed code[59Gwithout[67Gchanging b[78Ghavior[39m[K[5C[1B[38;2;168;168;168mdoctor             [33GHeal[38Gh-check your setup and fix issues: installa[82Gion, unused[32C[1Bextensions, duplicated or bloated memory files, slow hooks, updat…[2C[1B  /run-skill-generator        Create a skill that knows how to run this project’s app[39m
+
+
+
+
+
+
+[7C[17A[7D[17B[2C[17A[38;2;177;185;249m/clear[39m[7m [9C[2B[27m[38;2;177;185;249m[1mr[2C[2B[22m[39m[K[2C[1B[K[2C[1B[K[2C[1B[K[2C[1B[K[32C[1B[K[2C[1B[K
+
+
+
+
+
+
+[8C[17A]0;◐ Sample[8D[17B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[1A[10A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255m/clear[39m                                                                                            [1B[49m[K[1B[38;2;215;119;87m✽[39m [38;2;215;119;87mWhisking… [38;2;168;168;168m(running SessionEnd hook · 0s)[39m[K[1B[38;2;168;168;168m  ⎿  Tip: Use plan mode to prepare for a complex request before making changes · shift+tab to cycle [5C[1Bto plan mode[33G[39m[K[2B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[1B[38;2;168;168;168m❯ [39m[7m [1B[27m[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;255;193;7m⏵⏵ auto mode on[38;2;168;168;168m (shift+tab to cycle) · esc to interrupt · ← for agents[81G◐ medium · /effort[1B[39m[K[1B[K[1B[K[1B[K[1B[K[1B[K[1B[K[1B[K[7A[2C[3A]2;HORIZON_CLEAR:test]0;◐ Claude Code]0;✳ Claude Code[2D[3B[H[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[H[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[12G[39m[49m[1mClaude[19GCode[24G[22m[38;2;168;168;168mv2.1.358[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[12G[38;2;168;168;168mOpus[17G5.6[21G·[23GAPI[27GUsage[33GBilling[39m
+[38;2;215;119;87m ▝▝[7G▝▝[12G[38;2;168;168;168m~/tide-pool[39m
+
+[38;2;215;119;87m▎[3G[39m[1mAuto[8Gmode[13Gis[16Gnow[20GClaude[27GCode's[34Gdefault[42Gpermission[53Gmode.[22m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mAuto[8Gmode[13Glets[18GClaude[25Ghandle[32Gpermission[43Gprompts[51Gautomatically.[66GClaude[73Gchecks[80Geach[85Gtool[90Gcall[95Gfor[39m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mrisky[9Gactions[17Gand[21Gprompt[28Ginjection[38Gbefore[45Gexecuting,[56Gruns[61Gthe[65Gones[70Git[73Gassesses[82Gas[85Glower-risk,[97Gand[39m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mblocks[10Gthe[14Grest.[39m
+[38;2;215;119;87m▎[3G]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes[38;2;168;168;168mhttps://code.claude.com/docs/en/permission-modes[39m]8;;
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42G←[44Gfor[48Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A[2D[3B[2C[3Atell[8Gme[11Gnote[16Gthree[7m [38C[2B[27m               
+[20C[3A[20D[3B[4A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255mtell me note three[39m                                                                                [1B[49m[K[1B[38;2;215;119;87m✽[39m [38;2;215;119;87mUnravel[38;2;235;159;127ming[38;2;215;119;87m… [39m[K[1B[38;2;168;168;168m  ⎿  Tip: Use /memory to view and manage Claude memory[81G[39m[K
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;168;168;168m❯ [39m[7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A]0;◐ Claude Code[2D[3B[14C[7A[38;2;168;168;168m(running UserPromptSubmit hook · 0s)[39m
+
+
+
+
+
+
+[2C[3A[2D[3B[8C[7A[38;2;235;159;127ml[12G[38;2;215;119;87mg[15G[39m[K
+
+
+
+
+
+
+[2C[3A]0;◐ Sample[2D[3B[7A[38;2;255;255;255m●[3G[39mHere is note[16Gthree.[23GThe[27Gtide[32Gpool[37Gis[40Gcalm.[1B[K[1B[38;2;215;119;87m✽[3G[38;2;223;134;102mUnraveling…[38;2;215;119;87m [1B[39m[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[1B[38;2;168;168;168m❯ [39m[7m [27m[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A[2D[3B[14C[6A[38;2;168;168;168m(running Stop hook · 0s)[39m
+
+
+
+
+
+[2C[3A[2D[3B[6A[38;2;168;168;168m✻[3GWorked for 0s · do[22Ge[24G10:43 AM[39m[K[3B❯ [41C[2B[38;2;168;168;168m← for agents[39m                   
+[2C[3A]0;✳ Sample[2D[3B[80C[1A[K
+[2C[3A[2D[3B[38C[1A[K
+[2C[3A[2D[3B[?1004l[>4m[<u[?2031l[?2004l(B[0m[?1016l[?1006l[?1003l[?1002l[?1000l[?7h[?25h7[r8]0;
+Resume this session with:
+claude --resume 00000000-0000-4000-8000-000000000000

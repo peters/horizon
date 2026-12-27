@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::agent_work::{WORK_KIND_ENV, WORK_OWNER_ENV, WorkStore};
 use crate::panel_holder::{self, HolderError, Launch};
 use crate::ssh::SshConnection;
 use crate::terminal::Terminal;
@@ -16,7 +17,7 @@ use crate::{
 
 use super::super::start::StartRequest;
 use super::super::terminal::{apply_panel_start, waiting_terminal_panel};
-use super::{CLEAR_BOUND, started_within};
+use super::{CLEAR_BOUND, restore_launch_env, started_within};
 
 /// The marker that the stand-in program of these tests prints.
 const MARKER: &str = "held marker";
@@ -248,6 +249,72 @@ fn a_local_agent_panel_starts_a_holder_and_reattaches_with_the_same_pid() {
     wait_until("the holder to exit after explicit close", || {
         matches!(panel_holder::probe(&home, "kept-reattach"), Ok(None))
     });
+}
+
+/// The program of a holder prints the launch owner that it got from the Horizon before. So its clears keep the rows in
+/// view only when the Horizon that attaches finds that owner again.
+#[test]
+fn a_reattached_claude_code_panel_keeps_the_rows_of_each_clear() {
+    let (_folder, home) = temp_home();
+    let mut kept = stand_in("kept-clear");
+    kept.env = HashMap::from([(WORK_OWNER_ENV.to_owned(), "first-launch".to_owned())]);
+    kept.args[1] = format!(
+        "clear() {{ printf '\\033]2;HORIZON_CLEAR:%s\\007\\033[H\\033[J' \"${WORK_OWNER_ENV}\"; }}; \
+         echo one; clear; echo two; read line; clear; echo three; exec cat"
+    );
+    panel_holder::serve_on_a_thread(&home, &kept).expect("the holder of a program from before");
+    WorkStore::new(home.root())
+        .register_owner("kept-clear", PanelKind::Claude, "first-launch", None, home.root())
+        .expect("the launch of the program");
+
+    let options = panel_options(PanelKind::Claude, "kept-clear", true);
+    let mut restored = start_panel(&home, options, "kept-clear", true);
+    let rows = |panel: &Panel| {
+        let (mut rows, _) = panel.terminal().expect("a terminal").full_text_lines(100);
+        rows.retain(|row| !row.is_empty());
+        rows
+    };
+
+    let _ = wait_for_text(&mut restored, "two");
+    assert_eq!(rows(&restored), ["one", "Conversation cleared", "two"], "saved output");
+
+    if let Some(terminal) = restored.terminal() {
+        terminal.sync_handle().write_input(b"go\n");
+    }
+    let _ = wait_for_text(&mut restored, "three");
+    assert_eq!(
+        rows(&restored)[2..],
+        ["two", "go", "Conversation cleared", "three"],
+        "live output"
+    );
+
+    if let Some(terminal) = restored.terminal_mut() {
+        terminal.close_holder();
+    }
+}
+
+#[test]
+fn only_a_reattached_claude_code_panel_gets_the_launch_of_its_program() {
+    let (_folder, home) = temp_home();
+    let store = WorkStore::new(home.root());
+    for (panel, kind) in [("claude", PanelKind::Claude), ("codex", PanelKind::Codex)] {
+        store
+            .register_owner(panel, kind, "0f-owner", None, home.root())
+            .expect("a launch");
+    }
+    let launch_of = |panel| {
+        let mut env = HashMap::new();
+        restore_launch_env(&home, panel, &mut env);
+        env
+    };
+
+    let owner = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    assert_eq!(
+        launch_of("claude"),
+        HashMap::from([owner(WORK_KIND_ENV, "claude"), owner(WORK_OWNER_ENV, "0f-owner")])
+    );
+    assert_eq!(launch_of("codex"), HashMap::new());
+    assert_eq!(launch_of("no-record"), HashMap::new());
 }
 
 #[test]
