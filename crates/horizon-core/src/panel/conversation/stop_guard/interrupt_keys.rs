@@ -70,6 +70,7 @@ pub fn classify_interrupt_like_action(outgoing: OutgoingPanelAction<'_>) -> Opti
             | ComposerAction::SwitchToTerminal
             | ComposerAction::OpenModelPicker
             | ComposerAction::SelectModel { .. }
+            | ComposerAction::ClearContext
             | ComposerAction::SubmitQuestion
             | ComposerAction::SkipQuestion
             | ComposerAction::SwitchQuestionTab { .. } => None,

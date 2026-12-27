@@ -8,6 +8,8 @@
 //!   - `/help`, `/status`: Claude Code public documentation (`https://code.claude.com/docs/en/slash-commands`).
 //!   - `/model`, `/effort`: Claude Code public documentation and `horizon-core::sync::agent_model_switch`.
 //!   - `/rc`: recorded in real Claude Code fixtures `c17-input-draft.txt` and `c17-notices.txt`.
+//!   - `/clear`: Claude Code public documentation, and its rows in the tests of the reader. Only
+//!     [`clear_command_for_agent`] gives it, so the popup list does not offer it.
 //! - `Codex`:
 //!   - `/model`: `OpenAI` Codex CLI public documentation (`https://developers.openai.com/codex/cli/slash-commands`)
 //!     and `horizon-core::sync::agent_model_switch`.
@@ -152,9 +154,40 @@ pub fn is_slash_command(text: &str) -> bool {
         .is_some_and(|name| !name.is_empty() && !name.contains('/'))
 }
 
+/// The command that makes an agent of `kind` forget its conversation (CONV-335).
+///
+/// `None` means that no recording of the real program proves the command yet, so Horizon offers no **Clear context**.
+#[must_use]
+pub const fn clear_command_for_agent(kind: AgentKind) -> Option<&'static str> {
+    match kind {
+        AgentKind::Claude => Some("/clear"),
+        AgentKind::Codex
+        | AgentKind::Agy
+        | AgentKind::OpenCode
+        | AgentKind::KiloCode
+        | AgentKind::Pi
+        | AgentKind::Grok => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_agent_with_a_proved_command_can_clear_its_context() {
+        assert_eq!(clear_command_for_agent(AgentKind::Claude), Some("/clear"));
+        for kind in [
+            AgentKind::Codex,
+            AgentKind::Agy,
+            AgentKind::OpenCode,
+            AgentKind::KiloCode,
+            AgentKind::Pi,
+            AgentKind::Grok,
+        ] {
+            assert_eq!(clear_command_for_agent(kind), None, "{kind:?}");
+        }
+    }
 
     #[test]
     fn filter_matches_prefixes_and_hides_for_kinds_without_recorded_commands() {

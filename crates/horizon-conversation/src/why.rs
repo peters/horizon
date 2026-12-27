@@ -1036,11 +1036,12 @@ mod tests {
             person_block(5, "/effort high"),
             person_block(6, "/status"),
             person_block(7, "/compact"),
-            person_block(8, "/help"),
+            person_block(8, "/clear"),
             person_block(9, "   "),
             person_block(10, "/home/demo/tide-pool"),
             person_block(11, "/review check the error handling"),
             person_block(12, "/clear\nstart over with tests"),
+            person_block(13, "/help"),
         ]);
         let summary = derive_why_summary(&doc, false);
         let texts: Vec<&str> = summary.asks.iter().map(|a| a.text.as_str()).collect();
