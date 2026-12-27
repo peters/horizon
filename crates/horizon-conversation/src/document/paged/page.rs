@@ -9,7 +9,7 @@ use crate::reader::{
     read_with_stability_for_older_page,
 };
 
-use super::{CONVERSATION_CLEARED_LABEL, LineRange, MAX_HISTORY_PAGE_LINES, PageWindowEntry};
+use super::{LineRange, MAX_HISTORY_PAGE_LINES, PageWindowEntry};
 use crate::document::{SentFilesByBlock, build_from_raw_with_kind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,10 +57,6 @@ impl HistoryPage {
     #[must_use]
     pub const fn has_clear_divider(&self) -> bool {
         self.clear_divider_line.is_some()
-    }
-
-    pub(crate) const fn clear_divider_line(&self) -> Option<u64> {
-        self.clear_divider_line
     }
 
     /// Whether an older page's trailing boundary sentinel parsed cleanly as a
@@ -381,7 +377,7 @@ fn find_clear_divider_line(blocks: &[Block]) -> Option<u64> {
     blocks
         .iter()
         .rev()
-        .find(|block| matches!(&block.body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL))
+        .find(|block| block.is_clear_divider())
         .map(|block| block.id.line())
 }
 

@@ -471,7 +471,7 @@ fn synthetic_claude_redraw_split_across_chunks_and_after_middle_reuse() {
 
 #[test]
 fn synthetic_claude_clear_and_compact_in_tail_match_full_build() {
-    // 1. `/clear` after a redrawn banner wipes earlier turns.
+    // 1. `/clear` after a redrawn banner keeps the earlier turns above its divider.
     let mut clear_raw = Vec::new();
     for t in 0..8usize {
         clear_raw.extend(claude_turn_lines(
