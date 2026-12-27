@@ -121,6 +121,27 @@ pub(super) fn should_debounce_pty_resize(pty_resized: bool, mode: TermMode) -> b
     pty_resized && !mode.contains(TermMode::ALT_SCREEN)
 }
 
+/// The time that the program gets to draw at a size before the grid gets lower again.
+const PTY_DRAW_TIME: std::time::Duration = std::time::Duration::from_millis(40);
+
+/// A lower size that the grid gets when [`PTY_DRAW_TIME`] is over.
+#[derive(Clone, Copy)]
+struct WaitingSize {
+    size: WindowSize,
+    immediate: bool,
+}
+
+/// The sizes that the program got, and those that wait.
+#[derive(Default)]
+pub(super) struct PtyResizes {
+    /// The time of the first change of the grid that the program does not know yet.
+    pending: Option<std::time::Instant>,
+    /// The time when the program got its last size.
+    pub(super) last: Option<std::time::Instant>,
+    pub(super) count: u64,
+    waiting: Option<WaitingSize>,
+}
+
 impl Terminal {
     pub fn resize(&mut self, rows: u16, cols: u16, cell_width: u16, cell_height: u16) {
         self.resize_with_policy(rows, cols, cell_width, cell_height, false);
@@ -141,9 +162,23 @@ impl Terminal {
         let cell_height = cell_height.max(1);
         let mode = self.mode();
 
+        // The next picture asks for the same size again, but not at once.
+        let waiting = self.pty_resizes.waiting.take();
+        let immediate = immediate || waiting.is_some_and(|waiting| waiting.immediate);
+        if self.lower_grid_must_wait(rows) {
+            let size = WindowSize {
+                num_lines: rows,
+                num_cols: cols,
+                cell_width,
+                cell_height,
+            };
+            self.pty_resizes.waiting = Some(WaitingSize { size, immediate });
+            return;
+        }
+
         if rows == self.rows && cols == self.cols && cell_width == self.cell_width && cell_height == self.cell_height {
             if immediate {
-                if self.pending_pty_resize.is_some() || !self.pty_resized {
+                if self.pty_resizes.pending.is_some() || self.pty_resizes.last.is_none() {
                     self.send_pty_resize();
                 }
             } else {
@@ -162,7 +197,7 @@ impl Terminal {
         self.resize_grid_locked(old_cols, self.rows, self.cols);
         self.output_wake.bump_generation();
 
-        if immediate || !should_debounce_pty_resize(self.pty_resized, mode) {
+        if immediate || !should_debounce_pty_resize(self.pty_resizes.last.is_some(), mode) {
             self.send_pty_resize();
             return;
         }
@@ -170,13 +205,13 @@ impl Terminal {
         // Keep the first deferred resize request timestamp so repeated
         // drag-resize events still flush through to the child process at a
         // bounded cadence instead of being postponed indefinitely.
-        queue_debounced_pty_resize(&mut self.pending_pty_resize, std::time::Instant::now());
+        queue_debounced_pty_resize(&mut self.pty_resizes.pending, std::time::Instant::now());
     }
 
     pub(super) fn flush_pending_pty_resize(&mut self) {
         const PTY_RESIZE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(80);
 
-        let Some(requested_at) = self.pending_pty_resize else {
+        let Some(requested_at) = self.pty_resizes.pending else {
             return;
         };
         if requested_at.elapsed() < PTY_RESIZE_DEBOUNCE {
@@ -185,10 +220,36 @@ impl Terminal {
         self.send_pty_resize();
     }
 
+    /// Whether a lower size waits, and the grid keeps its size until then.
+    #[must_use]
+    pub const fn lower_grid_waits(&self) -> bool {
+        self.pty_resizes.waiting.is_some()
+    }
+
+    /// The program draws a frame for each size that it gets. In a grid that is lower than the frame, the frame moves
+    /// rows into the history that `lower` has put there already, and they are there two times.
+    fn lower_grid_must_wait(&self, rows: u16) -> bool {
+        rows < self.rows
+            && self.pty_resizes.last.is_some_and(|at| at.elapsed() < PTY_DRAW_TIME)
+            && super::lower::moves_rows(&*self.term.lock(), usize::from(rows))
+    }
+
+    pub(super) fn apply_waiting_size(&mut self) {
+        if let Some(WaitingSize { size, immediate }) = self.pty_resizes.waiting.take() {
+            self.resize_with_policy(
+                size.num_lines,
+                size.num_cols,
+                size.cell_width,
+                size.cell_height,
+                immediate,
+            );
+        }
+    }
+
     fn send_pty_resize(&mut self) {
-        self.pending_pty_resize = None;
-        self.pty_resized = true;
-        self.pty_resize_count = self.pty_resize_count.saturating_add(1);
+        self.pty_resizes.pending = None;
+        self.pty_resizes.last = Some(std::time::Instant::now());
+        self.pty_resizes.count = self.pty_resizes.count.saturating_add(1);
         let Some(sender) = &self.event_sender else { return };
         let _ = sender
             .send(Msg::Resize(self.window_size()))

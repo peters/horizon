@@ -39,9 +39,9 @@ fn budget_id(ctx: &Context) -> Id {
     Id::unique(("terminal_resize_budget", ctx.viewport_id()))
 }
 
-/// Runs `resize` when this frame still has resize budget and returns `true`.
-/// Otherwise it asks for another frame and returns `false`.
-pub(super) fn resize_within_frame_budget(ctx: &Context, resize: impl FnOnce()) -> bool {
+/// Runs `resize` when this frame still has resize budget, and returns whether
+/// the grid has its new size. If not, it asks for another frame.
+pub(super) fn resize_within_frame_budget(ctx: &Context, resize: impl FnOnce() -> bool) -> bool {
     let id = budget_id(ctx);
     let pass = ctx.cumulative_pass_nr();
     let budget = ctx.data(|data| data.get_temp::<FrameResizeBudget>(id).unwrap_or_default());
@@ -50,10 +50,13 @@ pub(super) fn resize_within_frame_budget(ctx: &Context, resize: impl FnOnce()) -
         return false;
     }
     let started = Instant::now();
-    resize();
+    let resized = resize();
     let budget = budget.record(pass, started.elapsed());
     ctx.data_mut(|data| data.insert_temp(id, budget));
-    true
+    if !resized {
+        ctx.request_repaint();
+    }
+    resized
 }
 
 /// Leaves no budget for another resize in this pass.
@@ -105,6 +108,7 @@ mod tests {
                     let _ = resize_within_frame_budget(ctx, || {
                         ran.push(panel);
                         std::thread::sleep(Duration::from_millis(10));
+                        true
                     });
                 }
             })
@@ -112,9 +116,31 @@ mod tests {
         assert_eq!(ran, vec![0], "one slow resize spends the frame");
         let _ = ctx
             .run_ui(egui::RawInput::default(), |ui| {
-                assert!(resize_within_frame_budget(ui.ctx(), || ran.push(1)));
+                assert!(resize_within_frame_budget(ui.ctx(), || {
+                    ran.push(1);
+                    true
+                }));
             })
             .discard_textures();
         assert_eq!(ran, vec![0, 1]);
+    }
+
+    #[test]
+    fn a_grid_that_must_wait_asks_for_another_frame() {
+        use crate::test_egui::DiscardTextures;
+
+        for waits in [false, true] {
+            let ctx = Context::default();
+            for _ in 0..3 {
+                let _ = ctx.run_ui(egui::RawInput::default(), |_| {}).discard_textures();
+            }
+            assert!(!ctx.has_requested_repaint());
+            let _ = ctx
+                .run_ui(egui::RawInput::default(), |ui| {
+                    assert_eq!(resize_within_frame_budget(ui.ctx(), || !waits), !waits);
+                })
+                .discard_textures();
+            assert_eq!(ctx.has_requested_repaint(), waits);
+        }
     }
 }

@@ -4792,11 +4792,14 @@ board for the run before and the run after.
   2. In an isolated test panel, start Claude Code in the Terminal view. Ask it to
      write a list of the numbers 1 to 60, with one number in each row.
      Result: the end of the list and the field are visible.
-  3. Make the panel two or three rows lower. Wait until the program draws its
-     field again. Scroll up through the full answer.
+  3. Hold the lower edge of the panel. Move it two or three rows up in less than
+     one second. Wait until the program draws its field again. Scroll up through
+     the full answer.
      Result: each number is there one time.
-  4. Scroll down. Make the panel higher again, and then lower again. Scroll up.
-     Result: each number is there one time.
+  4. Scroll down. Move the edge down again, and then up again. Do this three times,
+     also with 10 rows. Scroll up.
+     Result: each number is there one time. During the drag, the text can be a
+     little smaller for a moment.
   5. Change to the Conversation view.
      Result: the answer shows each number one time.
   6. Change to the Terminal view and back three times. Scroll through the answer

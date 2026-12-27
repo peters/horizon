@@ -34,6 +34,26 @@ The rows that are lost are not only rows of an answer. They are the rows at the 
 of the screen, thus also a message of the person. A drag gives the terminal each
 size on its way, and the program gets a size only when 80 ms have passed.
 
+A slow drag gives the program one size at a time. In a fast drag the panel can have
+the next size before the program has drawn a frame for the last one. The frame
+then has more rows than the terminal. It moves rows into the history that this
+decision has put there already, and they are there two times. In a drag in a
+Horizon panel, the program got 39, 38 and 37 rows with 0.09 to 0.11 seconds
+between them, and it drew each frame 4 to 8 ms after its size. One row was doubled
+each time that the panel went from 39 to 37 rows. No row was lost.
+
+The next table has three drags with an answer of 60 rows, in the order in which
+Horizon gives the sizes. The drags had 8, 30 or 95 ms for each row and 16, 33 or
+100 ms for each picture. The numbers are the smallest and the largest result.
+
+| Drag, three times | This decision without the wait | With the wait |
+| --- | --- | --- |
+| 39 to 37 rows and back | 0 lost, 0 to 1 doubled | 0 lost, 0 doubled |
+| 39 to 28 rows and back | 0 lost, 1 to 10 doubled | 0 lost, 0 doubled |
+| 39 rows of 120 columns to 28 of 111, and back | 0 lost, 5 to 10 doubled | 0 lost, 1 to 5 doubled |
+
+In the same drags, the library alone lost up to 29 rows and doubled up to 9.
+
 Codex 0.180.0 draws its history again at each new size. It loses and doubles no
 row, with and without this decision.
 
@@ -58,15 +78,29 @@ terminals of 24 and 36 rows.
   the history too. These rows count. If the wraps move enough rows, the library
   alone does the change. If not, the terminal gets narrower first, and then only
   the other rows move.
+- The program gets 40 ms to draw after each size that it gets. In this time the
+  terminal does not get lower when that change moves rows into the history by this
+  rule. Horizon keeps the newest size and uses it when the time is over. A higher
+  size and all other changes do not wait.
+- The wait does not stop a thread. The panel asks for one more picture and shows
+  the text at the size that it has, a little smaller, until then.
 - The rule does not know the program. The cursor, the saved cursor, the selection,
   the marks and the view of a person who scrolled up stay on their rows.
 
 Reason: a lost row is worse than a doubled row, because the person cannot get it
 back. The rule uses only the screen, so it also holds for a shell that shows a
-list below its cursor, and for a later program.
+list below its cursor, and for a later program. The wait has a limit in time,
+because Horizon cannot see when a frame is complete, and a program can be busy.
+
+This is not the lockstep resize of
+[Claude panel rendering](claude-panel-rendering.md). That one held the terminal
+back before each size went to the program. Here the terminal waits only after it,
+and only before it gets lower.
 
 Limits:
 
+- When the program draws its frame more than 40 ms after its size, a drag can
+  still double rows. It loses no row.
 - When a menu closes at the new size, the program draws rows of the answer that
   are in the history already. These rows are there two times, also in the
   Conversation view. No row is lost.
@@ -75,8 +109,8 @@ Limits:
 - When the terminal gets lower and much narrower, one or two rows of an answer
   with short lines can be there two times. From 30 rows of 120 columns to 24 rows
   of 90, the library alone loses one row at each change in place of this.
-  A fast drag from 120 to 111 columns that also makes the terminal three rows
-  lower doubled three rows. The library alone doubled two.
+  A fast drag of the corner that also makes the terminal narrower can double rows
+  too, as in the table.
 - When a list stands below the cursor of a shell and the terminal gets much
   narrower too, a row of the list can still be lost. The library alone loses three.
 - A size change without a change of the height is not part of this decision.
@@ -93,7 +127,8 @@ Limits:
 
 ## Verification
 
-Run `cargo nextest run -p horizon-core -- terminal::lower`.
+Run `cargo nextest run -p horizon-core -- terminal::lower` and
+`cargo nextest run -p horizon-ui -- resize_budget`.
 
 | Check | Expected result | Test |
 | --- | --- | --- |
@@ -102,6 +137,11 @@ Run `cargo nextest run -p horizon-core -- terminal::lower`.
 | Real output while a person drags the panel | Each row stays, also the message of the person. | `a_real_drag_keeps_each_row_and_the_message_of_the_person` |
 | The fault is in this recording | The library alone loses the message. | `the_library_alone_loses_the_message_in_a_real_drag` |
 | Drag of the panel, with a drawing at each size or only at the end | Each row stays, and the Conversation view shows the message one time. | `a_drag_of_the_panel_keeps_a_message_of_the_person`, `the_library_alone_loses_the_message_when_the_panel_gets_lower` |
+| Real output while a person drags the panel fast | No row is lost or doubled. | `a_real_fast_drag_loses_and_doubles_no_row` |
+| The fault is in this recording | Without the wait, each drag doubles one row. | `a_frame_that_is_higher_than_the_grid_doubles_a_row_of_a_real_drag` |
+| Wait before the terminal gets lower | The terminal keeps its size, and then gets the newest one. The size at the end of a drag still goes to the program at once. | `a_lower_grid_waits_and_then_gets_its_size`, `only_the_newest_size_counts`, `a_size_that_waited_goes_to_the_program_as_it_was_asked` |
+| Higher, narrower only, no text below the cursor, alternate screen | The change does not wait. | `no_other_size_waits` |
+| Panel that waits | It asks for one more picture. | `a_grid_that_must_wait_asks_for_another_frame` |
 | Lower and higher, short and long answers | No row is lost or doubled. | `a_lower_terminal_loses_and_doubles_no_row_of_an_answer` |
 | Lower and narrower | No row is lost, and no more rows are doubled than the library loses or doubles. | `a_lower_and_narrower_terminal_loses_no_row_and_doubles_no_more_than_the_library` |
 | Lower and wider | No row is lost. | `a_lower_and_wider_terminal_loses_no_row` |

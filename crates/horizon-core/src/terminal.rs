@@ -48,6 +48,7 @@ pub(crate) use self::mirror::{MirrorStateStamp, MirrorUpdate, MirrorUpdateOutcom
 pub(crate) use self::prompt_look::{PromptLook, PromptScreen};
 pub(crate) use self::replay::ReplayStart;
 use self::replay::{ReplayRestoreState, drain_replay_events};
+use self::resize::PtyResizes;
 pub use self::resize::{
     CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, PtySizePolicy, TerminalGridSize, resolve_pty_grid_size,
 };
@@ -266,9 +267,7 @@ pub struct Terminal {
     title: RuntimeTitle,
     pending_clipboard: PendingClipboard,
     line_marks: std::sync::Mutex<LineMarks>,
-    pending_pty_resize: Option<std::time::Instant>,
-    pty_resized: bool,
-    pty_resize_count: u64,
+    pty_resizes: Box<PtyResizes>,
     child_exited: bool,
     child_exit_status: Option<std::process::ExitStatus>,
     answered_query: bool,
@@ -290,7 +289,7 @@ impl Terminal {
     /// Number of `Msg::Resize` updates dispatched to the underlying PTY.
     #[must_use]
     pub const fn pty_resize_count(&self) -> u64 {
-        self.pty_resize_count
+        self.pty_resizes.count
     }
 
     pub(crate) fn with_term_lock<R>(&self, f: impl FnOnce(&Term<TerminalEventProxy>) -> R) -> R {
