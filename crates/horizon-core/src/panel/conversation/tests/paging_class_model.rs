@@ -20,17 +20,8 @@ use super::{feed_lines, make_mirror_terminal};
 use crate::panel::{PanelId, PanelKind};
 use crate::terminal::Terminal;
 
-const CONVERSATION_CLEARED_LABEL: &str = "Conversation cleared";
 const SEQUENCE_COUNT: usize = 2_400;
 const OPS_PER_SEQUENCE: usize = 14;
-
-fn find_clear_line(doc: &ConversationDocument) -> Option<u64> {
-    doc.blocks
-        .iter()
-        .rev()
-        .find(|b| matches!(&b.body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL))
-        .map(|b| b.id.line())
-}
 
 struct ModelRng(u64);
 
@@ -130,7 +121,6 @@ fn feed_compact_clear(terminal: &Terminal, kind: AgentKind) {
 struct PageSetSig {
     older_ranges: Vec<LineRange>,
     merged_prefix_oldest: Option<u64>,
-    clear_line: Option<u64>,
 }
 
 struct ClassModelOracle {
@@ -160,9 +150,15 @@ impl ClassModelOracle {
         }
     }
 
-    fn record_submitted_snap(&mut self, seq: u64, terminal: &Terminal) {
-        let lines = extract_full_terminal_lines_oracle(terminal, 0).lines;
-        self.snaps_by_seq.insert(seq, lines);
+    fn record_submitted_snap(&mut self, source: &ConversationSource, terminal: &Terminal) {
+        let mut lines = extract_full_terminal_lines_oracle(terminal, 0).lines;
+        // The source knows that rows above the first retained row are gone.
+        if source.has_dropped_rows()
+            && let Some(first) = lines.first_mut()
+        {
+            first.mark_preceded();
+        }
+        self.snaps_by_seq.insert(source.next_request_seq(), lines);
     }
 
     fn full_one_shot(&mut self, applied_seq: u64, live_end: u64) -> Option<&ConversationDocument> {
@@ -238,7 +234,6 @@ impl ClassModelOracle {
         let full_base = live_end - full_len as u64;
         assert!(oldest >= full_base, "{label}: oldest {oldest} < full_base {full_base}");
 
-        let view_clear = find_clear_line(&view.document);
         let full_doc = self.full_one_shot(applied_seq, live_end).cloned();
 
         self.check_one_shot_and_gap_parity(
@@ -246,7 +241,6 @@ impl ClassModelOracle {
             applied_seq,
             full_base,
             &ranges,
-            view_clear,
             &view.document,
             full_doc.as_ref(),
         );
@@ -257,11 +251,10 @@ impl ClassModelOracle {
             worker,
             full_base,
             &ranges,
-            view_clear,
             &view.document,
             full_doc.as_ref(),
         );
-        self.check_generation_bump(label, source, key, &ranges, view_clear, &view.document);
+        self.check_generation_bump(label, source, key, &ranges, &view.document);
     }
 
     fn check_view_integrity(&mut self, label: &str, key: HistoryViewKey, doc: &ConversationDocument) {
@@ -314,7 +307,6 @@ impl ClassModelOracle {
         applied_seq: u64,
         full_base: u64,
         ranges: &[LineRange],
-        view_clear: Option<u64>,
         doc: &ConversationDocument,
         full_doc: Option<&ConversationDocument>,
     ) {
@@ -341,12 +333,11 @@ impl ClassModelOracle {
             assert_eq!(doc.agent_sent_files, expected.agent_sent_files);
         } else if let Some(full) = full_doc {
             // Oracle (1) direction B for gapped views: every loaded range above
-            // the clear divider holds its Person turns in history_view().
-            let min_clear = view_clear.unwrap_or(0);
+            // and below a clear line holds its Person turns in history_view().
             for r in ranges {
                 for block in &full.blocks {
                     let line = block.id.line();
-                    if r.contains_line(line) && line >= min_clear && matches!(block.body, BlockBody::Person(_)) {
+                    if r.contains_line(line) && matches!(block.body, BlockBody::Person(_)) {
                         assert!(
                             doc.blocks.iter().any(|b| b.id.line() == line),
                             "{label}: Oracle (1) Person block at line {line} in {r:?} missing from gapped view"
@@ -363,7 +354,6 @@ impl ClassModelOracle {
         source: &ConversationSource,
         key: HistoryViewKey,
         ranges: &[LineRange],
-        view_clear: Option<u64>,
         doc: &Arc<ConversationDocument>,
     ) {
         let older_count = source.older_page_count();
@@ -374,12 +364,10 @@ impl ClassModelOracle {
         let cur_set = PageSetSig {
             older_ranges,
             merged_prefix_oldest,
-            clear_line: view_clear,
         };
         if let Some(prev_set) = &self.prev_page_set {
             let set_changed = prev_set.older_ranges != cur_set.older_ranges
-                || prev_set.merged_prefix_oldest != cur_set.merged_prefix_oldest
-                || (prev_set.clear_line != cur_set.clear_line && cur_set.clear_line.is_some());
+                || prev_set.merged_prefix_oldest != cur_set.merged_prefix_oldest;
             if set_changed {
                 assert!(
                     key.history_generation > self.prev_gen,
@@ -416,23 +404,13 @@ fn check_request_containing_and_top_reached(
     worker: &ConversationWorker,
     full_base: u64,
     ranges: &[LineRange],
-    view_clear: Option<u64>,
     doc: &ConversationDocument,
     full_doc: Option<&ConversationDocument>,
 ) {
     let oldest = ranges[0].start_line;
 
-    // Oracle (2): pre-clear lines are never AlreadyLoaded; every loaded line
-    // at or above the clear divider returns AlreadyLoaded and its block is present.
-    if let Some(clear_line) = view_clear
-        && clear_line > full_base
-    {
-        assert_ne!(
-            source.request_page_containing(clear_line - 1, terminal, worker),
-            PageRequestStatus::AlreadyLoaded,
-            "{label}: Oracle (2) pre-clear line returned AlreadyLoaded"
-        );
-    }
+    // Oracle (2): every loaded line, above and below a clear line, returns
+    // AlreadyLoaded and its block is present.
     let mut probe_lines = Vec::with_capacity(ranges.len() * 2 + 16);
     for r in ranges {
         if !r.is_empty() {
@@ -450,32 +428,12 @@ fn check_request_containing_and_top_reached(
     }
     probe_lines.sort_unstable();
     probe_lines.dedup();
-    let effective_clear = view_clear.or_else(|| full_doc.and_then(find_clear_line));
     for line in probe_lines {
-        if view_clear.is_some_and(|c| line < c) {
-            assert_ne!(
-                source.request_page_containing(line, terminal, worker),
-                PageRequestStatus::AlreadyLoaded,
-                "{label}: Oracle (2) pre-clear line {line} returned AlreadyLoaded"
-            );
-            continue;
-        }
         let got = source.request_page_containing(line, terminal, worker);
-        if effective_clear.is_some_and(|c| line < c) {
-            // Line sits before an already-observed `/clear` whose banner has
-            // not yet been paged in: `NotLoaded` is valid; if `AlreadyLoaded`
-            // is returned (clear floor not yet observed), `line` must still be
-            // inside `ranges`.
-            assert!(
-                matches!(got, PageRequestStatus::NotLoaded | PageRequestStatus::AlreadyLoaded),
-                "{label}: Oracle (2) pre-clear line {line} returned unexpected {got:?}"
-            );
-            continue;
-        }
         assert_eq!(
             got,
             PageRequestStatus::AlreadyLoaded,
-            "{label}: Oracle (2) loaded line {line} got {got:?} (ranges={ranges:?}, view_clear={view_clear:?}, effective_clear={effective_clear:?}, full_base={full_base}, has_more={})",
+            "{label}: Oracle (2) loaded line {line} got {got:?} (ranges={ranges:?}, full_base={full_base}, has_more={})",
             source.has_more_history_above(),
         );
         if let Some(full) = full_doc
@@ -493,29 +451,17 @@ fn check_request_containing_and_top_reached(
 
     // Oracle (3): has_more_history_above() == false implies view holds the top page.
     if !source.has_more_history_above() {
-        let at_grid_top = oldest == full_base;
-        let at_clear_top = view_clear.is_some_and(|c| oldest <= c);
-        assert!(
-            at_grid_top || at_clear_top,
-            "{label}: Oracle (3) has_more_history_above() == false yet oldest={oldest} > full_base={full_base} and view_clear={view_clear:?}"
+        assert_eq!(
+            oldest, full_base,
+            "{label}: Oracle (3) has_more_history_above() == false below the top of scrollback"
         );
-        if at_grid_top
-            && let Some(full) = full_doc
+        if let Some(full) = full_doc
             && let Some(expected_first) = full.blocks.first()
         {
             assert_eq!(
                 doc.blocks.first().map(|b| b.id),
                 Some(expected_first.id),
                 "{label}: Oracle (3) at grid top yet first block missing"
-            );
-        }
-        if let Some(clear_line) = view_clear
-            && at_clear_top
-        {
-            assert_eq!(
-                doc.blocks.first().map(|b| b.id.line()),
-                Some(clear_line),
-                "{label}: Oracle (3) at clear top yet first block differs"
             );
         }
     }
@@ -586,8 +532,7 @@ impl SequenceCtx<'_> {
         self.source
             .update_at(self.terminal, self.harness.worker(), true, true, self.clock);
         if self.source.next_request_seq() > prev_seq {
-            self.oracle
-                .record_submitted_snap(self.source.next_request_seq(), self.terminal);
+            self.oracle.record_submitted_snap(self.source, self.terminal);
         }
     }
 

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentKind, BlockBody, LineRange, MAX_LOADED_HISTORY_PAGES};
+use horizon_conversation::{AgentKind, LineRange, MAX_LOADED_HISTORY_PAGES};
 
 use super::super::paging::copy::{OlderPageCopyParams, OlderPageCopyResult, extract_older_history_page_raw};
 use super::super::{
@@ -589,7 +589,7 @@ fn unpolled_commit_interleavings_resync_atomically_and_bump_generation() {
 }
 
 #[test]
-fn clear_boundary_split_between_banner_and_clear_command_stays_reachable() {
+fn clear_split_between_banner_and_command_keeps_one_line_and_the_turns_above() {
     let mut harness = ConversationWorker::new_stepped();
     let terminal = make_mirror_terminal(16, 80, 200);
     let mut source = ConversationSource::new(PanelId(433), PanelKind::Claude);
@@ -633,14 +633,19 @@ fn clear_boundary_split_between_banner_and_clear_command_stays_reachable() {
         harness.drain_all();
         source.poll();
         loads += 1;
-        assert!(loads <= 10, "paging above /clear must terminate");
+        assert!(loads <= 20, "paging across /clear must terminate");
         assert_contiguous_matches_one_shot(&format!("clear_split_{loads}"), AgentKind::Claude, &terminal, &source);
     }
 
     let view = source.history_view().expect("final view");
-    assert!(
-        matches!(view.document.blocks.first().map(|b| &b.body), Some(BlockBody::Divider(label)) if label == "Conversation cleared"),
-        "has_more_history_above() == false must hold the proved Conversation cleared divider at the top, got {:?}",
-        view.document.blocks.first().map(|b| &b.body)
-    );
+    let clear_at: Vec<usize> = (0..view.document.blocks.len())
+        .filter(|&index| view.document.blocks[index].is_clear_divider())
+        .collect();
+    assert_eq!(clear_at.len(), 1);
+    let (above, below) = view.document.blocks.split_at(clear_at[0]);
+    let has = |blocks: &[horizon_conversation::Block], text: &str| {
+        blocks.iter().any(|block| format!("{:?}", block.body).contains(text))
+    };
+    assert!(has(above, "pre_clear turn 0000") && has(above, "pre_clear turn 0009"));
+    assert!(has(below, "post_clear turn 0000") && !has(below, "pre_clear"));
 }

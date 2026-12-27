@@ -7,35 +7,9 @@ use horizon_conversation::{
     parse_older_history_page, parse_tail_history_page,
 };
 
-use super::HistoryGenerationChangeReason;
-use super::worker_state::{PanelPagedState, StoredOlderPage, find_clear_divider_line};
+use super::worker_state::{PanelPagedState, StoredOlderPage};
 
 const MAX_JOIN_CANDIDATES: usize = 8;
-
-pub(super) struct JoinResult {
-    pub(super) changed: bool,
-    pub(super) reason: Option<HistoryGenerationChangeReason>,
-}
-
-impl JoinResult {
-    pub(super) const fn unchanged() -> Self {
-        Self {
-            changed: false,
-            reason: None,
-        }
-    }
-
-    pub(super) const fn loaded(changed: bool) -> Self {
-        Self {
-            changed,
-            reason: if changed {
-                Some(HistoryGenerationChangeReason::PageLoaded)
-            } else {
-                None
-            },
-        }
-    }
-}
 
 pub(super) struct IncomingOlderSlice {
     pub(super) right_idx: usize,
@@ -60,36 +34,30 @@ struct MergeSeamArgs {
 pub(super) enum PlannedJoin {
     Unchanged,
     InsertPage(Box<StoredOlderPage>),
-    InsertClearCandidate(Box<StoredOlderPage>),
-    InsertFallback {
-        stored: Box<StoredOlderPage>,
-        is_clear: bool,
-    },
     MergeIntoTail {
         prefix_lines: Vec<TerminalLine>,
         prefix_hrows: Vec<u64>,
         prefix_base: u64,
         merged_tail: Box<HistoryPage>,
-        is_clear: bool,
-        clear_line: Option<u64>,
     },
     ReplaceOlderPage {
         right_idx: usize,
         stored: Box<StoredOlderPage>,
-        is_clear: bool,
-        clear_line: Option<u64>,
     },
 }
 
 enum CandidateSearch {
     Matched(Box<StoredOlderPage>),
+    /// No candidate joins with proof. A page that holds a clear line never
+    /// does, so its first candidate that ends at a prompt is kept: it is the
+    /// join when the rows of both pages are too many for one parse.
     NoSafeJoin {
         clear_candidate: Option<Box<StoredOlderPage>>,
     },
 }
 
 impl PanelPagedState {
-    pub(super) fn join_slice_before_right(&mut self, slice: IncomingOlderSlice) -> JoinResult {
+    pub(super) fn join_slice_before_right(&mut self, slice: IncomingOlderSlice) -> bool {
         let planned = self.plan_join_slice_before_right(slice, None);
         self.commit_planned_join(planned)
     }
@@ -154,7 +122,7 @@ impl PanelPagedState {
         }
 
         if let Some(cleared) = clear_candidate {
-            return PlannedJoin::InsertClearCandidate(cleared);
+            return PlannedJoin::InsertPage(cleared);
         }
 
         let fallback_join = candidates
@@ -173,75 +141,30 @@ impl PanelPagedState {
         )
     }
 
-    pub(super) fn commit_planned_join(&mut self, planned: PlannedJoin) -> JoinResult {
+    /// Returns whether the loaded pages changed.
+    pub(super) fn commit_planned_join(&mut self, planned: PlannedJoin) -> bool {
         match planned {
-            PlannedJoin::Unchanged => JoinResult::unchanged(),
-            PlannedJoin::InsertPage(stored) => JoinResult::loaded(self.insert_stored_older_page(*stored)),
-            PlannedJoin::InsertClearCandidate(cleared) => self.insert_clear_candidate(*cleared),
-            PlannedJoin::InsertFallback { stored, is_clear } => {
-                let inserted = self.insert_stored_older_page(*stored);
-                JoinResult {
-                    changed: inserted,
-                    reason: inserted.then_some(if is_clear {
-                        HistoryGenerationChangeReason::SessionCleared
-                    } else {
-                        HistoryGenerationChangeReason::PageLoaded
-                    }),
-                }
-            }
+            PlannedJoin::Unchanged => false,
+            PlannedJoin::InsertPage(stored) => self.insert_stored_older_page(*stored),
             PlannedJoin::MergeIntoTail {
                 prefix_lines,
                 prefix_hrows,
                 prefix_base,
                 merged_tail,
-                is_clear,
-                clear_line,
             } => {
                 self.merged_tail_prefix = prefix_lines;
                 self.merged_tail_prefix_hrows = prefix_hrows;
                 self.merged_tail_prefix_base = prefix_base;
                 self.replace_paged_tail(*merged_tail);
-                if is_clear {
-                    self.older_store.clear();
-                    self.observed_clear_floor = clear_line;
-                }
-                JoinResult {
-                    changed: true,
-                    reason: Some(if is_clear {
-                        HistoryGenerationChangeReason::SessionCleared
-                    } else {
-                        HistoryGenerationChangeReason::PageLoaded
-                    }),
-                }
+                true
             }
-            PlannedJoin::ReplaceOlderPage {
-                right_idx,
-                stored,
-                is_clear,
-                clear_line,
-            } => {
+            PlannedJoin::ReplaceOlderPage { right_idx, stored } => {
                 if right_idx >= self.older_store.len() {
-                    return JoinResult::unchanged();
+                    return false;
                 }
-                self.older_store.remove(right_idx);
-                self.older_store.insert(right_idx, *stored);
-                if is_clear {
-                    if right_idx > 0 {
-                        self.older_store.drain(..right_idx);
-                    }
-                    if let Some(line) = clear_line {
-                        self.observed_clear_floor = Some(self.observed_clear_floor.map_or(line, |cur| cur.max(line)));
-                    }
-                }
+                self.older_store[right_idx] = *stored;
                 self.rebuild_paged_doc_from_store();
-                JoinResult {
-                    changed: true,
-                    reason: Some(if is_clear {
-                        HistoryGenerationChangeReason::SessionCleared
-                    } else {
-                        HistoryGenerationChangeReason::PageLoaded
-                    }),
-                }
+                true
             }
         }
     }
@@ -337,22 +260,6 @@ impl PanelPagedState {
         CandidateSearch::NoSafeJoin { clear_candidate }
     }
 
-    fn insert_clear_candidate(&mut self, cleared: StoredOlderPage) -> JoinResult {
-        let inserted = self.insert_stored_older_page(cleared);
-        if inserted {
-            self.observed_clear_floor = self
-                .older_store
-                .iter()
-                .rev()
-                .find_map(|p| find_clear_divider_line(p.page.document()))
-                .or(self.observed_clear_floor);
-        }
-        JoinResult {
-            changed: inserted,
-            reason: inserted.then_some(HistoryGenerationChangeReason::SessionCleared),
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn plan_fallback_older_slice(
         &self,
@@ -377,16 +284,12 @@ impl PanelPagedState {
         };
         self.record_op("older_page_parse");
         let parsed = parse_older_history_page(self.agent_kind, &input, sentinel, fallback_join);
-        let is_clear = parsed.has_clear_divider();
-        PlannedJoin::InsertFallback {
-            stored: Box::new(StoredOlderPage {
-                page: parsed,
-                lines: input.lines,
-                line_start_hrows: slice_hrows,
-                end_hrow: join_end_hrow,
-            }),
-            is_clear,
-        }
+        PlannedJoin::InsertPage(Box::new(StoredOlderPage {
+            page: parsed,
+            lines: input.lines,
+            line_start_hrows: slice_hrows,
+            end_hrow: join_end_hrow,
+        }))
     }
 
     /// How many of `lines` make the next page, so that the page after it starts
@@ -432,15 +335,11 @@ impl PanelPagedState {
             };
             self.record_op("tail_parse");
             let merged_tail = parse_tail_history_page(self.agent_kind, &merged_input);
-            let is_clear = merged_tail.has_clear_divider();
-            let clear_line = find_clear_divider_line(merged_tail.document());
             return PlannedJoin::MergeIntoTail {
                 prefix_lines,
                 prefix_hrows,
                 prefix_base: args.new_start,
                 merged_tail: Box::new(merged_tail),
-                is_clear,
-                clear_line,
             };
         }
 
@@ -462,8 +361,6 @@ impl PanelPagedState {
         };
         self.record_op("older_page_parse");
         let merged_page = parse_older_history_page(self.agent_kind, &input, next_sentinel.as_ref(), right_end);
-        let is_clear = merged_page.has_clear_divider();
-        let clear_line = find_clear_divider_line(merged_page.document());
 
         PlannedJoin::ReplaceOlderPage {
             right_idx,
@@ -473,8 +370,6 @@ impl PanelPagedState {
                 line_start_hrows: combined_hrows,
                 end_hrow: right_end_hrow,
             }),
-            is_clear,
-            clear_line,
         }
     }
 }

@@ -407,7 +407,7 @@ fn observe_history_generation_change(panel: &Panel, view: &mut ConversationView)
                 hold::start(view, false);
             }
         }
-        HistoryGenerationChangeReason::SessionCleared | HistoryGenerationChangeReason::TerminalReset => {
+        HistoryGenerationChangeReason::TerminalReset => {
             view.paging_state_mut().reflow_restore = None;
             view.paging_state_mut().last_reading_anchor = None;
             view.place_hold.forget();

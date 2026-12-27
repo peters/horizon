@@ -654,7 +654,6 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
     let Some(paged) = paged_state.on_tail_build(
         req.agent_kind,
         req.reset_epoch,
-        req.request_seq,
         req.max_older_pages,
         extracted,
         TailBuild {

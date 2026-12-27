@@ -63,8 +63,10 @@ fn sync_conversation_divider_renders_on_a_mirrored_panel() {
         .iter()
         .filter(|t| t.galley.text() == "Conversation cleared")
         .collect();
-    assert_eq!(labels.len(), 1);
-    let label = labels[0];
+    assert_eq!(labels.len(), 2, "the old answer stays above the line");
+    let (answer, label) = (labels[0], labels[1]);
+    assert!((answer.pos.x - column.left()).abs() < 1.0);
+    assert!(answer.pos.y < label.pos.y);
     let center = label.pos.x + label.galley.size().x * 0.5;
     assert!(
         (center - column.center().x).abs() < 1.0,
@@ -77,7 +79,12 @@ fn sync_conversation_divider_renders_on_a_mirrored_panel() {
             .iter()
             .any(|t| t.pos.x < column.left() && t.galley.text() == "Check")
     );
-    assert!(!texts.iter().any(|t| t.galley.text().contains("Repeat the label")));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.pos.y < label.pos.y && t.galley.text().contains("Repeat the label")),
+        "the turn above the line stays on the mirror"
+    );
 }
 
 #[test]

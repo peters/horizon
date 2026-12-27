@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use horizon_conversation::reader::{ReaderLimits, TerminalLine, TerminalLines};
 use horizon_conversation::{
-    AgentKind, BlockBody, ConversationDocument, HistoryPage, LineRange, MAX_HISTORY_PAGE_LINES,
-    MAX_LOADED_HISTORY_PAGES, PagedDocument, check_page_join, parse_tail_history_page,
+    AgentKind, ConversationDocument, HistoryPage, LineRange, MAX_HISTORY_PAGE_LINES, MAX_LOADED_HISTORY_PAGES,
+    PagedDocument, check_page_join, parse_tail_history_page,
 };
 
 use super::super::extract::ExtractedTerminalLines;
@@ -21,8 +21,6 @@ use super::copy::OlderPageRawCopy;
 use super::seam_join::{IncomingOlderSlice, PlannedJoin};
 pub(super) use super::store_ops::StoredOlderPage;
 use super::{HistoryGenerationChangeReason, HistorySnapshot, PagingStatusSnapshot};
-
-const CONVERSATION_CLEARED_LABEL: &str = "Conversation cleared";
 
 #[cfg(test)]
 pub(crate) type WorkerThreadOpHook = Arc<dyn Fn(&'static str, std::thread::ThreadId) + Send + Sync>;
@@ -62,7 +60,6 @@ pub(crate) struct PageJobOutcome {
 pub(crate) struct LoadOlderPagePayload {
     pub(crate) target_end_line: u64,
     pub(crate) target_end_hrow: u64,
-    pub(crate) after_tail_seq: u64,
     pub(crate) keep_hint: Option<LineRange>,
     pub(crate) raw_copy: OlderPageRawCopy,
 }
@@ -98,8 +95,6 @@ pub(crate) struct PanelPagedState {
     snapshot_seq: u64,
     last_snapshot: Option<HistorySnapshot>,
     last_change_reason: Option<HistoryGenerationChangeReason>,
-    last_clear_tail_seq: u64,
-    pub(super) observed_clear_floor: Option<u64>,
     pub(super) last_keep_range: Option<LineRange>,
     pub(super) reply_cut: bool,
     #[cfg(test)]
@@ -115,8 +110,6 @@ struct PlannedOlderLoad {
 
 #[derive(Clone, Copy)]
 struct ActiveTailContext<'a> {
-    request_seq: u64,
-    raw_tail_has_clear: bool,
     prev_raw_tail: &'a TerminalLines,
     prev_raw_hrows: &'a [Option<u64>],
     prev_eff_start: u64,
@@ -150,8 +143,6 @@ impl PanelPagedState {
             snapshot_seq: 0,
             last_snapshot: None,
             last_change_reason: None,
-            last_clear_tail_seq: 0,
-            observed_clear_floor: None,
             last_keep_range: None,
             reply_cut: false,
             #[cfg(test)]
@@ -177,7 +168,6 @@ impl PanelPagedState {
         &mut self,
         agent_kind: AgentKind,
         reset_epoch: u64,
-        request_seq: u64,
         max_older_pages: usize,
         extracted: ExtractedTerminalLines,
         tail: TailBuild,
@@ -205,7 +195,6 @@ impl PanelPagedState {
         let prev_history_doc = self.last_snapshot.as_ref().map(|s| Arc::clone(&s.document));
         let prev_tail_revision = self.tail_revision;
 
-        let raw_tail_has_clear = find_clear_divider_line(&tail_doc).is_some();
         self.raw_tail_hist_start_hrow = extracted.tail_hist_start_hrow;
         self.min_surviving_hrow = extracted.min_surviving_hrow;
         self.total_hist_rows_pushed = extracted.total_hist_rows_pushed;
@@ -215,12 +204,10 @@ impl PanelPagedState {
         self.hold_reply_cut(tail.reply_cut);
 
         if self.older_store.is_empty() && self.merged_tail_prefix.is_empty() {
-            return Some(self.finish_tail_only_update(request_seq, tail_doc));
+            return Some(self.finish_tail_only_update(tail_doc));
         }
 
         Some(self.update_active_paged_tail(ActiveTailContext {
-            request_seq,
-            raw_tail_has_clear,
             prev_raw_tail: &prev_raw_tail,
             prev_raw_hrows: &prev_raw_hrows,
             prev_eff_start,
@@ -244,7 +231,6 @@ impl PanelPagedState {
         if reset_epoch != self.reset_epoch
             || page_load_epoch < self.page_load_epoch
             || self.last_tail_doc.is_none()
-            || payload.after_tail_seq < self.last_clear_tail_seq
             || self.reply_cut_blocks_older_history()
             || is_stale()
         {
@@ -306,10 +292,6 @@ impl PanelPagedState {
             } else {
                 None
             };
-        if self.is_blocked_by_clear_with_tail(right_idx, target_end_line, fresh_tail.as_ref()) {
-            return None;
-        }
-
         let planned = self.plan_join_slice_before_right(
             IncomingOlderSlice {
                 right_idx,
@@ -335,7 +317,6 @@ impl PanelPagedState {
         keep_hint: Option<LineRange>,
     ) -> (bool, Option<HistoryGenerationChangeReason>) {
         let mut join_changed = false;
-        let mut join_reason = None;
         let mut enforce_keep = None;
         if let Some(PlannedOlderLoad {
             new_start,
@@ -346,17 +327,13 @@ impl PanelPagedState {
             && !matches!(planned, PlannedJoin::Unchanged)
         {
             if let Some(tail_page) = fresh_tail {
-                let tail_clear = find_clear_divider_line(tail_page.document());
                 if self.paged_doc.tail().is_none() {
                     self.paged_doc = PagedDocument::from_tail(tail_page);
                 } else {
                     self.replace_paged_tail(tail_page);
                 }
-                self.sync_observed_clear_floor(tail_clear);
             }
-            let join_result = self.commit_planned_join(planned);
-            join_changed = join_result.changed;
-            join_reason = join_result.reason;
+            join_changed = self.commit_planned_join(planned);
             enforce_keep = Some(keep_hint.unwrap_or_else(|| LineRange::new(new_start, target_end_line)));
         }
 
@@ -374,7 +351,8 @@ impl PanelPagedState {
         self.reached_grid_top = self.oldest_loaded_hrow().is_some_and(|h| h <= self.min_surviving_hrow);
 
         let changed = evicted || join_changed || window_released;
-        let reason = join_reason
+        let reason = join_changed
+            .then_some(HistoryGenerationChangeReason::PageLoaded)
             .or(evicted_reason)
             .or_else(|| window_released.then_some(HistoryGenerationChangeReason::PagesReleased));
         (changed, reason)
@@ -441,37 +419,17 @@ impl PanelPagedState {
         )
     }
 
-    fn finish_tail_only_update(&mut self, request_seq: u64, tail_doc: Arc<ConversationDocument>) -> PagedTailOutcome {
-        let prev_clear_floor = self.observed_clear_floor;
-        let tail_clear = find_clear_divider_line(&tail_doc);
-        if tail_clear.is_some() {
-            self.last_clear_tail_seq = request_seq;
-        }
-        if tail_clear.is_some() || self.observed_clear_floor.is_some() {
-            self.record_op("tail_parse");
-            let tail_page = parse_tail_history_page(self.agent_kind, &self.raw_tail_lines);
-            if self.paged_doc.tail().is_none() {
-                self.paged_doc = PagedDocument::from_tail(tail_page);
-            } else {
-                let _ = self.paged_doc.replace_tail(tail_page);
-            }
-            self.sync_observed_clear_floor(tail_clear);
-        }
+    fn finish_tail_only_update(&mut self, tail_doc: Arc<ConversationDocument>) -> PagedTailOutcome {
         self.reached_grid_top = self.raw_tail_hist_start_hrow <= self.min_surviving_hrow;
-        let clear_changed = self.observed_clear_floor != prev_clear_floor && self.observed_clear_floor.is_some();
         let status = self.status_snapshot();
         let snapshot = self.build_history_snapshot(tail_doc, status);
-        let tail_only_snapshot = snapshot.clone();
-        if clear_changed {
-            self.last_change_reason = Some(HistoryGenerationChangeReason::SessionCleared);
-        }
         PagedTailOutcome {
             reset_epoch: self.reset_epoch,
+            tail_only_snapshot: snapshot.clone(),
             snapshot,
-            tail_only_snapshot,
-            history_changed: clear_changed,
-            change_reason: clear_changed.then_some(HistoryGenerationChangeReason::SessionCleared),
-            coordinates_preserved: !clear_changed,
+            history_changed: false,
+            change_reason: None,
+            coordinates_preserved: true,
         }
     }
 
@@ -492,13 +450,10 @@ impl PanelPagedState {
             .back()
             .is_some_and(|last| new_tail_end < last.range().end_line);
         let prefix_past_tail = !self.merged_tail_prefix.is_empty() && new_tail_end < self.merged_tail_prefix_base;
-        let new_clear_line = find_clear_divider_line(new_tail_page.document());
-        let is_new_clear = ctx.raw_tail_has_clear
-            || new_clear_line.is_some_and(|line| self.observed_clear_floor.is_none_or(|floor| line > floor));
 
-        if is_new_clear || older_past_tail || prefix_past_tail || burst_dropped {
-            let coords = burst_dropped && !is_new_clear && !older_past_tail && !prefix_past_tail;
-            return self.reset_on_tail_clear_or_shrink(ctx.request_seq, is_new_clear, coords);
+        if older_past_tail || prefix_past_tail || burst_dropped {
+            let coords = burst_dropped && !older_past_tail && !prefix_past_tail;
+            return self.reset_on_tail_shrink(coords);
         }
 
         let (reconcile_changed, reconcile_reason) =
@@ -506,11 +461,6 @@ impl PanelPagedState {
         let pages_changed = evicted || reconcile_changed;
         let change_reason = reconcile_reason.or_else(|| evicted.then_some(HistoryGenerationChangeReason::EvictedAtCap));
 
-        let tail_clear = self
-            .paged_doc
-            .tail()
-            .and_then(|t| find_clear_divider_line(t.document()));
-        self.sync_observed_clear_floor(tail_clear);
         self.reached_grid_top = self.oldest_loaded_hrow().is_some_and(|h| h <= self.min_surviving_hrow);
 
         let history_doc = self.compose_history_doc();
@@ -556,14 +506,13 @@ impl PanelPagedState {
             return (false, None);
         }
         if eff_tail_start <= last_older_end {
-            let clear_tail_join_stable = self.older_store.back().is_some_and(|last| {
-                last.page.has_clear_divider()
-                    && last.page.sentinel_matched_person()
-                    && page_has_person_at(&new_tail_page, last_older_end)
-                    && !new_tail_page.has_clear_divider()
+            // A clear line never joins with proof. When both parts are too long
+            // for one parse, a search on each tail update finds nothing.
+            let clear_never_joins = self.older_store.back().is_some_and(|last| {
+                (last.page.has_clear_divider() || new_tail_page.has_clear_divider())
                     && last.lines.len() + eff_tail_len > ReaderLimits::MAX_PARSED_LINES
             });
-            if clear_tail_join_stable {
+            if clear_never_joins {
                 self.replace_paged_tail(new_tail_page);
             } else {
                 self.record_op("check_page_join");
@@ -587,27 +536,14 @@ impl PanelPagedState {
             self.paged_doc.reset_for_history_shrink(new_tail_page);
             return (true, Some(HistoryGenerationChangeReason::PagesReleased));
         }
-        let (released_any, saw_clear) =
-            self.bridge_slid_tail_lines(ctx.prev_raw_tail, ctx.prev_raw_hrows, new_tail_page);
-        if saw_clear {
-            self.last_clear_tail_seq = ctx.request_seq;
-            (true, Some(HistoryGenerationChangeReason::SessionCleared))
-        } else if released_any {
-            (true, Some(HistoryGenerationChangeReason::PagesReleased))
-        } else {
-            (false, None)
-        }
+        let released_any = self.bridge_slid_tail_lines(ctx.prev_raw_tail, ctx.prev_raw_hrows, new_tail_page);
+        (
+            released_any,
+            released_any.then_some(HistoryGenerationChangeReason::PagesReleased),
+        )
     }
 
-    fn reset_on_tail_clear_or_shrink(
-        &mut self,
-        request_seq: u64,
-        is_clear: bool,
-        coordinates_preserved: bool,
-    ) -> PagedTailOutcome {
-        if is_clear {
-            self.last_clear_tail_seq = request_seq;
-        }
+    fn reset_on_tail_shrink(&mut self, coordinates_preserved: bool) -> PagedTailOutcome {
         self.older_store.clear();
         self.merged_tail_prefix.clear();
         self.merged_tail_prefix_hrows.clear();
@@ -616,19 +552,13 @@ impl PanelPagedState {
 
         self.record_op("tail_parse");
         let raw_tail_page = parse_tail_history_page(self.agent_kind, &self.raw_tail_lines);
-        let clear_line = find_clear_divider_line(raw_tail_page.document());
         self.paged_doc.reset_for_history_shrink(raw_tail_page);
-        self.observed_clear_floor = clear_line;
         self.reached_grid_top = self.raw_tail_hist_start_hrow <= self.min_surviving_hrow;
         let history_doc = self.compose_history_doc();
         let status = self.status_snapshot();
         let snapshot = self.build_history_snapshot(history_doc, status);
         let tail_only_snapshot = snapshot.clone();
-        let reason = if is_clear {
-            HistoryGenerationChangeReason::SessionCleared
-        } else {
-            HistoryGenerationChangeReason::MonotonicRestart
-        };
+        let reason = HistoryGenerationChangeReason::MonotonicRestart;
         self.last_change_reason = Some(reason);
         PagedTailOutcome {
             reset_epoch: self.reset_epoch,
@@ -694,68 +624,11 @@ impl PanelPagedState {
     pub(super) fn seed_tail_page(&mut self) {
         self.record_op("tail_parse");
         let tail_page = parse_tail_history_page(self.agent_kind, &self.effective_tail_lines());
-        let tail_clear = find_clear_divider_line(tail_page.document());
         if self.paged_doc.tail().is_none() {
             self.paged_doc = PagedDocument::from_tail(tail_page);
         } else {
             self.replace_paged_tail(tail_page);
         }
-        self.sync_observed_clear_floor(tail_clear);
-    }
-
-    fn sync_observed_clear_floor(&mut self, tail_clear: Option<u64>) {
-        if let Some(line) = tail_clear {
-            self.observed_clear_floor = Some(self.observed_clear_floor.map_or(line, |cur| cur.max(line)));
-            return;
-        }
-        if self.older_store.is_empty()
-            && let Some(floor) = self.observed_clear_floor
-            && let Some(tail) = self.paged_doc.tail()
-            && tail.range().start_line <= floor
-            && tail.range().end_line > floor
-        {
-            self.observed_clear_floor = None;
-        }
-    }
-
-    fn is_blocked_by_clear_with_tail(
-        &self,
-        right_idx: usize,
-        target_end_line: u64,
-        fresh_tail: Option<&HistoryPage>,
-    ) -> bool {
-        let tail_has_clear = fresh_tail
-            .or_else(|| self.paged_doc.tail())
-            .is_some_and(HistoryPage::has_clear_divider);
-        if tail_has_clear {
-            return true;
-        }
-        if self
-            .older_store
-            .iter()
-            .skip(right_idx)
-            .any(|p| p.page.has_clear_divider())
-        {
-            return true;
-        }
-        let Some(floor) = self.observed_clear_floor else {
-            return false;
-        };
-        if self.has_loaded_clear_divider() {
-            return target_end_line <= floor;
-        }
-        // Allow loading the page immediately above `right_idx` when a previous
-        // page boundary landed on `❯ /clear` without its preceding startup
-        // banner; block only strictly pre-clear slices ending at or before floor.
-        let right_end = self.older_store.get(right_idx).map_or_else(
-            || {
-                self.raw_tail_lines
-                    .base_line
-                    .saturating_add(self.raw_tail_lines.lines.len() as u64)
-            },
-            |p| p.range().end_line,
-        );
-        right_end <= floor
     }
 
     fn record_recent_slid_lines(&mut self, prev: &TerminalLines, prev_hrows: &[Option<u64>]) {
@@ -983,18 +856,4 @@ pub(crate) const fn empty_page_outcome(job_id: u64, reset_epoch: u64, page_load_
         page_load_epoch,
         update: None,
     }
-}
-
-pub(super) fn find_clear_divider_line(doc: &ConversationDocument) -> Option<u64> {
-    doc.blocks
-        .iter()
-        .rev()
-        .find(|block| matches!(&block.body, BlockBody::Divider(label) if label == CONVERSATION_CLEARED_LABEL))
-        .map(|block| block.id.line())
-}
-
-fn page_has_person_at(page: &HistoryPage, line: u64) -> bool {
-    page.blocks()
-        .iter()
-        .any(|block| block.id.line() == line && matches!(block.body, BlockBody::Person(_)))
 }

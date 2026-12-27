@@ -191,7 +191,7 @@ fn older_history_loads_again_after_the_cut_reply_leaves_the_reader_input() {
 }
 
 #[test]
-fn clear_ends_the_continued_reply() {
+fn clear_keeps_the_continued_reply_above_the_line() {
     let mut cut = CutReply::stream(8_235);
     cut.terminal.feed_test_bytes(b"\r\n");
     feed_lines(
@@ -210,8 +210,31 @@ fn clear_ends_the_continued_reply() {
     cut.step();
 
     assert_eq!(cut.source.fallback_reason(), None);
+    assert!(cut.source.reply_continues_from_above());
+    assert_eq!(first_or_last_block_line(&cut.source, true), cut.marker_line);
+    let document = cut.source.current().expect("the panel must show a conversation");
+    let clear_at = document
+        .blocks
+        .iter()
+        .position(horizon_conversation::Block::is_clear_divider);
+    assert_eq!(clear_at, Some(1), "one line stands between the reply and the new turns");
+    assert!(
+        document.blocks[2..]
+            .iter()
+            .any(|block| matches!(block.body, BlockBody::Person(_)))
+    );
+
+    for batch in 0..11 {
+        feed_synthetic_claude_turns(&cut.terminal, "after", batch * 50, 50);
+        cut.step();
+    }
     assert!(!cut.source.reply_continues_from_above());
-    assert!(first_or_last_block_line(&cut.source, true) > cut.marker_line);
+    assert_eq!(
+        cut.source.request_older_page(&cut.terminal, &cut.worker),
+        PageRequestStatus::Scheduled,
+        "older pages load again when the reply left the reader input"
+    );
+    settle(&mut cut.source, &cut.worker);
     cut.finish();
 }
 

@@ -158,7 +158,12 @@ pub(super) fn assert_contiguous_matches_one_shot(
         return;
     }
 
-    let full = extract_full_terminal_lines_oracle(terminal, live_end);
+    let mut full = extract_full_terminal_lines_oracle(terminal, live_end);
+    if source.has_dropped_rows()
+        && let Some(first) = full.lines.first_mut()
+    {
+        first.mark_preceded();
+    }
     assert!(
         oldest >= full.base_line,
         "{label}: oldest_loaded_line {oldest} < oracle base_line {}",
@@ -484,6 +489,7 @@ fn apply_stale_invalidation(
 ) {
     match kind {
         StaleInvalidation::Clear => {
+            let oldest_before = source.oldest_loaded_line().expect("a loaded page");
             feed_lines(
                 terminal,
                 &[
@@ -502,14 +508,20 @@ fn apply_stale_invalidation(
             source.update_at(terminal, worker, true, true, *clock);
             let _ = release_tx.send(());
             settle(source, worker);
-            assert_eq!(source.older_page_count(), 0, "stale job must not survive /clear");
-            let view = source.history_view().expect("post-clear view");
+            // A clear keeps the line numbers, so the page that was on its way
+            // is still the right page.
+            let oldest = source.oldest_loaded_line().expect("loaded pages stay at /clear");
+            assert!(
+                oldest < oldest_before,
+                "the page above {oldest_before} must load, the oldest line is {oldest}"
+            );
+            assert_contiguous_matches_one_shot("page_job_over_clear", AgentKind::Claude, terminal, source);
+            let view = source.history_view().expect("view after /clear");
             assert!(
                 view.document
                     .blocks
                     .iter()
-                    .all(|b| !format!("{:?}", b.body).contains("stale turn 0000")),
-                "pre-clear turn leaked into post-clear history_view"
+                    .any(horizon_conversation::Block::is_clear_divider)
             );
         }
         StaleInvalidation::ReleaseOutside => {
@@ -596,7 +608,7 @@ fn run_stale_page_job_case(kind: StaleInvalidation) {
 }
 
 #[test]
-fn stale_page_job_dropped_after_clear_release_reflow_and_reset() {
+fn stale_page_job_stays_at_a_clear_and_is_dropped_after_release_reflow_and_reset() {
     for kind in [
         StaleInvalidation::Clear,
         StaleInvalidation::ReleaseOutside,
@@ -989,4 +1001,5 @@ fn alternate_screen_hides_history_view_and_blocks_paging_until_leave() {
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
 }
 
+mod clear_line;
 mod rows_and_burst;

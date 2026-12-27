@@ -205,6 +205,12 @@ impl ConversationSource {
         self.last_applied_seq
     }
 
+    /// Whether the terminal dropped rows above its first retained row.
+    #[cfg(test)]
+    pub(crate) fn has_dropped_rows(&self) -> bool {
+        self.scroll_tracker.min_surviving_hrow() > 0
+    }
+
     #[cfg(test)]
     pub(crate) const fn has_merged_tail_prefix(&self) -> bool {
         self.paging.has_merged_tail_prefix()
@@ -432,7 +438,7 @@ impl ConversationSource {
     }
 
     /// Monotonic generation bumped on every older-page load, release, cap
-    /// eviction, `/clear`, width reflow, monotonic restart, or reset.
+    /// eviction, width reflow, monotonic restart, or reset.
     #[must_use]
     pub const fn history_generation(&self) -> u64 {
         self.paging.history_generation()
@@ -445,8 +451,8 @@ impl ConversationSource {
         self.paging.last_generation_change()
     }
 
-    /// Whether surviving scrollback exists above the oldest loaded line and no
-    /// `/clear` session boundary blocks loading older pages.
+    /// Whether surviving scrollback exists above the oldest loaded line. A
+    /// `/clear` is no limit: the older session can load as pages.
     #[must_use]
     pub fn has_more_history_above(&self) -> bool {
         self.fallback_reason().is_none() && self.paging.has_more_history_above()
@@ -524,7 +530,7 @@ impl ConversationSource {
     }
 
     /// Physical scrollback rows remaining unloaded above the oldest loaded
-    /// page (`0` when the top of scrollback or a `/clear` boundary is loaded).
+    /// page (`0` when the top of scrollback is loaded).
     #[must_use]
     pub fn unloaded_older_rows(&self) -> usize {
         if self.fallback_reason().is_some() {
@@ -583,7 +589,6 @@ impl ConversationSource {
             super::paging::CopySource::Terminal(terminal),
             &self.scroll_tracker,
             self.last_submitted_generation,
-            self.last_applied_seq,
             worker,
             reply_tx,
             self.repaint.clone(),
@@ -614,7 +619,6 @@ impl ConversationSource {
             super::paging::CopySource::Terminal(terminal),
             &self.scroll_tracker,
             self.last_submitted_generation,
-            self.last_applied_seq,
             worker,
             reply_tx,
             self.repaint.clone(),
@@ -845,7 +849,6 @@ impl ConversationSource {
             super::paging::CopySource::SyncHandle(handle),
             tracker,
             tracked_generation,
-            self.next_request_seq,
             worker,
             reply_tx,
             self.repaint.clone(),

@@ -343,6 +343,28 @@ fn model_random_interleavings_preserve_i1_i3_i5_and_lock_budget() {
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
 }
 
+fn assert_has_turns(source: &ConversationSource, tags: &[&str], label: &str) {
+    let view = source.history_view().expect("history view");
+    for tag in tags {
+        assert!(
+            view.document
+                .blocks
+                .iter()
+                .any(|block| format!("{:?}", block.body).contains(tag)),
+            "{label}: {tag} is missing"
+        );
+    }
+}
+
+fn clear_line_count(source: &ConversationSource) -> usize {
+    let view = source.history_view().expect("history view");
+    view.document
+        .blocks
+        .iter()
+        .filter(|block| block.is_clear_divider())
+        .count()
+}
+
 fn check_single_clear_distance(worker: &ConversationWorker, post_lines_target: usize) {
     let terminal = make_mirror_terminal(24, 100, 1024);
     let mut source = ConversationSource::new(PanelId(900 + post_lines_target as u64), PanelKind::Claude);
@@ -384,21 +406,12 @@ fn check_single_clear_distance(worker: &ConversationWorker, post_lines_target: u
         );
         settle(&mut source, worker);
         steps += 1;
-        assert!(steps <= 20, "{label}: paging above clear did not terminate");
+        assert!(steps <= 20, "{label}: paging across the clear did not terminate");
         assert_contiguous_matches_one_shot(&format!("{label}/load_{steps}"), AgentKind::Claude, &terminal, &source);
     }
 
-    for block in &source
-        .history_view()
-        .expect("view after paging to clear")
-        .document
-        .blocks
-    {
-        assert!(
-            !format!("{:?}", block.body).contains("pre turn"),
-            "{label}: pre-clear turn leaked"
-        );
-    }
+    assert_has_turns(&source, &["pre turn 0000", "pre turn 0009"], &label);
+    assert_eq!(clear_line_count(&source), 1, "{label}");
 
     feed_synthetic_claude_turns(&terminal, "stream", 0, 3);
     step_update_and_settle(&mut source, &terminal, worker, &mut clock);
@@ -426,17 +439,13 @@ fn check_single_clear_distance(worker: &ConversationWorker, post_lines_target: u
                 &source,
             );
         }
-        for block in &source.history_view().expect("reloaded view").document.blocks {
-            assert!(
-                !format!("{:?}", block.body).contains("pre turn"),
-                "{label}: pre-clear leaked after reload"
-            );
-        }
+        assert_has_turns(&source, &["pre turn 0000", "pre turn 0009"], &label);
+        assert_eq!(clear_line_count(&source), 1, "{label}/reload");
     }
 }
 
 #[test]
-fn clear_at_every_distance_from_tail_matches_one_shot_and_blocks_pre_clear() {
+fn clear_at_every_distance_from_tail_matches_one_shot_and_loads_the_older_turns() {
     let worker = ConversationWorker::new();
     for post_lines_target in 4..=76usize {
         check_single_clear_distance(&worker, post_lines_target);
@@ -468,11 +477,13 @@ fn clear_at_every_distance_from_tail_matches_one_shot_and_blocks_pre_clear() {
                 &source,
             );
         }
-        for block in &source.history_view().expect("two-clear view").document.blocks {
-            let dbg = format!("{:?}", block.body);
-            assert!(!dbg.contains("first turn"), "first-session turn leaked: {dbg}");
-            assert!(!dbg.contains("middle turn"), "middle-session turn leaked: {dbg}");
-        }
+        let label = format!("two_clears_{second_post_turns}");
+        assert_has_turns(
+            &source,
+            &["first turn 0000", "middle turn 0000", "latest turn 0000"],
+            &label,
+        );
+        assert_eq!(clear_line_count(&source), 2, "{label}");
     }
 
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
