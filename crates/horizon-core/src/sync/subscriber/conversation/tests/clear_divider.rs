@@ -1,5 +1,6 @@
-//! A `/clear` in the same stream epoch ends open requests and releases older pages.
-//! The home reports the history extent even if an older peer drops the divider flag.
+//! A `/clear` in the same stream epoch, from a home that keeps the history above the line and
+//! from an older home that says that no history remains. The history extent alone decides, also
+//! when an older peer drops the divider flag.
 
 use horizon_conversation::{
     Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node, changed_blocks,
@@ -52,7 +53,7 @@ fn tail_with_clear(revision: u64) -> ConversationDocument {
 }
 
 /// The delta as the home sends it. `has_more_above` is the statement of the home for the new
-/// tail: `false` while the tail holds the divider.
+/// tail. An older home says `false` while the tail holds the divider.
 fn delta(base: &ConversationDocument, new: &ConversationDocument, has_more_above: bool) -> ConversationDelta {
     let mut delta = conversation_delta_from_diff("node-home", "pa-1", 0, EPOCH, base, new, &changed_blocks(base, new))
         .expect("delta")
@@ -79,6 +80,7 @@ fn open_request(st: &mut ConversationSubState, now: Instant) -> ConversationHist
     history_requests(&st.take_outbound(now)).pop().expect("request")
 }
 
+/// The view of an away device after the clear of an older home.
 fn assert_history_ended_at_the_clear(st: &mut ConversationSubState, now: Instant) {
     let snap = st.snapshot("node-home", "pa-1").expect("snapshot");
     assert!(!snap.loading_older, "no request stays open across the clear");
@@ -94,9 +96,44 @@ fn assert_history_ended_at_the_clear(st: &mut ConversationSubState, now: Instant
     assert!(history_requests(&st.take_outbound(now + Duration::from_secs(120))).is_empty());
 }
 
-/// The clear arrives while the request is open, then the page of that request arrives.
+/// The home keeps the history above the line: the open request stays, its page is shown, and
+/// the loaded pages stay at the clear.
 #[test]
-fn away_history_clear_before_the_page_ends_the_request_and_drops_the_page() {
+fn away_history_above_a_clear_keeps_its_request_and_its_pages() {
+    for clear_arrives_as_full in [false, true] {
+        let t0 = Instant::now();
+        let mut st = history_ready_state(t0);
+        let first = open_request(&mut st, t0);
+        st.apply_history_page(make_older_page(first.request_id, EPOCH, 50_000, 49_000, true), t0);
+        let open = open_request(&mut st, t0);
+        assert_eq!(open.before_line, 49_000);
+
+        if clear_arrives_as_full {
+            st.apply_full(full(&tail_with_clear(2), true), t0);
+        } else {
+            st.apply_delta(delta(&tail_before_clear(), &tail_with_clear(2), true), t0);
+        }
+        let snap = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert!(snap.loading_older, "the request stays open");
+        assert!(snap.has_more_above);
+        let history = snap.history_document.expect("the loaded page stays");
+        assert_eq!(history.blocks[0].id.0, 49_000);
+        assert!(history.has_clear_divider());
+
+        st.apply_history_page(make_older_page(open.request_id, EPOCH, 49_000, 48_000, true), t0);
+        let snap = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert!(!snap.loading_older);
+        assert!(snap.has_more_above);
+        let history = snap.history_document.expect("older pages");
+        assert_eq!(history.blocks[0].id.0, 48_000, "full = {clear_arrives_as_full}");
+        assert_eq!(open_request(&mut st, t0).before_line, 48_000);
+    }
+}
+
+/// The clear of an older home arrives while the request is open, then the page of that request
+/// arrives.
+#[test]
+fn away_history_clear_of_an_older_home_ends_the_request_and_drops_the_page() {
     for clear_arrives_as_full in [false, true] {
         let t0 = Instant::now();
         let mut st = history_ready_state(t0);
@@ -133,7 +170,7 @@ fn sync_conversation_divider_flag_is_independent_of_history_extent() {
 
 /// The receiver state refuses the page by itself, also when the caller still has a request.
 #[test]
-fn away_history_receiver_drops_an_ok_page_while_the_tail_holds_the_clear_divider() {
+fn away_history_receiver_drops_an_ok_page_while_the_tail_ends_the_history() {
     let mut state = RemoteConversationState::new();
     assert!(state.apply_full(full(&tail_with_clear(1), false)).expect("full"));
     assert!(state.tail_ends_history());
@@ -149,9 +186,9 @@ fn away_history_receiver_drops_an_ok_page_while_the_tail_holds_the_clear_divider
     assert_eq!(snap.history_generation, generation);
 }
 
-/// The page arrives and is shown, then the clear arrives.
+/// The page arrives and is shown, then the clear of an older home arrives.
 #[test]
-fn away_history_clear_after_the_page_releases_the_page() {
+fn away_history_clear_of_an_older_home_releases_the_page() {
     let t0 = Instant::now();
     let mut st = history_ready_state(t0);
     let req = open_request(&mut st, t0);
@@ -169,8 +206,8 @@ fn away_history_clear_after_the_page_releases_the_page() {
     assert_history_ended_at_the_clear(&mut st, t0);
 }
 
-/// After the clear, new content arrives. While the tail holds the divider, the away device asks
-/// for nothing. When the tail has moved past the divider and the home says that history
+/// After the clear of an older home, new content arrives. While the tail holds the divider, the
+/// away device asks for nothing. When the tail has moved past the divider and the home says that history
 /// remains, a new request works, and the answer to the request from before the clear stays out.
 #[test]
 fn away_history_loads_again_after_the_tail_moved_past_the_clear_divider() {

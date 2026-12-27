@@ -683,7 +683,7 @@ fn sync_a_long_queue_does_not_repeat_in_each_part() {
 }
 
 #[test]
-fn sync_a_part_after_a_clear_divider_has_no_older_history() {
+fn sync_each_part_around_a_clear_divider_keeps_the_history_extent() {
     let (old, mut new) = large_change();
     new.blocks[20] = clear_divider(200);
     let mut home = Home::new(old);
@@ -694,9 +694,8 @@ fn sync_a_part_after_a_clear_divider_has_no_older_history() {
     let mut seen = HashSet::new();
     for part in home.step() {
         apply(&mut mirror, [part]);
-        let cleared = shown(&mirror).has_clear_divider();
-        assert_eq!(mirror.has_more_above(), !cleared);
-        seen.insert(cleared);
+        assert!(mirror.has_more_above());
+        seen.insert(shown(&mirror).has_clear_divider());
     }
     assert_eq!(seen.len(), 2);
 }

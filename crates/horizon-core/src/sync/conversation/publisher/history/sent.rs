@@ -181,7 +181,7 @@ impl PanelConversationState {
         let sub = self.subscribers.get(&subscriber)?;
         if !sub.history_bases.contains(&self.history.end_of_change(revision))
             || sub.last_sent_fallback.is_some()
-            || !self.tail_extent.effective_for_doc(&revision_doc).has_more_above
+            || !self.tail_extent.has_more_above
             || self.older_history.feed != SourceFeed::Live
         {
             return None;

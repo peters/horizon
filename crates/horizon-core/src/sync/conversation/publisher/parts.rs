@@ -170,14 +170,7 @@ impl<'a> DeltaFrame<'a> {
         doc: &PublishedDocument,
         diff: &BlockDelta,
     ) -> Option<ConversationDelta> {
-        self.message(
-            base,
-            doc,
-            doc.runs(),
-            diff,
-            self.prompt_suggestion,
-            doc.has_clear_divider(),
-        )
+        self.message(base, doc, doc.runs(), diff, self.prompt_suggestion)
     }
 
     fn message(
@@ -187,7 +180,6 @@ impl<'a> DeltaFrame<'a> {
         runs: &ConversationRunNumbers,
         diff: &BlockDelta,
         prompt_suggestion: Option<&str>,
-        has_clear_divider: bool,
     ) -> Option<ConversationDelta> {
         let mut delta = conversation_delta_with_prompt_suggestion(
             self.node_id,
@@ -201,7 +193,7 @@ impl<'a> DeltaFrame<'a> {
             prompt_suggestion,
         )
         .ok()??;
-        self.extent.effective(has_clear_divider).stamp_delta(&mut delta);
+        self.extent.stamp_delta(&mut delta);
         Some(delta)
     }
 
@@ -226,9 +218,8 @@ impl<'a> DeltaFrame<'a> {
             };
             let document = cut.map_or(Cow::Borrowed(&**new), |cut| Cow::Owned(between.fields(cut, revision)));
             if part >= done {
-                let message = if let Some(cut) = cut {
-                    let has_clear_divider = between.blocks(cut).any(Block::is_clear_divider);
-                    self.message(&previous, &document, new.runs(), &diff, None, has_clear_divider)
+                let message = if cut.is_some() {
+                    self.message(&previous, &document, new.runs(), &diff, None)
                 } else {
                     self.whole(&previous, new, &diff)
                 };
@@ -291,7 +282,6 @@ impl<'a> DeltaFrame<'a> {
             &ConversationRunNumbers::new(),
             &BlockDelta::default(),
             self.prompt_suggestion,
-            false,
         )?;
         Some(EnvelopePayload::ConversationDelta(message).encoded_len())
     }
