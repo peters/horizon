@@ -131,7 +131,9 @@ fn rules_beside(shapes: &[ClippedShape], label: Rect) -> Vec<(f32, f32, f32, Col
     shapes
         .iter()
         .filter_map(|clipped| match &clipped.shape {
-            Shape::LineSegment { points: [a, b], stroke } if a.y == b.y && label.y_range().contains(a.y) => {
+            Shape::LineSegment { points: [a, b], stroke }
+                if (a.y - b.y).abs() < 0.01 && label.y_range().contains(a.y) =>
+            {
                 Some((a.x, b.x, stroke.width, stroke.color))
             }
             _ => None,

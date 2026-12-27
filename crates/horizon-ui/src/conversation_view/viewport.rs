@@ -375,10 +375,7 @@ impl ConversationView {
             let (Some(block), Some(slot)) = (doc.blocks.get(idx), self.virtual_list.slots().get(idx).copied()) else {
                 continue;
             };
-            if options.hide_trailing_question
-                && idx + 1 == doc.blocks.len()
-                && matches!(block.body, horizon_conversation::BlockBody::Question(_))
-            {
+            if options.hide_trailing_question && is_trailing_question(doc, idx) {
                 continue;
             }
             if rendered_any {
@@ -730,6 +727,10 @@ fn fit_history_label(
         }
     }
     best
+}
+
+fn is_trailing_question(doc: &ConversationDocument, idx: usize) -> bool {
+    idx + 1 == doc.blocks.len() && matches!(doc.blocks[idx].body, horizon_conversation::BlockBody::Question(_))
 }
 
 fn allocate_block_gap(

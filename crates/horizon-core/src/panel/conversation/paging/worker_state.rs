@@ -109,13 +109,13 @@ struct PlannedOlderLoad {
 }
 
 #[derive(Clone, Copy)]
-struct ActiveTailContext<'a> {
-    prev_raw_tail: &'a TerminalLines,
-    prev_raw_hrows: &'a [Option<u64>],
-    prev_eff_start: u64,
-    prev_eff_end: u64,
-    prev_tail_revision: u64,
-    prev_history_doc: Option<&'a ConversationDocument>,
+struct PreviousTail<'a> {
+    raw_lines: &'a TerminalLines,
+    raw_hrows: &'a [Option<u64>],
+    eff_start: u64,
+    eff_end: u64,
+    revision: u64,
+    history_doc: Option<&'a ConversationDocument>,
 }
 
 impl PanelPagedState {
@@ -207,13 +207,13 @@ impl PanelPagedState {
             return Some(self.finish_tail_only_update(tail_doc));
         }
 
-        Some(self.update_active_paged_tail(ActiveTailContext {
-            prev_raw_tail: &prev_raw_tail,
-            prev_raw_hrows: &prev_raw_hrows,
-            prev_eff_start,
-            prev_eff_end,
-            prev_tail_revision,
-            prev_history_doc: prev_history_doc.as_deref(),
+        Some(self.update_active_paged_tail(PreviousTail {
+            raw_lines: &prev_raw_tail,
+            raw_hrows: &prev_raw_hrows,
+            eff_start: prev_eff_start,
+            eff_end: prev_eff_end,
+            revision: prev_tail_revision,
+            history_doc: prev_history_doc.as_deref(),
         }))
     }
 
@@ -433,12 +433,12 @@ impl PanelPagedState {
         }
     }
 
-    fn update_active_paged_tail(&mut self, ctx: ActiveTailContext<'_>) -> PagedTailOutcome {
+    fn update_active_paged_tail(&mut self, previous: PreviousTail<'_>) -> PagedTailOutcome {
         let evicted = self.evict_before_hrow(self.min_surviving_hrow);
         let burst_dropped = if self.merged_tail_prefix.is_empty() {
             false
         } else {
-            self.advance_merged_tail_prefix(ctx.prev_raw_tail, ctx.prev_raw_hrows)
+            self.advance_merged_tail_prefix(previous.raw_lines, previous.raw_hrows)
         };
 
         let eff_tail = self.effective_tail_lines();
@@ -457,15 +457,15 @@ impl PanelPagedState {
         }
 
         let (reconcile_changed, reconcile_reason) =
-            self.reconcile_older_store_with_tail(ctx, new_tail_page, eff_tail.lines.len());
+            self.reconcile_older_store_with_tail(previous, new_tail_page, eff_tail.lines.len());
         let pages_changed = evicted || reconcile_changed;
         let change_reason = reconcile_reason.or_else(|| evicted.then_some(HistoryGenerationChangeReason::EvictedAtCap));
 
         self.reached_grid_top = self.oldest_loaded_hrow().is_some_and(|h| h <= self.min_surviving_hrow);
 
         let history_doc = self.compose_history_doc();
-        let content_changed_without_tail_bump = self.tail_revision == ctx.prev_tail_revision
-            && ctx.prev_history_doc.is_none_or(|prev| prev != &*history_doc);
+        let content_changed_without_tail_bump =
+            self.tail_revision == previous.revision && previous.history_doc.is_none_or(|prev| prev != &*history_doc);
         let history_changed = pages_changed || content_changed_without_tail_bump;
         let final_reason = if history_changed {
             change_reason.or(Some(HistoryGenerationChangeReason::PageLoaded))
@@ -491,7 +491,7 @@ impl PanelPagedState {
 
     fn reconcile_older_store_with_tail(
         &mut self,
-        ctx: ActiveTailContext<'_>,
+        previous: PreviousTail<'_>,
         new_tail_page: HistoryPage,
         eff_tail_len: usize,
     ) -> (bool, Option<HistoryGenerationChangeReason>) {
@@ -500,7 +500,7 @@ impl PanelPagedState {
             return (false, None);
         };
         let eff_tail_start = self.effective_tail_start_line();
-        let was_contiguous = last_older_end >= ctx.prev_eff_start;
+        let was_contiguous = last_older_end >= previous.eff_start;
         if !was_contiguous {
             self.replace_paged_tail(new_tail_page);
             return (false, None);
@@ -528,7 +528,7 @@ impl PanelPagedState {
             }
             return (false, None);
         }
-        if eff_tail_start > ctx.prev_eff_end {
+        if eff_tail_start > previous.eff_end {
             self.older_store.clear();
             self.merged_tail_prefix.clear();
             self.merged_tail_prefix_hrows.clear();
@@ -536,7 +536,7 @@ impl PanelPagedState {
             self.paged_doc.reset_for_history_shrink(new_tail_page);
             return (true, Some(HistoryGenerationChangeReason::PagesReleased));
         }
-        let released_any = self.bridge_slid_tail_lines(ctx.prev_raw_tail, ctx.prev_raw_hrows, new_tail_page);
+        let released_any = self.bridge_slid_tail_lines(previous.raw_lines, previous.raw_hrows, new_tail_page);
         (
             released_any,
             released_any.then_some(HistoryGenerationChangeReason::PagesReleased),

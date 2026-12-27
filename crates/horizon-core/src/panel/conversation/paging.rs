@@ -390,10 +390,7 @@ impl SourcePagingState {
         let Some(oldest_hrow) = status.oldest_loaded_hrow else {
             return false;
         };
-        if oldest_hrow <= status.min_surviving_hrow {
-            return false;
-        }
-        true
+        oldest_hrow > status.min_surviving_hrow
     }
 
     pub(super) fn handle_tracker_transition(
