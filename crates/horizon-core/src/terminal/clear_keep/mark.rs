@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 use horizon_conversation::reader::TerminalLine;
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::terminal::Terminal;
+
 /// The scheme of the link on the row. Nothing opens it, so a click on the row does nothing.
 const LINK_SCHEME: &str = "horizon-clear:";
 
@@ -13,7 +16,8 @@ const LINK_SCHEME: &str = "horizon-clear:";
 /// no program. The same text without that link, or with the link of another terminal, is output of a program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClearMark {
-    link: Arc<str>,
+    /// A thin pointer, so that `Terminal` stays small.
+    link: Arc<Box<str>>,
 }
 
 impl ClearMark {
@@ -22,7 +26,7 @@ impl ClearMark {
 
     pub(crate) fn new() -> Self {
         Self {
-            link: format!("{LINK_SCHEME}{}", uuid::Uuid::new_v4().simple()).into(),
+            link: Arc::new(format!("{LINK_SCHEME}{}", uuid::Uuid::new_v4().simple()).into_boxed_str()),
         }
     }
 
@@ -44,5 +48,18 @@ impl ClearMark {
         line.text == Self::TEXT
             && !line.runs.is_empty()
             && line.runs.iter().all(|run| run.link_uri.as_deref() == Some(self.link()))
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Terminal {
+    /// The bytes of the row that Horizon writes into this terminal at a clear, without a line end.
+    #[must_use]
+    pub fn clear_row_for_test(&self) -> String {
+        format!(
+            "\x1b]8;;{}\x1b\\{}\x1b]8;;\x1b\\",
+            self.clear_mark.link(),
+            ClearMark::TEXT
+        )
     }
 }
