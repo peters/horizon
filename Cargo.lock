@@ -2547,6 +2547,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-desktop"
+version = "0.2.7"
+dependencies = [
+ "rustix 1.1.7",
+ "thiserror 2.0.21",
+ "wayland-client",
+ "wayland-protocols-wlr",
+]
+
+[[package]]
 name = "horizon-hub"
 version = "0.2.7"
 dependencies = [

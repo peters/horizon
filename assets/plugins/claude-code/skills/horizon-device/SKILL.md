@@ -9,6 +9,12 @@ Use this skill for Horizon native VNC Device panels (`device_panel`). Browser
 pages use the `horizon-browser` skill and `browser_*` tools. Never drive a
 browser with device input.
 
+The source checkout also has a read-only Linux capture example in
+`horizon-desktop`. It needs an explicit Wayland socket and a named output
+on a compatible compositor such as Sway. Use only a task-owned isolated
+desktop. See `docs/testing/procedures/desktop-capture.md`. This example
+prints counts and dimensions. It creates no `device_panel` viewer.
+
 ## Native VNC Device panel
 
 Observe interactive native tests live through a **Horizon native VNC Device
