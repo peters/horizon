@@ -5,6 +5,7 @@ members = [
     "crates/horizon-conversation",
     "crates/horizon-core",
     "crates/horizon-desktop",
+    "crates/horizon-desktop-host",
     "crates/horizon-hub",
     "crates/horizon-netsim",
     "crates/horizon-pty-tap",

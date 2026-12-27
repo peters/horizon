@@ -1,4 +1,4 @@
-# A read-only native desktop source
+# Native desktop sources
 
 ## Context
 
@@ -37,7 +37,52 @@ A terminal failure or a dropped source disables the bridge. A retained
 panel handle cannot restart it. The bridge has no input dispatcher.
 The catalog and handle both specify **View only**.
 
+### Attended session for one viewer
+
+Use `horizon-desktop-host` for a separate, temporary Home. A normal Home
+has other panels and paired devices. A person who shares a display must
+be able to select its viewer without giving that viewer the board.
+
+The host uses a new private data directory, a random node ID, the restricted
+[desktop grant](device-sync.md#one-desktop-in-a-separate-home-sync-210)
+and one code. No code appears before the platform confirms the selection.
+Only `--tailnet` adds active tailnet addresses to loopback. The existing
+Device relay handles format negotiation, frame acknowledgements and
+picture quality. The temporary root can receive a new verified codec
+download. No guest can request a terminal, a file or a different display.
+
+The default is view only. For control, require `--control`, a separate local
+permission, the Full role, a live watch and a complete frame. This permits
+input to the account, including keys to an active app on another display.
+The display bounds limit the picture and pointer coordinates. They cannot
+restrict the active application. Do not share an unattended computer.
+
+Use a child process to keep native capture outside the Rust process.
+On GNOME Wayland, the session portal returns one monitor and a private
+PipeWire connection. For control, require both pointer and keyboard.
+The adapter does not use a saved selection or an automatic fallback.
+
+Limit a frame to 3840 × 2160 RGBA pixels. Send the latest complete frame
+at the requested rate, at most 60 frames per second. At zero demand, clear
+the frame slot, cancel queued input and release held controls. Discard
+in-flight frames until the adapter acknowledges the pause. A new watch
+needs a fresh frame. After ten seconds without input, a held key or button
+causes the same pause and restart. This limits a stuck drag if the viewer
+loses its input permission but continues to watch.
+
+A full input queue ends the session. A screen lock, a stopped adapter,
+loss of the foreground terminal, viewer departure or the one-hour limit
+ends sharing. An unused code expires earlier. Normal exit removes the
+temporary state. A forced process kill can leave private temporary files.
+No service restarts the session.
+
 ## Verification
+
+Run the [attended desktop procedure](../testing/procedures/attended-desktop.md).
+A viewer can watch after selection. With control, a click changes a test
+window. Without local control permission, no click reaches the window.
+The pause and idle tests require a new frame before input can resume.
+
 
 Run the [native desktop procedure](../testing/procedures/native-desktop.md).
 The protocol test uses a real loopback hub, a synthetic frame and a full

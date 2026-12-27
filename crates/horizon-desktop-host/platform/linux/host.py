@@ -1,0 +1,492 @@
+"""One private GNOME portal session. The parent owns transport and authorization."""
+from collections import deque
+import os
+import secrets
+import select
+import signal
+import sys
+import threading
+import time
+
+# The desktop may contain secrets. Never trace D-Bus payloads or media buffers.
+for variable in ("G_DBUS_DEBUG", "GST_DEBUG", "GST_DEBUG_DUMP_DOT_DIR", "GST_TRACERS"):
+    os.environ.pop(variable, None)
+
+import gi
+gi.require_version("Gst", "1.0")
+gi.require_version("GstApp", "1.0")
+gi.require_version("GstVideo", "1.0")
+from gi.repository import Gio, GLib, Gst, GstApp, GstVideo
+
+try:
+    from gi.repository import GLibUnix
+    add_signal = GLibUnix.signal_add
+except ImportError:  # Older GLib exposes the Unix source through GLib itself.
+    add_signal = GLib.unix_signal_add
+
+PORTAL = "org.freedesktop.portal.Desktop"
+PATH = "/org/freedesktop/portal/desktop"
+SCREEN = "org.freedesktop.portal.ScreenCast"
+REMOTE = "org.freedesktop.portal.RemoteDesktop"
+LOCK = "org.gnome.ScreenSaver"
+LOCK_PATH = "/org/gnome/ScreenSaver"
+MAX_LINE = 5 + 4096 * 2
+BUTTONS = ((1, 0x110), (2, 0x112), (4, 0x111))  # left, middle, right
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("invalid desktop session data")
+
+
+def monitor(result, control):
+    streams = result.get("streams", ())
+    require(len(streams) == 1)
+    node, props = streams[0]
+    require(0 < node < 0xffffffff and props.get("source_type", 1) == 1)
+    size = props.get("size")
+    if control:
+        require(result.get("devices") == 3 and size and len(size) == 2)
+        require(all(0 < length <= 65535 for length in size))
+    return node, size, props.get("pipewire-serial")
+
+
+def keysyms(data):
+    require(0 < len(data) <= 8192 and all(c in "0123456789abcdefABCDEF" for c in data))
+    text = bytes.fromhex(data).decode("utf-8").replace("\r\n", "\n")
+    for c in text:
+        if c in "\n\r":
+            yield 0xff0d
+        elif c == "\t":
+            yield 0xff09
+        else:
+            require(ord(c) >= 32 and not 127 <= ord(c) <= 159)
+            yield ord(c) if ord(c) <= 255 else 0x01000000 | ord(c)
+
+
+class Input:
+    """Only the main context touches the pressed keys and buttons."""
+    def __init__(self, notify, node, size):
+        self.notify = notify
+        self.node = node
+        self.size = size
+        self.mask = 0
+        self.keys = set()
+        self.queued = deque()
+
+    def buttons(self, mask):
+        for bit, evdev in BUTTONS:
+            if (self.mask ^ mask) & bit:
+                self.notify("NotifyPointerButton", "iu", evdev, int(bool(mask & bit)))
+        self.mask = mask
+
+    def key(self, symbol, down):
+        if bool(down) != (symbol in self.keys):
+            require(not down or len(self.keys) < 64)
+            self.notify("NotifyKeyboardKeysym", "iu", symbol, down)
+            if down:
+                self.keys.add(symbol)
+            else:
+                self.keys.remove(symbol)
+
+    def release(self):
+        self.queued.clear()
+        deadline = time.monotonic() + .35
+        self.buttons(0)
+        for symbol in tuple(self.keys):
+            if time.monotonic() >= deadline:
+                raise TimeoutError()
+            self.key(symbol, 0)
+
+    def enqueue(self, words, frame):
+        if not frame:
+            return
+        if words[0] == "text":
+            require(len(words) == 2)
+            # Validate the entire command before the first keystroke.
+            self.queued.extend(tuple(keysyms(words[1])))
+        else:
+            self.queued.append(words)
+        require(len(self.queued) <= 8192)
+
+    def dispatch(self, frame):
+        # Yield to portal revocation, lock and pause even during a long text command.
+        deadline = time.monotonic() + .006
+        for _ in range(min(16, len(self.queued))):
+            item = self.queued.popleft()
+            if isinstance(item, int):
+                require(not self.keys)
+                self.key(item, 1)
+                self.key(item, 0)
+            else:
+                self.event(item, frame)
+            if time.monotonic() >= deadline:
+                break
+        return bool(self.queued)
+
+    def event(self, words, frame):
+        op, *args = words
+        require(all(len(s) <= 10 and s.removeprefix("-").isdecimal() for s in args))
+        values = tuple(map(int, args))
+        if op == "key":
+            symbol, down = values
+            require(0 < symbol <= 0x7fffffff and down in (0, 1))
+            self.key(symbol, down)
+            return
+        x, y, *action = values
+        w, h = frame
+        require(0 <= x < w and 0 <= y < h)
+        if op == "pointer":
+            mask, = action
+            require(0 <= mask < 128)
+            pressed = mask & ~self.mask
+            dx = int(bool(pressed & 32)) - int(bool(pressed & 64))
+            dy = int(bool(pressed & 8)) - int(bool(pressed & 16))
+        else:
+            require(op == "scroll")
+            dx, dy = (max(-32, min(32, delta)) for delta in action)
+        # Portal coordinates are relative to the selected logical monitor, also on HiDPI.
+        self.notify("NotifyPointerMotionAbsolute", "udd", self.node,
+                    (x + .5) * self.size[0] / w, (y + .5) * self.size[1] / h)
+        if op == "pointer":
+            self.buttons(mask)
+        for axis, delta in enumerate((dy, dx)):
+            if delta:
+                self.notify("NotifyPointerAxisDiscrete", "ui", axis, -delta)
+
+
+class Capture:
+    """The worker alone touches the pipeline and stdout. It never queues frames."""
+    def __init__(self, output, open_pipeline, fail):
+        self.output = output
+        self.open_pipeline = open_pipeline
+        self.fail = fail
+        self.changed = threading.Condition()
+        self.stopped = threading.Event()
+        self.rate = self.epoch = 0
+        self.frame = None
+
+    def set_rate(self, rate):
+        with self.changed:
+            if not rate:
+                self.frame = None
+                self.epoch += 1
+            self.rate = rate
+            self.changed.notify()
+
+    def stop(self):
+        self.stopped.set()
+        with self.changed:
+            self.frame = None
+            self.changed.notify()
+
+    def send(self, data):
+        data = memoryview(data)
+        while data:
+            if self.stopped.is_set():
+                raise BrokenPipeError()
+            try:
+                data = data[os.write(self.output, data):]
+            except BlockingIOError:
+                select.select([], [self.output], [], .05)
+
+    def run(self, control):
+        try:
+            self.send(b"READY control\n" if control else b"READY view\n")
+            acknowledged = 0
+            while not self.stopped.is_set():
+                with self.changed:
+                    self.changed.wait_for(lambda: self.stopped.is_set() or self.rate or self.epoch != acknowledged)
+                    if self.stopped.is_set():
+                        return
+                    epoch = self.epoch
+                if epoch != acknowledged:
+                    # An in-flight FRAME must finish before this barrier, even on a quick resume.
+                    self.send(b"PAUSED\n")
+                    acknowledged += 1
+                    continue
+                pipeline, fd = self.open_pipeline()
+                try:
+                    self.stream(pipeline, epoch)
+                finally:
+                    pipeline.set_state(Gst.State.NULL)
+                    if fd is not None:
+                        os.close(fd)
+        except Exception:
+            if not self.stopped.is_set():
+                GLib.idle_add(self.fail, "Desktop capture or output failed")
+
+    def stream(self, pipeline, epoch):
+        sink = pipeline.get_by_name("frames")
+        bus = pipeline.get_bus()
+        require(pipeline.set_state(Gst.State.PLAYING) != Gst.StateChangeReturn.FAILURE)
+        first = time.monotonic() + 8
+        last = 0
+        while not self.stopped.is_set():
+            with self.changed:
+                if epoch != self.epoch:
+                    return
+                delay = last + 1 / self.rate - time.monotonic()
+                if delay > 0:
+                    self.changed.wait(delay)
+                    continue
+            require(bus.pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.EOS) is None)
+            sample = sink.try_pull_sample(100 * Gst.MSECOND)
+            if sample is None:
+                require(last or time.monotonic() < first)
+                continue
+            info = GstVideo.VideoInfo.new_from_caps(sample.get_caps())
+            w, h = info.width, info.height
+            require(0 < w <= 3840 and 0 < h <= 2160)
+            buf = sample.get_buffer()
+            layout = GstVideo.buffer_get_video_meta(buf) or info
+            offset, stride = layout.offset[0], layout.stride[0]
+            require(4*w <= stride <= 4*w + 4096)
+            mapped, block = buf.map(Gst.MapFlags.READ)
+            require(mapped)
+            try:
+                data = memoryview(block.data)
+                require(offset + stride * (h - 1) + 4*w <= len(data))
+                with self.changed:
+                    if epoch != self.epoch:
+                        return
+                last = time.monotonic()
+                self.send(f"FRAME {w} {h}\n".encode("ascii"))
+                if stride == 4*w:
+                    self.send(data[offset:offset + stride*h])
+                else:
+                    for y in range(h):
+                        row = offset + y * stride
+                        self.send(data[row:row + 4*w])
+                with self.changed:
+                    if epoch == self.epoch:
+                        self.frame = (w, h)
+            finally:
+                buf.unmap(block)
+            del data, block, buf, sample
+
+
+SINK = (
+    "videoconvert ! videoscale add-borders=false ! "
+    "video/x-raw,format=RGBA,width=(int)[1,3840],height=(int)[1,2160],pixel-aspect-ratio=(fraction)1/1 ! "
+    "appsink name=frames sync=false max-buffers=1 drop=true enable-last-sample=false"
+)
+
+
+def pipeline_for(fd, node, serial):
+    pipeline = Gst.parse_launch("pipewiresrc name=source do-timestamp=true ! " + SINK)
+    source = pipeline.get_by_name("source")
+    source.set_property("fd", fd)
+    if serial:
+        # A portal v6 serial survives node ID reuse. Never silently target a different node.
+        source.set_property("target-object", str(serial))
+    else:
+        source.set_property("path", str(node))
+    return pipeline
+
+
+class Host:
+    def __init__(self, output, control):
+        self.control = control
+        self.api = REMOTE if control else SCREEN
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.bus.set_exit_on_close(False)
+        self.loop = GLib.MainLoop()
+        self.session = self.inputs = self.worker = None
+        self.pending = b""
+        self.dispatching = False
+        self.capture = Capture(output, self.open_pipeline, self.stop)
+        self.failed = False
+
+    def stop(self, error=None):
+        if not self.capture.stopped.is_set():
+            if error:
+                self.failed = True
+                print(error, file=sys.stderr, flush=True)
+            self.capture.stop()
+            try:
+                if self.inputs:
+                    self.inputs.release()
+                if self.session:
+                    self.bus.call(PORTAL, self.session, "org.freedesktop.portal.Session", "Close",
+                                  None, None, Gio.DBusCallFlags.NONE, 500, None, None)
+            except (GLib.Error, TimeoutError):
+                # Disconnect also closes a stalled session and its virtual input devices.
+                pass
+            finally:
+                self.loop.quit()
+        return False
+
+    def watch(self, sender, interface, name, path, callback, arg=None):
+        def receive(_bus, _name, _path, _iface, _signal, params, *_):
+            if self.capture.stopped.is_set():
+                return
+            try:
+                callback(*params.unpack())
+            except Exception:
+                self.stop("Desktop portal request failed or was denied")
+        return self.bus.signal_subscribe(sender, interface, name, path, arg,
+                                         Gio.DBusSignalFlags.NONE, receive)
+
+    def unlocked(self):
+        reply = self.bus.call_sync(LOCK, LOCK_PATH, LOCK, "GetActive", None,
+                                   GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NONE, 1200, None)
+        require(not reply.unpack()[0])
+
+    def start(self):
+        try:
+            self.bus.connect("closed", lambda *_: self.stop("Session bus closed"))
+            for name in (PORTAL, LOCK):
+                self.watch("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                           "/org/freedesktop/DBus",
+                           lambda _, old, new: self.stop("Desktop service changed") if old != "" else None,
+                           name)
+            self.watch(LOCK, LOCK, "ActiveChanged", LOCK_PATH,
+                       lambda active: self.stop() if active else None)
+            self.unlocked()
+            token = "h" + secrets.token_hex(16)
+            self.request(self.api, "CreateSession", "", (),
+                         {"session_handle_token": GLib.Variant("s", token)}, self.created)
+        except Exception:
+            self.stop("Cannot start the GNOME portal on an unlocked desktop")
+        return False
+
+    def request(self, interface, method, signature, args, options, done):
+        # Subscribe before calling. The portal can respond before the method reply arrives.
+        token = "h" + secrets.token_hex(16)
+        sender = self.bus.get_unique_name()[1:].replace(".", "_")
+        path = f"{PATH}/request/{sender}/{token}"
+
+        def response(status, result):
+            self.bus.signal_unsubscribe(subscription)
+            require(status == 0)
+            done(result)
+
+        subscription = self.watch(PORTAL, "org.freedesktop.portal.Request", "Response", path, response)
+        options["handle_token"] = GLib.Variant("s", token)
+        params = GLib.Variant(f"({signature}a{{sv}})", (*args, options))
+        reply = self.bus.call_sync(PORTAL, PATH, interface, method, params,
+                                   GLib.VariantType.new("(o)"), Gio.DBusCallFlags.NONE, 1500, None)
+        require(reply.unpack()[0] == path)
+
+    def created(self, result):
+        self.session = result["session_handle"]
+        self.watch(PORTAL, "org.freedesktop.portal.Session", "Closed", self.session, lambda *_: self.stop())
+        if self.control:
+            self.request(REMOTE, "SelectDevices", "o", (self.session,),
+                         {"types": GLib.Variant("u", 3)}, self.choose)
+        else:
+            self.choose(None)
+
+    def choose(self, _result):
+        # The default persistence is zero. No restore token or clipboard permission.
+        self.request(SCREEN, "SelectSources", "o", (self.session,), {
+            "types": GLib.Variant("u", 1),
+            "multiple": GLib.Variant("b", False),
+            "cursor_mode": GLib.Variant("u", 2),
+        }, self.prompt)
+
+    def prompt(self, _result):
+        self.request(self.api, "Start", "os", (self.session, ""), {}, self.authorized)
+
+    def authorized(self, result):
+        self.unlocked()
+        self.node, size, self.serial = monitor(result, self.control)
+        if self.control:
+            self.inputs = Input(self.notify, self.node, size)
+        self.worker = threading.Thread(target=self.capture.run, args=(self.control,), daemon=True)
+        self.worker.start()
+
+    def open_pipeline(self):
+        reply, descriptors = self.bus.call_with_unix_fd_list_sync(
+            PORTAL, PATH, SCREEN, "OpenPipeWireRemote",
+            GLib.Variant("(oa{sv})", (self.session, {})), GLib.VariantType.new("(h)"),
+            Gio.DBusCallFlags.NONE, 1500, None, None)
+        fd = descriptors.get(reply.unpack()[0])
+        try:
+            return pipeline_for(fd, self.node, self.serial), fd
+        except Exception:
+            os.close(fd)
+            raise
+
+    def notify(self, method, signature, *args):
+        params = GLib.Variant("(oa{sv}" + signature + ")", (self.session, {}, *args))
+        # Portal methods may run concurrently. Order each press, release and PAUSED by reply.
+        self.bus.call_sync(PORTAL, PATH, REMOTE, method, params, None, Gio.DBusCallFlags.NONE, 200, None)
+
+    def command(self, line):
+        words = line.decode("ascii").split(" ")
+        if words == ["stop"]:
+            return self.stop()
+        if words[0] == "rate":
+            require(len(words) == 2 and words[1].isdecimal() and len(words[1]) <= 2)
+            rate = int(words[1])
+            require(rate <= 60)
+            if not rate and self.inputs:
+                self.inputs.release()
+            self.capture.set_rate(rate)
+        elif self.inputs:
+            self.inputs.enqueue(words, self.capture.frame)
+            if self.inputs.queued and not self.dispatching:
+                self.dispatching = True
+                GLib.timeout_add(1, self.dispatch)
+        return True
+
+    def dispatch(self):
+        try:
+            self.dispatching = self.inputs.dispatch(self.capture.frame)
+            return self.dispatching
+        except Exception:
+            return self.stop("Desktop input failed")
+
+    def read(self, fd, condition):
+        try:
+            if condition & (GLib.IO_HUP | GLib.IO_ERR | GLib.IO_NVAL):
+                return self.stop()
+            data = os.read(fd, 4096)
+            if not data:
+                return self.stop()
+            lines = (self.pending + data).split(b"\n")
+            self.pending = lines.pop()
+            require(len(self.pending) <= MAX_LINE)
+            for line in lines:
+                require(0 < len(line) <= MAX_LINE)
+                if not self.command(line):
+                    return False
+            return True
+        except Exception:
+            return self.stop("Invalid desktop command or closed input")
+
+    def run(self):
+        GLib.io_add_watch(0, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.read)
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            add_signal(GLib.PRIORITY_HIGH, sig, self.stop)
+        GLib.idle_add(self.start)
+        GLib.timeout_add_seconds(120, lambda: False if self.worker else self.stop("Desktop consent timed out"))
+        self.loop.run()
+        if self.worker:
+            self.worker.join(.5)
+        return int(self.failed)
+
+
+def main():
+    if sys.argv[1:] not in ([], ["--control"]) or os.geteuid() == 0:
+        print("Run as a desktop user with optional --control", file=sys.stderr)
+        return 1
+    # Keep diagnostic prints from native plugins off the binary protocol descriptor.
+    output = os.dup(1)
+    with open(os.devnull, "wb") as null:
+        os.dup2(null.fileno(), 1)
+    os.set_blocking(output, False)
+    try:
+        Gst.init(None)
+        require(all(Gst.ElementFactory.find(name) for name in
+                    ("pipewiresrc", "videoconvert", "videoscale", "appsink")))
+        return Host(output, "--control" in sys.argv).run()
+    except Exception:
+        print("GNOME desktop services or GStreamer plugins unavailable", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

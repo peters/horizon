@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-desktop/src/**,crates/horizon-core/src/device/desktop.rs,crates/horizon-ui/src/home_cli/desktop.rs,crates/horizon-ui/src/home_cli/mod.rs,crates/horizon-ui/src/home_cli/daemon.rs,crates/horizon-ui/src/app/sync/home_ctrl/desktop.rs,crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
+applyTo: "crates/horizon-desktop-host/**,crates/horizon-desktop/src/**,crates/horizon-core/src/device/desktop.rs,crates/horizon-ui/src/home_cli/desktop.rs,crates/horizon-ui/src/home_cli/mod.rs,crates/horizon-ui/src/home_cli/daemon.rs,crates/horizon-ui/src/app/sync/home_ctrl/desktop.rs,crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
 # Trust boundary of synced Device panels
@@ -49,6 +49,24 @@ and `view_only = false` together. A missing flag is a denial. Clear this
 flag on other panels. A remote publisher controls its metadata. Never use
 this flag to start local capture or to grant a role. Check the sender role
 and the local handle for each action.
+
+## Attended host and native adapters
+
+The local terminal and the installed executables are trusted. Use an
+absolute interpreter path in isolated mode on Linux.
+The host accepts only the expected consent mode. Check the frame header,
+dimensions, length and pause count before publishing pixels. A process
+failure ends the share. Never log the input, the pixels or a pairing code.
+
+Treat all viewer commands as untrusted. Only the local control grant can
+install an input dispatcher. Accept commands only after a frame in this
+watch. Pass numeric operands and bounded hex text over a private pipe.
+Do not pass commands to a shell. Drop old input on pause. Release holds
+on pause, on stop and after ten seconds without input. A lock signal or
+loss of the selected display must stop capture. The desktop user can stop
+sharing locally. A control grant can operate any focused app as that user.
+The display selection does not isolate a single app or prevent changes to
+the account.
 
 ## Untrusted: device frames, watch demands, desktop names, and device actions
 
