@@ -1531,18 +1531,18 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   an older home sends the divider of a `/clear` as a block of agent text that
   the away device cannot identify. Thus the away device does not look for the
   divider to decide about history. It uses the statement of the
-  home. While the tail of the home holds the divider, each full document and
-  each delta of the home says that no history is above the tail
-  (`has_more_above` is `false`). When an applied full document or delta says
+  home. The home says that history is above the divider and serves it
+  (`SYNC-206`), so the receiver keeps its older pages and its request. An older
+  home says that no history is above the tail (`has_more_above` is `false`)
+  while its tail holds the divider. When an applied full document or delta says
   this, the receiver releases the older pages and the subscriber ends the
   request of the panel and its retry, also when the stream epoch did not
   change. While the last tail says this, the receiver drops an `Ok` page and
-  the view sends no request. Thus no line from before the clear shows above
-  the divider. When the tail moved past the divider and the home reports more
+  the view sends no request. When the home reports more
   history, a new request works as before. The home decides which lines it
-  serves then (see `sync-publisher.md`).
+  serves (see `sync-publisher.md`).
 - **Limits.** Older pages are dropped on stream epoch change, on fallback,
-  and when the home says that no history is above the tail (the home says
+  and when the home says that no history is above the tail (an older home says
   this at a `/clear`). The receiver cannot fill a hole in place: the
   person returns to the live bottom, which releases the older pages, and
   scrolls up again. The hole rule compares lines, so it can show the divider
@@ -1558,7 +1558,7 @@ Without the flag, keep the agent paragraph even if the words match a
 divider. An older home or relay can omit the flag.
 
 A home can mark `Conversation cleared` to exclude earlier requests from
-**Why** on its own mirror. The flag is no proof that any text was erased.
+**Why** on its own mirror and to dim the messages above the line. The flag is no proof that any text was erased.
 It grants no access, starts no operation and does not decide which pages
 are available. The receiver uses `has_more_above` for that decision.
 **Turns** continues to list only person messages.

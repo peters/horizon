@@ -281,7 +281,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   starts the conversation on both desktops. If the startup pattern is
   incomplete, the line can appear above the message. Periods inside a
   reply or code sample stay visible.
-- **Conversation dividers.** A mirrored panel shows a centered divider after
+- **Conversation dividers.** A mirrored panel shows a line across the column
+  after a `/clear`. The older messages stay above it, dimmed, and more of them
+  load when the person scrolls up. An older home says **No earlier messages** at
   a `/clear`. An older home, separate hub or client can leave the label as an
   italic agent paragraph. Update all three for the same divider and **Why**
   behavior on the home and the away device.

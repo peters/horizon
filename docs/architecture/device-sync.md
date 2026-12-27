@@ -2131,8 +2131,13 @@ epoch. This keeps a reply for another line from ending the request or starting
 a new one. The live tail can move while the request is open. An empty reply
 for an earlier line gives no information about the intervening lines. The
 receiver keeps the extent of the current tail so the view can ask for them.
-The home still decides whether it has older history, including after a
-`/clear`.
+The home still decides whether it has older history. A `/clear` does not end
+the history (`SYNC-206`): the home says that rows remain above the line and
+serves them, and the away device keeps the pages that it has. An older home
+says that no history remains at a `/clear`, and the away device follows it.
+`sync_conversation_history_above_a_clear_loads_to_the_first_turn` examines the
+new home, and `away_history_clear_of_an_older_home_releases_the_page` the older
+one.
 
 **Read the painted document during a network break (`SYNC-156`, `SYNC-198`).** The subscriber
 keeps the live tail and complete pages in memory when it closes the connection. The terminal
@@ -5243,7 +5248,7 @@ The tests use the real publisher and the real state of an away device.
   `sync_a_queued_message_leaves_the_queue_with_the_part_that_shows_it`,
   `sync_new_files_come_with_the_first_part_and_each_block_keeps_its_files`,
   `sync_the_text_at_the_end_does_not_go_away_between_two_parts` and
-  `sync_a_part_after_a_clear_divider_has_no_older_history`.
+  `sync_each_part_around_a_clear_divider_keeps_the_history_extent`.
 - Boundary cases: `sync_a_document_between_two_parts_keeps_the_limits_of_a_document`,
   `sync_a_long_queue_does_not_repeat_in_each_part` and
   `sync_a_change_goes_whole_when_the_revisions_run_out` give one message.

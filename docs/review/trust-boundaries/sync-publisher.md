@@ -1407,16 +1407,14 @@ and the limits.
   sends the same ID and a single unlinked italic inline in one agent
   paragraph. The [wire limits](sync-protocol.md) apply even to a label
   that came from the local reader.
-- **No page across a `/clear`.** On the home, `Block::is_clear_divider`
-  identifies the divider with the label `Conversation cleared`. While the
-  live tail that the publisher sends holds that divider, the publisher sends
-  `has_more_above` as `false` with each full document and each delta. It
-  answers each waiting request and each new request of that panel with
-  `NoMoreHistory` and no blocks. The history source can be later than the
-  live tail, because it reads its snapshots on the worker. Without this rule,
-  it can cut a page from ranges that it loaded before the clear. After the
-  divider left the tail, the clear floor of the history source refuses each
-  page from before the clear.
+- **Pages above a `/clear` (`SYNC-206`).** A `/clear` ends the memory of the
+  agent, not the history of the panel. The publisher sends the true
+  `has_more_above` while its live tail holds the divider, and it serves the
+  lines above the divider to a subscriber of that panel. These lines were
+  already available to the same subscriber before the clear, and they stay in
+  the scrollback of the terminal that the subscriber can see. Thus `/clear` is
+  not a way to hide text from an away device. The subscription, epoch, size and
+  request checks of all other pages apply.
 - **Limits.** Requests for an unsubscribed panel or stale epoch return
   `Unavailable` or `StaleEpoch` without reading terminal scrollback. The
   publisher answers a request only while the panel publishes a document. During

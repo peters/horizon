@@ -269,7 +269,7 @@ that names the design.
   edge, one or more pages back, two clears, across window release and reload,
   across `evict_before_line`, and across `replace_tail` /
   `reset_for_history_shrink`) equal a one-shot parse with unique `BlockId`
-  values in strict line order and refuse pre-clear inserts. A turn above
+  values in strict line order and keep the turns above each divider. A turn above
   `MAX_HISTORY_PAGE_LINES` splits cleanly and sets `truncated_turn`. The window
   rule releases far pages on each side, keeps the keep-range and the live tail
   page, and reloads a released page with the same blocks. One new page joins in
@@ -287,7 +287,8 @@ that names the design.
   within the same row budget. `ConversationWorker::wait_until_idle`
   stays not idle while a page job or its trailing repaint hook is in flight, and
   shutdown exits cleanly with a job in flight. Stale page jobs arriving after
-  `/clear`, `release_outside`, width reflow, or `reset` are dropped. Row-only
+  `release_outside`, width reflow, or `reset` are dropped, and a page job that is
+  in flight at a `/clear` still gives its page. Row-only
   resizes and scrollback eviction at the cap keep surviving older pages, while a
   PTY column width change bumps `history_generation`, drops loaded older pages
   so `history_view()` returns to the post-resize tail, and reports
@@ -2011,6 +2012,77 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: The quote stays in view. The letter appears in the draft.
       The image stays with the draft. The agent gets no input.
   23. Repeat steps 17 to 22 with 100 % text size in the other theme.
+
+- **CV-334** Examine the clear line and the compact line (`CONV-334`,
+  `SYNC-206`).
+
+  Use an isolated Horizon window with private state. For steps 9 to 11, use a
+  paired home and away desktop with the same candidate.
+
+  1. On the home, use this stand-in script as the command of a test Claude panel.
+
+     ```sh
+     #!/bin/sh
+     stty -echo
+     banner() {
+       printf '\033[38;5;209m ▐▛███▛█   Claude Code v2.1.99\n'
+       printf '▝▜██████▀  Opus 5.5 · Claude Max\n ▝▝   ▝▝   Orchard\033[0m\n\n'
+     }
+     banner
+     i=1
+     while [ $i -le 900 ]; do
+       printf '❯ Old question %s\n\n● Old answer %s with [a link](https://example.com/%s)\n\n' $i $i $i
+       i=$((i + 1))
+     done
+     read -r next
+     banner
+     printf '\033[38;5;250m❯ /clear\033[0m\n\n❯ New question\n\n● New answer\n\n'
+     read -r next
+     banner
+     printf '\033[38;5;246m∷ \033[3mConversation compacted\033[0m\n\n❯ Last question\n\n● Last answer\n'
+     exec cat
+     ```
+
+     Result: The view shows `Old answer 900`. No message is dimmed.
+  2. Scroll up until `Old question 700` is near the top of the view. Select
+     **Terminal**, press Enter and select **Conversation** again.
+     Result: The same message is at the same place. It is dimmed.
+  3. Press `End`.
+     Result: A line in the accent color goes across the full column, with the
+     label `Conversation cleared`. Below it is
+     `The agent no longer sees the messages above`. `Old answer 900` is above
+     the line and dimmed. `New question` and `New answer` are below the line and
+     have full contrast.
+  4. Select the text of `Old answer 900` and copy it. Paste it into the composer.
+     Result: The text is complete. Remove it from the composer again.
+  5. Press `Home` and wait until the top status does not change.
+     Result: `Old question 1` is the first message. All messages above the line
+     are dimmed, also in the pages that loaded now.
+  6. Open Find and search for `Old answer 450`.
+     Result: Find shows the match above the line. Close Find.
+  7. Open the **Why** sheet.
+     Result: The sheet shows `New question` and no old question.
+  8. Select **Terminal**, press Enter, select **Conversation** and press `End`.
+     Result: A thin, quiet line shows `Conversation compacted`, with no second
+     row. `New question` and `New answer` are not dimmed. The messages above the
+     clear line stay dimmed.
+  9. Open the same panel on the away desktop. Select **Conversation**.
+     Result: The two lines look as on the home.
+  10. Press `Home` on the away desktop and wait until the top status does not
+      change.
+      Result: The pages above the clear line load, up to `Old question 1`. They
+      are dimmed.
+  11. Close the network of the away desktop for 10 seconds, then open it.
+      Result: The loaded pages, the lines and the reading place stay.
+  12. Change the panel width to 320 points and do step 3 again at **200 %** text
+      size.
+      Result: The two rows wrap in the column. No text is cut.
+  13. Do steps 3 and 8 in the dark theme and in the light theme.
+      Result: You can read the dimmed text in the two themes. The clear line is
+      easy to see, and the compact line is quiet.
+  14. Start a stand-in that prints `● Conversation cleared` as its answer.
+      Result: The words are an agent reply. There is no line, and no message is
+      dimmed.
 
 ### 6.4 Composer
 
@@ -3882,11 +3954,11 @@ board for the run before and the run after.
   loaded before it, `"No earlier messages"` does not show directly above
   the live tail, and the oldest kept turn is in view at the end. On the away
   mirror panel of a Claude conversation, load one older page and stay at the
-  top while `"Loading earlier messages…"` shows, then send `/clear` to the
-  agent on the home. Result: the older page goes, the divider
-  `"Conversation cleared"` shows in the live tail, the top shows
-  `"No earlier messages"` while that divider is in the live tail, and
-  `"Loading earlier messages…"` does not show.
+  top while `"Loading earlier messages…"` shows, then let the stand-in of
+  `CV-122` print its banner and its `/clear` row on the home. Result: the older
+  page stays and the text in view does not move. The next page loads. The line
+  `"Conversation cleared"` shows in the live tail, and the messages above it are
+  dimmed.
 - **CV-122** Check a divider on a mirrored panel (`CONV-117`, `SYNC-163`).
 
   Use a paired home and away desktop with the same candidate.
@@ -3913,14 +3985,17 @@ board for the run before and the run after.
   4. Press Enter in the terminal.
      Result: The stand-in prints the banner, `/clear`, `Check` and `Ready`.
   5. Select **Conversation**.
-     Result: One centered `Conversation cleared` label shows between two rules.
+     Result: One centered `Conversation cleared` label shows between two rules in
+     the accent color. `The agent no longer sees the messages above` is below it.
+     `Repeat the label` and its answer stay above the line and are dimmed.
      The person message `Check` and the answer `Ready` follow it in that order.
   6. Make the panel wide enough to show **Turns**.
-     Result: **Turns** lists only `Check`.
+     Result: **Turns** lists `Repeat the label` and `Check`.
   7. Open the **Why** sheet.
      Result: The sheet shows only the request `Check`.
   8. Close the sheet and open the same board again from a new away window.
-     Result: The divider and both messages keep their order.
+     Result: The line and all messages keep their order. The messages above the
+     line are dimmed from the first frame that shows them.
 
   9. Run `cargo nextest run -p horizon-ui -- sync_conversation_divider`.
      Result: Both tests pass. A long label wraps inside the column.

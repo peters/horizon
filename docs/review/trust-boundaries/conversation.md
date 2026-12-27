@@ -468,15 +468,15 @@ workstation. The receiver examines the block again.
   color on block-drawing cells on all three rows and no closing fence within
   `MAX_FENCED_BANNER_CLOSE_LOOKAHEAD` = 24 lines before the next non-`/clear`
   conversation marker) breaks out of an unclosed old-session code fence so a
-  subsequent `/clear` still removes earlier turns and restarts fence state;
+  subsequent `/clear` still gives its line and restarts fence state;
   equal text quoted on unfenced continuation lines or inside a closed fenced
   code block of an agent reply stays intact, and an oversized generic notice
-  block (> 8 non-empty lines) is left untouched. A `/clear` boundary drops
-  earlier turns from the Conversation view only when standalone column-0
-  `❯ /clear` immediately follows a proved Claude Code startup banner and its
-  stripped notices (emitting a bounded `BlockBody::Divider` capped at
-  `DocumentLimits::MAX_STATUS_BYTES` while the Terminal view keeps raw
-  scrollback). A `Conversation compacted` divider fires only on column-0
+  block (> 8 non-empty lines) is left untouched. The reader gives a clear line
+  only when standalone column-0 `❯ /clear` immediately follows a proved Claude
+  Code startup banner and its stripped notices (a bounded `BlockBody::Divider`
+  capped at `DocumentLimits::MAX_STATUS_BYTES`). The earlier turns stay in the
+  view, dimmed. A program can print the full pattern to dim older messages and
+  to end the **Why** strip. It cannot remove a message with it. A `Conversation compacted` divider fires only on column-0
   `∷ Conversation compacted` with muted `∷` and muted italic body cells
   immediately after a redrawn banner while no prose block is active (skipping
   only an immediately following muted `Earlier messages are saved in ...` line),
@@ -1680,13 +1680,10 @@ page slice is untrusted input from an agent terminal or from tool output.
   is not safe, `build_paged_document` reparses across the seam within
   `ReaderLimits::MAX_PARSED_LINES` so the joined document equals a one-shot
   `document::build` of the same lines.
-- **`/clear` boundary across loaded and released pages.** `insert_older_page`
-  refuses a page before any `Conversation cleared` divider on the live tail or
-  at or after the insert index. `PagedDocument` keeps the latest
-  `Conversation cleared` line after `enforce_window` releases the divider page,
-  `evict_before_line` crosses it, or `replace_tail` slides past it. Pre-clear
-  pages stay refused until `reset_for_history_shrink` starts a new session or a
-  live tail covers that line without a divider.
+- **`/clear` in loaded and released pages.** A page above a
+  `Conversation cleared` divider joins under the same checks and limits as each
+  other page (`CONV-334`). The divider is no access limit: the same rows are in
+  the scrollback of the Terminal view.
 - **Pure computation only.** The module does no file or network I/O, starts no
   thread, and writes nothing to a terminal (`horizon-core` wires it through
   `ConversationSource` paging and `horizon-ui` renders it through
@@ -1744,7 +1741,7 @@ or from tool output.
 - **Atomic history snapshot and worker-side epoch gate.** What
   `ConversationSource` holds about history is one atomic `HistorySnapshot` that
   pairs `Arc<ConversationDocument>` with its matching `PagingStatusSnapshot`
-  (loaded ranges, oldest loaded line, page count, clear-divider presence, and
+  (loaded ranges, oldest loaded line, page count, and
   top-reached flag) and monotonic `snapshot_seq`, built in one place on the
   worker thread. `PageJobOutcome` carries `Option<PageSnapshotUpdate>`, so a
   status update without a matching document is unrepresentable and a no-op
@@ -1752,16 +1749,16 @@ or from tool output.
   `page_load_epoch` values updated synchronously on submission and invalidation
   and checks them before mutating `PanelPagedState` (both before parsing and
   again immediately before committing), so stale jobs never mutate worker state.
-  Every change of the loaded page set bumps `history_generation`, and
-  `has_more_history_above()` checks `clear_divider_loaded` so a page boundary
-  that lands between a startup banner and `❯ /clear` stays reachable.
+  Every change of the loaded page set bumps `history_generation`. A page
+  boundary that lands between a startup banner and `❯ /clear` stays reachable.
 - **Composite view key and generation rule.** `history_view()` returns
   `HistoryViewKey { tail_revision, history_generation }` and never invents a
   synthetic `ConversationDocument::revision`. Every older-page load, release,
-  cap eviction, `/clear`, width reflow, monotonic restart, or reset bumps
+  cap eviction, width reflow, monotonic restart, or reset bumps
   `history_generation` monotonically. Stale page job results arriving after
-  `/clear`, `release_outside`, a width reflow, or `reset` are dropped on both
-  the worker and UI sides.
+  `release_outside`, a width reflow, or `reset` are dropped on both
+  the worker and UI sides. A page job that is in flight at a `/clear` stays
+  valid, because the older rows and their line numbers do not change.
 - **Mirrored reading position.** A fallback can discard older pages
   between frames. The view can use the full document generation to
   resume the search for the top message. It requests validated pages

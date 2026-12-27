@@ -681,11 +681,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   conversation marker) also breaks out of an unclosed code fence from an
   earlier session, while a banner quoted inside a closed fenced block of an
   answer stays content. When column-0 `❯ /clear` immediately follows a redrawn
-  Claude Code banner and its stripped notices, the reader drops earlier
-  turns from the Conversation view (the Terminal view keeps the full
-  scrollback), restarts fence state for the new session, emits a quiet
-  `Conversation cleared` divider (`BlockBody::Divider`), and keeps the model
-  name from that redrawn banner.
+  Claude Code banner and its stripped notices, the reader keeps the earlier
+  turns, emits a `Conversation cleared` divider (`BlockBody::Divider`) below
+  them, restarts fence state for the new session, and keeps the model name from
+  that redrawn banner. [The clear line](#the-clear-line-conv-334) gives the
+  rules for the turns above it.
   When `∷ Conversation compacted` appears at column 0 with muted `∷` and muted
   italic body cells immediately after a redrawn banner while no prose block is
   active, the reader emits a quiet `Conversation compacted` divider, skips the
@@ -1583,7 +1583,7 @@ already. A new source feeds step 3 and changes no surface.
 ### 3. Blocks with stable IDs
 
 A conversation is a list of blocks: a person block, an agent block, a tool run,
-a question, and a quiet session divider (`BlockBody::Divider`, such as
+a question, and a session divider (`BlockBody::Divider`, such as
 `Conversation cleared` or `Conversation compacted`). The ID of a block is the
 absolute line number of the terminal log where the block starts.
 
@@ -1625,12 +1625,12 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   window rule can release far pages on each side of the keep-range. It never
   releases a page that overlaps the keep-range, and it never releases the live
   tail page.
-- **`/clear` session boundary.** `insert_older_page` refuses any page before a
-  `Conversation cleared` divider on the live tail or on any older page at or
-  after the insert index. `PagedDocument` keeps that clear floor across
-  `enforce_window` release, `evict_before_line`, and tail slides until
-  `reset_for_history_shrink` resets the session or a live tail covers the line
-  without a divider.
+- **A `/clear` is not the end of the pages (`CONV-334`).** `insert_older_page`
+  accepts a page above a `Conversation cleared` divider as each other page. A
+  seam next to a divider is parsed again with the rows on its two sides. Thus a
+  clear at a page edge gives the same blocks as one build. An older version of
+  this layer refused each page above the divider, and the person could not read
+  the text that the agent had forgotten.
 - **Constants in one place.** `CONVERSATION_HISTORY_PAGE_LINES` (`512`) and
   `MAX_LOADED_HISTORY_PAGES` (`16`) are provisional defaults; the owner did not
   set final values yet. `MAX_HISTORY_PAGE_LINES` (`1,999`, equal to
@@ -1638,6 +1638,59 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 - **Stated limits.** A turn or a cross-edge reparse longer than
   `MAX_HISTORY_PAGE_LINES` stops at that line bound, splits at a line edge, and
   sets `HistoryPage::truncated_turn`.
+
+#### The clear line (`CONV-334`)
+
+After `/clear`, the agent does not see the messages above the command. Before
+this rule, Horizon removed these messages from the Conversation view. The person
+then lost text that they could still need, with no sign of the reason.
+
+- **Two lines with different meanings.** `Conversation cleared` is a line in the
+  accent color across the column, 2 points thick. Below it is the text
+  `The agent no longer sees the messages above`. `Conversation compacted` stays a
+  thin, quiet line with no second row, because the agent keeps a summary.
+- **What is dimmed.** The view dims each block before the newest
+  `Conversation cleared` divider, also in the older pages. A compact line dims
+  nothing. The person can select and copy dimmed text, open its links, find it
+  and go to it from **Turns**.
+- **One index for the document.** The view looks for the newest divider only
+  when the document changes, and keeps its index. A frame compares two numbers
+  for each block that it draws. The view changes the opacity of the shapes that
+  a block painted. It does not use `Ui::multiply_opacity`, because that function
+  copies the mesh of each cached text in each frame.
+- **Contrast.** The opacity is 0.60 in the dark theme and 0.65 in the light
+  theme. With these values the body text keeps a contrast of 4.5:1 on the panel
+  and in a person bubble. Limit: quiet text and links above the line have less
+  than 4.5:1. The **Terminal** view does not dim the text.
+- **The same words from the agent are text.** Only `BlockBody::Divider` with the
+  label `Conversation cleared` is a clear line. A reply with these words dims
+  nothing.
+- **One place decides.** `find_clears` in
+  `reader/claude/history/session_parts.rs` is the only function that decides
+  that a row is a clear. A new proof goes there. A `/clear` in quoted or indented
+  text, or with no redrawn banner above it, is not a clear.
+- **The parts do not mix.** The reader looks for redrawn copies only between two
+  clears. A prompt that the person writes again after a clear thus stays at both
+  places. Two clears give two lines. Two clears with no turn between them give
+  one line.
+- **A clear that is printed again.** After a change of width, Claude Code can
+  print the new session a second time, with its `/clear` row. The reader removes
+  the first copy only when each of its turns is in the second copy, in the same
+  order, and one turn proves the copy: an equal turn footer, or a last reply that
+  the second copy continues. Without the proof, two lines show and no text is
+  lost.
+- **The limit of blocks removes the oldest.** A document above
+  `ReaderLimits::MAX_BLOCKS` loses its oldest blocks. The newest text always
+  stays.
+- **What stops at the line.** The **Why** strip, the lane plan and the open
+  question use only the blocks after the newest divider. The status of the old
+  session and an open code fence end there too.
+- **Limits.** The reader needs the `❯ /clear` row below the redrawn banner.
+  Claude Code 2.1.358 removes this row after a `/clear` without a name. The view
+  then shows no line and dims nothing. Claude Code can also erase the rows that
+  were on the screen before the clear, and Horizon cannot show an erased row.
+  Codex gets no line. When a copy is longer than `ReaderLimits::MAX_PARSED_LINES`,
+  the reader can miss that a clear was printed again, and two lines show.
 
 #### ConversationSource paging (`horizon-core`)
 
@@ -1685,7 +1738,7 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 - **Atomic snapshot and worker-side epoch gate.** `ConversationSource` stores
   one atomic `HistorySnapshot` pairing `history_view()` and its matching
   `PagingStatusSnapshot` (`loaded_page_ranges`, `oldest_loaded_line`,
-  `older_page_count`, `clear_divider_loaded`, and `reached_grid_top`), built in
+  `older_page_count`, and `reached_grid_top`), built in
   one place on the worker. `PageJobOutcome` carries `Option<PageSnapshotUpdate>`,
   making a status update without a matching document unrepresentable; a no-op
   outcome sends no update. The worker gates both tail and page mutations against
@@ -2300,8 +2353,8 @@ Long jumps in Conversation view use one bounded state machine in
     `egui` when that is lower.
   - **Upward input in the wait.** An upward wheel movement can show a part of the
     empty space. The view then loads the next page, as for all other input.
-  - **Why each page loads.** The first page alone is not sufficient. A `/clear`
-    in the history sets where the conversation starts, and a wrapped row can
+  - **Why each page loads.** The first page alone is not sufficient. The reader
+    finds a `/clear` from the banner above it, and a wrapped row can
     continue over a page boundary. The reader finds both only when it reads the
     pages in order, 512 lines at a time.
   - **Cost.** The reader works on its own thread and keeps a maximum of 16 older
@@ -2597,8 +2650,8 @@ the single S3 scroll-anchor path (`CONV-69`):
   must have reached the view after the clear. Recheck rows still on
   the editable screen. Width reflow, eviction or an incomplete match
   removes the evidence for the divider. This mark
-  adds no height, text to Find, block ID or session boundary. The
-  `/clear` floor and the mirrored document are unchanged.
+  adds no height, text to Find, block ID or session boundary. It dims no
+  message, and the mirrored document is unchanged.
 
   Wheel input over the top reserve
   stays inside the conversation panel and never chains to the canvas, and
@@ -3051,8 +3104,9 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     the catalog can then be from the session before `/clear` or before a new
     agent, so the strip does not show it.
   - A `/clear` can leave the old rows in the terminal. The document then has the
-    divider **Conversation cleared**. While the tail has this divider, the home
-    says that no older rows are above it, so the rule for a new session applies.
+    divider **Conversation cleared**, and the home says that older rows are
+    above it (`SYNC-206`). The older rows are not a reason to show the value of
+    the catalog here, because the agent does not see them.
     When a long reply moves the divider out of the tail, a page that joins the
     tail can have it. When the tail or such a page has this divider and no
     message after it, the strip does not show the value of the catalog. The
@@ -7033,6 +7087,28 @@ A label at the byte limit wraps without truncation. The receiver tests
 in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
 old request stays out of **Why** even if it is in the document.
 
+For `CONV-334`, run
+`cargo nextest run -p horizon-conversation --test claude_clear_line`,
+`cargo nextest run -p horizon-ui -- clear_line` and
+[CV-334](../testing/procedures/conversation-view.md#63-drawing).
+
+- Normal case: `the_older_turns_stay_above_the_clear_line` and
+  `two_clears_give_two_lines` keep each turn in its place.
+  `the_blocks_above_the_newest_clear_line_are_dimmed` and
+  `a_loaded_older_page_is_dimmed_at_the_same_revision` examine the painted
+  opacity. `loaded_pages_and_their_blocks_stay_at_a_new_clear` keeps the pages
+  that the person reads.
+- Boundary cases: `nothing_collapses_across_a_clear`,
+  `a_session_that_is_printed_again_after_a_resize_has_one_clear_line`,
+  `clear_at_every_distance_from_tail_matches_one_shot_and_loads_the_older_turns`
+  and `clear_split_between_banner_and_command_keeps_one_line_and_the_turns_above`.
+- No false line: `a_banner_without_a_clear_row_gives_no_clear_line`,
+  `a_compact_line_is_thin_and_dims_nothing` and
+  `an_agent_that_writes_the_words_dims_nothing`.
+- Cost: `an_idle_frame_does_not_look_for_the_line_again` counts the searches.
+- Contrast: `dimmed_body_text_keeps_its_contrast_in_both_themes` calculates the
+  ratio for the two themes.
+
 For `CONV-125`, run
 `cargo test -p horizon-conversation --test indented_reply` and
 [CV-130](../testing/procedures/conversation-view.md#63-drawing).
@@ -7410,7 +7486,8 @@ Compare incremental reads with a full read after each change.
    `older_history_loads_again_after_the_cut_reply_leaves_the_reader_input`,
    `cut_inside_a_code_fence_keeps_the_rest_as_code`). A clear command, the
    alternate screen, a new terminal stream and lines that do not continue the
-   last input end the continued reply (`clear_ends_the_continued_reply`,
+   last input end the continued reply
+   (`clear_keeps_the_continued_reply_above_the_line`,
    `alternate_screen_ends_the_continued_reply`,
    `new_stream_epoch_ends_the_continuation`,
    `lines_that_do_not_continue_the_last_window_end_the_continuation`).
