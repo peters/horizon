@@ -43,13 +43,13 @@ impl CommandMenu {
         let mut selected = None;
         let mut has_rows = false;
         for row in rows.rev().map(str::trim).take_while(|row| !row.starts_with("───")) {
-            let marked = row.strip_prefix('❯').map(str::trim_start);
-            let Some(name) = command_name(marked.unwrap_or(row), marked.is_some()) else {
-                continue;
-            };
-            has_rows = true;
-            if marked.is_some() && selected.replace(name).is_some() {
-                return Self::Unknown;
+            // A marked row counts with any name, so an unexpected menu holds the Enter back.
+            if let Some(marked) = row.strip_prefix('❯') {
+                if selected.replace(first_word(marked)).is_some() {
+                    return Self::Unknown;
+                }
+            } else {
+                has_rows |= is_command_row(row);
             }
         }
         match selected {
@@ -60,11 +60,15 @@ impl CommandMenu {
     }
 }
 
+fn first_word(row: &str) -> &str {
+    row.split_whitespace().next().unwrap_or_default()
+}
+
 /// A status row can start with a path, so a row without the marker needs the wide gap before its description.
-fn command_name(row: &str, is_marked: bool) -> Option<&str> {
-    let name = row.split_whitespace().next()?;
+fn is_command_row(row: &str) -> bool {
+    let name = first_word(row);
     let has_gap = row.get(name.len()..).is_some_and(|rest| rest.starts_with("  "));
-    (name.len() > 1 && name.starts_with('/') && (is_marked || has_gap)).then_some(name)
+    name.len() > 1 && name.starts_with('/') && has_gap
 }
 
 #[cfg(test)]
@@ -98,6 +102,7 @@ mod tests {
                 false,
             ),
             (&["  ❯ /cle…    Start"], selected("/cle…"), false),
+            (&["  ❯ Another kind of row"], selected("Another"), false),
             (
                 &["    /clear    Start", "    /clear-notes    sample"],
                 CommandMenu::Unknown,
