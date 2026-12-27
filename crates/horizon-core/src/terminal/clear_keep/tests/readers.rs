@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use horizon_sync_protocol::{PanelMirrorState, RetentionPolicy};
 
-use super::{ClearMark, Grid, HISTORY, keep, numbered, plain, texts};
+use super::{ClearMark, Grid, HISTORY, numbered, plain, texts};
 use crate::terminal::{GridScrollTracker, Terminal};
 use crate::{ConversationScrollTracker, TrackerTransition, extract_grid_snapshot};
 
@@ -34,7 +34,7 @@ fn each_line_keeps_its_id_when_its_row_goes_into_the_history() {
             let mut tracker = ConversationScrollTracker::default();
             let (before, _) = read(&terminal, &mut tracker);
 
-            keep(&terminal);
+            terminal.clear_for_test();
             let (after, transition) = read(&terminal, &mut tracker);
 
             let what = format!("a history of {limit} rows, {rows} rows before");
@@ -89,7 +89,7 @@ fn a_mark_of_the_person_stays_on_the_line_that_it_marks() {
     assert_eq!(marked(&terminal), commands);
     let history = Grid::of(&terminal).history.len();
 
-    keep(&terminal);
+    terminal.clear_for_test();
 
     assert_eq!(marked(&terminal), commands);
     let mut rows = Vec::new();
@@ -150,7 +150,7 @@ fn sync_an_away_device_gets_the_kept_rows_and_the_mark() {
     away.follow(&home);
     let sent = away.sent;
 
-    keep(&home);
+    home.clear_for_test();
     let batches = away.follow(&home);
     assert_eq!(batches, [sent.1], "only the new rows of the history go out");
     assert_eq!(away.sent.0, sent.0, "the epoch stays");

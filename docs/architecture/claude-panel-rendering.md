@@ -153,11 +153,6 @@ all other programs keep their behavior.
   modes and the scroll region are the same before and after. For this reason,
   Horizon does not scroll the screen with bytes. Such a scroll gives a wrong
   screen when the program erases only from its field down.
-- One row has no copy on the screen. When the line of an earlier clear is in view
-  at a clear, the program did not write that line, and one clear has one line. So
-  Horizon moves the line back into the history, and its place on the screen is
-  blank. A line with other text of the program in it is a row of the program, and
-  it stays.
 - The original rows go into the history and the copy stays on the screen. So a
   line that started in the history stays one line, and each line keeps its ID. The
   marks of the person, a selection and a view that is scrolled up stay on their
@@ -166,6 +161,8 @@ all other programs keep their behavior.
   random value of this terminal. Horizon gives that value to no program. The
   text without that link, or with another link, is output of a program. Horizon
   opens no such link, so a click on the row does nothing.
+- In a terminal that is narrower than the text, the proof is one line of more
+  rows, as other long text. A wider terminal joins these rows again.
 - The alternate screen has no history. A marker there changes nothing.
 
 ### A new size of the terminal
@@ -178,14 +175,22 @@ all other programs keep their behavior.
   and the older rows, and no copy of them would stay.
 - When the newest line of a clear comes into view, Horizon moves it and all rows
   above it back into the history. The rows below it go to the top of the screen,
-  and the blank rows are below them. The cursor, the saved cursor and a selection
-  move with their rows. Each line keeps its ID.
+  and the blank rows are below them. The cursor, the saved cursor, the cursor of
+  the vi mode and a selection move with their rows. Each line keeps its ID.
+- Horizon does this under the same lock as the new size, and before the program
+  gets the size. So the program cannot draw between the two. After each new size,
+  no line of a clear is in view. A program cannot take rows back from the history
+  with its output, so a clear finds no line of an earlier clear in view.
+- The main screen also gets a new size while a program shows the alternate
+  screen, for example a menu. The rule is then the same for the main screen, and
+  the program sees no difference: the alternate screen, its cursor, its modes and
+  its selection stay as they are.
 - A person who scrolled up keeps the first row in view. When the person scrolled
   up by less than the rows that came back, the view can go to the end.
-- When the cursor is above the line, a program works there and draws these rows
-  itself. Then the new size is the same as without this rule.
 - The rule is for the rows above a clear only. A terminal without a clear, and a
   terminal of another program, get each new size as before.
+- An away device gets the rows of the home after each new size, so the rule is in
+  the home only.
 
 ### The place in the output
 
@@ -219,12 +224,9 @@ all other programs keep their behavior.
   the rows below it are above the line.
 - A message that waits in the queue at the clear shows two times, because Claude
   Code draws it again.
-- In the alternate screen, the main screen is out of reach. When the terminal gets
-  more rows there, the line of a clear can come into view behind it. The line goes
-  back into the history at the next clear or at the next size in the main screen.
-  A program that draws on the main screen before that can erase it.
-- A line that has other text of the program in it does not prove a clear. Horizon
-  does not move it.
+- When a person scrolls up in the main screen by a few rows and the terminal then
+  gets more rows during the alternate screen, the main screen can be at its end
+  after the alternate screen.
 - The rows below the newest clear are usual history. A new size can lose some of
   them, the same as in a terminal without a clear.
 - A panel without a holder that opens again after a restart replays its text
@@ -244,10 +246,11 @@ real Claude Code.
 |---|---|---|
 | The program sees no difference | `the_history_gets_the_filled_rows_and_the_mark_and_the_screen_stays`: the history grows by the filled rows and one row, and the screen is equal cell by cell. | `a_program_sees_no_difference` gives random output before and after the copy. `the_screen_after_each_recording_is_the_screen_without_the_marks` uses output of Claude Code with a second clear, an empty session, a narrow terminal, a clear from the queue and a clear that a person stopped. |
 | The rows stay | `each_clear_has_one_mark_below_the_screen_that_it_cleared` and `an_answer_that_is_longer_than_the_screen_stays_whole`: all 320 numbered rows are there one time. | `a_history_with_less_room_drops_its_oldest_rows` and `a_clear_on_the_alternate_screen_keeps_nothing`. |
-| The rows of the history keep their identity | `each_line_keeps_its_id_when_its_row_goes_into_the_history`, `a_mark_of_the_person_stays_on_the_line_that_it_marks`, `a_person_who_scrolled_up_keeps_the_same_rows` and `a_selection_keeps_its_text`. | `the_mark_is_a_line_of_its_own_below_a_row_that_wrapped` and `the_mark_stays_one_row_through_each_width_and_height`. |
-| One clear has one line | `each_clear_has_one_mark_below_the_screen_that_it_cleared`. | `a_mark_that_came_into_view_goes_back_at_the_next_size`, `each_clear_has_one_mark_when_the_terminal_grew_between_them` and `a_row_that_the_program_wrote_over_a_mark_stays_in_view`. |
-| A new size keeps the clear in the history | `no_size_of_a_real_session_takes_a_row_or_a_mark_from_the_history` uses output of Claude Code from two sessions: 10 sizes with three clears, and one row that goes away at the clear and comes back with the next message. `a_new_size_of_a_live_panel_leaves_the_clear_in_the_history` does it with a program that runs. | `no_size_takes_a_row_or_a_mark_from_the_history` gives random sizes, messages and clears. `a_full_history_keeps_the_mark_at_a_new_height`, `a_paragraph_above_the_mark_stays_whole` and `a_program_that_works_above_a_mark_in_view_keeps_its_screen`. |
-| A new size keeps the place of the person | `the_rows_since_the_clear_go_to_the_top_of_a_higher_terminal`, `a_person_who_scrolled_up_keeps_the_first_row_at_a_new_height`, `a_selection_keeps_its_text_at_a_new_height`, `each_line_keeps_its_id_at_a_new_height` and `a_mark_of_the_person_stays_on_its_line_at_a_new_height`. | `a_saved_cursor_above_the_mark_goes_to_the_top`. |
+| The rows of the history keep their identity | `each_line_keeps_its_id_when_its_row_goes_into_the_history`, `a_mark_of_the_person_stays_on_the_line_that_it_marks`, `a_person_who_scrolled_up_keeps_the_same_rows` and `a_selection_keeps_its_text`. | `the_mark_is_a_line_of_its_own_below_a_row_that_wrapped`, `the_mark_stays_one_line_through_each_width_and_height` and `a_clear_in_a_narrow_terminal_has_one_line_in_each_width`. |
+| One clear has one line | `each_clear_has_one_mark_below_the_screen_that_it_cleared`. | `an_empty_screen_gives_only_a_mark` at five widths, and `a_size_at_any_time_after_a_clear_keeps_the_history_of_each_recording`: after each of six sizes at each place, there is one line for each clear and none is in view. |
+| A new size keeps the clear in the history | `no_size_of_a_real_session_takes_a_row_or_a_mark_from_the_history` uses output of Claude Code from two sessions: 10 sizes with three clears, and one row that goes away at the clear and comes back with the next message. `one_row_more_or_less_keeps_the_conversation_of_a_large_panel` goes on with ten more sizes from 32 to 40 rows. `a_new_size_of_a_live_panel_leaves_the_clear_in_the_history` does it with a program that runs. | `no_size_takes_a_row_or_a_mark_from_the_history` gives random sizes, messages, menus and clears. `a_size_at_any_time_after_a_clear_keeps_the_history_of_each_recording`, `a_full_history_keeps_the_mark_at_a_new_height` and `a_paragraph_above_the_mark_stays_whole`. |
+| A new size during the alternate screen | `a_new_size_during_a_menu_leaves_the_clear_in_the_history` and `each_line_keeps_its_id_when_a_menu_gets_a_new_size`. | `a_menu_sees_no_difference_at_a_new_size` compares the alternate screen with a terminal without a clear. `a_terminal_without_a_clear_has_no_other_rows_at_a_new_size` compares each size with the engine alone. |
+| A new size keeps the place of the person | `the_rows_since_the_clear_go_to_the_top_of_a_higher_terminal`, `a_person_who_scrolled_up_keeps_the_first_row_at_a_new_height`, `a_selection_keeps_its_text_at_a_new_height`, `each_line_keeps_its_id_at_a_new_height`, `the_cursor_of_the_vi_mode_stays_on_its_row_at_a_new_height` and `a_mark_of_the_person_stays_on_its_line_at_a_new_height`. | `a_new_size_after_a_clear_keeps_the_reading_place_and_the_pages_above_it`: the loaded pages of the Conversation view stay, also when a menu is open. `a_wider_terminal_that_joins_rows_has_each_cursor_on_its_screen`. |
 | The marker comes in time | `only_a_clear_of_claude_code_gives_its_terminal_a_marker`. | `a_clear_gives_the_marker_when_the_ledger_takes_no_event` and `a_clear_gives_the_marker_in_time_when_the_ledger_does_not_answer`: no process of the hook stays. |
 | Only the marker is no title | `the_panel_shows_no_title_of_a_marker`. | `a_title_with_the_words_of_a_marker_is_a_title`, `a_program_of_another_kind_keeps_each_title`, `a_replay_that_ends_in_an_update_leaves_no_marker_open` and `a_marker_that_cannot_stop_the_output_is_still_a_marker`. |
 | Only Horizon writes the proof | `only_the_row_with_the_link_of_this_terminal_is_a_clear` and `a_loaded_page_knows_the_row_that_proves_a_clear`. | The same test has the text without a link, with the link of another terminal and with more text: no clear. `a_click_on_the_row_that_proves_a_clear_does_nothing`. |
@@ -255,10 +258,10 @@ real Claude Code.
 | All output goes through | `a_long_output_arrives_whole_with_markers_in_it`. | `the_end_of_the_program_leaves_no_byte_and_no_action_behind`, `the_last_read_gives_the_kept_bytes_and_the_output_after_them`, `a_program_that_ends_before_the_action_of_its_marker_gets_it_and_loses_no_output`, `a_marker_in_a_synchronized_update_goes_through_without_a_clear` and `an_update_that_the_program_never_ends_still_shows_its_text`. |
 | Only this program | `only_a_clear_of_claude_code_gives_its_terminal_a_marker`. | `output_without_the_marker_of_this_launch_gives_no_clear` and `a_program_of_another_kind_gets_no_clear`. |
 | A program that still runs | `a_reattached_claude_code_panel_keeps_the_rows_of_each_clear` and `the_saved_output_of_a_program_gives_the_grid_of_its_live_output`. | `only_a_reattached_claude_code_panel_gets_the_launch_of_its_program`: Codex and a panel without a record get no launch owner. |
-| An away device | `sync_an_away_device_gets_the_kept_rows_and_the_mark`: only the new rows go out, and the epoch stays. `sync_an_away_device_has_the_same_rows_at_a_new_height`. | The away device refuses a click on the row with the same rule: `a_click_on_the_row_that_proves_a_clear_does_nothing`. |
+| An away device | `sync_an_away_device_gets_the_kept_rows_and_the_mark`: only the new rows go out, and the epoch stays. `sync_an_away_device_has_the_same_rows_at_a_new_height` and `sync_an_away_device_has_the_same_rows_when_a_menu_gets_a_new_size`. | The away device refuses a click on the row with the same rule: `a_click_on_the_row_that_proves_a_clear_does_nothing`. |
 
 ```sh
 cargo nextest run -p horizon-pty-tap
-cargo nextest run -p horizon-core -E 'test(clear_keep) + test(paging_interleaving) + test(spawn::holder)'
+cargo nextest run -p horizon-core -E 'test(clear_keep) + test(clear_line) + test(paging_interleaving) + test(spawn::holder)'
 cargo nextest run -p horizon-ui -E 'binary(agent_work_hook) + test(open_target)'
 ```

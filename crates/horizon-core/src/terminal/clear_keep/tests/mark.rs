@@ -47,5 +47,5 @@ fn each_terminal_has_its_own_link() {
     let one = Terminal::new_static(4, 20, 10, true, b"", false);
     let two = Terminal::new_static(4, 20, 10, true, b"", false);
 
-    assert_ne!(one.clear_mark, two.clear_mark);
+    assert_ne!(one.clear_mark.link(), two.clear_mark.link());
 }

@@ -18,7 +18,6 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use horizon_pty_tap::frames::{self, Frame, Hello};
 
-use super::keep::keep_view;
 use super::{ClearMark, clear_marker};
 use crate::agent_work::{WORK_KIND_CLAUDE, WORK_KIND_ENV, WORK_OWNER_ENV};
 use crate::terminal::{Terminal, TerminalSpawnOptions};
@@ -34,11 +33,6 @@ const MARK: &str = "mark";
 
 fn marker() -> String {
     clear_marker(OWNER).expect("the owner is a name")
-}
-
-/// Keep the rows in view of `terminal` now, as at a marker.
-fn keep(terminal: &Terminal) {
-    keep_view(&mut *terminal.term.lock(), &terminal.clear_mark);
 }
 
 fn plain(rows: u16, cols: u16) -> Terminal {
@@ -102,16 +96,21 @@ impl Grid {
         {
             cell.flags.remove(Flags::WRAPLINE);
         }
-        rows.push(mark_row(self.screen[0].len()));
+        rows.extend(mark_rows(self.screen[0].len()));
         rows
     }
 
+    /// The number of whole marks. A mark has more rows when the terminal is narrower than its text.
     fn marks(&self) -> usize {
-        self.history
-            .iter()
-            .chain(&self.screen)
-            .filter(|row| is_mark(row))
-            .count()
+        let rows = [self.history.as_slice(), &self.screen].concat();
+        let mark = mark_rows(self.screen[0].len());
+        rows.windows(mark.len()).filter(|rows| *rows == mark).count()
+    }
+
+    /// Whether a cell on the screen is a part of a mark.
+    fn has_mark_in_view(&self) -> bool {
+        let mut cells = self.screen.iter().flat_map(|row| &row[..]);
+        cells.any(|cell| cell.hyperlink().is_some_and(|link| link.uri() == MARK))
     }
 }
 
@@ -122,17 +121,34 @@ fn share_link(cell: &mut Cell, own_mark: &str) {
     cell.set_hyperlink(Some(Hyperlink::new(Some("shared"), uri.to_owned())));
 }
 
+/// Whether `row` is a whole mark.
 fn is_mark(row: &Row<Cell>) -> bool {
-    *row == mark_row(row.len())
+    mark_rows(row.len()) == [row.clone()]
 }
 
-fn mark_row(columns: usize) -> Row<Cell> {
-    let mut row = Row::<Cell>::new(columns);
-    for (cell, character) in row[..].iter_mut().zip(ClearMark::TEXT.chars()) {
-        cell.c = character;
-        cell.set_hyperlink(Some(Hyperlink::new(Some("shared"), MARK.to_owned())));
+/// The rows that a program gets when it prints the text of the mark with its link on a new line.
+fn mark_rows(columns: usize) -> Vec<Row<Cell>> {
+    let mut cells: Vec<Cell> = ClearMark::TEXT
+        .chars()
+        .map(|character| {
+            let mut cell = Cell {
+                c: character,
+                ..Cell::default()
+            };
+            cell.set_hyperlink(Some(Hyperlink::new(Some("shared"), MARK.to_owned())));
+            cell
+        })
+        .collect();
+    let last = (cells.len() - 1) / columns;
+    cells.resize((last + 1) * columns, Cell::default());
+    let mut rows: Vec<Row<Cell>> = cells
+        .chunks(columns)
+        .map(|cells| Row::from_vec(cells.to_vec(), columns))
+        .collect();
+    for row in &mut rows[..last] {
+        row[..][columns - 1].flags.insert(Flags::WRAPLINE);
     }
-    row
+    rows
 }
 
 fn text(row: &Row<Cell>) -> String {

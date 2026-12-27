@@ -1,14 +1,13 @@
 //! What the screen and the history hold after the rows in view are kept.
 
-use alacritty_terminal::grid::Row;
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use proptest::prelude::*;
 
-use super::size::grown_in_the_alternate_screen;
 use super::{
-    Grid, assert_rows, assert_same_grid, assert_same_screen, is_mark, keep, lines, mark_row, numbered, plain, texts,
+    ClearMark, Grid, assert_rows, assert_same_grid, assert_same_screen, is_mark, lines, mark_rows, numbered, plain,
+    texts,
 };
 use crate::terminal::Terminal;
 
@@ -23,7 +22,7 @@ fn the_history_gets_the_filled_rows_and_the_mark_and_the_screen_stays() {
         .feed_static_bytes("\x1b[H\x1b[J\x1b[1;31mone\x1b[0m\r\n\r\n\x1b[44m漢字\x1b[0m two\x1b7\x1b[2;5H".as_bytes());
     let before = Grid::of(&terminal);
 
-    keep(&terminal);
+    terminal.clear_for_test();
 
     let after = Grid::of(&terminal);
     assert_same_screen(&after, &before, "the screen of the program");
@@ -38,15 +37,16 @@ fn the_history_gets_the_filled_rows_and_the_mark_and_the_screen_stays() {
 
 #[test]
 fn an_empty_screen_gives_only_a_mark() {
-    for cols in [COLS, 5] {
+    for cols in [COLS, 20, 19, 5, 2] {
         let terminal = plain(ROWS, cols);
         let before = Grid::of(&terminal);
 
-        keep(&terminal);
+        terminal.clear_for_test();
 
         let after = Grid::of(&terminal);
         assert_same_screen(&after, &before, "an empty screen");
-        assert_rows(&after.history, &[mark_row(cols.into())], &format!("{cols} cells"));
+        assert_rows(&after.history, &mark_rows(cols.into()), &format!("{cols} cells"));
+        assert_eq!(lines(&terminal)[0], ClearMark::TEXT, "{cols} cells");
     }
 }
 
@@ -58,7 +58,7 @@ fn a_clear_on_the_alternate_screen_keeps_nothing() {
     let before = Grid::of(&terminal);
     select(&terminal, SelectionType::Simple, (0, 0), (0, 3));
 
-    keep(&terminal);
+    terminal.clear_for_test();
 
     assert_same_grid(&Grid::of(&terminal), &before, "the alternate screen");
     let selected = terminal.term.lock().selection_to_string();
@@ -75,7 +75,7 @@ fn a_history_with_less_room_drops_its_oldest_rows() {
         let before = Grid::of(&terminal);
         assert_eq!(before.history.len(), limit);
 
-        keep(&terminal);
+        terminal.clear_for_test();
 
         let after = Grid::of(&terminal);
         let all = before.history_after_clear();
@@ -101,7 +101,7 @@ fn a_line_that_began_in_the_history_stays_one_line() {
         "the line crosses the edge of the history"
     );
 
-    keep(&terminal);
+    terminal.clear_for_test();
 
     assert_eq!(lines(&terminal)[..3], [long, "short", "Conversation cleared"]);
 }
@@ -116,7 +116,7 @@ fn the_mark_is_a_line_of_its_own_below_a_row_that_wrapped() {
             .contains(Flags::WRAPLINE)
     );
 
-    keep(&terminal);
+    terminal.clear_for_test();
 
     let after = Grid::of(&terminal);
     assert!(is_mark(&after.history[1]));
@@ -130,17 +130,18 @@ fn the_mark_is_a_line_of_its_own_below_a_row_that_wrapped() {
 
 #[test]
 fn a_person_who_scrolled_up_keeps_the_same_rows() {
-    for offset in [1, 5, 8, 20] {
-        let mut terminal = plain(ROWS, COLS);
+    for (offset, cols) in [(1, COLS), (5, COLS), (8, COLS), (20, COLS), (1, 9), (20, 9)] {
+        let mut terminal = plain(ROWS, cols);
         terminal.feed_static_bytes(numbered(0..40).as_bytes());
         terminal.feed_static_bytes(b"last row");
         terminal.set_scrollback(offset);
         let before = terminal.viewport_text();
 
-        keep(&terminal);
+        terminal.clear_for_test();
 
         assert_eq!(terminal.viewport_text(), before, "scrolled up by {offset} rows");
-        assert_eq!(terminal.scrollback(), offset + usize::from(ROWS) + 1);
+        let marks = mark_rows(cols.into()).len();
+        assert_eq!(terminal.scrollback(), offset + usize::from(ROWS) + marks);
     }
 }
 
@@ -149,7 +150,7 @@ fn a_person_at_the_end_stays_at_the_end() {
     let terminal = plain(ROWS, COLS);
     terminal.feed_static_bytes(numbered(0..40).as_bytes());
 
-    keep(&terminal);
+    terminal.clear_for_test();
 
     assert_eq!(terminal.scrollback(), 0);
 }
@@ -177,18 +178,18 @@ fn a_selection_keeps_its_text() {
         ((1, 0), (2, 5)),
         ((7, 0), (7, 4)),
     ];
-    for kind in kinds {
+    for (kind, cols) in kinds.into_iter().flat_map(|kind| [(kind, COLS), (kind, 9)]) {
         for (from, to) in places {
-            let terminal = plain(ROWS, COLS);
+            let terminal = plain(ROWS, cols);
             terminal.feed_static_bytes(numbered(0..40).as_bytes());
             terminal.feed_static_bytes(b"last row");
             let selected = select(&terminal, kind, from, to);
             assert!(selected.as_ref().is_some_and(|text| !text.is_empty()));
 
-            keep(&terminal);
+            terminal.clear_for_test();
 
             let kept = terminal.term.lock().selection_to_string();
-            assert_eq!(kept, selected, "{kind:?} from {from:?} to {to:?}");
+            assert_eq!(kept, selected, "{kind:?} from {from:?} to {to:?}, {cols} cells");
         }
     }
 }
@@ -199,15 +200,15 @@ fn a_selection_that_ends_below_the_text_goes_away() {
     terminal.feed_static_bytes(b"one\r\ntwo");
     select(&terminal, SelectionType::Simple, (0, 0), (5, 3));
 
-    keep(&terminal);
+    terminal.clear_for_test();
 
     assert!(terminal.term.lock().selection.is_none());
 }
 
 #[test]
 fn the_cursor_of_the_vi_mode_stays_on_its_row() {
-    for offset in [0, 1, 20] {
-        let mut terminal = plain(ROWS, COLS);
+    for (offset, cols) in [(0, COLS), (1, COLS), (20, COLS), (0, 9), (20, 9)] {
+        let mut terminal = plain(ROWS, cols);
         terminal.feed_static_bytes(numbered(0..40).as_bytes());
         terminal.feed_static_bytes(b"last row");
         terminal.set_scrollback(offset);
@@ -219,23 +220,35 @@ fn the_cursor_of_the_vi_mode_stays_on_its_row() {
         };
         let before = row_of_cursor(&terminal);
 
-        keep(&terminal);
+        terminal.clear_for_test();
 
         assert_eq!(row_of_cursor(&terminal), before, "scrolled up by {offset} rows");
     }
 }
 
 #[test]
-fn the_mark_stays_one_row_through_each_width_and_height() {
+fn the_mark_stays_one_line_through_each_width_and_height() {
     let paragraph = "a paragraph that wraps in each of these widths, because it is longer than all of them are";
-    for (rows, cols) in [(8, 21), (8, 90), (3, 24), (20, 24), (5, 40), (30, 30)] {
+    let sizes = [
+        (8, 21),
+        (8, 90),
+        (3, 24),
+        (20, 24),
+        (5, 40),
+        (30, 30),
+        (8, 19),
+        (30, 7),
+        (2, 2),
+    ];
+    for (rows, cols) in sizes {
         let kept = plain(ROWS, COLS);
         kept.feed_static_bytes(format!("{paragraph}\r\n{}", numbered(0..12)).as_bytes());
         let before = lines(&kept);
-        keep(&kept);
+        kept.clear_for_test();
         let after = lines(&kept);
 
         kept.resize_grid_locked(COLS, rows, cols);
+        assert_eq!(Grid::of(&kept).marks(), 1, "in {rows} rows of {cols} cells");
         kept.resize_grid_locked(cols, ROWS, COLS);
 
         assert_eq!(Grid::of(&kept).marks(), 1, "{rows} rows of {cols} cells");
@@ -245,31 +258,23 @@ fn the_mark_stays_one_row_through_each_width_and_height() {
 }
 
 #[test]
-fn each_clear_has_one_mark_when_the_terminal_grew_between_them() {
-    for rows in [1, 3] {
-        let terminal = grown_in_the_alternate_screen(rows);
-        let mut wanted = Grid::of(&terminal);
-        wanted.history = wanted.history_after_clear();
-        wanted.screen[usize::from(rows) - 1] = Row::new(COLS.into());
+fn a_clear_in_a_narrow_terminal_has_one_line_in_each_width() {
+    for narrow in [19, 11, 2] {
+        let terminal = plain(ROWS, narrow);
+        terminal.feed_static_bytes(b"one\r\ntwo");
+        terminal.clear_for_test();
+        terminal.feed_static_bytes(b"\x1b[H\x1b[Jnew");
+        let wanted = ["one", "two", ClearMark::TEXT, "new"];
+        assert_eq!(lines(&terminal)[..4], wanted, "{narrow} cells");
 
-        keep(&terminal);
-
-        let grid = Grid::of(&terminal);
-        assert_same_grid(&grid, &wanted, &format!("{rows} more rows"));
-        assert_eq!(grid.marks(), 2, "{rows} more rows");
+        let mut before = narrow;
+        for cols in [COLS, 20, 7, narrow, 90] {
+            terminal.resize_grid_locked(before, ROWS, cols);
+            before = cols;
+            assert_eq!(Grid::of(&terminal).marks(), 1, "from {narrow} to {cols} cells");
+            assert_eq!(lines(&terminal)[..4], wanted, "from {narrow} to {cols} cells");
+        }
     }
-}
-
-#[test]
-fn a_row_that_the_program_wrote_over_a_mark_stays_in_view() {
-    let terminal = grown_in_the_alternate_screen(1);
-    terminal.feed_static_bytes(b"\x1b[1;14Htext\x1b[3;5H");
-    let before = Grid::of(&terminal);
-    assert_eq!(texts(&before.screen)[0], "Conversation textred");
-
-    keep(&terminal);
-
-    assert_same_screen(&Grid::of(&terminal), &before, "the text of the program");
 }
 
 #[test]
@@ -279,7 +284,7 @@ fn a_program_that_draws_again_after_a_new_width_gets_the_same_screen() {
         for terminal in [&with, &without] {
             terminal.feed_static_bytes(format!("{}a short prompt", numbered(0..12)).as_bytes());
         }
-        keep(&with);
+        with.clear_for_test();
         for terminal in [&with, &without] {
             terminal.resize_grid_locked(COLS, ROWS, cols);
             terminal.feed_static_bytes(b"\x1b[H\x1b[Jnew prompt");
@@ -317,7 +322,7 @@ proptest! {
         with.feed_static_bytes(&before);
         without.feed_static_bytes(&before);
 
-        keep(&with);
+        with.clear_for_test();
 
         let (kept, untouched) = (Grid::of(&with), Grid::of(&without));
         assert_same_screen(&kept, &untouched, "at the marker");

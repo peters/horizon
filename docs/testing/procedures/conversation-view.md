@@ -4894,27 +4894,44 @@ board for the run before and the run after.
      between the two clears.
      Result: the history has two rows `Conversation cleared`. The screen has no
      damaged row and no second message field.
-  8. Make the panel two rows taller. Then change to the Conversation view and
-     back to the Terminal view. Send a short message and wait for the answer.
+  8. Make the panel two rows taller. Send a short message and wait for the
+     answer.
      Result: the history has the same two rows `Conversation cleared`. No such
      row is in view. Each number from 1 to 60 is above them one time. Rows of the
      panel can be blank below the message field.
-     Type `/clear` and push Enter again.
-     Result: the history has three rows `Conversation cleared`, one for each
-     clear.
-  9. Ask Claude Code for the numbers from 61 to 160. Scroll up by 60 rows. Then
-     send `/clear` and Enter to the panel from a second device or a script.
-     Result: the rows in view do not move.
-  10. Set `features.keep_agents_through_restart` to `true`. Open a new Claude Code
-      panel, and restart Horizon while Claude Code runs. Do steps 3 to 7 again.
+  9. Make sure that the `Goal` row shows above the terminal. Type `/clear` and
+     push Enter. Then send one more message and wait for the answer.
+     Result: the `Goal` row goes away at the clear and comes back with the
+     message, so the terminal gets more rows and then fewer rows. The history has
+     three rows `Conversation cleared`, one for each clear. The message of step 8
+     is above the last of them.
+  10. Make the panel so high that its terminal has more than 30 rows. Change to
+      the Conversation view and back to the Terminal view, two times.
+      Result: the history has the same three rows, and no such row is in view.
+  11. Change to the Conversation view. Send a message, type `/clear` and push
+      Enter. Then send two more messages, and wait for each answer.
+      Result: the **Why** strip goes away at the clear and comes back with the
+      message, so the terminal gets one row more and then one row less. The line
+      `Conversation cleared` stays above the new messages at all times. All
+      messages above it are dimmed. No message has the text `/clear`.
+  12. Change to the Terminal view. Push `Ctrl+O`, so that Claude Code shows its
+      transcript. Make the panel three rows taller and then two rows smaller.
+      Push `Ctrl+O` again. Then change to the Conversation view.
+      Result: the lines `Conversation cleared` and the messages above them are
+      the same as in step 11.
+  13. Ask Claude Code for the numbers from 61 to 160. Scroll up by 60 rows. Then
+      send `/clear` and Enter to the panel from a second device or a script.
+      Result: the rows in view do not move.
+  14. Set `features.keep_agents_through_restart` to `true`. Open a new Claude Code
+      panel, and restart Horizon while Claude Code runs. Do steps 3 to 11 again.
       Result: the results are the same. After one more restart, the rows
       `Conversation cleared` are still in the history.
-  11. In a Codex panel, ask for the numbers from 1 to 60 and type `/clear`.
+  15. In a Codex panel, ask for the numbers from 1 to 60 and type `/clear`.
       Result: the panel has no row `Conversation cleared`.
-  12. In a Shell panel, run `printf '\033]2;HORIZON_CLEAR:sample\007'; sleep 2`.
+  16. In a Shell panel, run `printf '\033]2;HORIZON_CLEAR:sample\007'; sleep 2`.
       Result: Horizon uses the text as a usual title, and the panel has no row
       `Conversation cleared`.
-  13. In the Claude Code panel, type `/rename HORIZON_CLEAR:test` and push Enter.
+  17. In the Claude Code panel, type `/rename HORIZON_CLEAR:test` and push Enter.
       Result: Horizon does not hide this name in the title of the panel. The
       history gets no new row `Conversation cleared`.
 
@@ -4937,8 +4954,8 @@ board for the run before and the run after.
      and `cargo nextest run --locked -p horizon-ui -- shortened`.
      Result: all tests pass.
   2. In **Settings > Agents**, turn off **Keep a wide terminal in agent
-     panels**. When it is on, the terminal keeps 30 rows and shows most
-     questions in full. In an isolated test panel, start Claude Code. Ask it
+     panels**. When it is on, the terminal has a minimum of 30 rows and shows
+     most questions in full. In an isolated test panel, start Claude Code. Ask it
      for one question with four choices, each with a description. Decrease the
      height of the panel until Terminal shows a row such as `+2 more options`.
      Result: Conversation shows the question and only the choices that Terminal

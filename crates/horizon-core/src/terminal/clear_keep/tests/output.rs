@@ -6,8 +6,8 @@ use std::time::Duration;
 use alacritty_terminal::event::Event;
 
 use super::{
-    BOUND, Grid, HISTORY, OWNER, Program, assert_same_grid, clear_marker, keep, launch_of, marker, options, plain,
-    texts, wait_for_text, wait_until,
+    BOUND, Grid, HISTORY, OWNER, Program, assert_same_grid, clear_marker, launch_of, marker, options, plain, texts,
+    wait_for_text, wait_until,
 };
 use crate::terminal::{Terminal, TerminalSpawnOptions};
 
@@ -22,7 +22,7 @@ const NEW_SCREEN: &str = "\x1b[H\x1b[Jnew talk\r\nthe end";
 fn cleared(before: &str, after: &str) -> Grid {
     let terminal = plain(ROWS, COLS);
     terminal.feed_static_bytes(before.as_bytes());
-    keep(&terminal);
+    terminal.clear_for_test();
     terminal.feed_static_bytes(after.as_bytes());
     Grid::of(&terminal)
 }
@@ -141,7 +141,7 @@ fn many_readers_of_the_grid_lose_no_byte_and_no_clear() {
         let talk = format!("{TALK} {clear}");
         program.print(format!("{talk}{}{NEW_SCREEN}", marker()));
         wanted.feed_static_bytes(talk.as_bytes());
-        keep(&wanted);
+        wanted.clear_for_test();
         wanted.feed_static_bytes(NEW_SCREEN.as_bytes());
     }
     program.print("\r\nafter all");

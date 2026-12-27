@@ -1,10 +1,11 @@
 //! Real output of Claude Code with a marker at each clear. `recordings/README.md` tells how it was made.
 
+use alacritty_terminal::vte::ansi;
 use horizon_conversation::BlockBody;
 
 use super::{
-    ClearMark, Grid, OWNER, assert_same_grid, assert_same_screen, is_mark, keep, launch_of, lines, marker, options,
-    plain, text, texts,
+    ClearMark, Grid, OWNER, assert_same_grid, assert_same_screen, is_mark, launch_of, lines, marker, options, plain,
+    text, texts,
 };
 use crate::panel::{PanelId, PanelKind};
 use crate::terminal::Terminal;
@@ -225,48 +226,164 @@ const SIZED: [SizedRecording; 2] = [
     ),
 ];
 
-#[test]
-fn no_size_of_a_real_session_takes_a_row_or_a_mark_from_the_history() {
-    let marker = marker();
-    for (name, bytes, wanted_clears, sizes) in SIZED {
-        let clears: Vec<usize> = (0..bytes.len())
-            .filter(|at| bytes[..*at].ends_with(marker.as_bytes()))
-            .collect();
-        assert_eq!(clears.len(), wanted_clears, "{name}");
-        let terminal = plain(sizes[0].1, sizes[0].2);
-        let mut cols = sizes[0].2;
+/// A terminal that gets a recording in parts, with the lines up to its newest clear.
+struct Replay {
+    terminal: Terminal,
+    parser: ansi::Processor<ansi::StdSyncHandler>,
+    size: (u16, u16),
+    cleared: Vec<String>,
+    clears: usize,
+}
+
+impl Replay {
+    fn new(rows: u16, cols: u16) -> Self {
+        Self {
+            terminal: plain(rows, cols),
+            parser: ansi::Processor::default(),
+            size: (rows, cols),
+            cleared: Vec::new(),
+            clears: 0,
+        }
+    }
+
+    /// Give the terminal a part of its output. A part can end in an escape sequence.
+    fn feed(&mut self, bytes: &[u8]) {
+        self.parser.advance(&mut *self.terminal.term.lock(), bytes);
+    }
+
+    fn resize(&mut self, rows: u16, cols: u16) {
+        self.terminal.resize_grid_locked(self.size.1, rows, cols);
+        self.size = (rows, cols);
+    }
+
+    fn clear(&mut self) {
+        self.terminal.clear_for_test();
+        let now = lines(&self.terminal);
+        let mark = now.iter().rposition(|line| line == ClearMark::TEXT).expect("the clear");
+        self.cleared = now[..=mark].to_vec();
+        self.clears += 1;
+    }
+
+    /// Play a whole session with its sizes and its clears.
+    fn play((name, bytes, wanted_clears, sizes): &SizedRecording) -> Self {
+        let clears = clears(bytes);
         // Small reads, because a size and a clear come between two of them.
         let mut stops: Vec<usize> = (0..bytes.len()).step_by(701).chain(clears.iter().copied()).collect();
         stops.extend(sizes.iter().map(|size| size.0));
         stops.push(bytes.len());
         stops.sort_unstable();
         stops.dedup();
-        let mut cleared = Vec::new();
+
+        let mut replay = Self::new(sizes[0].1, sizes[0].2);
         let mut fed = 0;
         for at in stops {
-            terminal.feed_static_bytes(&bytes[fed..at]);
+            replay.feed(&bytes[fed..at]);
             fed = at;
-            for (_, rows, new_cols) in sizes.iter().filter(|size| size.0 == at) {
-                terminal.resize_grid_locked(cols, *rows, *new_cols);
-                cols = *new_cols;
+            for (_, rows, cols) in sizes.iter().filter(|size| size.0 == at) {
+                replay.resize(*rows, *cols);
             }
             if clears.contains(&at) {
-                keep(&terminal);
+                replay.clear();
             }
+            replay.assert_whole(&format!("{name}, at byte {at}"));
+        }
+        assert_eq!(replay.clears, *wanted_clears, "{name}");
+        replay
+    }
 
-            let now = lines(&terminal);
-            assert_eq!(now[..cleared.len()], cleared, "{name}, at byte {at}");
+    /// Each row before the newest clear is there, and so is each mark, and no mark is on the screen.
+    #[track_caller]
+    fn assert_whole(&self, what: &str) {
+        assert_eq!(lines(&self.terminal)[..self.cleared.len()], self.cleared, "{what}");
+        let grid = Grid::of(&self.terminal);
+        assert_eq!(grid.marks(), self.clears, "{what}");
+        assert!(!grid.has_mark_in_view(), "{what}");
+    }
+}
+
+/// The places directly after each marker in `bytes`.
+fn clears(bytes: &[u8]) -> Vec<usize> {
+    let marker = marker();
+    let ends = 0..bytes.len();
+    ends.filter(|at| bytes[..*at].ends_with(marker.as_bytes())).collect()
+}
+
+#[test]
+fn no_size_of_a_real_session_takes_a_row_or_a_mark_from_the_history() {
+    for recording in &SIZED {
+        let shown = conversation(&Replay::play(recording).terminal);
+
+        let dividers = shown.iter().filter(|line| line.contains(ClearMark::TEXT)).count();
+        assert_eq!(dividers, recording.2, "{}: {shown:#?}", recording.0);
+    }
+}
+
+/// The program answers each of these sizes with an erased screen, and then its recorded output goes on.
+#[test]
+fn a_size_at_any_time_after_a_clear_keeps_the_history_of_each_recording() {
+    for recording in &RECORDINGS {
+        let clears = clears(recording.bytes);
+        let mut ends = clears.clone();
+        ends.push(recording.bytes.len());
+        let mut stops = Vec::new();
+        for clear in ends.windows(2) {
+            // The erased screen of the new size must not start in an escape sequence, and a line end is no part of one.
+            let lines: Vec<usize> = (clear[0]..clear[1])
+                .filter(|at| recording.bytes[..*at].ends_with(b"\r\n"))
+                .collect();
+            stops.push(clear[0]);
+            stops.extend(lines.iter().step_by(lines.len().div_ceil(6).max(1)));
+            stops.extend(lines.last());
+        }
+        stops.dedup();
+        assert!(stops.len() > 3 * clears.len(), "{}: {stops:?}", recording.name);
+
+        let mut replay = Replay::new(ROWS, recording.cols);
+        let mut fed = 0;
+        for at in stops {
+            replay.feed(&recording.bytes[fed..at]);
+            fed = at;
             if clears.contains(&at) {
-                let mark = now.iter().rposition(|line| line == ClearMark::TEXT).expect("the clear");
-                cleared = now[..=mark].to_vec();
+                replay.clear();
+            }
+            for (rows, cols) in [
+                (ROWS + 2, recording.cols),
+                (ROWS - 1, recording.cols),
+                (ROWS + 4, recording.cols + 20),
+                (24, 113),
+                (3, 17),
+                (ROWS, recording.cols),
+            ] {
+                let what = format!("{}, at byte {at}, {rows} rows of {cols} cells", recording.name);
+                replay.resize(rows, cols);
+                replay.assert_whole(&what);
+                replay.feed(super::size::erase(rows).as_bytes());
+                replay.assert_whole(&what);
             }
         }
+        replay.feed(&recording.bytes[fed..]);
+        replay.assert_whole(recording.name);
+    }
+}
 
-        let grid = Grid::of(&terminal);
-        assert_eq!(grid.marks(), wanted_clears, "{name}");
-        assert!(!grid.screen.iter().any(is_mark), "{name}");
-        let shown = conversation(&terminal);
-        let dividers = shown.iter().filter(|line| line.contains(ClearMark::TEXT)).count();
-        assert_eq!(dividers, wanted_clears, "{name}: {shown:#?}");
+/// In a panel of more than 30 rows, the terminal of the Conversation view follows the height of the panel. One row goes
+/// and comes with a strip above it. The program answers each size with the last drawing of the recording.
+#[test]
+fn one_row_more_or_less_keeps_the_conversation_of_a_large_panel() {
+    let session = &SIZED[1];
+    let drawing = b"\x1b[H\x1b[38;2;215;119;87m";
+    let last = session.1.windows(drawing.len()).rposition(|part| part == drawing);
+    let drawing = &session.1[last.expect("the program drew its screen")..];
+    let mut replay = Replay::play(session);
+    let before = conversation(&replay.terminal);
+    assert_eq!(before.len(), 3, "{before:#?}");
+    assert!(before[1].contains(ClearMark::TEXT), "{before:#?}");
+
+    for rows in [34, 33, 34, 35, 34, 33, 32, 33, 40, 33] {
+        replay.resize(rows, 120);
+        replay.assert_whole(&format!("at {rows} rows"));
+        replay.feed(&[super::size::erase(rows).as_bytes(), drawing].concat());
+        replay.assert_whole(&format!("after the drawing for {rows} rows"));
+        assert_eq!(conversation(&replay.terminal), before, "{rows} rows");
     }
 }

@@ -1,6 +1,7 @@
 //! The row that proves a clear.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use horizon_conversation::reader::TerminalLine;
 
@@ -14,10 +15,14 @@ const LINK_SCHEME: &str = "horizon-clear:";
 ///
 /// The text is ordinary, so the link is the proof: it holds a value that Horizon makes for this terminal and gives to
 /// no program. The same text without that link, or with the link of another terminal, is output of a program.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ClearMark {
-    /// A thin pointer, so that `Terminal` stays small.
-    link: Arc<Box<str>>,
+#[derive(Clone, Debug)]
+pub(crate) struct ClearMark(Arc<Shared>);
+
+#[derive(Debug)]
+struct Shared {
+    link: Box<str>,
+    /// Whether this terminal had a clear. The holder of the terminal lock reads and writes it.
+    written: AtomicBool,
 }
 
 impl ClearMark {
@@ -25,14 +30,23 @@ impl ClearMark {
     pub(crate) const TEXT: &str = "Conversation cleared";
 
     pub(crate) fn new() -> Self {
-        Self {
-            link: Arc::new(format!("{LINK_SCHEME}{}", uuid::Uuid::new_v4().simple()).into_boxed_str()),
-        }
+        Self(Arc::new(Shared {
+            link: format!("{LINK_SCHEME}{}", uuid::Uuid::new_v4().simple()).into_boxed_str(),
+            written: AtomicBool::new(false),
+        }))
     }
 
     /// The link of each cell of the text.
     pub(crate) fn link(&self) -> &str {
-        &self.link
+        &self.0.link
+    }
+
+    pub(super) fn is_written(&self) -> bool {
+        self.0.written.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn set_written(&self) {
+        self.0.written.store(true, Ordering::Relaxed);
     }
 
     /// Tell the reader which of `lines` are this row. The link stays here: a line has only the answer.
@@ -61,5 +75,11 @@ impl Terminal {
             self.clear_mark.link(),
             ClearMark::TEXT
         )
+    }
+
+    /// Keep the rows in view now, as at the marker of a clear.
+    #[cfg(test)]
+    pub(crate) fn clear_for_test(&self) {
+        super::keep::keep_view(&mut *self.term.lock(), &self.clear_mark);
     }
 }
