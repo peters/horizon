@@ -642,6 +642,15 @@ does not advertise `device-video-v1`. When the library is ready, the publisher
 connects again one time, without backoff, so that its `Hello` advertises
 `device-video-v1`.
 
+The device and browser encoders share the same bilinear filter for
+`SYNC-102` and `SYNC-116`. Keep the source bytes when the size is the same.
+For half size on both axes, sum four samples with one final rounding step.
+For other reductions up to 3:1 in width, reuse one row of 16-bit values
+to keep all fractional bits between axes. For larger reductions, read
+only the source pairs that contribute to each output pixel. This limits
+the work on wide sources. The byte offsets depend on both widths and
+the number of bytes per pixel. Each stream owns its buffers.
+
 Each watched H.264 panel runs one single-thread, low-complexity (`Complexity::Low`),
 screen-content real-time, constrained baseline encoder with adaptive quantization
 enabled (`adaptive_quantization(true)`) and bounded quantizer range
@@ -5411,6 +5420,13 @@ and `cargo nextest run -p horizon-core -- sync_input_viewport wheel_and_pointer_
   pixel dimensions.
 
 ### Adaptive H.264 quality, bilinear downscaling, and hub ABR
+
+Use [BRENC-01](../testing/procedures/sync-browser-h264-encoder.md)
+for the shared scaler. `scaling_matches_bilinear_reference_across_layouts`
+requires identical RGB and RGBA bytes for small and odd sizes.
+`invalid_source_cannot_return_a_previous_frame` rejects a short buffer
+after a valid frame. `benchmark_h264_scaling` compares the same inputs
+at sizes up to 3840 × 2160.
 
 Run `cargo nextest run -p horizon-core -p horizon-hub -- browser_quality_to_bitrate scale_rgb_for_h264 abr::`.
 
