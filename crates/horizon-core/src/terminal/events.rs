@@ -58,6 +58,7 @@ impl Terminal {
             had_events = true;
         }
         self.flush_pending_pty_resize();
+        self.apply_waiting_size();
         had_events
     }
 

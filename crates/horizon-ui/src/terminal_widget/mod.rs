@@ -602,6 +602,9 @@ impl<'a> TerminalView<'a> {
                         immediate,
                         PanelPtyResizeOrigin::Viewport,
                     );
+                    self.panel
+                        .terminal()
+                        .is_none_or(|terminal| !terminal.lower_grid_waits())
                 }) && let Some((rows, cols)) = current
                 {
                     if let Some(state) = self.scroll_state.as_deref_mut() {

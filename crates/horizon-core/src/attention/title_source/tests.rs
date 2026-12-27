@@ -248,6 +248,27 @@ fn another_screen_or_another_terminal_does_not_keep_the_permission() {
 }
 
 #[test]
+fn an_answer_to_the_first_id_of_a_menu_with_a_second_id_sends_no_key() {
+    let mut home = Home::new();
+    let first = home.open();
+    // The program draws the same menu below another row, as at a new size.
+    home.draw(b"\x1b[2J\x1b[Hearlier work\r\n$ paint low tide");
+    assert_eq!(home.look(Instant::now()), None);
+    home.prove();
+    let second = home.open();
+    assert_ne!(first.id(), second.id());
+
+    let handle = home.terminal.sync_handle();
+    for open in [&first, &second] {
+        assert!(!open.answer_local(first.id(), b'1', &home.terminal));
+        assert_eq!(open.answer_remote(first.id(), b'1', &handle), TitleAnswer::Stale);
+    }
+    assert_eq!(home.keys(), b"");
+    assert!(home.answer(&second), "the old answer used up the request");
+    assert_eq!(home.keys(), b"1");
+}
+
+#[test]
 fn the_button_stays_when_output_wakes_the_publisher_before_the_next_look() {
     let mut home = Home::new();
     let permission = home.open();

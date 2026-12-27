@@ -1,0 +1,241 @@
+7[r8[?25h[?25l[?2004h[?2031h[?1004h]0;Claude Code[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[12G[39m[49m[1mClaude[19GCode[24G[22m[38;2;168;168;168mv2.1.358[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[12G[38;2;168;168;168mOpus[17G5.6[21G·[23GAPI[27GUsage[33GBilling[39m
+[38;2;215;119;87m ▝▝[7G▝▝[12G[38;2;168;168;168m~/test[39m
+
+[38;2;215;119;87m▎[3G[39m[1mAuto[8Gmode[13Gis[16Gnow[20GClaude[27GCode's[34Gdefault[42Gpermission[53Gmode.[22m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mAuto[8Gmode[13Glets[18GClaude[25Ghandle[32Gpermission[43Gprompts[51Gautomatically.[66GClaude[73Gchecks[80Geach[85Gtool[90Gcall[95Gfor[99Grisky[105Gactions[113Gand[39m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mprompt[10Ginjection[20Gbefore[27Gexecuting,[38Gruns[43Gthe[47Gones[52Git[55Gassesses[64Gas[67Glower-risk,[79Gand[83Gblocks[90Gthe[94Grest.[39m
+[38;2;215;119;87m▎[3G]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes[38;2;168;168;168mhttps://code.claude.com/docs/en/permission-modes[39m]8;;
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[101G[38;2;168;168;168m◐[103Gmedium[110G·[112G/effort[39m
+[2C[3A]0;✳ Claude Code[2D[3B[17C[1A[38;2;168;168;168m (shift+tab to cycle) · ← for agents[39m
+[2C[3A[>0q[?u]7501;?[c[<u[>5u[>4;2m[2D[3B[2C[3AROWS[8G60[11Gplease[7m [38C[2B[27m               
+[16C[3A[16D[3B[4A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255mROWS 60 please[39m                                                                                                        [1B[49m[K[1B[38;2;215;119;87m✢[39m [38;2;215;119;87mPolishin[38;2;235;159;127mg…[38;2;215;119;87m [39m[K[2C[1B[K
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;168;168;168m❯ [39m[7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[101G◐[103Gmedium[110G·[112G/effort[39m
+[2C[3A]0;◐ Sample[2D[3B[6A[38;2;255;255;255m●[3G[39m- row 001 of[16Gthe[20Glong[25Gnote[2C[1B-[5Grow[9G002[13Gof[16Gthe[20Glong[25Gnote[1B  - row 003 of the long note[K[1B  -[5Grow[9G004[13Gof[16Gthe[20Glong[25Gnote[1B  - row 005 of the long note[K[2C[1B- row 006 of the long note[K
+[3G-[5Grow[9G007[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G008[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G009[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G010[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G011[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G012[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G013[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G014[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G015[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G016[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G017[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G018[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G019[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G020[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G021[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G022[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G023[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G024[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G025[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G026[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G027[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G028[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G029[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G030[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G031[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G032[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G033[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G034[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G035[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G036[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G037[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G038[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G039[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G040[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G041[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G042[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G043[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G044[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G045[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G046[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G047[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G048[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G049[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G050[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G051[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G052[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G053[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G054[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G055[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G056[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G057[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G058[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G059[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G060[13Gof[16Gthe[20Glong[25Gnote
+
+[38;2;168;168;168m✻[3GCogitated[13Gfor[17G0s[20G·[22Gdone[27G2:40[32GPM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42G←[44Gfor[48Gagents[101G◐[103Gmedium[110G·[112G/effort[39m
+[2C[3A]0;✳ Sample[2D[3B[H[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[H[3G-[5Grow[9G045[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G046[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G047[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G048[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G049[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G050[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G051[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G052[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G053[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G054[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G055[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G056[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G057[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G058[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G059[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G060[13Gof[16Gthe[20Glong[25Gnote
+
+[38;2;168;168;168m✻[3GCogitated[13Gfor[17G0s[20G·[22Gdone[27G2:40[32GPM[39m
+
+[38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42G←[44Gfor[48Gagents[94G◐[96Gmedium[103G·[105G/effort[39m
+[2C[3A[2D[3B[H[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[H[3G-[5Grow[9G039[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G040[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G041[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G042[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G043[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G044[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G045[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G046[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G047[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G048[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G049[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G050[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G051[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G052[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G053[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G054[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G055[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G056[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G057[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G058[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G059[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G060[13Gof[16Gthe[20Glong[25Gnote
+
+[38;2;168;168;168m✻[3GCogitated[13Gfor[17G0s[20G·[22Gdone[27G2:40[32GPM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42G←[44Gfor[48Gagents[101G◐[103Gmedium[110G·[112G/effort[39m
+[2C[3A[2D[3B[H[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[H[3G-[5Grow[9G045[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G046[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G047[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G048[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G049[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G050[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G051[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G052[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G053[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G054[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G055[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G056[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G057[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G058[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G059[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G060[13Gof[16Gthe[20Glong[25Gnote
+
+[38;2;168;168;168m✻[3GCogitated[13Gfor[17G0s[20G·[22Gdone[27G2:40[32GPM[39m
+
+[38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42G←[44Gfor[48Gagents[94G◐[96Gmedium[103G·[105G/effort[39m
+[2C[3A[2D[3B[93C[1A[K
+[2C[3A[2D[3B[38C[1A[K
+[2C[3A[2D[3B[H[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[H[3G-[5Grow[9G039[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G040[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G041[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G042[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G043[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G044[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G045[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G046[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G047[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G048[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G049[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G050[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G051[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G052[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G053[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G054[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G055[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G056[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G057[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G058[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G059[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G060[13Gof[16Gthe[20Glong[25Gnote
+
+[38;2;168;168;168m✻[3GCogitated[13Gfor[17G0s[20G·[22Gdone[27G2:40[32GPM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[39m
+[2C[3A[2D[3B[H[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[H[3G-[5Grow[9G045[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G046[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G047[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G048[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G049[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G050[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G051[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G052[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G053[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G054[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G055[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G056[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G057[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G058[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G059[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G060[13Gof[16Gthe[20Glong[25Gnote
+
+[38;2;168;168;168m✻[3GCogitated[13Gfor[17G0s[20G·[22Gdone[27G2:40[32GPM[39m
+
+[38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[39m
+[2C[3A[2D[3B[H[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[H[3G-[5Grow[9G039[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G040[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G041[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G042[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G043[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G044[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G045[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G046[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G047[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G048[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G049[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G050[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G051[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G052[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G053[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G054[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G055[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G056[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G057[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G058[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G059[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G060[13Gof[16Gthe[20Glong[25Gnote
+
+[38;2;168;168;168m✻[3GCogitated[13Gfor[17G0s[20G·[22Gdone[27G2:40[32GPM[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[39m
+[2C[3A[2D[3B

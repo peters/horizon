@@ -488,14 +488,17 @@ that names the design.
      500 ms or a longer press. Repeat after losing window focus
      without a release. The idle panel must repaint at expiry and stop.
      Make a panel of 113 columns and 18 rows with **Deny** and **Allow**
-     lower. When the recorder draws its menu again after 700 ms, the row
-     must stay until then, and the buttons must come back one time. The
-     ID differs, because the size changed. In a panel of 40 columns the
+     lower. The recorder draws its menu again after 700 ms. The row must
+     stay in all this time. The buttons come back before the drawing,
+     because the lower terminal keeps the complete menu. The ID differs,
+     because the size changed. If the drawing has other rows, the ID
+     changes one more time. In a panel of 40 columns the
      menu gives no buttons and no empty row.
      Make a panel of 113 columns and 36 rows. End the wait and open the
-     menu again. Let the recorder draw its menu again 300 ms after each
-     size change. The empty row must come first and the buttons after the
-     new drawing. An away device must get only one ID for this request.
+     menu again. Let the recorder draw the same rows again 300 ms after
+     each size change. The empty row must come first and the buttons after
+     the change of the size. An away device must get only one ID for this
+     request, also after the drawing.
      Do this check when the panel shows its Goal line already, or when it
      has no Goal. Only the first request of a session can get a second ID
      from its Goal line, when the line comes after the first ID. A second
@@ -4782,6 +4785,33 @@ board for the run before and the run after.
   4. Do steps 2 and 3 again with the row
      `✗ You did not approve codex to run echo first`.
      Result: the result is the same.
+
+- **CV-337** Check that a lower terminal keeps the rows of an answer (`CONV-337`).
+  1. Run `cargo nextest run --locked -p horizon-core -- terminal::lower`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code in the Terminal view. Ask it to
+     write a list of the numbers 1 to 60, with one number in each row.
+     Result: the end of the list and the field are visible.
+  3. Hold the lower edge of the panel. Move it two or three rows up in less than
+     one second. Wait until the program draws its field again. Scroll up through
+     the full answer.
+     Result: each number is there one time.
+  4. Scroll down. Move the edge down again, and then up again. Do this three times,
+     also with 10 rows. Scroll up.
+     Result: each number is there one time. During the drag, the text can be a
+     little smaller for a moment.
+  5. Change to the Conversation view.
+     Result: the answer shows each number one time.
+  6. Change to the Terminal view and back three times. Scroll through the answer
+     in the two views.
+     Result: no number is missing.
+  7. Type `/` so that the menu of commands opens. Make the panel two rows lower.
+     Scroll up through the answer.
+     Result: no number is missing. One or two numbers can be there two times.
+  8. Delete the `/`. Send a short message. Do this again until one of your
+     messages is the first text on the screen. Hold the lower edge of the panel,
+     move it three rows up, and move it back. Do this three times. Scroll up.
+     Result: each message is there one time in the two views.
 
 - **CV-245** Check a Claude Code question below a list and a table (`CONV-245`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_question_after_list`.

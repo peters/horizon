@@ -53,7 +53,7 @@ impl Bench {
         bench
     }
 
-    /// The cursor stays above the last rows of the menu, so fewer terminal rows cut the menu.
+    /// The cursor stays above the last rows of the menu.
     fn draw(&self, title: &str, rows: &str) {
         let text = format!("\x1b[2J\x1b[3J\x1b[H\x1b]0;{title}\x07{rows}\x1b[5A").replace('\n', "\r\n");
         let terminal = self
@@ -136,6 +136,9 @@ fn sync_title_permission_row_keeps_its_place_until_a_slow_redraw() {
     let mut bench = Bench::new(113);
     bench.draw(WAITS, &format!("{HISTORY}{MENU}"));
     let first = bench.button().expect("buttons");
+    // With the cursor in the first row, no row can leave at the top, so the lower terminal cuts the menu.
+    let panel = bench.app.board.panel(bench.id).expect("panel");
+    panel.terminal().expect("terminal").feed_static_bytes(b"\x1b[H");
     bench.shrink();
     // Longer than the time that the empty row has after the end of a wait.
     let frames = bench.frames(super::screen_row::SCREEN_ROW_GRACE + Duration::from_millis(200));

@@ -41,3 +41,4 @@
 
 # Preserve the exact bytes of recorded terminal output.
 crates/horizon-conversation/tests/fixtures/*.pty binary
+crates/horizon-core/src/terminal/lower/tests/recordings/*.pty binary
