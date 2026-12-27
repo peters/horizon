@@ -2358,7 +2358,7 @@ Long jumps in Conversation view use one bounded state machine in
     `egui` when that is lower.
   - **Upward input in the wait.** An upward wheel movement can show a part of the
     empty space. The view then loads the next page, as for all other input.
-  - **Why each page loads.** The first page alone is not sufficient. The reader
+  - **Why each page loads.** The first page alone is not enough. The reader
     removes the copied input field above a clear with the marked row below it,
     and a wrapped row can continue over a page boundary. The reader finds both
     only when it reads the pages in order, 512 lines at a time.
