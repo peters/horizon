@@ -8,6 +8,7 @@ use std::time::Duration;
 use egui::Color32;
 use horizon_core::agent_work::{AgentContextUse, PanelGitFacts};
 
+use super::warning::warning_color;
 use crate::theme;
 
 pub(super) const CONTEXT_FONT_SIZE: f32 = 10.5;
@@ -107,16 +108,11 @@ pub(super) fn context_color(cold: bool) -> Color32 {
     if !cold {
         return theme::FG_DIM();
     }
-    match theme::current_theme() {
-        theme::ResolvedTheme::Dark => theme::PALETTE_YELLOW(),
-        theme::ResolvedTheme::Light => {
-            theme::ensure_terminal_text_contrast(theme::PALETTE_YELLOW(), theme::PANEL_BG_ALT())
-        }
-    }
+    warning_color(theme::PANEL_BG_ALT())
 }
 
 /// `850`, `231k` or `1.2M`: three digits or fewer, because the readout shows a size and not a count to compare.
-fn format_context_tokens(tokens: u64) -> String {
+pub(super) fn format_context_tokens(tokens: u64) -> String {
     if tokens < 1_000 {
         tokens.to_string()
     } else if tokens < 999_500 {

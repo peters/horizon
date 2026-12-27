@@ -12,7 +12,7 @@ owner: horizon
 
 ## 1. Purpose
 
-This procedure proves that the panel head renders and behaves as specified in both themes, for one-row and two-row heads, for every attention and SSH state, across narrow and wide panels, across zoom levels, on mirrored panels, with the Linux Cast button, and with the context readout of a Claude Code panel, local and mirrored.
+This procedure proves that the panel head renders and behaves as specified in both themes, for one-row and two-row heads, for every attention and SSH state, across narrow and wide panels, across zoom levels, on mirrored panels, with the Linux Cast button, with the context readout of an agent panel, local and mirrored, and with the warning of an agent that compacts often.
 
 ## 2. Applicability
 
@@ -114,7 +114,7 @@ This procedure proves that the panel head renders and behaves as specified in bo
 
    Result: At 330 wide, the pairs wrap cleanly onto more lines inside the 12 px padding and the `Details` tool drops its word to the three-dot glyph only. Opening **Details** on the shell panel closes the first drawer and shows only the pairs that apply to the shell panel. Pressing `Escape` while the panel has focus closes the drawer without sending Escape to the terminal.
 
-### 5.9 `PTB-09` - Context readout of a Claude Code panel
+### 5.9 `PTB-09` - Context readout of an agent panel
 
 The readout shows the context size of the last request of the agent and the state of its prompt cache. Horizon reads the two values from the transcript of the Claude Code session. A stand-in for Claude Code is sufficient: the stand-in must send the work hooks of Horizon with an absolute `transcript_path`, and append `assistant` records to that transcript file.
 
@@ -150,6 +150,10 @@ The readout shows the context size of the last request of the agent and the stat
 
    Result: The two panels show no readout and no `Context` pair.
 
+9. Open a Codex panel. Let its session file get an `event_msg` record with a `payload` of `type` `token_count` and `info.last_token_usage.input_tokens` 214000.
+
+   Result: Row 1 shows `214k` in the dim color. It never shows `cold`, because Codex does not give the cache lifetime. The `Context` pair says `214k tokens`.
+
 ### 5.10 `PTB-10` - Context readout of a mirrored panel
 
 This task needs a home and an away desktop that is connected to it, as in [the away screens procedure](sync-away-screens.md). The home has the Claude Code panel of `PTB-09`.
@@ -178,9 +182,37 @@ This task needs a home and an away desktop that is connected to it, as in [the a
 
    Result: The row of the panel is there. A shell panel of the home shows no readout on the away desktop.
 
+### 5.11 `PTB-11` - Warning of an agent that compacts often
+
+Use the stand-in and the transcript file of `PTB-09`. One cycle is 10 `assistant` records with a different `requestId` each and a context from 128000 to 167000 tokens, then a `system` record with `subtype` `compact_boundary` and `compactMetadata.trigger` `auto`.
+
+1. Append three cycles.
+
+   Result: Row 1 shows no warning. The first cycle does not count, so only two cycles are known.
+
+2. Append one more cycle, and then one `assistant` record with a context of 142000 tokens.
+
+   Result: In less than 2 seconds, row 1 shows `142k` in the dim color and then `compacts often` in yellow. The text is readable in dark and light themes.
+
+3. Click **Details**.
+
+   Result: The drawer shows `Compacts` with the value `every 10 requests` in yellow after `Context`. The last row has the title `This session compacts often` in yellow and the text `It starts at 128k tokens after a compaction and compacts again at 167k.`
+
+4. Make the panel narrower in small steps, to 320 wide.
+
+   Result: The readout drops first, then the session id, and the warning last. In the drawer, the text of the note wraps inside the padding. No element overlaps.
+
+5. Append three cycles with 30 records each.
+
+   Result: The warning goes away. `Compacts` shows `every 30 requests` in the normal color, and the note is not there.
+
+6. Do steps 1 and 2 in a Codex panel. Use `token_count` events with a different `total_token_usage.total_tokens` each, and a `compacted` record of more than 64 KiB for each compaction.
+
+   Result: The Codex panel shows the same warning and the same rows.
+
 ## 6. Pass criteria
 
-- All tasks `PTB-01` through `PTB-10` produce the stated results in dark and light themes.
+- All tasks `PTB-01` through `PTB-11` produce the stated results in dark and light themes.
 - No text, status mark, chip, or button overlaps at any width from 320 to 2000.
 
 ## 7. Cleanup

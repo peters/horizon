@@ -504,6 +504,9 @@ impl HorizonApp {
                         readout.chip(now_ms)
                     });
 
+                let warning = panel
+                    .and_then(|p| self.attention.git_facts(&p.local_id))
+                    .and_then(super::panel_chrome::agent_warning);
                 let view_toggle_rects = view_toggle.and_then(|_| {
                     layout_view_toggle(
                         ui.painter(),
@@ -534,6 +537,7 @@ impl HorizonApp {
                     ssh_status_attempt: snapshot.ssh_status_attempt,
                     session_id,
                     context,
+                    warning,
                     row2_tabs_right: view_toggle_rects.map_or(0.0, ViewToggleRects::right_edge),
                     text_size_full_width,
                     show_find: show_text_size,

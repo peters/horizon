@@ -1204,13 +1204,14 @@ An away device shows the model and level of each agent from these fields,
 without waiting for the agent to print them on its screen. The fields are
 empty before the first request and for the other agent kinds (`SYNC-77`).
 
-Each `PanelSummary` of a Claude Code panel also carries the context use of
+Each `PanelSummary` of a Claude Code or Codex panel also carries the context use of
 the agent's last request: `agent_context_tokens` (field `37`) and
 `agent_cache_expires_at_ms` (field `38`). The first is the context size of the
 request in tokens. The second is the end of the prompt cache lifetime of that
 request in Unix epoch milliseconds. The same scan reads them from the
 `assistant` records of the main conversation, and a `compact_boundary` record
-gives the size of a compacted context with no cache time. After the end time,
+gives the size of a compacted context with no cache time. For Codex, it reads
+the `token_count` events, which give no cache time. After the end time,
 the next message to the agent writes the whole context to the prompt cache
 again, so an away device shows the size and marks it `cold` after that time.
 The away device compares the end time with its own clock. While the agent

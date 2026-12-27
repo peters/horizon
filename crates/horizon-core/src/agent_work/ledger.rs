@@ -388,6 +388,7 @@ impl TurnLedger {
             pull_request: self.pull_request.map(|num| (num, self.pull_request_branch.clone())),
             model_in_use: None,
             context_use: None,
+            compaction_pace: None,
         }
     }
 

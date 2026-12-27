@@ -15,6 +15,7 @@ use super::super::util::format_compact_count;
 use super::context::CONTEXT_DETAILS_TOOLTIP;
 use super::head::PanelHead;
 use super::tool::{HeadToolStyle, TOOL_PAD_X, head_tool_hover_fill, paint_head_tool, paint_more_glyph};
+use super::warning::warning_color;
 
 const DRAWER_PAD_Y: f32 = 10.0;
 const PAIR_GAP_X: f32 = 28.0;
@@ -128,6 +129,8 @@ pub(in crate::app) struct DetailsCollectInput<'a> {
     pub scrollback_limit: usize,
     /// The context size and prompt cache state of an agent panel, already formatted.
     pub context: Option<&'a str>,
+    /// What is known about the compactions of an agent, with the notes that explain a warning.
+    pub agent_context: Vec<DetailsPair>,
 }
 
 /// Single label/value pair displayed in the Details drawer.
@@ -138,6 +141,26 @@ pub(in crate::app) struct DetailsPair {
     pub monospace: bool,
     pub copy_value: Option<String>,
     pub tooltip: Option<String>,
+    /// Whether the pair tells the person that something is wrong; it is drawn in the caution color.
+    pub warns: bool,
+    /// Whether the pair is a sentence on its own row below the pairs: a heading and a text that wraps.
+    pub note: bool,
+}
+
+impl DetailsPair {
+    /// A pair with a proportional value and nothing to copy.
+    #[must_use]
+    pub(in crate::app) fn plain(label: &'static str, value: String) -> Self {
+        Self {
+            label,
+            value,
+            monospace: false,
+            copy_value: None,
+            tooltip: None,
+            warns: false,
+            note: false,
+        }
+    }
 }
 
 /// Formats a filesystem path with `~` when it lies inside `home_dir`.
@@ -162,33 +185,18 @@ pub(in crate::app) fn collect_panel_details(input: &DetailsCollectInput<'_>) -> 
     let title = input.title.trim();
     if !title.is_empty() {
         pairs.push(DetailsPair {
-            label: "Panel",
-            value: title.to_owned(),
-            monospace: false,
-            copy_value: None,
             tooltip: Some(title.to_owned()),
+            ..DetailsPair::plain("Panel", title.to_owned())
         });
     }
 
-    pairs.push(DetailsPair {
-        label: "Kind",
-        value: input.kind.display_name().to_owned(),
-        monospace: false,
-        copy_value: None,
-        tooltip: None,
-    });
+    pairs.push(DetailsPair::plain("Kind", input.kind.display_name().to_owned()));
 
     if let Some(cwd) = input.cwd {
         let home = (!input.is_mirror).then_some(input.home_dir).flatten();
         let formatted = abbreviate_home_path(cwd, home);
         if !formatted.is_empty() {
-            pairs.push(DetailsPair {
-                label: "Folder",
-                value: formatted,
-                monospace: false,
-                copy_value: None,
-                tooltip: None,
-            });
+            pairs.push(DetailsPair::plain("Folder", formatted));
         }
     }
 
@@ -200,49 +208,43 @@ pub(in crate::app) fn collect_panel_details(input: &DetailsCollectInput<'_>) -> 
         Some("This device")
     };
     if let Some(machine) = machine {
-        pairs.push(DetailsPair {
-            label: "Machine",
-            value: machine.to_owned(),
-            monospace: false,
-            copy_value: None,
-            tooltip: None,
-        });
+        pairs.push(DetailsPair::plain("Machine", machine.to_owned()));
     }
 
     if let Some(session_id) = input.session_id.map(str::trim).filter(|s| !s.is_empty()) {
         pairs.push(DetailsPair {
-            label: if input.copied_active { "Copied" } else { "Session" },
-            value: session_id.to_owned(),
             monospace: true,
             copy_value: Some(session_id.to_owned()),
             tooltip: Some("Copy session id".to_owned()),
+            ..DetailsPair::plain(
+                if input.copied_active { "Copied" } else { "Session" },
+                session_id.to_owned(),
+            )
         });
     }
 
     if let Some(context) = input.context {
         pairs.push(DetailsPair {
-            label: "Context",
-            value: context.to_owned(),
-            monospace: false,
-            copy_value: None,
             tooltip: Some(CONTEXT_DETAILS_TOOLTIP.to_owned()),
+            ..DetailsPair::plain("Context", context.to_owned())
         });
     }
 
+    let (notes, agent_pairs): (Vec<_>, Vec<_>) = input.agent_context.iter().cloned().partition(|pair| pair.note);
+    pairs.extend(agent_pairs);
+
     if input.scrollback_limit > 0 {
-        pairs.push(DetailsPair {
-            label: "Terminal history",
-            value: format!(
+        pairs.push(DetailsPair::plain(
+            "Terminal history",
+            format!(
                 "{} of {} lines",
                 format_compact_count(input.history_size),
                 format_compact_count(input.scrollback_limit)
             ),
-            monospace: false,
-            copy_value: None,
-            tooltip: None,
-        });
+        ));
     }
 
+    pairs.extend(notes);
     pairs
 }
 
@@ -290,6 +292,7 @@ pub(in crate::app) fn prepare_details_drawer(
     let mono_font = FontId::monospace(VALUE_FONT_SIZE * boost);
     let label_color = drawer_label_color();
     let value_color = drawer_value_color();
+    let warn_color = warning_color(drawer_fill());
     let pad_y = DRAWER_PAD_Y * boost;
     let pair_gap_x = PAIR_GAP_X * boost;
     let line_gap_y = LINE_GAP_Y * boost;
@@ -307,15 +310,27 @@ pub(in crate::app) fn prepare_details_drawer(
         } else {
             label_color
         };
-        label_job.append(
-            pair.label,
-            0.0,
-            typeface::format(&label_font, effective_label_color, Weight::Regular),
-        );
+        let label_format = if pair.note {
+            typeface::format(&value_font, warn_color, Weight::Semibold)
+        } else {
+            typeface::format(&label_font, effective_label_color, Weight::Regular)
+        };
+        label_job.append(pair.label, 0.0, label_format);
         let label_galley = painter.layout_job(label_job);
 
-        let mut value_job = single_line_job(content_width);
-        let value_format = if pair.monospace {
+        let mut value_job = if pair.note {
+            egui::text::LayoutJob {
+                wrap: egui::text::TextWrapping::wrap_at_width(content_width),
+                ..Default::default()
+            }
+        } else {
+            single_line_job(content_width)
+        };
+        let value_format = if pair.note {
+            typeface::format(&value_font, theme::FG_SOFT(), Weight::Regular)
+        } else if pair.warns {
+            typeface::format(&value_font, warn_color, Weight::Medium)
+        } else if pair.monospace {
             egui::TextFormat::simple(mono_font.clone(), value_color)
         } else {
             typeface::format(&value_font, value_color, Weight::Medium)
@@ -326,6 +341,8 @@ pub(in crate::app) fn prepare_details_drawer(
         let pair_w = label_galley.size().x.max(value_galley.size().x).min(content_width);
         let pair_h = label_galley.size().y + label_value_gap_y + value_galley.size().y;
 
+        // A note starts its own row, and nothing stands after it on that row.
+        let pair_w = if pair.note { content_width } else { pair_w };
         if x > 0.0 && x + pair_w > content_width {
             y += row_height + line_gap_y;
             x = 0.0;
@@ -463,12 +480,14 @@ mod tests {
 
     use horizon_core::PanelKind;
 
-    use crate::test_egui::with_theme;
+    use egui::{Rect, Ui, pos2};
+
+    use crate::test_egui::{DiscardTextures as _, with_theme};
     use crate::theme::{self, ResolvedTheme};
 
     use super::{
-        DetailsCollectInput, abbreviate_home_path, collect_panel_details, drawer_fill, drawer_label_color,
-        drawer_value_color,
+        DetailsCollectInput, DetailsPair, PanelHead, abbreviate_home_path, collect_panel_details, drawer_fill,
+        drawer_label_color, drawer_value_color, prepare_details_drawer,
     };
 
     #[test]
@@ -522,6 +541,7 @@ mod tests {
             history_size: 0,
             scrollback_limit: 24_000,
             context: Some("231k tokens, prompt cache ended 12 min ago"),
+            agent_context: Vec::new(),
         });
         let agent_kv: Vec<(&str, &str)> = agent.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
@@ -565,6 +585,7 @@ mod tests {
             history_size: 420,
             scrollback_limit: 24_000,
             context: None,
+            agent_context: Vec::new(),
         });
         let shell_kv: Vec<(&str, &str)> = shell.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
@@ -592,6 +613,7 @@ mod tests {
             history_size: 1200,
             scrollback_limit: 24_000,
             context: None,
+            agent_context: Vec::new(),
         });
         let ssh_kv: Vec<(&str, &str)> = ssh.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
@@ -618,11 +640,79 @@ mod tests {
             history_size: 0,
             scrollback_limit: 0,
             context: None,
+            agent_context: Vec::new(),
         });
         let mb_kv: Vec<(&str, &str)> = mirror_browser.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
             mb_kv,
             vec![("Panel", "Docs"), ("Kind", "Browser"), ("Machine", "Studio")]
         );
+    }
+
+    #[test]
+    fn agent_context_pairs_follow_the_context_and_their_notes_stand_last() {
+        let note = DetailsPair {
+            warns: true,
+            note: true,
+            ..DetailsPair::plain("This session compacts often", "Why".to_owned())
+        };
+        let pairs = collect_panel_details(&DetailsCollectInput {
+            title: "Import order",
+            kind: PanelKind::Claude,
+            cwd: None,
+            home_dir: None,
+            is_mirror: false,
+            mirror_device_name: None,
+            ssh_host: None,
+            session_id: None,
+            copied_active: false,
+            history_size: 0,
+            scrollback_limit: 24_000,
+            context: Some("142k tokens"),
+            agent_context: vec![note, DetailsPair::plain("Compacts", "every 10 requests".to_owned())],
+        });
+        let labels: Vec<&str> = pairs.iter().map(|pair| pair.label).collect();
+        assert_eq!(
+            labels,
+            [
+                "Panel",
+                "Kind",
+                "Machine",
+                "Context",
+                "Compacts",
+                "Terminal history",
+                "This session compacts often"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_note_wraps_on_its_own_row_inside_the_drawer() {
+        let ctx = egui::Context::default();
+        let draw = |ui: &mut Ui| {
+            let painter = ui.painter();
+            let panel = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(340.0, 400.0));
+            let head = PanelHead::for_rect(panel, true);
+            let note = DetailsPair {
+                warns: true,
+                note: true,
+                ..DetailsPair::plain("A note", "a text that needs more than one row ".repeat(4))
+            };
+            let prepared = prepare_details_drawer(
+                painter,
+                panel,
+                head,
+                false,
+                vec![DetailsPair::plain("Kind", "Claude".to_owned()), note],
+            );
+            let [pair, note] = prepared.pairs.as_slice() else {
+                panic!("two pairs");
+            };
+            assert!(note.label_pos.y >= pair.rect.max.y, "the note starts its own row");
+            assert!((note.label_pos.x - pair.label_pos.x).abs() <= f32::EPSILON);
+            assert!(note.value_galley.rows.len() > 1 && note.rect.max.x <= panel.max.x);
+            assert!(prepared.rect.max.y >= note.rect.max.y);
+        };
+        let _ = ctx.run_ui(egui::RawInput::default(), draw).discard_textures();
     }
 }
