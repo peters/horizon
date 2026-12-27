@@ -25,7 +25,7 @@ pub(super) fn slash_popup_blocked(
     !props.slash_popup_allowed
         || !panel_state.allows_slash_popup()
         || props.model_change_pending
-        || state.model_picker.is_open()
+        || state.popup_has_keys()
 }
 
 const POPUP_RADIUS: u8 = 12;

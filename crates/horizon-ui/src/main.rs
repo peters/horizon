@@ -14,6 +14,7 @@ mod conversation_composer;
 mod conversation_view;
 mod desktop_profile;
 mod device_widget;
+mod dialog_buttons;
 mod dir_picker;
 mod home_cli;
 mod icon_button;

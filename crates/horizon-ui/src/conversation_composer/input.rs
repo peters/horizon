@@ -449,7 +449,7 @@ impl ComposerWidgetState {
     /// Keep the edit local to this field, including its cursor and selection.
     pub(crate) fn paste_native_text(&mut self, ctx: &egui::Context, text: &str) {
         let Some(id) = self.last_text_edit_id else { return };
-        if !self.accepts_input || self.ime_composing || self.card_owned_body || self.model_picker.is_open() {
+        if !self.accepts_input || self.ime_composing || self.card_owned_body || self.popup_has_keys() {
             return;
         }
         match insert_at_cursor(ctx, id, self, None, text) {

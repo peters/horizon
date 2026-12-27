@@ -2,6 +2,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{Button, Context, Pos2, Rect, Stroke, Vec2};
 
+pub(super) use crate::dialog_buttons::{chrome_button, primary_button};
 use crate::theme;
 
 /// Screen-space rectangles occupied by fixed overlay widgets (sidebar,
@@ -128,23 +129,6 @@ pub(super) fn rounded_i32(value: f32) -> i32 {
     } else {
         rounded.clamp(i32::MIN as f32, i32::MAX as f32) as i32
     }
-}
-
-pub(super) fn primary_button(text: &str) -> Button<'_> {
-    Button::new(egui::RichText::new(text).size(11.5).color(theme::FG()))
-        .fill(theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.28))
-        .stroke(Stroke::new(
-            1.0_f32,
-            theme::blend(theme::BORDER_STRONG(), theme::ACCENT(), 0.72),
-        ))
-        .corner_radius(10)
-}
-
-pub(super) fn chrome_button(text: &str) -> Button<'_> {
-    Button::new(egui::RichText::new(text).size(11.0).color(theme::FG_SOFT()))
-        .fill(theme::PANEL_BG_ALT())
-        .stroke(Stroke::new(1.0_f32, theme::alpha(theme::BORDER_SUBTLE(), 210)))
-        .corner_radius(10)
 }
 
 pub(super) fn danger_button(text: &str) -> Button<'_> {

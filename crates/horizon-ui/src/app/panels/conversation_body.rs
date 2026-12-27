@@ -344,15 +344,13 @@ pub(super) fn show_conversation_body(
         if composer.has_focus(ui.ctx()) || composer.wants_terminal_keys() {
             composer.release_focus(ui.ctx());
         }
-        if composer.model_picker_open() {
-            composer.close_model_picker();
-        }
+        composer.close_popups();
     }
     if (!composer_enabled || model_catalog.is_none()) && composer.model_picker_open() {
         composer.close_model_picker();
     }
 
-    let picker_open = composer.model_picker_open();
+    let picker_open = composer.popup_has_keys();
     let action_button_press_without_focus = !composer.has_focus(ui.ctx())
         && (composer
             .last_stop_button_rect()
@@ -362,6 +360,9 @@ pub(super) fn show_conversation_body(
                 .is_some_and(|rect| primary_press_inside(ui, rect))
             || composer
                 .last_model_chip_rect()
+                .is_some_and(|rect| primary_press_inside(ui, rect))
+            || composer
+                .last_clear_button_rect()
                 .is_some_and(|rect| primary_press_inside(ui, rect)));
     let clicked_composer_body = composer_active
         && pointer_interactive

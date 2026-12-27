@@ -8,6 +8,8 @@
 #[path = "../src/conversation_composer/mod.rs"]
 #[allow(dead_code)]
 mod conversation_composer;
+#[path = "../src/dialog_buttons.rs"]
+mod dialog_buttons;
 #[path = "../src/mono_text.rs"]
 #[allow(dead_code)]
 mod mono_text;

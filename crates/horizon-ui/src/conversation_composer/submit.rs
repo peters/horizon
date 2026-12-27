@@ -2,6 +2,7 @@
 
 use egui::{Context, Id, TextEdit};
 use horizon_conversation::{ComposerAction, ComposerError};
+use horizon_core::ClearContextRefusal;
 
 use super::ComposerWidgetState;
 use super::recovery::RecoveryEvent;
@@ -39,6 +40,13 @@ pub(crate) fn commit_submit(state: &mut ComposerWidgetState, actions: &mut Vec<C
     if state.submit_pending || actions.iter().any(|a| matches!(a, ComposerAction::Submit { .. })) {
         if let Some(panel_state) = state.last_panel_state {
             state.set_send_refusal(ComposerError::SubmitInProgress.to_string(), panel_state);
+        }
+        return;
+    }
+    if state.clear_running() {
+        // The message must not follow the clear command into the same input line.
+        if let Some(panel_state) = state.last_panel_state {
+            state.set_send_refusal(ClearContextRefusal::AlreadyRunning.message(), panel_state);
         }
         return;
     }
