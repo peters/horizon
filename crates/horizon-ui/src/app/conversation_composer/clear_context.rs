@@ -223,16 +223,14 @@ impl HorizonApp {
                 PendingClear::Local(job) => job.poll(),
                 PendingClear::Away(input) => input.poll(subscriber, now),
             };
-            match ended_now {
-                Some(error) => ended.push((*panel_id, error)),
-                None => {
-                    if let PendingClear::Away(input) = pending {
-                        oldest_away = oldest_away.into_iter().chain([input.since]).min();
-                    }
-                    return true;
-                }
+            if let Some(error) = ended_now {
+                ended.push((*panel_id, error));
+                return false;
             }
-            false
+            if let PendingClear::Away(input) = pending {
+                oldest_away = oldest_away.into_iter().chain([input.since]).min();
+            }
+            true
         });
         if let Some(since) = oldest_away {
             // The subscriber wakes the window for a result, but not for the end of the life of an input.

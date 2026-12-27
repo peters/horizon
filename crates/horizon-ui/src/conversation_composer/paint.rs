@@ -243,9 +243,7 @@ pub(super) fn show_action_row(
                     let (clicked, pressed, rect) = paint_send_button(ui, props, working && props.refuses_while_working);
                     send_button_rect = Some(rect);
                     send_pressed = pressed;
-                    if clicked {
-                        send_clicked = true;
-                    }
+                    send_clicked = clicked;
                 }
                 let (clicked, pressed, rect) = paint_stop_button(ui, props.enabled);
                 primary_button_rect = Some(rect);
@@ -259,9 +257,7 @@ pub(super) fn show_action_row(
                 primary_button_rect = Some(rect);
                 send_button_rect = Some(rect);
                 send_pressed = pressed;
-                if clicked {
-                    send_clicked = true;
-                }
+                send_clicked = clicked;
             }
             clear = props
                 .clear

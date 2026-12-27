@@ -64,7 +64,7 @@ use kept_draft::terminal_can_show_a_prompt;
 pub(super) use kept_draft::{DockedComposerFrame, FallbackComposer, FallbackComposerInput, show_fallback_composer};
 use live_state::panel_process_life_and_alt_screen;
 pub(in crate::app) use live_state::{
-    current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
+    ConversationInput, current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
     queued_questions_are_current,
 };
 

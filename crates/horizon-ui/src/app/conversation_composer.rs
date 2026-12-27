@@ -38,7 +38,7 @@ pub(in crate::app) use super::conversation_attachment_stager::ComposerAttachment
 #[cfg(test)]
 pub(in crate::app) use super::conversation_attachment_stager::stage_ready_attachment;
 use super::panels::conversation_body::{
-    current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
+    ConversationInput, current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
     queued_questions_are_current,
 };
 use clear_context::ClearRequest;
@@ -267,6 +267,22 @@ impl HorizonApp {
                     .is_some_and(ComposerWidgetState::card_is_answered))
     }
 
+    /// The agent, whether its program takes a paste, its conversation now and its input field.
+    fn composer_write_target(
+        &self,
+        panel_id: PanelId,
+    ) -> Option<(AgentKind, bool, ConversationInput, AgentInputField)> {
+        let panel = self.board.panel(panel_id)?;
+        let kind = panel.kind.conversation_agent_kind()?;
+        let takes_paste = |terminal: &horizon_core::Terminal| terminal.mode().contains(TermMode::BRACKETED_PASTE);
+        Some((
+            kind,
+            panel.terminal().is_some_and(takes_paste),
+            current_conversation_input(panel, &self.sync, panel_id),
+            panel.conversation().input_field().clone(),
+        ))
+    }
+
     fn execute_pty_composer_action(
         &mut self,
         ctx: &Context,
@@ -275,18 +291,7 @@ impl HorizonApp {
         agent_state: PanelAgentState,
         now: Instant,
     ) {
-        let Some((kind, bracketed_paste, input, input_field)) = self.board.panel(panel_id).and_then(|panel| {
-            let kind = panel.kind.conversation_agent_kind()?;
-            let bp = panel
-                .terminal()
-                .is_some_and(|t| t.mode().contains(TermMode::BRACKETED_PASTE));
-            Some((
-                kind,
-                bp,
-                current_conversation_input(panel, &self.sync, panel_id),
-                panel.conversation().input_field().clone(),
-            ))
-        }) else {
+        let Some((kind, bracketed_paste, input, input_field)) = self.composer_write_target(panel_id) else {
             return;
         };
 
