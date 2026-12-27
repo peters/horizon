@@ -1,13 +1,14 @@
 # Code review instructions
 
-These rules set the scope of a code review in this repository. `AGENTS.md` has
-the full project rules.
+These rules set the scope of a code review in this repository. `AGENTS.md`
+and the pages in [`docs/agents/`](../agents/) have the project rules.
 
 ## What to report
 
 - Report a finding only when you can name a concrete input or state and the
   wrong result that it causes.
-- A PR that lacks an item that `AGENTS.md` requires, such as an ADR, a
+- A PR that lacks an item that `AGENTS.md` or its page in `docs/agents/`
+  requires, such as an ADR, a
   test procedure, the GIF of a UI change or the second skill copy, is a
   finding without a runtime input.
 - For code changes, check [the ADR rule](../architecture/living-adrs.md).
@@ -58,6 +59,7 @@ Report that work only when this PR adds to it.
 
 ## Size
 
-The size thresholds in `AGENTS.md` are review guidance. Do not report the
+The size thresholds in [Pull requests](../agents/pull-requests.md#pull-request-scope)
+are review guidance. Do not report the
 size, file count or line count of a PR whose body explains why it must stay
 together and how to review it.

@@ -1247,7 +1247,7 @@ person's input. Examples in the current UI:
 Motion is not decoration: a new animation needs a state to report and a redraw
 budget, and must stop repainting when that state ends.
 
-Rules from the [UI Feature Perf Checklist](../../AGENTS.md#ui-feature-perf-checklist)
+Rules from the [UI Feature Perf Checklist](../agents/performance.md#ui-feature-perf-checklist)
 that apply to design decisions:
 
 - Identify the redraw surface before building: what pointer movement, hover,

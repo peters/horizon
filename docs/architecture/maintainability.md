@@ -822,7 +822,7 @@ Use these checks during implementation and review:
   [UI thread guide](ui-thread.md) gives the patterns and a review checklist.
 
 If the answer to any of those is "yes", follow the
-[pull-request scope rules](../../AGENTS.md#pull-request-scope): land purely
+[pull-request scope rules](../agents/pull-requests.md#pull-request-scope): land purely
 mechanical moves in a focused prerequisite PR and keep each semantic change to
 one independently testable outcome.
 
