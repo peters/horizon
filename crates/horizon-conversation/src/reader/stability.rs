@@ -10,7 +10,7 @@
 //! | Rule / module | Look-back / scope | Stability enforcement |
 //! |---|---|---|
 //! | `claude::input_box_span` / `drop_input_box_end` | Up to `MAX_INPUT_BOX_SCAN_LINES` (64) lines above lower border plus trailing blank/border lines | `claude::build_stability` caps `stable_before_line` at `body_end - (MAX_INPUT_BOX_SCAN_LINES + 4)` |
-//! | `claude::history::banners` (`/clear`, `/compact`, full and partial logo banner redraws, proved banner/local-command override of unclosed fences in prose) | Unbounded for `/clear`, `/compact`, mid-body full/partial banner redraw seams; up to `MAX_FENCED_BANNER_CLOSE_LOOKAHEAD` (24) lines for closing-fence lookahead | `invalidates_prefix` on dividers/redrawn banners; `open_fence_start`, `overridden_fence_start`, `trailing_banner_start`, and `pending_start_notice_start` clamp `stable_before_line` |
+//! | `claude::history::clear_mark` and `banners` (the mark of a clear, `/compact`, full and partial logo banner redraws, proved banner/local-command override of unclosed fences in prose) | Unbounded for a clear, `/compact`, mid-body full/partial banner redraw seams; up to `MAX_FENCED_BANNER_CLOSE_LOOKAHEAD` (24) lines for closing-fence lookahead | `invalidates_prefix` on dividers/redrawn banners; `open_fence_start`, `overridden_fence_start`, `trailing_banner_start`, and `pending_start_notice_start` clamp `stable_before_line` |
 //! | `claude::history::notices` (proved and bounded generic start-screen notices up to 8 non-empty / 16 scanned lines, standalone start notices after long scrollback, `/compact` echoes) | Up to `MAX_GENERIC_BANNER_NOTICE_SCAN_LINES` (16) lines after a proved banner; trailing blank tail before next proved `❯` prompt for pending mid-body notices; up to 2 lines after `❯ /compact` | `invalidates_prefix` on standalone mid-body notices and fallback `/compact` divider; `trailing_banner_start`, `pending_start_notice_start`, and `pending_compact_echo_start` clamp `stable_before_line` |
 //! | `claude::history::local_commands` (proved paired local command echo + result + wrapped indent `>= 5` continuations) | Look-ahead `row + 1` for result, unbounded wrapped continuations, and scan to next `❯`/`●`/`⏺`/`✻` for `is_inside_claude_agent_turn`; tool-call state at slice start | `pending_local_command_start` clamps `stable_before_line` until pairing, continuations, and turn-boundary status are decided; `starts_with_local_command_echo` sets `invalidates_prefix` |
 //! | `claude::history::local_commands` (unpaired orphaned model/effort results and dismissed/cancelled hook remnants) | Forward scan past blank lines to next proved `❯` prompt; mid-body seam is unbounded across turns | `pending_orphan_result_start` clamps `stable_before_line` while only blank lines follow; `orphaned_local_command_results` sets `invalidates_prefix` |
@@ -99,7 +99,7 @@ pub struct ReaderStability {
     /// Whole-window layout invariants for `mark_layout`.
     pub layout: LayoutStability,
     /// Whether this slice (when parsed as a tail or head) contains an unbounded
-    /// look-back trigger (such as `/clear`, `/compact`, a banner redraw, a
+    /// look-back trigger (such as a clear, `/compact`, a banner redraw, a
     /// redraw seam, or a sidebar crop) that invalidates splicing.
     pub invalidates_prefix: bool,
     /// Whether an unclosed code fence remained open at the end of this slice.

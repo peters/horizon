@@ -14,7 +14,7 @@
 //! across turns:
 //!
 //! - **`LeadingPreamble`**
-//!   - *Opens*: initial state at line 0 of the window.
+//!   - *Opens*: initial state at line 0 of the window, and below a clear.
 //!   - *Ends*: first conversation marker (`●`/`⏺` prose or tool header,
 //!     collapsed tool summary, `✻` turn-end status row, col-0 `❯` prompt or
 //!     local command echo, or `⎿` result hook). Proved startup/partial banners
@@ -173,20 +173,23 @@ impl ClaudeLinePositions {
             let term = &terminal_slice[idx];
             let trimmed = trim_spaces(plain);
 
+            // A clear ends every open region. The rows below it are the start
+            // of a session, like the first rows of the window.
+            if term.is_clear_mark() {
+                close_fence(&mut in_fence, &mut fences, idx);
+                active = ActiveRegion::LeadingPreamble;
+                positions.push(ClaudeLinePosition::TurnBoundary);
+                continue;
+            }
+
             if let Some(active_fence) = in_fence {
                 if closes_active_fence(active_fence, trimmed) {
-                    in_fence = None;
-                    if let Some(last) = fences.last_mut() {
-                        last.1 = Some(idx);
-                    }
+                    close_fence(&mut in_fence, &mut fences, idx);
                     positions.push(ClaudeLinePosition::CodeFence);
                     continue;
                 }
                 if is_unconditional_fence_end_boundary(plain, term, any_ansi) {
-                    in_fence = None;
-                    if let Some(last) = fences.last_mut() {
-                        last.1 = Some(idx);
-                    }
+                    close_fence(&mut in_fence, &mut fences, idx);
                     if active != ActiveRegion::LeadingPreamble {
                         active = ActiveRegion::TurnBoundary;
                     }
@@ -432,6 +435,15 @@ fn is_unconditional_fence_end_boundary(plain: &str, term: &TerminalLine, any_ans
         return !any_ansi || is_proved_claude_person_prompt_line(plain, term);
     }
     false
+}
+
+/// End the open fence, if there is one, at row `idx`.
+fn close_fence(in_fence: &mut Option<(char, usize)>, fences: &mut [(usize, Option<usize>)], idx: usize) {
+    if in_fence.take().is_some()
+        && let Some(last) = fences.last_mut()
+    {
+        last.1 = Some(idx);
+    }
 }
 
 /// Check whether a column-0 proved local/session command echo (`❯ /model`,

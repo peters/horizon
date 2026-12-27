@@ -242,10 +242,22 @@ mod tests {
             .collect()
     }
 
+    /// The row that Horizon writes at a clear.
+    const MARK: &str = "Conversation cleared";
+
     fn input(raw: &[String]) -> TerminalLines {
         TerminalLines {
             base_line: 0,
-            lines: raw.iter().map(|line| TerminalLine::from_raw(line)).collect(),
+            lines: raw
+                .iter()
+                .map(|row| {
+                    let mut line = TerminalLine::from_raw(row);
+                    if row == MARK {
+                        line.mark_clear();
+                    }
+                    line
+                })
+                .collect(),
         }
     }
 
@@ -352,13 +364,12 @@ mod tests {
     #[test]
     fn clear_ends_the_reply_and_keeps_it_above_the_line() {
         let (mut builder, mut raw) = cut_reply();
-        let clear_line = raw.len() as u64 + 4;
+        let clear_line = raw.len() as u64 + 1;
         raw.extend([
             String::new(),
+            MARK.to_owned(),
             " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99".to_owned(),
             " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max".to_owned(),
-            String::new(),
-            "\x1b[38;5;250m❯ /clear\x1b[0m".to_owned(),
             String::new(),
             "❯ Start a new report".to_owned(),
             String::new(),
@@ -368,7 +379,7 @@ mod tests {
         let doc = stream(&mut builder, &raw, from);
         assert_eq!(builder.continued_reply(), Some(MARKER_LINE));
         let ids: Vec<u64> = doc.blocks.iter().map(|block| block.id.line()).collect();
-        assert_eq!(ids, vec![MARKER_LINE, clear_line, clear_line + 2, clear_line + 4]);
+        assert_eq!(ids, vec![MARKER_LINE, clear_line, clear_line + 4, clear_line + 6]);
         assert!(doc.blocks[1].is_clear_divider());
         assert!(!format!("{:?}", doc.blocks[0].body).contains("The new report"));
     }

@@ -1,10 +1,14 @@
 //! Property, boundary, window-eviction, fixture-replay, fuzz, and join-scaling
 //! tests for `horizon_conversation::document::paged`.
 
+#[path = "common/clear_mark.rs"]
+mod clear_mark;
+
 use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use clear_mark::{MARK, marked_lines};
 use horizon_conversation::document::build;
 use horizon_conversation::reader::{ReaderLimits, TerminalLine, TerminalLines};
 use horizon_conversation::{
@@ -416,7 +420,7 @@ fn turn_longer_than_page_expands_cleanly_and_caps_at_max_history_page_lines() {
 
 #[test]
 fn history_shrink_and_clear_boundary_reset_stale_pages_and_match_one_shot() {
-    // 1. `/clear` split across banner and `❯ /clear` matches one-shot for all page sizes.
+    // 1. A clear and the logo below it match one-shot for all page sizes.
     let mut raw = Vec::new();
     for t in 0..5 {
         raw.push(format!("❯ Old turn {t}"));
@@ -424,18 +428,14 @@ fn history_shrink_and_clear_boundary_reset_stale_pages_and_match_one_shot() {
         raw.push(format!("● Old answer {t}."));
         raw.push(String::new());
     }
-    raw.push(" \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99".to_owned());
-    raw.push(" \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max".to_owned());
-    raw.push(String::new());
-    raw.push("\x1b[38;5;250m❯ /clear\x1b[0m".to_owned());
-    raw.push(String::new());
+    push_claude_clear(&mut raw);
     for t in 0..3 {
         raw.push(format!("❯ Fresh turn {t}"));
         raw.push(String::new());
         raw.push(format!("● Fresh answer {t}."));
         raw.push(String::new());
     }
-    let clear_input = TerminalLines::from_raw_lines(0, &raw);
+    let clear_input = marked_lines(0, &raw);
     for ps in 1..=clear_input.lines.len() + 2 {
         assert_matches_one_shot("claude_clear_boundary", AgentKind::Claude, &clear_input, ps);
     }
@@ -445,13 +445,12 @@ fn history_shrink_and_clear_boundary_reset_stale_pages_and_match_one_shot() {
     let mut paged = build_paged_document(AgentKind::Claude, &long_history, 128);
     assert!(paged.older_page_count() >= 3);
 
-    let after_clear = TerminalLines::from_raw_lines(
+    let after_clear = marked_lines(
         0,
-        [
+        &[
+            MARK,
             " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
             " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
-            "",
-            "\x1b[38;5;250m❯ /clear\x1b[0m",
             "",
             "❯ Fresh prompt after clear",
             "",
@@ -474,12 +473,15 @@ fn push_claude_turn(raw: &mut Vec<String>, label: &str, idx: usize) {
     raw.push(String::new());
 }
 
+/// Three rows of the screen that Horizon copies, the marked row and the logo.
 fn push_claude_clear(raw: &mut Vec<String>) -> usize {
+    raw.push("\x1b[38;5;250m❯ /clear\x1b[0m".to_owned());
+    raw.push(String::new());
+    raw.push("✽ Musing… (running SessionEnd hook · 1s)".to_owned());
+    let clear_idx = raw.len();
+    raw.push(MARK.to_owned());
     raw.push(" \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99".to_owned());
     raw.push(" \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max".to_owned());
-    raw.push(String::new());
-    let clear_idx = raw.len();
-    raw.push("\x1b[38;5;250m❯ /clear\x1b[0m".to_owned());
     raw.push(String::new());
     clear_idx
 }
@@ -520,7 +522,7 @@ fn assert_doc_equals_one_shot_slice(
 #[derive(Clone, Copy, Debug)]
 enum ClearPlacement {
     InsideTail,
-    AtPageEdge { banner_offset: usize },
+    AtPageEdge { offset: usize },
     OnePageBack,
     SeveralPagesBack { pages_back: usize },
     TwoClears { second_pages_back: usize },
@@ -547,10 +549,10 @@ fn build_claude_history_with_clear(
             }
             clear_rel
         }
-        ClearPlacement::AtPageEdge { banner_offset } => {
+        ClearPlacement::AtPageEdge { offset } => {
             let clear_rel = push_claude_clear(&mut raw);
-            // Set tail length so `total - page_size` lands at `clear_rel - 3 + banner_offset`.
-            let desired_tail_start = clear_rel.saturating_sub(3) + (banner_offset % 4);
+            // Set tail length so `total - page_size` lands at `clear_rel - 3 + offset`.
+            let desired_tail_start = clear_rel.saturating_sub(3) + (offset % 6);
             let desired_total = desired_tail_start + page_size;
             let mut extra = 0usize;
             while raw.len() + 4 <= desired_total {
@@ -596,7 +598,7 @@ fn build_claude_history_with_clear(
         }
     };
 
-    (TerminalLines::from_raw_lines(base_line, &raw), latest_clear_rel)
+    (marked_lines(base_line, &raw), latest_clear_rel)
 }
 
 fn assert_build_keeps_every_row_above_clears(label: &str, full: &TerminalLines, page_size: usize) {
@@ -861,8 +863,8 @@ fn check_replace_tail_clear_mirror_cases() {
     assert_doc_equals_one_shot_slice("slide_tail_reloaded_divider", &slide_doc.to_document(), &slide_full, 0);
 }
 
-fn check_disproved_quoted_clear_mirror_case() {
-    // Closing code fence proves the 3-row banner + `/clear` were quoted inside code.
+fn check_quoted_clear_mirror_case() {
+    // A quoted logo with `/clear` is no clear, also while its fence is open.
     let mut quoted_clear_raw = vec![
         "❯ Pre turn".to_owned(),
         String::new(),
@@ -886,16 +888,16 @@ fn check_disproved_quoted_clear_mirror_case() {
         AgentKind::Claude,
         &slice_terminal_lines(&before_close, fence_start_rel, before_close.lines.len()),
     );
-    assert!(fenced_doc.tail().expect("tail").has_clear_divider());
+    assert!(!fenced_doc.tail().expect("tail").has_clear_divider());
     quoted_clear_raw.push("  ```".to_owned());
     quoted_clear_raw.push(String::new());
     let after_close = TerminalLines::from_raw_lines(0, &quoted_clear_raw);
-    let disproved_tail = parse_tail_history_page(
+    let closed_tail = parse_tail_history_page(
         AgentKind::Claude,
         &slice_terminal_lines(&after_close, fence_start_rel, after_close.lines.len()),
     );
-    assert!(!disproved_tail.has_clear_divider());
-    assert!(fenced_doc.replace_tail(disproved_tail));
+    assert!(!closed_tail.has_clear_divider());
+    assert!(fenced_doc.replace_tail(closed_tail));
     let pre_fence_page = parse_older_history_page(
         AgentKind::Claude,
         &slice_terminal_lines(&after_close, 0, fence_start_rel),
@@ -903,7 +905,7 @@ fn check_disproved_quoted_clear_mirror_case() {
         fence_start_rel as u64,
     );
     assert!(fenced_doc.insert_older_page(pre_fence_page));
-    assert_doc_equals_one_shot_slice("disproved_quoted_clear", &fenced_doc.to_document(), &after_close, 0);
+    assert_doc_equals_one_shot_slice("quoted_clear", &fenced_doc.to_document(), &after_close, 0);
 }
 
 fn check_evict_and_reset_clear_mirror_cases() {
@@ -983,10 +985,12 @@ fn check_evict_and_reset_clear_mirror_cases() {
 fn clear_divider_in_older_page_and_mirror_cases_preserve_one_shot_invariant() {
     for (name, placement) in [
         ("inside_tail", ClearPlacement::InsideTail),
-        ("at_edge_banner0", ClearPlacement::AtPageEdge { banner_offset: 0 }),
-        ("at_edge_banner1", ClearPlacement::AtPageEdge { banner_offset: 1 }),
-        ("at_edge_blank", ClearPlacement::AtPageEdge { banner_offset: 2 }),
-        ("at_edge_clear_line", ClearPlacement::AtPageEdge { banner_offset: 3 }),
+        ("at_edge_command", ClearPlacement::AtPageEdge { offset: 0 }),
+        ("at_edge_blank", ClearPlacement::AtPageEdge { offset: 1 }),
+        ("at_edge_status", ClearPlacement::AtPageEdge { offset: 2 }),
+        ("at_edge_clear_line", ClearPlacement::AtPageEdge { offset: 3 }),
+        ("at_edge_logo", ClearPlacement::AtPageEdge { offset: 4 }),
+        ("at_edge_cut_logo", ClearPlacement::AtPageEdge { offset: 5 }),
         ("one_page_back", ClearPlacement::OnePageBack),
         ("several_pages_back", ClearPlacement::SeveralPagesBack { pages_back: 3 }),
         ("two_clears_back", ClearPlacement::TwoClears { second_pages_back: 2 }),
@@ -997,7 +1001,7 @@ fn clear_divider_in_older_page_and_mirror_cases_preserve_one_shot_invariant() {
     }
 
     check_replace_tail_clear_mirror_cases();
-    check_disproved_quoted_clear_mirror_case();
+    check_quoted_clear_mirror_case();
     check_evict_and_reset_clear_mirror_cases();
 }
 
@@ -1026,7 +1030,7 @@ fn build_paged_document_with_clear_beyond_max_parsed_lines_keeps_divider_and_the
     for i in 0..620 {
         push_claude_turn(&mut raw, "post-long", i);
     }
-    let full = TerminalLines::from_raw_lines(0, &raw);
+    let full = marked_lines(0, &raw);
     assert!(
         full.lines.len().saturating_sub(clear_rel) > ReaderLimits::MAX_PARSED_LINES,
         "post-clear tail must exceed ReaderLimits::MAX_PARSED_LINES"
@@ -1045,7 +1049,7 @@ fn build_paged_document_with_clear_beyond_max_parsed_lines_keeps_divider_and_the
         push_claude_turn(&mut clear_at_end, "old-end", i);
     }
     let end_clear_rel = push_claude_clear(&mut clear_at_end);
-    let clear_end_full = TerminalLines::from_raw_lines(0, &clear_at_end);
+    let clear_end_full = marked_lines(0, &clear_at_end);
     assert!(clear_end_full.lines.len() > ReaderLimits::MAX_PARSED_LINES);
     let paged_end = build_paged_document(AgentKind::Claude, &clear_end_full, CONVERSATION_HISTORY_PAGE_LINES);
     let end_doc = paged_end.to_document();
@@ -1665,6 +1669,7 @@ fn fuzz_arbitrary_lines_and_bytes_never_panic_and_respect_bounds() {
         " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
         " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
         "\x1b[38;5;250m❯ /clear\x1b[0m",
+        MARK,
         "\x1b[2m∷ \x1b[3mConversation compacted\x1b[0m",
         "✻ Worked for 3s · done 10:00",
         "  ? for shortcuts",
@@ -1868,7 +1873,7 @@ proptest! {
 
     #[test]
     fn prop_claude_clear_at_every_distance_matches_one_shot_through_caller_sequence(
-        placement_idx in 0usize..10,
+        placement_idx in 0usize..12,
         pre_turns in 2usize..12,
         pages_back in 2usize..6,
         second_pages_back in 0usize..3,
@@ -1877,12 +1882,14 @@ proptest! {
     ) {
         let placement = match placement_idx {
             0 => ClearPlacement::InsideTail,
-            1 => ClearPlacement::AtPageEdge { banner_offset: 0 },
-            2 => ClearPlacement::AtPageEdge { banner_offset: 1 },
-            3 => ClearPlacement::AtPageEdge { banner_offset: 2 },
-            4 => ClearPlacement::AtPageEdge { banner_offset: 3 },
-            5 => ClearPlacement::OnePageBack,
-            6 | 7 => ClearPlacement::SeveralPagesBack { pages_back },
+            1 => ClearPlacement::AtPageEdge { offset: 0 },
+            2 => ClearPlacement::AtPageEdge { offset: 1 },
+            3 => ClearPlacement::AtPageEdge { offset: 2 },
+            4 => ClearPlacement::AtPageEdge { offset: 3 },
+            5 => ClearPlacement::AtPageEdge { offset: 4 },
+            6 => ClearPlacement::AtPageEdge { offset: 5 },
+            7 => ClearPlacement::OnePageBack,
+            8 | 9 => ClearPlacement::SeveralPagesBack { pages_back },
             _ => ClearPlacement::TwoClears { second_pages_back },
         };
         let (full, _) = build_claude_history_with_clear(placement, pre_turns, page_size, base_line);

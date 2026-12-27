@@ -72,7 +72,7 @@ use crate::model::{AgentKind, is_deceptive_display_char};
 use crate::reader::claude::history::{
     ClaudeLinePosition, ClaudeLinePositions, ProvedLocalCommandResultKind, claude_banner_preamble_end_after,
     is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,
-    prove_claude_orphaned_model_result,
+    prove_claude_orphaned_model_result, take_clears,
 };
 use crate::reader::common::{
     is_banner_line, is_border, parse_status, parse_tool_call, trim_right, trim_spaces, update_fence,
@@ -144,7 +144,7 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
 
 /// [`extract_model_info`], and the absolute line of the newest session start
 /// in the same window: a startup banner, a launch of the agent in a shell,
-/// `/clear`, `/resume` or a resume notice.
+/// a clear, `/resume` or a resume notice.
 #[must_use]
 pub fn read_model_and_session_start(kind: AgentKind, input: &TerminalLines) -> (Option<ModelInfo>, Option<u64>) {
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
@@ -155,8 +155,7 @@ pub fn read_model_and_session_start(kind: AgentKind, input: &TerminalLines) -> (
 
 /// The active model, and the row of the newest session start.
 fn scan_window(kind: AgentKind, windowed: &[TerminalLine]) -> (Option<ModelInfo>, Option<usize>) {
-    let plain: Vec<String> = windowed.iter().map(|line| trim_right(&line.text)).collect();
-
+    let plain = plain_rows(kind, windowed);
     let footer_start = footer_window_start(kind, &plain);
     let any_ansi = windowed.iter().any(TerminalLine::has_ansi);
     let claude_positions =
@@ -173,6 +172,12 @@ fn scan_window(kind: AgentKind, windowed: &[TerminalLine]) -> (Option<ModelInfo>
     for (idx, (line, raw_line)) in plain.iter().zip(windowed.iter()).enumerate() {
         let trimmed = trim_spaces(line);
         if trimmed.is_empty() {
+            continue;
+        }
+        // The model stays the same in the session after a clear.
+        if kind == AgentKind::Claude && raw_line.is_clear_mark() {
+            session_start.starts_at(idx);
+            claude_banner_preamble_end = None;
             continue;
         }
 
@@ -238,10 +243,7 @@ fn scan_window(kind: AgentKind, windowed: &[TerminalLine]) -> (Option<ModelInfo>
             if inv == Invalidation::SessionStart {
                 session_start.starts_at(idx);
             }
-            if inv != Invalidation::EffortOnly {
-                current_model = None;
-            }
-            current_effort = None;
+            apply_invalidation(inv, &mut current_model, &mut current_effort);
             continue;
         }
         if let Some(confirm) =
@@ -256,6 +258,21 @@ fn scan_window(kind: AgentKind, windowed: &[TerminalLine]) -> (Option<ModelInfo>
         effort: current_effort,
     });
     (model_info, session_start.row())
+}
+
+fn plain_rows(kind: AgentKind, windowed: &[TerminalLine]) -> Vec<String> {
+    let mut plain: Vec<String> = windowed.iter().map(|line| trim_right(&line.text)).collect();
+    if kind == AgentKind::Claude {
+        take_clears(&mut plain, windowed);
+    }
+    plain
+}
+
+fn apply_invalidation(invalidation: Invalidation, model: &mut Option<String>, effort: &mut Option<String>) {
+    if invalidation != Invalidation::EffortOnly {
+        *model = None;
+    }
+    *effort = None;
 }
 
 fn skip_claude_banner_preamble_or_clear(

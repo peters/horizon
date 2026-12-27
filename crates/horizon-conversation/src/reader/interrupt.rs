@@ -375,6 +375,22 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_above_a_clear_does_not_stop_the_new_session() {
+        let field = "\n────────────────────\n❯\u{00A0}\n────────────────────\n";
+        let stop = concat!(
+            "\x1b[38;2;255;107;128m●\x1b[39m \x1b[1mBash\x1b[0m(sleep 15)\n",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}Interrupted · What should Claude do instead?\x1b[39m\n",
+        );
+        assert!(extract_interrupt_marker(AgentKind::Claude, &lines_from(0, &format!("{stop}{field}"))).is_some());
+        for logo in ["", " ▐▛███▛█   Claude Code v2.1.358\n"] {
+            let mut rows = lines_from(0, &format!("{stop}{field}Conversation cleared\n{logo}{field}"));
+            let mark = rows.lines.iter_mut().find(|row| row.text == "Conversation cleared");
+            mark.expect("mark").mark_clear();
+            assert_eq!(extract_interrupt_marker(AgentKind::Claude, &rows), None, "{logo:?}");
+        }
+    }
+
+    #[test]
     fn extracts_tool_interrupted_from_real_claude_and_agy_structures() {
         let claude = lines_from(
             10,

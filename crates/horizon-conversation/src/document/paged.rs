@@ -20,7 +20,7 @@
 //!    trailing sentinel so tail-trimming never strips the end of the preceding
 //!    turn.
 //! 2. [`check_page_join`] verifies every seam against [`crate::reader::ReaderStability`]
-//!    (tail look-back windows, open code fences, sentinel parity, `/clear` and
+//!    (tail look-back windows, open code fences, sentinel parity, clear and
 //!    `/compact` session boundaries, Claude Code Ink redraw deduplication
 //!    fingerprints, whole-window ANSI layout properties, boxed-format sidebar
 //!    or band context, and document embed budgets).

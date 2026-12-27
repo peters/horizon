@@ -1,15 +1,18 @@
-//! `/clear` lines and the parts of the parse window between them.
+//! The parts of the parse window between two clears.
 //!
-//! A clear starts a new session in the same terminal. The rows above it stay in
-//! the conversation, but no rule may pair a row above the clear with a row
-//! below it. The prepass thus runs its pairing rules on each part alone.
+//! A clear ([`super::clear_mark`]) starts a new session in the same terminal.
+//! The rows above it stay in the conversation, but no rule may pair a row above
+//! the clear with a row below it. The prepass thus runs its pairing rules on
+//! each part alone.
 
 use std::ops::Range;
 
+use crate::reader::agent_common::full_row_band_bg;
 use crate::reader::common::{LocalCommandEcho, classify_local_command_echo, trim_spaces};
 use crate::reader::input::{TerminalColor, TerminalLine};
 
-use super::banners::{find_compacted_dividers_after_banner, immediately_follows_banner};
+use super::banners::find_compacted_dividers_after_banner;
+use super::clear_mark::is_clear_command;
 use super::local_actions::prepare_local_actions;
 use super::local_commands::{
     hide_proved_claude_local_command_echoes, is_proved_claude_local_command_echo, strip_orphaned_local_command_results,
@@ -42,22 +45,6 @@ pub(super) struct PartFindings {
     pub pending_orphan_result_start: Option<usize>,
 }
 
-/// The rows that prove a clear, in row order.
-///
-/// This is the only place that decides that a row is a clear: a standalone
-/// `❯ /clear` at column 0 with only blank rows between it and a stripped
-/// Claude Code startup banner. A banner alone is no proof, because Claude Code
-/// also draws it again after a compact, a resize or a dialog.
-pub(super) fn find_clears(rows: &PartRows<'_>, body_end: usize) -> Vec<usize> {
-    (0..body_end)
-        .filter(|&idx| {
-            rows.positions.is_boundary_or_preamble(idx)
-                && is_proved_standalone_clear_command(&rows.plain[idx], &rows.terminal[idx])
-                && immediately_follows_banner(rows.plain, idx, rows.banner_notice_end)
-        })
-        .collect()
-}
-
 /// Run the pairing rules on each part between two clears.
 pub(super) fn prepare_parts(rows: &mut PartRows<'_>, clears: &[usize], body_end: usize) -> PartFindings {
     let mut found = PartFindings::default();
@@ -65,9 +52,29 @@ pub(super) fn prepare_parts(rows: &mut PartRows<'_>, clears: &[usize], body_end:
     for &clear in clears {
         prepare_part(rows, start..clear, &mut found);
         start = clear + 1;
+        let next = clears.iter().copied().find(|&next| next > clear);
+        hide_command_of_clear(rows, start..next.unwrap_or(body_end));
     }
     prepare_part(rows, start..body_end, &mut found);
     found
+}
+
+/// Claude Code keeps the command of a clear with a name below its new logo.
+/// The banner rows are already blank, so it is the first row of the new part.
+fn hide_command_of_clear(rows: &mut PartRows<'_>, part: Range<usize>) {
+    let Some(command) = part.clone().find(|&idx| !rows.plain[idx].is_empty()) else {
+        return;
+    };
+    if !is_clear_command(&rows.plain[command]) {
+        return;
+    }
+    rows.plain[command].clear();
+    for idx in command + 1..part.end {
+        if !rows.plain[idx].starts_with("  ") || full_row_band_bg(&rows.terminal[idx]).is_none() {
+            break;
+        }
+        rows.plain[idx].clear();
+    }
 }
 
 fn prepare_part(rows: &mut PartRows<'_>, part: Range<usize>, found: &mut PartFindings) {
@@ -124,7 +131,9 @@ fn prepare_part(rows: &mut PartRows<'_>, part: Range<usize>, found: &mut PartFin
     }));
 }
 
-pub(super) fn is_proved_standalone_clear_command(line: &str, terminal_line: &TerminalLine) -> bool {
+/// Whether this row can stand below a redrawn banner and be no quotation. It
+/// is no proof of a clear: the command can wait in the queue.
+pub(super) fn is_standalone_clear_command(line: &str, terminal_line: &TerminalLine) -> bool {
     let Some(rest) = line.strip_prefix("❯ ").or_else(|| line.strip_prefix("❯\u{00A0}")) else {
         return false;
     };

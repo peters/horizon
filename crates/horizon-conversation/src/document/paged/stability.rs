@@ -16,7 +16,7 @@ pub enum ReparseReason {
     /// The older page ended with an open code fence or the trailing boundary
     /// sentinel did not parse as a `BlockBody::Person` block at `join_before_line`.
     OpenFenceOrSentinelMismatch,
-    /// A `/clear`, `/compact`, redrawn banner, orphaned local command result,
+    /// A clear, `/compact`, redrawn banner, orphaned local command result,
     /// or early option look-back spans the boundary.
     SessionBoundaryOrChrome,
     /// Turn fingerprints indicate a possible Claude Code Ink redraw

@@ -10,7 +10,7 @@ use crate::reader::live_status::{parse_claude_completed_status, parse_claude_liv
 use crate::reader::permission::is_prompt_option_line_in_list;
 use crate::reader::wrap::{WrapInfo, compute_wrap_info};
 
-use super::history::{all_visible_runs_match, is_muted_fg};
+use super::history::{all_visible_runs_match, floor_below_clear, is_muted_fg};
 use super::{detect_marker, is_result_hook};
 
 /// Maximum number of lines scanned upward from the lower border to locate the
@@ -76,6 +76,16 @@ pub(super) fn is_styled_unshaded_claude_live_draft(plain: &str, terminal_line: &
 /// Drop Claude Code's trailing input box (complete or half-drawn), popup, and
 /// footer chrome, returning the exclusive end index of the conversation body.
 #[must_use]
+pub(super) fn body_end(lines: &[String], terminal_slice: &[TerminalLine], card_start: Option<usize>) -> usize {
+    let Some(start) = card_start else {
+        return drop_input_box_end(lines, terminal_slice);
+    };
+    lines[..start]
+        .iter()
+        .rposition(|row| !row.is_empty() && !is_border(row))
+        .map_or(0, |row| row + 1)
+}
+
 pub(crate) fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLine]) -> usize {
     let wrap = compute_wrap_info(lines, terminal_slice, lines.len(), None, false);
     if let Some((upper, _lower)) = input_box_span(lines, terminal_slice) {
@@ -131,7 +141,11 @@ pub(crate) fn input_box_span(lines: &[String], terminal_slice: &[TerminalLine]) 
     while non_empty_end > 0 && lines[non_empty_end - 1].is_empty() {
         non_empty_end -= 1;
     }
-    let min_lower = non_empty_end.saturating_sub(MAX_INPUT_BOX_FOOTER_SCAN_LINES);
+    let min_lower = floor_below_clear(
+        terminal_slice,
+        non_empty_end.saturating_sub(MAX_INPUT_BOX_FOOTER_SCAN_LINES),
+        non_empty_end,
+    );
     let lower = (min_lower..non_empty_end).rev().find(|&i| is_drawn_rule(&lines[i]))?;
     if lower < 2 {
         return None;
@@ -147,7 +161,7 @@ pub(crate) fn input_box_span(lines: &[String], terminal_slice: &[TerminalLine]) 
     }) {
         return None;
     }
-    let min_upper = lower.saturating_sub(MAX_INPUT_BOX_SCAN_LINES);
+    let min_upper = floor_below_clear(terminal_slice, lower.saturating_sub(MAX_INPUT_BOX_SCAN_LINES), lower);
     for upper in (min_upper..=(lower - 2)).rev() {
         if is_drawn_rule(&lines[upper]) {
             let draft = &lines[(upper + 1)..lower];
@@ -178,7 +192,7 @@ pub(super) fn unclosed_input_box_start(lines: &[String], terminal_slice: &[Termi
     if tail < 2 {
         return None;
     }
-    let min_upper = tail.saturating_sub(MAX_INPUT_BOX_SCAN_LINES);
+    let min_upper = floor_below_clear(terminal_slice, tail.saturating_sub(MAX_INPUT_BOX_SCAN_LINES), tail);
     for upper in (min_upper..(tail - 1)).rev() {
         if !is_drawn_rule(&lines[upper]) {
             continue;
@@ -231,7 +245,7 @@ fn strip_trailing_footer_after_border(
     tail: usize,
     wrap: &WrapInfo,
 ) -> usize {
-    let lower = tail.saturating_sub(4);
+    let lower = floor_below_clear(terminal_slice, tail.saturating_sub(4), tail);
     let mut border_idx = None;
     for scan in (lower..tail).rev() {
         if !wrap.is_wrapped(scan) && is_drawn_rule(&lines[scan]) {

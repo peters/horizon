@@ -2338,7 +2338,17 @@
     {
       "id": 443,
       "body": {
-        "Divider": "Conversation cleared"
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "/clear",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
       }
     }
   ],

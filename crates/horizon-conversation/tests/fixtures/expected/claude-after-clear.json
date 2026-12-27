@@ -2271,8 +2271,24 @@
     },
     {
       "id": 443,
-      "kind": "divider",
-      "label": "Conversation cleared"
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "/clear"
+                }
+              ]
+            }
+          ],
+          "text": "/clear"
+        }
+      ]
     }
   ],
   "hasConversationForm": true,

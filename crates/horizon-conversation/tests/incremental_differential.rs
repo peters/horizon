@@ -5,10 +5,14 @@
 //! order, `revision`, `status`, `permission_prompt`, `agent_sent_files`)
 //! against [`horizon_conversation::build`] on the same prefix at every step.
 
+#[path = "common/clear_mark.rs"]
+mod clear_mark;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
+use clear_mark::{MARK, marked_lines};
 use horizon_conversation::document::build;
 use horizon_conversation::reader::{RawBlockContent, TerminalLine, TerminalLines, read};
 use horizon_conversation::{
@@ -471,7 +475,7 @@ fn synthetic_claude_redraw_split_across_chunks_and_after_middle_reuse() {
 
 #[test]
 fn synthetic_claude_clear_and_compact_in_tail_match_full_build() {
-    // 1. `/clear` after a redrawn banner keeps the earlier turns above its divider.
+    // 1. A clear keeps the earlier turns above its divider.
     let mut clear_raw = Vec::new();
     for t in 0..8usize {
         clear_raw.extend(claude_turn_lines(
@@ -481,10 +485,9 @@ fn synthetic_claude_clear_and_compact_in_tail_match_full_build() {
             None,
         ));
     }
+    clear_raw.push(MARK.to_owned());
     clear_raw.push(" \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99".to_owned());
     clear_raw.push(" \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max".to_owned());
-    clear_raw.push(String::new());
-    clear_raw.push("\x1b[38;5;250m❯ /clear\x1b[0m".to_owned());
     clear_raw.push(String::new());
     clear_raw.extend(claude_turn_lines(
         20,
@@ -493,7 +496,7 @@ fn synthetic_claude_clear_and_compact_in_tail_match_full_build() {
         None,
     ));
 
-    let clear_input = TerminalLines::from_raw_lines(0, &clear_raw);
+    let clear_input = marked_lines(0, &clear_raw);
     let clear_lengths: Vec<usize> = (1..=clear_input.lines.len()).collect();
     replay_with_lengths("clear_in_tail", AgentKind::Claude, &clear_input, &clear_lengths);
 

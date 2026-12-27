@@ -29,8 +29,8 @@ use std::ops::Range;
 use crate::model::{AgentKind, PermissionPrompt, PermissionPromptKind};
 use crate::reader::agent_common::uploads::UploadRows;
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_border, is_drawn_empty_prompt,
-    is_drawn_rule, is_hint_line, is_in_text_column, skip_leading_banner, trim_right, trim_spaces,
+    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_drawn_empty_prompt, is_drawn_rule,
+    is_hint_line, is_in_text_column, skip_leading_banner, trim_right, trim_spaces,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::{AnswerLine, CodeStyle, LayoutColors, LayoutRules, collapsed_tool, mark_layout};
@@ -57,7 +57,7 @@ use history::{
     CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn, CompactedPathNote, RedrawSeam,
     preprocess_claude_history,
 };
-use input_box::{MAX_INPUT_BOX_SCAN_LINES, is_input_box_line, is_styled_unshaded_claude_live_draft};
+use input_box::{MAX_INPUT_BOX_SCAN_LINES, body_end, is_input_box_line, is_styled_unshaded_claude_live_draft};
 pub(crate) use input_box::{drop_input_box_end, input_box_span};
 pub(crate) use palette::with_dim_field_hint;
 pub(crate) use pending::{is_queue_edit_hint, is_queue_edit_hint_text, mode_label};
@@ -117,24 +117,18 @@ pub(crate) fn read_with_stability_with_min_width(
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
     activity_row::restore_expand_hints(&mut plain_slice, terminal_slice);
     tool_paint::restore_blank_markers(&mut plain_slice, terminal_slice);
+    let clears = history::take_clears(&mut plain_slice, terminal_slice);
+    let session_start = clears.last().map_or(0, |clear| clear + 1);
     let positions = ClaudeLinePositions::classify(&plain_slice, terminal_slice, plain_slice.len());
 
-    let card = detect_claude_trailing_card(terminal_slice, &plain_slice, &positions);
+    let card = detect_claude_trailing_card(terminal_slice, &plain_slice, &positions).in_session(session_start);
     let card_start = card.start();
     let ClaudeTrailingCard {
         question: trailing_question,
         permission: trailing_permission,
     } = card;
 
-    let body_end = card_start.map_or_else(
-        || drop_input_box_end(&plain_slice, terminal_slice),
-        |start| {
-            plain_slice[..start]
-                .iter()
-                .rposition(|row| !row.is_empty() && !is_border(row))
-                .map_or(0, |row| row + 1)
-        },
-    );
+    let body_end = body_end(&plain_slice, terminal_slice, card_start).max(session_start);
 
     if body_end == 0 && trailing_question.is_none() && trailing_permission.is_none() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
@@ -155,7 +149,7 @@ pub(crate) fn read_with_stability_with_min_width(
         None
     };
     let redraw_start = growing::remove_superseded(&mut plain_slice, terminal_slice, &positions, body_end);
-    let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, &positions, body_end);
+    let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, &positions, clears, body_end);
     let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
     promote_indented_tool_calls(&mut plain_slice, terminal_slice, body_end);
     let permission_lookback_start = permission_tail_lookback_start(AgentKind::Claude, &plain_slice, body_end);
@@ -237,6 +231,14 @@ impl ClaudeTrailingCard {
             (Some((start, _)), _) => Some(*start),
             (None, Some((start, prompt))) if prompt.kind != PermissionPromptKind::Unknown => Some(*start),
             _ => None,
+        }
+    }
+
+    /// A card above a clear belongs to the session that ended there.
+    fn in_session(self, session_start: usize) -> Self {
+        Self {
+            question: self.question.filter(|(start, _)| *start >= session_start),
+            permission: self.permission.filter(|(start, _)| *start >= session_start),
         }
     }
 }

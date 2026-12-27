@@ -1,5 +1,5 @@
 //! Claude Code history integrity: start-screen / redrawn-banner chrome removal,
-//! `/clear` and `/compact` session dividers, and Ink viewport redraw turn
+//! the dividers of a clear and of a `/compact`, and Ink viewport redraw turn
 //! deduplication.
 //!
 //! Every drop or divider rule here requires a structural signal (column
@@ -8,6 +8,7 @@
 //! user or agent content, including unfenced continuation lines.
 
 pub(super) mod banners;
+mod clear_mark;
 pub(super) mod dedup;
 mod local_actions;
 mod local_command_wrap;
@@ -29,6 +30,7 @@ use super::is_result_hook;
 pub(crate) use banners::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, preprocess_claude_history,
 };
+pub(crate) use clear_mark::{floor_below_clear, take_clears};
 pub(crate) use dedup::{ClaudeTurn, RedrawSeam};
 pub(crate) use local_commands::{
     ProvedLocalCommandResultKind, is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,

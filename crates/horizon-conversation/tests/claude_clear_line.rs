@@ -1,8 +1,13 @@
 //! The line of a clear in a Claude Code conversation (CONV-69, CONV-334).
 //!
-//! The rows above `/clear` stay in the conversation. The clear is one line at
-//! its own row, and no rule pairs a row above it with a row below it.
+//! The rows above a clear stay in the conversation. The clear is one line at
+//! the row that Horizon marked, and no rule pairs a row above it with a row
+//! below it. Text is never a clear.
 
+#[path = "common/clear_mark.rs"]
+mod clear_mark;
+
+use clear_mark::{MARK, marked_lines};
 use horizon_conversation::document::{IncrementalDocumentBuilder, build};
 use horizon_conversation::reader::{ReaderLimits, TerminalLines};
 use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, Node};
@@ -11,7 +16,7 @@ const CLEARED: &str = "Conversation cleared";
 const COMPACTED: &str = "Conversation compacted";
 
 fn input(rows: &[String]) -> TerminalLines {
-    TerminalLines::from_raw_lines(0, rows)
+    marked_lines(0, rows)
 }
 
 fn read(rows: &[String]) -> ConversationDocument {
@@ -44,10 +49,16 @@ fn banner() -> Vec<String> {
     ]
 }
 
+/// The marked row and the logo of the new session.
 fn clear() -> Vec<String> {
-    let mut rows = banner();
-    rows.extend(["\x1b[38;5;250m❯ /clear\x1b[0m".to_owned(), String::new()]);
+    let mut rows = vec![MARK.to_owned()];
+    rows.extend(banner());
     rows
+}
+
+/// The row that shows the command. It proves nothing.
+fn command() -> Vec<String> {
+    vec!["\x1b[38;5;250m❯ /clear\x1b[0m".to_owned(), String::new()]
 }
 
 fn compact() -> Vec<String> {
@@ -97,7 +108,7 @@ fn the_older_turns_stay_above_the_clear_line() {
         outline(&doc, &["tide", "wind"]),
         ["P tide", "A tide", CLEARED, "P wind", "A wind"]
     );
-    let clear_row = rows.iter().position(|row| row.contains("/clear")).expect("clear row");
+    let clear_row = rows.iter().position(|row| row == MARK).expect("clear row");
     assert_eq!(doc.blocks[2].id.line(), clear_row as u64, "the line has its own row");
 }
 
@@ -138,42 +149,26 @@ fn nothing_collapses_across_a_clear() {
 }
 
 #[test]
-fn a_session_that_repeats_a_prompt_keeps_its_own_clear_line() {
-    // Two clears, and the person asks the same after each one. The footers
-    // tell two sessions from one session that was printed again.
-    let doc = read(&join(&[
-        clear(),
-        finished_turn("Name the tide", "High tide.", "Worked for 1s · done 1:10 AM"),
-        clear(),
-        finished_turn("Name the tide", "High tide.", "Worked for 1s · done 1:12 AM"),
-    ]));
-    assert_eq!(
-        outline(&doc, &["tide"]),
-        [CLEARED, "P tide", "A tide", CLEARED, "P tide", "A tide"]
-    );
-}
-
-#[test]
-fn a_session_that_is_printed_again_after_a_resize_has_one_clear_line() {
-    let session = finished_turn("Name the wind", "West wind.", "Worked for 1s · done 1:10 AM");
-    let doc = read(&join(&[
-        turn("Name the tide", "High tide."),
-        clear(),
-        session.clone(),
-        clear(),
-        session,
-        turn("Name the wave", "Long wave."),
-    ]));
-    assert_eq!(
-        outline(&doc, &["tide", "wind", "wave"]),
-        ["P tide", "A tide", CLEARED, "P wind", "A wind", "P wave", "A wave"]
-    );
+fn equal_sessions_keep_their_own_clear_lines() {
+    // Also with equal footers: Claude Code never prints a mark again.
+    let same = finished_turn("Name the tide", "High tide.", "Worked for 1s · done 1:10 AM");
+    let later = finished_turn("Name the tide", "High tide.", "Worked for 1s · done 1:12 AM");
+    for second in [&same, &later] {
+        let doc = read(&join(&[clear(), same.clone(), clear(), second.clone()]));
+        assert_eq!(
+            outline(&doc, &["tide"]),
+            [CLEARED, "P tide", "A tide", CLEARED, "P tide", "A tide"]
+        );
+    }
 }
 
 #[test]
 fn two_clears_with_no_turn_between_them_give_one_line() {
-    let doc = read(&join(&[turn("Name the tide", "High tide."), clear(), clear()]));
+    let rows = join(&[turn("Name the tide", "High tide."), clear(), clear()]);
+    let doc = read(&rows);
     assert_eq!(outline(&doc, &["tide"]), ["P tide", "A tide", CLEARED]);
+    let last = rows.iter().rposition(|row| row == MARK).expect("mark");
+    assert_eq!(doc.blocks[2].id.line(), last as u64, "the later clear has the line");
 }
 
 #[test]
@@ -225,73 +220,77 @@ fn a_compact_in_an_older_session_keeps_its_own_line() {
 }
 
 #[test]
-fn a_banner_without_a_clear_row_gives_no_clear_line() {
+fn a_compact_of_a_long_session_has_no_logo_and_is_no_clear() {
+    let command = vec![
+        "\x1b[38;2;168;168;168m\x1b[48;2;50;50;50m❯ \x1b[38;2;255;255;255m/compact\x1b[0m".to_owned(),
+        "\x1b[38;2;168;168;168m  ⎿  Compacted (ctrl+o to see full summary)\x1b[0m".to_owned(),
+        String::new(),
+    ];
+    let doc = read(&join(&[
+        turn("Name the tide", "High tide."),
+        command,
+        turn("Name the wind", "West wind."),
+    ]));
+    assert_eq!(
+        outline(&doc, &["tide", "wind"]),
+        ["P tide", "A tide", COMPACTED, "P wind", "A wind"]
+    );
+}
+
+#[test]
+fn text_gives_no_clear_line() {
+    let old = turn("Name the tide", "High tide.");
+    let new = turn("Name the wind", "West wind.");
+    let queued = vec![
+        "❯ /clear".to_owned(),
+        "  ⎿  Queued · ctrl+enter to send now".to_owned(),
+        String::new(),
+    ];
+    let quoted = vec![
+        "❯ What does it do?".to_owned(),
+        "● Type this:".to_owned(),
+        "  ❯ /clear".to_owned(),
+    ];
     for rows in [
-        join(&[
-            turn("Name the tide", "High tide."),
-            banner(),
-            turn("Name the wind", "West wind."),
-        ]),
-        join(&[
-            turn("Name the tide", "High tide."),
-            compact(),
-            turn("Name the wind", "West wind."),
-        ]),
-        join(&[
-            turn("Name the tide", "High tide."),
-            vec![
-                "❯ What does it do?".to_owned(),
-                "● Type this:".to_owned(),
-                "  ❯ /clear".to_owned(),
-            ],
-        ]),
+        join(&[old.clone(), banner(), new.clone()]),
+        join(&[old.clone(), compact(), new.clone()]),
+        join(&[old.clone(), banner(), command(), new.clone()]),
+        join(&[old.clone(), banner(), queued.clone()]),
+        join(&[old.clone(), banner(), queued, new.clone()]),
+        join(&[old.clone(), quoted]),
     ] {
         let doc = read(&rows);
         assert!(!doc.has_clear_divider(), "{:?}", outline(&doc, &["tide", "wind"]));
         assert_eq!(outline(&doc, &["tide"])[..2], ["P tide", "A tide"]);
     }
+
+    // The words of the marked row without the mark.
+    let rows = join(&[old, vec![MARK.to_owned(), String::new()], banner(), new]);
+    let doc = build(AgentKind::Claude, &TerminalLines::from_raw_lines(0, &rows), None);
+    assert!(!doc.has_clear_divider(), "{:?}", outline(&doc, &["tide", "wind"]));
 }
 
-/// The rows that the stand-in script of the procedure CV-334 prints.
 #[test]
-fn the_stand_in_of_the_procedure_gives_both_lines() {
-    let banner = || {
-        [
-            "\x1b[38;5;209m ▐▛███▛█   Claude Code v2.1.99\x1b[0m",
-            "\x1b[38;5;209m▝▜██████▀  Opus 5.5 · Claude Max\x1b[0m",
-            "\x1b[38;5;209m ▝▝   ▝▝   Orchard\x1b[0m",
-            "",
-        ]
-        .map(str::to_owned)
-        .to_vec()
-    };
-    let row = |row: &str| vec![row.to_owned(), String::new()];
-    let before = join(&[
-        banner(),
-        turn("Old question 1", "Old answer 1"),
-        turn("Old question 2", "Old answer 2"),
-    ]);
-    let cleared = join(&[
-        before.clone(),
-        banner(),
-        row("\x1b[38;5;250m❯ /clear\x1b[0m"),
-        turn("New question", "New answer"),
-    ]);
-    let compacted = join(&[
-        cleared.clone(),
-        banner(),
-        row("\x1b[38;5;246m∷ \x1b[3mConversation compacted\x1b[0m"),
-        turn("Last question", "Last answer"),
-    ]);
-    let words = ["1", "2", "New", "Last"];
-    let old = ["P 1", "A 1", "P 2", "A 2"];
-    let new = ["P New", "A New"];
-    assert_eq!(outline(&read(&before), &words), old);
-    assert_eq!(outline(&read(&cleared), &words), [&old[..], &[CLEARED], &new].concat());
-    assert_eq!(
-        outline(&read(&compacted), &words),
-        [&old[..], &[CLEARED], &new, &[COMPACTED, "P Last", "A Last"]].concat()
-    );
+fn a_mark_in_a_codex_terminal_gives_no_line() {
+    let doc = build(AgentKind::Codex, &input(&join(&[clear(), clear()])), None);
+    assert!(!doc.has_clear_divider());
+}
+
+#[test]
+fn the_command_of_a_named_clear_is_no_message() {
+    for command in ["❯ /clear morning notes", "❯ /clear", "❯ /new", "❯ /reset"] {
+        let doc = read(&join(&[
+            turn("Name the tide", "High tide."),
+            clear(),
+            vec![command.to_owned(), String::new()],
+            turn("Name the wind", "West wind."),
+        ]));
+        assert_eq!(
+            outline(&doc, &["tide", "wind"]),
+            ["P tide", "A tide", CLEARED, "P wind", "A wind"],
+            "{command}"
+        );
+    }
 }
 
 #[test]

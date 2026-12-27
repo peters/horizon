@@ -1,16 +1,15 @@
 //! Claude Code startup/redrawn banner stripping, start-screen notice chrome
-//! removal, `/clear` and `/compact` session dividers, and local command echo /
-//! orphaned result cleanup.
+//! removal, `/compact` dividers, and local command echo / orphaned result
+//! cleanup. The clear marks come from [`super::clear_mark`].
 //!
 //! # Redrawn banner proof when an earlier code fence is unclosed
 //!
 //! A long Claude Code session can leave an unclosed Markdown code fence in the
 //! parsed window (for example a fence opened in tool output, a fence truncated
 //! by scrollback eviction, or an unclosed ` ``` ` / `~~~` in an earlier answer).
-//! If the user then runs `/clear`, Claude Code redraws its 3-row startup banner
-//! and prints `❯ /clear`.
+//! Claude Code can then draw its 3-row startup banner again.
 //!
-//! To find that clear without ever hiding a banner quoted inside a real
+//! To find that banner without ever hiding a banner quoted inside a real
 //! fenced code block of an answer, [`super::position::ClaudeLinePositions`]
 //! allows a redrawn banner to override an active `in_fence` state only when ALL
 //! of these structural proof signals hold:
@@ -28,7 +27,7 @@
 //!    after the banner block before the next non-`/clear` conversation marker.
 //!
 //! When these four signals hold, `ClaudeLinePositions` resets `in_fence` at the
-//! proved banner so banner/notice stripping (see [`super::notices`]), `/clear`,
+//! proved banner so banner/notice stripping (see [`super::notices`]),
 //! `/compact`, and `model_info` all consult the same position classification.
 
 use crate::reader::claude::answered_plan::{self, AnsweredPlans};
@@ -43,7 +42,7 @@ use super::notices::{
     strip_banner_notices, try_strip_standalone_start_notices,
 };
 use super::position::{ClaudeLinePosition, ClaudeLinePositions};
-use super::session_parts::{PartRows, find_clears, is_proved_standalone_clear_command, prepare_parts};
+use super::session_parts::{PartRows, is_standalone_clear_command, prepare_parts};
 use super::thinking;
 use super::time_row;
 use super::{
@@ -69,8 +68,8 @@ const MAX_CONTIGUOUS_BANNER_ROWS: usize = 12;
 pub(crate) struct ClaudeHistoryPrepass {
     /// Command rows that start a shell call of the person.
     pub(super) shell_rows: Vec<usize>,
-    /// Line indices of the `❯ /clear` rows that prove a clear. The rows above
-    /// each one belong to a session that the agent no longer sees.
+    /// Line indices of the marked rows that prove a clear. The rows above each
+    /// one belong to a session that the agent no longer sees.
     pub clear_divider_indices: Vec<usize>,
     /// Line indices of proved `∷ Conversation compacted` notices that appeared
     /// at column 0 with muted/italic cells immediately after a redrawn banner.
@@ -93,14 +92,14 @@ pub(crate) struct ClaudeHistoryPrepass {
     /// when no `∷ Conversation compacted` notice appeared there.
     pub fallback_compact_divider_indices: Vec<usize>,
     /// Line index where an unclosed code fence opened during banner scanning
-    /// (if a fence remained open through `body_end`, after any `/clear`).
+    /// (if a fence remained open through `body_end`, after any clear).
     pub open_fence_start: Option<usize>,
     /// Earliest line index of an open fence overridden by a proved redrawn
     /// banner whose closing-fence lookahead still reaches `body_end` (so a
     /// future closing fence appended after `body_end` could flip the override).
     pub overridden_fence_start: Option<usize>,
     /// Earliest line index of a stripped banner whose notice tail reached
-    /// `body_end` (with only blank lines after it), so a future `/clear` or
+    /// `body_end` (with only blank lines after it), so a future
     /// `∷ Conversation compacted` line could pair with it.
     pub trailing_banner_start: Option<usize>,
     /// Earliest `❯ /compact` line near `body_end` that could still pair with a
@@ -207,13 +206,14 @@ struct BannerStripResult {
 }
 
 /// Strip Claude Code startup/redrawn banners and their start-screen notices,
-/// locate each `/clear` or `/compact` boundaries paired with a startup banner,
+/// locate each `/compact` boundary, take over the marks that prove a clear,
 /// hide paired local command echoes using the shared command definition, and
 /// clear orphaned local command results.
 pub(crate) fn preprocess_claude_history(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
     positions: &ClaudeLinePositions,
+    clears: Vec<usize>,
     body_end: usize,
 ) -> ClaudeHistoryPrepass {
     time_row::strip(&mut plain_slice[..body_end], terminal_slice);
@@ -229,25 +229,20 @@ pub(crate) fn preprocess_claude_history(
         positions,
         banner_notice_end: &stripped.banner_notice_end,
     };
-    let clear_divider_indices = find_clears(&rows, body_end);
-    for &clear in &clear_divider_indices {
+    for &clear in &clears {
         rows.plain[clear].clear();
     }
-    let found = prepare_parts(&mut rows, &clear_divider_indices, body_end);
-    let last_part_start = clear_divider_indices.last().map_or(0, |clear| clear + 1);
+    let found = prepare_parts(&mut rows, &clears, body_end);
 
     ClaudeHistoryPrepass {
         shell_rows: found.shell_rows,
-        clear_divider_indices,
+        clear_divider_indices: clears,
         compacted_divider_indices: found.compacted_divider_indices,
         redrawn_banner_starts: stripped.redrawn_banner_starts,
         orphaned_local_command_results: found.orphaned_local_command_results,
         orphan_bare_local_command_echoes: found.orphan_bare_local_command_echoes,
         fallback_compact_divider_indices: found.fallback_compact_divider_indices,
-        // A clear ends the fence state of the session above it.
-        open_fence_start: positions
-            .open_fence_start_before(body_end)
-            .filter(|&fence| fence >= last_part_start),
+        open_fence_start: positions.open_fence_start_before(body_end),
         overridden_fence_start,
         trailing_banner_start: stripped.trailing_banner_start,
         pending_compact_echo_start: found.pending_compact_echo_start,
@@ -592,7 +587,7 @@ fn is_proved_claude_banner_row_2(plain: &str, terminal_line: &TerminalLine) -> b
 
 fn is_non_clear_conversation_marker(plain: &str, terminal_line: &TerminalLine) -> bool {
     if starts_with_col0_claude_marker(plain) {
-        return !is_proved_standalone_clear_command(plain, terminal_line);
+        return !is_standalone_clear_command(plain, terminal_line);
     }
     parse_status(plain).is_some() || collapsed_tool(plain).is_some()
 }
