@@ -7,6 +7,8 @@
 use horizon_conversation::AgentKind;
 use horizon_conversation::reader::TerminalLines;
 
+use super::free_field::is_rule;
+
 /// The name in the one selected row. `None`: no open menu, not exactly one selected row, or an agent whose menu Horizon
 /// does not know.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,19 +38,21 @@ impl CommandMenu {
 
 /// Claude Code draws the menu below the lower border of its field.
 fn below_field<'a>(rows: impl DoubleEndedIterator<Item = &'a str>) -> Option<&'a str> {
-    let below = rows.rev().map(str::trim).take_while(|row| !row.starts_with("───"));
+    let below = rows.rev().map(str::trim).take_while(|row| !is_rule(row));
     only_selected(below, '❯')
 }
 
-/// Codex draws the menu above its field, with one empty row between them.
+/// Codex draws the menu above its field, with exactly one row between them. The row is empty when the field has a
+/// background. It is a line when the terminal answered the question for its colors late.
 fn above_field<'a>(rows: impl DoubleEndedIterator<Item = &'a str>) -> Option<&'a str> {
     let mut rows = rows.rev().map(str::trim_end).skip_while(|row| !row.starts_with('›'));
     // A row with more than one word is no field with a command alone. It can be the row of a menu below the field.
     let field = rows.next()?.trim_start_matches('›');
-    if field.split_whitespace().count() != 1 || !rows.next()?.is_empty() {
+    let is_edge = |row: &str| row.is_empty() || is_rule(row);
+    if field.split_whitespace().count() != 1 || !is_edge(rows.next()?) {
         return None;
     }
-    only_selected(rows.take_while(|row| !row.is_empty()), '›')
+    only_selected(rows.take_while(|row| !is_edge(row)), '›')
 }
 
 /// The first word of the one row with `marker`. A marked row counts with any name, so an unexpected menu gives `None`.
@@ -88,7 +92,10 @@ mod tests {
 
     #[test]
     fn command_menu_of_codex_has_its_selected_row_above_the_field() {
-        const FIELD: [&str; 4] = ["   ", "› /clear   ", "   ", "  sample model · ~/tide-pool"];
+        const RULE: &str = "────────────────";
+        const STATUS: &str = "  sample model · ~/tide-pool";
+        // On a background, or between two lines.
+        let fields = ["   ", RULE].map(|edge| [edge, "› /clear   ", edge, STATUS]);
         for (rows, expected) in [
             (&["› an older message", "", "• Done.", ""][..], None),
             (&["› /clear", ""], None),
@@ -97,13 +104,28 @@ mod tests {
             (&["", "  /clear  clear", "› /clear-notes  sample"], Some("/clear-notes")),
             (&["", "  /clear  clear", "  /clear-notes  sample"], None),
             (&["", "› /clear  clear", "› /clear-notes  sample"], None),
+            (&["", "› /cle…  clear"], Some("/cle…")),
         ] {
-            assert_eq!(above_field(rows.iter().chain(&FIELD).copied()), expected, "{rows:?}");
+            for field in &fields {
+                let screen = rows.iter().chain(field).copied();
+                assert_eq!(above_field(screen), expected, "{rows:?} {field:?}");
+            }
         }
         for (name, rows) in [
             ("a menu below", ["", "› /clear", "", "› /clear  clear the terminal", ""]),
             ("a joined text", ["", "› /clear  clear", "", "› half a text /clear", ""]),
-            ("no empty row", ["", "› /clear  clear", "  text", "› /clear", ""]),
+            ("a text between", ["", "› /clear  clear", "  text", "› /clear", ""]),
+            (
+                "a text with a line",
+                ["", "› /clear  clear", "─ Worked for 1m ───", "› /clear", ""],
+            ),
+            ("no row between", ["", "", "› /clear  clear", "› /clear", RULE]),
+            (
+                "an empty row and a line",
+                ["› /clear  clear", "", RULE, "› /clear", RULE],
+            ),
+            ("a line and an empty row", ["› /clear  clear", RULE, "", "› /clear", ""]),
+            ("two lines", ["› /clear  clear", RULE, RULE, "› /clear", RULE]),
         ] {
             assert_eq!(above_field(rows.into_iter()), None, "{name}");
         }

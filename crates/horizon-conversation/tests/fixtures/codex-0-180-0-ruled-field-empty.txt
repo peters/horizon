@@ -1,0 +1,19 @@
+
+  \x1b[38;2;99;168;248m>_ \x1b[0m\x1b[1mOpenAI Codex\x1b[0m\x1b[2m (v0.180.0)\x1b[0m
+     \x1b[2m~/tide-pool\x1b[0m
+
+  \x1b[1m\x1b[38;2;243;139;168mTip:\x1b[0m Use the \x1b[1m\x1b[38;2;243;139;168mdesktop app\x1b[0m. Install it from \x1b[4m\x1b[38;2;137;180;250mhttps://learn.chatgpt.com/docs/linux/linux-app\x1b[0m and run \x1b[38;2;166;227;161mchatgpt\x1b[0m.
+
+\x1b[48;2;68;68;68m                                                                                                                        \x1b[0m
+\x1b[1m\x1b[2m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68m› \x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68mRemember the word harbour\x1b[0m\x1b[48;2;68;68;68m                                                                                             \x1b[0m
+\x1b[48;2;68;68;68m                                                                                                                        \x1b[0m
+
+\x1b[2m• \x1b[0mI remember the word harbour.
+
+\x1b[2m  Worked for 1s • 10:29\x1b[0m
+
+\x1b[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m
+\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m
+\x1b[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m
+  \x1b[38;2;246;226;183mGPT Sample One medium\x1b[0m · \x1b[38;2;171;223;167m~/tide-pool\x1b[0m · \x1b[38;2;203;166;247mRemember the word harbour\x1b[0m
+  \x1b[1m←\x1b[0m for agents · \x1b[1m?\x1b[0m for shortcuts                                                               ⚠ \x1b[38;2;196;167;103m1 warning\x1b[0m · \x1b[1mf2\x1b[0m to view

@@ -222,6 +222,13 @@ columns. The text `/clear` stands in the input field, and no Enter was sent. The
 menu of the program is above the field. The folder name and the model name are
 synthetic. See `CONV-335`.
 
+The `codex-0-180-0-ruled-*.txt` files are screens with colors, at 120 columns.
+Codex draws its input field between two lines when the terminal answers the question
+for its colors late. It keeps this form until it ends. `ruled-field-empty` has an
+empty input field. `ruled-clear-menu` has the text `/clear` in the field and the menu
+directly above the upper line. The time, the folder name and the model name are
+synthetic.
+
 ## Codex 0.180.0 wrapped status line
 
 The `codex-0-180-0-status-*.txt` files are screens of Codex 0.180.0 with colors,

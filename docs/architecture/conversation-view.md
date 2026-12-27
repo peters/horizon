@@ -5578,8 +5578,11 @@ in the composer had to go away first.
 - **The menu of the agent must select the same command** (`CommandMenu`). The agent
   opens a menu when a command stands in its input field, and an Enter runs the selected
   row of that menu. Claude Code draws the menu below the field with the marker `❯`.
-  Codex draws it above the field with the marker `›`. A person can have a command of
-  their own with a similar name. So the Enter goes out only when exactly one row has the
+  Codex draws it above the field with the marker `›`. Exactly one row is between the menu
+  and the field of Codex. It is empty when the field has a background. It is a line when
+  the terminal answered the question of Codex for its colors late, because Codex then
+  draws its field between two lines until it ends. Each other row there gives no proof of
+  a menu. A person can have a command of their own with a similar name. So the Enter goes out only when exactly one row has the
   marker and that row has exactly the command as its name. A color or a fixed time does
   not prove the selected row. A screen without a menu gets no Enter, because the agent
   can still draw the menu. The home of an away device uses the same rule.
@@ -8114,7 +8117,10 @@ command in the menu. Boundary cases:
 `clear_context_submits_the_command_that_the_menu_of_the_agent_selects` uses the recorded
 menu of a narrow terminal and a menu with own commands.
 `clear_context_of_codex_submits_the_command_that_the_menu_above_the_line_selects` does the
-same with the recorded menus of Codex.
+same with the recorded menus of Codex, for a field with a background and for a field
+between two lines. `clear_context_of_codex_types_nothing_behind_a_draft_between_two_lines`
+and `sync_clear_command_reads_the_field_of_codex_between_two_lines` examine a draft, the
+empty field and the take back in the form with lines.
 `clear_context_card_and_button_say_what_happens_to_the_messages` compares the two texts.
 `clear_context_enter_alone_cancels_and_a_held_enter_does_not_send_the_draft`
 holds the key on **Cancel**, and

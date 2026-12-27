@@ -11,6 +11,9 @@ const CLEAR: &str = "/clear";
 const COMMAND_LIST: &str = screen!("claude-2-1-358-clear-menu-100-columns");
 /// The same in Codex, whose menu opens above its field.
 const CODEX_COMMAND_LIST: &str = screen!("codex-0-180-0-clear-menu-100-columns");
+/// Codex draws its field between two lines when the terminal answered its question for the colors late.
+const CODEX_RULED_EMPTY: &str = screen!("codex-0-180-0-ruled-field-empty");
+const CODEX_RULED_COMMAND_LIST: &str = screen!("codex-0-180-0-ruled-clear-menu");
 /// `/clear` in the field after an Escape in the time in which the agent cleared its context.
 const LEFT_IN_FIELD: &str = screen!("claude-2-1-358-clear-left-in-field");
 /// The agent waits for its hook before it clears its context.
@@ -42,7 +45,11 @@ fn typed() -> Home {
 }
 
 fn typed_in(kind: PanelKind) -> Home {
-    let mut home = Home::new(kind, &field(kind, ""));
+    typed_on(kind, &field(kind, ""))
+}
+
+fn typed_on(kind: PanelKind, empty: &str) -> Home {
+    let mut home = Home::new(kind, empty);
     home.wait(LONG_AFTER);
     assert_eq!(home.submit(&message(CLEAR)), None);
     assert_eq!(home.writes(), paste(CLEAR));
@@ -62,6 +69,31 @@ fn sync_clear_command_gets_its_enter_one_time_when_the_field_shows_it() {
         assert!(home.pass(LONG_AFTER).is_empty(), "one result");
         assert_eq!(home.writes(), paste_and_enter(CLEAR), "{kind:?}: one Enter");
     }
+}
+
+#[test]
+fn sync_clear_command_reads_the_field_of_codex_between_two_lines() {
+    let (empty, list) = (recorded(CODEX_RULED_EMPTY), recorded(CODEX_RULED_COMMAND_LIST));
+    let mut home = typed_on(PanelKind::Codex, &empty);
+    home.show(&list);
+    assert_eq!(home.pass(SETTLE_TIME), [delivered()]);
+    assert_eq!(home.writes(), paste_and_enter(CLEAR));
+
+    let other = list.replace("› /clear", "› /clear-notes");
+    assert_ne!(other, list);
+    let mut home = typed_on(PanelKind::Codex, &empty);
+    home.show(&other);
+    assert!(home.pass(FIELD_WAIT).is_empty());
+    assert_eq!(home.writes(), take_back());
+    home.show(&empty);
+    assert_eq!(home.pass(SETTLE_TIME), [ended(InputOutcome::Refused, REMOVED)]);
+    assert_eq!(home.writes(), take_back(), "one key and no Enter");
+
+    let mut home = Home::new(PanelKind::Codex, &list);
+    home.wait(LONG_AFTER);
+    let refused = Some(ended(InputOutcome::Refused, FIELD_NOT_EMPTY));
+    assert_eq!(home.submit(&message(CLEAR)), refused);
+    assert!(home.writes().is_empty());
 }
 
 #[test]
