@@ -152,7 +152,10 @@ impl HistoryRetention {
                 .map(|(identity, content)| RowStamp { identity, content });
             self.unverified_start |= self.reference.is_none();
         }
-        tracker.finish_snapshot(raw).with_replay_start(terminal.replay_start)
+        tracker
+            .finish_snapshot(raw)
+            .with_replay_start(terminal.replay_start)
+            .with_clear_mark(&terminal.clear_mark)
     }
 
     fn with_reader<R>(

@@ -16,7 +16,7 @@ use horizon_conversation::reader::{CellAttributes, ReaderLimits, TerminalCell, T
 
 use super::grid_copy::{RawGridCopy, copy_bounded_grid_from_term};
 use super::scroll_tracker::{CachedRow, ConversationScrollTracker, TrackerTransition};
-use crate::terminal::{ReplayStart, Terminal, map_cell_attributes, map_cell_color};
+use crate::terminal::{ClearMark, ReplayStart, Terminal, map_cell_attributes, map_cell_color};
 
 /// Maximum trailing logical terminal lines (scrollback plus screen) extracted
 /// for one conversation reader pass. Matches [`ReaderLimits::MAX_PARSED_LINES`].
@@ -99,6 +99,8 @@ impl ExtractedTerminalLines {
 #[derive(Clone, Debug)]
 pub struct GridSnapshot {
     pub(super) replay_start: ReplayStart,
+    /// The row that proves a clear in this terminal. A grid without a terminal has none.
+    pub(super) clear_mark: Option<ClearMark>,
     pub(crate) alternate_screen: bool,
     pub(crate) base_line: u64,
     pub(crate) transition: TrackerTransition,
@@ -117,9 +119,16 @@ impl GridSnapshot {
     }
 
     #[must_use]
+    pub(crate) fn with_clear_mark(mut self, mark: &ClearMark) -> Self {
+        self.clear_mark = Some(mark.clone());
+        self
+    }
+
+    #[must_use]
     pub(crate) fn alternate_screen() -> Self {
         Self {
             replay_start: ReplayStart::Ordinary,
+            clear_mark: None,
             alternate_screen: true,
             base_line: 0,
             transition: TrackerTransition::AlternateScreen,
@@ -140,6 +149,7 @@ impl GridSnapshot {
     ) -> Self {
         Self {
             replay_start: ReplayStart::Ordinary,
+            clear_mark: None,
             alternate_screen: false,
             base_line,
             transition,
@@ -233,6 +243,9 @@ impl GridSnapshot {
 
         let (mut lines, line_start_hrows) = acc.finish(self.tail_hist_start_hrow);
         mark_replay_fragment(&mut lines, self.replay_start);
+        if let Some(mark) = &self.clear_mark {
+            mark.mark_lines(&mut lines);
+        }
         ExtractedTerminalLines {
             lines: TerminalLines {
                 base_line: self.base_line,
@@ -464,7 +477,10 @@ pub fn extract_grid_snapshot(terminal: &Terminal, tracker: &mut ConversationScro
         return tracker.finish_snapshot(RawGridCopy::alternate_screen());
     }
     let raw = terminal.with_term_lock(|term| copy_bounded_grid_from_term(term, tracker));
-    tracker.finish_snapshot(raw).with_replay_start(terminal.replay_start)
+    tracker
+        .finish_snapshot(raw)
+        .with_replay_start(terminal.replay_start)
+        .with_clear_mark(&terminal.clear_mark)
 }
 
 /// Snapshot the trailing window of a locked `alacritty_terminal::Term`.

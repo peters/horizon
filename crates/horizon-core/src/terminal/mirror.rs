@@ -520,6 +520,7 @@ impl Terminal {
             holder: None,
             kept_through_restart: false,
             replay_start: super::ReplayStart::Ordinary,
+            clear_mark: super::ClearMark::new(),
             rows,
             cols,
             cell_width: 8,
