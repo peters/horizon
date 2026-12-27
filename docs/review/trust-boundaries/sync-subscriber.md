@@ -1180,7 +1180,8 @@ enabled.
   hub makes the claim `RoleDenied` before a relay, and it keeps no result of a home for
   that input. A result can make the
   desktop send a message again one time at most: the two last ones start the way
-  with two inputs, and a message on that way asks for no `submit`. Each other
+  with two inputs, and a message on that way asks for no `submit`. The command of
+  **Clear context** (`CONV-335`) never starts that way. Each other
   result, a lost result and a changed store never send it again. A home that lies
   can thus get the same text two times, but not more, and it already controls the
   terminal that gets it. The role, the online state and the limits of the outbox

@@ -2799,6 +2799,13 @@ Enter:
 - `ClientInput.submit` (field `14`) marks a `raw_bytes` input. The bytes are one
   complete bracketed paste. The home refuses each other form before it types.
   Validation clears the mark on a different payload.
+- A text that is a command of the agent is not provable, with one exception: the
+  command that clears the context (`CONV-335`). The home types it only when the agent
+  waits for a message, the field is empty and the terminal got no other input in the
+  second before. A busy agent can keep a command for later, so its Enter also goes out
+  only while the agent waits. An Enter runs the marked row of an open command menu. So
+  that row must have exactly this command as its name. When the Enter does not go out,
+  the text stays in the field, and `NotSubmitted` tells the device so.
 - The home types the text and looks at the live terminal until the input field
   shows it. Then the home writes the Enter, at the earliest after the settle time
   of 250 ms (`PROMPT_SUBMIT_ENTER_DELAY`).
@@ -2913,7 +2920,7 @@ answer is the same for each message of a panel.
   pictures without words less than 10 seconds after it.
 - A long text with white space at its start or end, or with a control character.
 - A text with a meaning of its own: a command, a `!` or `#` mode, or an open name
-  after `@`.
+  after `@`. The command that clears the context is the exception (`CONV-335`).
 - A text with the path of a picture. Codex and Claude Code have two exceptions.
   The first one is quoted paths at the start, with words behind them on the same
   line. The two programs keep this form as text. The second one is pictures
@@ -4087,6 +4094,11 @@ itself and gives one result. The away desktop does one thing for each result:
   the result does not move it again. With two inputs from the start, the view moves at
   the Send, as before.
 
+- **The clear of a context has no second way.** **Clear context** (`CONV-335`) sends
+  its command as this one input. After `SubmitUnavailable` or `SubmitUnsupported`, and
+  for an older hub or home, the device shows a notice and types nothing. The Enter of a
+  second input could go to a different text.
+
 The wire format does not change.
 
 **Limits.** On a slow link, the view of a person who scrolled up moves only after the
@@ -4731,6 +4743,13 @@ and the scenario for one input in
   `sync_long_message_waits_until_an_earlier_input_is_on_the_screen` cover the time
   before the paste. `sync_long_message_loses_its_enter_to_a_change_after_the_text`
   covers the time after it.
+- The command that clears the context:
+  `sync_clear_command_gets_its_enter_one_time_when_the_field_shows_it` uses the
+  recorded command list of Claude Code.
+  `sync_clear_command_is_not_typed_unless_the_agent_waits_with_an_empty_field`,
+  `sync_clear_command_keeps_its_enter_back_when_the_state_changed` and
+  `sync_clear_command_in_the_field_of_a_working_agent_gets_no_enter` cover the
+  failure cases.
 - Pictures without words:
   `sync_pictures_without_words_get_their_enter_behind_one_placeholder_each`,
   `sync_pictures_without_words_stay_without_their_enter_behind_another_field` and
@@ -5273,6 +5292,11 @@ Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync_`.
 - Two inputs: `sync_message_that_the_home_cannot_submit_goes_one_time_as_two_inputs`
   and `sync_message_goes_one_time_as_two_inputs_when_its_result_comes_after_a_cut`
   count the inputs.
+- The clear of a context:
+  `sync_clear_context_goes_as_one_input_with_its_enter_and_the_draft_stays` counts one
+  input. `sync_clear_context_for_a_home_that_takes_two_inputs_sends_nothing` and
+  `sync_clear_context_without_a_result_ends_as_unknown_and_is_not_sent_again` show that
+  no second input goes out.
 - A new connection:
   `sync_message_goes_as_two_inputs_when_its_result_comes_before_the_window_reads_the_new_board`
   keeps the offline state in the window while the result comes. The message goes one time.
