@@ -243,12 +243,11 @@ impl HorizonApp {
         for (panel_id, error) in ended {
             if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
                 composer.set_clear_running(false);
-                match error.0 {
-                    Some(error) => composer.set_submit_error(error),
-                    None => {
-                        composer.note_clear_sent(now);
-                        composer.clear_submit_error();
-                    }
+                if let Some(error) = error.0 {
+                    composer.set_submit_error(error);
+                } else {
+                    composer.note_clear_sent(now);
+                    composer.clear_submit_error();
                 }
             }
             ctx.request_repaint();

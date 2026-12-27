@@ -53,9 +53,9 @@ fn above_field<'a>(rows: impl DoubleEndedIterator<Item = &'a str>) -> Option<&'a
 
 /// The first word of the one row with `marker`. A marked row counts with any name, so an unexpected menu gives `None`.
 fn only_selected<'a>(rows: impl Iterator<Item = &'a str>, marker: char) -> Option<&'a str> {
-    let mut marked = rows.filter_map(|row| row.strip_prefix(marker));
-    let name = marked.next()?.split_whitespace().next();
-    if marked.next().is_some() { None } else { name }
+    let mut selected = rows.filter_map(|row| row.strip_prefix(marker));
+    let name = selected.next()?.split_whitespace().next();
+    if selected.next().is_some() { None } else { name }
 }
 
 #[cfg(test)]
