@@ -48,6 +48,7 @@ fn recv_until(
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     );
                 }
@@ -146,7 +147,14 @@ fn open_scripted_stream(ws: &mut WebSocket<TcpStream>, hub: &HubHandle, host: &s
 }
 
 fn assert_ping_alive(ws: &mut WebSocket<TcpStream>, seq: u64) {
-    assert!(send_payload(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: seq })));
+    assert!(send_payload(
+        ws,
+        EnvelopePayload::Ping(Ping {
+            seq,
+            sent_at_ms: seq,
+            node_health: None
+        })
+    ));
     assert!(matches!(
         recv_until(ws, Duration::from_secs(5), |p| matches!(
             p,

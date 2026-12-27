@@ -24,7 +24,7 @@ use horizon_hub::{
 };
 pub use horizon_hub::{DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HOME_LOCAL_DEVICE_ID, NetworkShareStatus};
 use horizon_sync_protocol::{
-    DeviceRole, HELLO_TIMEOUT_MS, MAX_LABEL_CHARS, PING_INTERVAL_MS, SILENCE_TIMEOUT_MS, sanitize_label,
+    DeviceRole, HELLO_TIMEOUT_MS, HomeHealth, MAX_LABEL_CHARS, PING_INTERVAL_MS, SILENCE_TIMEOUT_MS, sanitize_label,
     validate_sync_id,
 };
 use zeroize::Zeroizing;
@@ -404,6 +404,16 @@ impl SyncHomeService {
             Vec::new()
         } else {
             self.publisher.device_pictures()
+        }
+    }
+
+    /// Latest sampled host resource health for this home workstation, or `None` before the first sample or after stop.
+    #[must_use]
+    pub fn home_health(&self) -> Option<HomeHealth> {
+        if self.stopped {
+            None
+        } else {
+            self.publisher.home_health()
         }
     }
 

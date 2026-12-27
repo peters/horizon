@@ -58,6 +58,7 @@ pub(crate) struct HubState {
     pub(crate) next_conn_id: u64,
     pub(crate) sessions: HashMap<u64, SessionSlot>,
     pub(crate) active_node_conn: HashMap<String, u64>,
+    pub(crate) node_health: HashMap<String, horizon_sync_protocol::HomeHealth>,
     pub(crate) panel_heads: HashMap<(String, String), PanelHead>,
     pub(crate) staged_logs: Vec<LineLogBatch>,
     pub(crate) staged_screens: HashMap<(String, String), ScreenSnapshot>,
@@ -429,6 +430,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         next_conn_id: 1,
         sessions: HashMap::new(),
         active_node_conn: HashMap::new(),
+        node_health: HashMap::new(),
         panel_heads,
         staged_logs: Vec::new(),
         staged_screens: HashMap::new(),
@@ -713,6 +715,7 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
     }
     // The session cleanup later skips these nodes, because they are no longer active.
     for nid in node_ids {
+        crate::node_health::on_node_disconnect(st, &nid);
         on_panel_file_node_disconnect(st, &nid);
         on_folder_list_node_disconnect(st, &nid);
         on_conversation_node_disconnect(st, &nid);
@@ -971,7 +974,9 @@ pub(crate) fn offer_status_to_device(st: &mut HubState, status: &InputStatus) {
 }
 
 pub(crate) fn broadcast_board_summary(st: &mut HubState) {
-    let Ok(summary) = st.store.board_summary() else { return };
+    let Some(summary) = crate::node_health::board_summary_with_health(st) else {
+        return;
+    };
     for slot in st.sessions.values_mut() {
         slot.push_board(summary.clone());
     }
@@ -979,8 +984,9 @@ pub(crate) fn broadcast_board_summary(st: &mut HubState) {
 
 /// The connection of a client does not change the board, so only its own session gets it.
 pub(crate) fn send_board_summary(st: &mut HubState, conn_id: u64) {
-    if let Some(slot) = st.sessions.get_mut(&conn_id)
-        && let Ok(summary) = st.store.board_summary()
+    if st.sessions.contains_key(&conn_id)
+        && let Some(summary) = crate::node_health::board_summary_with_health(st)
+        && let Some(slot) = st.sessions.get_mut(&conn_id)
     {
         slot.push_board(summary);
     }

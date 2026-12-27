@@ -7,13 +7,25 @@
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use horizon_sync_protocol::{
+    DeviceRole, EnvelopePayload, Hello, MAX_FRAME_BYTES, MAX_LABEL_CHARS, PROTOCOL_VERSION, SyncEnvelope, Welcome,
+    decode_and_sanitize_envelope, encode_envelope, sanitize_label, validate_token_format,
+};
 use socket2::{SockRef, TcpKeepalive};
-use tungstenite::client::client_with_config;
+use tungstenite::client::{IntoClientRequest as _, client_with_config};
 use tungstenite::handshake::client::{ClientHandshake, Request, Response};
+use tungstenite::http::HeaderValue;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsErr, Message, WebSocket};
+use url::Url;
+use zeroize::Zeroizing;
+
+use super::{
+    PubResult, SyncPublisherConfig, SyncPublisherError, SyncSubscriberAuth, SyncSubscriberConfig, capabilities,
+    device_video, frame_pacing, node_hello_capabilities, subscriber,
+};
 
 /// Apply standard sync TCP nodelay, handshake timeouts, and keepalive settings.
 pub(super) fn configure_sync_tcp(stream: &TcpStream, timeout: Duration) {
@@ -191,6 +203,172 @@ impl WsPoll {
 
     pub(crate) fn wait(&mut self, timeout: Option<Duration>) {
         let _ = self.poll.poll(&mut self.events, timeout);
+    }
+}
+
+pub(crate) fn send_payload(ws: &mut SyncSocket, payload: EnvelopePayload) -> PubResult<()> {
+    let _ = ws.get_ref().tcp().set_nonblocking(false);
+    let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) })?;
+    ws.send(Message::Binary(bytes.into()))
+        .map_err(|e| SyncPublisherError::WebSocket(Box::new(e)))
+}
+
+pub(crate) fn connect_node_ws(
+    cfg: &SyncPublisherConfig,
+    known: &str,
+    video_caps: device_video::VideoCapabilities,
+) -> PubResult<(SyncSocket, Welcome)> {
+    let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
+    let addrs = parsed.socket_addrs(|| Some(80))?;
+    let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
+    let stream = addrs.iter().fold(init, |acc, a| {
+        acc.or_else(|_| TcpStream::connect_timeout(a, cfg.hello_timeout))
+    })?;
+    configure_sync_tcp(&stream, cfg.hello_timeout);
+    let mut req = cfg.hub_url.as_str().into_client_request().map_err(Box::new)?;
+    set_ws_hdr(
+        &mut req,
+        "Authorization",
+        &format!("Bearer {}", cfg.bearer_token.as_str()),
+        true,
+    )?;
+
+    let (mut ws, _) =
+        handshake(req, stream, MAX_FRAME_BYTES).map_err(|e| SyncPublisherError::Handshake(e.to_string()))?;
+
+    let clean = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
+    let mut hello = Hello::default();
+    (hello.protocol_version, hello.role, hello.color_idx) = (PROTOCOL_VERSION, DeviceRole::Full as i32, cfg.color_idx);
+    (hello.device_id, hello.node_id, hello.known_store_id) = (cfg.device_id.clone(), cfg.node_id.clone(), known.into());
+    hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
+    hello.capabilities = node_hello_capabilities(video_caps, cfg.enable_conversation_sync);
+    (hello.client_software, hello.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
+    send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
+    let (welcome, _) = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
+
+    let (min_w, max_w) = (Duration::from_millis(50), Duration::from_secs(2));
+    let sock = ws.get_ref().tcp();
+    let _ = sock.set_read_timeout(Some(frame_pacing::publisher_read_poll(cfg.poll_interval)));
+    let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(min_w, max_w)));
+    Ok((ws, welcome))
+}
+
+type SubWsRes = PubResult<(SyncSocket, Welcome, Duration, Option<horizon_netsim::LinkProxy>)>;
+type OutTok = Option<Zeroizing<String>>;
+
+pub(crate) fn connect_sub_ws(
+    cfg: &mut SyncSubscriberConfig,
+    opts: subscriber::SubConnectOpts<'_>,
+    out: &mut OutTok,
+) -> SubWsRes {
+    let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
+    let (stream, sim_proxy) = subscriber::open_sub_tcp_stream(&parsed, cfg.hello_timeout, opts.simulated_link)?;
+    configure_sync_tcp(&stream, cfg.hello_timeout);
+    let mut req = cfg.hub_url.as_str().into_client_request().map_err(Box::new)?;
+    let clean = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
+    let eff_name = if clean.is_empty() { cfg.device_id.clone() } else { clean };
+    if let SyncSubscriberAuth::BearerToken(t) = &cfg.auth {
+        set_ws_hdr(&mut req, "Authorization", &format!("Bearer {}", t.as_str()), true)?;
+    } else if let SyncSubscriberAuth::PairingCode(code) = &cfg.auth {
+        set_ws_hdr(&mut req, "X-Horizon-Pairing-Code", code.trim_ascii(), true)?;
+        set_ws_hdr(&mut req, "X-Horizon-Device-Id", &cfg.device_id, false)?;
+        set_ws_hdr(&mut req, "X-Horizon-Device-Name", &eff_name, false)?;
+        let trimmed_node = cfg.node_id.trim();
+        if !trimmed_node.is_empty() {
+            set_ws_hdr(&mut req, "X-Horizon-Node-Id", trimmed_node, false)?;
+        }
+    }
+    let (mut ws, resp) = handshake(req, stream, MAX_FRAME_BYTES).map_err(|e| map_ws_handshake_error(*e))?;
+    let th = resp.headers().get("X-Horizon-Device-Token");
+    if let Some(raw_tok) = th.and_then(|v| v.to_str().ok()) {
+        validate_token_format(raw_tok)?;
+        let z = Zeroizing::new(raw_tok.to_string());
+        (cfg.auth, *out) = (SyncSubscriberAuth::BearerToken(z.clone()), Some(z));
+    }
+    if cfg.adopt_granted_role
+        && let Some(adopted) = resp
+            .headers()
+            .get(horizon_hub::DEVICE_ROLE_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_device_role_header)
+    {
+        cfg.role = adopted;
+    }
+    let mut h = Hello::default();
+    (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
+    (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, opts.known.into());
+    h.capabilities = capabilities::sub_hello_capabilities(opts.browser_video, cfg.enable_conversation_sync);
+    (h.client_software, h.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
+    (h.client_instance, h.connect_number) = (opts.client_instance.into(), opts.connect_number);
+    send_payload(&mut ws, EnvelopePayload::Hello(h))?;
+    let (welcome, welcome_after) = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
+    let (ms, sock) = (Duration::from_millis, ws.get_ref().tcp());
+    let _ = sock.set_read_timeout(Some(cfg.poll_interval.clamp(ms(5), ms(25))));
+    let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(ms(50), ms(2_000))));
+    Ok((ws, welcome, welcome_after, sim_proxy))
+}
+
+fn set_ws_hdr(req: &mut Request, k: &'static str, v: &str, sec: bool) -> PubResult<()> {
+    let mut hdr = HeaderValue::from_str(v).map_err(|_| SyncPublisherError::Handshake("invalid auth".into()))?;
+    hdr.set_sensitive(sec);
+    req.headers_mut().insert(k, hdr);
+    Ok(())
+}
+
+fn map_ws_handshake_error(err: HandshakeError) -> SyncPublisherError {
+    match err {
+        tungstenite::HandshakeError::Failure(WsErr::Http(resp)) => SyncPublisherError::HttpRejected {
+            status: resp.status().as_u16(),
+            message: resp.status().canonical_reason().unwrap_or("rejected").to_string(),
+        },
+        tungstenite::HandshakeError::Failure(WsErr::Io(io)) => SyncPublisherError::Io(io),
+        tungstenite::HandshakeError::Failure(other) => SyncPublisherError::WebSocket(Box::new(other)),
+        tungstenite::HandshakeError::Interrupted(_) => {
+            SyncPublisherError::Handshake("websocket handshake timed out".into())
+        }
+    }
+}
+
+fn await_welcome(ws: &mut SyncSocket, timeout: Duration, role: DeviceRole) -> PubResult<(Welcome, Duration)> {
+    let asked_at = Instant::now();
+    while asked_at.elapsed() < timeout {
+        match ws.read() {
+            Ok(Message::Binary(bytes)) => match decode_and_sanitize_envelope(&bytes)?.payload {
+                Some(EnvelopePayload::Welcome(w)) => {
+                    let ok = w.protocol_version == PROTOCOL_VERSION && w.role == role as i32;
+                    return ok
+                        .then_some((w, asked_at.elapsed()))
+                        .ok_or_else(|| SyncPublisherError::Handshake("incompatible Welcome".into()));
+                }
+                Some(EnvelopePayload::Error(e)) => {
+                    return Err(SyncPublisherError::Handshake(format!("{}: {}", e.code, e.message)));
+                }
+                _ => {}
+            },
+            Ok(Message::Ping(_)) => _ = ws.flush(),
+            Ok(Message::Close(_)) => return Err(SyncPublisherError::Handshake("hub closed before Welcome".into())),
+            Ok(_) => {}
+            Err(WsErr::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(err) => return Err(SyncPublisherError::WebSocket(Box::new(err))),
+        }
+    }
+    Err(SyncPublisherError::Handshake("timed out waiting for Welcome".into()))
+}
+
+pub(crate) fn next_backoff_delay(cur: &mut Duration, min: Duration, max: Duration, rng: &mut u64) -> Duration {
+    let base_ms = u64::try_from(cur.as_millis()).unwrap_or(u64::MAX).max(1);
+    *cur = cur.saturating_mul(2).min(max);
+    *rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let z = (*rng ^ (*rng >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let j = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    Duration::from_millis(base_ms.saturating_mul(850 + ((j ^ (j >> 31)) % 301)) / 1_000).clamp(min, max)
+}
+
+pub(super) fn parse_device_role_header(raw: &str) -> Option<DeviceRole> {
+    match raw.trim() {
+        "view_and_approve" => Some(DeviceRole::ViewAndApprove),
+        "full" => Some(DeviceRole::Full),
+        _ => None,
     }
 }
 

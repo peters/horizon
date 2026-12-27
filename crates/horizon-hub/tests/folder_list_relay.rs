@@ -50,6 +50,7 @@ where
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     );
                     continue;

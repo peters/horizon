@@ -349,6 +349,7 @@ impl HubStore {
                     online: r.get::<_, i64>(3)? != 0,
                     last_seen_ms: from_i64(r.get(4)?),
                     pending_restart,
+                    health: None,
                 })
             },
         )?;

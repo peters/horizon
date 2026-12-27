@@ -131,6 +131,8 @@ atomicwrites = "0.4.4"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 libc = "0.2.189"
 rustix = { version = "1.1.4", features = ["fs", "net", "process", "system"] }
+# Host-only CPU, memory, load average, uptime, and cgroup limits for home health (no process table scan).
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 uuid = { version = "1.24.1", features = ["serde", "v4"] }
 git2 = { version = "0.22", default-features = false }
 sha2 = { version = "0.11.0", default-features = false }

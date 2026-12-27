@@ -231,6 +231,7 @@ fn recv_until(
                         payload: Some(EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         })),
                     })
                     .expect("pong");
@@ -281,6 +282,7 @@ fn sample_publish(node_id: &str, ws_id: &str, panel_ids: &[&str], rev: u64) -> N
         machines: Vec::new(),
         agent_models: Vec::new(),
         pending_restart: None,
+        health: None,
     }
 }
 

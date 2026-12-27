@@ -90,8 +90,15 @@ fn recv<T>(ws: &mut ClientWs, mut pick: impl FnMut(EnvelopePayload) -> Option<T>
             Ok(Message::Binary(bytes)) => {
                 let payload = decode_and_sanitize_envelope(&bytes).expect("decode").payload;
                 match payload.expect("payload") {
-                    EnvelopePayload::Ping(Ping { seq, sent_at_ms }) => {
-                        send(ws, EnvelopePayload::Pong(Pong { seq, sent_at_ms }));
+                    EnvelopePayload::Ping(Ping { seq, sent_at_ms, .. }) => {
+                        send(
+                            ws,
+                            EnvelopePayload::Pong(Pong {
+                                seq,
+                                sent_at_ms,
+                                node_health: Vec::new(),
+                            }),
+                        );
                     }
                     other => {
                         if let Some(found) = pick(other) {
@@ -136,7 +143,14 @@ fn assert_refused(ws: &mut ClientWs, node_id: &str, request_id: u64, status: Pul
 }
 
 fn assert_no_request(ws: &mut ClientWs) {
-    send(ws, EnvelopePayload::Ping(Ping { seq: 99, sent_at_ms: 0 }));
+    send(
+        ws,
+        EnvelopePayload::Ping(Ping {
+            seq: 99,
+            sent_at_ms: 0,
+            node_health: None,
+        }),
+    );
     recv(ws, |p| match p {
         EnvelopePayload::Pong(pong) if pong.seq == 99 => Some(()),
         EnvelopePayload::PullRequestListRequest(req) => panic!("home received {req:?}"),
@@ -375,7 +389,14 @@ fn sync_pull_requests_hub_refuses_a_picture_by_role_capability_and_direction() {
         ask_picture(ws, 1);
         assert_eq!(recv_picture(ws), pull_request_picture_error_reply(NODE, 1, status));
     }
-    send(&mut home, EnvelopePayload::Ping(Ping { seq: 98, sent_at_ms: 0 }));
+    send(
+        &mut home,
+        EnvelopePayload::Ping(Ping {
+            seq: 98,
+            sent_at_ms: 0,
+            node_health: None,
+        }),
+    );
     recv(&mut home, |p| match p {
         EnvelopePayload::Pong(pong) if pong.seq == 98 => Some(()),
         EnvelopePayload::PullRequestPictureRequest(req) => panic!("home received {req:?}"),

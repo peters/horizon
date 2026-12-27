@@ -63,6 +63,7 @@ fn recv_until(
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     );
                 }
@@ -241,6 +242,7 @@ fn handle_device_inbound(
                 EnvelopePayload::Pong(Pong {
                     seq: p.seq,
                     sent_at_ms: p.sent_at_ms,
+                    node_health: Vec::new(),
                 }),
             );
         }

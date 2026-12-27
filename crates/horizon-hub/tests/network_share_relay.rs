@@ -50,7 +50,14 @@ fn send_offer(ws: &mut WebSocket<TcpStream>, active: bool, label: &str, cidrs: &
 }
 
 fn assert_ping_alive(ws: &mut WebSocket<TcpStream>, seq: u64) {
-    assert!(send_payload(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: seq }),));
+    assert!(send_payload(
+        ws,
+        EnvelopePayload::Ping(Ping {
+            seq,
+            sent_at_ms: seq,
+            node_health: None
+        }),
+    ));
     assert!(matches!(
         recv_until(ws, Duration::from_secs(5), |p| matches!(
             p,
@@ -117,6 +124,7 @@ fn recv_until(
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     );
                 }
@@ -222,6 +230,7 @@ fn handle_relay_inbound(
                 EnvelopePayload::Pong(Pong {
                     seq: p.seq,
                     sent_at_ms: p.sent_at_ms,
+                    node_health: Vec::new(),
                 }),
             );
         }
@@ -688,7 +697,14 @@ fn recv_stream_closes_then_inactive_offer(
 }
 
 fn assert_no_network_share_offer_before_pong(ws: &mut WebSocket<TcpStream>, seq: u64) {
-    assert!(send_payload(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: seq })));
+    assert!(send_payload(
+        ws,
+        EnvelopePayload::Ping(Ping {
+            seq,
+            sent_at_ms: seq,
+            node_health: None
+        })
+    ));
     let mut saw_offer = false;
     let got = recv_until(ws, Duration::from_secs(5), |p| match p {
         EnvelopePayload::NetworkShareOffer(_) => {
@@ -898,6 +914,7 @@ fn sync_network_share_half_close_drains_and_receives_reply() {
         EnvelopePayload::Ping(Ping {
             seq: 501,
             sent_at_ms: 501,
+            node_health: None,
         }),
     ));
     let mut saw_close_after_drain = false;

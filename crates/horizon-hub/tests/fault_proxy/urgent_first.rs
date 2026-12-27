@@ -133,6 +133,7 @@ fn ping(seq: u64) -> Ping {
     Ping {
         seq,
         sent_at_ms: unix_now_ms(),
+        node_health: None,
     }
 }
 

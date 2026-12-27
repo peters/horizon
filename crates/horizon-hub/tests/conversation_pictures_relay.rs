@@ -108,7 +108,14 @@ fn connect_peer(
 }
 
 fn ping_pong_barrier(ws: &mut ClientWs, seq: u64) {
-    send_env(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: 0 }));
+    send_env(
+        ws,
+        EnvelopePayload::Ping(Ping {
+            seq,
+            sent_at_ms: 0,
+            node_health: None,
+        }),
+    );
     wait_for(ws, |p| match p {
         EnvelopePayload::Pong(pong) if pong.seq == seq => Some(()),
         _ => None,
@@ -146,6 +153,7 @@ fn send_node_publish(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, pa
             machines: Vec::new(),
             agent_models: Vec::new(),
             pending_restart: None,
+            health: None,
         }),
     );
 }
@@ -445,7 +453,14 @@ fn hub_picture_chunks_and_errors_survive_full_away_control_queue() {
     // Pause away outbound and completely fill its 512-entry control_queue with Pong replies.
     assert_eq!(hub.set_device_outbound_paused("away-dev", true), 1);
     for seq in 1..=530u64 {
-        send_env(&mut away_ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: seq }));
+        send_env(
+            &mut away_ws,
+            EnvelopePayload::Ping(Ping {
+                seq,
+                sent_at_ms: seq,
+                node_health: None,
+            }),
+        );
     }
 
     // While control_queue is full, send both a valid picture request and an unsubscribed request.

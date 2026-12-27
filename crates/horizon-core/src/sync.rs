@@ -16,6 +16,7 @@ mod folder_list_client;
 mod frame_jpeg;
 mod frame_pacing;
 mod home;
+mod home_health;
 pub mod home_settings;
 mod latency;
 mod mirror_page_size;
@@ -38,13 +39,12 @@ mod subscriber;
 mod ws_poll;
 
 use std::collections::VecDeque;
-use std::net::TcpStream;
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
-use std::{fmt, io::ErrorKind};
+use std::time::Duration;
 
 pub(crate) use self::agent_model_switch::prefix_chars;
 pub use self::agent_model_switch::{
@@ -97,6 +97,10 @@ pub use self::home::{
     extract_tailscale_auth_url, map_open_error, map_stream_outcome, parse_connect_request, parse_greeting,
     parse_home_tailnet_status, resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
 };
+pub use self::home_health::{
+    GIB_BYTES, HOME_HEALTH_SAMPLE_INTERVAL, HomeHealthEvaluation, HomeHealthLevel, HomeHealthSampler,
+    HomeResourcePressure, evaluate_home_health, format_bytes_human, format_load_avg, format_uptime_short,
+};
 pub use self::latency::{
     BROWSER_FPS_WINDOW, BrowserPanelFps, HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample,
     INPUT_LATENCY_WINDOW, InputLatencySnapshot, LATENCY_LOG_INTERVAL, LatencyPercentiles, MAX_INPUT_LATENCY_SAMPLES,
@@ -133,10 +137,10 @@ pub use self::subscriber::{
     ConversationFileFetchHandle, ConversationFileFetchRequest, ConversationFileWake, ConversationPictureAbortReason,
     ConversationPictureClientHandle, ConversationPictureDelivery, ConversationPictureFetchRequest,
     ConversationPictureRequestRefusal, ConversationPictureResult, DEAD_LINK_PROBE_RTT_MULTIPLIER,
-    DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MAX_OUTBOUND_PICTURE_FRAMES, MAX_SCHEDULE_STEPS,
-    MIN_ACK_PROBE_AFTER, ScheduleStep, ScheduleStepStatus, SimulatedLinkRequest, SimulatedLinkStatus, SyncAnswerResult,
-    SyncInputDelivery, SyncInputDispatch, SyncInputReceipt, SyncSubmitResult, SyncSubscriber,
-    away_picture_content_transition,
+    DEAD_LINK_REASON_MESSAGE, DeadLinkReason, HomeHealthWake, MAX_ACK_PROBE_AFTER, MAX_OUTBOUND_PICTURE_FRAMES,
+    MAX_SCHEDULE_STEPS, MIN_ACK_PROBE_AFTER, ScheduleStep, ScheduleStepStatus, SimulatedLinkRequest,
+    SimulatedLinkStatus, SyncAnswerResult, SyncInputDelivery, SyncInputDispatch, SyncInputReceipt, SyncSubmitResult,
+    SyncSubscriber, away_picture_content_transition,
 };
 pub use crate::config::{
     DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url,
@@ -176,15 +180,16 @@ pub use horizon_sync_protocol::{
     DeviceTextAction as SyncDeviceTextAction, DeviceWatchDemand as SyncDeviceWatchDemand,
     DeviceWatchTarget as SyncDeviceWatchTarget, FitPanelAction as SyncFitPanelAction, FolderEntry as SyncFolderEntry,
     FolderListOutcome as SyncFolderListOutcome, FolderListReply as SyncFolderListReply,
-    FolderListRequest as SyncFolderListRequest, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
-    MAX_CONVERSATION_FILE_BYTES, MAX_COORDINATE_MAGNITUDE, MAX_DEVICE_ACTION_TTL_MS, MAX_FOLDER_LIST_ENTRIES,
-    MAX_FOLDER_LIST_RECENT, MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS,
-    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, MAX_PANEL_UPLOAD_BYTES, MAX_PANEL_UPLOAD_CHUNKS,
-    MAX_PENDING_INPUTS_PER_DEVICE, MachineSessionSummary as SyncMachineSessionSummary,
+    FolderListRequest as SyncFolderListRequest, HomeHealth, HomeHealth as SyncHomeHealth,
+    InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch, MAX_CONVERSATION_FILE_BYTES,
+    MAX_COORDINATE_MAGNITUDE, MAX_DEVICE_ACTION_TTL_MS, MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT,
+    MAX_FOLDER_NAME_BYTES, MAX_HOME_CPU_CORES, MAX_HOME_LOAD_AVG_X100, MAX_LABEL_CHARS,
+    MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, MAX_PANEL_UPLOAD_BYTES,
+    MAX_PANEL_UPLOAD_CHUNKS, MAX_PENDING_INPUTS_PER_DEVICE, MachineSessionSummary as SyncMachineSessionSummary,
     MachineSummary as SyncMachineSummary, MovePanelAction as SyncMovePanelAction,
-    MoveWorkspaceAction as SyncMoveWorkspaceAction, NodeSummary as SyncNodeSummary,
-    OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET, PANEL_FILE_UPLOAD_WINDOW,
-    PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
+    MoveWorkspaceAction as SyncMoveWorkspaceAction, NodeHealth, NodeHealth as SyncNodeHealth,
+    NodeSummary as SyncNodeSummary, OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET,
+    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
     PanelFileDiscard as SyncPanelFileDiscard, PanelFileDiscardOutcome as SyncPanelFileDiscardOutcome,
     PanelFileDiscardReply as SyncPanelFileDiscardReply, PanelFileOutcome as SyncPanelFileOutcome,
     PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState,
@@ -198,18 +203,16 @@ pub use horizon_sync_protocol::{
     SetBrowserEngineAction as SyncSetBrowserEngineAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
     WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
     encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
-    sanitize_label, validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
+    sanitize_home_health, sanitize_label, validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
 };
 use horizon_sync_protocol::{
-    DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
-    PROTOCOL_VERSION, ProtocolValidationError, SILENCE_TIMEOUT_MS, SyncEnvelope, Welcome, WireCodecError,
-    decode_and_sanitize_envelope, encode_envelope, validate_token_format,
+    DeviceRole, HELLO_TIMEOUT_MS, InputStatus, PING_INTERVAL_MS, ProtocolValidationError, SILENCE_TIMEOUT_MS,
+    WireCodecError, validate_token_format,
 };
 use thiserror::Error;
-use tungstenite::client::IntoClientRequest as _;
-use tungstenite::{Error as WsErr, Message, error::ProtocolError, http::HeaderValue};
+use tungstenite::{Error as WsErr, error::ProtocolError};
 use url::Url;
-use ws_poll::SyncSocket;
+pub(crate) use ws_poll::{connect_node_ws, connect_sub_ws, next_backoff_delay, send_payload};
 use zeroize::Zeroizing;
 
 use crate::terminal::SyncTerminalHandle;
@@ -611,6 +614,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) device_video_library: Arc<device_video::DeviceVideoLibraryManager>,
     pub(crate) browser_pictures: publisher::PictureSlot,
     pub(crate) device_pictures: publisher::PictureSlot,
+    pub(crate) home_health: home_health::HomeHealthSlot,
     #[cfg(test)]
     pub(crate) browser_video_test_override: Option<Arc<dyn device_video::DeviceH264EncoderFactory>>,
     pub(crate) stop: AtomicBool,
@@ -818,174 +822,8 @@ impl Drop for SyncPublisher {
     }
 }
 
-pub(crate) fn send_payload(ws: &mut SyncSocket, payload: EnvelopePayload) -> PubResult<()> {
-    let _ = ws.get_ref().tcp().set_nonblocking(false);
-    let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) })?;
-    ws.send(Message::Binary(bytes.into()))
-        .map_err(|e| SyncPublisherError::WebSocket(Box::new(e)))
-}
-
 pub(crate) fn node_hello_capabilities(video: device_video::VideoCapabilities, conversation_sync: bool) -> Vec<String> {
     capabilities::node_hello_capabilities(video, conversation_sync)
-}
-
-pub(crate) fn connect_node_ws(
-    cfg: &SyncPublisherConfig,
-    known: &str,
-    video_caps: device_video::VideoCapabilities,
-) -> PubResult<(SyncSocket, Welcome)> {
-    let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
-    let addrs = parsed.socket_addrs(|| Some(80))?;
-    let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
-    let stream = addrs.iter().fold(init, |acc, a| {
-        acc.or_else(|_| TcpStream::connect_timeout(a, cfg.hello_timeout))
-    })?;
-    ws_poll::configure_sync_tcp(&stream, cfg.hello_timeout);
-    let mut req = cfg.hub_url.as_str().into_client_request().map_err(Box::new)?;
-    set_ws_hdr(
-        &mut req,
-        "Authorization",
-        &format!("Bearer {}", cfg.bearer_token.as_str()),
-        true,
-    )?;
-
-    let (mut ws, _) =
-        ws_poll::handshake(req, stream, MAX_FRAME_BYTES).map_err(|e| SyncPublisherError::Handshake(e.to_string()))?;
-
-    let clean = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
-    let mut hello = Hello::default();
-    (hello.protocol_version, hello.role, hello.color_idx) = (PROTOCOL_VERSION, DeviceRole::Full as i32, cfg.color_idx);
-    (hello.device_id, hello.node_id, hello.known_store_id) = (cfg.device_id.clone(), cfg.node_id.clone(), known.into());
-    hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
-    hello.capabilities = node_hello_capabilities(video_caps, cfg.enable_conversation_sync);
-    (hello.client_software, hello.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
-    send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
-    let (welcome, _) = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
-
-    let (min_w, max_w) = (Duration::from_millis(50), Duration::from_secs(2));
-    let sock = ws.get_ref().tcp();
-    let _ = sock.set_read_timeout(Some(frame_pacing::publisher_read_poll(cfg.poll_interval)));
-    let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(min_w, max_w)));
-    Ok((ws, welcome))
-}
-
-type SubWsRes = PubResult<(SyncSocket, Welcome, Duration, Option<horizon_netsim::LinkProxy>)>;
-type OutTok = Option<Zeroizing<String>>;
-pub(crate) fn connect_sub_ws(
-    cfg: &mut SyncSubscriberConfig,
-    opts: subscriber::SubConnectOpts<'_>,
-    out: &mut OutTok,
-) -> SubWsRes {
-    let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
-    let (stream, sim_proxy) = subscriber::open_sub_tcp_stream(&parsed, cfg.hello_timeout, opts.simulated_link)?;
-    ws_poll::configure_sync_tcp(&stream, cfg.hello_timeout);
-    let mut req = cfg.hub_url.as_str().into_client_request().map_err(Box::new)?;
-    let clean = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
-    let eff_name = if clean.is_empty() { cfg.device_id.clone() } else { clean };
-    if let SyncSubscriberAuth::BearerToken(t) = &cfg.auth {
-        set_ws_hdr(&mut req, "Authorization", &format!("Bearer {}", t.as_str()), true)?;
-    } else if let SyncSubscriberAuth::PairingCode(code) = &cfg.auth {
-        set_ws_hdr(&mut req, "X-Horizon-Pairing-Code", code.trim_ascii(), true)?;
-        set_ws_hdr(&mut req, "X-Horizon-Device-Id", &cfg.device_id, false)?;
-        set_ws_hdr(&mut req, "X-Horizon-Device-Name", &eff_name, false)?;
-        let trimmed_node = cfg.node_id.trim();
-        if !trimmed_node.is_empty() {
-            set_ws_hdr(&mut req, "X-Horizon-Node-Id", trimmed_node, false)?;
-        }
-    }
-    let (mut ws, resp) = ws_poll::handshake(req, stream, MAX_FRAME_BYTES).map_err(|e| map_ws_handshake_error(*e))?;
-    let th = resp.headers().get("X-Horizon-Device-Token");
-    if let Some(raw_tok) = th.and_then(|v| v.to_str().ok()) {
-        validate_token_format(raw_tok)?;
-        let z = Zeroizing::new(raw_tok.to_string());
-        (cfg.auth, *out) = (SyncSubscriberAuth::BearerToken(z.clone()), Some(z));
-    }
-    if cfg.adopt_granted_role
-        && let Some(adopted) = resp
-            .headers()
-            .get(horizon_hub::DEVICE_ROLE_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_device_role_header)
-    {
-        cfg.role = adopted;
-    }
-    let mut h = Hello::default();
-    (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
-    (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, opts.known.into());
-    h.capabilities = capabilities::sub_hello_capabilities(opts.browser_video, cfg.enable_conversation_sync);
-    (h.client_software, h.client_version) = (cfg.client_software.clone(), cfg.client_version.clone());
-    (h.client_instance, h.connect_number) = (opts.client_instance.into(), opts.connect_number);
-    send_payload(&mut ws, EnvelopePayload::Hello(h))?;
-    let (welcome, welcome_after) = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
-    let (ms, sock) = (Duration::from_millis, ws.get_ref().tcp());
-    let _ = sock.set_read_timeout(Some(cfg.poll_interval.clamp(ms(5), ms(25))));
-    let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(ms(50), ms(2_000))));
-    Ok((ws, welcome, welcome_after, sim_proxy))
-}
-
-fn set_ws_hdr(req: &mut tungstenite::http::Request<()>, k: &'static str, v: &str, sec: bool) -> PubResult<()> {
-    let mut hdr = HeaderValue::from_str(v).map_err(|_| SyncPublisherError::Handshake("invalid auth".into()))?;
-    hdr.set_sensitive(sec);
-    req.headers_mut().insert(k, hdr);
-    Ok(())
-}
-
-fn map_ws_handshake_error(err: ws_poll::HandshakeError) -> SyncPublisherError {
-    match err {
-        tungstenite::HandshakeError::Failure(WsErr::Http(resp)) => SyncPublisherError::HttpRejected {
-            status: resp.status().as_u16(),
-            message: resp.status().canonical_reason().unwrap_or("rejected").to_string(),
-        },
-        tungstenite::HandshakeError::Failure(WsErr::Io(io)) => SyncPublisherError::Io(io),
-        tungstenite::HandshakeError::Failure(other) => SyncPublisherError::WebSocket(Box::new(other)),
-        // The socket blocks, so only its time limit interrupts the handshake.
-        tungstenite::HandshakeError::Interrupted(_) => {
-            SyncPublisherError::Handshake("websocket handshake timed out".into())
-        }
-    }
-}
-
-fn await_welcome(ws: &mut SyncSocket, timeout: Duration, role: DeviceRole) -> PubResult<(Welcome, Duration)> {
-    let asked_at = Instant::now();
-    while asked_at.elapsed() < timeout {
-        match ws.read() {
-            Ok(Message::Binary(bytes)) => match decode_and_sanitize_envelope(&bytes)?.payload {
-                Some(EnvelopePayload::Welcome(w)) => {
-                    let ok = w.protocol_version == PROTOCOL_VERSION && w.role == role as i32;
-                    return ok
-                        .then_some((w, asked_at.elapsed()))
-                        .ok_or_else(|| SyncPublisherError::Handshake("incompatible Welcome".into()));
-                }
-                Some(EnvelopePayload::Error(e)) => {
-                    return Err(SyncPublisherError::Handshake(format!("{}: {}", e.code, e.message)));
-                }
-                _ => {}
-            },
-            Ok(Message::Ping(_)) => _ = ws.flush(),
-            Ok(Message::Close(_)) => return Err(SyncPublisherError::Handshake("hub closed before Welcome".into())),
-            Ok(_) => {}
-            Err(WsErr::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(err) => return Err(SyncPublisherError::WebSocket(Box::new(err))),
-        }
-    }
-    Err(SyncPublisherError::Handshake("timed out waiting for Welcome".into()))
-}
-
-pub(crate) fn next_backoff_delay(cur: &mut Duration, min: Duration, max: Duration, rng: &mut u64) -> Duration {
-    let base_ms = u64::try_from(cur.as_millis()).unwrap_or(u64::MAX).max(1);
-    *cur = cur.saturating_mul(2).min(max);
-    *rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let z = (*rng ^ (*rng >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    let j = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    Duration::from_millis(base_ms.saturating_mul(850 + ((j ^ (j >> 31)) % 301)) / 1_000).clamp(min, max)
-}
-
-fn parse_device_role_header(raw: &str) -> Option<DeviceRole> {
-    match raw.trim() {
-        "view_and_approve" => Some(DeviceRole::ViewAndApprove),
-        "full" => Some(DeviceRole::Full),
-        _ => None,
-    }
 }
 
 fn expired_board_action_status(device_id: String, input_seq: u64) -> InputStatus {
@@ -999,6 +837,7 @@ fn expired_board_action_status(device_id: String, input_seq: u64) -> InputStatus
 
 #[cfg(test)]
 mod tests {
+    use super::ws_poll::parse_device_role_header;
     use super::*;
 
     impl SyncPublisher {

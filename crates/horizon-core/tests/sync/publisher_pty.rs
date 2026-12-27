@@ -100,7 +100,14 @@ pub(crate) fn recv_until(
                 let payload = decode_and_sanitize_envelope(&bytes).expect("decode").payload?;
                 if let EnvelopePayload::Ping(p) = &payload {
                     let (seq, sent_at_ms) = (p.seq, p.sent_at_ms);
-                    send_env(ws, EnvelopePayload::Pong(Pong { seq, sent_at_ms }));
+                    send_env(
+                        ws,
+                        EnvelopePayload::Pong(Pong {
+                            seq,
+                            sent_at_ms,
+                            node_health: Vec::new(),
+                        }),
+                    );
                 }
                 if pred(&payload) {
                     return Some(payload);

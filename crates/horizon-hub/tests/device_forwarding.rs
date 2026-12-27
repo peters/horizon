@@ -124,7 +124,14 @@ fn connect_client(addr: SocketAddr, token: &str, hello: Hello) -> (ClientWs, Vec
 }
 
 fn ping_pong_barrier(ws: &mut ClientWs, seq: u64) {
-    send_payload(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: 0 }));
+    send_payload(
+        ws,
+        EnvelopePayload::Ping(Ping {
+            seq,
+            sent_at_ms: 0,
+            node_health: None,
+        }),
+    );
     assert!(
         recv_until(ws, Duration::from_secs(10), |p| {
             matches!(p, EnvelopePayload::Pong(pong) if pong.seq == seq)
@@ -152,6 +159,7 @@ where
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     );
                     continue;
@@ -214,6 +222,7 @@ fn device_publish(node_id: &str, panels: Vec<PanelSummary>) -> NodePublish {
         machines: Vec::new(),
         agent_models: Vec::new(),
         pending_restart: None,
+        health: None,
     }
 }
 

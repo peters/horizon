@@ -40,6 +40,7 @@ mirror reducers. The files live in
 `crates/horizon-sync-protocol/src/browser.rs`,
 `crates/horizon-sync-protocol/src/client_info.rs`,
 `crates/horizon-sync-protocol/src/device.rs`,
+`crates/horizon-sync-protocol/src/home_health.rs`,
 `crates/horizon-sync-protocol/src/network_share.rs`,
 `crates/horizon-sync-protocol/src/pairing_code.rs`,
 `crates/horizon-sync-protocol/src/panel_file.rs`,
@@ -490,6 +491,27 @@ with `MAX_RESTART_REASON_CHARS` (`200`), so it is one line without control
 characters. The hub sanitizes the value again before it stores it. These
 fields are display text only: an away device never acts on them, and a wrong
 deadline only changes the text that it shows.
+
+## Home health of a node (`SYNC-208`)
+
+`HomeHealth` and `NodeHealth` carry host resource numbers only across additive
+fields `Ping.node_health` (`3`), `Pong.node_health` (`3`),
+`NodeSummary.health` (`7`), and `NodePublish.health` (`8`). They carry no
+path, host name, process name, command line or secret. They add no
+`SyncEnvelope` tag and no capability token.
+
+`sanitize_home_health` drops an all-zero snapshot when `memory_total_bytes`,
+`disk_total_bytes`, `cpu_cores`, and `uptime_secs` are all `0`. It clamps
+`cpu_percent` to `0..=100`, `cpu_cores` to `0..=MAX_HOME_CPU_CORES` (`4_096`),
+and `load_avg_1m_x100` to `0..=MAX_HOME_LOAD_AVG_X100` (`1_000_000`). It clamps
+`memory_used_bytes` to `memory_total_bytes`, `disk_avail_bytes` to
+`disk_total_bytes`, and `sampled_at_ms` with `clamp_machine_timestamp_ms`.
+
+`sanitize_board_summary` clears `NodeSummary.health` whenever `node.online` is
+`false`. `sanitize_pong_node_health` drops invalid `node_id` values and empty
+snapshots and still accepts the `Pong`. It deduplicates entries by `node_id`
+and keeps at most `MAX_SYNC_NODES` (`32`) entries. Older peers ignore the
+additive fields, and the numbers give no authority.
 
 ## Panel file transfer
 

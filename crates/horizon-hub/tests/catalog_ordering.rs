@@ -45,6 +45,7 @@ fn recv_until(
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     );
                 }
@@ -171,6 +172,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
         machines: Vec::new(),
         agent_models: Vec::new(),
         pending_restart: None,
+        health: None,
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish1));
 
@@ -208,6 +210,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
         machines: Vec::new(),
         agent_models: Vec::new(),
         pending_restart: None,
+        health: None,
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish2));
 

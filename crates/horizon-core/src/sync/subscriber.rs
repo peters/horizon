@@ -14,6 +14,8 @@ use self::input_receipt::enqueue_mem_raw_chunks;
 pub use self::input_receipt::{SyncInputDelivery, SyncInputDispatch, SyncInputReceipt};
 mod message_submit;
 pub use self::message_submit::SyncSubmitResult;
+mod node_health;
+pub use self::node_health::HomeHealthWake;
 mod offline_history;
 mod panel_files;
 mod question_answer;
@@ -117,6 +119,7 @@ struct SubscriberMem {
     settings: home_settings::Client,
     repo_clone: repo_clone::RepoCloneSubState,
     conversation: conversation::ConversationSubState,
+    node_health: node_health::NodeHealthSubState,
     hub_device_frames: bool,
     hub_panel_restart: bool,
     message_submit: message_submit::MessageSubmitState,
@@ -299,7 +302,7 @@ impl SyncSubscriber {
     pub fn board_summary(&self) -> Option<BoardSummary> {
         let st = self.0.lock();
         let mut b = st.core.3.clone()?;
-        let _ = (!st.core.0).then(|| b.nodes.iter_mut().for_each(|n| n.online = false));
+        st.node_health.apply_to_board(&mut b, st.core.0);
         Some(b)
     }
 
@@ -956,14 +959,18 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         }
         st.browser_mirrors.retain(|_, hs| !hs.is_empty());
         let dev_updates = collect_device_meta_updates(&mut st.device_mirrors, summary);
+        let health_wakes = st.node_health.apply_live_board(summary);
+        let stripped = node_health::strip_board_health(summary);
         st.note_live_board();
-        st.conversation.retain_live_held(summary);
-        st.core.3 = Some(summary.clone());
-        dev_updates
+        st.conversation.retain_live_held(&stripped);
+        st.core.3 = Some(stripped.clone());
+        (dev_updates, stripped, health_wakes)
     };
+    let (device_meta_updates, stripped, health_wakes) = device_meta_updates;
     let _ = cache
-        .save_board_summary(summary, &gone)
+        .save_board_summary(&stripped, &gone)
         .inspect_err(|e| tracing::warn!("{e}"));
+    node_health::fire_health_wakes(health_wakes);
     for (h, ex, hist) in mirror_updates {
         if let Some((ep, lines, lim)) = hist {
             h.set_remote_history(ep, lines, lim);

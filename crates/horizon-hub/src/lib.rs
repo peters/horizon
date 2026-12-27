@@ -20,6 +20,7 @@ mod folder_list;
 mod frame_relay;
 mod home_settings;
 mod network_share;
+mod node_health;
 mod panel_file;
 mod probe;
 mod push_target;

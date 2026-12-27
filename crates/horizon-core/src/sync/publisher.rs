@@ -41,6 +41,7 @@ use super::device_video::VideoCapabilities;
 use super::device_video::budget::EncodeBudgetController;
 use super::folder_list::FolderListNodeService;
 use super::frame_pacing::earliest_wait;
+use super::home_health::HomeHealthSampler;
 use super::output_coalesce::OutputCoalescer;
 use super::panel_file::PanelFileNodeService;
 use super::pull_requests_node::PullRequestsNodeService;
@@ -118,6 +119,7 @@ struct PublisherRuntime {
     folder_lists: FolderListNodeService,
     repo_clones: RepoCloneNodeService,
     pull_requests: PullRequestsNodeService,
+    health_sampler: Option<HomeHealthSampler>,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
     in_flight_board_actions: HashMap<(String, u64), Option<&'static str>>,
@@ -298,10 +300,13 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
     };
     #[cfg(not(test))]
     let browser_exporter = BrowserFrameExporter::new(cfg.device_mirror, Arc::clone(&slot.device_video_library));
+    let mut health_sampler = HomeHealthSampler::new(cfg.horizon_root.clone());
+    health_sampler.sample_if_due(&slot.home_health, Instant::now(), now_ms());
     let mut rt = PublisherRuntime {
         encode_budget: EncodeBudgetController::new(cfg.device_mirror.encode_budget_percent),
         browser_exporter,
         device_exporter: DeviceFrameExporter::new(cfg.device_mirror, Arc::clone(&slot.device_video_library)),
+        health_sampler: Some(health_sampler),
         ..PublisherRuntime::default()
     };
     if let Some(policy) = &cfg.panel_file_policy {
@@ -366,13 +371,21 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
 fn wait_offline_backoff(slot: &PublisherSlot, step: Duration, rt: &mut PublisherRuntime, total: Duration) {
     let deadline = Instant::now() + total;
     while Instant::now() < deadline && !slot.is_stopped() {
+        let now = Instant::now();
+        if let Some(sampler) = &mut rt.health_sampler {
+            sampler.sample_if_due(&slot.home_health, now, now_ms());
+        }
         // The hub sends an input without a result again after the reconnect, and the kept result answers it.
-        rt.finish_due_enters(Instant::now(), slot);
+        rt.finish_due_enters(now, slot);
         rt.held_inputs.settle_holds(&slot.home_input_holds, Instant::now());
         let cat = slot.catalog_lock().clone();
         rt.refresh_offline_grids(cat.as_ref());
         session::poll_offline_repo_clones(rt, slot);
-        let wait = step.min(deadline.saturating_duration_since(Instant::now()));
+        let after = Instant::now();
+        let mut wait = step.min(deadline.saturating_duration_since(after));
+        if let Some(health_wait) = rt.health_sampler.as_ref().and_then(|s| s.next_wait(after)) {
+            wait = wait.min(health_wait);
+        }
         let guard = slot.catalog_lock();
         if !slot.is_stopped() {
             let _ = slot.condvar.wait_timeout(guard, wait);
@@ -427,6 +440,7 @@ impl SessionCtx<'_> {
             (msg.workspaces, msg.panels, msg.machines) = (workspaces, panel_summaries, machines);
             msg.agent_models = models.catalogs.to_vec();
             msg.pending_restart.clone_from(&cat.pending_restart);
+            msg.health = self.slot.home_health.snapshot();
             for catalog in &mut msg.agent_models {
                 catalog.node_id.clone_from(&self.cfg.node_id);
             }
@@ -509,78 +523,7 @@ impl SessionCtx<'_> {
                     let Ok(env) = decode_and_sanitize_envelope(&bytes) else {
                         return (false, false);
                     };
-                    let ok = match env.payload {
-                        Some(EnvelopePayload::Ping(p)) => {
-                            let (seq, sent_at_ms) = (p.seq, p.sent_at_ms);
-                            send_payload(self.ws, EnvelopePayload::Pong(Pong { seq, sent_at_ms })).is_ok()
-                        }
-                        Some(EnvelopePayload::BoardSummary(b)) => {
-                            for p in b.panels.into_iter().filter(|p| p.node_id == self.cfg.node_id) {
-                                self.rt.rebase_track_above(&p.panel_id, p.epoch);
-                            }
-                            if self.rt.last_sig.is_some() {
-                                self.rt.catalog_rev.get_or_insert(1);
-                            }
-                            self.rt.initial_synced = true;
-                            true
-                        }
-                        Some(EnvelopePayload::PanelSyncRequest(req)) => {
-                            self.rt.apply_hub_cursors(&self.cfg.node_id, req.cursors);
-                            self.rt.initial_synced = true;
-                            true
-                        }
-                        Some(EnvelopePayload::BrowserWatchDemand(demand)) => {
-                            if demand.node_id == self.cfg.node_id {
-                                self.rt
-                                    .browser_exporter
-                                    .apply_demand(demand, &mut self.rt.encode_budget);
-                            }
-                            true
-                        }
-                        Some(EnvelopePayload::DeviceWatchDemand(demand)) => {
-                            if demand.node_id == self.cfg.node_id {
-                                self.rt.device_exporter.apply_demand(demand, &mut self.rt.encode_budget);
-                            }
-                            true
-                        }
-                        Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
-                        Some(EnvelopePayload::PanelFileRequest(req)) => {
-                            session::handle_panel_file_request(self, req, false)
-                        }
-                        Some(EnvelopePayload::PanelFilePreview(req)) => {
-                            session::handle_panel_file_request(self, req, true)
-                        }
-                        Some(EnvelopePayload::PanelFileUpload(chunk)) => self.handle_panel_upload(&chunk),
-                        Some(EnvelopePayload::PanelFileDiscard(req)) => self.handle_panel_discard(&req),
-                        Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
-                        Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
-                        Some(EnvelopePayload::RepoSearchRequest(req)) => session::handle_repo_search(self, req),
-                        Some(EnvelopePayload::RepoCloneProbeRequest(req)) => session::handle_repo_probe(self, req),
-                        Some(EnvelopePayload::RepoCloneStart(req)) => session::handle_repo_start(self, req),
-                        Some(EnvelopePayload::RepoCloneCancel(req)) => session::handle_repo_cancel(self, &req),
-                        Some(
-                            payload @ (EnvelopePayload::ConversationSubscribe(_)
-                            | EnvelopePayload::ConversationUnsubscribe(_)
-                            | EnvelopePayload::ConversationResync(_)
-                            | EnvelopePayload::ConversationPictureRequest(_)
-                            | EnvelopePayload::ConversationPictureCancel(_)
-                            | EnvelopePayload::ConversationFileRequest(_)
-                            | EnvelopePayload::ConversationFileChunkAck(_)
-                            | EnvelopePayload::ConversationFileCancel(_)
-                            | EnvelopePayload::ConversationHistoryRequest(_)),
-                        ) => session::handle_conversation_inbound(self, &payload),
-                        Some(EnvelopePayload::Error(err)) => {
-                            let is_mismatch = err.code == "identity_mismatch";
-                            self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
-                            if self.cfg.stop_on_identity_mismatch && is_mismatch {
-                                self.slot.stop.store(true, std::sync::atomic::Ordering::Release);
-                            }
-                            !err.fatal
-                        }
-                        Some(payload) => session::handle_pull_requests(self, payload),
-                        None => true,
-                    };
-                    if !ok {
+                    if !self.handle_inbound_payload(env.payload) {
                         return (false, false);
                     }
                 }
@@ -601,6 +544,80 @@ impl SessionCtx<'_> {
             }
         }
         (true, false)
+    }
+
+    fn handle_inbound_payload(&mut self, payload: Option<EnvelopePayload>) -> bool {
+        match payload {
+            Some(EnvelopePayload::Ping(p)) => {
+                let pong = Pong {
+                    seq: p.seq,
+                    sent_at_ms: p.sent_at_ms,
+                    node_health: Vec::new(),
+                };
+                send_payload(self.ws, EnvelopePayload::Pong(pong)).is_ok()
+            }
+            Some(EnvelopePayload::BoardSummary(b)) => {
+                for p in b.panels.into_iter().filter(|p| p.node_id == self.cfg.node_id) {
+                    self.rt.rebase_track_above(&p.panel_id, p.epoch);
+                }
+                if self.rt.last_sig.is_some() {
+                    self.rt.catalog_rev.get_or_insert(1);
+                }
+                self.rt.initial_synced = true;
+                true
+            }
+            Some(EnvelopePayload::PanelSyncRequest(req)) => {
+                self.rt.apply_hub_cursors(&self.cfg.node_id, req.cursors);
+                self.rt.initial_synced = true;
+                true
+            }
+            Some(EnvelopePayload::BrowserWatchDemand(demand)) => {
+                if demand.node_id == self.cfg.node_id {
+                    self.rt
+                        .browser_exporter
+                        .apply_demand(demand, &mut self.rt.encode_budget);
+                }
+                true
+            }
+            Some(EnvelopePayload::DeviceWatchDemand(demand)) => {
+                if demand.node_id == self.cfg.node_id {
+                    self.rt.device_exporter.apply_demand(demand, &mut self.rt.encode_budget);
+                }
+                true
+            }
+            Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
+            Some(EnvelopePayload::PanelFileRequest(req)) => session::handle_panel_file_request(self, req, false),
+            Some(EnvelopePayload::PanelFilePreview(req)) => session::handle_panel_file_request(self, req, true),
+            Some(EnvelopePayload::PanelFileUpload(chunk)) => self.handle_panel_upload(&chunk),
+            Some(EnvelopePayload::PanelFileDiscard(req)) => self.handle_panel_discard(&req),
+            Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
+            Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
+            Some(EnvelopePayload::RepoSearchRequest(req)) => session::handle_repo_search(self, req),
+            Some(EnvelopePayload::RepoCloneProbeRequest(req)) => session::handle_repo_probe(self, req),
+            Some(EnvelopePayload::RepoCloneStart(req)) => session::handle_repo_start(self, req),
+            Some(EnvelopePayload::RepoCloneCancel(req)) => session::handle_repo_cancel(self, &req),
+            Some(
+                payload @ (EnvelopePayload::ConversationSubscribe(_)
+                | EnvelopePayload::ConversationUnsubscribe(_)
+                | EnvelopePayload::ConversationResync(_)
+                | EnvelopePayload::ConversationPictureRequest(_)
+                | EnvelopePayload::ConversationPictureCancel(_)
+                | EnvelopePayload::ConversationFileRequest(_)
+                | EnvelopePayload::ConversationFileChunkAck(_)
+                | EnvelopePayload::ConversationFileCancel(_)
+                | EnvelopePayload::ConversationHistoryRequest(_)),
+            ) => session::handle_conversation_inbound(self, &payload),
+            Some(EnvelopePayload::Error(err)) => {
+                let is_mismatch = err.code == "identity_mismatch";
+                self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
+                if self.cfg.stop_on_identity_mismatch && is_mismatch {
+                    self.slot.stop.store(true, std::sync::atomic::Ordering::Release);
+                }
+                !err.fatal
+            }
+            Some(payload) => session::handle_pull_requests(self, payload),
+            None => true,
+        }
     }
 
     fn flush_board_action_results(&mut self) -> bool {

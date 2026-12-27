@@ -84,6 +84,7 @@ fn confirm(ws: &mut Ws, ping: Ping) {
         EnvelopePayload::Pong(Pong {
             seq: ping.seq,
             sent_at_ms: ping.sent_at_ms,
+            node_health: Vec::new(),
         }),
     );
 }

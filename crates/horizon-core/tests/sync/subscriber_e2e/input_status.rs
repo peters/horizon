@@ -321,7 +321,11 @@ fn sync_old_hub_watermark_without_reconciliation_keeps_the_acknowledged_slot() {
     let mut ws = tungstenite::accept(listener.accept().expect("subscriber connection").0).expect("upgrade");
     ws.get_ref().set_read_timeout(Some(ms(40))).expect("timeout");
     assert!(matches!(ws.read().expect("Hello"), Message::Binary(_)));
-    let ping = Ping { seq: 7, sent_at_ms: 43 };
+    let ping = Ping {
+        seq: 7,
+        sent_at_ms: 43,
+        node_health: None,
+    };
     for payload in [
         EnvelopePayload::Welcome(Welcome {
             protocol_version: PROTOCOL_VERSION,

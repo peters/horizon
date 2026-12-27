@@ -126,6 +126,7 @@ fn recv_until(
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     );
                 }
@@ -230,6 +231,7 @@ fn sync_device_self_revoke_allows_both_roles_keeps_sibling_and_allows_repair() {
         EnvelopePayload::Ping(Ping {
             seq: 99,
             sent_at_ms: unix_now_ms(),
+            node_health: None,
         })
     ));
     let pong = recv_until(
@@ -260,6 +262,7 @@ fn sync_device_self_revoke_allows_both_roles_keeps_sibling_and_allows_repair() {
         EnvelopePayload::Ping(Ping {
             seq: 100,
             sent_at_ms: unix_now_ms(),
+            node_health: None,
         })
     ));
     assert!(
@@ -420,6 +423,7 @@ fn sync_device_self_revoke_result_from_client_changes_nothing_and_closes() {
         EnvelopePayload::Ping(Ping {
             seq: 101,
             sent_at_ms: unix_now_ms(),
+            node_health: None,
         })
     ));
     assert!(

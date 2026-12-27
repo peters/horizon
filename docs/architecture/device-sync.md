@@ -4240,6 +4240,72 @@ These alternatives were examined:
 - *Join tool runs that are neighbours, without a number.* Two different runs can be
   neighbours, for example after 256 calls, and a picture can be between two pieces.
 
+### 53. Home health publication and RAM-only hub relay (`SYNC-208`)
+
+Agents, builds and browser sessions run on the home workstation. High CPU load,
+full physical memory or low disk space on the home filesystem slows or fails
+commands while an away device sees only slow output. A collector that scanned
+every process ID or wrote periodic rows to SQLite would add steady CPU and disk
+load of its own.
+
+**Decision.** A home samples host-wide resource numbers every 5 seconds on
+`horizon-sync-pub` and publishes them in additive protobuf v2 submessages. The
+hub and away devices keep home health in memory only.
+
+- **Additive wire fields with no capability slot.** `HomeHealth` carries
+  numeric fields only (`cpu_percent`, `cpu_cores`, `load_avg_1m_x100`,
+  `memory_used_bytes`, `memory_total_bytes`, `disk_avail_bytes`,
+  `disk_total_bytes`, `uptime_secs`, `sampled_at_ms`). It carries no paths,
+  host names, process names or secrets. `NodeHealth` pairs `node_id` with
+  `HomeHealth`. `Ping.node_health` (`3`), `Pong.node_health` (`3`),
+  `NodeSummary.health` (`7`) and `NodePublish.health` (`8`) are additive under
+  `PROTOCOL_VERSION` (`2`). They add no `SyncEnvelope` tag and take no `Hello`
+  or `Welcome` capability slot (`MAX_CAPABILITIES = 32` is unchanged).
+- **Protocol bounds and empty-snapshot removal.** `sanitize_home_health` drops
+  an all-zero snapshot when `memory_total_bytes`, `disk_total_bytes`,
+  `cpu_cores`, and `uptime_secs` are all `0`. It clamps `cpu_percent` to
+  `0..=100`, `cpu_cores` to `0..=MAX_HOME_CPU_CORES` (`4_096`), and
+  `load_avg_1m_x100` to `0..=MAX_HOME_LOAD_AVG_X100` (`1_000_000`). It clamps
+  `memory_used_bytes` to `memory_total_bytes`, `disk_avail_bytes` to
+  `disk_total_bytes`, and `sampled_at_ms` with `clamp_machine_timestamp_ms`.
+  `BoardSummary` clears `NodeSummary.health` when `!online`. `Pong.node_health`
+  drops invalid node IDs and empty snapshots, deduplicates by `node_id`, and
+  keeps at most `MAX_SYNC_NODES` (`32`) entries.
+- **Hub RAM-only relay and sender ownership.** `HubState` holds
+  `node_health: HashMap<String, HomeHealth>` in RAM (`<= MAX_SYNC_NODES`) with
+  zero SQLite schema changes and zero SQLite health writes. Only the active
+  authenticated node session (`owned == Some(nid)`) updates `st.node_health`
+  through `NodePublish.health` (and sends one `BoardSummary` when a node
+  session publishes its first health snapshot even if the persisted catalog did
+  not change) and `Ping.node_health`. The hub ignores `Ping.node_health` from an
+  away subscriber (`owned.is_none()`). The hub sets `NodeSummary.health` on
+  `BoardSummary` for online nodes only and sets sorted `Pong.node_health` only
+  on `Pong` replies to away subscribers (`Full` and `ViewAndApprove`). Node
+  `Pong` replies keep `Pong.node_health` empty, and `end_node_work`, takeover,
+  and revocation remove `nid` at once.
+- **Zero-PID host sampler on the publisher thread.** `HomeHealthSampler` runs
+  on `horizon-sync-pub` at startup, after one CPU warm-up step, and every
+  `HOME_HEALTH_SAMPLE_INTERVAL` (`5` s) while online and during offline
+  backoff. It spawns zero threads and never calls `sysinfo::System::new_all` or
+  `refresh_all`. It reads host CPU, memory, load average, uptime, active finite
+  Linux `cgroup_limits` when lower than host memory, and `rustix::fs::statvfs`
+  on the Horizon home folder. It stores the latest snapshot in `HomeHealthSlot`
+  (`SyncPublisher::home_health`, `SyncHomeService::home_health`). Outgoing
+  `NodePublish.health` and `Ping.node_health` carry that snapshot, while
+  `PublishSignature` omits `health`.
+- **Shared severity evaluation and away cache isolation.**
+  `evaluate_home_health` classifies CPU, memory and disk pressure into
+  `HomeHealthLevel` (`Healthy`, `Busy`, `Overloaded`), a short badge (`<= 14`
+  characters) and a headline. `SyncSubscriber` keeps live health in
+  `SubscriberMem`, clears `node.health` on the copy saved to
+  `SyncSubscriberCache` SQLite, and clears live health on disconnect or store
+  change. Its level-change wake fires only when the evaluated level or badge
+  changes unless a live health listener is set.
+
+**Limits.** Home health values are display hints only and never control access,
+quotas or billing. An older home or an older separate hub omits the additive
+fields, and away devices then report `None` with no error.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -5500,6 +5566,46 @@ Sway session. It uses a private home and a loopback hub. A device with
 **Full access** must receive a 640 × 360 JPEG from a 1920 × 1080 output.
 The mirror must refuse **Interact**. After a stop, the saved board must
 contain only the original command panel.
+
+### Home health telemetry and RAM-only relay (`SYNC-208`)
+
+Run `cargo nextest run -p horizon-sync-protocol --test home_health_v2`,
+`cargo nextest run -p horizon-hub --test home_health_relay`, and
+`cargo nextest run -p horizon-core --lib home_health node_health`, and follow
+[the home health procedure](../testing/procedures/sync-home-health.md)
+(`HHEALTH-01`, `HHEALTH-02`).
+
+- Normal cases:
+  `home_health_roundtrips_across_ping_pong_node_publish_and_board_summary`
+  checks additive wire roundtrip across `Ping`, `Pong`, `NodePublish`, and
+  `BoardSummary`.
+  `hub_relays_home_health_in_ram_only_blocks_away_spoofing_and_clears_on_disconnect`
+  checks initial `BoardSummary` and `Pong` delivery to `Full` and
+  `ViewAndApprove` away devices with zero SQLite health writes.
+  `evaluate_home_health_healthy_baseline`,
+  `formatting_helpers_produce_clean_deterministic_strings`,
+  `real_home_health_sampler_reports_live_host_memory_disk_and_cores`, and
+  `end_to_end_home_service_publishes_and_subscriber_receives_and_clears_live_health`
+  check live host reads, threshold rules, format helpers, and end-to-end
+  `SyncHomeService` to `SyncSubscriber` delivery.
+- Boundary and failure cases:
+  `sanitize_home_health_clamps_bounds_future_timestamps_and_drops_empty_snapshots`,
+  `pong_node_health_drops_invalid_ids_deduplicates_and_caps_at_max_sync_nodes`,
+  and `additive_health_fields_are_backward_and_forward_compatible_with_legacy_peers`
+  check metric and timestamp bounds, empty-snapshot and offline-node clearing,
+  32-node `Pong` caps, and legacy peer compatibility.
+  `sync_longest_welcome_stays_within_the_capability_limit` checks that
+  `MAX_CAPABILITIES` headroom stays unchanged.
+  `evaluate_home_health_cpu_thresholds_and_load_average_rules`,
+  `evaluate_home_health_memory_thresholds_and_precedence`,
+  `evaluate_home_health_disk_thresholds_and_precedence`,
+  `cgroup_memory_and_float_clamping_handle_edge_values`,
+  `unchanged_catalog_republish_after_reconnect_broadcasts_initial_node_health`,
+  `pong_ignores_unknown_nodes_and_never_exceeds_max_sync_nodes`, and
+  `level_wake_ignores_steady_healthy_ticks_and_fires_on_transitions_while_sqlite_strips_health`
+  check overload precedence, spoof refusal, reconnect initial broadcast,
+  subscriber node-count bounds, disconnect clearing, SQLite cache clearing, and
+  zero idle wakeups on steady `Healthy` heartbeats.
 
 ### Device relay wakeups, shared framebuffer dims, JPEG pacing, and VNC input translation
 

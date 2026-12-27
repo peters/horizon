@@ -924,6 +924,7 @@ mod tests {
                 online: true,
                 last_seen_ms: 1,
                 pending_restart: None,
+                health: None,
             }],
             workspaces: Vec::new(),
             panels: Vec::new(),

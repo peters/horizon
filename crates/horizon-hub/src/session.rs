@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use horizon_sync_protocol::{
     BoardSummary, CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole, EnvelopePayload, Hello, InputAck, PROTOCOL_VERSION,
-    PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncRequest, Pong, ScreenSnapshot, SyncEnvelope, Welcome,
+    PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncRequest, ScreenSnapshot, SyncEnvelope, Welcome,
     decode_and_sanitize_envelope,
 };
 
@@ -322,6 +322,7 @@ fn take_over_node(st: &mut HubState, node_id: &str, conn_id: u64) -> bool {
     let Some(prev_id) = st.active_node_conn.insert(node_id.to_owned(), conn_id) else {
         return false;
     };
+    crate::node_health::on_node_disconnect(st, node_id);
     if let Some(prev) = st.sessions.get(&prev_id) {
         prev.disconnect.store(true, Ordering::Release);
         prev.wake();
@@ -454,12 +455,7 @@ fn dispatch_payload(
 ) -> bool {
     match payload {
         EnvelopePayload::Ping(p) => {
-            if let Some(s) = st.sessions.get_mut(&cid) {
-                s.push_control(EnvelopePayload::Pong(Pong {
-                    seq: p.seq,
-                    sent_at_ms: p.sent_at_ms,
-                }));
-            }
+            crate::node_health::handle_ping(st, cid, owned, p);
         }
         EnvelopePayload::Pong(pong) => {
             if let Some(slot) = st.sessions.get_mut(&cid) {
@@ -470,8 +466,11 @@ fn dispatch_payload(
             let Ok(changed) = st.store.apply_node_publish(&m, now_ms) else {
                 return false;
             };
+            let first_health = crate::node_health::record_node_publish_health(st, cid, &m.node_id, m.health);
             if changed {
                 refresh_panel_heads(st);
+            }
+            if changed || first_health {
                 broadcast_board_summary(st);
             }
         }
@@ -642,6 +641,7 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
 
 /// Ends all work of the hub that waits for a connection of the node.
 fn end_node_work(st: &mut HubState, node_id: &str) {
+    crate::node_health::on_node_disconnect(st, node_id);
     on_node_disconnect(st, node_id);
     on_node_device_disconnect(st, node_id);
     on_panel_file_node_disconnect(st, node_id);

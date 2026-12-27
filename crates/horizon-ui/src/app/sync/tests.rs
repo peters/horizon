@@ -46,6 +46,7 @@ fn mk_node(id: &str, name: &str, online: bool) -> SyncNodeSummary {
         online,
         last_seen_ms: 1_000,
         pending_restart: None,
+        health: None,
     }
 }
 
