@@ -125,6 +125,7 @@ pub struct SyncTerminalHandle {
     shutdown_complete: Arc<AtomicBool>,
     starting_placeholder: bool,
     replay_start: super::ReplayStart,
+    clear_mark: super::ClearMark,
     work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
     scrollback_limit: usize,
     input_observer: Option<SyncInputObserver>,
@@ -230,7 +231,9 @@ impl SyncTerminalHandle {
         tracker: &mut crate::ConversationScrollTracker,
     ) -> crate::GridSnapshot {
         let term = self.term.lock();
-        crate::extract_grid_snapshot_from_term(&term, tracker).with_replay_start(self.replay_start)
+        crate::extract_grid_snapshot_from_term(&term, tracker)
+            .with_replay_start(self.replay_start)
+            .with_clear_mark(&self.clear_mark)
     }
 
     /// See [`crate::ConversationScrollTracker::matches_terminal`].
@@ -245,6 +248,7 @@ impl SyncTerminalHandle {
         let term = self.term.lock();
         crate::panel::conversation::paging::copy::copy_older_history_page_from_term(&term, params)
             .with_replay_start(self.replay_start)
+            .with_clear_mark(&self.clear_mark)
     }
 
     /// Return whether `needle` occurs as a whole path token in this terminal's retained scrollback or
@@ -365,6 +369,7 @@ impl Terminal {
             shutdown_complete: Arc::clone(&self.shutdown_complete),
             starting_placeholder: self.is_starting_placeholder(),
             replay_start: self.replay_start,
+            clear_mark: self.clear_mark.clone(),
             work_owner: self.work_owner.clone(),
             scrollback_limit: self.scrollback_limit,
             input_observer: None,

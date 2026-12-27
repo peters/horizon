@@ -18,7 +18,7 @@ use super::super::extract::{
 };
 use super::super::grid_copy::{FlatRowBuffer, GridRowReader, row_is_wrapped, trimmed_row_end};
 use super::super::scroll_tracker::row_content_hash;
-use crate::terminal::{ReplayStart, Terminal, row_ptr_token};
+use crate::terminal::{ClearMark, ReplayStart, Terminal, row_ptr_token};
 
 /// Parameters supplied by [`super::super::ConversationSource`] for copying one
 /// bounded older scrollback page under the terminal lock.
@@ -44,6 +44,7 @@ pub(crate) struct OlderPageRawCopy {
     pub(crate) live_min_surviving_hrow: u64,
     pub(crate) live_total_hist_pushed: u64,
     replay_start: ReplayStart,
+    clear_mark: Option<ClearMark>,
     pub(in crate::panel::conversation) rows_rev: FlatRowBuffer,
 }
 
@@ -78,6 +79,9 @@ impl OlderPageRawCopy {
         let effective_start_hrow = self.start_hrow.saturating_add(drop_count as u64);
         let (mut lines, hrows) = convert_history_rows_to_lines(&rows[drop_count..], effective_start_hrow);
         mark_replay_fragment(&mut lines, self.replay_start);
+        if let Some(mark) = &self.clear_mark {
+            mark.mark_lines(&mut lines);
+        }
         (lines, hrows, self.end_hrow)
     }
 }
@@ -105,6 +109,14 @@ impl OlderPageCopyResult {
     }
 
     #[must_use]
+    pub(crate) fn with_clear_mark(mut self, mark: &ClearMark) -> Self {
+        if let Self::Copied(raw) = &mut self {
+            raw.clear_mark = Some(mark.clone());
+        }
+        self
+    }
+
+    #[must_use]
     pub(crate) const fn rows_read(&self) -> usize {
         match self {
             Self::AlternateScreen => 0,
@@ -124,6 +136,7 @@ pub(crate) fn extract_older_history_page_raw(terminal: &Terminal, params: OlderP
     terminal
         .with_term_lock(|term| copy_older_history_page_from_term(term, params))
         .with_replay_start(terminal.replay_start)
+        .with_clear_mark(&terminal.clear_mark)
 }
 
 /// Copy up to `params.max_logical_lines` logical older scrollback lines ending
@@ -330,6 +343,7 @@ fn copy_older_rows_loop(reader: &mut GridRowReader<'_>, args: CopyLoopArgs) -> O
 
     OlderPageCopyResult::Copied(OlderPageRawCopy {
         replay_start: ReplayStart::Ordinary,
+        clear_mark: None,
         rows_read: reader.rows_read(),
         start_hrow: args.target_end_hrow.saturating_sub(copied as u64),
         end_hrow: args.target_end_hrow,

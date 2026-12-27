@@ -1,5 +1,6 @@
 mod ansi_export;
 mod answer_input;
+mod clear_keep;
 mod content;
 mod events;
 mod input_modes;
@@ -37,6 +38,7 @@ pub(crate) use self::ansi_export::{
     GridScrollTracker, is_trailing_blank_cell, map_cell_attributes, map_cell_color, row_ptr_token,
 };
 pub use self::ansi_export::{SyncInputObserver, SyncTerminalHandle};
+pub(crate) use self::clear_keep::ClearMark;
 pub use self::content::ClickableSpan;
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
@@ -257,6 +259,8 @@ pub struct Terminal {
     /// terminal attached to it again.
     kept_through_restart: bool,
     pub(crate) replay_start: ReplayStart,
+    /// The row that proves a clear in the history of this terminal.
+    pub(crate) clear_mark: ClearMark,
     rows: u16,
     cols: u16,
     cell_width: u16,

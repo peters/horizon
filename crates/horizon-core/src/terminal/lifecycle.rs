@@ -5,10 +5,10 @@ use horizon_pty_tap::frames::{self, Frame, Hello};
 use super::answer_input::can_answer;
 use super::line_marks::LineMarks;
 use super::{
-    Arc, AtomicUsize, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, OutputWake, OutputWakeState,
-    PendingClipboard, PtyOptions, ReplayRestoreState, ReplayStart, Result, Shell, Term, Terminal, TerminalDimensions,
-    TerminalEventProxy, TerminalSpawnOptions, TerminalSshTrust, WindowSize, drain_replay_events, mpsc,
-    replay_live_bytes, replay_terminal_bytes, term, tty,
+    Arc, AtomicUsize, ClearMark, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, OutputWake,
+    OutputWakeState, PendingClipboard, PtyOptions, ReplayRestoreState, ReplayStart, Result, Shell, Term, Terminal,
+    TerminalDimensions, TerminalEventProxy, TerminalSpawnOptions, TerminalSshTrust, WindowSize, drain_replay_events,
+    mpsc, replay_live_bytes, replay_terminal_bytes, term, tty,
 };
 use crate::sync::SyncInputDispatch;
 
@@ -214,6 +214,7 @@ impl Terminal {
             holder: None,
             kept_through_restart: false,
             replay_start: ReplayStart::Ordinary,
+            clear_mark: ClearMark::new(),
             rows,
             cols,
             cell_width,
@@ -370,6 +371,7 @@ impl Terminal {
             } else {
                 ReplayStart::Ordinary
             },
+            clear_mark: ClearMark::new(),
             holder,
             kept_through_restart: false,
             rows,
