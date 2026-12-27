@@ -350,8 +350,9 @@ mod tests {
     }
 
     #[test]
-    fn clear_ends_the_continuation() {
+    fn clear_ends_the_reply_and_keeps_it_above_the_line() {
         let (mut builder, mut raw) = cut_reply();
+        let clear_line = raw.len() as u64 + 4;
         raw.extend([
             String::new(),
             " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99".to_owned(),
@@ -365,9 +366,11 @@ mod tests {
         ]);
         let from = raw.len();
         let doc = stream(&mut builder, &raw, from);
-        assert_eq!(builder.continued_reply(), None);
-        assert_eq!(doc.blocks, build(AgentKind::Claude, &input(&raw), None).blocks);
-        assert!(doc.blocks.iter().all(|block| block.id.line() != MARKER_LINE));
+        assert_eq!(builder.continued_reply(), Some(MARKER_LINE));
+        let ids: Vec<u64> = doc.blocks.iter().map(|block| block.id.line()).collect();
+        assert_eq!(ids, vec![MARKER_LINE, clear_line, clear_line + 2, clear_line + 4]);
+        assert!(doc.blocks[1].is_clear_divider());
+        assert!(!format!("{:?}", doc.blocks[0].body).contains("The new report"));
     }
 
     #[test]

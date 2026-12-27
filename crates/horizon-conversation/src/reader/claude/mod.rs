@@ -6,7 +6,6 @@ mod answered_plan;
 mod blank_marker;
 mod call_rows;
 mod collapsed_row;
-mod continued;
 mod earlier_form;
 mod form_rows;
 mod growing;
@@ -18,6 +17,7 @@ mod palette;
 mod pending;
 mod plan_file_line;
 mod question;
+mod session;
 mod tool_paint;
 mod waiting_row;
 
@@ -54,8 +54,8 @@ pub(crate) use collapsed_row::is_working_group_verb;
 use collapsed_row::{is_program_row_below_result, promote_collapsed_tool_row};
 pub(crate) use earlier_form::ends_earlier_form;
 use history::{
-    CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
-    CompactedPathNote, RedrawSeam, dedup_claude_redraw_turns, preprocess_claude_history,
+    CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn, CompactedPathNote, RedrawSeam,
+    preprocess_claude_history,
 };
 use input_box::{MAX_INPUT_BOX_SCAN_LINES, is_input_box_line, is_styled_unshaded_claude_live_draft};
 pub(crate) use input_box::{drop_input_box_end, input_box_span};
@@ -175,7 +175,7 @@ pub(crate) fn read_with_stability_with_min_width(
                 terminal_slice,
                 lines,
                 body_end,
-                ParseWindow::new(window_base, continued::without_clear(open_reply, &prepass)),
+                ParseWindow::new(window_base, open_reply),
                 &prepass,
                 trailing_question.as_ref(),
                 colors,
@@ -302,9 +302,9 @@ fn build_claude_stability(
     let mut stability = ReaderStability {
         stable_before_line: Some(window_base.saturating_add(body_end.saturating_sub(REPARSED_TAIL_LINES) as u64)),
         layout,
-        invalidates_prefix: prepass.clear_divider_idx.is_some()
+        invalidates_prefix: !prepass.clear_divider_indices.is_empty()
             || !prepass.compacted_divider_indices.is_empty()
-            || prepass.fallback_compact_divider_idx.is_some()
+            || !prepass.fallback_compact_divider_indices.is_empty()
             || !prepass.redrawn_banner_starts.is_empty()
             || !prepass.orphaned_local_command_results.is_empty()
             || prepass.starts_with_local_command_echo
@@ -319,7 +319,7 @@ fn build_claude_stability(
         prepass.open_fence_start,
         prepass.overridden_fence_start,
         prepass.trailing_banner_start,
-        prepass.fallback_compact_divider_idx,
+        prepass.fallback_compact_divider_indices.first().copied(),
         prepass.pending_compact_echo_start,
         prepass.pending_local_command_start,
         prepass.pending_orphan_result_start,
@@ -347,7 +347,6 @@ fn build_claude_stability(
 
 struct ClaudeParserState {
     turns: Vec<ClaudeTurn>,
-    block_count: usize,
     active: Option<ActiveBlock>,
     active_start_line: u64,
     call_rows: call_rows::CallRows,
@@ -374,7 +373,6 @@ impl ClaudeParserState {
     fn new(window_base: u64) -> Self {
         Self {
             turns: Vec::new(),
-            block_count: 0,
             active: None,
             active_start_line: window_base,
             call_rows: call_rows::CallRows::default(),
@@ -390,10 +388,6 @@ impl ClaudeParserState {
     }
 
     fn push_block(&mut self, block: RawBlock) {
-        if self.block_count >= ReaderLimits::MAX_BLOCKS {
-            return;
-        }
-        self.block_count += 1;
         let is_person = matches!(block.content, RawBlockContent::Person { .. });
         let is_boundary = matches!(
             block.content,
@@ -473,39 +467,6 @@ impl ClaudeParserState {
                 content,
             });
         }
-    }
-
-    fn finish_blocks_and_keys(self, dedup: bool) -> (Vec<RawBlock>, Vec<TurnDedupKey>, Vec<TurnDedupKey>) {
-        let pre_keys: Vec<TurnDedupKey> = if dedup {
-            self.turns.iter().filter_map(ClaudeTurn::dedup_key).collect()
-        } else {
-            Vec::new()
-        };
-        let turns = if dedup {
-            dedup_claude_redraw_turns(self.turns)
-        } else {
-            self.turns
-        };
-        let post_keys: Vec<TurnDedupKey> = if dedup {
-            turns.iter().filter_map(ClaudeTurn::dedup_key).collect()
-        } else {
-            Vec::new()
-        };
-        let mut blocks = Vec::with_capacity(self.block_count);
-        for turn in turns {
-            for block in turn.blocks {
-                if blocks.len() >= ReaderLimits::MAX_BLOCKS {
-                    return (blocks, pre_keys, post_keys);
-                }
-                blocks.push(block);
-            }
-        }
-        (blocks, pre_keys, post_keys)
-    }
-
-    #[cfg(test)]
-    fn finish_blocks(self, dedup: bool) -> Vec<RawBlock> {
-        self.finish_blocks_and_keys(dedup).0
     }
 
     fn apply_marker(
@@ -803,9 +764,8 @@ fn parse_claude_body(
     // above the tail (CONV-06).
     let first_body_marker = prepass.first_body_marker();
     let found_marker = window.open_reply.is_some()
-        || prepass.clear_divider_idx.is_some()
         || first_body_marker.is_some()
-        || prepass.fallback_compact_divider_idx.is_some()
+        || !prepass.fallback_compact_divider_indices.is_empty()
         || trailing_question.is_some()
         || (0..body_end).any(|i| {
             let line = &plain_slice[i];
@@ -827,17 +787,17 @@ fn parse_claude_body(
         };
     }
 
-    let body_start = if let Some(clear_idx) = prepass.clear_divider_idx {
-        (clear_idx + 1).min(body_end)
-    } else if window.open_reply.is_some() {
+    let body_start = if window.open_reply.is_some() {
         0
     } else {
         let leading = skip_leading_banner(plain_slice, body_end, |line| detect_marker(line, false).is_some());
         first_body_marker.map_or(leading, |idx| leading.min(idx))
     };
-    let blank_marker_idx = find_blank_marker_index(plain_slice, terminal_slice, body_start, body_end);
+    // Only the newest session can still change at the tail.
+    let live_start = body_start.max(prepass.last_part_start());
+    let blank_marker_idx = find_blank_marker_index(plain_slice, terminal_slice, live_start, body_end);
     let has_early_option_lookback = detect_early_option_lookback(plain_slice, body_start, body_end);
-    let live_status_span = claude_live_status_span(plain_slice, body_start, body_end);
+    let live_status_span = claude_live_status_span(plain_slice, live_start, body_end);
     let live_status_idx = live_status_span.as_ref().map(|span| span.start);
     let ctx = ClaudeBodyCtx {
         plain_slice,
@@ -849,9 +809,6 @@ fn parse_claude_body(
     };
     let mut state = ClaudeParserState::new(window_base);
     state.continue_open_reply(window.open_reply);
-    if let Some(clear_idx) = prepass.clear_divider_idx {
-        state.push_divider(window_base.saturating_add(clear_idx as u64), CONVERSATION_CLEARED_LABEL);
-    }
 
     let pending_background_notice_idx = scan_claude_body_lines(
         &mut state,
@@ -925,7 +882,12 @@ fn scan_claude_body_lines(
             state.latest_status = None;
             state.pending_redraw_seam = RedrawSeam::Banner;
         }
-        if ctx.prepass.fallback_compact_divider_idx == Some(idx) {
+        if ctx.prepass.is_clear_divider(idx) {
+            state.start_session(line_no);
+            idx += 1;
+            continue;
+        }
+        if ctx.prepass.is_fallback_compact_divider(idx) {
             state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
             idx += 1;
             continue;
@@ -1002,7 +964,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parser_state_cuts_blocks_at_max_blocks() {
+    fn parser_state_drops_the_oldest_blocks_above_max_blocks() {
         let mut state = ClaudeParserState::new(0);
         for idx in 0..(ReaderLimits::MAX_BLOCKS + 10) {
             state.active_start_line = idx as u64;
@@ -1017,9 +979,9 @@ mod tests {
             });
             state.flush();
         }
-        let blocks = state.finish_blocks(false);
+        let blocks = state.finish_blocks_and_keys(false).0;
         assert_eq!(blocks.len(), ReaderLimits::MAX_BLOCKS);
-        assert_eq!(blocks[0].id, 0);
-        assert_eq!(blocks.last().map(|b| b.id), Some((ReaderLimits::MAX_BLOCKS - 1) as u64));
+        assert_eq!(blocks[0].id, 10);
+        assert_eq!(blocks.last().map(|b| b.id), Some((ReaderLimits::MAX_BLOCKS + 9) as u64));
     }
 }

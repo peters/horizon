@@ -15,6 +15,8 @@ pub(super) mod local_commands;
 pub(super) mod notices;
 mod open_notice;
 pub(super) mod position;
+mod session_dedup;
+mod session_parts;
 mod thinking;
 mod time_row;
 pub(super) mod welcome;
@@ -27,13 +29,14 @@ use super::is_result_hook;
 pub(crate) use banners::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, preprocess_claude_history,
 };
-pub(crate) use dedup::{ClaudeTurn, RedrawSeam, dedup_claude_redraw_turns};
+pub(crate) use dedup::{ClaudeTurn, RedrawSeam};
 pub(crate) use local_commands::{
     ProvedLocalCommandResultKind, is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,
     prove_claude_orphaned_model_result,
 };
 pub(crate) use notices::{CompactedPathNote, claude_banner_preamble_end_after, is_proved_compacted_notice_line};
 pub(crate) use position::{ClaudeLinePosition, ClaudeLinePositions};
+pub(crate) use session_dedup::dedup_sessions;
 
 pub(super) fn starts_with_col0_claude_marker(plain: &str) -> bool {
     plain.starts_with("❯ ")

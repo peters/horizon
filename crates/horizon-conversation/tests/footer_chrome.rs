@@ -732,7 +732,6 @@ const ALL_FIXTURES: &[FixtureCase] = &[
             "Claude Code v2.1.340",
             "Fable 5.2 is here",
             "more notice hidden",
-            "MARKER_16",
             "accept edits on (shift+tab to cycle)",
         ],
         expected_status: None,

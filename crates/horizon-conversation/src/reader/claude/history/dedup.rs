@@ -89,7 +89,7 @@ impl ClaudeTurn {
         })
     }
 
-    fn person_text(&self) -> Option<String> {
+    pub(super) fn person_text(&self) -> Option<String> {
         let first = self.blocks.first()?;
         let RawBlockContent::Person { paragraphs } = &first.content else {
             return None;
@@ -119,7 +119,7 @@ impl ClaudeTurn {
     ///   once before its `⎿` result appeared).
     /// - Collapses consecutive repeated `(Tool, Result)` pairs painted twice
     ///   inside one frame.
-    fn normalized_signatures(&self) -> Vec<BlockSignature> {
+    pub(super) fn normalized_signatures(&self) -> Vec<BlockSignature> {
         let raw = self.non_person_signatures();
         let mut out: Vec<BlockSignature> = Vec::with_capacity(raw.len());
         let mut i = 0usize;
@@ -159,7 +159,7 @@ impl ClaudeTurn {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum BlockSignature {
+pub(super) enum BlockSignature {
     Agent(String),
     Tool { name: String, arg: String },
     Result(Vec<String>),
@@ -192,7 +192,7 @@ fn join_paragraph_texts(paragraphs: &[crate::reader::raw::RawParagraph]) -> Stri
 /// Remove superseded Claude Code Ink viewport redraw frames from `turns` while
 /// preserving every genuine repeated user turn, repeated agent paragraph, and
 /// repeated tool run.
-pub(crate) fn dedup_claude_redraw_turns(mut turns: Vec<ClaudeTurn>) -> Vec<ClaudeTurn> {
+pub(super) fn dedup_claude_redraw_turns(mut turns: Vec<ClaudeTurn>) -> Vec<ClaudeTurn> {
     loop {
         let mut changed = collapse_orphaned_tails(&mut turns);
         if let Some(range) = find_multi_turn_replay(&turns) {
@@ -466,7 +466,7 @@ fn is_stale_status_from_earlier(earlier: &[ClaudeTurn], status: Option<&str>) ->
 /// Two turns have compatible completion statuses for redraw deduplication when
 /// `prev` never finished (no completion status) or both share the exact same
 /// completion status string (`✻ <Verb> for <dur> · done <clock>`).
-fn statuses_compatible(prev: &ClaudeTurn, next: &ClaudeTurn) -> bool {
+pub(super) fn statuses_compatible(prev: &ClaudeTurn, next: &ClaudeTurn) -> bool {
     match (prev.status.as_deref(), next.status.as_deref()) {
         (None, _) => true,
         (Some(p), _) if !is_completion_status(p) => true,
@@ -492,7 +492,7 @@ fn sig_matches(prev: &BlockSignature, next: &BlockSignature, allow_agent_prefix:
     false
 }
 
-fn is_subset_or_equal(
+pub(super) fn is_subset_or_equal(
     prev_sigs: &[BlockSignature],
     next_sigs: &[BlockSignature],
     allow_last_agent_prefix: bool,
@@ -515,7 +515,11 @@ fn is_subset_or_equal(
     true
 }
 
-fn is_strict_subset(prev_sigs: &[BlockSignature], next_sigs: &[BlockSignature], allow_last_agent_prefix: bool) -> bool {
+pub(super) fn is_strict_subset(
+    prev_sigs: &[BlockSignature],
+    next_sigs: &[BlockSignature],
+    allow_last_agent_prefix: bool,
+) -> bool {
     if !is_subset_or_equal(prev_sigs, next_sigs, allow_last_agent_prefix) {
         return false;
     }
