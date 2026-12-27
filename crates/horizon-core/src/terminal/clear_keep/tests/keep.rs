@@ -6,22 +6,14 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use proptest::prelude::*;
 
-use super::{Grid, assert_rows, assert_same_grid, assert_same_screen, is_mark, keep, mark_row, numbered, plain, texts};
+use super::size::grown_in_the_alternate_screen;
+use super::{
+    Grid, assert_rows, assert_same_grid, assert_same_screen, is_mark, keep, lines, mark_row, numbered, plain, texts,
+};
 use crate::terminal::Terminal;
-use crate::{ConversationScrollTracker, extract_grid_snapshot};
 
 const ROWS: u16 = 8;
 const COLS: u16 = 24;
-
-/// The text of each line, with the rows of a wrapped line joined.
-fn lines(terminal: &Terminal) -> Vec<String> {
-    extract_grid_snapshot(terminal, &mut ConversationScrollTracker::default())
-        .into_terminal_lines()
-        .lines
-        .iter()
-        .map(|line| line.text.trim_end().to_owned())
-        .collect()
-}
 
 #[test]
 fn the_history_gets_the_filled_rows_and_the_mark_and_the_screen_stays() {
@@ -162,7 +154,7 @@ fn a_person_at_the_end_stays_at_the_end() {
     assert_eq!(terminal.scrollback(), 0);
 }
 
-fn select(terminal: &Terminal, kind: SelectionType, from: (i32, usize), to: (i32, usize)) -> Option<String> {
+pub(super) fn select(terminal: &Terminal, kind: SelectionType, from: (i32, usize), to: (i32, usize)) -> Option<String> {
     let mut term = terminal.term.lock();
     let point = |(line, column)| Point::new(alacritty_terminal::index::Line(line), Column(column));
     let mut selection = Selection::new(kind, point(from), Side::Left);
@@ -252,27 +244,10 @@ fn the_mark_stays_one_row_through_each_width_and_height() {
     }
 }
 
-/// A terminal with `rows` more rows than at its clear, so that the last of them has the mark in view again.
-fn grown_after_a_clear(rows: u16) -> Terminal {
-    let terminal = plain(ROWS, COLS);
-    terminal.feed_static_bytes(numbered(0..12).as_bytes());
-    keep(&terminal);
-    terminal.feed_static_bytes(b"\x1b[H\x1b[Jnew talk\r\nnew prompt");
-    terminal.resize_grid_locked(COLS, ROWS + rows, COLS);
-    let grid = Grid::of(&terminal);
-    assert_eq!(grid.marks(), 1);
-    assert!(
-        is_mark(&grid.screen[usize::from(rows) - 1]),
-        "{:?}",
-        texts(&grid.screen)
-    );
-    terminal
-}
-
 #[test]
 fn each_clear_has_one_mark_when_the_terminal_grew_between_them() {
     for rows in [1, 3] {
-        let terminal = grown_after_a_clear(rows);
+        let terminal = grown_in_the_alternate_screen(rows);
         let mut wanted = Grid::of(&terminal);
         wanted.history = wanted.history_after_clear();
         wanted.screen[usize::from(rows) - 1] = Row::new(COLS.into());
@@ -286,28 +261,8 @@ fn each_clear_has_one_mark_when_the_terminal_grew_between_them() {
 }
 
 #[test]
-fn a_mark_that_came_into_view_goes_back_to_the_history_once() {
-    for rows in [1, 3, 6] {
-        let terminal = grown_after_a_clear(rows);
-        let grown = lines(&terminal);
-        assert_eq!(grown.iter().filter(|line| line.starts_with("row ")).count(), 12);
-
-        // The program draws its own rows again. They start below the mark.
-        let top = rows + 1;
-        terminal.feed_static_bytes(format!("\x1b[{top};1H\x1b[Jnew talk\r\nnew prompt").as_bytes());
-        assert_eq!(lines(&terminal), grown, "{rows} more rows");
-        terminal.resize_grid_locked(COLS, ROWS, COLS);
-
-        let grid = Grid::of(&terminal);
-        assert_eq!(grid.marks(), 1, "{rows} more rows");
-        assert_eq!(lines(&terminal), grown, "{rows} more rows");
-        assert!(!grid.history.is_empty(), "{rows} more rows");
-    }
-}
-
-#[test]
 fn a_row_that_the_program_wrote_over_a_mark_stays_in_view() {
-    let terminal = grown_after_a_clear(1);
+    let terminal = grown_in_the_alternate_screen(1);
     terminal.feed_static_bytes(b"\x1b[1;14Htext\x1b[3;5H");
     let before = Grid::of(&terminal);
     assert_eq!(texts(&before.screen)[0], "Conversation textred");

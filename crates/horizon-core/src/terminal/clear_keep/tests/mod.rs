@@ -5,6 +5,7 @@ mod mark;
 mod output;
 mod readers;
 mod recordings;
+mod size;
 
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;
@@ -21,6 +22,7 @@ use super::keep::keep_view;
 use super::{ClearMark, clear_marker};
 use crate::agent_work::{WORK_KIND_CLAUDE, WORK_KIND_ENV, WORK_OWNER_ENV};
 use crate::terminal::{Terminal, TerminalSpawnOptions};
+use crate::{ConversationScrollTracker, extract_grid_snapshot};
 
 /// The launch owner of the programs in these tests.
 const OWNER: &str = "test";
@@ -140,6 +142,16 @@ fn text(row: &Row<Cell>) -> String {
 
 fn texts(rows: &[Row<Cell>]) -> Vec<String> {
     rows.iter().map(text).collect()
+}
+
+/// The text of each line, with the rows of a wrapped line joined.
+fn lines(terminal: &Terminal) -> Vec<String> {
+    extract_grid_snapshot(terminal, &mut ConversationScrollTracker::default())
+        .into_terminal_lines()
+        .lines
+        .iter()
+        .map(|line| line.text.trim_end().to_owned())
+        .collect()
 }
 
 /// Compare the text first, because a difference in it is readable.

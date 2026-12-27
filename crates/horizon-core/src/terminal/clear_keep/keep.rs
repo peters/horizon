@@ -79,11 +79,11 @@ fn mark_row(mark: &ClearMark, columns: usize) -> Row<Cell> {
 
 /// Whether `row` has text of `mark` and nothing else. Output of the program over a part of it makes it a row of the
 /// program.
-fn is_mark_row(row: &Row<Cell>, mark: &ClearMark) -> bool {
+pub(super) fn is_mark_row(row: &Row<Cell>, mark: &ClearMark) -> bool {
     let is_linked = |cell: &Cell| cell.hyperlink().is_some_and(|link| link.uri() == mark.link());
     row[..].iter().any(is_linked) && row[..].iter().all(|cell| cell.is_empty() || is_linked(cell))
 }
 
-fn line(row: usize) -> Line {
+pub(super) fn line(row: usize) -> Line {
     Line(i32::try_from(row).unwrap_or(i32::MAX))
 }

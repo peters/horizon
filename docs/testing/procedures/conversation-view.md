@@ -4894,9 +4894,14 @@ board for the run before and the run after.
      between the two clears.
      Result: the history has two rows `Conversation cleared`. The screen has no
      damaged row and no second message field.
-  8. Make the panel two rows taller. Type `/clear` and push Enter again.
+  8. Make the panel two rows taller. Then change to the Conversation view and
+     back to the Terminal view. Send a short message and wait for the answer.
+     Result: the history has the same two rows `Conversation cleared`. No such
+     row is in view. Each number from 1 to 60 is above them one time. Rows of the
+     panel can be blank below the message field.
+     Type `/clear` and push Enter again.
      Result: the history has three rows `Conversation cleared`, one for each
-     clear. No such row is in view.
+     clear.
   9. Ask Claude Code for the numbers from 61 to 160. Scroll up by 60 rows. Then
      send `/clear` and Enter to the panel from a second device or a script.
      Result: the rows in view do not move.

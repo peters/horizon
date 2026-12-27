@@ -6,6 +6,7 @@ use alacritty_terminal::index::Line;
 use alacritty_terminal::term::cell::Cell;
 use alacritty_terminal::term::{Term, TermMode};
 
+use super::clear_keep::resize_below_mark;
 use super::{Terminal, row_ptr_token};
 use crate::panel::conversation::{row_content_hash, row_is_wrapped};
 
@@ -435,7 +436,7 @@ impl Terminal {
         let mut term = self.term.lock();
         let mut marks = self.line_marks.lock().unwrap_or_else(PoisonError::into_inner);
         let snapshot = marks.before_resize(&term, self.scrollback_limit, old_cols, cols);
-        term.resize(super::TerminalDimensions::new(rows, cols));
+        resize_below_mark(&mut *term, super::TerminalDimensions::new(rows, cols), &self.clear_mark);
         marks.after_resize(&term, snapshot);
     }
 

@@ -3,8 +3,8 @@
 use horizon_conversation::BlockBody;
 
 use super::{
-    ClearMark, Grid, OWNER, assert_same_grid, assert_same_screen, is_mark, launch_of, marker, options, plain, text,
-    texts,
+    ClearMark, Grid, OWNER, assert_same_grid, assert_same_screen, is_mark, keep, launch_of, lines, marker, options,
+    plain, text, texts,
 };
 use crate::panel::{PanelId, PanelKind};
 use crate::terminal::Terminal;
@@ -186,5 +186,87 @@ fn the_conversation_shows_each_clear_below_the_messages_that_it_cleared() {
         for (shown, wanted) in shown.iter().zip(wanted) {
             assert!(shown.contains(wanted), "{}: {shown} has no {wanted}", recording.name);
         }
+    }
+}
+
+/// The bytes of a session, and the rows and the cells that its terminal had from each byte on.
+type SizedRecording = (&'static str, &'static [u8], usize, &'static [(usize, u16, u16)]);
+
+/// Horizon shows and takes away rows above and below the terminal, so the terminal gets a new size between the clears.
+const SIZED: [SizedRecording; 2] = [
+    (
+        "the panel shows a goal, and at the end a person opens a larger view",
+        include_bytes!("recordings/sizes-113.pty"),
+        3,
+        &[
+            (0, 24, 80),
+            (0, 32, 110),
+            (2_136, 24, 113),
+            (10_599, 22, 113),
+            (17_821, 24, 113),
+            (24_872, 22, 113),
+            (31_419, 24, 113),
+            (34_801, 22, 113),
+            (47_085, 24, 113),
+            (47_201, 30, 120),
+        ],
+    ),
+    (
+        "one row goes away with the clear and comes back with the next message",
+        include_bytes!("recordings/message-120.pty"),
+        1,
+        &[
+            (0, 32, 120),
+            (1_447, 34, 120),
+            (4_512, 33, 120),
+            (9_481, 34, 120),
+            (12_197, 33, 120),
+        ],
+    ),
+];
+
+#[test]
+fn no_size_of_a_real_session_takes_a_row_or_a_mark_from_the_history() {
+    let marker = marker();
+    for (name, bytes, wanted_clears, sizes) in SIZED {
+        let clears: Vec<usize> = (0..bytes.len())
+            .filter(|at| bytes[..*at].ends_with(marker.as_bytes()))
+            .collect();
+        assert_eq!(clears.len(), wanted_clears, "{name}");
+        let terminal = plain(sizes[0].1, sizes[0].2);
+        let mut cols = sizes[0].2;
+        // Small reads, because a size and a clear come between two of them.
+        let mut stops: Vec<usize> = (0..bytes.len()).step_by(701).chain(clears.iter().copied()).collect();
+        stops.extend(sizes.iter().map(|size| size.0));
+        stops.push(bytes.len());
+        stops.sort_unstable();
+        stops.dedup();
+        let mut cleared = Vec::new();
+        let mut fed = 0;
+        for at in stops {
+            terminal.feed_static_bytes(&bytes[fed..at]);
+            fed = at;
+            for (_, rows, new_cols) in sizes.iter().filter(|size| size.0 == at) {
+                terminal.resize_grid_locked(cols, *rows, *new_cols);
+                cols = *new_cols;
+            }
+            if clears.contains(&at) {
+                keep(&terminal);
+            }
+
+            let now = lines(&terminal);
+            assert_eq!(now[..cleared.len()], cleared, "{name}, at byte {at}");
+            if clears.contains(&at) {
+                let mark = now.iter().rposition(|line| line == ClearMark::TEXT).expect("the clear");
+                cleared = now[..=mark].to_vec();
+            }
+        }
+
+        let grid = Grid::of(&terminal);
+        assert_eq!(grid.marks(), wanted_clears, "{name}");
+        assert!(!grid.screen.iter().any(is_mark), "{name}");
+        let shown = conversation(&terminal);
+        let dividers = shown.iter().filter(|line| line.contains(ClearMark::TEXT)).count();
+        assert_eq!(dividers, wanted_clears, "{name}: {shown:#?}");
     }
 }

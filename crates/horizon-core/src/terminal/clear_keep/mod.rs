@@ -7,10 +7,12 @@
 mod keep;
 mod mark;
 mod marker;
+mod size;
 
 pub(crate) use self::mark::ClearMark;
 pub(super) use self::marker::ClearMarker;
 pub use self::marker::clear_marker;
+pub(super) use self::size::resize_below_mark;
 
 #[cfg(test)]
 mod tests;

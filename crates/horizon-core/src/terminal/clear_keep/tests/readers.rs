@@ -12,7 +12,10 @@ const ROWS: u16 = 8;
 const COLS: u16 = 24;
 
 /// Each line of `terminal` with its ID, and how the tracker came to it.
-fn read(terminal: &Terminal, tracker: &mut ConversationScrollTracker) -> (BTreeMap<u64, String>, TrackerTransition) {
+pub(super) fn read(
+    terminal: &Terminal,
+    tracker: &mut ConversationScrollTracker,
+) -> (BTreeMap<u64, String>, TrackerTransition) {
     let snapshot = extract_grid_snapshot(terminal, tracker);
     let transition = tracker.last_transition();
     let lines = snapshot.into_terminal_lines();
@@ -63,6 +66,15 @@ fn each_line_keeps_its_id_when_its_row_goes_into_the_history() {
     }
 }
 
+/// The text of each row that has a mark of the person.
+pub(super) fn marked(terminal: &Terminal) -> Vec<String> {
+    let mut rows = Vec::new();
+    terminal.line_mark_rows(&mut rows);
+    let grid = Grid::of(terminal);
+    let all = [texts(&grid.history), texts(&grid.screen)].concat();
+    rows.into_iter().map(|row| all[row].clone()).collect()
+}
+
 #[test]
 fn a_mark_of_the_person_stays_on_the_line_that_it_marks() {
     let terminal = plain(ROWS, COLS);
@@ -74,13 +86,6 @@ fn a_mark_of_the_person_stays_on_the_line_that_it_marks() {
         terminal.feed_static_bytes(b"\r\nits output\r\n");
         commands.push(line);
     }
-    let marked = |terminal: &Terminal| {
-        let mut rows = Vec::new();
-        terminal.line_mark_rows(&mut rows);
-        let grid = Grid::of(terminal);
-        let all = [texts(&grid.history), texts(&grid.screen)].concat();
-        rows.into_iter().map(|row| all[row].clone()).collect::<Vec<_>>()
-    };
     assert_eq!(marked(&terminal), commands);
     let history = Grid::of(&terminal).history.len();
 
@@ -98,16 +103,16 @@ fn a_mark_of_the_person_stays_on_the_line_that_it_marks() {
 }
 
 /// An away device that gets each change of `terminal`.
-struct Away {
+pub(super) struct Away {
     exported: GridScrollTracker,
     sent: (u64, u64, u64),
     state: PanelMirrorState,
-    terminal: Terminal,
+    pub(super) terminal: Terminal,
     handle: crate::terminal::SyncMirrorHandle,
 }
 
 impl Away {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let (terminal, handle) = Terminal::spawn_synced_mirror(ROWS, COLS, HISTORY);
         Self {
             exported: GridScrollTracker::default(),
@@ -119,7 +124,7 @@ impl Away {
     }
 
     /// Send the changes and return the first line number of each batch.
-    fn follow(&mut self, home: &Terminal) -> Vec<u64> {
+    pub(super) fn follow(&mut self, home: &Terminal) -> Vec<u64> {
         let (batches, sent, screen) = home
             .sync_handle()
             .export_step("home", "panel", &mut self.exported, self.sent);
