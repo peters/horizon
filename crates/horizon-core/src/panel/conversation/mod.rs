@@ -7,6 +7,7 @@
 //! non-blocking channel.
 
 mod anchors;
+mod clear_context;
 pub mod composer;
 pub mod composer_keys;
 pub mod composer_messages;
@@ -333,6 +334,9 @@ impl Panel {
     }
 }
 
+pub use clear_context::{
+    ClearContextEnd, ClearContextJob, ClearContextRefusal, ClearContextUnsent, clear_context_state_refusal,
+};
 pub use composer::{
     CardNoticeTone, CheckedWriteSequence, CheckedWriteStep, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite,
     ComposerLastSendResult, ComposerVisibleMessages, ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision,

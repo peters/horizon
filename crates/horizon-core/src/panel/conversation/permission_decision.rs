@@ -57,7 +57,7 @@ pub(crate) struct LiveAgentScreen {
     pub(crate) state: PanelAgentState,
     pub(crate) field: AgentInputField,
     /// The agent waits for a message, with no open menu.
-    field_is_free: bool,
+    pub(super) field_is_free: bool,
     /// The message field below the open prompt has the keyboard.
     draft_has_keys: bool,
 }
