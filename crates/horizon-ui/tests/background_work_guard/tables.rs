@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 86;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 152;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 87;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 153;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -801,6 +801,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         2,
         SpawnClass::NotWindow,
         "test network simulator proxy accept and relay threads",
+    ),
+    (
+        "crates/horizon-ui/src/agent_work_hook/session_end.rs",
+        "fn run",
+        1,
+        SpawnClass::NotWindow,
+        "pipes of the ledger process in the short-lived hook process of an agent",
     ),
     (
         "crates/horizon-ui/src/desktop_profile.rs",
