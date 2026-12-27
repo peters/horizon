@@ -2,14 +2,19 @@
 //! at the saved part of its height, and leaves the view off the live tail.
 
 use egui::Vec2;
-use horizon_conversation::BlockId;
+use egui::epaint::{ClippedShape, Shape};
+use horizon_conversation::{Block, BlockBody, BlockId};
 
 use crate::test_egui::with_theme;
 use crate::theme::ResolvedTheme;
 
+use super::super::style::cleared_opacity;
 use super::super::tests::test_ctx;
 use super::super::{ConversationView, ConversationViewOptions};
-use super::{SteppedClock, assert_exact_y, capture_default, find_text_y, make_doc, make_uniform_blocks, marker};
+use super::{
+    SteppedClock, assert_exact_y, capture_default, find_text_y, make_doc, make_uniform_blocks, marker,
+    pick_visible_marker,
+};
 
 const SIZE: Vec2 = Vec2::new(760.0, 420.0);
 
@@ -101,4 +106,55 @@ fn scrolling_up_keeps_the_measured_message_when_the_previous_one_grows() {
     let settled = capture_default(&ctx, &mut clock, size, &mut view, &doc, options);
     let expected = find_text_y(&settled.shapes, &marker(2)).expect("same step with known heights");
     assert_exact_y(y, expected, "first measurement while scrolling up");
+}
+
+fn text_opacity(shapes: &[ClippedShape], needle: &str) -> f32 {
+    shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text().contains(needle) => Some(text.opacity_factor),
+            _ => None,
+        })
+        .expect("text in view")
+}
+
+#[test]
+fn a_new_clear_dims_the_message_in_view_and_does_not_move_it() {
+    let _theme = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let mut clock = SteppedClock::new();
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(4103);
+    let mut blocks = make_uniform_blocks(1, 40, 3);
+    let doc = make_doc(blocks.clone(), 1);
+    let _ = capture_default(&ctx, &mut clock, SIZE, &mut view, &doc, options);
+    view.set_scroll_offset_y(view.scroll_offset_y() - 900.0);
+    let mut before = capture_default(&ctx, &mut clock, SIZE, &mut view, &doc, options);
+    for _ in 0..3 {
+        before = capture_default(&ctx, &mut clock, SIZE, &mut view, &doc, options);
+    }
+    assert!(!view.is_following_tail());
+    let (_, tag, y) = pick_visible_marker(&before.shapes, &doc, view.last_layout().scroll_rect);
+    assert!((text_opacity(&before.shapes, &tag) - 1.0).abs() < f32::EPSILON);
+
+    // First the line alone, then the turns of the new session below it.
+    blocks.push(Block {
+        id: BlockId::new(41),
+        body: BlockBody::Divider("Conversation cleared".to_owned()),
+    });
+    for revision in 2..8 {
+        let doc = make_doc(blocks.clone(), revision);
+        for frame in 0..3 {
+            let after = capture_default(&ctx, &mut clock, SIZE, &mut view, &doc, options);
+            let context = format!("revision {revision} frame {frame}");
+            assert_exact_y(find_text_y(&after.shapes, &tag).expect("same message"), y, &context);
+            assert!(!after.output.is_at_bottom && !view.is_following_tail(), "{context}");
+            let opacity = text_opacity(&after.shapes, &tag);
+            assert!(
+                (opacity - cleared_opacity(ResolvedTheme::Dark)).abs() < 0.001,
+                "{context}: {opacity}"
+            );
+        }
+        blocks.extend(make_uniform_blocks(40 + revision, 1, 3));
+    }
 }

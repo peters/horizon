@@ -7094,7 +7094,7 @@ old request stays out of **Why** even if it is in the document.
 
 For `CONV-334`, run
 `cargo nextest run -p horizon-conversation --test claude_clear_line`,
-`cargo nextest run -p horizon-ui -- clear_line` and
+`cargo nextest run -p horizon-ui -- clear` and
 [CV-334](../testing/procedures/conversation-view.md#63-drawing).
 
 - Normal case: `the_older_turns_stay_above_the_clear_line` and
@@ -7103,6 +7103,10 @@ For `CONV-334`, run
   `a_loaded_older_page_is_dimmed_at_the_same_revision` examine the painted
   opacity. `loaded_pages_and_their_blocks_stay_at_a_new_clear` keeps the pages
   that the person reads.
+- Reading place: `a_new_clear_dims_the_message_in_view_and_does_not_move_it`
+  compares the position of one message before and after the line arrives.
+  `sync_a_clear_on_the_home_does_not_move_a_reader_higher_up` does the same on
+  a mirrored panel with a real terminal.
 - Boundary cases: `nothing_collapses_across_a_clear`,
   `equal_sessions_keep_their_own_clear_lines`,
   `clear_at_every_distance_from_tail_matches_one_shot_and_loads_the_older_turns`,
@@ -7112,6 +7116,7 @@ For `CONV-334`, run
   examines the command, the queue, the status, the field and the footer at each
   start of the window.
 - No false line: `text_gives_no_clear_line`,
+  `a_queued_or_quoted_command_gives_no_line_beside_a_true_one`,
   `a_mark_in_a_codex_terminal_gives_no_line`,
   `a_compact_line_is_thin_and_dims_nothing` and
   `an_agent_that_writes_the_words_dims_nothing`.

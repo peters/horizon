@@ -271,6 +271,38 @@ fn text_gives_no_clear_line() {
 }
 
 #[test]
+fn a_queued_or_quoted_command_gives_no_line_beside_a_true_one() {
+    let start = join(&[
+        turn("Name the tide", "High tide."),
+        clear(),
+        turn("Name the wind", "West wind."),
+    ]);
+    let queued = vec![
+        "❯ /clear".to_owned(),
+        "  ⎿  Queued · ctrl+enter to send now".to_owned(),
+        String::new(),
+    ];
+    let quoted = turn("What does it do?", "Type this:\n  ❯ /clear\n    Conversation cleared");
+    let quoted: Vec<String> = quoted
+        .iter()
+        .flat_map(|row| row.split('\n').map(str::to_owned))
+        .collect();
+    for tail in [
+        queued.clone(),
+        join(&[banner(), queued.clone()]),
+        join(&[banner(), queued, turn("Name the wave", "Long wave.")]),
+        quoted.clone(),
+        join(&[banner(), quoted]),
+        join(&[banner(), command()]),
+    ] {
+        let doc = read(&join(&[start.clone(), tail]));
+        let outline = outline(&doc, &["tide", "wind"]);
+        assert_eq!(outline[..5], ["P tide", "A tide", CLEARED, "P wind", "A wind"]);
+        assert!(!outline[5..].contains(&CLEARED.to_owned()), "{outline:?}");
+    }
+}
+
+#[test]
 fn a_mark_in_a_codex_terminal_gives_no_line() {
     let doc = build(AgentKind::Codex, &input(&join(&[clear(), clear()])), None);
     assert!(!doc.has_clear_divider());
