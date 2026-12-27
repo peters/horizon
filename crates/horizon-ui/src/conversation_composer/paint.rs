@@ -10,6 +10,7 @@ use egui::{
 use horizon_conversation::{AgentState, ComposerAction};
 use horizon_core::{AgentProcessLife, ModelChipState};
 
+use super::clear_button::{ClearButton, ClearButtonForm, GAP, RowSpace, label_width, paint_clear_button};
 use super::model_picker::{ModelChipPaintOptions, paint_model_chip, parse_fallback_chip};
 use super::tray_line::{compact_count_width, show_tray_count};
 use crate::theme;
@@ -74,6 +75,8 @@ const CTRL_RADIUS: u8 = 8;
 const SEND_WIDTH: f32 = 34.0;
 const SEND_RADIUS: u8 = 10;
 const HINT_MIN_WIDTH: f32 = 560.0;
+/// Model shows the start of its text at this width.
+const MODEL_MIN_WIDTH: f32 = 48.0;
 
 pub(super) fn paint_option_indicator(
     painter: &egui::Painter,
@@ -141,6 +144,7 @@ pub(super) struct ActionRowProps<'a> {
     /// Number of attachments to show in place of the hint text. Zero when
     /// the tray shows them.
     pub(super) attachment_count: usize,
+    pub(super) clear: Option<ClearButton>,
 }
 
 /// Outcome of painting the bottom control row.
@@ -160,6 +164,8 @@ pub(super) struct ActionRowResult {
     pub(super) slash_button_rect: Option<Rect>,
     /// Click and rectangle of the number of attachments, when it shows.
     pub(super) tray_count: Option<(bool, Rect)>,
+    /// Click and rectangle of **Clear context**, when it shows.
+    pub(super) clear: Option<(bool, Rect)>,
 }
 
 /// Render the bottom control row inside the composer frame.
@@ -183,10 +189,12 @@ pub(super) fn show_action_row(
     let mut model_chip_rect = None;
     let mut slash_button_rect = None;
     let mut tray_count = None;
+    let mut clear = None;
     let row_resp = ui.horizontal(|ui| {
         let count_width = compact_count_width(ui, props.attachment_count);
         let saved = props.draft_button;
-        let reserved_right = reserve_right_buttons(ui, props, row_width, count_width + saved.minimum_width());
+        let (reserved_right, clear_form) =
+            reserve_right_buttons(ui, props, row_width, count_width + saved.minimum_width());
 
         // In the shortest panel the count and two primary buttons share 188 points.
         // Split the space beside Model equally among Attach, Commands and Swap.
@@ -202,7 +210,7 @@ pub(super) fn show_action_row(
 
         let narrow = count_width > 0.0 || saved.minimum_width() > 0.0;
         let chip_width = (ui.available_width() - reserved_right - count_width - saved.reserved_width())
-            .max(if narrow { CTRL_SIZE } else { 48.0 });
+            .max(if narrow { CTRL_SIZE } else { MODEL_MIN_WIDTH });
         if let Some((clicked, rect)) = show_action_row_model_chip(ui, props, chip_width) {
             model_chip_rect = Some(rect);
             model_clicked = clicked;
@@ -235,9 +243,7 @@ pub(super) fn show_action_row(
                     let (clicked, pressed, rect) = paint_send_button(ui, props, working && props.refuses_while_working);
                     send_button_rect = Some(rect);
                     send_pressed = pressed;
-                    if clicked {
-                        send_clicked = true;
-                    }
+                    send_clicked = clicked;
                 }
                 let (clicked, pressed, rect) = paint_stop_button(ui, props.enabled);
                 primary_button_rect = Some(rect);
@@ -251,10 +257,11 @@ pub(super) fn show_action_row(
                 primary_button_rect = Some(rect);
                 send_button_rect = Some(rect);
                 send_pressed = pressed;
-                if clicked {
-                    send_clicked = true;
-                }
+                send_clicked = clicked;
             }
+            clear = props
+                .clear
+                .and_then(|button| paint_clear_button(ui, button, clear_form));
         });
     });
     ActionRowResult {
@@ -272,6 +279,7 @@ pub(super) fn show_action_row(
         model_chip_rect,
         slash_button_rect,
         tray_count,
+        clear,
     }
 }
 
@@ -289,7 +297,13 @@ fn command_button(ui: &mut Ui, enabled: bool, width: f32) -> (bool, Rect) {
     })
 }
 
-fn reserve_right_buttons(ui: &mut Ui, props: &ActionRowProps<'_>, row_width: f32, count_width: f32) -> f32 {
+/// The width of the controls at the right end of the row, and the form of **Clear context** there.
+fn reserve_right_buttons(
+    ui: &mut Ui,
+    props: &ActionRowProps<'_>,
+    row_width: f32,
+    count_width: f32,
+) -> (f32, ClearButtonForm) {
     let buttons = if props.stop_behind_card || (props.agent_state == AgentState::Working && props.has_draft) {
         2.0
     } else {
@@ -297,19 +311,32 @@ fn reserve_right_buttons(ui: &mut Ui, props: &ActionRowProps<'_>, row_width: f32
     };
     // Keep one square each for Attach, Commands and Model. Leave room
     // for the count before the right-to-left group places its buttons.
-    let spare = row_width - 3.0 * CTRL_SIZE - count_width - buttons * SEND_WIDTH;
-    let gap = if count_width > 0.0 {
-        let extra = if props.attachment_count > 0 && props.draft_button.minimum_width() > 0.0 {
-            1.0
-        } else {
-            0.0
-        };
-        (spare / (3.0 + buttons + extra)).floor().clamp(0.0, 6.0)
+    let extra = if props.attachment_count > 0 && props.draft_button.minimum_width() > 0.0 {
+        1.0
     } else {
-        6.0
+        0.0
+    };
+    let model_width = if count_width > 0.0 { CTRL_SIZE } else { MODEL_MIN_WIDTH };
+    let form = props.clear.map_or(ClearButtonForm::Hidden, |_| {
+        let space = RowSpace {
+            row_width,
+            count_width,
+            primary_width: buttons * SEND_WIDTH,
+            model_width,
+            gaps: 3.0 + buttons + extra,
+        };
+        ClearButtonForm::choose(label_width(ui), space)
+    });
+    let shown = if form == ClearButtonForm::Hidden { 0.0 } else { 1.0 };
+    let spare = row_width - 2.0 * CTRL_SIZE - model_width - count_width - buttons * SEND_WIDTH - form.width();
+    let gap = if count_width > 0.0 || form == ClearButtonForm::Icon {
+        (spare / (3.0 + buttons + extra)).floor().clamp(0.0, GAP)
+    } else {
+        GAP
     };
     ui.spacing_mut().item_spacing.x = gap;
-    buttons * SEND_WIDTH + (buttons + 1.0) * gap
+    let reserved = buttons * SEND_WIDTH + form.width() + (buttons + 1.0 + shown) * gap;
+    (reserved, form)
 }
 
 fn paint_action_row_hint(ui: &mut Ui, row_width: f32, reserved_right: f32, props: &ActionRowProps<'_>) {
@@ -371,6 +398,20 @@ fn paint_icon_button(
     width: f32,
     draw_icon: impl FnOnce(&egui::Painter, Rect, Color32),
 ) -> (bool, Rect) {
+    let response = quiet_button(ui, enabled, width, draw_icon);
+    let rect = response.rect;
+    let clicked = enabled && response.clicked();
+    response.on_hover_text(tooltip);
+    (clicked, rect)
+}
+
+/// A button of the row that does not take the eye. A button that is off still shows its tooltip.
+pub(super) fn quiet_button(
+    ui: &mut Ui,
+    enabled: bool,
+    width: f32,
+    draw: impl FnOnce(&egui::Painter, Rect, Color32),
+) -> egui::Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
@@ -388,11 +429,9 @@ fn paint_icon_button(
             Stroke::new(1.0, theme::BORDER_SUBTLE()),
             StrokeKind::Inside,
         );
-        draw_icon(painter, rect, color);
+        draw(painter, rect, color);
     }
-    let clicked = enabled && response.clicked();
-    response.on_hover_text(tooltip);
-    (clicked, rect)
+    response
 }
 
 /// Sense of a control that acts on release, whatever the press duration.

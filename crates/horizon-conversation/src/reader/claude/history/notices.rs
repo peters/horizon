@@ -1,9 +1,8 @@
 //! Claude Code start-screen and redrawn-banner notice chrome classification.
 //!
 //! Used by both [`super::banners`] (to strip start-screen notice chrome after a
-//! proved banner and establish banner-to-`/clear` and banner-to-`/compact`
-//! adjacency) and [`crate::reader::model_info`] (to keep the redrawn banner's
-//! model evidence across notices immediately before `❯ /clear`).
+//! proved banner and establish banner-to-`/compact` adjacency) and [`crate::reader::model_info`] (to keep the redrawn banner's
+//! model evidence across notices).
 //!
 //! Two layers classify notice lines after a proved banner:
 //! 1. **Recorded text/style-specific notices**: `∷ Auto mode ...` (column 0,
@@ -145,7 +144,7 @@ pub(crate) fn claude_banner_preamble_end_after(
 /// following a proved Claude Code banner starting at `start_idx` within
 /// `plain_slice[..body_end]`.
 ///
-/// Shared by history banner stripping (`banners.rs`) and banner-to-`/clear`
+/// Shared by history banner stripping (`banners.rs`) and banner
 /// model evidence (`model_info.rs`) so both enforce the exact same notice,
 /// position, and bound rules.
 #[must_use]

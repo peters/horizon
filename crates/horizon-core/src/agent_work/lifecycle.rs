@@ -17,7 +17,7 @@ use super::repository::{
 };
 use super::{
     PI_EXTENSION_FILE, ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV,
-    WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
+    WORK_KIND_CLAUDE, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
 };
 
 const MISSING_TRANSCRIPT_COOLDOWN: Duration = Duration::from_secs(2);
@@ -723,7 +723,7 @@ impl WorkIntegration {
 
     const fn kind_value(self) -> &'static str {
         match self {
-            Self::ClaudePlugin => "claude",
+            Self::ClaudePlugin => WORK_KIND_CLAUDE,
             Self::PiExtension => "pi",
             Self::CodexUserHooks => "codex",
             Self::AgyUserHooks => "agy",

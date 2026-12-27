@@ -447,7 +447,7 @@ impl ConversationSubState {
                 entry.note_applied(now);
                 super::queued_questions::observe(&mut self.waiting_groups, &key, entry, prev_epoch);
                 let new_epoch = entry.stream_epoch();
-                // The home said that no history is above the tail (for example after a
+                // The home said that no history is above the tail (an older home at a
                 // `/clear`). An open request asks for lines that the home does not serve, so it
                 // ends here, as on a new stream epoch.
                 let ends_history_request = new_epoch != prev_epoch || entry.tail_ends_history();

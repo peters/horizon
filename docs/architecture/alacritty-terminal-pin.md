@@ -53,6 +53,27 @@ after its start, so a panel without a holder that closes in that window leaves
 its shell and one helper thread until Horizon ends. A panel with a holder does
 not have this gap, because its holder sends `SIGTERM` and then `SIGKILL`.
 
+### Reads of the event loop at this revision
+
+[The clear of Claude Code](claude-panel-rendering.md) stops the output of a
+program at a marker. The stop in `crates/horizon-pty-tap/src/stop.rs` uses these
+properties of `EventLoop::pty_read`. Read that function again before you change
+the pin.
+
+- It reads into the free part of one buffer. Bytes that it did not parse make the
+  free part shorter. After a parse, it offers the full buffer again. The length
+  of the offer is thus the proof that the parser took the marker. The number of
+  reads is not a proof, because the function reads again each time that the lock
+  of the grid is busy.
+- A read that would block ends the call when no bytes wait for the parser. The
+  loop then lets go of the grid. It keeps the lease of the lock, so the copy uses
+  `lock_unfair`. `lock` would wait forever.
+- The parser sends the title event while it parses the marker, except in a
+  synchronized update.
+- After the child ended, the loop calls the function one time. It can stop after
+  one read of 65535 bytes, so the last read gives the kept bytes and the output
+  after them together.
+
 ## Removal criteria
 
 Remove the git pin and switch back to a crates.io version constraint as soon as any release of `alacritty_terminal` strictly newer than `0.26.0` (for example `0.26.1` or `0.27.0`) is published on crates.io containing commit `542147067dd016fc5f49120ef0ba605a98a4e3a7`. Keep the 8200-push replay regression tests in `crates/horizon-core/src/terminal/replay.rs` after removing the pin.
@@ -79,3 +100,8 @@ cargo test -p horizon-core terminal_reads_keep_text_when_a_multibyte_character_s
 ```sh
 cargo test -p horizon-core shutdown_with_timeout_waits_for_pty_exit
 ```
+- Run `cargo nextest run -p horizon-pty-tap` and
+  `cargo nextest run -p horizon-core -E 'test(clear_keep::tests::output)'` after
+  each change of the pin. The first command uses a model of the event loop. The
+  second command uses the event loop itself, also with a busy lock and a program
+  that ends.

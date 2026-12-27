@@ -12,6 +12,11 @@ thread:
   `--plugin-dir` (`crates/horizon-core/src/agent_work/lifecycle.rs`). Each hook
   event arrives as one JSON document on the standard input of
   `<candidate> --agent-work-hook` (`crates/horizon-ui/src/agent_work_hook.rs`).
+  The event of a session end goes to `<candidate> --agent-work-hook session-end`.
+  That process gives the unchanged document to a second process,
+  `<candidate> --agent-work-hook`, and stops it after 1 s
+  (`crates/horizon-ui/src/agent_work_hook/session_end.rs`). So a slow disk loses
+  that one event. The panel then has no record of the end.
 - A **Pi** panel that Horizon starts with its own `pi` command receives the
   Horizon Pi extension with `pi -e <plugin>/pi/horizon-work.ts`, directly after
   `pi` (`WorkIntegration` in `crates/horizon-core/src/agent_work/lifecycle.rs`).
@@ -81,7 +86,7 @@ untrusted input.
   When no turn is open, it also accepts `SessionStart` or `UserPromptSubmit`
   only if `HookEvent::from_interactive_session` is `true`. Serde never reads
   `from_interactive_session` from untrusted hook input. Only
-  `HookContext::read_and_apply` (`crates/horizon-ui/src/agent_work_hook.rs`)
+  `HookContext::apply` (`crates/horizon-ui/src/agent_work_hook.rs`)
   sets it for `SessionStart` and `UserPromptSubmit`: `true` for `Claude` and
   `Pi` (launch-scoped hooks), and `codex_session_is_interactive` for `Codex`.
   `codex_session_is_interactive`
@@ -455,18 +460,31 @@ untrusted input.
   `WorkLaunch::continues_work` holds (Linux, `Claude`, default command, and
   `ResumePolicy.enabled`).
 - **Failed hooks veto continuation, not sidebar state reads.** On error,
-  `HookContext::process` (`crates/horizon-ui/src/agent_work_hook.rs`) calls
+  `HookContext::record` (`crates/horizon-ui/src/agent_work_hook.rs`) calls
   `WorkStore::invalidate` before `WorkStore::finish_hook` removes its
   `.pending.` marker. An invalidated marker or an uncompleted hook vetoes
   `WorkStore::read`, while `WorkStore::read_report` still serves sidebar state.
   `WorkStore::reconcile_live_session` updates a drifted ledger and does not
   restore an invalidated health marker. When `WorkStore::apply_hook` refuses a
-  foreign `session_id` (`ForeignSession`), `HookContext::process` still vetoes
+  foreign `session_id` (`ForeignSession`), `HookContext::record` still vetoes
   continuation and removes its `.pending.` marker, and the hook process exits
   `0` with no output on stdout or stderr (Agy still writes `{}`) so the agent
   program does not print hook failures. Malformed or oversized input, I/O
   errors, and wrong owner or panel kind still exit `1`, and a failed health
-  invalidation still exits `3`. The hook process never exits `2`.
+  invalidation still exits `3`. The hook process never exits `2`. The answer to a
+  clear is the exception (see the next two rules).
+- **A clear of Claude Code gets an answer that holds the launch token.** For a
+  `Claude` launch, `HookContext::clear_sequence` reads only `hook_event_name` and
+  `reason` of the hook input. `SessionEnd` with the reason `clear` gives
+  `terminalSequence` on stdout, and Claude Code prints it to its terminal. The
+  text is fixed, apart from `HORIZON_WORK_OWNER`. `clear_marker` accepts only
+  ASCII letters, digits and `-` in that value, so the value cannot end the
+  sequence. The token is then in the output of the panel. Each program in the
+  panel already has it in its environment
+  (see [the ADR](../../architecture/claude-panel-rendering.md)).
+- **The ledger cannot stop the answer to a clear.** The hook then exits `0`, also
+  when the ledger cannot take the event. The ledger still vetoes the
+  continuation.
 - **Session binding follows the live process or launch token, with one panel per
   session.** `poll_watched_agent_panels`
   (`crates/horizon-core/src/agent_work/lifecycle.rs`),
@@ -493,7 +511,7 @@ untrusted input.
   `AgentSessionCatalog::load_for_runtime_state` validates exact sessions, while
   preserving `AgentSessionKey` uniqueness and `busy_session_ids` isolation.
 - **A restart notice reaches each session one time and never changes the
-  evidence.** After `HookContext::process` (`crates/horizon-ui/src/agent_work_hook.rs`)
+  evidence.** After `HookContext::record` (`crates/horizon-ui/src/agent_work_hook.rs`)
   has applied a `PostToolUse` or `UserPromptSubmit` event, it reads
   `<horizon_root>/restart-drain/notice.json` with `NoticeStore::read`
   (`crates/horizon-core/src/restart_drain/store.rs`). The read requires a

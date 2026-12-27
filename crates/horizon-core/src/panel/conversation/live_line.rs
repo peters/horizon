@@ -15,7 +15,7 @@ use super::{AgentProcessLife, active_permission, active_question, derive_agent_s
 use crate::SyncTerminalHandle;
 
 /// An agent shows a key within this time. Until then its line can look empty with a text of somebody in it.
-const SHOW_TIME: Duration = Duration::from_millis(250);
+pub(super) const SHOW_TIME: Duration = Duration::from_millis(250);
 
 /// What one read says about a command that starts with an empty input line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

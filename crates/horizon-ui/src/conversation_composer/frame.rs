@@ -6,12 +6,15 @@ use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerError, ComposerLimits, ImageAttachmentData, QuestionCardForm,
 };
 use horizon_core::{
-    ModelChipClickState, ModelSelection, PanelAgentState, agent_kind_supports_model_picker, model_chip_click_state,
+    ClearContextRefusal, ModelChipClickState, ModelSelection, PanelAgentState, agent_kind_supports_model_picker,
+    model_chip_click_state,
 };
 
 use super::card_space::{CardFrame, CardSpace, alone_card_note, card_key, keep_hidden_field_focus};
 use super::card_text::{most_title_rows, set_card_scale};
 use super::choice_confirm::{keep_readable_answers, note_or_hint};
+use super::clear_button::ClearButton;
+use super::clear_context::{agent_can_clear, clear_effect, clear_refusal, process_clear_card_keys, show_clear_card};
 use super::focus_height::{AttachmentTrayLayout, ComposerFrameLayout, show_multiline_field};
 use super::input::{
     collect_clipboard_image_pastes, lock_composer_focus, panel_agent_state, pointer_in_rect, return_focus_to_composer,
@@ -92,7 +95,7 @@ pub(super) fn process_open_model_picker_keys(
     {
         apply_model_picker_outcome(ctx, state, text_edit_id, enabled && props.active, outcome, actions);
     }
-    picker_was_open
+    picker_was_open | process_clear_card_keys(ctx, state, props, text_edit_id, enabled)
 }
 
 /// Gives the open picker the name of a running model that the model list does
@@ -131,7 +134,7 @@ pub(super) fn finalize_composer_frame(
     if enabled && props.active && output.has_focus && !output.model_picker_active && !state.card_owned_body {
         collect_clipboard_image_pastes(ui, state, props, &mut output.actions);
     }
-    if (enabled || props.editing_local_draft()) && output.has_focus && !state.model_picker.is_open() {
+    if (enabled || props.editing_local_draft()) && output.has_focus && !state.popup_has_keys() {
         let focus_lock_ready = ui.memory(|mem| mem.had_focus_last_frame(text_edit_id));
         lock_composer_focus(ui, text_edit_id);
         if !focus_lock_ready {
@@ -177,6 +180,7 @@ pub(super) fn show_floating_popups(
     {
         apply_model_picker_outcome(ui.ctx(), state, text_edit_id, enabled && props.active, outcome, actions);
     }
+    show_clear_card(ui, state, props, text_edit_id, composer_frame_rect, actions);
     show_slash_popup_if_open(
         ui,
         state,
@@ -338,6 +342,7 @@ pub(super) fn show_active_card(
 /// `state`. Returns an empty rectangle at the place of the composer.
 pub(super) fn hide_composer_frame(ui: &Ui, state: &mut ComposerWidgetState, text_edit_id: Id) -> Rect {
     keep_hidden_field_focus(ui, text_edit_id);
+    state.hide_clear_button();
     state.last_action_row_rect = None;
     state.last_model_chip_rect = None;
     state.last_stop_button_rect = None;
@@ -380,7 +385,7 @@ pub(super) fn show_composer_frame(
         card_acted,
     } = flags;
     let focused_now =
-        ui.memory(|mem| mem.has_focus(text_edit_id)) || (state.model_picker.is_open() && frame_layout.height_focused);
+        ui.memory(|mem| mem.has_focus(text_edit_id)) || (state.popup_has_keys() && frame_layout.height_focused);
     let mut frame = composer_container_frame(focused_now, enabled, props.file_drop_hovered);
     let plain_editor = props.plain_editor(state);
     let had_draft = !state.draft.is_empty();
@@ -414,7 +419,7 @@ pub(super) fn show_composer_frame(
         ui.spacing_mut().item_spacing.y = gap;
         let draft_only = props.editing_local_draft();
         let field_enabled = enabled || draft_only;
-        let field_interactive = field_enabled && !state.model_picker.is_open();
+        let field_interactive = field_enabled && !state.popup_has_keys();
         let field_result = show_multiline_field(
             ui,
             state,
@@ -472,8 +477,7 @@ pub(super) fn show_composer_frame(
         );
 
         let keep_press = props.send_click_blocked || receiving_image || state.has_unsent_drafts();
-        let keep_card_focus =
-            card_acted && (was_focused || frame_layout.height_focused) && !state.model_picker.is_open();
+        let keep_card_focus = card_acted && (was_focused || frame_layout.height_focused) && !state.popup_has_keys();
         if enabled && ((was_focused && row_result.keeps_focus(ui, keep_press)) || keep_card_focus) {
             ui.memory_mut(|mem| mem.request_focus(text_edit_id));
             lock_composer_focus(ui, text_edit_id);
@@ -556,6 +560,7 @@ fn record_action_row_geometry(
         None
     };
     state.last_send_button_rect = row_result.send_button_rect;
+    state.note_clear_button(row_result.clear.map(|(_, rect)| rect));
     if let Some((clicked, rect)) = row_result.tray_count {
         state.note_tray_control(clicked, rect);
     }
@@ -652,6 +657,9 @@ fn handle_action_row_clicks(
             }
         }
     }
+    if row_result.clear.is_some_and(|(clicked, _)| clicked) {
+        state.toggle_clear_card(ui, text_edit_id, click_ctx.height_focused, click_ctx.panel_active);
+    }
     if click_ctx.insert_slash && row_props.slash_enabled {
         output.user_edited_text = true;
         state.slash.reopen();
@@ -689,7 +697,7 @@ pub(super) fn dispatch_composer_frame_keys(
     frame_layout: &ComposerFrameLayout,
     output: &mut ComposerOutput,
 ) {
-    if enabled && was_focused && !picker_was_open && !state.model_picker.is_open() {
+    if enabled && was_focused && !picker_was_open && !state.popup_has_keys() {
         update_ime_state(ui.ctx(), &mut state.ime_composing);
         lock_composer_focus(ui, text_edit_id);
         let popup_handled =
@@ -718,7 +726,12 @@ fn build_action_row_props<'a>(
 ) -> ActionRowProps<'a> {
     let send_allowed = panel_state.can_send_to(props.agent_kind) && !props.model_change_pending;
     let hold = state.submit_hold.filter(|_| send_allowed);
-    let submit_notice = hold.map(super::input::SubmitHold::message);
+    let submit_notice = hold.map(super::input::SubmitHold::message).or_else(|| {
+        state
+            .clear_running()
+            .then(|| ClearContextRefusal::AlreadyRunning.message())
+    });
+    let clear_refusal = clear_refusal(state, props);
     let hint = match hold {
         Some(hold) => hint.map(|_| hold.hint(state.draft.is_empty())),
         None if state.draft.text.is_empty() && super::input::active_prompt_suggestion(props, panel_state).is_some() => {
@@ -767,6 +780,11 @@ fn build_action_row_props<'a>(
         } else {
             0
         },
+        clear: agent_can_clear(props).then(|| ClearButton {
+            enabled: enabled && clear_refusal.is_none(),
+            reason: clear_refusal.map(ClearContextRefusal::message),
+            effect: clear_effect(props),
+        }),
     }
 }
 

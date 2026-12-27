@@ -1,0 +1,29 @@
+\x1b[38;2;215;119;87m ▐\x1b[0m\x1b[38;2;215;119;87m\x1b[48;2;0;0;0m▛███▛█\x1b[0m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;168;168;168mv2.1.358\x1b[0m
+\x1b[38;2;215;119;87m▝▜\x1b[0m\x1b[38;2;215;119;87m\x1b[48;2;0;0;0m█████\x1b[0m\x1b[38;2;215;119;87m█▀\x1b[0m  \x1b[38;2;168;168;168mOpus\x1b[0m \x1b[38;2;168;168;168m5.6\x1b[0m \x1b[38;2;168;168;168m·\x1b[0m \x1b[38;2;168;168;168mAPI\x1b[0m \x1b[38;2;168;168;168mUsage\x1b[0m \x1b[38;2;168;168;168mBilling\x1b[0m
+\x1b[38;2;215;119;87m ▝▝\x1b[0m   \x1b[38;2;215;119;87m▝▝\x1b[0m   \x1b[38;2;168;168;168m~/tide-pool\x1b[0m
+
+\x1b[38;2;215;119;87m▎\x1b[0m \x1b[1mAuto\x1b[0m \x1b[1mmode\x1b[0m \x1b[1mis\x1b[0m \x1b[1mnow\x1b[0m \x1b[1mClaude\x1b[0m \x1b[1mCode's\x1b[0m \x1b[1mdefault\x1b[0m \x1b[1mpermission\x1b[0m \x1b[1mmode.\x1b[0m
+\x1b[38;2;215;119;87m▎\x1b[0m \x1b[38;2;168;168;168mAuto\x1b[0m \x1b[38;2;168;168;168mmode\x1b[0m \x1b[38;2;168;168;168mlets\x1b[0m \x1b[38;2;168;168;168mClaude\x1b[0m \x1b[38;2;168;168;168mhandle\x1b[0m \x1b[38;2;168;168;168mpermission\x1b[0m \x1b[38;2;168;168;168mprompts\x1b[0m \x1b[38;2;168;168;168mautomatically.\x1b[0m \x1b[38;2;168;168;168mClaude\x1b[0m \x1b[38;2;168;168;168mchecks\x1b[0m \x1b[38;2;168;168;168meach\x1b[0m \x1b[38;2;168;168;168mtool\x1b[0m \x1b[38;2;168;168;168mcall\x1b[0m \x1b[38;2;168;168;168mfor\x1b[0m
+\x1b[38;2;215;119;87m▎\x1b[0m \x1b[38;2;168;168;168mrisky\x1b[0m \x1b[38;2;168;168;168mactions\x1b[0m \x1b[38;2;168;168;168mand\x1b[0m \x1b[38;2;168;168;168mprompt\x1b[0m \x1b[38;2;168;168;168minjection\x1b[0m \x1b[38;2;168;168;168mbefore\x1b[0m \x1b[38;2;168;168;168mexecuting,\x1b[0m \x1b[38;2;168;168;168mruns\x1b[0m \x1b[38;2;168;168;168mthe\x1b[0m \x1b[38;2;168;168;168mones\x1b[0m \x1b[38;2;168;168;168mit\x1b[0m \x1b[38;2;168;168;168massesses\x1b[0m \x1b[38;2;168;168;168mas\x1b[0m \x1b[38;2;168;168;168mlower-risk,\x1b[0m \x1b[38;2;168;168;168mand\x1b[0m
+\x1b[38;2;215;119;87m▎\x1b[0m \x1b[38;2;168;168;168mblocks\x1b[0m \x1b[38;2;168;168;168mthe\x1b[0m \x1b[38;2;168;168;168mrest.\x1b[0m
+\x1b[38;2;215;119;87m▎\x1b[0m \x1b]8;;https://code.claude.com/docs/en/permission-modes\x1b\\x1b[38;2;168;168;168mhttps://code.claude.com/docs/en/permission-modes\x1b]8;;\x1b\\x1b[0m
+
+\x1b[38;2;168;168;168m\x1b[48;2;50;50;50m❯ \x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;50;50;50mtell me note one\x1b[0m\x1b[48;2;50;50;50m                                                                                  \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[0m Here is note one. The tide pool is calm.
+
+\x1b[38;2;168;168;168m✻\x1b[0m \x1b[38;2;168;168;168mChurned for 0s · done 10:33 AM\x1b[0m
+
+\x1b[38;2;168;168;168m\x1b[48;2;50;50;50m❯ \x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;50;50;50mtell me note two\x1b[0m\x1b[48;2;50;50;50m                                                                                  \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[0m Here is note two. The tide pool is calm.
+
+\x1b[38;2;168;168;168m✻\x1b[0m \x1b[38;2;168;168;168mBaked for 0s · done 10:33 AM\x1b[0m
+
+\x1b[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m
+❯ \x1b[38;2;177;185;249m/clear\x1b[0m\x1b[7m \x1b[0m
+\x1b[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────\x1b[0m
+  \x1b[38;2;177;185;249m❯ /\x1b[0m\x1b[1m\x1b[38;2;177;185;249mclear\x1b[0m\x1b[38;2;177;185;249m                      Start a new session with empty context; loops carry over, and the\x1b[0m
+                                \x1b[38;2;177;185;249mold\x1b[0m \x1b[38;2;177;185;249mone\x1b[0m \x1b[38;2;177;185;249mstays\x1b[0m \x1b[38;2;177;185;249min\x1b[0m \x1b[38;2;177;185;249m/resume\x1b[0m
+  \x1b[38;2;168;168;168m \x1b[0m \x1b[38;2;168;168;168m/\x1b[0m\x1b[1mclear\x1b[0m\x1b[38;2;168;168;168m-notes\x1b[0m                \x1b[38;2;168;168;168msample\x1b[0m \x1b[38;2;168;168;168mcommand\x1b[0m \x1b[38;2;168;168;168m(user)\x1b[0m
+  \x1b[38;2;168;168;168m \x1b[0m \x1b[38;2;168;168;168m/a-\x1b[0m\x1b[1mclear\x1b[0m\x1b[38;2;168;168;168m \x1b[0m                   \x1b[38;2;168;168;168msample\x1b[0m \x1b[38;2;168;168;168mcommand\x1b[0m \x1b[38;2;168;168;168m(user)\x1b[0m

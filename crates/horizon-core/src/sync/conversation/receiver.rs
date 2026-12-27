@@ -226,8 +226,9 @@ impl RemoteConversationState {
 
     /// Whether the home said, with the last tail, that no history is above that tail.
     ///
-    /// The home reports this at a `/clear` and when it has no earlier rows. An older home or
-    /// hub can omit the divider flag, so the history extent alone governs page retention.
+    /// The home reports this when it has no earlier rows. An older home reports it also at a
+    /// `/clear`, and can omit the divider flag, so the history extent alone governs page
+    /// retention.
     #[must_use]
     pub const fn tail_ends_history(&self) -> bool {
         !self.tail_has_more_above
@@ -284,7 +285,7 @@ impl RemoteConversationState {
             return Ok(Some(assembled.outcome));
         }
         match assembled.outcome {
-            // The home said that no history is above the tail (for example after a `/clear`).
+            // The home said that no history is above the tail (an older home at a `/clear`).
             // The page answers a request from before that statement.
             ConversationHistoryOutcome::Ok if self.tail_ends_history() => {}
             // An empty answer rules out lines below the requested line only. The tail may

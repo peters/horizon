@@ -16,7 +16,7 @@ pub enum ReparseReason {
     /// The older page ended with an open code fence or the trailing boundary
     /// sentinel did not parse as a `BlockBody::Person` block at `join_before_line`.
     OpenFenceOrSentinelMismatch,
-    /// A `/clear`, `/compact`, redrawn banner, orphaned local command result,
+    /// A clear, `/compact`, redrawn banner, orphaned local command result,
     /// or early option look-back spans the boundary.
     SessionBoundaryOrChrome,
     /// Turn fingerprints indicate a possible Claude Code Ink redraw
@@ -48,7 +48,6 @@ pub fn check_page_join(older: &HistoryPage, newer: &HistoryPage, join_before_lin
         older,
         &newer.stability,
         newer.is_tail(),
-        newer.has_clear_divider(),
         newer.embed_count,
         newer.has_person_at(join_before_line),
         join_before_line,
@@ -59,7 +58,6 @@ pub(super) fn check_page_join_with_stability(
     older: &HistoryPage,
     newer_stability: &ReaderStability,
     newer_is_tail: bool,
-    newer_has_clear: bool,
     newer_embeds: usize,
     newer_has_person_at_join: bool,
     join_before_line: u64,
@@ -86,8 +84,6 @@ pub(super) fn check_page_join_with_stability(
 
     if older.stability.invalidates_prefix
         || newer_stability.invalidates_prefix
-        || older.has_clear_divider()
-        || newer_has_clear
         || newer_stability
             .turn_keys
             .iter()

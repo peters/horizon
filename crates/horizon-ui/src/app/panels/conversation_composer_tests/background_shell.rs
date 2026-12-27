@@ -246,7 +246,7 @@ impl SyncedAway {
         }
     }
 
-    fn home_terminal(&self) -> &Terminal {
+    pub(super) fn home_terminal(&self) -> &Terminal {
         let panel = self.home_app.board.panel(PanelId(1));
         panel.and_then(|panel| panel.terminal()).expect("home terminal")
     }

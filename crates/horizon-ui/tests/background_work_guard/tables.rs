@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 86;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 152;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 87;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 153;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -803,6 +803,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         "test network simulator proxy accept and relay threads",
     ),
     (
+        "crates/horizon-ui/src/agent_work_hook/session_end.rs",
+        "fn run",
+        1,
+        SpawnClass::NotWindow,
+        "pipes of the ledger process in the short-lived hook process of an agent",
+    ),
+    (
         "crates/horizon-ui/src/desktop_profile.rs",
         "fn start",
         2,
@@ -888,13 +895,25 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 215;
-pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 357;
+pub(crate) const G3_ALLOWLIST_EXPECTED_LEN: usize = 217;
+pub(crate) const G3_ALLOWLIST_EXPECTED_HITS: usize = 360;
 
 /// Wall-clock hits in the G3-guarded files that are not periodic starters of
 /// ticketed work: `(file, site, hits, reason)`. A periodic starter migrates to
 /// `PeriodicGate` and leaves this table.
 pub(crate) const G3_ALLOWLIST: &[SiteEntry<'static>] = &[
+    (
+        "crates/horizon-ui/src/app/conversation_composer/clear_context.rs",
+        "impl AwayClear / fn poll",
+        2,
+        "single result deadline for one clear command of an away device; it starts no work",
+    ),
+    (
+        "crates/horizon-ui/src/app/conversation_composer/clear_context.rs",
+        "impl HorizonApp / fn settle_clear_contexts",
+        1,
+        "remaining time to wake the frame for the result of one clear command; it starts no work",
+    ),
     (
         "crates/horizon-core/src/mobile_build/testing/desk.rs",
         "impl Desk / fn poll",

@@ -269,7 +269,7 @@ that names the design.
   edge, one or more pages back, two clears, across window release and reload,
   across `evict_before_line`, and across `replace_tail` /
   `reset_for_history_shrink`) equal a one-shot parse with unique `BlockId`
-  values in strict line order and refuse pre-clear inserts. A turn above
+  values in strict line order and keep the turns above each divider. A turn above
   `MAX_HISTORY_PAGE_LINES` splits cleanly and sets `truncated_turn`. The window
   rule releases far pages on each side, keeps the keep-range and the live tail
   page, and reloads a released page with the same blocks. One new page joins in
@@ -287,7 +287,8 @@ that names the design.
   within the same row budget. `ConversationWorker::wait_until_idle`
   stays not idle while a page job or its trailing repaint hook is in flight, and
   shutdown exits cleanly with a job in flight. Stale page jobs arriving after
-  `/clear`, `release_outside`, width reflow, or `reset` are dropped. Row-only
+  `release_outside`, width reflow, or `reset` are dropped, and a page job that is
+  in flight at a `/clear` still gives its page. Row-only
   resizes and scrollback eviction at the cap keep surviving older pages, while a
   PTY column width change bumps `history_generation`, drops loaded older pages
   so `history_view()` returns to the post-resize tail, and reports
@@ -298,7 +299,7 @@ that names the design.
   tail stays loaded. Named interleaving regressions prove that a release or
   window enforcement keeping an in-flight load, a mid-parse invalidation before
   worker commit, post-commit unpolled interleavings, and a page edge split
-  between a startup banner and `/clear` keep status and `history_view()` atomic
+  next to the row that proves a clear keep status and `history_view()` atomic
   and bump `history_generation`. A deterministic 2,400-sequence class model test
   (14 interleaved operations per sequence across all job kinds and completion
   orders) verifies after every step that status and `history_view()` describe
@@ -2014,6 +2015,91 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: The quote stays in view. The letter appears in the draft.
       The image stays with the draft. The agent gets no input.
   23. Repeat steps 17 to 22 with 100 % text size in the other theme.
+
+- **CV-334** Examine the clear line and the compact line (`CONV-334`,
+  `SYNC-206`).
+
+  Use an isolated Horizon window with private state. For steps 9 to 11, use a
+  paired home and away desktop with the same candidate.
+
+  1. On the home, use this stand-in script as the command of a test Claude panel.
+
+     ```sh
+     #!/bin/sh
+     stty -echo
+     banner() {
+       printf '\033[38;5;209m ▐▛███▛█   Claude Code v2.1.99\033[0m\n'
+       printf '\033[38;5;209m▝▜██████▀  Opus 5.5 · Claude Max\033[0m\n'
+       printf '\033[38;5;209m ▝▝   ▝▝   Orchard\033[0m\n\n'
+     }
+     banner
+     i=1
+     while [ $i -le 900 ]; do
+       printf '❯ Old question %s\n\n● Old answer %s\n\n' $i $i
+       i=$((i + 1))
+     done
+     read -r next
+     printf '\033]2;HORIZON_CLEAR:%s\007\033[H\033[J' "$HORIZON_WORK_OWNER"
+     banner
+     printf '❯ New question\n\n● New answer\n\n'
+     read -r next
+     banner
+     printf '\033[38;5;246m∷ \033[3mConversation compacted\033[0m\n\n❯ Last question\n\n● Last answer\n'
+     exec cat
+     ```
+
+     At a clear, the stand-in prints the marker of Claude Code (`CV-336`) and
+     erases the screen.
+
+     Result: The view shows `Old answer 900`. No message is dimmed.
+  2. Scroll up until `Old question 700` is near the top of the view. Select
+     **Terminal**, press Enter and select **Conversation** again.
+     Result: The same message is at the same place. It is dimmed.
+  3. Press `End`.
+     Result: A line in the accent color goes across the full column, with the
+     label `Conversation cleared`. Below it is
+     `The agent no longer sees the messages above`. `Old answer 900` is above
+     the line and dimmed. `New question` and `New answer` are below the line and
+     have full contrast.
+  4. Select the text of `Old answer 900` and copy it. Paste it into the composer.
+     Result: The text is complete. Remove it from the composer again.
+  5. Press `Home` again each time that an older page loads, until the top does
+     not change.
+     Result: `Old question 1` is the first message. All messages above the line
+     are dimmed, also in the pages that loaded now.
+  6. Open Find and search for `Old answer 450`.
+     Result: Find shows the match above the line. Close Find.
+  7. Open the **Why** sheet.
+     Result: The sheet shows `New question` and no old question.
+  8. Select **Terminal**, press Enter, select **Conversation** and press `End`.
+     Result: A thin, quiet line shows `Conversation compacted`, with no second
+     row. `New question` and `New answer` are not dimmed. The messages above the
+     clear line stay dimmed.
+  9. Open the same panel on the away desktop. Select **Conversation**.
+     Result: The two lines look as on the home.
+  10. Do step 5 on the away desktop.
+      Result: The pages above the clear line load, up to `Old question 1`. They
+      are dimmed.
+  11. Close the network of the away desktop for 10 seconds, then open it.
+      Result: The loaded pages, the lines and the reading place stay.
+  12. Change the panel width to 320 points and do step 3 again at **200 %** text
+      size.
+      Result: The two rows wrap in the column. No text is cut.
+  13. Do steps 3 and 8 in the dark theme and in the light theme.
+      Result: You can read the dimmed text in the two themes. The clear line is
+      easy to see, and the compact line is quiet.
+  14. Start a second test Claude panel with a stand-in that prints `● Conversation cleared` as its answer.
+      Below it, let the stand-in print the banner and `❯ /clear`, but no marker.
+      Result: The words are an agent reply. There is no line, and no message is
+      dimmed.
+  15. In an isolated test panel, start Claude Code. Send a short question. When
+      the answer is complete, type `/clear` and push Enter.
+      Result: The clear line shows directly below the answer. The command, the
+      input field and the footer do not show above the line.
+  16. Ask for a long answer. While Claude Code writes it, type `/clear` and push
+      Enter. Look at the view while the command waits in the queue.
+      Result: No new line shows while the command waits. After the clear, one new
+      line shows.
 
 ### 6.4 Composer
 
@@ -3885,11 +3971,11 @@ board for the run before and the run after.
   loaded before it, `"No earlier messages"` does not show directly above
   the live tail, and the oldest kept turn is in view at the end. On the away
   mirror panel of a Claude conversation, load one older page and stay at the
-  top while `"Loading earlier messages…"` shows, then send `/clear` to the
-  agent on the home. Result: the older page goes, the divider
-  `"Conversation cleared"` shows in the live tail, the top shows
-  `"No earlier messages"` while that divider is in the live tail, and
-  `"Loading earlier messages…"` does not show.
+  top while `"Loading earlier messages…"` shows, then let the stand-in of
+  `CV-122` do its clear on the home. Result: the older
+  page stays and the text in view does not move. The next page loads. The line
+  `"Conversation cleared"` shows in the live tail, and the messages above it are
+  dimmed.
 - **CV-122** Check a divider on a mirrored panel (`CONV-117`, `SYNC-163`).
 
   Use a paired home and away desktop with the same candidate.
@@ -3902,9 +3988,10 @@ board for the run before and the run after.
      stty -echo
      printf '❯ Repeat the label\n\n● Conversation cleared\n\n'
      read -r next
+     printf '\033]2;HORIZON_CLEAR:%s\007\033[H\033[J' "$HORIZON_WORK_OWNER"
      printf '\033[38;5;209m ▐▛███▛█   Claude Code v2.1.99\n'
      printf '▝▜██████▀  Opus 5.5 · Claude Max\n ▝▝   ▝▝   Orchard\033[0m\n\n'
-     printf '\033[38;5;250m❯ /clear\033[0m\n\n❯ Check\n\n● Ready\n'
+     printf '❯ Check\n\n● Ready\n'
      exec cat
      ```
 
@@ -3914,16 +4001,20 @@ board for the run before and the run after.
   3. Select **Terminal**.
      Result: The terminal shows the first message and answer.
   4. Press Enter in the terminal.
-     Result: The stand-in prints the banner, `/clear`, `Check` and `Ready`.
+     Result: The history has one row `Conversation cleared`. The screen shows the
+     banner, `Check` and `Ready`.
   5. Select **Conversation**.
-     Result: One centered `Conversation cleared` label shows between two rules.
+     Result: One centered `Conversation cleared` label shows between two rules in
+     the accent color. `The agent no longer sees the messages above` is below it.
+     `Repeat the label` and its answer stay above the line and are dimmed.
      The person message `Check` and the answer `Ready` follow it in that order.
   6. Make the panel wide enough to show **Turns**.
-     Result: **Turns** lists only `Check`.
+     Result: **Turns** lists `Repeat the label` and `Check`.
   7. Open the **Why** sheet.
      Result: The sheet shows only the request `Check`.
   8. Close the sheet and open the same board again from a new away window.
-     Result: The divider and both messages keep their order.
+     Result: The line and all messages keep their order. The messages above the
+     line are dimmed from the first frame that shows them.
 
   9. Run `cargo nextest run -p horizon-ui -- sync_conversation_divider`.
      Result: Both tests pass. A long label wraps inside the column.
@@ -4786,6 +4877,66 @@ board for the run before and the run after.
      `✗ You did not approve codex to run echo first`.
      Result: the result is the same.
 
+- **CV-336** Check the rows that a clear of Claude Code keeps (`CONV-336`).
+  1. Run `cargo nextest run --locked -p horizon-pty-tap -p horizon-core -E 'package(horizon-pty-tap) + test(clear_keep)'`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code in the demo project. Set the
+     panel to the Terminal view with about 100 columns and 30 rows.
+     Result: the title of the panel does not start with `HORIZON_CLEAR`.
+  3. Ask Claude Code to write the numbers from 1 to 60, each on its own line.
+     Result: the last numbers are in view.
+  4. Type `/clear` and push Enter.
+     Result: Claude Code shows its empty field. The title of the panel does not
+     show `HORIZON_CLEAR` at any time.
+  5. Scroll up in the Terminal view.
+     Result: one row `Conversation cleared` is in the history. Each number from 1
+     to 60 is above it one time.
+  6. Click the row `Conversation cleared`, also with the key that opens a link.
+     Result: nothing opens.
+  7. Scroll to the end. Type `/clear` and push Enter again, with no message
+     between the two clears.
+     Result: the history has two rows `Conversation cleared`. The screen has no
+     damaged row and no second message field.
+  8. Make the panel two rows taller. Send a short message and wait for the
+     answer.
+     Result: the history has the same two rows `Conversation cleared`. No such
+     row is in view. Each number from 1 to 60 is above them one time. Rows of the
+     panel can be blank below the message field.
+  9. Make sure that the `Goal` row shows above the terminal. Type `/clear` and
+     push Enter. Then send one more message and wait for the answer.
+     Result: the `Goal` row goes away at the clear and comes back with the
+     message, so the terminal gets more rows and then fewer rows. The history has
+     three rows `Conversation cleared`, one for each clear. The message of step 8
+     is above the last of them.
+  10. Make the panel so high that its terminal has more than 30 rows. Change to
+      the Conversation view and back to the Terminal view, two times.
+      Result: the history has the same three rows, and no such row is in view.
+  11. Change to the Conversation view. Send a message, type `/clear` and push
+      Enter. Then send two more messages, and wait for each answer.
+      Result: the **Why** strip goes away at the clear and comes back with the
+      message, so the terminal gets one row more and then one row less. The line
+      `Conversation cleared` stays above the new messages at all times. All
+      messages above it are dimmed. No message has the text `/clear`.
+  12. Change to the Terminal view. Push `Ctrl+O`, so that Claude Code shows its
+      transcript. Make the panel three rows taller and then two rows smaller.
+      Push `Ctrl+O` again. Then change to the Conversation view.
+      Result: the lines `Conversation cleared` and the messages above them are
+      the same as in step 11.
+  13. Ask Claude Code for the numbers from 61 to 160. Scroll up by 60 rows. Then
+      send `/clear` and Enter to the panel from a second device or a script.
+      Result: the rows in view do not move.
+  14. Set `features.keep_agents_through_restart` to `true`. Open a new Claude Code
+      panel, and restart Horizon while Claude Code runs. Do steps 3 to 11 again.
+      Result: the results are the same. After one more restart, the rows
+      `Conversation cleared` are still in the history.
+  15. In a Codex panel, ask for the numbers from 1 to 60 and type `/clear`.
+      Result: the panel has no row `Conversation cleared`.
+  16. In a Shell panel, run `printf '\033]2;HORIZON_CLEAR:sample\007'; sleep 2`.
+      Result: Horizon uses the text as a usual title, and the panel has no row
+      `Conversation cleared`.
+  17. In the Claude Code panel, type `/rename HORIZON_CLEAR:test` and push Enter.
+      Result: Horizon does not hide this name in the title of the panel. The
+      history gets no new row `Conversation cleared`.
 - **CV-337** Check that a lower terminal keeps the rows of an answer (`CONV-337`).
   1. Run `cargo nextest run --locked -p horizon-core -- terminal::lower`.
      Result: all tests pass.
@@ -4832,8 +4983,8 @@ board for the run before and the run after.
      and `cargo nextest run --locked -p horizon-ui -- shortened`.
      Result: all tests pass.
   2. In **Settings > Agents**, turn off **Keep a wide terminal in agent
-     panels**. When it is on, the terminal keeps 30 rows and shows most
-     questions in full. In an isolated test panel, start Claude Code. Ask it
+     panels**. When it is on, the terminal has a minimum of 30 rows and shows
+     most questions in full. In an isolated test panel, start Claude Code. Ask it
      for one question with four choices, each with a description. Decrease the
      height of the panel until Terminal shows a row such as `+2 more options`.
      Result: Conversation shows the question and only the choices that Terminal
@@ -5565,6 +5716,62 @@ board for the run before and the run after.
      Result: each of the 8 panels has the message and the lane.
   6. Do steps 2 to 4 again with one panel and 200 rows each second.
      Result: field `39` is not in the catalog. This is the known limit.
+
+- **CV-335** Clear the context of an agent from the composer (`CONV-335`).
+  1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -- clear_context clear_command command_menu sync_stop only_an_agent_with_a_proved_command`.
+     Result: all tests pass.
+
+  > **CAUTION:** USE A NEW TEST PANEL. THE AGENT FORGETS THE CONVERSATION OF THE
+  > PANEL IN THIS TASK.
+
+  2. In an isolated test window, open a Claude Code panel in Conversation view.
+     Send `Remember the word harbour` and wait for the answer.
+     Result: **Clear context** shows directly to the left of **Send**. It has the same
+     thin frame and the same fill as `+`, `/` and the model name.
+  3. Type `next draft` in the composer and attach one picture. Click
+     **Clear context**.
+     Result: a card opens above the composer. Its text is `Clear context?`,
+     `The agent forgets this conversation.` and `You can still read it here.`
+  4. Press `Escape`. Open the card again and press `Enter`.
+     Result: the card closes each time. The message field has the focus. The agent
+     gets no command, and the draft stays.
+  5. Open the card again. Press `Tab` and then `Enter`.
+     Result: Claude Code clears its context one time. The text and the picture stay
+     in the composer, and no message goes out.
+  6. Send the draft. Then send `Which word did I ask you to remember?`
+     Result: the agent does not know the word.
+  7. Send a prompt that runs for some seconds. Hold the pointer on
+     **Clear context** during the turn. Then let the agent ask for a permission and
+     hold the pointer there again.
+     Result: the button is off. The tooltip gives a different reason each time.
+     After the answer, the button is on again.
+  8. Change to the terminal view and type `terminal draft` without Enter. Change to
+     the Conversation view and hold the pointer on **Clear context**.
+     Result: the button is off. The tooltip says that the terminal input has unsent
+     text. `terminal draft` stays in the terminal. Remove the text.
+  9. Make the panel narrow in steps, down to its smallest size (320 x 220).
+     Result: the label becomes an icon with the tooltip `Clear context`. The icon stays
+     in the smallest panel. **Send**, **Stop** and the count of files stay complete.
+  10. Pair a second isolated device. Do steps 3 to 5 on its copy of the panel.
+      Result: the agent at the home clears its context one time. The draft of the
+      second device stays.
+  11. On the second device, disconnect the network and hold the pointer on
+      **Clear context**.
+      Result: the button is off and says that the home is not connected.
+  12. Do steps 2 to 6 with a Codex panel.
+      Result: the results are the same, but the card says
+      `The messages also disappear here.` After step 5, the old messages are gone.
+  13. Open a panel of each other agent kind.
+      Result: the composer has no **Clear context**.
+  14. Do steps 2, 3 and 9 with the light theme and with the dark theme.
+      Result: the button and the card are easy to read in both themes.
+  15. Give the isolated Claude Code of the test a `SessionEnd` hook that runs `sleep 3`.
+      Start a new panel, send one message, and wait for the answer. Click
+      **Clear context** and confirm. Press `Escape` in the composer two times in the
+      next two seconds.
+      Result: the agent clears its context one time. The input line of the terminal is
+      empty after that. Send a message. Only that message goes to the agent. Remove the
+      hook.
 
 ## 7. Pass criteria
 

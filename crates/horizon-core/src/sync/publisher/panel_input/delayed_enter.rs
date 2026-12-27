@@ -230,9 +230,15 @@ impl HeldPanelInputs {
                     // A digit has no Enter, so the input field keeps its text.
                     if outcome == InputOutcome::Delivered && !matches!(entry.rule, EnterRule::Digit(_)) {
                         self.messages.note_enter(&entry.panel_id, now);
-                        if matches!(entry.rule, EnterRule::Message(_)) {
-                            self.messages.close(&entry.panel_id, &entry.device_id);
+                        if matches!(&entry.rule, EnterRule::Message(message) if message.clears_context()) {
+                            self.messages.note_clear(&entry.panel_id, now);
                         }
+                    }
+                    // A refused message does not stand in the field any more, so no later Enter belongs to it.
+                    if matches!(outcome, InputOutcome::Delivered | InputOutcome::Refused)
+                        && matches!(entry.rule, EnterRule::Message(_))
+                    {
+                        self.messages.close(&entry.panel_id, &entry.device_id);
                     }
                     results.push(entry.result(outcome, detail));
                     ended.push(entry.panel_id);

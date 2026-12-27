@@ -16,6 +16,7 @@ mod blocks;
 mod cache;
 mod chrome;
 mod code;
+mod divider;
 mod embed;
 mod embed_download;
 pub mod find;
@@ -51,6 +52,8 @@ pub mod why_strip;
 mod anchor_tests;
 #[cfg(test)]
 mod chunk_key_tests;
+#[cfg(test)]
+mod clear_line_tests;
 #[cfg(test)]
 mod clipped_selection_tests;
 #[cfg(test)]

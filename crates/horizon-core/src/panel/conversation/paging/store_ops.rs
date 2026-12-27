@@ -8,7 +8,7 @@ use horizon_conversation::reader::{TerminalLine, TerminalLines};
 use horizon_conversation::{HistoryPage, LineRange, PagedDocument, parse_older_history_page, parse_tail_history_page};
 
 use super::PagingStatusSnapshot;
-use super::worker_state::{PanelPagedState, find_clear_divider_line};
+use super::worker_state::PanelPagedState;
 
 #[derive(Clone, Debug)]
 pub(super) struct StoredOlderPage {
@@ -49,19 +49,9 @@ impl StoredOlderPage {
 
 impl PanelPagedState {
     pub(super) fn insert_stored_older_page(&mut self, stored: StoredOlderPage) -> bool {
-        let clear_line = find_clear_divider_line(stored.page.document());
-        if let Some(floor) = self.observed_clear_floor
-            && stored.range().start_line <= floor
-            && clear_line < Some(floor)
-        {
-            return false;
-        }
         self.record_op("insert_older_page");
         if !self.paged_doc.insert_older_page(stored.page.clone()) {
             return false;
-        }
-        if let Some(line) = clear_line {
-            self.observed_clear_floor = Some(self.observed_clear_floor.map_or(line, |cur| cur.max(line)));
         }
 
         let insert_idx = self
@@ -227,27 +217,6 @@ impl PanelPagedState {
         self.paged_doc = rebuilt;
     }
 
-    pub(super) fn has_loaded_clear_divider(&self) -> bool {
-        let Some(floor) = self.observed_clear_floor else {
-            return false;
-        };
-        if self.older_store.is_empty() && self.merged_tail_prefix.is_empty() {
-            return self
-                .last_tail_doc
-                .as_deref()
-                .and_then(find_clear_divider_line)
-                .is_some_and(|line| line >= floor);
-        }
-        self.paged_doc
-            .tail()
-            .and_then(|t| find_clear_divider_line(t.document()))
-            .is_some_and(|line| line >= floor)
-            || self
-                .older_store
-                .iter()
-                .any(|p| find_clear_divider_line(p.page.document()).is_some_and(|line| line >= floor))
-    }
-
     pub(super) fn status_snapshot(&self) -> PagingStatusSnapshot {
         let mut loaded_ranges = Vec::with_capacity(self.older_store.len() + 1);
         let mut loaded_start_hrows = Vec::with_capacity(self.older_store.len() + 1);
@@ -303,8 +272,6 @@ impl PanelPagedState {
             oldest_loaded_hrow,
             live_end_line,
             min_surviving_hrow: self.min_surviving_hrow,
-            clear_floor_line: self.observed_clear_floor,
-            clear_divider_loaded: self.has_loaded_clear_divider(),
             reached_grid_top: self.reached_grid_top,
             reply_cut: self.reply_cut_blocks_older_history(),
         }
@@ -331,12 +298,6 @@ impl PanelPagedState {
         let oldest_loaded_line = loaded_ranges.first().map(|r| r.start_line);
         let oldest_loaded_hrow = loaded_start_hrows.first().copied();
         let reached_grid_top = oldest_loaded_hrow.is_some_and(|h| h <= self.min_surviving_hrow);
-        let clear_divider_loaded = self.observed_clear_floor.is_some_and(|floor| {
-            self.last_tail_doc
-                .as_deref()
-                .and_then(find_clear_divider_line)
-                .is_some_and(|line| line >= floor)
-        });
         let loaded_history_rows = if self.last_tail_doc.is_some() {
             self.tail_only_history_rows(tail_start_hrow)
         } else {
@@ -354,8 +315,6 @@ impl PanelPagedState {
             oldest_loaded_hrow,
             live_end_line,
             min_surviving_hrow: self.min_surviving_hrow,
-            clear_floor_line: self.observed_clear_floor,
-            clear_divider_loaded,
             reached_grid_top,
             reply_cut: self.reply_cut_blocks_older_history(),
         }

@@ -197,7 +197,7 @@ impl IncrementalDocumentBuilder {
     }
 
     /// Build `input` as the continuation of `open`. Returns `None` when the
-    /// reader did not continue that reply, for example after a clear.
+    /// reader did not continue that reply.
     fn build_continued(&self, input: &TerminalLines, open: OpenReply) -> Option<CachedDocument> {
         let (cached, _) = read_window(self.kind, input, self.current(), 0, Some(open));
         let doc = &cached.doc;

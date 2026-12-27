@@ -112,7 +112,7 @@ fn sync_conversation_divider_survives_a_terminal_clear_at_each_width() {
         " ▐▛███▛█   Claude Code v2.1.99\r\n",
         "▝▜██████▀  Opus 5.5 · Claude Max\r\n",
         " ▝▝   ▝▝   Orchard\r\n\r\n",
-        "❯ /clear\r\n\r\n❯ Check\r\n\r\n● Ready\r\n",
+        "❯ Check\r\n\r\n● Ready\r\n",
     );
     for (cols, rows) in [
         (60, 48),
@@ -123,7 +123,10 @@ fn sync_conversation_divider_survives_a_terminal_clear_at_each_width() {
         (200, 48),
         (120, 41),
     ] {
-        let terminal = Terminal::new_static(rows, cols, 100, false, replay.as_bytes(), false);
+        let terminal = Terminal::new_static(rows, cols, 100, false, b"", false);
+        terminal.feed_static_bytes(terminal.clear_row_for_test().as_bytes());
+        terminal.feed_static_bytes(b"\r\n");
+        terminal.feed_static_bytes(replay.as_bytes());
         let lines = extract_terminal_lines(&terminal, &mut ConversationScrollTracker::default());
         let home = document::build(AgentKind::Claude, &lines, None);
         let [first, question, answer] = home.blocks.as_slice() else {

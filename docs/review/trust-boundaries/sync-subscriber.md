@@ -1176,11 +1176,13 @@ enabled.
 - **The result of a message with its Enter (SYNC-204).** The result and its `detail`
   are untrusted text of the home. The desktop shows `detail` as plain text and
   starts nothing from it. Only `Refused`, `TargetMissing`, `RoleDenied`,
-  `SubmitUnavailable` and `SubmitUnsupported` are a claim that nothing was typed. The
+  `SubmitUnavailable` and `SubmitUnsupported` are a claim that nothing of the text stands
+  in the field: the home typed nothing, or it removed its clear command again. The
   hub makes the claim `RoleDenied` before a relay, and it keeps no result of a home for
   that input. A result can make the
   desktop send a message again one time at most: the two last ones start the way
-  with two inputs, and a message on that way asks for no `submit`. Each other
+  with two inputs, and a message on that way asks for no `submit`. The command of
+  **Clear context** (`CONV-335`) never starts that way. Each other
   result, a lost result and a changed store never send it again. A home that lies
   can thus get the same text two times, but not more, and it already controls the
   terminal that gets it. The role, the online state and the limits of the outbox
@@ -1531,18 +1533,18 @@ decides when an embed saves automatically. Clicking **Download** on a mirrored s
   an older home sends the divider of a `/clear` as a block of agent text that
   the away device cannot identify. Thus the away device does not look for the
   divider to decide about history. It uses the statement of the
-  home. While the tail of the home holds the divider, each full document and
-  each delta of the home says that no history is above the tail
-  (`has_more_above` is `false`). When an applied full document or delta says
+  home. The home says that history is above the divider and serves it
+  (`SYNC-206`), so the receiver keeps its older pages and its request. An older
+  home says that no history is above the tail (`has_more_above` is `false`)
+  while its tail holds the divider. When an applied full document or delta says
   this, the receiver releases the older pages and the subscriber ends the
   request of the panel and its retry, also when the stream epoch did not
   change. While the last tail says this, the receiver drops an `Ok` page and
-  the view sends no request. Thus no line from before the clear shows above
-  the divider. When the tail moved past the divider and the home reports more
+  the view sends no request. When the home reports more
   history, a new request works as before. The home decides which lines it
-  serves then (see `sync-publisher.md`).
+  serves (see `sync-publisher.md`).
 - **Limits.** Older pages are dropped on stream epoch change, on fallback,
-  and when the home says that no history is above the tail (the home says
+  and when the home says that no history is above the tail (an older home says
   this at a `/clear`). The receiver cannot fill a hole in place: the
   person returns to the live bottom, which releases the older pages, and
   scrolls up again. The hole rule compares lines, so it can show the divider
@@ -1558,7 +1560,7 @@ Without the flag, keep the agent paragraph even if the words match a
 divider. An older home or relay can omit the flag.
 
 A home can mark `Conversation cleared` to exclude earlier requests from
-**Why** on its own mirror. The flag is no proof that any text was erased.
+**Why** on its own mirror and to dim the messages above the line. The flag is no proof that any text was erased.
 It grants no access, starts no operation and does not decide which pages
 are available. The receiver uses `has_more_above` for that decision.
 **Turns** continues to list only person messages.

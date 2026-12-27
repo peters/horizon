@@ -33,6 +33,8 @@ pub(crate) mod card_space;
 mod card_text;
 mod caret_rows;
 mod choice_confirm;
+mod clear_button;
+mod clear_context;
 pub(crate) mod delivery;
 mod drops;
 pub(crate) mod enter_order;
@@ -74,6 +76,7 @@ pub use horizon_core::{ModelChipState, ModelSelection};
 pub use self::attachments::AttachmentTileCacheState;
 #[cfg(test)]
 pub(crate) use self::attachments::{AttachmentTileVisual, attachment_remove_rect, cover_uv, tile_visual_for};
+pub use self::clear_context::ClearFacts;
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
 use self::fallback_dock::FallbackDock;
@@ -189,6 +192,7 @@ pub struct ComposerWidgetState {
     height: ComposerHeightState,
     slash: SlashPopupState,
     model_picker: ModelPickerState,
+    clear_context: clear_context::ClearContextState,
     last_model_chip_rect: Option<Rect>,
     fallback_dock: FallbackDock,
 }
@@ -257,6 +261,7 @@ impl ComposerWidgetState {
             height: ComposerHeightState::new(),
             slash: SlashPopupState::new(),
             model_picker: ModelPickerState::new(),
+            clear_context: clear_context::ClearContextState::new(),
             last_model_chip_rect: None,
             fallback_dock: FallbackDock::new(),
         }
@@ -611,7 +616,7 @@ impl ComposerWidgetState {
     pub(crate) fn yield_to_prompt(&mut self, ctx: &egui::Context) {
         self.release_focus(ctx);
         self.clear_marked_choice();
-        self.close_model_picker();
+        self.close_popups();
         self.accepts_input = false;
         self.last_drop_rect = None;
     }
@@ -692,6 +697,8 @@ pub struct ComposerProps<'a> {
     pub model_change_pending: bool,
     /// Whether this panel is a read-only away mirror that cannot change models.
     pub model_read_only: bool,
+    /// What the button **Clear context** needs to know of the agent.
+    pub clear_facts: ClearFacts,
     /// Active question card shown above the composer when [`Self::agent_state`] is [`AgentState::Asking`].
     pub question: Option<&'a Question>,
     /// Active permission or approval prompt shown above the composer when present.
@@ -750,6 +757,7 @@ impl<'a> ComposerProps<'a> {
             model_selection: None,
             model_change_pending: false,
             model_read_only: false,
+            clear_facts: ClearFacts::NONE,
             question: None,
             permission_prompt: None,
             pasted_image: None,
@@ -875,7 +883,7 @@ fn show_with_editor(
 ) -> ComposerOutput {
     let mut output = ComposerOutput::default();
     let field_enabled = enabled || props.editing_local_draft();
-    if field_enabled && props.active && state.wants_focus() && !state.model_picker.is_open() {
+    if field_enabled && props.active && state.wants_focus() && !state.popup_has_keys() {
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
         lock_composer_focus(ui, text_edit_id);
     }
@@ -973,7 +981,7 @@ fn show_with_editor(
     settle_composer_height_after_frame(ui, state, text_edit_id, frame_layout, input_mutated);
     state.last_drop_rect = Some(composer_rect);
     output.drop_rect = Some(composer_rect);
-    output.model_picker_active = picker_was_open || state.model_picker.is_open();
+    output.model_picker_active = picker_was_open || state.popup_has_keys();
     finalize_composer_frame(ui, state, props, text_edit_id, enabled, &mut output);
     output
 }

@@ -221,7 +221,7 @@ impl PanelConversationState {
         doc.set_revision(next_revision);
         debug_assert!(next_revision > self.published_revision);
         self.published_revision = next_revision;
-        if !self.tail_extent.effective_for_doc(&doc).has_more_above {
+        if !self.tail_extent.has_more_above {
             self.clear_history_access();
         }
         self.history.push(doc.clone());
@@ -961,7 +961,7 @@ fn emit_document_updates(
                 sub_mut.force_reply = false;
                 sub_mut.resume_base = None;
                 if emitted {
-                    if state.tail_extent.effective_for_doc(doc).has_more_above {
+                    if state.tail_extent.has_more_above {
                         sub_mut.record_history_base(doc.revision);
                     }
                     sub_mut.last_sent_at = Some(now);

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentKind, BlockBody, LineRange, MAX_LOADED_HISTORY_PAGES};
+use horizon_conversation::{AgentKind, LineRange, MAX_LOADED_HISTORY_PAGES};
 
 use super::super::paging::copy::{OlderPageCopyParams, OlderPageCopyResult, extract_older_history_page_raw};
 use super::super::{
@@ -222,6 +222,30 @@ fn sync_page_copy_distinguishes_empty_history_from_a_missing_or_evicted_anchor()
     let result = extract_older_history_page_raw(&terminal, params);
     assert!(matches!(result, OlderPageCopyResult::NeedsSync { .. }));
     assert!(result.rows_read() <= conversation_lock_row_budget(80));
+}
+
+#[test]
+fn a_loaded_page_knows_the_row_that_proves_a_clear() {
+    let terminal = make_mirror_terminal(4, 80, 128);
+    let text = crate::terminal::ClearMark::TEXT;
+    let own = format!("\x1b]8;;{}\x1b\\{text}\x1b]8;;\x1b\\", terminal.clear_mark.link());
+    let mut rows: Vec<_> = (0..68).map(|row| row.to_string()).collect();
+    rows[38] = own;
+    rows[39] = text.to_owned();
+    feed_lines(&terminal, &rows.iter().map(String::as_str).collect::<Vec<_>>());
+
+    let OlderPageCopyResult::Copied(page) =
+        extract_older_history_page_raw(&terminal, page_before_output(&terminal, 40))
+    else {
+        panic!("the tracked row is still in the grid");
+    };
+
+    let (lines, _, _) = page.into_lines_and_hrows();
+    let read: Vec<_> = lines
+        .iter()
+        .map(|line| (line.text.as_str(), line.is_clear_mark()))
+        .collect();
+    assert_eq!(read, [(text, true), (text, false)]);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -589,7 +613,7 @@ fn unpolled_commit_interleavings_resync_atomically_and_bump_generation() {
 }
 
 #[test]
-fn clear_boundary_split_between_banner_and_clear_command_stays_reachable() {
+fn clear_that_moves_from_the_tail_to_a_page_keeps_one_line_and_the_turns_above() {
     let mut harness = ConversationWorker::new_stepped();
     let terminal = make_mirror_terminal(16, 80, 200);
     let mut source = ConversationSource::new(PanelId(433), PanelKind::Claude);
@@ -601,17 +625,14 @@ fn clear_boundary_split_between_banner_and_clear_command_stays_reachable() {
     feed_lines(
         &terminal,
         &[
+            &terminal.clear_row_for_test(),
             " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
             " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
             "",
-            "\x1b[38;5;250m❯ /clear\x1b[0m",
-            "",
         ],
     );
-    // Feed enough post-clear turns so the initial tail sees `/clear`, then
-    // stream more turns so the tail slides strictly past `/clear` by an exact
-    // multiple of `page_lines` (10), making the first older-page load land
-    // right on `❯ /clear` below its banner.
+    // Feed enough post-clear turns so the initial tail sees the mark, then
+    // stream more turns so the tail slides past it and an older page loads it.
     feed_synthetic_claude_turns(&terminal, "post_clear", 0, 3);
     clock += CONVERSATION_MIN_BUILD_INTERVAL;
     source.update_at(&terminal, harness.worker(), true, true, clock);
@@ -633,14 +654,19 @@ fn clear_boundary_split_between_banner_and_clear_command_stays_reachable() {
         harness.drain_all();
         source.poll();
         loads += 1;
-        assert!(loads <= 10, "paging above /clear must terminate");
+        assert!(loads <= 20, "paging across a clear must terminate");
         assert_contiguous_matches_one_shot(&format!("clear_split_{loads}"), AgentKind::Claude, &terminal, &source);
     }
 
     let view = source.history_view().expect("final view");
-    assert!(
-        matches!(view.document.blocks.first().map(|b| &b.body), Some(BlockBody::Divider(label)) if label == "Conversation cleared"),
-        "has_more_history_above() == false must hold the proved Conversation cleared divider at the top, got {:?}",
-        view.document.blocks.first().map(|b| &b.body)
-    );
+    let clear_at: Vec<usize> = (0..view.document.blocks.len())
+        .filter(|&index| view.document.blocks[index].is_clear_divider())
+        .collect();
+    assert_eq!(clear_at.len(), 1);
+    let (above, below) = view.document.blocks.split_at(clear_at[0]);
+    let has = |blocks: &[horizon_conversation::Block], text: &str| {
+        blocks.iter().any(|block| format!("{:?}", block.body).contains(text))
+    };
+    assert!(has(above, "pre_clear turn 0000") && has(above, "pre_clear turn 0009"));
+    assert!(has(below, "post_clear turn 0000") && !has(below, "pre_clear"));
 }

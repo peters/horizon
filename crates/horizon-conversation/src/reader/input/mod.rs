@@ -174,6 +174,8 @@ pub struct TerminalLine {
     preceded: bool,
     /// The terminal continued this line on one or more rows below its first row.
     soft_wrapped: bool,
+    /// Horizon wrote this line into the history when the program cleared its conversation.
+    clear_mark: bool,
     /// The display copy of a long message. It never has its own continuation.
     message: Option<Arc<wrapped::WrappedMessage>>,
 }
@@ -204,6 +206,7 @@ impl TerminalLine {
                 has_links: false,
                 preceded: false,
                 soft_wrapped: false,
+                clear_mark: false,
                 message: None,
             };
         }
@@ -216,6 +219,7 @@ impl TerminalLine {
             has_links: parsed.has_links,
             preceded: false,
             soft_wrapped: false,
+            clear_mark: false,
             message: None,
         }
     }
@@ -237,6 +241,7 @@ impl TerminalLine {
             has_links: parsed.has_links,
             preceded: false,
             soft_wrapped: false,
+            clear_mark: false,
             message: None,
         }
     }
@@ -265,6 +270,7 @@ impl TerminalLine {
             has_links,
             preceded: false,
             soft_wrapped: false,
+            clear_mark: false,
             message: None,
         }
     }
@@ -285,6 +291,18 @@ impl TerminalLine {
     #[must_use]
     pub(crate) const fn is_soft_wrapped(&self) -> bool {
         self.soft_wrapped
+    }
+
+    /// Record that this line is the row that Horizon itself wrote into the history at a clear. Only the owner of the
+    /// terminal grid can know that: a program can print the same text.
+    pub const fn mark_clear(&mut self) {
+        self.clear_mark = true;
+    }
+
+    /// Return `true` when Horizon wrote this line into the history at a clear of the program.
+    #[must_use]
+    pub const fn is_clear_mark(&self) -> bool {
+        self.clear_mark
     }
 
     /// Borrow the raw escape-bearing representation of this line.
@@ -318,6 +336,7 @@ impl TerminalLine {
                 has_links: false,
                 preceded: self.preceded,
                 soft_wrapped: self.soft_wrapped,
+                clear_mark: self.clear_mark,
                 message: None,
             };
         }
@@ -361,6 +380,7 @@ impl TerminalLine {
             has_links,
             preceded: self.preceded,
             soft_wrapped: self.soft_wrapped,
+            clear_mark: self.clear_mark,
             message: None,
         }
     }
@@ -692,5 +712,25 @@ fn push_color_sgr(out: &mut String, color: TerminalColor, base: u8) {
             let _ = write!(out, ";{base};2;{r};{g};{b}");
         }
         TerminalColor::DefaultForeground | TerminalColor::DefaultBackground => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TerminalLine;
+
+    #[test]
+    fn a_clipped_line_is_still_the_row_of_a_clear() {
+        let mut line = TerminalLine::from_raw("\x1b[2mConversation cleared\x1b[0m");
+        line.mark_clear();
+
+        for cols in [0, 5, 20, 80] {
+            assert!(line.crop_to_cols(cols).is_clear_mark(), "{cols} columns");
+        }
+        assert!(
+            !TerminalLine::from_raw("Conversation cleared")
+                .crop_to_cols(5)
+                .is_clear_mark()
+        );
     }
 }

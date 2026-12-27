@@ -29,7 +29,8 @@ use crate::terminal::SyncTerminalHandle;
 /// Live-tail physical row extent carried on `ConversationFull` and `ConversationDelta`.
 ///
 /// Reflects only the live tail (`current()`), never any locally loaded older pages,
-/// preserving live-tail isolation (`CONV-63` I4).
+/// preserving live-tail isolation (`CONV-63` I4). A clear line in the tail does not end the
+/// extent: the turns above it are pages as all others.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct TailHistoryExtent {
     pub(super) has_more_above: bool,
@@ -58,23 +59,6 @@ impl TailHistoryExtent {
                 .min(CONVERSATION_HISTORY_MAX_ROWS),
             loaded_history_rows,
         }
-    }
-
-    #[must_use]
-    pub(super) fn effective_for_doc(self, doc: &ConversationDocument) -> Self {
-        self.effective(doc.has_clear_divider())
-    }
-
-    #[must_use]
-    pub(super) fn effective(self, has_clear_divider: bool) -> Self {
-        if !self.has_more_above || has_clear_divider {
-            return Self {
-                has_more_above: false,
-                unloaded_older_rows: 0,
-                loaded_history_rows: self.loaded_history_rows,
-            };
-        }
-        self
     }
 
     pub(super) fn stamp_full_chunks(self, chunks: &mut [ConversationFull]) {
@@ -223,28 +207,6 @@ impl PanelHistoryState {
         self.sent.clear();
         if self.feed == SourceFeed::Live {
             self.feed = SourceFeed::Retired;
-        }
-    }
-
-    /// The published live tail holds the divider of a `/clear`: each line below a request is
-    /// from before the clear, so no request gets a page. The home sends the same statement in
-    /// the history extent of the tail (see [`TailHistoryExtent::effective_for_doc`]).
-    fn end_requests_at_clear(&mut self, node_id: &str, panel_id: &str, data_out: &mut Vec<EnvelopePayload>) {
-        for req in self.stale.drain(..) {
-            data_out.push(outcome_page(
-                node_id,
-                panel_id,
-                req,
-                ConversationHistoryOutcome::StaleEpoch,
-            ));
-        }
-        for (_, req) in self.pending.drain() {
-            data_out.push(outcome_page(
-                node_id,
-                panel_id,
-                req,
-                ConversationHistoryOutcome::NoMoreHistory,
-            ));
         }
     }
 
@@ -435,10 +397,6 @@ pub(super) fn step_older_history(
     data_out: &mut Vec<EnvelopePayload>,
     next_wake: &mut Option<Instant>,
 ) {
-    if doc.has_clear_divider() {
-        state.older_history.end_requests_at_clear(node_id, pid, data_out);
-        return;
-    }
     state.older_history.step(
         node_id,
         pid,
@@ -715,6 +673,6 @@ pub(super) fn build_full_payloads(
         state.prompt_suggestion.as_deref(),
     )
     .ok()?;
-    state.tail_extent.effective_for_doc(doc).stamp_full_chunks(&mut chunks);
+    state.tail_extent.stamp_full_chunks(&mut chunks);
     Some(chunks.into_iter().map(EnvelopePayload::ConversationFull).collect())
 }

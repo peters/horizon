@@ -69,7 +69,7 @@ pub(super) fn close_tray_popup_on_escape(
     true
 }
 
-fn primary_press_pos(ctx: &egui::Context) -> Option<egui::Pos2> {
+pub(super) fn primary_press_pos(ctx: &egui::Context) -> Option<egui::Pos2> {
     ctx.input(|input| {
         input.events.iter().find_map(|event| match event {
             Event::PointerButton {

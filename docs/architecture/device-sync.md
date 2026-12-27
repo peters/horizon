@@ -2131,8 +2131,13 @@ epoch. This keeps a reply for another line from ending the request or starting
 a new one. The live tail can move while the request is open. An empty reply
 for an earlier line gives no information about the intervening lines. The
 receiver keeps the extent of the current tail so the view can ask for them.
-The home still decides whether it has older history, including after a
-`/clear`.
+The home still decides whether it has older history. A `/clear` does not end
+the history (`SYNC-206`): the home says that rows remain above the line and
+serves them, and the away device keeps the pages that it has. An older home
+says that no history remains at a `/clear`, and the away device follows it.
+`sync_conversation_history_above_a_clear_loads_to_the_first_turn` examines the
+new home, and `away_history_clear_of_an_older_home_releases_the_page` the older
+one.
 
 **Read the painted document during a network break (`SYNC-156`, `SYNC-198`).** The subscriber
 keeps the live tail and complete pages in memory when it closes the connection. The terminal
@@ -2799,6 +2804,23 @@ Enter:
 - `ClientInput.submit` (field `14`) marks a `raw_bytes` input. The bytes are one
   complete bracketed paste. The home refuses each other form before it types.
   Validation clears the mark on a different payload.
+- A text that is a command of the agent is not provable, with one exception: the
+  command that clears the context (`CONV-335`). The home types it only when the agent
+  waits for a message, the field is empty and the terminal got no other input in the
+  second before. A busy agent can keep a command for later, so its Enter also goes out
+  only while the agent waits. An Enter runs the marked row of the command menu. So the
+  menu must be open, and its one marked row must have exactly this command as its name.
+  This command would join the next message, so it does not stay in the field without its
+  Enter. The home sends one `Ctrl+U` when the field shows exactly this command and the
+  terminal got no other input. `Refused` tells the device that the field is empty again.
+  In each other case, `NotSubmitted` tells it that the command can still stand there. A
+  text of a person always stays in the field.
+- After the Enter of this command, Claude Code can wait some seconds for its
+  `SessionEnd` hook. An `Escape` or a `Ctrl+C` in that time does not stop the clear, and
+  it puts the command back into the field. So the home refuses these keys for one second
+  after the Enter and while the status names that hook. A key that waited behind the
+  command gets the same check when it is free. A key that answers a prompt, and direct
+  terminal input, go to the terminal.
 - The home types the text and looks at the live terminal until the input field
   shows it. Then the home writes the Enter, at the earliest after the settle time
   of 250 ms (`PROMPT_SUBMIT_ENTER_DELAY`).
@@ -2826,7 +2848,7 @@ Enter:
 | `NotSubmitted` (`7`) | The text can stand in the input field without its Enter. `detail` gives the reason. |
 | `SubmitUnavailable` (`8`) | The home typed nothing, because it cannot prove the field for this text or at this moment. The device sends the text and the Enter of this message as two inputs. |
 | `SubmitUnsupported` (`9`) | The home typed nothing, because it can never prove the field of this panel. The device sends two inputs for each message of the panel. It asks again only after its next connection. |
-| `Refused`, `Expired`, `TargetMissing` | Nothing was typed, as for each other input. |
+| `Refused`, `Expired`, `TargetMissing` | Nothing was typed, as for each other input. For the command that clears the context, `Refused` can also mean that the home removed it from the field again. |
 
 - The Enter of a message and the Enter of a prompt reply wait in one list of at
   most 64 entries (`panel_input/delayed_enter.rs`). A full list refuses the next
@@ -2913,7 +2935,7 @@ answer is the same for each message of a panel.
   pictures without words less than 10 seconds after it.
 - A long text with white space at its start or end, or with a control character.
 - A text with a meaning of its own: a command, a `!` or `#` mode, or an open name
-  after `@`.
+  after `@`. The command that clears the context is the exception (`CONV-335`).
 - A text with the path of a picture. Codex and Claude Code have two exceptions.
   The first one is quoted paths at the start, with words behind them on the same
   line. The two programs keep this form as text. The second one is pictures
@@ -4056,7 +4078,7 @@ itself and gives one result. The away desktop does one thing for each result:
 | Result | Proof | Action |
 |---|---|---|
 | `Delivered` | The home wrote the text and the Enter. | Show **Sent to terminal**. |
-| `Refused`, `TargetMissing`, `RoleDenied` | Nothing was typed. | Give the draft back with the reason. |
+| `Refused`, `TargetMissing`, `RoleDenied` | Nothing of the message stands in the field. | Give the draft back with the reason. |
 | `SubmitUnavailable`, `SubmitUnsupported` | Nothing was typed. | Send this message one time as two inputs. |
 | `NotSubmitted` | The text can stand in the input field. | Show the reason. Give no draft back. |
 | `Expired`, a lost result, a changed store, each other result | None. | Tell the person to look at the terminal. Give no draft back. |
@@ -4086,6 +4108,12 @@ itself and gives one result. The away desktop does one thing for each result:
   the reading position. When the person moves the view between the Send and the result,
   the result does not move it again. With two inputs from the start, the view moves at
   the Send, as before.
+
+- **The clear of a context has no second way.** **Clear context** (`CONV-335`) sends
+  its command as this one input. After `SubmitUnavailable` or `SubmitUnsupported`, and
+  for an older hub or home, the device shows a notice and types nothing. The Enter of a
+  second input could go to a different text. Until the result comes, **Stop** and its
+  keys send nothing.
 
 The wire format does not change.
 
@@ -4731,6 +4759,13 @@ and the scenario for one input in
   `sync_long_message_waits_until_an_earlier_input_is_on_the_screen` cover the time
   before the paste. `sync_long_message_loses_its_enter_to_a_change_after_the_text`
   covers the time after it.
+- The command that clears the context:
+  `sync_clear_command_gets_its_enter_one_time_when_the_field_shows_it` uses the
+  recorded command list of Claude Code.
+  `sync_clear_command_is_not_typed_unless_the_agent_waits_with_an_empty_field`,
+  `sync_clear_command_keeps_its_enter_back_when_the_state_changed` and
+  `sync_clear_command_in_the_field_of_a_working_agent_gets_no_enter` cover the
+  failure cases.
 - Pictures without words:
   `sync_pictures_without_words_get_their_enter_behind_one_placeholder_each`,
   `sync_pictures_without_words_stay_without_their_enter_behind_another_field` and
@@ -5243,7 +5278,7 @@ The tests use the real publisher and the real state of an away device.
   `sync_a_queued_message_leaves_the_queue_with_the_part_that_shows_it`,
   `sync_new_files_come_with_the_first_part_and_each_block_keeps_its_files`,
   `sync_the_text_at_the_end_does_not_go_away_between_two_parts` and
-  `sync_a_part_after_a_clear_divider_has_no_older_history`.
+  `sync_each_part_around_a_clear_divider_keeps_the_history_extent`.
 - Boundary cases: `sync_a_document_between_two_parts_keeps_the_limits_of_a_document`,
   `sync_a_long_queue_does_not_repeat_in_each_part` and
   `sync_a_change_goes_whole_when_the_revisions_run_out` give one message.
@@ -5273,6 +5308,11 @@ Run `cargo nextest run -p horizon-hub -p horizon-core -p horizon-ui -- sync_`.
 - Two inputs: `sync_message_that_the_home_cannot_submit_goes_one_time_as_two_inputs`
   and `sync_message_goes_one_time_as_two_inputs_when_its_result_comes_after_a_cut`
   count the inputs.
+- The clear of a context:
+  `sync_clear_context_goes_as_one_input_with_its_enter_and_the_draft_stays` counts one
+  input. `sync_clear_context_for_a_home_that_takes_two_inputs_sends_nothing` and
+  `sync_clear_context_without_a_result_ends_as_unknown_and_is_not_sent_again` show that
+  no second input goes out.
 - A new connection:
   `sync_message_goes_as_two_inputs_when_its_result_comes_before_the_window_reads_the_new_board`
   keeps the offline state in the window while the result comes. The message goes one time.

@@ -8,7 +8,7 @@ use horizon_conversation::{
 };
 
 use super::seam_join::{IncomingOlderSlice, block_join_line, build_extended_slice, candidate_person_lines};
-use super::worker_state::{PanelPagedState, StoredOlderPage, find_clear_divider_line};
+use super::worker_state::{PanelPagedState, StoredOlderPage};
 
 enum BridgeChoice {
     CoalesceWithLast(StoredOlderPage),
@@ -196,8 +196,10 @@ impl PanelPagedState {
             self.pop_back_older_page();
             let mut prefix_lines = last.lines;
             let mut prefix_hrows = last.line_start_hrows;
-            if self.raw_tail_lines.base_line < last_end {
-                let keep = usize::try_from(self.raw_tail_lines.base_line.saturating_sub(last_start)).unwrap_or(0);
+            // The page can hold the first rows of a merged tail too, up to the
+            // prompt where they join.
+            if eff_tail_start < last_end {
+                let keep = usize::try_from(eff_tail_start.saturating_sub(last_start)).unwrap_or(0);
                 prefix_lines.truncate(keep);
                 prefix_hrows.truncate(keep);
             }
@@ -219,16 +221,17 @@ impl PanelPagedState {
 
     /// Bridge lines that slid off the top of the live tail window into
     /// `older_store` so streaming while older pages are loaded never opens a
-    /// gap or doubles a turn (fault B3).
+    /// gap or doubles a turn (fault B3). Returns whether pages outside the
+    /// window were released.
     pub(super) fn bridge_slid_tail_lines(
         &mut self,
         prev_raw_tail: &TerminalLines,
         prev_raw_hrows: &[Option<u64>],
         new_tail_page: HistoryPage,
-    ) -> (bool, bool) {
+    ) -> bool {
         let Some(last_older) = self.older_store.back().cloned() else {
             self.replace_paged_tail(new_tail_page);
-            return (false, false);
+            return false;
         };
         let last_older_end = last_older.range().end_line;
         let new_tail_start = self.effective_tail_start_line();
@@ -250,7 +253,7 @@ impl PanelPagedState {
 
         if slid_lines.is_empty() {
             self.replace_paged_tail(new_tail_page);
-            return (false, false);
+            return false;
         }
 
         let eff_tail = self.effective_tail_lines();
@@ -267,17 +270,14 @@ impl PanelPagedState {
             candidates: &candidates,
         });
 
-        let mut saw_clear = false;
         match chosen {
             BridgeChoice::CoalesceWithLast(stored) => {
                 self.replace_paged_tail(new_tail_page.clone());
-                saw_clear = stored.page.has_clear_divider();
                 self.pop_back_older_page();
                 let _ = self.insert_stored_older_page(stored);
             }
             BridgeChoice::AppendNewPage(stored) => {
                 self.replace_paged_tail(new_tail_page.clone());
-                saw_clear = stored.page.has_clear_divider();
                 let _ = self.insert_stored_older_page(stored);
             }
             BridgeChoice::MergeIntoTail { include_last_older } => {
@@ -303,17 +303,11 @@ impl PanelPagedState {
                 self.merged_tail_prefix_base = prefix_base;
                 self.record_op("tail_parse");
                 let merged_tail = parse_tail_history_page(self.agent_kind, &self.effective_tail_lines());
-                let merged_clear = find_clear_divider_line(merged_tail.document());
-                if merged_clear.is_some_and(|line| self.observed_clear_floor.is_none_or(|floor| line > floor)) {
-                    saw_clear = true;
-                    self.older_store.clear();
-                    self.observed_clear_floor = merged_clear;
-                }
                 self.replace_paged_tail(merged_tail);
             }
             BridgeChoice::Chunked(lines, hrows, sentinel, end_hrow) => {
                 self.replace_paged_tail(new_tail_page.clone());
-                saw_clear = self.insert_bridge_chunks(last_older_end, &lines, &hrows, sentinel.as_ref(), end_hrow);
+                self.insert_bridge_chunks(last_older_end, &lines, &hrows, sentinel.as_ref(), end_hrow);
             }
         }
 
@@ -325,7 +319,7 @@ impl PanelPagedState {
                 .unwrap_or_else(|| new_tail_page.range());
             released_any = self.enforce_window_internal(keep, self.max_older_pages);
         }
-        (released_any, saw_clear)
+        released_any
     }
 
     fn insert_bridge_chunks(
@@ -335,8 +329,7 @@ impl PanelPagedState {
         hrows: &[u64],
         sentinel: Option<&TerminalLine>,
         end_hrow: u64,
-    ) -> bool {
-        let mut saw_clear = false;
+    ) {
         let mut offset = 0usize;
         while offset < lines.len() {
             let chunk_base = start_line.saturating_add(offset as u64);
@@ -358,9 +351,6 @@ impl PanelPagedState {
             };
             self.record_op("older_page_parse");
             let chunk_page = parse_older_history_page(self.agent_kind, &chunk_input, chunk_sentinel, chunk_join);
-            if chunk_page.has_clear_divider() {
-                saw_clear = true;
-            }
             let _ = self.insert_stored_older_page(StoredOlderPage {
                 page: chunk_page,
                 lines: chunk_input.lines,
@@ -369,7 +359,6 @@ impl PanelPagedState {
             });
             offset = chunk_end;
         }
-        saw_clear
     }
 
     fn select_bridge_slice(&self, args: &BridgeSelectionArgs<'_>) -> BridgeChoice {
@@ -443,7 +432,8 @@ impl PanelPagedState {
         }
 
         if args.slid_lines.len() + args.eff_tail.lines.len() <= ReaderLimits::MAX_PARSED_LINES {
-            let include_last_older = (saw_left_mismatch || args.last_older.page.has_clear_divider())
+            let clear_at_seam = args.last_older.page.has_clear_divider() || args.new_tail_page.has_clear_divider();
+            let include_last_older = (saw_left_mismatch || clear_at_seam)
                 && args.last_older.lines.len() + args.slid_lines.len() + args.eff_tail.lines.len()
                     <= ReaderLimits::MAX_PARSED_LINES;
             return BridgeChoice::MergeIntoTail { include_last_older };

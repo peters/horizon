@@ -1,5 +1,9 @@
 //! Local actions in Claude Code do not create turns or extend replies (CONV-114).
 
+#[path = "common/clear_mark.rs"]
+mod clear_mark;
+
+use clear_mark::{MARK, marked_lines};
 use horizon_conversation::document::build;
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
@@ -346,12 +350,10 @@ fn a_plain_prompt_continuation_stays_with_the_prompt() {
 }
 
 #[test]
-fn a_proved_clear_still_marks_the_new_session() {
-    let clear = "\x1b[38;5;246;48;5;237m❯ /clear\x1b[0m";
-    let doc = document(&[
+fn a_clear_still_marks_the_new_session() {
+    let rows = [
+        MARK,
         "Claude Code v2.1.346",
-        "",
-        clear,
         "",
         RENAME,
         RENAMED,
@@ -359,7 +361,8 @@ fn a_proved_clear_still_marks_the_new_session() {
         "",
         CHECK,
         "● Ready",
-    ]);
+    ];
+    let doc = build(AgentKind::Claude, &marked_lines(0, &rows), None);
     assert_one_turn(&doc, "Check");
     assert_eq!(doc.blocks.len(), 3, "{:?}", doc.blocks);
     assert_eq!(

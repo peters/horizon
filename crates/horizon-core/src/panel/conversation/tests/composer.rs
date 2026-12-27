@@ -12,8 +12,8 @@ use horizon_conversation::{
 use crate::panel::PanelId;
 use crate::panel::conversation::composer::{
     ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, ExpectedPanelStates,
-    PanelAgentState, derive_agent_state, interrupt_bytes_for_agent, plan_composer_action, plan_panel_submit,
-    plan_question_option_bytes, validate_delayed_submit_write,
+    PanelAgentState, active_question, derive_agent_state, interrupt_bytes_for_agent, plan_composer_action,
+    plan_panel_submit, plan_question_option_bytes, validate_delayed_submit_write,
 };
 
 fn doc_with(blocks: Vec<Block>, status: Option<&str>) -> ConversationDocument {
@@ -50,6 +50,25 @@ fn single_select_question(option_count: usize, allow_free_text: bool, tab_count:
         review: Vec::new(),
         allow_free_text,
     }
+}
+
+#[test]
+fn a_question_above_a_clear_line_is_not_open() {
+    let block = |line, body| Block {
+        id: BlockId::new(line),
+        body,
+    };
+    let question = || BlockBody::Question(single_select_question(2, false, 0));
+    let mut doc = doc_with(
+        vec![
+            block(1, question()),
+            block(9, BlockBody::Divider("Conversation cleared".to_owned())),
+        ],
+        None,
+    );
+    assert!(active_question(Some(&doc)).is_none());
+    doc.blocks.push(block(12, question()));
+    assert!(active_question(Some(&doc)).is_some());
 }
 
 fn multi_select_question(option_count: usize, allow_free_text: bool, tab_count: usize) -> Question {

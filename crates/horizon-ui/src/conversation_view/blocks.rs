@@ -14,7 +14,8 @@ use super::cache::{
     weight_style_bits,
 };
 use super::code::render_code_block;
-use super::find::{FindPaint, HorizontalReveal, paint_galley_with_find};
+use super::divider::{render_clear_line, render_divider};
+use super::find::FindPaint;
 use super::inline::{
     GalleyPool, PARAGRAPH_CHUNK_LINES, build_inlines_job, count_inline_newlines, paint_selectable_galley_with_find,
     split_inlines_into_line_chunks, with_reply_addresses,
@@ -138,92 +139,10 @@ pub fn render_block(ui: &mut Ui, block: &Block, ctx: &mut BlockRenderCtx<'_, '_,
         BlockBody::Agent(nodes) => render_agent_block(ui, nodes, ctx),
         BlockBody::ToolRun(calls) => render_tool_run(ui, calls, ctx, None),
         BlockBody::Question(question) => render_question_card(ui, question, ctx),
+        BlockBody::Divider(label) if block.body.is_clear_divider() => render_clear_line(ui, label, ctx),
         BlockBody::Divider(label) => render_divider(ui, label, ctx),
         BlockBody::QuestionsWaiting(count) => render_divider(ui, &questions_waiting_label(*count), ctx),
     }
-}
-
-/// The initial estimate and the minimum row height for a short divider label.
-pub(super) fn divider_min_height(metrics: &ConversationMetrics) -> f32 {
-    (metrics.body_line_height + 6.0 * metrics.zoom).max(20.0 * metrics.zoom)
-}
-
-fn paint_divider_rules(ui: &Ui, rect: Rect, label_rect: Rect, zoom: f32) {
-    let gap = 10.0 * zoom;
-    let center_y = rect.center().y;
-
-    let stroke = Stroke::new((1.0 * zoom).max(0.75), ConversationMetrics::quote_bar_color());
-    let left_end = (label_rect.left() - gap).max(rect.min.x);
-    if left_end > rect.min.x + 2.0 {
-        ui.painter()
-            .line_segment([pos2(rect.min.x, center_y), pos2(left_end, center_y)], stroke);
-    }
-    let right_start = (label_rect.right() + gap).min(rect.max.x);
-    if rect.max.x > right_start + 2.0 {
-        ui.painter()
-            .line_segment([pos2(right_start, center_y), pos2(rect.max.x, center_y)], stroke);
-    }
-}
-
-/// Paint in the existing gap. This is outside the document, so it cannot
-/// become a search hit or the session floor of a real /clear.
-pub(super) fn paint_screen_break(ui: &Ui, rect: Rect, metrics: &ConversationMetrics) {
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let font = egui::FontId::proportional((11.5 * metrics.zoom).max(8.5));
-    let color = theme::FG_SOFT();
-    let label = ui.painter().layout_no_wrap("Screen cleared".into(), font, color);
-    if label.size().x <= rect.width() && label.size().y <= rect.height() {
-        let label_rect = Rect::from_center_size(rect.center(), label.size());
-        paint_divider_rules(ui, rect, label_rect, metrics.zoom);
-        ui.painter().galley(label_rect.min, label, color);
-    } else {
-        ui.painter().hline(
-            rect.x_range(),
-            rect.center().y,
-            Stroke::new(1.0, ConversationMetrics::quote_bar_color()),
-        );
-    }
-}
-
-fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_, '_>) {
-    let font = egui::FontId::proportional((11.5 * ctx.metrics.zoom).max(8.5));
-    let label_color = theme::FG_SOFT();
-    let gap = 10.0 * ctx.metrics.zoom;
-    let max_label_width = (ctx.column_width - gap * 2.0 - 24.0 * ctx.metrics.zoom).max(40.0);
-    let cached = ctx.pool.next_or_layout(ui, || {
-        let mut job = egui::text::LayoutJob::default();
-        job.wrap.max_width = max_label_width;
-        job.append(
-            label,
-            0.0,
-            egui::TextFormat {
-                font_id: font,
-                color: label_color,
-                ..Default::default()
-            },
-        );
-        (job, Vec::new())
-    });
-    let height = divider_min_height(ctx.metrics).max(cached.galley.size().y);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ctx.column_width, height), Sense::hover());
-    let label_rect = Rect::from_center_size(rect.center(), cached.galley.size());
-    paint_divider_rules(ui, rect, label_rect, ctx.metrics.zoom);
-    // Count even a clipped label. A painted count of zero would hide the worker's match.
-    paint_galley_with_find(
-        ui,
-        &cached.galley,
-        horizon_core::FindRole::DIVIDER_LABEL,
-        HorizontalReveal::None,
-        ctx.find.as_deref_mut(),
-        |ui| {
-            if ui.is_rect_visible(label_rect) {
-                ui.painter().galley(label_rect.min, cached.galley.clone(), label_color);
-            }
-            (label_rect, ())
-        },
-    );
 }
 
 fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_, '_>) {

@@ -50,15 +50,14 @@ fn loaded_and_unloaded_history_rows_conserve_total_across_page_loads_release_and
     assert_eq!(source.loaded_history_rows() + source.unloaded_older_rows(), total_rows);
     assert_eq!(source.unloaded_older_rows(), initial_unloaded);
 
-    // A /clear boundary clears unloaded_older_rows to 0 once loaded.
+    // A clear hides no row: the rows above it can still load.
     feed_lines(
         &terminal,
         &[
             "",
+            &terminal.clear_row_for_test(),
             " \x1b[38;5;209m\u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{259b}\u{2588}\x1b[0m   Claude Code v2.1.99",
             " \x1b[38;5;209m\u{259d}\u{259c}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{259b}\x1b[0m  Opus 5.5 \u{00b7} Claude Max",
-            "",
-            "\x1b[38;5;250m\u{276f} /clear\x1b[0m",
             "",
             "\u{276f} After clear prompt",
             "",
@@ -66,7 +65,20 @@ fn loaded_and_unloaded_history_rows_conserve_total_across_page_loads_release_and
         ],
     );
     step_update_and_settle(&mut source, &terminal, &worker, &mut clock);
-    assert!(!source.has_more_history_above());
+    assert!(source.has_more_history_above());
+    let rows_after_clear = source.loaded_history_rows() + source.unloaded_older_rows();
+    assert!(rows_after_clear >= total_rows);
+    while source.has_more_history_above() {
+        assert_eq!(
+            source.request_older_page(&terminal, &worker),
+            PageRequestStatus::Scheduled
+        );
+        settle(&mut source, &worker);
+        assert_eq!(
+            source.loaded_history_rows() + source.unloaded_older_rows(),
+            rows_after_clear
+        );
+    }
     assert_eq!(source.unloaded_older_rows(), 0);
 
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));

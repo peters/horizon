@@ -63,12 +63,16 @@ pub const WORK_ROOT_ENV: &str = "HORIZON_WORK_ROOT";
 pub const WORK_PANEL_ENV: &str = "HORIZON_WORK_PANEL";
 pub const WORK_OWNER_ENV: &str = "HORIZON_WORK_OWNER";
 pub const WORK_KIND_ENV: &str = "HORIZON_WORK_KIND";
+/// The value of [`WORK_KIND_ENV`] in the launch of a Claude Code panel.
+pub(crate) const WORK_KIND_CLAUDE: &str = "claude";
 pub const WORK_EXECUTABLE_ENV: &str = "HORIZON_WORK_EXECUTABLE";
 pub const WORK_RESTORED_SESSION_ENV: &str = "HORIZON_WORK_RESTORED_SESSION";
 /// The terminal session of a Codex panel. The shell of the launch writes it,
 /// because Horizon does not know the number before the shell runs.
 pub const WORK_SESSION_ENV: &str = "HORIZON_WORK_SESSION";
 pub const HOOK_COMMAND: &str = "\"${HORIZON_WORK_EXECUTABLE}\" --agent-work-hook";
+/// Comes after [`HOOK_COMMAND`] in the hook of Claude Code for the end of a session, which has less time than the others.
+pub const SESSION_END_ARGUMENT: &str = "session-end";
 pub const HOOK_SHELL: &str = "bash";
 /// The Pi extension of the work plugin, relative to the plugin folder.
 pub const PI_EXTENSION_FILE: &str = "pi/horizon-work.ts";

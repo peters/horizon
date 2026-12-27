@@ -1,0 +1,30 @@
+
+
+  \x1b[38;2;99;168;248m>_ \x1b[0m\x1b[1mOpenAI Codex\x1b[0m\x1b[2m (v0.180.0)\x1b[0m
+     \x1b[2m~/tide-pool\x1b[0m
+
+  \x1b[1m\x1b[38;2;243;139;168mTip:\x1b[0m In the agent command center, use \x1b[38;2;166;227;161ma\x1b[0m to
+  archive the selected thread.
+
+\x1b[48;2;53;56;64m                                                  \x1b[0m
+\x1b[1m\x1b[2m\x1b[38;2;224;230;241m\x1b[48;2;53;56;64m› \x1b[0m\x1b[38;2;224;230;241m\x1b[48;2;53;56;64mtell me note one\x1b[0m\x1b[48;2;53;56;64m                                \x1b[0m
+\x1b[48;2;53;56;64m                                                  \x1b[0m
+
+\x1b[2m• \x1b[0mHere is note one. The tide pool is calm.
+
+\x1b[2m  Worked for 1s • 10:29\x1b[0m
+
+\x1b[48;2;53;56;64m                                                  \x1b[0m
+\x1b[1m\x1b[2m\x1b[38;2;224;230;241m\x1b[48;2;53;56;64m› \x1b[0m\x1b[38;2;224;230;241m\x1b[48;2;53;56;64mtell me note two\x1b[0m\x1b[48;2;53;56;64m                                \x1b[0m
+\x1b[48;2;53;56;64m                                                  \x1b[0m
+
+\x1b[2m• \x1b[0mHere is note two. The tide pool is calm.
+
+\x1b[2m  Worked for 1s • 10:29\x1b[0m
+
+\x1b[1m\x1b[38;2;0;0;46m\x1b[48;2;99;168;248m› /clear  \x1b[0m\x1b[38;2;0;0;46m\x1b[48;2;99;168;248mclear the terminal and start a new chat\x1b[0m\x1b[1m\x1b[38;2;0;0;46m\x1b[48;2;99;168;248m \x1b[0m
+\x1b[38;2;224;230;241m\x1b[48;2;43;47;55m                                                  \x1b[0m
+\x1b[1m\x1b[38;2;224;230;241m\x1b[48;2;43;47;55m›\x1b[0m\x1b[38;2;224;230;241m\x1b[48;2;43;47;55m /clear                                          \x1b[0m
+\x1b[38;2;224;230;241m\x1b[48;2;43;47;55m                                                  \x1b[0m
+  \x1b[38;2;246;226;183mGPT Sample One medium\x1b[0m\x1b[38;2;140;145;155m · \x1b[0m\x1b[38;2;171;223;167m~/tide-pool\x1b[0m\x1b[38;2;140;145;155m · \x1b[0m\x1b[38;2;245;224;220mtell me\x1b[0m
+  \x1b[38;2;245;224;220mnote one\x1b[0m

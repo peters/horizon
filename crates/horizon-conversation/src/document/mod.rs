@@ -185,9 +185,6 @@ impl BlockCollector {
     }
 
     fn push_block(&mut self, raw_id: u64, body: BlockBody) -> Option<BlockId> {
-        if self.blocks.len() >= DocumentLimits::MAX_BLOCKS {
-            return None;
-        }
         let mut id = BlockId::new(raw_id);
         if self.seen_ids.contains(&id) {
             let next = self.max_seen_id.checked_add(1)?;
@@ -211,7 +208,14 @@ impl BlockCollector {
         self.sent_files_by_block.push((block_id, files));
     }
 
-    fn finish(self) -> ConvertedBlocks {
+    /// Above the block limit the oldest blocks go: the newest rows are the ones
+    /// that the person reads.
+    fn finish(mut self) -> ConvertedBlocks {
+        let excess = self.blocks.len().saturating_sub(DocumentLimits::MAX_BLOCKS);
+        if excess > 0 {
+            let dropped: HashSet<BlockId> = self.blocks.drain(..excess).map(|block| block.id).collect();
+            self.sent_files_by_block.retain(|(id, _)| !dropped.contains(id));
+        }
         ConvertedBlocks {
             blocks: self.blocks,
             agent_sent_files: self.agent_sent_files,
@@ -228,7 +232,7 @@ fn convert_blocks_with_sent_files(
     let mut out = BlockCollector::with_capacity(raw.blocks.len());
     let mut idx = 0usize;
 
-    while idx < raw.blocks.len() && out.blocks.len() < DocumentLimits::MAX_BLOCKS {
+    while idx < raw.blocks.len() {
         let raw_block = &raw.blocks[idx];
         match &raw_block.content {
             RawBlockContent::Person { paragraphs } => {

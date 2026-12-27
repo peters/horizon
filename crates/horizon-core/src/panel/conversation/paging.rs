@@ -99,7 +99,7 @@ pub struct HistoryViewKey {
     /// Monotonic revision of the live tail document (`0` before the first build).
     pub tail_revision: u64,
     /// Monotonic generation bumped on every older-page load, release, cap
-    /// eviction, `/clear`, width reflow, monotonic restart, or reset.
+    /// eviction, width reflow, monotonic restart, or reset.
     pub history_generation: u64,
 }
 
@@ -123,8 +123,6 @@ pub enum HistoryGenerationChangeReason {
     PagesReleased,
     /// Oldest loaded history lines were evicted at the terminal scrollback cap.
     EvictedAtCap,
-    /// A `Conversation cleared` session boundary dropped pre-clear history.
-    SessionCleared,
     /// A PTY column width change (reflow) dropped loaded older pages and
     /// returned the view to the post-resize tail.
     WidthReflow,
@@ -144,8 +142,8 @@ pub struct HistoryGenerationChange {
     pub reason: HistoryGenerationChangeReason,
     /// Whether existing `BlockId`s stayed in the same coordinate space across
     /// this transition (`true` on matched width-reflow reanchor, page load,
-    /// release, or cap eviction; `false` on monotonic restart, `/clear`, or
-    /// terminal reset).
+    /// release, or cap eviction; `false` on monotonic restart or terminal
+    /// reset).
     pub coordinates_preserved: bool,
 }
 
@@ -159,10 +157,10 @@ pub enum PageRequestStatus {
     /// A page job is already in flight for this panel.
     InFlight,
     /// No older history exists above the currently loaded range (reached top
-    /// of scrollback or a `/clear` boundary), or paging is unavailable.
+    /// of scrollback), or paging is unavailable. A `/clear` is no limit.
     NoMoreHistory,
     /// The requested line is not loaded and could not be scheduled now (for
-    /// example, unreachable, before `/clear`, worker queue full, or terminal
+    /// example, unreachable, worker queue full, or terminal
     /// needs an `update()` sync after a resize or burst).
     NotLoaded,
 }
@@ -180,8 +178,6 @@ pub(crate) struct PagingStatusSnapshot {
     pub(crate) oldest_loaded_hrow: Option<u64>,
     pub(crate) live_end_line: u64,
     pub(crate) min_surviving_hrow: u64,
-    pub(crate) clear_floor_line: Option<u64>,
-    pub(crate) clear_divider_loaded: bool,
     pub(crate) reached_grid_top: bool,
     /// The tail document continues an agent reply from above the parse
     /// window, so no older history can load.
@@ -355,12 +351,7 @@ impl SourcePagingState {
     #[must_use]
     pub(super) fn loaded_grid_top_line(&self) -> Option<u64> {
         let status = self.current_status()?;
-        if status.oldest_loaded_hrow != Some(0)
-            || status.min_surviving_hrow != 0
-            || status.clear_floor_line.is_some()
-            || status.clear_divider_loaded
-            || status.reply_cut
-        {
+        if status.oldest_loaded_hrow != Some(0) || status.min_surviving_hrow != 0 || status.reply_cut {
             return None;
         }
         status.oldest_loaded_line
@@ -399,13 +390,7 @@ impl SourcePagingState {
         let Some(oldest_hrow) = status.oldest_loaded_hrow else {
             return false;
         };
-        if oldest_hrow <= status.min_surviving_hrow {
-            return false;
-        }
-        if status.clear_divider_loaded {
-            return false;
-        }
-        true
+        oldest_hrow > status.min_surviving_hrow
     }
 
     pub(super) fn handle_tracker_transition(
@@ -485,13 +470,8 @@ impl SourcePagingState {
     ) -> bool {
         let prev_status = self.current_status();
         let set_changed = page_set_changed(prev_status, &snapshot.status);
-        let clear_advanced = prev_status.is_some_and(|prev| {
-            prev.clear_floor_line != snapshot.status.clear_floor_line && snapshot.status.clear_floor_line.is_some()
-        });
         let should_bump = explicit_change || set_changed;
-        let inferred_reason = if clear_advanced {
-            HistoryGenerationChangeReason::SessionCleared
-        } else if let Some(prev) = prev_status
+        let inferred_reason = if let Some(prev) = prev_status
             && snapshot.status.older_page_count < prev.older_page_count
         {
             HistoryGenerationChangeReason::PagesReleased
@@ -506,9 +486,7 @@ impl SourcePagingState {
             let coords = coordinates_preserved
                 && !matches!(
                     reason,
-                    HistoryGenerationChangeReason::SessionCleared
-                        | HistoryGenerationChangeReason::MonotonicRestart
-                        | HistoryGenerationChangeReason::TerminalReset
+                    HistoryGenerationChangeReason::MonotonicRestart | HistoryGenerationChangeReason::TerminalReset
                 );
             self.bump_generation(reason, coords);
         }
@@ -558,7 +536,6 @@ impl SourcePagingState {
         source: CopySource<'_>,
         tracker: &ConversationScrollTracker,
         last_submitted_generation: Option<u64>,
-        after_tail_seq: u64,
         worker: &ConversationWorker,
         reply_tx: std::sync::mpsc::Sender<SourceWorkerOutcome>,
         repaint: Option<super::RepaintHook>,
@@ -583,7 +560,6 @@ impl SourcePagingState {
                 source,
                 tracker,
                 last_submitted_generation,
-                after_tail_seq,
                 target_end_line,
                 target_end_hrow,
                 stop_at_hrow: None,
@@ -604,7 +580,6 @@ impl SourcePagingState {
         source: CopySource<'_>,
         tracker: &ConversationScrollTracker,
         last_submitted_generation: Option<u64>,
-        after_tail_seq: u64,
         worker: &ConversationWorker,
         reply_tx: std::sync::mpsc::Sender<SourceWorkerOutcome>,
         repaint: Option<super::RepaintHook>,
@@ -613,9 +588,6 @@ impl SourcePagingState {
             return PageRequestStatus::NotLoaded;
         };
         if status.loaded_ranges.is_empty() {
-            return PageRequestStatus::NotLoaded;
-        }
-        if status.clear_floor_line.is_some_and(|floor| line < floor) {
             return PageRequestStatus::NotLoaded;
         }
         if status.loaded_ranges.iter().any(|r| r.contains_line(line)) {
@@ -647,7 +619,6 @@ impl SourcePagingState {
                     source,
                     tracker,
                     last_submitted_generation,
-                    after_tail_seq,
                     target_end_line: oldest_line,
                     target_end_hrow: oldest_hrow,
                     stop_at_hrow: None,
@@ -678,7 +649,6 @@ impl SourcePagingState {
                 source,
                 tracker,
                 last_submitted_generation,
-                after_tail_seq,
                 target_end_line,
                 target_end_hrow,
                 stop_at_hrow,
@@ -771,7 +741,6 @@ impl SourcePagingState {
             kind: PageJobKind::LoadOlder(LoadOlderPagePayload {
                 target_end_line: args.target_end_line,
                 target_end_hrow: args.target_end_hrow,
-                after_tail_seq: args.after_tail_seq,
                 keep_hint: args.keep_hint,
                 raw_copy,
             }),
@@ -801,12 +770,8 @@ fn page_set_changed(prev: Option<&PagingStatusSnapshot>, next: &PagingStatusSnap
     if prev_older != next_older {
         return true;
     }
-    if next.has_merged_tail_prefix
+    next.has_merged_tail_prefix
         && prev.loaded_ranges.last().map(|r| r.start_line) != next.loaded_ranges.last().map(|r| r.start_line)
-    {
-        return true;
-    }
-    prev.clear_floor_line != next.clear_floor_line && next.clear_floor_line.is_some()
 }
 
 struct ScheduleCopyArgs<'a> {
@@ -814,7 +779,6 @@ struct ScheduleCopyArgs<'a> {
     source: CopySource<'a>,
     tracker: &'a ConversationScrollTracker,
     last_submitted_generation: Option<u64>,
-    after_tail_seq: u64,
     target_end_line: u64,
     target_end_hrow: u64,
     stop_at_hrow: Option<u64>,

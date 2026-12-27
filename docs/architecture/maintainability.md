@@ -739,6 +739,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `scrollbar_estimate.rs` owns `HistoryExtentInput`, `HistoryScrollbarEstimate`
   (keyed solely by `LayoutInputs`), and per-panel paging/reflow UI state
   (`ConversationPagingState`).
+  `divider.rs` paints the session lines, finds the newest clear line and dims the
+  shapes of the blocks above it.
   `style.rs` holds the zoom-scaled typography, spacing, radii, and syntax token
   palette mapping. `cache.rs` owns the bounded per-block `BlockLayoutCache` and
   FNV-1a content hashing. `virtual_list/` (`mod.rs`, `slots.rs`,

@@ -18,9 +18,9 @@ use horizon_core::sync::{
     SyncInputOutcome, SyncSetAgentModelAction, SyncSetAgentModelWait,
 };
 use horizon_core::{
-    AgentStatus, Config, ModelChangeState, ModelPickerRequest, ModelSwitchDecision, ModelSwitchEnd, ModelSwitchInput,
-    ModelSwitchRefusal, PanelAgentState, PanelId, active_permission, active_question, decide_model_switch,
-    model_switch_step_state_allowed,
+    AgentStatus, ClearContextRefusal, Config, ModelChangeState, ModelPickerRequest, ModelSwitchDecision,
+    ModelSwitchEnd, ModelSwitchInput, ModelSwitchRefusal, PanelAgentState, PanelId, active_permission, active_question,
+    decide_model_switch, model_switch_step_state_allowed,
 };
 
 use crate::app::HorizonApp;
@@ -389,6 +389,9 @@ impl HorizonApp {
         }
         if self.board.panel(panel_id).is_none() {
             return Some(panel_missing());
+        }
+        if self.is_clearing_context(panel_id) {
+            return refuse(ClearContextRefusal::AlreadyRunning.message());
         }
         let settings_path = plan.settings.as_ref().map(|file| file.path().to_path_buf());
         if settings_path.is_some()

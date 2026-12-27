@@ -7,6 +7,8 @@
 //! non-blocking channel.
 
 mod anchors;
+mod clear_context;
+pub(crate) mod command_menu;
 pub mod composer;
 pub mod composer_keys;
 pub mod composer_messages;
@@ -32,6 +34,7 @@ mod scroll_tracker;
 mod source;
 pub mod stop_guard;
 pub mod stop_recovery;
+pub(crate) mod take_back;
 mod text_size;
 mod why_summaries;
 mod worker;
@@ -333,6 +336,9 @@ impl Panel {
     }
 }
 
+pub use clear_context::{
+    ClearContextEnd, ClearContextJob, ClearContextRefusal, ClearContextUnsent, clear_context_state_refusal,
+};
 pub use composer::{
     CardNoticeTone, CheckedWriteSequence, CheckedWriteStep, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite,
     ComposerLastSendResult, ComposerVisibleMessages, ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision,
@@ -391,7 +397,8 @@ pub use source::{
 };
 pub use stop_guard::{
     InterruptDecision, InterruptPath, OutgoingPanelAction, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopGuard,
-    active_status_text, classify_interrupt_like_action, decide_interrupt, is_interrupt_like_terminal_bytes,
+    active_status_text, classify_interrupt_like_action, clear_holds_interrupt, decide_interrupt,
+    is_interrupt_like_terminal_bytes,
 };
 pub use text_size::ConversationTextSize;
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};

@@ -111,7 +111,7 @@ impl ComposerWidgetState {
             enabled: enabled
                 && !self.submit_pending
                 && !self.ime_composing
-                && !self.model_picker.is_open()
+                && !self.popup_has_keys()
                 && !self.waiting_for_paste()
                 && self.pending_attachments.is_empty()
                 && !self.draft.has_pending_upload(),

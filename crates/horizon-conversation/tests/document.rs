@@ -214,11 +214,14 @@ const MUTED_WORDS_NOT_CODE: &str = "Keeps muted gray words in a prose row as pla
 
 const SINGLE_SELECT_CURSOR: &str = "Gives the option row that has the terminal cursor in a single-select question";
 
-/// Every manifest entry whose `ConversationDocument` intentionally differs from
-/// `main`, paired with the specific reviewed reason.
+const NO_PROOF_OF_A_CLEAR: &str = "The text `/clear` is no clear, so it and the turns above it stay (CONV-334)";
 const PERSON_INDENTATION: &str = "Keeps the indentation of an indented row in the message of the person";
 
+/// Every manifest entry whose `ConversationDocument` intentionally differs from
+/// `main`, paired with the specific reviewed reason.
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
+    ("claude-after-clear.json", NO_PROOF_OF_A_CLEAR),
+    ("claude-resumed.json", NO_PROOF_OF_A_CLEAR),
     ("claude-question-ask-after.json", PERSON_INDENTATION),
     ("claude-model-picker-open.json", PERSON_INDENTATION),
     ("claude-overlays-dismissed.json", PERSON_INDENTATION),
@@ -838,6 +841,7 @@ fn assert_block_text_node_and_nesting_limits() {
     let blocks_doc = build_from_raw(&many_blocks, None);
     assert_eq!(blocks_doc.validate(), Ok(()));
     assert_eq!(blocks_doc.blocks.len(), DocumentLimits::MAX_BLOCKS);
+    assert_eq!(blocks_doc.blocks[0].id.line(), 50, "the oldest blocks go");
 
     // 2. MAX_TEXT_BYTES + MAX_STATUS_BYTES through every reader family
     let chunk = "a".repeat(15_000);

@@ -4,18 +4,22 @@
 //! - Start-screen and redrawn-banner chrome never leaks into conversation blocks.
 //! - Multi-turn and single-turn Ink viewport redraw replays deduplicate without
 //!   dropping any real turn or genuine repeated user prompt.
-//! - `/clear` and `/compact` emit quiet `BlockBody::Divider` blocks and handle
+//! - A clear and `/compact` emit `BlockBody::Divider` blocks and handle
 //!   redrawn banner model evidence truthfully.
 //! - Every drop rule has a negative test proving equal-looking real content is
 //!   kept intact.
 
+#[path = "common/clear_mark.rs"]
+mod clear_mark;
+
 use std::fs;
 use std::path::PathBuf;
 
+use clear_mark::{MARK, marked_lines};
 use horizon_conversation::document::build;
 use horizon_conversation::reader::{ReaderLimits, TerminalLine, TerminalLines};
 use horizon_conversation::{
-    AgentKind, BlockBody, ConversationDocument, ModelInfo, Node, PermissionPromptKind, extract_model_info,
+    AgentKind, Block, BlockBody, ConversationDocument, ModelInfo, Node, PermissionPromptKind, extract_model_info,
 };
 
 fn load_claude_fixture(file: &str) -> (TerminalLines, ConversationDocument) {
@@ -27,6 +31,22 @@ fn load_claude_fixture(file: &str) -> (TerminalLines, ConversationDocument) {
     let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
     let lines: Vec<String> = raw.lines().map(|l| l.replace("\\x1b", "\x1b")).collect();
     let input = TerminalLines::from_raw_lines(0, &lines);
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()), "{file}: document must validate");
+    (input, doc)
+}
+
+/// The recording of a clear with the row that Horizon marks above the new logo.
+/// Claude Code 2.1.340 still showed `❯ /clear` below that logo.
+fn cleared_recording(file: &str) -> Vec<String> {
+    let mut lines = load_raw_fixture_lines(file);
+    let banner = find_redrawn_banner_start_idx(&lines);
+    lines.insert(banner, MARK.to_owned());
+    lines
+}
+
+fn load_cleared_recording(file: &str) -> (TerminalLines, ConversationDocument) {
+    let input = marked_lines(0, &cleared_recording(file));
     let doc = build(AgentKind::Claude, &input, None);
     assert_eq!(doc.validate(), Ok(()), "{file}: document must validate");
     (input, doc)
@@ -112,6 +132,20 @@ fn dividers(doc: &ConversationDocument) -> Vec<&str> {
             _ => None,
         })
         .collect()
+}
+
+/// The blocks above and below the newest clear line.
+fn around_clear(doc: &ConversationDocument) -> (ConversationDocument, ConversationDocument) {
+    let line = doc
+        .blocks
+        .iter()
+        .rposition(Block::is_clear_divider)
+        .expect("clear line");
+    let part = |blocks: &[Block]| ConversationDocument {
+        blocks: blocks.to_vec(),
+        ..ConversationDocument::default()
+    };
+    (part(&doc.blocks[..line]), part(&doc.blocks[line + 1..]))
 }
 
 fn build_claude(lines: &[&str]) -> (TerminalLines, ConversationDocument) {
@@ -367,10 +401,19 @@ fn real_claude_after_compact_emits_divider_and_strips_chrome_and_echo() {
 
 #[test]
 fn real_claude_after_clear_and_resumed_emit_divider_and_keep_redrawn_banner_model() {
-    let (clear_input, clear_doc) = load_claude_fixture("claude-after-clear.txt");
+    let (_, unmarked) = load_claude_fixture("claude-after-clear.txt");
+    assert!(dividers(&unmarked).is_empty(), "the text of the command proves nothing");
+    let (clear_input, clear_doc) = load_cleared_recording("claude-after-clear.txt");
     assert!(clear_doc.has_conversation_form);
     assert_eq!(dividers(&clear_doc), vec!["Conversation cleared"]);
-    assert_eq!(clear_doc.blocks.len(), 1, "old turns before /clear must be removed");
+    assert!(
+        clear_doc.blocks.last().is_some_and(Block::is_clear_divider),
+        "the clear is the newest block"
+    );
+    assert!(
+        !person_prompts(&clear_doc).is_empty(),
+        "the old turns stay above the line"
+    );
     assert_eq!(
         extract_model_info(AgentKind::Claude, &clear_input),
         Some(ModelInfo {
@@ -379,7 +422,7 @@ fn real_claude_after_clear_and_resumed_emit_divider_and_keep_redrawn_banner_mode
         })
     );
 
-    let (resumed_input, resumed_doc) = load_claude_fixture("claude-resumed.txt");
+    let (resumed_input, resumed_doc) = load_cleared_recording("claude-resumed.txt");
     assert!(resumed_doc.has_conversation_form);
     assert_eq!(dividers(&resumed_doc), vec!["Conversation cleared"]);
     assert_eq!(
@@ -629,7 +672,11 @@ fn negative_clear_and_compact_without_proved_signal_are_kept() {
 fn long_input_over_max_parsed_lines_preserves_windowed_cell_and_line_indexing() {
     let prefix_len = ReaderLimits::MAX_PARSED_LINES + 100;
     let make_prefixed = |file: &str| -> (TerminalLines, ConversationDocument) {
-        let (fixture, _) = load_claude_fixture(file);
+        let (fixture, _) = if file == "claude-after-clear.txt" {
+            load_cleared_recording(file)
+        } else {
+            load_claude_fixture(file)
+        };
         // Use a single multi-line prefix block so `slice_start > 0` without
         // saturating `ReaderLimits::MAX_BLOCKS`.
         let mut lines = Vec::with_capacity(prefix_len + fixture.lines.len());
@@ -647,10 +694,13 @@ fn long_input_over_max_parsed_lines_preserves_windowed_cell_and_line_indexing() 
 
     // 1. Claude `/clear` with styled redrawn banner and notices beyond 2,000 lines.
     let (clear_input, clear_doc) = make_prefixed("claude-after-clear.txt");
-    let (_, baseline_clear_doc) = load_claude_fixture("claude-after-clear.txt");
+    let (_, baseline_clear_doc) = load_cleared_recording("claude-after-clear.txt");
     assert_eq!(dividers(&clear_doc), vec!["Conversation cleared"]);
     assert_eq!(person_prompts(&clear_doc), person_prompts(&baseline_clear_doc));
-    assert_eq!(agent_texts(&clear_doc), agent_texts(&baseline_clear_doc));
+    assert!(
+        agent_texts(&clear_doc).ends_with(&agent_texts(&baseline_clear_doc)),
+        "the prefix is one more old answer above the line"
+    );
     assert_eq!(
         extract_model_info(AgentKind::Claude, &clear_input),
         Some(ModelInfo {
@@ -700,15 +750,6 @@ fn long_input_over_max_parsed_lines_preserves_windowed_cell_and_line_indexing() 
 }
 
 fn terminal_unique_prompt_first_lines(input: &TerminalLines) -> Vec<String> {
-    let mut after_clear = 0usize;
-    for (idx, line) in input.lines.iter().enumerate() {
-        let trimmed = line.text.trim();
-        if let Some(rest) = trimmed.strip_prefix("❯ ").or_else(|| trimmed.strip_prefix("❯\u{00A0}"))
-            && rest.trim() == "/clear"
-        {
-            after_clear = idx + 1;
-        }
-    }
     let overlay_cmds = [
         "/model",
         "/effort",
@@ -721,10 +762,9 @@ fn terminal_unique_prompt_first_lines(input: &TerminalLines) -> Vec<String> {
         "/mcp",
         "/help",
         "/compact",
-        "/clear",
     ];
     let mut prompts: Vec<String> = Vec::new();
-    for (idx, line) in input.lines.iter().enumerate().skip(after_clear) {
+    for (idx, line) in input.lines.iter().enumerate() {
         let raw = line.text.trim_end();
         let Some(rest) = raw.strip_prefix("❯ ").or_else(|| raw.strip_prefix("❯\u{00A0}")) else {
             continue;
@@ -761,7 +801,7 @@ fn terminal_unique_prompt_first_lines(input: &TerminalLines) -> Vec<String> {
                 });
             // A repainted echo repeats on the next row before its one result row.
             let is_repainted_copy = input.lines.get(idx + 1).is_some_and(|next| next.text.trim_end() == raw);
-            if is_hidden_arg_cmd || body == "/clear" || body == "/compact" || has_result_below || is_repainted_copy {
+            if is_hidden_arg_cmd || body == "/compact" || has_result_below || is_repainted_copy {
                 continue;
             }
         }
@@ -2608,9 +2648,10 @@ fn find_redrawn_banner_start_idx(lines: &[String]) -> usize {
 }
 
 #[test]
-fn clear_after_redrawn_banner_with_unknown_privacy_notice_removes_old_history_and_keeps_model() {
-    let base = load_raw_fixture_lines("claude-after-clear.txt");
+fn clear_after_redrawn_banner_with_unknown_privacy_notice_keeps_old_history_and_model() {
+    let base = cleared_recording("claude-after-clear.txt");
     let clear_idx = find_last_clear_line_idx(&base);
+    let (_, base_doc) = load_cleared_recording("claude-after-clear.txt");
 
     let variants: &[(&str, &[&str])] = &[
         (
@@ -2651,7 +2692,7 @@ fn clear_after_redrawn_banner_with_unknown_privacy_notice_removes_old_history_an
     for (name, notice_lines) in variants {
         let mut lines = base.clone();
         lines.splice(clear_idx..clear_idx, notice_lines.iter().map(|s| (*s).to_owned()));
-        let input = TerminalLines::from_raw_lines(0, &lines);
+        let input = marked_lines(0, &lines);
         let doc = build(AgentKind::Claude, &input, None);
         assert_eq!(doc.validate(), Ok(()), "{name}: document must validate");
         assert_eq!(
@@ -2660,10 +2701,14 @@ fn clear_after_redrawn_banner_with_unknown_privacy_notice_removes_old_history_an
             "{name}: expected Conversation cleared divider"
         );
         assert_eq!(
-            doc.blocks.len(),
-            1,
-            "{name}: old turns and notice chrome must be removed, got blocks: {:?}",
-            doc.blocks
+            person_prompts(&doc),
+            person_prompts(&base_doc),
+            "{name}: the old turns stay as they are"
+        );
+        assert_eq!(
+            agent_texts(&doc),
+            agent_texts(&base_doc),
+            "{name}: the notice text is in no answer"
         );
         assert_eq!(
             extract_model_info(AgentKind::Claude, &input),
@@ -2677,9 +2722,9 @@ fn clear_after_redrawn_banner_with_unknown_privacy_notice_removes_old_history_an
 }
 
 #[test]
-fn clear_after_unclosed_fence_in_old_session_removes_old_history_and_restarts_fence() {
-    let base = load_raw_fixture_lines("claude-after-clear.txt");
-    let banner_idx = find_redrawn_banner_start_idx(&base);
+fn clear_after_unclosed_fence_in_old_session_keeps_old_history_and_restarts_fence() {
+    let base = cleared_recording("claude-after-clear.txt");
+    let mark_idx = base.iter().position(|row| row == MARK).expect("mark");
 
     let variants: &[(&str, &[&str])] = &[
         (
@@ -2717,7 +2762,7 @@ fn clear_after_unclosed_fence_in_old_session_removes_old_history_and_restarts_fe
 
     for (name, old_turn_lines) in variants {
         let mut lines = base.clone();
-        lines.splice(banner_idx..banner_idx, old_turn_lines.iter().map(|s| (*s).to_owned()));
+        lines.splice(mark_idx..mark_idx, old_turn_lines.iter().map(|s| (*s).to_owned()));
         // Also append a new turn after `/clear` to verify fence state restarts.
         let after_clear = find_last_clear_line_idx(&lines) + 1;
         lines.splice(
@@ -2729,7 +2774,7 @@ fn clear_after_unclosed_fence_in_old_session_removes_old_history_and_restarts_fe
                 String::new(),
             ],
         );
-        let input = TerminalLines::from_raw_lines(0, &lines);
+        let input = marked_lines(0, &lines);
         let doc = build(AgentKind::Claude, &input, None);
         assert_eq!(doc.validate(), Ok(()), "{name}: document must validate");
         assert_eq!(
@@ -2737,26 +2782,31 @@ fn clear_after_unclosed_fence_in_old_session_removes_old_history_and_restarts_fe
             vec!["Conversation cleared"],
             "{name}: expected Conversation cleared divider"
         );
-        assert_eq!(
-            person_prompts(&doc),
-            vec!["Fresh prompt after clear"],
-            "{name}: only post-clear prompt should remain"
+        let (old, new) = around_clear(&doc);
+        assert!(
+            person_prompts(&old).contains(&old_turn_lines[0].trim_start_matches("❯ ").to_owned()),
+            "{name}: the old turn stays above the line"
         );
         assert_eq!(
-            agent_texts(&doc),
+            person_prompts(&new),
+            vec!["Fresh prompt after clear"],
+            "{name}: only the new prompt is below the line"
+        );
+        assert_eq!(
+            agent_texts(&new),
             vec!["Fresh answer after clear."],
-            "{name}: only post-clear answer should remain"
+            "{name}: only the new answer is below the line"
         );
     }
 }
 
 #[test]
-fn clear_after_unclosed_fence_and_unknown_privacy_notice_removes_old_history_and_keeps_model() {
-    let base = load_raw_fixture_lines("claude-after-clear.txt");
-    let banner_idx = find_redrawn_banner_start_idx(&base);
+fn clear_after_unclosed_fence_and_unknown_privacy_notice_keeps_old_history_and_model() {
+    let base = cleared_recording("claude-after-clear.txt");
+    let mark_idx = base.iter().position(|row| row == MARK).expect("mark");
     let mut lines = base;
     lines.splice(
-        banner_idx..banner_idx,
+        mark_idx..mark_idx,
         [
             "❯ Earlier question with unclosed code".to_owned(),
             "● Here is a truncated snippet:".to_owned(),
@@ -2784,12 +2834,18 @@ fn clear_after_unclosed_fence_and_unknown_privacy_notice_removes_old_history_and
             String::new(),
         ],
     );
-    let input = TerminalLines::from_raw_lines(0, &lines);
+    let input = marked_lines(0, &lines);
     let doc = build(AgentKind::Claude, &input, None);
     assert_eq!(doc.validate(), Ok(()));
     assert_eq!(dividers(&doc), vec!["Conversation cleared"]);
-    assert_eq!(person_prompts(&doc), vec!["New session prompt"]);
-    assert_eq!(agent_texts(&doc), vec!["New session answer."]);
+    let (old, new) = around_clear(&doc);
+    assert!(person_prompts(&old).contains(&"Earlier question with unclosed code".to_owned()));
+    assert_eq!(person_prompts(&new), vec!["New session prompt"]);
+    assert_eq!(agent_texts(&new), vec!["New session answer."]);
+    assert!(
+        !agent_texts(&doc).iter().any(|text| text.contains("privacy settings")),
+        "the notice text is in no answer"
+    );
     assert_eq!(
         extract_model_info(AgentKind::Claude, &input),
         Some(ModelInfo {

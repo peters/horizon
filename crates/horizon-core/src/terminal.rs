@@ -1,5 +1,6 @@
 mod ansi_export;
 mod answer_input;
+mod clear_keep;
 mod content;
 mod events;
 mod input_modes;
@@ -38,6 +39,9 @@ pub(crate) use self::ansi_export::{
     GridScrollTracker, is_trailing_blank_cell, map_cell_attributes, map_cell_color, row_ptr_token,
 };
 pub use self::ansi_export::{SyncInputObserver, SyncTerminalHandle};
+pub(crate) use self::clear_keep::ClearMark;
+use self::clear_keep::ClearMarker;
+pub use self::clear_keep::clear_marker;
 pub use self::content::ClickableSpan;
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
@@ -150,6 +154,8 @@ pub(crate) struct TerminalEventProxy {
     /// Forwards only `Event::Exit`, for a scratch grid whose other events describe
     /// output nobody sees.
     exit_only: bool,
+    /// The marker of a program whose clear keeps the rows in view.
+    clear: Option<ClearMarker>,
     // Both the grid and event loop retain trust through detached/asynchronous teardown.
     _ssh_trust: TerminalSshTrust,
 }
@@ -166,8 +172,15 @@ impl TerminalEventProxy {
             event_tx,
             output_wake,
             exit_only: false,
+            clear: None,
             _ssh_trust: ssh_trust,
         }
+    }
+
+    /// The same proxy for a program that prints the marker `clear`.
+    fn with_clear_marker(mut self, clear: Option<ClearMarker>) -> Self {
+        self.clear = clear;
+        self
     }
 
     fn exit_only(event_tx: mpsc::Sender<Event>, output_wake: Arc<OutputWakeState>) -> Self {
@@ -175,6 +188,7 @@ impl TerminalEventProxy {
             event_tx,
             output_wake,
             exit_only: true,
+            clear: None,
             _ssh_trust: TerminalSshTrust::default(),
         }
     }
@@ -183,6 +197,11 @@ impl TerminalEventProxy {
 impl EventListener for TerminalEventProxy {
     fn send_event(&self, event: Event) {
         if self.exit_only && !matches!(event, Event::Exit) {
+            return;
+        }
+        if let (Event::Title(title), Some(clear)) = (&event, &self.clear)
+            && clear.takes_title(title)
+        {
             return;
         }
         if matches!(event, Event::Exit | Event::ChildExit(_)) {
@@ -259,6 +278,8 @@ pub struct Terminal {
     /// terminal attached to it again.
     kept_through_restart: bool,
     pub(crate) replay_start: ReplayStart,
+    /// The row that proves a clear in the history of this terminal.
+    pub(crate) clear_mark: ClearMark,
     rows: u16,
     cols: u16,
     cell_width: u16,

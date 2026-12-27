@@ -185,17 +185,17 @@ fn done_mark_of_a_new_session_does_not_take_the_plan_of_an_older_session() {
 #[test]
 fn message_and_plan_do_not_come_back_after_clear() {
     let mut session = session_with_a_long_turn(23_015);
+    let clear_row = session.terminal.clear_row_for_test();
+    session.write(&["", &clear_row]);
     session.write(&BANNER);
-    session.write(&["\x1b[38;5;250m❯ /clear\x1b[0m", ""]);
-    assert_eq!((session.asks(), session.steps()), (0, None), "empty after /clear");
+    assert_eq!((session.asks(), session.steps()), (0, None), "empty after a clear");
     session.write(&["❯ Start a new report", "", "● The new report is empty."]);
     assert_eq!((session.asks(), session.steps()), (1, None));
     session.write_tool_calls(2_200);
     assert_eq!((session.asks(), session.steps()), (1, None));
 }
 
-/// Claude Code 2.1.358 draws only its banner after `/clear`: no command row and
-/// no divider.
+/// A new start of the agent draws only its banner: no mark and no divider.
 #[test]
 fn a_banner_ends_the_message_and_plan_that_are_still_in_the_reader_input() {
     let mut session = Session::new(23_019);

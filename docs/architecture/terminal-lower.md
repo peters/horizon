@@ -156,4 +156,5 @@ Run `cargo nextest run -p horizon-core -- terminal::lower` and
 | Approval menu | The menu has buttons before the program draws again, and an equal drawing keeps the ID. Another drawing gives a second ID. | `sync_title_permission_first_id_is_the_only_one_of_a_drawn_panel`, `sync_title_permission_first_id_ends_when_the_drawing_at_the_new_size_has_other_text` |
 | Approval menu that the terminal cuts | The menu has no buttons until the program draws again, and the request has one ID. | `sync_title_permission_first_id_is_the_only_one_when_the_menu_is_cut_until_the_redraw` |
 | Answer to the first ID after the second one | No key goes to the terminal. | `an_answer_to_the_first_id_of_a_menu_with_a_second_id_sends_no_key` |
+| Lower terminal after a clear | The line of the clear and each row below it stay. | `a_lower_terminal_after_a_clear_keeps_the_mark_and_the_rows_below_it` |
 | Live panel | The answer is whole after the panel gets lower. | `CV-337` in [conversation-view.md](../testing/procedures/conversation-view.md) |

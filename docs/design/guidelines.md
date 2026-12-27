@@ -276,6 +276,11 @@ resulting hex values below are computed from the token values above.
 | Checked checkbox fill (dialog) | solid `ACCENT`, `BG` check mark | `#6A90FF` | `#3A56D4` |
 | Conversation muted text (`muted_text`) | `blend(FG_DIM, FG_SOFT, 0.40)` dark; `blend(FG_DIM, FG_SOFT, 0.66)` light | `#8995AC` | `#5F6874` |
 
+The messages above a `Conversation cleared` line have an opacity of 0.60 (dark)
+or 0.65 (light), from `cleared_opacity`. Body text keeps 4.5:1 with these values.
+The line itself is solid `ACCENT`, 2 points thick. All other lines in a
+conversation are thin and use the quote bar color.
+
 Accent-tint amounts follow a ladder: about 0.05-0.10 for a resting tint
 (workspace label, panel titlebar unfocused at 0.10), 0.12-0.22 for a hover or
 active tint, 0.28-0.35 for a selected row or primary button. New tints should

@@ -349,9 +349,10 @@ Applies to: Claude Code, Codex.
 4. Run `/compact` on the long session, then run `/clear` (on Claude Code) or
    `/new` (on Codex).
 
-   Result: `/compact` keeps turns intact without phantom tool rows; `/clear`
-   removes earlier turns from Conversation view, shows a `Conversation cleared`
-   divider and keeps the model chip.
+   Result: `/compact` keeps turns intact without phantom tool rows. After `/clear`
+   in Claude Code, one `Conversation cleared` line shows (`CONV-334`). The earlier
+   turns stay dimmed above it, and the model chip stays. Codex shows no line.
+   Record the version.
 
 ### 6.7 CRA-07: Narrow panels and responsive layout
 

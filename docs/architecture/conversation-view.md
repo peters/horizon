@@ -680,12 +680,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   and no closing fence within 24 lines before the next non-`/clear`
   conversation marker) also breaks out of an unclosed code fence from an
   earlier session, while a banner quoted inside a closed fenced block of an
-  answer stays content. When column-0 `❯ /clear` immediately follows a redrawn
-  Claude Code banner and its stripped notices, the reader drops earlier
-  turns from the Conversation view (the Terminal view keeps the full
-  scrollback), restarts fence state for the new session, emits a quiet
-  `Conversation cleared` divider (`BlockBody::Divider`), and keeps the model
-  name from that redrawn banner.
+  answer stays content. At the marked row of a clear, the reader keeps the
+  earlier turns, emits a `Conversation cleared` divider (`BlockBody::Divider`)
+  below them, restarts fence state for the new session, and keeps the model
+  name. [The clear line](#the-clear-line-conv-334) gives the rules for the row
+  and for the turns above it.
   When `∷ Conversation compacted` appears at column 0 with muted `∷` and muted
   italic body cells immediately after a redrawn banner while no prose block is
   active, the reader emits a quiet `Conversation compacted` divider, skips the
@@ -1588,7 +1587,7 @@ already. A new source feeds step 3 and changes no surface.
 ### 3. Blocks with stable IDs
 
 A conversation is a list of blocks: a person block, an agent block, a tool run,
-a question, and a quiet session divider (`BlockBody::Divider`, such as
+a question, and a session divider (`BlockBody::Divider`, such as
 `Conversation cleared` or `Conversation compacted`). The ID of a block is the
 absolute line number of the terminal log where the block starts.
 
@@ -1630,12 +1629,12 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
   window rule can release far pages on each side of the keep-range. It never
   releases a page that overlaps the keep-range, and it never releases the live
   tail page.
-- **`/clear` session boundary.** `insert_older_page` refuses any page before a
-  `Conversation cleared` divider on the live tail or on any older page at or
-  after the insert index. `PagedDocument` keeps that clear floor across
-  `enforce_window` release, `evict_before_line`, and tail slides until
-  `reset_for_history_shrink` resets the session or a live tail covers the line
-  without a divider.
+- **A `/clear` is not the end of the pages (`CONV-334`).** `insert_older_page`
+  accepts a page above a `Conversation cleared` divider as each other page. A
+  seam next to a divider is parsed again with the rows on its two sides. Thus a
+  clear at a page edge gives the same blocks as one build. An older version of
+  this layer refused each page above the divider, and the person could not read
+  the text that the agent had forgotten.
 - **Constants in one place.** `CONVERSATION_HISTORY_PAGE_LINES` (`512`) and
   `MAX_LOADED_HISTORY_PAGES` (`16`) are provisional defaults; the owner did not
   set final values yet. `MAX_HISTORY_PAGE_LINES` (`1,999`, equal to
@@ -1643,6 +1642,65 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 - **Stated limits.** A turn or a cross-edge reparse longer than
   `MAX_HISTORY_PAGE_LINES` stops at that line bound, splits at a line edge, and
   sets `HistoryPage::truncated_turn`.
+
+#### The clear line (`CONV-334`)
+
+After `/clear`, the agent does not see the messages above the command. Before
+this rule, Horizon removed these messages from the Conversation view. The person
+then lost text that they could still need, with no sign of the reason.
+
+- **Two lines with different meanings.** `Conversation cleared` is a line in the
+  accent color across the column, 2 points thick. Below it is the text
+  `The agent no longer sees the messages above`. `Conversation compacted` stays a
+  thin, quiet line with no second row, because the agent keeps a summary.
+- **What is dimmed.** The view dims each block before the newest
+  `Conversation cleared` divider, also in the older pages. A compact line dims
+  nothing. The person can select and copy dimmed text, open its links, find it
+  and go to it from **Turns**.
+- **One index for the document.** The view looks for the newest divider only
+  when the document changes, and keeps its index. A frame compares two numbers
+  for each block that it draws. The view changes the opacity of the shapes that
+  a block painted. It does not use `Ui::multiply_opacity`, because that function
+  copies the mesh of each cached text in each frame.
+- **Contrast.** The opacity is 0.60 in the dark theme and 0.65 in the light
+  theme. With these values the body text keeps a contrast of 4.5:1 on the panel
+  and in a person bubble. Limit: quiet text and links above the line have less
+  than 4.5:1. The **Terminal** view does not dim the text.
+- **The same words from the agent are text.** Only `BlockBody::Divider` with the
+  label `Conversation cleared` is a clear line. A reply with these words dims
+  nothing.
+- **One marked row is the proof.** At a clear, Horizon writes one row into the
+  history of the terminal. The core compares the link of that row with the value
+  of the terminal and tells the reader only the answer
+  (`TerminalLine::is_clear_mark`). Text is never a proof. A `/clear` that waits
+  in the queue of Claude Code shows the same `❯ /clear` row while nothing is
+  cleared, and a real clear can leave no such row.
+- **One place decides.** `take_clears` in
+  `reader/claude/history/clear_mark.rs` is the only function that decides
+  that a row is a clear.
+- **The copied screen above the row.** The rows directly above the marked row are
+  a copy of the screen at the clear. Its last rows are controls: the command,
+  the live status with its tip, the input field and the footer. The reader
+  removes them, so that the last answer is the last text above the line. It also
+  removes a prompt that waited in the queue, because the new session sends that
+  prompt again below the line. Without colors, only the row directly above the
+  queue notice is sure to wait.
+- **The parts do not mix.** The reader looks for redrawn copies only between two
+  clears. A prompt that the person writes again after a clear thus stays at both
+  places. Two clears give two lines. Two clears with no turn between them give
+  one line.
+- **The limit of blocks removes the oldest.** A document above
+  `ReaderLimits::MAX_BLOCKS` loses its oldest blocks. The newest text always
+  stays.
+- **What stops at the line.** The **Why** strip, the lane plan and the open
+  question use only the blocks after the newest divider. The status of the old
+  session and an open code fence end there too.
+- **Limits.** Without the marked row, the view shows no line and dims nothing.
+  This is so for a clear in a terminal of an older Horizon. The row `❯ /clear` in
+  such a terminal is a message of the person. Codex gets no line. When the older
+  page is not loaded and the part above the line is only the end of an answer,
+  the reader can take a maximum of four of its rows for a wrapped footer. The
+  rows show when the page loads.
 
 #### ConversationSource paging (`horizon-core`)
 
@@ -1690,7 +1748,7 @@ paging and `horizon-ui` wires it into the desktop Conversation view below.
 - **Atomic snapshot and worker-side epoch gate.** `ConversationSource` stores
   one atomic `HistorySnapshot` pairing `history_view()` and its matching
   `PagingStatusSnapshot` (`loaded_page_ranges`, `oldest_loaded_line`,
-  `older_page_count`, `clear_divider_loaded`, and `reached_grid_top`), built in
+  `older_page_count`, and `reached_grid_top`), built in
   one place on the worker. `PageJobOutcome` carries `Option<PageSnapshotUpdate>`,
   making a status update without a matching document unrepresentable; a no-op
   outcome sends no update. The worker gates both tail and page mutations against
@@ -2305,10 +2363,10 @@ Long jumps in Conversation view use one bounded state machine in
     `egui` when that is lower.
   - **Upward input in the wait.** An upward wheel movement can show a part of the
     empty space. The view then loads the next page, as for all other input.
-  - **Why each page loads.** The first page alone is not sufficient. A `/clear`
-    in the history sets where the conversation starts, and a wrapped row can
-    continue over a page boundary. The reader finds both only when it reads the
-    pages in order, 512 lines at a time.
+  - **Why each page loads.** The first page alone is not enough. The reader
+    removes the copied input field above a clear with the marked row below it,
+    and a wrapped row can continue over a page boundary. The reader finds both
+    only when it reads the pages in order, 512 lines at a time.
   - **Cost.** The reader works on its own thread and keeps a maximum of 16 older
     pages. In a release build, a history of 10,000 rows took 0.10 seconds and
     100,000 rows took 1.06 seconds. The longest frame was 1.6 ms for both, in
@@ -2602,8 +2660,8 @@ the single S3 scroll-anchor path (`CONV-69`):
   must have reached the view after the clear. Recheck rows still on
   the editable screen. Width reflow, eviction or an incomplete match
   removes the evidence for the divider. This mark
-  adds no height, text to Find, block ID or session boundary. The
-  `/clear` floor and the mirrored document are unchanged.
+  adds no height, text to Find, block ID or session boundary. It dims no
+  message, and the mirrored document is unchanged.
 
   Wheel input over the top reserve
   stays inside the conversation panel and never chains to the canvas, and
@@ -3008,8 +3066,8 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   - The reader of the model name already finds the start of a session. It now
     also gives the line of that start: a start banner, a start of the agent
     below a shell prompt, `/clear` or a resume notice. The summary ends at that
-    line, also for rows that are still in the reader input: Claude Code draws
-    only its banner after `/clear`, with no row for the command. The document
+    line, also for rows that are still in the reader input: a clear can have
+    no marked row, and Claude Code then draws only its banner. The document
     itself still shows the older rows.
   - Claude Code draws its banner again when it compacts a session. The notice
     of the compaction then shows that the session goes on, and the memory
@@ -3056,8 +3114,9 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     the catalog can then be from the session before `/clear` or before a new
     agent, so the strip does not show it.
   - A `/clear` can leave the old rows in the terminal. The document then has the
-    divider **Conversation cleared**. While the tail has this divider, the home
-    says that no older rows are above it, so the rule for a new session applies.
+    divider **Conversation cleared**, and the home says that older rows are
+    above it (`SYNC-206`). The older rows are not a reason to show the value of
+    the catalog here, because the agent does not see them.
     When a long reply moves the divider out of the tail, a page that joins the
     tail can have it. When the tail or such a page has this divider and no
     message after it, the strip does not show the value of the catalog. The
@@ -3078,8 +3137,8 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     message that leaves the tail in that time shows only after the next value.
     A home that restarts into a long tail can show its old value for that time.
     The same is true for a new session that has older rows above its tail and
-    no divider in its document: a new start of an agent, or a version of Claude
-    Code that draws only its banner after `/clear`. Only the home sees the
+    no divider in its document: a new start of an agent, or a clear without the
+    marked row of Horizon. Only the home sees the
     banner. It is also true when the divider has left the tail and no loaded
     page has it. During a break of the link, the old value stays until the next
     value arrives after the break.
@@ -5479,6 +5538,92 @@ write zero PTY bytes, including `Esc` while `Working`.
 | `Exited` | `R/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` |
 | `AlternateScreen` | `R/C/N` | `-/C/D` | `-/P/D` | `-/C/N` | `-/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 
+#### Clear the context of an agent (CONV-335)
+
+A person who starts a new subject wants an agent that forgets the old one. Before
+this decision, the person typed the command of the agent as a message, and a draft
+in the composer had to go away first.
+
+**Decision.** The composer has a button **Clear context** directly to the left of
+**Send**. It types the command of the agent itself, after a confirm.
+
+- **One table decides which agent has the button.**
+  `horizon_conversation::clear_command_for_agent` gives the command. Claude Code and
+  Codex have `/clear`. An agent without a command that a recording of the real program
+  proves has no button.
+- **The button is as quiet as the controls beside it.** When the row has no room for
+  the label, the button is an icon with a tooltip. When it has no room for the icon, the
+  button does not show. Only the widths decide this. **Send**, **Stop**, the model and
+  the count of files keep their space.
+- **A card asks first and tells what the person loses.** `clear_context_effect` beside
+  the command table gives the text for each surface. The conversation of Claude Code
+  stays readable. Codex erases its screen and its scrollback, so the card says that the
+  messages also disappear. A Claude Code panel that Horizon knows to run without its
+  hooks gets the text of Codex, because the hooks prove the clear to the conversation.
+  An away device does not know the hooks of the home and shows the usual text of Claude
+  Code.
+- **The card keeps the keyboard.** It opens above the composer. The keyboard starts on
+  **Cancel**, so `Enter` alone never clears the context. `Tab` goes between the two
+  buttons, and `Escape` cancels. The focus then goes back to the message field. The
+  card closes when the agent leaves its waiting state.
+- **The rule of the model picker decides when the button is on.** The agent must wait
+  for a message, with no prompt, question, card or menu open. In each other state the
+  button is off, and its tooltip gives the reason. A text in the input line of the
+  terminal, a model change, a message on its way and a clear that runs also refuse it.
+  Horizon examines the state at the click, at the confirm and directly before each write.
+- **The command never joins another text.** It is an action of its own
+  (`ComposerAction::ClearContext`), not a message. It does not read or change the draft
+  or its files, and Stop recovery does not know it. Horizon does not remove the text of
+  a person from the input line of the terminal. It refuses the clear with a reason.
+- **On this computer, one worker thread does the clear** (`ClearContextJob`). The input
+  of away devices waits during this time and then goes to the new conversation. The
+  worker types the command only into an empty input line that it reads at that moment.
+  It writes the Enter only when the line shows the command alone, the agent still waits
+  and the terminal got no other input. The input counter and the write are one step.
+- **The menu of the agent must select the same command** (`CommandMenu`). The agent
+  opens a menu when a command stands in its input field, and an Enter runs the selected
+  row of that menu. Claude Code draws the menu below the field with the marker `❯`.
+  Codex draws it above the field with the marker `›`. Exactly one row is between the menu
+  and the field of Codex. It is empty when the field has a background. It is a line when
+  the terminal answered the question of Codex for its colors late, because Codex then
+  draws its field between two lines until it ends. Each other row there gives no proof of
+  a menu. A person can have a command of their own with a similar name. So the Enter goes out only when exactly one row has the
+  marker and that row has exactly the command as its name. A color or a fixed time does
+  not prove the selected row. A screen without a menu gets no Enter, because the agent
+  can still draw the menu. The home of an away device uses the same rule.
+- **On an away device, the command is one input with its Enter** (`SYNC-183`,
+  `SYNC-204`). The home examines its live input field. There is no way with two inputs,
+  because a text of another person could come between them. An older home or a home that
+  cannot prove its field refuses the clear, and the device shows a notice.
+- **One confirm types the command one time.** Horizon never sends it again by itself.
+  When no result comes, the notice asks the person to look at the terminal.
+- **A command without its Enter goes out of the line again** (`TakeBack`). A command
+  that stays joins the next message, or an Enter of a person runs it later. The writer
+  sends `Ctrl+U` one time, and only when the line shows exactly the command that it
+  typed and the terminal got no other input. `Escape` closes only the menu, so Horizon
+  does not use it. Then the line must be empty. When nothing proves that, the notice
+  says that the command can still stand there. A prompt, a question or an input of a
+  person also ends the take back. The text of an ordinary message stays in the line, as
+  before, because the person can read it there and send it.
+- **A message waits for the end of a clear.** **Send** and a model change are refused
+  during that time, and the draft stays. The answer to a prompt still goes out. A
+  command that stands in the line for another reason also refuses the next message.
+- **A stop does not reach an agent that clears its context** (`clear_holds_interrupt`).
+  Claude Code can wait some seconds for its `SessionEnd` hook after the Enter. An
+  `Escape` or a `Ctrl+C` in that time does not stop the clear, and it puts the command
+  back into the input line. So **Stop** and its keys write nothing while a clear is on
+  its way, for one second after its Enter, and while the status names that hook. A clear
+  on this computer that has no Enter yet ends and takes its command back. In each other
+  case, a notice says that a stop has no effect. The home applies the same rule to the
+  keys of away devices. A key that answers a prompt, and a key in the Terminal view, go
+  to the terminal as before.
+
+**Limits.** A clear on this computer can take 9 seconds when the terminal does not show
+the command. A prompt that opens after the last look and before the agent reads the
+Enter is the remaining gap, as in `SYNC-183`. For one second after an input to its
+terminal, a home refuses the command of an away device. In a narrow terminal, the agent
+can cut the status that names its hook. Then only the first second holds a stop.
+
 ### 7. Embeds are the extension point
 
 An embed is a block with a kind, an asset reference, a size and a fallback
@@ -7038,6 +7183,38 @@ A label at the byte limit wraps without truncation. The receiver tests
 in [Device Sync](device-sync.md#divider-on-a-mirrored-panel) check that the
 old request stays out of **Why** even if it is in the document.
 
+For `CONV-334`, run
+`cargo nextest run -p horizon-conversation --test claude_clear_line`,
+`cargo nextest run -p horizon-ui -- clear` and
+[CV-334](../testing/procedures/conversation-view.md#63-drawing).
+
+- Normal case: `the_older_turns_stay_above_the_clear_line` and
+  `two_clears_give_two_lines` keep each turn in its place.
+  `the_blocks_above_the_newest_clear_line_are_dimmed` and
+  `a_loaded_older_page_is_dimmed_at_the_same_revision` examine the painted
+  opacity. `loaded_pages_and_their_blocks_stay_at_a_new_clear` keeps the pages
+  that the person reads.
+- Reading place: `a_new_clear_dims_the_message_in_view_and_does_not_move_it`
+  compares the position of one message before and after the line arrives.
+  `sync_a_clear_on_the_home_does_not_move_a_reader_higher_up` does the same on
+  a mirrored panel with a real terminal.
+- Boundary cases: `nothing_collapses_across_a_clear`,
+  `equal_sessions_keep_their_own_clear_lines`,
+  `clear_at_every_distance_from_tail_matches_one_shot_and_loads_the_older_turns`,
+  `clear_that_moves_from_the_tail_to_a_page_keeps_one_line_and_the_turns_above`
+  and `the_line_stays_when_a_resize_brings_the_mark_back_on_the_screen`.
+- The copied screen: `cargo nextest run -p horizon-conversation -E 'binary(claude_clear_copy) + test(clear_mark)'`
+  examines the command, the queue, the status, the field and the footer at each
+  start of the window.
+- No false line: `text_gives_no_clear_line`,
+  `a_queued_or_quoted_command_gives_no_line_beside_a_true_one`,
+  `a_mark_in_a_codex_terminal_gives_no_line`,
+  `a_compact_line_is_thin_and_dims_nothing` and
+  `an_agent_that_writes_the_words_dims_nothing`.
+- Cost: `an_idle_frame_does_not_look_for_the_line_again` counts the searches.
+- Contrast: `dimmed_body_text_keeps_its_contrast_in_both_themes` calculates the
+  ratio for the two themes.
+
 For `CONV-125`, run
 `cargo test -p horizon-conversation --test indented_reply` and
 [CV-130](../testing/procedures/conversation-view.md#63-drawing).
@@ -7415,7 +7592,8 @@ Compare incremental reads with a full read after each change.
    `older_history_loads_again_after_the_cut_reply_leaves_the_reader_input`,
    `cut_inside_a_code_fence_keeps_the_rest_as_code`). A clear command, the
    alternate screen, a new terminal stream and lines that do not continue the
-   last input end the continued reply (`clear_ends_the_continued_reply`,
+   last input end the continued reply
+   (`clear_keeps_the_continued_reply_above_the_line`,
    `alternate_screen_ends_the_continued_reply`,
    `new_stream_epoch_ends_the_continuation`,
    `lines_that_do_not_continue_the_last_window_end_the_continuation`).
@@ -7916,6 +8094,43 @@ checks a space that Claude Code paints in the code colour.
 `a_key_on_a_focused_permission_option_does_not_answer` gives one option the
 keyboard focus, presses `Space` and `Enter`, and checks that only the pointer
 click answers.
+
+For `CONV-335`, run
+`cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- clear_context clear_command command_menu sync_stop only_an_agent_with_a_proved_command`
+and [CV-335](../testing/procedures/conversation-view.md). Normal case:
+`clear_context_types_the_command_one_time_and_the_draft_stays` clicks the button and
+the card. The program in the terminal gets the command one time, and its Enter only after
+it shows the command. The text and the picture of the draft stay.
+`sync_clear_context_goes_as_one_input_with_its_enter_and_the_draft_stays` does the same
+from an away device with one input. Failure cases: a text in the input line, a prompt, a
+question, a turn that runs, another clear, a model change and a message on its way each
+give a reason, and the program gets nothing. After a prompt that opens behind the
+command, the input of another person or **Stop**, the program gets no Enter.
+`clear_context_takes_its_command_back_when_it_gets_no_enter` and
+`sync_clear_command_without_its_enter_leaves_the_field_again` examine the one `Ctrl+U`, and
+`clear_context_leaves_the_line_of_a_person_who_typed_behind_the_command` examines a line
+that Horizon does not touch. `clear_context_lets_no_stop_out_until_the_agent_ended_its_session`,
+`sync_clear_context_on_its_way_lets_no_stop_out` and
+`sync_stop_does_not_reach_an_agent_that_clears_its_context` press **Stop** and its keys
+during a clear, with the recorded screen of the hook.
+`clear_command_that_stands_in_the_terminal_joins_no_message` and
+`sync_message_never_joins_a_clear_command_that_stands_in_the_field` use the recorded
+screen of a command that stayed in the line.
+`clear_context_enter_stays_out_when_the_line_shows_more_than_the_command_or_the_agent_works`
+and `sync_clear_command_keeps_its_enter_back_when_the_state_changed` also select another
+command in the menu. Boundary cases:
+`clear_context_submits_the_command_that_the_menu_of_the_agent_selects` uses the recorded
+menu of a narrow terminal and a menu with own commands.
+`clear_context_of_codex_submits_the_command_that_the_menu_above_the_line_selects` does the
+same with the recorded menus of Codex, for a field with a background and for a field
+between two lines. `clear_context_of_codex_types_nothing_behind_a_draft_between_two_lines`
+and `sync_clear_command_reads_the_field_of_codex_between_two_lines` examine a draft, the
+empty field and the take back in the form with lines.
+`clear_context_card_and_button_say_what_happens_to_the_messages` compares the two texts.
+`clear_context_enter_alone_cancels_and_a_held_enter_does_not_send_the_draft`
+holds the key on **Cancel**, and
+`clear_context_button_never_takes_the_space_of_the_other_controls` examines each width
+of the row.
 
 ## Rollout
 

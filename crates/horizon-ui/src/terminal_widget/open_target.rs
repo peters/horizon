@@ -292,6 +292,24 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_the_row_that_proves_a_clear_does_nothing() {
+        let _guard = OpenTargetCaptureGuard::start();
+        let ctx = Context::default();
+        let mark = "horizon-clear:0f0e0d0c-0b0a-4908-8706-050403020100";
+        let mut local = terminal_panel(PanelKind::Claude, false);
+        local.launch_cwd = Some(PathBuf::from("/work"));
+
+        for panel in [&local, &terminal_panel(PanelKind::Claude, true)] {
+            assert!(!target_is_clickable(panel, mark), "no hand and no underline");
+            open_terminal_target(&ctx, panel, mark);
+            assert!(OpenTargetCaptureGuard::take().is_empty());
+            assert!(take_home_file_click(&ctx).is_none());
+            assert!(take_local_picture_click(&ctx).is_none());
+            assert!(ctx.data(|data| data.get_temp::<Option<PairingClick>>(pairing_click_id()).is_none()));
+        }
+    }
+
+    #[test]
     fn sync_file_open_gives_each_click_to_the_application_one_time() {
         let ctx = Context::default();
         assert!(take_home_file_click(&ctx).is_none());
