@@ -383,7 +383,18 @@ untrusted input.
   the identity of the last request, which it only compares. Horizon keeps
   these values in memory only, formats the numbers itself (`231k`,
   `231k cold`, `every 10 requests`) and draws them in egui in the panel head
-  and the Details drawer; no text of the record is shown or stored. In the same scan,
+  and the Details drawer; no text of the record is shown or stored. A Codex
+  record that starts with `# AGENTS.md instructions for <folder>` holds the
+  project instructions that the model got. `InstructionRecord::measure`
+  (`crates/horizon-core/src/agent_work/instructions.rs`) compares that text
+  with `AGENTS.override.md` or `AGENTS.md` in at most 32 folders from the Git
+  root to `<folder>`. The folder must be absolute. The reader opens each file
+  without a wait, follows links, and accepts only a regular file of at most
+  1 MiB with UTF-8 text. It runs once for each record, on the scan thread.
+  Horizon keeps two sizes, the names of at most three headings and one count,
+  in memory only. A name comes from the file on the disk, has no control
+  characters and at most 48 characters, and shows only when the recorded text
+  is the exact start of the files. In the same scan,
   `SessionFactsCache` also tracks pending in-memory `PromptDetail` (`detail`,
   `tool`, `harmless`) entries by tool call ID (`PendingPromptCalls`, capped at
   `64` identified entries plus one legacy id-less slot). It removes each call
@@ -629,8 +640,8 @@ untrusted input.
   turn of the panel open.
 - **The context readout is an estimate from the transcript.** A program that
   can write the transcript of a session can make the readout show a wrong size
-  or a wrong cache state, and can show or hide the `compacts often` warning;
-  the numbers change no behavior. An `assistant`
+  or a wrong cache state, and can show or hide the `compacts often` and
+  `rules cut` warnings; the numbers change no behavior. An `assistant`
   record above `MAX_JSONL_LINE_BYTES` is not read, so the readout then shows
   the request before it. The end of the cache lifetime comes from the time
   that Claude Code wrote and the lifetime that it asked for: Horizon does not

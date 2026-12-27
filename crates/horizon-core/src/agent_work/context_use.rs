@@ -148,7 +148,7 @@ fn request_context(val: &Value) -> Option<AgentContextUse> {
     if context_tokens == 0 || context_tokens > MAX_CONTEXT_TOKENS {
         return None;
     }
-    let cache_expires_at_ms = request_time_ms(val)
+    let cache_expires_at_ms = record_time_ms(val)
         .zip(cache_lifetime(val, usage))
         .and_then(|(at, lifetime)| at.checked_add(u64::try_from(lifetime.as_millis()).ok()?));
     Some(AgentContextUse {
@@ -157,7 +157,7 @@ fn request_context(val: &Value) -> Option<AgentContextUse> {
     })
 }
 
-fn request_time_ms(val: &Value) -> Option<u64> {
+pub(super) fn record_time_ms(val: &Value) -> Option<u64> {
     let raw = val.get("timestamp")?.as_str()?;
     let parsed = OffsetDateTime::parse(raw, &Rfc3339).ok()?;
     u64::try_from(parsed.unix_timestamp_nanos() / 1_000_000).ok()

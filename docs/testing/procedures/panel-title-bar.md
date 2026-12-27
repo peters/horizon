@@ -210,9 +210,33 @@ Use the stand-in and the transcript file of `PTB-09`. One cycle is 10 `assistant
 
    Result: The Codex panel shows the same warning and the same rows.
 
+### 5.12 `PTB-12` - Warning of a Codex agent that did not read all its rules
+
+Use the Codex stand-in of `PTB-11`. The folder of the panel is the root of a Git repository with an `AGENTS.md` of about 97 KB that has a `##` heading every few KB. Make the file before you start Horizon. The stand-in writes one `response_item` record with the role `user`. The text of its first content item is `# AGENTS.md instructions for <folder>`, an empty line, `<INSTRUCTIONS>`, the first 32768 bytes of the file, and `</INSTRUCTIONS>`.
+
+1. Append the record.
+
+   Result: In less than 2 seconds, row 1 shows `rules cut` in yellow.
+
+2. Click **Details**.
+
+   Result: The drawer shows `Instructions` with the value `reads 32 of 97 KB` in yellow. A row after all pairs has the title `Codex did not read all of AGENTS.md` and names the first three sections after the cut and the count of the others.
+
+3. Do steps 1 and 2 of `PTB-11` in the same panel.
+
+   Result: Row 1 continues to show `rules cut`. The drawer shows both notes, one below the other, and no text overlaps.
+
+4. Start a new session with a record that holds the whole text of a file of 24 KB.
+
+   Result: Row 1 shows no warning. The drawer shows `reads all 24 KB` in the normal color.
+
+5. Start a new session. Add a section at the end of `AGENTS.md`, and then append a record with the old text and a time before that change.
+
+   Result: Row 1 shows no warning, and the drawer has no `Instructions` pair.
+
 ## 6. Pass criteria
 
-- All tasks `PTB-01` through `PTB-11` produce the stated results in dark and light themes.
+- All tasks `PTB-01` through `PTB-12` produce the stated results in dark and light themes.
 - No text, status mark, chip, or button overlaps at any width from 320 to 2000.
 
 ## 7. Cleanup

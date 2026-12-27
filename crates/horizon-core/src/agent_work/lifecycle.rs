@@ -273,6 +273,7 @@ impl SessionFactsCache {
                 || facts.model_in_use.is_some()
                 || facts.context_use.is_some()
                 || facts.compaction_pace.is_some()
+                || facts.instructions.is_some()
             {
                 git_facts.insert(target.local_id.clone(), facts);
             }
@@ -327,6 +328,9 @@ impl SessionFactsCache {
             }
             if scanned.facts.compaction_pace.is_none() {
                 scanned.facts.compaction_pace = from_store.facts.compaction_pace;
+            }
+            if scanned.facts.instructions.is_none() {
+                scanned.facts.instructions = from_store.facts.instructions;
             }
             if scanned.brief.is_empty() {
                 scanned.brief = from_store.brief;
@@ -1188,6 +1192,7 @@ mod tests {
             model_in_use: None,
             context_use: None,
             compaction_pace: None,
+            instructions: None,
         };
         let targets = vec![
             mk_target("p-claude", PanelKind::Claude, Some(repo_dir.clone()), claude_sid),
