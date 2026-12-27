@@ -26,7 +26,7 @@ pub(super) fn paint_box(p: &Painter, rect: Rect, radius: u8, fill: Color32, bord
     p.rect_stroke(rect, r, Stroke::new(1.0, border), StrokeKind::Inside);
 }
 
-pub(super) fn elevated_card_frame(margin: Margin) -> Frame {
+pub(in crate::app::sync) fn elevated_card_frame(margin: Margin) -> Frame {
     Frame::new()
         .fill(theme::BG_ELEVATED())
         .corner_radius(CornerRadius::same(10))

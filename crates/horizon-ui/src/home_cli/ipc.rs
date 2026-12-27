@@ -440,7 +440,9 @@ fn dispatch_request(
     match request {
         ControlRequest::Status => {
             let svc = service.lock().unwrap_or_else(PoisonError::into_inner);
-            HomeStatusView::from_service(&svc).map(ControlResponse::Status)
+            let mut status = HomeStatusView::from_service(&svc)?;
+            status.pending_restart = context.drain.status().notice;
+            Ok(ControlResponse::Status(status))
         }
         ControlRequest::CreateCode { role } => {
             let svc = service.lock().unwrap_or_else(PoisonError::into_inner);

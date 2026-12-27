@@ -4,6 +4,7 @@ mod board_mode;
 mod brief;
 mod context;
 mod control_states;
+mod home_health;
 mod home_recovery;
 mod home_screens;
 mod home_switch;

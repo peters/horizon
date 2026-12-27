@@ -2,6 +2,8 @@
 
 pub(super) mod banners;
 pub(super) mod chip;
+pub(super) mod health;
+mod health_source;
 mod latency;
 pub(super) mod popover;
 pub(super) mod state;
@@ -191,8 +193,12 @@ pub(super) fn sync_state_color(state: SyncVisualState) -> Color32 {
 }
 
 fn scroll_popover_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    scroll_popover_body_with_bottom_reserve(ui, 0.0, contents);
+}
+
+fn scroll_popover_body_with_bottom_reserve(ui: &mut Ui, bottom_reserve: f32, contents: impl FnOnce(&mut Ui)) {
     let mut body = ui.available_rect_before_wrap();
-    body.max.y = (util::viewport_local_rect(ui.ctx()).bottom() - 24.0).max(body.top() + 64.0);
+    body.max.y = (util::viewport_local_rect(ui.ctx()).bottom() - 24.0 - bottom_reserve).max(body.top() + 64.0);
     ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
         egui::ScrollArea::vertical()
             .id_salt("hub_connection_details")
@@ -445,8 +451,13 @@ impl HorizonApp {
             .cursors
             .2
             .is_none_or(|t| now.duration_since(t) >= SUMMARY_POLL);
+        let popover_open = self.sync.flags[3];
         let (l_err, recs, sum_opt) = {
             let Some(sub) = &self.sync.pub_sub.1 else { return false };
+            sub.sync_health_wakes(popover_open, || {
+                let wake_ctx = ctx.clone();
+                std::sync::Arc::new(move || wake_ctx.request_repaint())
+            });
             let s_opt = if due { sub.board_summary() } else { None };
             (sub.last_input_error(), sub.input_records(), s_opt)
         };

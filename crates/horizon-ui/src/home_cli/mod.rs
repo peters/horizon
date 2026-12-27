@@ -22,7 +22,9 @@ use horizon_core::sync::{DEFAULT_HUB_PORT, SyncDeviceRole};
 use horizon_core::{HorizonHome, SessionStore, StartupChooser, StartupDecision, StartupPromptReason};
 
 use self::daemon::{HomeDaemonExit, HomeDaemonOptions, run_home_daemon};
-use self::format::{format_code_output_with_style, format_devices_output_with_pictures, format_home_summary};
+use self::format::{
+    format_code_output_with_style, format_devices_output_with_pictures, format_home_summary, format_status_output,
+};
 use self::ipc::{
     ControlIpcError, ControlRequest, ControlResponse, send_control_request, socket_exists_live_or_present,
 };
@@ -38,6 +40,7 @@ const NO_SERVICE_ENV: &str = "HORIZON_HOME_NO_SERVICE";
 
 pub(crate) const HOME_USAGE: &str = "\
 usage: horizon [--config <path>] home [--no-service] [--port <port>]
+       horizon [--config <path>] home status
        horizon [--config <path>] home code [--view-and-approve]
        horizon [--config <path>] home devices
        horizon [--config <path>] home revoke <device>
@@ -73,6 +76,7 @@ pub(crate) enum HomeCommand {
     Code {
         view_and_approve: bool,
     },
+    Status,
     Devices,
     Revoke {
         target: String,
@@ -91,6 +95,59 @@ impl HomeCommand {
     }
 }
 
+#[derive(Default)]
+struct HomeArgsParse {
+    subcommand: Option<String>,
+    no_service: bool,
+    port: Option<u16>,
+    view_and_approve: bool,
+    tailnet_ips: Vec<IpAddr>,
+    has_tailnet_ip_flag: bool,
+    device_name: Option<String>,
+    dns_name: Option<String>,
+    share_desktop: Option<String>,
+    revoke_target: Option<String>,
+    network_stop: bool,
+    join: JoinParse,
+    restart: RestartParse,
+}
+
+impl HomeArgsParse {
+    fn finish(self) -> Result<HomeCommand, String> {
+        match self.subcommand.as_deref() {
+            None => Ok(HomeCommand::Start {
+                no_service: self.no_service,
+                port: self.port,
+            }),
+            Some("run") => Ok(HomeCommand::Run {
+                port: self.port.unwrap_or(DEFAULT_HUB_PORT),
+                tailnet_ips: self.has_tailnet_ip_flag.then_some(self.tailnet_ips),
+                device_name: self.device_name,
+                dns_name: self.dns_name,
+                share_desktop: self.share_desktop,
+            }),
+            Some("status") => Ok(HomeCommand::Status),
+            Some("code") => Ok(HomeCommand::Code {
+                view_and_approve: self.view_and_approve,
+            }),
+            Some("devices") => Ok(HomeCommand::Devices),
+            Some("revoke") => self
+                .revoke_target
+                .map(|target| HomeCommand::Revoke { target })
+                .ok_or_else(|| "horizon home revoke requires <device>".to_owned()),
+            Some("network") => Ok(HomeCommand::Network(if self.network_stop {
+                NetworkArgs::Stop
+            } else {
+                NetworkArgs::Status
+            })),
+            Some("stop") => Ok(HomeCommand::Stop),
+            Some("restart") => self.restart.finish().map(HomeCommand::Restart),
+            Some("join") => self.join.finish().map(HomeCommand::Join),
+            Some(other) => Err(format!("unknown home subcommand '{other}'")),
+        }
+    }
+}
+
 /// Parses arguments following `horizon home`. Also accepts `--config <path>` / `-c <path>`
 /// after `home` if `config_path` was not already supplied before `home`.
 pub(crate) fn parse_home_args<I>(
@@ -100,107 +157,56 @@ pub(crate) fn parse_home_args<I>(
 where
     I: Iterator<Item = String>,
 {
-    let mut subcommand: Option<String> = None;
-    let mut no_service = false;
-    let mut port: Option<u16> = None;
-    let mut view_and_approve = false;
-    let mut tailnet_ips: Vec<IpAddr> = Vec::new();
-    let mut has_tailnet_ip_flag = false;
-    let mut device_name: Option<String> = None;
-    let mut dns_name: Option<String> = None;
-    let mut share_desktop = None;
-    let mut revoke_target: Option<String> = None;
-    let mut network_stop = false;
-    let mut join = JoinParse::default();
-    let mut restart = RestartParse::default();
-
+    let mut parsed = HomeArgsParse::default();
     while let Some(arg) = args.next() {
+        let sub = parsed.subcommand.as_deref();
         match arg.as_str() {
-            "--help" | "-h" | "help" if subcommand.is_none() => return Ok(HomeCommand::Help),
             "--help" | "-h" => return Ok(HomeCommand::Help),
-            "--config" | "-c" => {
-                let value = next_non_flag_value(args, &arg)?;
-                *config_path = Some(PathBuf::from(value));
+            "help" if sub.is_none() => return Ok(HomeCommand::Help),
+            "--config" | "-c" => *config_path = Some(PathBuf::from(next_non_flag_value(args, &arg)?)),
+            "run" | "status" | "code" | "devices" | "revoke" | "network" | "stop" | "restart" | "join"
+                if sub.is_none() =>
+            {
+                parsed.subcommand = Some(arg);
             }
-            "run" | "code" | "devices" | "revoke" | "network" | "stop" | "restart" | "join" if subcommand.is_none() => {
-                subcommand = Some(arg);
-            }
-            "stop" if subcommand.as_deref() == Some("network") && !network_stop => {
-                network_stop = true;
-            }
-            "--no-service" if subcommand.is_none() => {
-                no_service = true;
-            }
-            "--port" if subcommand.is_none() || subcommand.as_deref() == Some("run") => {
+            "stop" if sub == Some("network") && !parsed.network_stop => parsed.network_stop = true,
+            "--no-service" if sub.is_none() => parsed.no_service = true,
+            "--port" if sub.is_none() || sub == Some("run") => {
                 let raw = next_non_flag_value(args, "--port")?;
-                let parsed: u16 = raw.parse().map_err(|_| format!("invalid --port '{raw}'"))?;
-                port = Some(parsed);
+                parsed.port = Some(raw.parse().map_err(|_| format!("invalid --port '{raw}'"))?);
             }
-            "--share-desktop" if subcommand.as_deref() == Some("run") && !no_service => {
-                let output = next_non_flag_value(args, "--share-desktop")?;
-                desktop::parse_output(&mut share_desktop, output)?;
+            "--share-desktop" if sub == Some("run") && !parsed.no_service => {
+                desktop::parse_output(&mut parsed.share_desktop, next_non_flag_value(args, "--share-desktop")?)?;
             }
-            "--tailnet-ip" if subcommand.as_deref() == Some("run") => {
+            "--tailnet-ip" if sub == Some("run") => {
                 let raw = next_non_flag_value(args, "--tailnet-ip")?;
-                let ip: IpAddr = raw.parse().map_err(|_| format!("invalid --tailnet-ip '{raw}'"))?;
-                has_tailnet_ip_flag = true;
-                tailnet_ips.push(ip);
+                parsed
+                    .tailnet_ips
+                    .push(raw.parse().map_err(|_| format!("invalid --tailnet-ip '{raw}'"))?);
+                parsed.has_tailnet_ip_flag = true;
             }
-            "--device-name" if subcommand.as_deref() == Some("run") => {
-                device_name = Some(next_non_flag_value(args, "--device-name")?);
+            "--device-name" if sub == Some("run") => {
+                parsed.device_name = Some(next_non_flag_value(args, "--device-name")?);
             }
-            "--dns-name" if subcommand.as_deref() == Some("run") => {
-                dns_name = Some(next_non_flag_value(args, "--dns-name")?);
+            "--dns-name" if sub == Some("run") => parsed.dns_name = Some(next_non_flag_value(args, "--dns-name")?),
+            "--view-and-approve" if sub == Some("code") => parsed.view_and_approve = true,
+            "--drain" | "--reason" | "--cancel" | "--status" if sub == Some("restart") => {
+                parsed.restart.flag(&arg, args)?;
             }
-            "--view-and-approve" if subcommand.as_deref() == Some("code") => {
-                view_and_approve = true;
+            "--home" | "--code" | "--name" | "--replace" if sub == Some("join") => parsed.join.flag(&arg, args)?,
+            val if sub == Some("join") && !val.starts_with('-') && parsed.join.link.is_none() => {
+                parsed.join.link = Some(PairingSecret::new(val.to_owned()));
             }
-            "--drain" | "--reason" | "--cancel" | "--status" if subcommand.as_deref() == Some("restart") => {
-                restart.flag(&arg, args)?;
-            }
-            "--home" | "--code" | "--name" | "--replace" if subcommand.as_deref() == Some("join") => {
-                join.flag(&arg, args)?;
-            }
-            value if subcommand.as_deref() == Some("join") && !value.starts_with('-') && join.link.is_none() => {
-                join.link = Some(PairingSecret::new(value.to_owned()));
-            }
-            value if subcommand.as_deref() == Some("revoke") && !value.starts_with('-') && revoke_target.is_none() => {
-                if value.trim().is_empty() {
+            val if sub == Some("revoke") && !val.starts_with('-') && parsed.revoke_target.is_none() => {
+                if val.trim().is_empty() {
                     return Err("horizon home revoke requires a non-empty <device>".into());
                 }
-                revoke_target = Some(value.to_owned());
+                parsed.revoke_target = Some(val.to_owned());
             }
-            other => {
-                return Err(format!("unexpected argument '{other}' for 'horizon home'"));
-            }
+            other => return Err(format!("unexpected argument '{other}' for 'horizon home'")),
         }
     }
-
-    match subcommand.as_deref() {
-        None => Ok(HomeCommand::Start { no_service, port }),
-        Some("run") => Ok(HomeCommand::Run {
-            port: port.unwrap_or(DEFAULT_HUB_PORT),
-            tailnet_ips: has_tailnet_ip_flag.then_some(tailnet_ips),
-            device_name,
-            dns_name,
-            share_desktop,
-        }),
-        Some("code") => Ok(HomeCommand::Code { view_and_approve }),
-        Some("devices") => Ok(HomeCommand::Devices),
-        Some("revoke") => {
-            let target = revoke_target.ok_or_else(|| "horizon home revoke requires <device>".to_owned())?;
-            Ok(HomeCommand::Revoke { target })
-        }
-        Some("network") => Ok(HomeCommand::Network(if network_stop {
-            NetworkArgs::Stop
-        } else {
-            NetworkArgs::Status
-        })),
-        Some("stop") => Ok(HomeCommand::Stop),
-        Some("restart") => restart.finish().map(HomeCommand::Restart),
-        Some("join") => join.finish().map(HomeCommand::Join),
-        Some(other) => Err(format!("unknown home subcommand '{other}'")),
-    }
+    parsed.finish()
 }
 
 fn next_non_flag_value<I: Iterator<Item = String>>(args: &mut I, flag: &str) -> Result<String, String> {
@@ -236,6 +242,7 @@ pub(crate) fn run_home_command(command: &HomeCommand, horizon_home: &HorizonHome
                 ready_tx: None,
             },
         ),
+        HomeCommand::Status => execute_status(horizon_home),
         HomeCommand::Code { view_and_approve } => execute_code(horizon_home, *view_and_approve),
         HomeCommand::Devices => execute_devices(horizon_home),
         HomeCommand::Revoke { target } => execute_revoke(horizon_home, target),
@@ -341,6 +348,17 @@ fn restart_program() -> PathBuf {
         return PathBuf::from(path);
     }
     program
+}
+
+fn execute_status(horizon_home: &HorizonHome) -> Result<(), String> {
+    match send_control_request(horizon_home, &ControlRequest::Status) {
+        Ok(ControlResponse::Status(status)) => {
+            print!("{}", format_status_output(&status));
+            Ok(())
+        }
+        Ok(_) => Err("unexpected control response for 'horizon home status'".into()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 fn execute_code(horizon_home: &HorizonHome, view_and_approve: bool) -> Result<(), String> {

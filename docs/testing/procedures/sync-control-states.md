@@ -20,8 +20,10 @@ status banners. It covers requirement `SYNC-50` and `SYNC-85` of
 
 ## 2. Applicability
 
-- Candidate: a build that includes `crates/horizon-ui/src/app/sync/ui/state.rs`
-  and `crates/horizon-ui/src/app/sync/ui/banners.rs`.
+- Candidate: a build that includes `crates/horizon-ui/src/app/sync/ui/state.rs`,
+  `crates/horizon-ui/src/app/sync/ui/chip.rs`,
+  `crates/horizon-ui/src/app/sync/ui/health.rs`, and
+  `crates/horizon-ui/src/app/sync/ui/banners.rs`.
 - Platforms: Linux desktop or `Xvfb` with `openbox` and `xdotool`; macOS for
   unit and local desktop checks.
 - This procedure does not test: guided setup screens `H1`–`H3`, `A1`, `A3`, or
@@ -164,8 +166,10 @@ status banners. It covers requirement `SYNC-50` and `SYNC-85` of
 
 2. Connect two away devices to the home.
 
-   Result: The toolbar control shows `Home · 2` with a green dot. When you open
-   the popover, the header pill shows `Home · 2 online`.
+   Result: While home health is `Healthy`, the toolbar control shows `Home` and
+   `2 devices` with a green dot, and shows the warning or alert health badge
+   instead when home health is `Busy` or `Overloaded`. When you open the
+   popover, the header pill shows `Home · 2 online`.
 
 ### 6.8 CTRL-08 — Mirror workspace layout presets
 

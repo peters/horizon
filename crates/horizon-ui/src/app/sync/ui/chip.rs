@@ -2,7 +2,7 @@
 //! state of the connection behind it.
 
 use egui::{Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
-use horizon_core::sync::HubLatencyEvent;
+use horizon_core::sync::{HomeHealth, HomeHealthLevel, HubLatencyEvent, evaluate_home_health};
 
 use super::latency::{latency_label, paint_reading};
 use super::state::SyncControlState;
@@ -81,6 +81,8 @@ pub(in crate::app::sync) struct SyncChipInput<'a> {
     pub latency: Option<HubLatencyEvent>,
     /// The status of a pending planned restart of the home, such as `Restarts in 3 min`.
     pub restart: Option<&'a str>,
+    /// Live host resource health of the home, when online.
+    pub health: Option<HomeHealth>,
 }
 
 #[must_use]
@@ -123,7 +125,7 @@ pub(in crate::app::sync) fn sync_chip(input: SyncChipInput<'_>) -> SyncChip {
         SyncControlState::Home { online_devices } => SyncChip {
             glyph: ChipGlyph::House,
             title: "Home".into(),
-            status: match online_devices {
+            status: strained_health_status(input.health).or_else(|| match online_devices {
                 0 => None,
                 1 => status(ChipMark::Dot(SyncVisualState::Online), "1 device", ChipTone::Soft),
                 count => status(
@@ -131,7 +133,7 @@ pub(in crate::app::sync) fn sync_chip(input: SyncChipInput<'_>) -> SyncChip {
                     &format!("{count} devices"),
                     ChipTone::Soft,
                 ),
-            },
+            }),
             chevron: true,
         },
         SyncControlState::ConnectedHome { home_name } if input.local_board => SyncChip {
@@ -144,7 +146,7 @@ pub(in crate::app::sync) fn sync_chip(input: SyncChipInput<'_>) -> SyncChip {
             glyph: ChipGlyph::Server,
             title: home_name.clone(),
             status: Some(input.restart.map_or_else(
-                || connected_status(input.latency),
+                || connected_away_status(input.latency, input.health),
                 |text| ChipStatus {
                     mark: ChipMark::Dot(SyncVisualState::Connecting),
                     text: text.to_owned(),
@@ -186,6 +188,30 @@ pub(in crate::app::sync) fn sync_chip(input: SyncChipInput<'_>) -> SyncChip {
             chevron: true,
         },
     }
+}
+
+fn strained_health_status(health: Option<HomeHealth>) -> Option<ChipStatus> {
+    let eval = evaluate_home_health(&health?);
+    match eval.level {
+        HomeHealthLevel::Healthy => None,
+        HomeHealthLevel::Busy => Some(ChipStatus {
+            mark: ChipMark::Dot(SyncVisualState::Connecting),
+            text: eval.badge.to_owned(),
+            tone: ChipTone::Warn,
+        }),
+        HomeHealthLevel::Overloaded => Some(ChipStatus {
+            mark: ChipMark::Alert,
+            text: eval.badge.to_owned(),
+            tone: ChipTone::Error,
+        }),
+    }
+}
+
+fn connected_away_status(latency: Option<HubLatencyEvent>, health: Option<HomeHealth>) -> ChipStatus {
+    if matches!(latency, Some(HubLatencyEvent::Missed | HubLatencyEvent::Disconnected)) {
+        return connected_status(latency);
+    }
+    strained_health_status(health).unwrap_or_else(|| connected_status(latency))
 }
 
 fn connected_status(latency: Option<HubLatencyEvent>) -> ChipStatus {
@@ -407,6 +433,7 @@ mod tests {
             active_home_name: Some("cloud-node"),
             latency,
             restart: None,
+            health: None,
         })
     }
 
@@ -425,6 +452,7 @@ mod tests {
             active_home_name: Some("cloud-node"),
             latency: Some(HubLatencyEvent::Reply(Duration::from_millis(12))),
             restart: Some("Restarts in 3 min"),
+            health: None,
         };
         let home = sync_chip(input(false));
         assert_eq!(home.title, "cloud-node");
@@ -494,6 +522,7 @@ mod tests {
             active_home_name: None,
             latency: None,
             restart: None,
+            health: None,
         });
         assert_eq!(first_pairing.title, "Sync");
 
@@ -554,6 +583,7 @@ mod tests {
             active_home_name: None,
             latency: None,
             restart: None,
+            health: None,
         });
         assert_eq!((unnamed.glyph, unnamed.title.as_str()), (ChipGlyph::Sync, "Sync"));
         assert_eq!(chip(&SyncControlState::RemovedDevice, false, None).title, "Sync");
@@ -572,5 +602,114 @@ mod tests {
 
         assert!(home > setup);
         assert!(devices > home);
+    }
+
+    fn sample_chip_health(cpu_percent: u32, disk_avail_gib: u64) -> HomeHealth {
+        use horizon_core::sync::GIB_BYTES;
+        HomeHealth {
+            cpu_percent,
+            cpu_cores: 8,
+            load_avg_1m_x100: 120,
+            memory_used_bytes: 8 * GIB_BYTES,
+            memory_total_bytes: 32 * GIB_BYTES,
+            disk_avail_bytes: disk_avail_gib * GIB_BYTES,
+            disk_total_bytes: 256 * GIB_BYTES,
+            uptime_secs: 3_600,
+            sampled_at_ms: 1_700_000_000_000,
+        }
+    }
+
+    #[test]
+    fn healthy_home_health_stays_calm_on_home_and_away_chips() {
+        let calm = sample_chip_health(20, 100);
+        let home_state = SyncControlState::Home { online_devices: 2 };
+        let away_state = connected();
+        let reply = Some(HubLatencyEvent::Reply(Duration::from_millis(18)));
+
+        let calm_home = sync_chip(SyncChipInput {
+            state: &home_state,
+            local_board: false,
+            active_home_name: None,
+            latency: None,
+            restart: None,
+            health: Some(calm),
+        });
+        assert_eq!(
+            calm_home.status,
+            Some(ChipStatus {
+                mark: ChipMark::Dot(SyncVisualState::Online),
+                text: "2 devices".into(),
+                tone: ChipTone::Soft,
+            })
+        );
+        let calm_away = sync_chip(SyncChipInput {
+            state: &away_state,
+            local_board: false,
+            active_home_name: Some("cloud-node"),
+            latency: reply,
+            restart: None,
+            health: Some(calm),
+        });
+        assert_eq!(calm_away.status.expect("status").text, "18 ms");
+    }
+
+    #[test]
+    fn strained_home_health_surfaces_warning_and_yields_to_restart_or_missed_ping() {
+        let home_state = SyncControlState::Home { online_devices: 2 };
+        let away_state = connected();
+        let reply = Some(HubLatencyEvent::Reply(Duration::from_millis(18)));
+        let busy = sample_chip_health(85, 100);
+        let disk_full = sample_chip_health(20, 3);
+
+        let busy_home = sync_chip(SyncChipInput {
+            state: &home_state,
+            local_board: false,
+            active_home_name: None,
+            latency: None,
+            restart: None,
+            health: Some(busy),
+        });
+        assert_eq!(
+            busy_home.status,
+            Some(ChipStatus {
+                mark: ChipMark::Dot(SyncVisualState::Connecting),
+                text: "High load".into(),
+                tone: ChipTone::Warn,
+            })
+        );
+        let crit_away = sync_chip(SyncChipInput {
+            state: &away_state,
+            local_board: false,
+            active_home_name: Some("cloud-node"),
+            latency: reply,
+            restart: None,
+            health: Some(disk_full),
+        });
+        assert_eq!(
+            crit_away.status,
+            Some(ChipStatus {
+                mark: ChipMark::Alert,
+                text: "Disk full".into(),
+                tone: ChipTone::Error,
+            })
+        );
+        let restart_wins = sync_chip(SyncChipInput {
+            state: &away_state,
+            local_board: false,
+            active_home_name: Some("cloud-node"),
+            latency: reply,
+            restart: Some("Restarts in 2 min"),
+            health: Some(disk_full),
+        });
+        assert_eq!(restart_wins.status.expect("status").text, "Restarts in 2 min");
+        let missed_wins = sync_chip(SyncChipInput {
+            state: &away_state,
+            local_board: false,
+            active_home_name: Some("cloud-node"),
+            latency: Some(HubLatencyEvent::Missed),
+            restart: None,
+            health: Some(busy),
+        });
+        assert_eq!(missed_wins.status.expect("status").mark, ChipMark::Missed);
     }
 }

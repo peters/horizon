@@ -18,7 +18,7 @@ use crate::app::HorizonApp;
 use crate::app::sync::SyncController;
 use crate::app::sync::away_ctrl::now_unix_ms;
 use crate::app::sync::board_mode::BoardViewMode;
-use crate::app::sync::ui::{SyncVisualState, latency, scroll_popover_body};
+use crate::app::sync::ui::{SyncVisualState, health, latency, scroll_popover_body};
 use crate::terminal_widget::PredictiveEchoFrame;
 use crate::theme;
 
@@ -190,6 +190,10 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
             }
             if let Some(act) = &active_snap {
                 if let Some(sub) = &app.sync.pub_sub.1 {
+                    if let Some(home_health) = app.away_active_home_health().filter(|_| act.online && !act.busy) {
+                        paint_thin_divider(ui);
+                        health::show_section(ui, &home_health);
+                    }
                     paint_thin_divider(ui);
                     latency::show_compact(ui, &sub.hub_latency(), &sub.input_latency(), &act.home.name);
                 }

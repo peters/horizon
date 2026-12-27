@@ -4,10 +4,12 @@ use std::fmt::Write as _;
 use std::net::{IpAddr, SocketAddr};
 
 use horizon_core::current_unix_millis;
+use horizon_core::restart_drain::{RestartNotice, when_text};
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, HomeBrowserPicture, HomeDevicePicture, HomePairedDevice, HomePairingCode, HomePanelPicture,
-    HomeTailscaleStatus, MAX_LABEL_CHARS, PairingLink, PairingQrMatrix, SyncDeviceRole, SyncHomeService,
-    format_pairing_link, sanitize_label,
+    DEFAULT_HUB_PORT, HomeBrowserPicture, HomeDevicePicture, HomeHealth, HomePairedDevice, HomePairingCode,
+    HomePanelPicture, HomeTailscaleStatus, MAX_LABEL_CHARS, PairingLink, PairingQrMatrix, SyncDeviceRole,
+    SyncHomeService, evaluate_home_health, format_bytes_human, format_load_avg, format_pairing_link,
+    format_uptime_short, sanitize_label,
 };
 
 /// Snapshot of a running home service used to render `H4` CLI summaries and pairing links.
@@ -16,12 +18,15 @@ pub(crate) struct HomeStatusView {
     pub home_name: String,
     pub node_id: String,
     pub listen_port: u16,
+    pub listen_addrs: Vec<SocketAddr>,
     pub tailscale_online: bool,
     pub tailscale_status: HomeTailscaleStatus,
     pub tailnet_reachable: bool,
     pub dns_name: Option<String>,
     pub tailnet_ips: Vec<IpAddr>,
     pub devices: Vec<HomePairedDevice>,
+    pub pending_restart: Option<RestartNotice>,
+    pub health: Option<HomeHealth>,
     pub now_ms: u64,
 }
 
@@ -40,12 +45,15 @@ impl HomeStatusView {
             home_name,
             node_id: service.node_id().to_owned(),
             listen_port,
+            listen_addrs: tailnet.listen_addrs.clone(),
             tailscale_online: tailnet.tailscale_online,
             tailscale_status: tailnet.tailscale_status.clone(),
             tailnet_reachable: service.tailnet_reachable(),
             dns_name: tailnet.dns_name.clone(),
             tailnet_ips: tailnet.tailnet_ips.clone(),
             devices,
+            pending_restart: None,
+            health: service.home_health(),
             now_ms,
         })
     }
@@ -155,6 +163,138 @@ pub(crate) fn format_home_summary(
     let _ = writeln!(out, "  Remove    horizon home revoke <device>");
     let _ = writeln!(out, "  Stop      horizon home stop");
     Ok(out)
+}
+
+/// Formats the read-only output of `horizon home status` without issuing a pairing code.
+#[must_use]
+pub(crate) fn format_status_output(status: &HomeStatusView) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "Horizon home is running on {}.", status.home_name);
+    out.push('\n');
+
+    let listen = format_status_listen_addrs(status);
+    let _ = writeln!(out, "  Listen: {listen}");
+    let _ = writeln!(out, "  Tailscale: {}", format_status_tailscale(status));
+    let online_count = status.devices.iter().filter(|device| device.online).count();
+    let _ = writeln!(
+        out,
+        "  Devices: {} paired · {online_count} online",
+        status.devices.len()
+    );
+    if let Some(notice) = &status.pending_restart {
+        let remaining = notice.remaining(status.now_ms);
+        let when = if remaining.is_zero() {
+            String::from("now")
+        } else {
+            when_text(remaining)
+        };
+        match notice.reason.as_deref() {
+            Some(reason) if !reason.trim().is_empty() => {
+                let _ = writeln!(out, "  Restart: {when} ({})", reason.trim());
+            }
+            _ => {
+                let _ = writeln!(out, "  Restart: {when}");
+            }
+        }
+    }
+
+    out.push('\n');
+    if let Some(health) = &status.health {
+        let eval = evaluate_home_health(health);
+        if health.uptime_secs != 0 {
+            let _ = writeln!(
+                out,
+                "  Health: {} (up {})",
+                eval.badge,
+                format_uptime_short(health.uptime_secs)
+            );
+        } else {
+            let _ = writeln!(out, "  Health: {}", eval.badge);
+        }
+
+        let load = format_load_avg(health.load_avg_1m_x100);
+        let cpu_detail = match health.cpu_cores {
+            0 => format!("load {load}"),
+            1 => format!("load {load}, 1 core"),
+            cores => format!("load {load}, {cores} cores"),
+        };
+        let _ = writeln!(out, "  CPU: {}% ({cpu_detail})", eval.cpu_percent);
+
+        if let Some(mem_pct) = eval.memory_percent {
+            let used = health.memory_used_bytes.min(health.memory_total_bytes);
+            let _ = writeln!(
+                out,
+                "  Memory: {} / {} ({mem_pct}%)",
+                format_bytes_human(used),
+                format_bytes_human(health.memory_total_bytes)
+            );
+        } else {
+            let _ = writeln!(out, "  Memory: unavailable");
+        }
+
+        if let Some(disk_used_pct) = eval.disk_used_percent {
+            let avail = health.disk_avail_bytes.min(health.disk_total_bytes);
+            let _ = writeln!(
+                out,
+                "  Disk: {} free of {} ({disk_used_pct}% used)",
+                format_bytes_human(avail),
+                format_bytes_human(health.disk_total_bytes)
+            );
+        } else {
+            let _ = writeln!(out, "  Disk: unavailable");
+        }
+    } else {
+        let _ = writeln!(out, "  Health: unavailable");
+    }
+    out
+}
+
+fn format_status_listen_addrs(status: &HomeStatusView) -> String {
+    if !status.listen_addrs.is_empty() {
+        return status
+            .listen_addrs
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    let port = if status.listen_port == 0 {
+        DEFAULT_HUB_PORT
+    } else {
+        status.listen_port
+    };
+    let mut derived = vec![SocketAddr::new(IpAddr::from([127, 0, 0, 1]), port).to_string()];
+    if status.tailnet_reachable {
+        for ip in &status.tailnet_ips {
+            let addr = SocketAddr::new(*ip, port).to_string();
+            if !derived.contains(&addr) {
+                derived.push(addr);
+            }
+        }
+    }
+    derived.join(", ")
+}
+
+fn format_status_tailscale(status: &HomeStatusView) -> String {
+    if status.tailnet_reachable {
+        let host = status
+            .dns_name
+            .as_deref()
+            .map(|d| d.trim().trim_end_matches('.'))
+            .filter(|d| !d.is_empty())
+            .map(str::to_owned)
+            .or_else(|| status.tailnet_ips.first().map(ToString::to_string));
+        return match host {
+            Some(h) => format!("online ({h})"),
+            None => String::from("online"),
+        };
+    }
+    match &status.tailscale_status {
+        HomeTailscaleStatus::Ready | HomeTailscaleStatus::LoopbackOnly => String::from("loopback only"),
+        HomeTailscaleStatus::Missing => String::from("not installed"),
+        HomeTailscaleStatus::Stopped => String::from("stopped"),
+        HomeTailscaleStatus::SignedOut { .. } => String::from("signed out"),
+    }
 }
 
 fn write_summary_devices(out: &mut String, devices: &[HomePairedDevice], now_ms: u64) {

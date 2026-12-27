@@ -10,6 +10,7 @@ use horizon_core::sync::{HubLatencyEvent, LinkMeasurements, ProfileName, Simulat
 #[cfg(test)]
 use super::SyncStatusInput;
 use super::chip::{ChipGlyph, ChipTone, SyncChip, SyncChipInput, sync_chip};
+use super::health;
 use super::state::{
     MAX_TOOLBAR_SYNC_WIDTH, MIN_TOOLBAR_SYNC_WIDTH, SyncControlState, TOOLBAR_SYNC_CHROME_PAD,
     toolbar_sync_width_for_text,
@@ -298,12 +299,14 @@ impl HorizonApp {
             active_home_name: self.template_config.sync.active_home().map(|home| home.name.as_str()),
             latency: self.sync_toolbar_latency(state),
             restart: restart.as_deref(),
+            health: self.active_toolbar_home_health(state),
         })
     }
 
     pub(in crate::app) fn render_toolbar_sync_item(&mut self, ui: &mut Ui, rect: Rect) {
         let (control_state, _) = self.sync_control_state();
         let state = control_state.visual_state();
+        let active_health = self.active_toolbar_home_health(&control_state);
         let chip = self.sync_toolbar_chip(&control_state);
         ui.ctx()
             .data_mut(|data| data.insert_temp(chip_anchor_id(), rect.right()));
@@ -313,16 +316,33 @@ impl HorizonApp {
 
         let resp = ui.interact(rect, Id::unique("toolbar_sync_btn"), Sense::click());
         let mut response = resp.on_hover_cursor(CursorIcon::PointingHand);
-        if state == SyncVisualState::Error {
-            response = response.on_hover_text(control_state.popover_text());
-        } else if chip.chevron {
-            response = response.on_hover_text("Choose the board for this window, and see the state of Device Sync.");
+        if response.hovered() {
+            if state == SyncVisualState::Error {
+                response = response.on_hover_text(control_state.popover_text());
+            } else if chip.chevron {
+                let base = "Choose the board for this window, and see the state of Device Sync.";
+                if let Some(h) = active_health {
+                    response = response.on_hover_text(format!("{base}\n{}", health::toolbar_health_tooltip(&h)));
+                } else {
+                    response = response.on_hover_text(base);
+                }
+            }
         }
         response.widget_info(|| {
             let mut spoken = format!("Device Sync: {}", control_state.toolbar_label());
-            if let Some(status) = chip.status.as_ref().filter(|s| s.tone == ChipTone::Reading) {
-                spoken.push_str(", hub latency ");
-                spoken.push_str(&status.text);
+            if let Some(status) = chip.status.as_ref() {
+                if status.tone == ChipTone::Reading {
+                    spoken.push_str(", hub latency ");
+                    spoken.push_str(&status.text);
+                } else if matches!(status.tone, ChipTone::Warn | ChipTone::Error)
+                    && matches!(
+                        control_state,
+                        SyncControlState::Home { .. } | SyncControlState::ConnectedHome { .. }
+                    )
+                {
+                    spoken.push_str(", ");
+                    spoken.push_str(&status.text);
+                }
             }
             if chip.glyph == ChipGlyph::Laptop {
                 spoken.push_str(", this window shows the Local board");

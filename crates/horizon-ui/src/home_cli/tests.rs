@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 
 use super::format::{
     HomeStatusView, RevokeResolveError, format_code_output, format_code_output_with_style, format_devices_output,
-    format_home_summary, resolve_revoke_target,
+    format_home_summary, format_status_output, resolve_revoke_target,
 };
 use super::ipc::{
     CONTROL_SOCKET_NAME, CONTROL_SUBDIR, ControlIpcError, ControlRequest, ControlResponse, ControlServer,
@@ -77,6 +77,7 @@ fn parse_home_args_accepts_subcommands_and_rejects_malformed_inputs() {
         parse_home(&["code", "--view-and-approve"]),
         Ok((HomeCommand::Code { view_and_approve: true }, None))
     );
+    assert_eq!(parse_home(&["status"]), Ok((HomeCommand::Status, None)));
     assert_eq!(parse_home(&["devices"]), Ok((HomeCommand::Devices, None)));
     assert_eq!(
         parse_home(&["revoke", "Work Laptop"]),
@@ -116,6 +117,8 @@ fn parse_home_args_accepts_subcommands_and_rejects_malformed_inputs() {
     for bad in [
         &["unknown"][..],
         &["code", "--bogus"],
+        &["status", "extra"],
+        &["status", "--view-and-approve"],
         &["devices", "extra"],
         &["revoke"],
         &["revoke", "   "],
@@ -183,12 +186,15 @@ fn h4_summary_code_devices_and_revoke_matching_follow_spec() {
         home_name: "cloud-node".into(),
         node_id: "cloud-node".into(),
         listen_port: DEFAULT_HUB_PORT,
+        listen_addrs: Vec::new(),
         tailscale_online: true,
         tailscale_status: HomeTailscaleStatus::Ready,
         tailnet_reachable: true,
         dns_name: Some("cloud-node.example.ts.net".into()),
         tailnet_ips: vec!["100.64.0.42".parse().expect("ip")],
         devices: Vec::new(),
+        pending_restart: None,
+        health: None,
         now_ms: 1_000_000,
     };
     let code = HomePairingCode {
@@ -286,12 +292,15 @@ fn h4_code_output_appends_plain_and_ansi_qr_blocks_after_link() {
         home_name: "home.example".into(),
         node_id: "home-example".into(),
         listen_port: 9443,
+        listen_addrs: Vec::new(),
         tailscale_online: false,
         tailscale_status: HomeTailscaleStatus::Stopped,
         tailnet_reachable: false,
         dns_name: Some("home.example".into()),
         tailnet_ips: Vec::new(),
         devices: Vec::new(),
+        pending_restart: None,
+        health: None,
         now_ms: 1_000_000,
     };
     let va_code = HomePairingCode {
@@ -643,4 +652,137 @@ fn a_stopped_home_ends_the_agent_programs_that_it_kept() {
         matches!(horizon_core::panel_holder::probe(&home, local_id), Ok(None)),
         "the stop ended the holder and its program"
     );
+}
+
+#[test]
+fn home_status_formats_health_and_omits_optional_fields_when_absent() {
+    use horizon_core::restart_drain::RestartNotice;
+    use horizon_core::sync::{GIB_BYTES, HomeHealth};
+
+    let notice = RestartNotice::new(1_000_000, Duration::from_secs(180), Some("deploy")).expect("notice");
+    let status = HomeStatusView {
+        home_name: "cloud-node".into(),
+        node_id: "cloud-node".into(),
+        listen_port: DEFAULT_HUB_PORT,
+        listen_addrs: vec![
+            "127.0.0.1:8787".parse().expect("loopback"),
+            "100.64.0.42:8787".parse().expect("tailnet"),
+        ],
+        tailscale_online: true,
+        tailscale_status: HomeTailscaleStatus::Ready,
+        tailnet_reachable: true,
+        dns_name: Some("cloud-node.example.ts.net.".into()),
+        tailnet_ips: vec!["100.64.0.42".parse().expect("ip")],
+        devices: vec![HomePairedDevice {
+            device_id: "dev-1".into(),
+            display_name: "Laptop".into(),
+            role: SyncDeviceRole::Full,
+            online: true,
+            created_at_ms: 100,
+            last_seen_ms: 1_000_000,
+        }],
+        pending_restart: Some(notice),
+        health: Some(HomeHealth {
+            cpu_percent: 24,
+            cpu_cores: 16,
+            load_avg_1m_x100: 185,
+            memory_used_bytes: 18 * GIB_BYTES + 410 * 1_024 * 1_024,
+            memory_total_bytes: 64 * GIB_BYTES,
+            disk_avail_bytes: 721 * GIB_BYTES,
+            disk_total_bytes: 3 * 1_024 * GIB_BYTES,
+            uptime_secs: 14 * 86_400 + 6 * 3_600,
+            sampled_at_ms: 1_000_000,
+        }),
+        now_ms: 1_000_000,
+    };
+
+    let rendered = format_status_output(&status);
+    for expected in [
+        "Horizon home is running on cloud-node.",
+        "  Listen: 127.0.0.1:8787, 100.64.0.42:8787",
+        "  Tailscale: online (cloud-node.example.ts.net)",
+        "  Devices: 1 paired · 1 online",
+        "  Restart: in 3 min (deploy)",
+        "  Health: Healthy (up 14d 6h)",
+        "  CPU: 24% (load 1.85, 16 cores)",
+        "  Memory: 18.4 GiB / 64 GiB (29%)",
+        "  Disk: 721 GiB free of 3 TiB (77% used)",
+    ] {
+        assert!(rendered.contains(expected), "missing {expected:?} in:\n{rendered}");
+    }
+
+    let mut without_health = status;
+    without_health.health = None;
+    without_health.pending_restart = None;
+    let rendered_none = format_status_output(&without_health);
+    assert!(rendered_none.contains("  Health: unavailable"), "{rendered_none}");
+    assert!(!rendered_none.contains("Restart:"), "{rendered_none}");
+}
+
+#[test]
+fn home_status_read_only_ipc_reports_health_and_preserves_active_pairing_code() {
+    use horizon_core::sync::{SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = private_home(&temp);
+    let svc = start_test_home_service(&home);
+    let stop = HeadlessStopHandle::new();
+    let drain = RestartDrain::new();
+    let mut server = ControlServer::bind(&home, Arc::clone(&svc), stop, drain).expect("bind server");
+
+    let issued = match send_control_request(
+        &home,
+        &ControlRequest::CreateCode {
+            role: SyncDeviceRole::Full,
+        },
+    ) {
+        Ok(ControlResponse::CodeCreated { code, .. }) => code,
+        other => panic!("expected CodeCreated, got {other:?}"),
+    };
+
+    // Wait briefly for the publisher thread's initial HomeHealth sample, then call Status multiple times.
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let live_status = loop {
+        match send_control_request(&home, &ControlRequest::Status).expect("status ipc") {
+            ControlResponse::Status(s) if s.health.is_some() => break s,
+            ControlResponse::Status(_) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            ControlResponse::Status(s) => break s,
+            other => panic!("expected Status, got {other:?}"),
+        }
+    };
+    assert!(live_status.health.is_some(), "expected live HomeHealth from Status IPC");
+    assert!(matches!(
+        send_control_request(&home, &ControlRequest::Status),
+        Ok(ControlResponse::Status(_))
+    ));
+
+    // Redeem the previously issued pairing code: it MUST still succeed!
+    let ws_url = svc.lock().expect("lock").loopback_ws_url();
+    let mut sub_cfg = SyncSubscriberConfig::new(
+        &ws_url,
+        SyncSubscriberAuth::pairing_code(issued.code()),
+        temp.path().join("away-after-status.sqlite"),
+        "dev-after-status",
+        "Laptop",
+        SyncDeviceRole::Full,
+    );
+    sub_cfg.poll_interval = Duration::from_millis(15);
+    sub_cfg.reconnect_min = Duration::from_millis(40);
+    sub_cfg.reconnect_max = Duration::from_millis(120);
+    let mut sub = SyncSubscriber::start(sub_cfg).expect("start subscriber");
+    let pair_deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while !sub.is_online() && std::time::Instant::now() < pair_deadline {
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(
+        sub.is_online(),
+        "active pairing code must remain redeemable after `horizon home status`: {:?}",
+        sub.last_error()
+    );
+    assert!(sub.shutdown(Duration::from_secs(1)));
+
+    server.shutdown();
+    svc.lock().expect("lock").stop(Duration::from_secs(1));
 }
