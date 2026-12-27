@@ -71,6 +71,8 @@ pub const WORK_RESTORED_SESSION_ENV: &str = "HORIZON_WORK_RESTORED_SESSION";
 /// because Horizon does not know the number before the shell runs.
 pub const WORK_SESSION_ENV: &str = "HORIZON_WORK_SESSION";
 pub const HOOK_COMMAND: &str = "\"${HORIZON_WORK_EXECUTABLE}\" --agent-work-hook";
+/// Comes after [`HOOK_COMMAND`] in the hook of Claude Code for the end of a session, which has less time than the others.
+pub const SESSION_END_ARGUMENT: &str = "session-end";
 pub const HOOK_SHELL: &str = "bash";
 /// The Pi extension of the work plugin, relative to the plugin folder.
 pub const PI_EXTENSION_FILE: &str = "pi/horizon-work.ts";

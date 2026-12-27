@@ -17,7 +17,7 @@ struct Recording {
 }
 
 const ROWS: u16 = 30;
-const RECORDINGS: [Recording; 5] = [
+const RECORDINGS: [Recording; 7] = [
     Recording {
         name: "a clear that draws the whole screen again",
         cols: 100,
@@ -42,6 +42,16 @@ const RECORDINGS: [Recording; 5] = [
         name: "a clear below an answer that is longer than the screen",
         cols: 100,
         bytes: LONG,
+    },
+    Recording {
+        name: "a clear that waited in the queue of the program",
+        cols: 100,
+        bytes: include_bytes!("recordings/queue-100.pty"),
+    },
+    Recording {
+        name: "a clear that a person stopped while its hook ran",
+        cols: 100,
+        bytes: include_bytes!("recordings/stopped-100.pty"),
     },
 ];
 const LONG: &[u8] = include_bytes!("recordings/long-100.pty");
@@ -165,6 +175,9 @@ fn the_conversation_shows_each_clear_below_the_messages_that_it_cleared() {
         &["note one", "note two", CLEAR, "note three", CLEAR, "note four"],
         &[CLEAR, "note one"],
         &["note one", "note two", "ROWS 320", CLEAR, "note three"],
+        &["note one", "SLOWANSWER note two", CLEAR, "note three"],
+        // This recording ends while the program works on the next `/clear`.
+        &["note one", "note two", CLEAR, "note three", "/clear"],
     ];
     for (recording, wanted) in RECORDINGS.iter().zip(wanted) {
         let shown = conversation(&recording.with_marks());

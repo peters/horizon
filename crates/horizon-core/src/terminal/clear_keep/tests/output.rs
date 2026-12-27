@@ -288,18 +288,79 @@ fn a_replay_keeps_the_marker_of_its_own_program_only() {
 }
 
 #[test]
-fn the_panel_shows_no_title_of_a_marker() {
-    let other = clear_marker("other").expect("the owner is a name");
-    let title = "\x1b]2;A tide pool\x07";
-    let (mut program, mut terminal) = attach(&format!("{title}{}{other}", marker()));
-    terminal.process_events();
-    assert_eq!(terminal.title(), "A tide pool", "after a replay");
+fn a_replay_that_ends_in_an_update_leaves_no_marker_open() {
+    let (mut program, terminal) = attach(&format!("one\x1b[?2026h more{}", marker()));
 
-    program.print(format!("{}{other}{NEW_SCREEN}", marker()));
+    program.print(format!("{TALK}{}{NEW_SCREEN}", marker()));
     wait_for_text(&terminal, "the end");
-    terminal.process_events();
 
-    assert_eq!(terminal.title(), "A tide pool", "after live output");
+    assert_eq!(Grid::of(&terminal).marks(), 1, "the first clear after the replay");
+}
+
+const TITLE: &str = "\x1b]2;A tide pool\x07";
+
+/// The title of `terminal` after the program printed `output` and the row `last`, which it did not print before.
+fn title_after(program: &mut Program, terminal: &mut Terminal, output: &str, last: &str) -> String {
+    program.print(format!("{output}\r\n{last}"));
+    wait_for_text(terminal, last);
+    terminal.process_events();
+    terminal.title().to_owned()
+}
+
+#[test]
+fn the_panel_shows_no_title_of_a_marker() {
+    let update = format!("\x1b[?2026h{}\x1b[?2026l", marker());
+    for marker in [marker(), update] {
+        let (mut program, mut terminal) = attach(&format!("{TITLE}{marker}"));
+        terminal.process_events();
+        assert_eq!(terminal.title(), "A tide pool", "after a replay");
+
+        let title = title_after(&mut program, &mut terminal, &marker, "the end");
+        assert_eq!(title, "A tide pool", "after live output");
+
+        program.end_with(format!("{marker}{marker}"));
+        wait_for_end(&mut terminal);
+        assert_eq!(terminal.title(), "A tide pool", "after the last output");
+    }
+}
+
+#[test]
+fn a_title_with_the_words_of_a_marker_is_a_title() {
+    let own = format!("HORIZON_CLEAR:{OWNER}");
+    // A person can give a conversation this name, and Claude Code puts it into an `OSC 0` title.
+    let cases = [
+        (format!("\x1b]0;{own}\x07"), own.clone()),
+        (format!("\x1b]0;{own} and more\x07"), format!("{own} and more")),
+        (format!("\x1b]2;{own}\x1b\\"), own.clone()),
+        (format!("\x1b]2;~ {own}\x07"), format!("~ {own}")),
+        (
+            clear_marker("other").expect("the owner is a name"),
+            "HORIZON_CLEAR:other".to_owned(),
+        ),
+    ];
+    for (output, wanted) in cases {
+        let (mut program, mut terminal) = attach(&format!("{TITLE}{output}"));
+        terminal.process_events();
+        assert_eq!(terminal.title(), wanted, "after a replay of {output:?}");
+
+        title_after(&mut program, &mut terminal, TITLE, "the other title");
+        let title = title_after(&mut program, &mut terminal, &output, "the end");
+        assert_eq!(title, wanted, "after a live {output:?}");
+        assert_eq!(Grid::of(&terminal).marks(), 0, "{output:?} is no clear");
+    }
+}
+
+#[test]
+fn a_program_of_another_kind_keeps_each_title() {
+    let mut codex = launch_of(OWNER);
+    codex.insert(crate::agent_work::WORK_KIND_ENV.to_owned(), "codex".to_owned());
+    for env in [std::collections::HashMap::new(), codex] {
+        let (mut program, mut terminal) = Program::attach(options(ROWS, COLS, env), TITLE.as_bytes());
+
+        let title = title_after(&mut program, &mut terminal, &marker(), "the end");
+
+        assert_eq!(title, format!("HORIZON_CLEAR:{OWNER}"));
+    }
 }
 
 /// Start `script` in a real PTY, whose kernel translates no byte.

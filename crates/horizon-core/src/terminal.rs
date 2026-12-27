@@ -39,8 +39,8 @@ pub(crate) use self::ansi_export::{
 };
 pub use self::ansi_export::{SyncInputObserver, SyncTerminalHandle};
 pub(crate) use self::clear_keep::ClearMark;
+use self::clear_keep::ClearMarker;
 pub use self::clear_keep::clear_marker;
-use self::clear_keep::{ClearMarker, is_clear_title};
 pub use self::content::ClickableSpan;
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
@@ -197,13 +197,9 @@ impl EventListener for TerminalEventProxy {
         if self.exit_only && !matches!(event, Event::Exit) {
             return;
         }
-        if let Event::Title(title) = &event
-            && is_clear_title(title)
+        if let (Event::Title(title), Some(clear)) = (&event, &self.clear)
+            && clear.takes_title(title)
         {
-            // It names no title for a person.
-            if let Some(clear) = &self.clear {
-                clear.note_title(title);
-            }
             return;
         }
         if matches!(event, Event::Exit | Event::ChildExit(_)) {

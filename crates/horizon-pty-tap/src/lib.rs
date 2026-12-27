@@ -17,4 +17,4 @@ mod stop;
 
 pub use panel::PanelPty;
 pub use socket::HolderClose;
-pub use stop::{OutputMarker, OutputStop};
+pub use stop::{OpenMarkers, OutputMarker, OutputStop};
