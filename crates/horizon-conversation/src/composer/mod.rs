@@ -19,8 +19,8 @@ pub use bytes::{
     TerminalWritePlan, format_attachment_ref, plan_submit_bytes, sanitize_for_paste,
 };
 pub use commands::{
-    SlashCommand, clear_command_for_agent, filter_slash_commands, is_slash_command, model_command_for_agent,
-    slash_commands_for_agent,
+    SlashCommand, clear_command_for_agent, clear_context_effect, filter_slash_commands, is_slash_command,
+    model_command_for_agent, slash_commands_for_agent,
 };
 pub use history::{HistoryStep, PromptHistory};
 

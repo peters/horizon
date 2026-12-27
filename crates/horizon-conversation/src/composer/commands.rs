@@ -13,6 +13,7 @@
 //! - `Codex`:
 //!   - `/model`: `OpenAI` Codex CLI public documentation (`https://developers.openai.com/codex/cli/slash-commands`)
 //!     and `horizon-core::sync::agent_model_switch`.
+//!   - `/clear`: recorded in the real Codex fixtures `codex-0-180-0-clear-menu-*.txt`. Not in the popup list, as above.
 //! - `Agy`:
 //!   - `/plan`: recorded in real Agy fixtures `c18-agy.txt` and `c18-agy-draft.txt`.
 //!   - `/config`: recorded in real Agy fixture `c22-agy-tip-interrupted.txt`.
@@ -160,13 +161,21 @@ pub fn is_slash_command(text: &str) -> bool {
 #[must_use]
 pub const fn clear_command_for_agent(kind: AgentKind) -> Option<&'static str> {
     match kind {
-        AgentKind::Claude => Some("/clear"),
-        AgentKind::Codex
-        | AgentKind::Agy
-        | AgentKind::OpenCode
-        | AgentKind::KiloCode
-        | AgentKind::Pi
-        | AgentKind::Grok => None,
+        AgentKind::Claude | AgentKind::Codex => Some("/clear"),
+        AgentKind::Agy | AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => None,
+    }
+}
+
+/// What a person learns before an agent of `kind` clears its context (CONV-335).
+///
+/// Claude Code tells its hooks about the new conversation, so Horizon can keep the old messages. Codex erases them from
+/// its terminal, and Horizon loses them. `runs_no_hooks`: Horizon knows that its hooks do not run in this panel, so it
+/// cannot promise more for Claude Code than for Codex.
+#[must_use]
+pub const fn clear_context_effect(kind: AgentKind, runs_no_hooks: bool) -> &'static str {
+    match kind {
+        AgentKind::Claude if !runs_no_hooks => "The agent forgets this conversation. You can still read it here.",
+        _ => "The agent forgets this conversation. The messages also disappear here.",
     }
 }
 
@@ -176,9 +185,17 @@ mod tests {
 
     #[test]
     fn only_an_agent_with_a_proved_command_can_clear_its_context() {
-        assert_eq!(clear_command_for_agent(AgentKind::Claude), Some("/clear"));
+        for kind in [AgentKind::Claude, AgentKind::Codex] {
+            assert_eq!(clear_command_for_agent(kind), Some("/clear"), "{kind:?}");
+            let offered = slash_commands_for_agent(kind)
+                .iter()
+                .any(|command| command.name == "/clear");
+            assert!(
+                !offered,
+                "{kind:?}: the popup list asks nothing before it runs a command"
+            );
+        }
         for kind in [
-            AgentKind::Codex,
             AgentKind::Agy,
             AgentKind::OpenCode,
             AgentKind::KiloCode,
@@ -187,6 +204,16 @@ mod tests {
         ] {
             assert_eq!(clear_command_for_agent(kind), None, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn clear_context_promises_the_old_messages_only_when_the_hooks_of_claude_can_run() {
+        let stays = "The agent forgets this conversation. You can still read it here.";
+        let gone = "The agent forgets this conversation. The messages also disappear here.";
+        assert_eq!(clear_context_effect(AgentKind::Claude, false), stays);
+        assert_eq!(clear_context_effect(AgentKind::Claude, true), gone);
+        assert_eq!(clear_context_effect(AgentKind::Codex, false), gone);
+        assert_eq!(clear_context_effect(AgentKind::Codex, true), gone);
     }
 
     #[test]

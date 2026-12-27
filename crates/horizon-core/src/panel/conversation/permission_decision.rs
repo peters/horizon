@@ -73,7 +73,7 @@ impl LiveAgentScreen {
         let snapshot = terminal.extract_conversation_snapshot(&mut ConversationScrollTracker::default());
         let is_alternate_screen = snapshot.is_alternate_screen();
         let (document, field, field_is_free, command_menu, is_above) = if is_alternate_screen {
-            (None, AgentInputField::Unavailable, false, CommandMenu::Unknown, false)
+            (None, AgentInputField::Unavailable, false, CommandMenu::default(), false)
         } else {
             let extracted = snapshot.into_terminal_lines_with_hrows();
             let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
