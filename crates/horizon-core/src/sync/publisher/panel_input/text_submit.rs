@@ -12,12 +12,14 @@
 //! - the same program still runs in the same terminal;
 //! - nobody else wrote to the terminal since.
 //!
-//! When one of these is not known, no Enter goes out and the result says that the text stands in the field.
+//! When one of these is not known, no Enter goes out and the result says that the text stands in the field. The home
+//! leaves that text there, because the person reads it again and can send it.
 //!
 //! Some messages cannot give this proof, for example a long line that the agent folds into a placeholder without a count.
 //! For these the home types nothing and answers [`InputOutcome::SubmitUnavailable`], and the device sends two inputs.
 //! The one command with a proof is the one that clears the context of the agent (CONV-335). Its Enter goes out only while
-//! the agent waits, because a busy agent can keep the command for later.
+//! the agent waits, because a busy agent can keep the command for later. In a field, this command would join the next
+//! message, so the home removes it when it writes no Enter ([`TakeBack`]).
 //! Some panels never give it. Each question costs the device the wait for an answer, so
 //! [`InputOutcome::SubmitUnsupported`] tells it not to ask again for this panel.
 
@@ -32,6 +34,7 @@ use horizon_sync_protocol::{ClientInput, ClientInputPayload, InputOutcome, effec
 
 use super::delayed_enter::{DelayedEnter, LIST_FULL_DETAIL, Look};
 use super::{HeldPanelInputs, PanelInputEvaluation, message_guard, placeholder};
+use crate::panel::conversation::take_back::{TakeBack, TakeBackLook};
 use crate::sync::SyncPanelRegistration;
 use crate::sync::conversation::agent_kind_from_sync_panel;
 use crate::{PanelAgentState, SYNC_PROMPT_LABEL_INPUT, SyncTerminalHandle, field_text_matches_sent};
@@ -65,6 +68,8 @@ const AGENT_ENDED: &str = "the agent ended before the Enter";
 const SOMEBODY_TYPED: &str = "somebody typed in this terminal before the Enter; the text stands in the input field";
 const PROMPT_OPENED: &str = "a prompt opened before the Enter; the text stands in the input field";
 const NOT_SHOWN: &str = "the input field did not show exactly this text in time; it stands there without its Enter";
+const COMMAND_REMOVED: &str = "the input field did not show only the command in time, so the home removed it";
+const COMMAND_LEFT: &str = "the input field did not show only the command in time; the command can still stand there";
 
 /// A message whose text went out, with everything that must still be true for its Enter.
 pub(super) struct TypedMessage {
@@ -79,6 +84,8 @@ pub(super) struct TypedMessage {
     prompt_id: Option<String>,
     /// The text is the command that clears the context, so its Enter waits for an idle agent.
     clears_context: bool,
+    /// The command gets no Enter and goes out of the field again.
+    take_back: Option<TakeBack>,
     /// The questions of Codex waited beside its input field when the text went out.
     questions_waited: bool,
     not_before: Instant,
@@ -190,7 +197,8 @@ fn start(
         return Err(Untyped::unavailable(NO_PROOF_SCREEN));
     }
     let key = (input.target_panel_id.clone(), input.device_id.clone());
-    if shows(&field, text) {
+    // The command that clears the context goes only into an empty field, so the checks below refuse it.
+    if shows(&field, text) && clear_command_for_agent(kind) != Some(text) {
         if held.messages.field_can_be_old(&key.0, now) {
             return Err(Untyped::refused(LAST_MESSAGE_SHOWN));
         }
@@ -222,6 +230,12 @@ fn start(
     // A later Enter alone from this device belongs to this text now, not to an older one.
     held.refused_pastes.remove(&key);
     held.messages.expect_enter(key, now);
+    let clears_context = shown == Shown::ClearCommand;
+    let life = if clears_context {
+        life.saturating_sub(TakeBack::LONGEST)
+    } else {
+        life
+    };
     Ok(TypedMessage {
         terminal: terminal.clone(),
         kind,
@@ -229,7 +243,8 @@ fn start(
         was_empty,
         typed,
         prompt_id: prompt.map(|prompt| prompt.prompt_id.clone()),
-        clears_context: shown == Shown::ClearCommand,
+        clears_context,
+        take_back: None,
         questions_waited: matches!(state, PanelAgentState::QuestionOpen(_)),
         not_before: now + PROMPT_SUBMIT_ENTER_DELAY,
         until: now + life.min(shown.show_time()),
@@ -238,11 +253,18 @@ fn start(
 }
 
 impl TypedMessage {
+    pub(super) const fn clears_context(&self) -> bool {
+        self.clears_context
+    }
+
     /// Write the Enter when every condition holds, and end without it when one of them cannot hold any more.
     pub(super) fn look(&mut self, panel: Option<&SyncPanelRegistration>, now: Instant) -> Look {
         let Some(panel) = panel.filter(|panel| has_terminal(panel, &self.terminal)) else {
             return without_enter(AGENT_ENDED);
         };
+        if let Some(take_back) = &mut self.take_back {
+            return look_at_take_back(take_back, now);
+        }
         if self.terminal.input_count() != self.typed {
             return without_enter(SOMEBODY_TYPED);
         }
@@ -251,7 +273,11 @@ impl TypedMessage {
             return without_enter(PROMPT_OPENED);
         }
         if now >= self.until {
-            return without_enter(NOT_SHOWN);
+            if !self.clears_context {
+                return without_enter(NOT_SHOWN);
+            }
+            let take_back = TakeBack::new(self.kind, self.terminal.clone(), &self.text, self.typed, now);
+            return look_at_take_back(self.take_back.insert(take_back), now);
         }
         let output = self.terminal.output_wake.generation();
         if self.seen == Some(output) {
@@ -310,6 +336,14 @@ impl TypedMessage {
 
     fn look_again(&self, at: Instant) -> Look {
         Look::Again(at.min(self.until))
+    }
+}
+
+fn look_at_take_back(take_back: &mut TakeBack, now: Instant) -> Look {
+    match take_back.look(now) {
+        TakeBackLook::Again => Look::Again(now + LOOK_INTERVAL),
+        TakeBackLook::Removed => Look::End(InputOutcome::Refused, COMMAND_REMOVED),
+        TakeBackLook::Unknown => without_enter(COMMAND_LEFT),
     }
 }
 

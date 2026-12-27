@@ -4,8 +4,9 @@
 //! The command goes out only into an empty input line of an agent that waits. Joined with a text of somebody it would
 //! be another message, and in a prompt its Enter would be an answer. So each step reads the live screen again, and
 //! each write goes out only when nobody else wrote to the terminal since that read. A check that fails before the
-//! command leaves the terminal as it was. A check that fails between the command and its Enter leaves the command in
-//! the input line, and the person learns that. Horizon never types the command again by itself.
+//! command leaves the terminal as it was. When a check fails between the command and its Enter, Horizon takes its own
+//! command out of the input line again ([`TakeBack`]). It leaves the line alone after an input of somebody or in a
+//! prompt, and then the person learns that the command can stand there. Horizon never types the command again by itself.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +22,7 @@ use horizon_conversation::{
 use super::live_line::SHOW_TIME;
 use super::model_picker::{ModelSwitchRefusal, model_switch_state_refusal};
 use super::permission_decision::LiveAgentScreen;
+use super::take_back::{TakeBack, TakeBackLook};
 use super::{PanelAgentState, active_permission, active_question, field_text_matches_sent};
 use crate::SyncTerminalHandle;
 
@@ -109,7 +111,7 @@ pub const fn clear_context_state_refusal(state: PanelAgentState, card_open: bool
     }
 }
 
-/// Why the command has no Enter although it went out.
+/// Why the command has no Enter although it went out, and can still stand in the input line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClearContextUnsent {
     SomebodyTyped,
@@ -132,7 +134,7 @@ impl ClearContextUnsent {
             Self::AgentEnded => "The context was not cleared: the agent ended.",
             Self::Stopped => "The context was not cleared. The command can stand in the terminal input.",
             Self::NotShown => {
-                "The context was not cleared: the terminal did not show the command. Check the terminal input."
+                "The context was not cleared: the terminal did not show only the command. It can stand in the terminal input."
             }
         }
     }
@@ -144,6 +146,8 @@ pub enum ClearContextEnd {
     Sent,
     /// Nothing went out.
     Refused(ClearContextRefusal),
+    /// The command went out without its Enter, and the input line is empty again.
+    TakenBack,
     /// The command went out without its Enter.
     Unsent(ClearContextUnsent),
 }
@@ -155,6 +159,9 @@ impl ClearContextEnd {
         match self {
             Self::Sent => None,
             Self::Refused(reason) => Some(reason.message()),
+            Self::TakenBack => {
+                Some("The context was not cleared. Horizon removed its command from the terminal input.")
+            }
             Self::Unsent(reason) => Some(reason.message()),
         }
     }
@@ -171,7 +178,7 @@ pub struct ClearContextJob {
 }
 
 impl ClearContextJob {
-    /// Type the command and its Enter, or say why not. This waits up to 7 s and reads the terminal, so call it on a
+    /// Type the command and its Enter, or say why not. This waits up to 9 s and reads the terminal, so call it on a
     /// thread of its own.
     #[must_use]
     pub fn run(self) -> ClearContextEnd {
@@ -185,9 +192,24 @@ impl ClearContextJob {
         match self.type_command(command, ready_time) {
             Err(reason) => ClearContextEnd::Refused(reason),
             Ok(typed) => match self.submit(command, typed, show_time) {
+                Err(ClearContextUnsent::Stopped | ClearContextUnsent::NotShown) if self.take_back(command, typed) => {
+                    ClearContextEnd::TakenBack
+                }
                 Err(reason) => ClearContextEnd::Unsent(reason),
                 Ok(()) => ClearContextEnd::Sent,
             },
+        }
+    }
+
+    /// Whether the input line is empty again.
+    fn take_back(&self, command: &str, typed: u64) -> bool {
+        let mut take_back = TakeBack::new(self.kind, self.terminal.clone(), command, typed, Instant::now());
+        loop {
+            match take_back.look(Instant::now()) {
+                TakeBackLook::Again => sleep(LOOK_INTERVAL),
+                TakeBackLook::Removed => return true,
+                TakeBackLook::Unknown => return false,
+            }
         }
     }
 

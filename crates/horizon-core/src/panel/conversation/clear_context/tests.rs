@@ -23,6 +23,10 @@ const COMMAND_LIST: &str = screen!("claude-2-1-358-clear-menu-100-columns");
 const COMMAND_LIST_NARROW: &str = screen!("claude-2-1-358-clear-menu-50-columns");
 /// The person has two commands of their own with `clear` in the name.
 const COMMAND_LIST_OWN: &str = screen!("claude-2-1-358-clear-menu-own-commands");
+const CODEX_EMPTY: &str = screen!("codex-0-180-0-field-empty");
+/// `/clear` in the input line, with the menu that Codex opens above it.
+const CODEX_COMMAND_LIST: &str = screen!("codex-0-180-0-clear-menu-100-columns");
+const CODEX_COMMAND_LIST_NARROW: &str = screen!("codex-0-180-0-clear-menu-50-columns");
 const DRAFT: &str = screen!("draft-chrome/claude-05-after-escape");
 const WORKS: &str = screen!("draft-chrome/claude-04a-working-empty-draft");
 const PERMISSION: &str = screen!("claude-2-1-355-command-60-columns");
@@ -31,12 +35,14 @@ const OVERLAY: &str = screen!("terminal/claude-rewind-overlay");
 
 const PASTE: &[u8] = b"\x1b[200~/clear\x1b[201~";
 const PASTE_AND_ENTER: &[u8] = b"\x1b[200~/clear\x1b[201~\r";
+const PASTE_AND_TAKE_BACK: &[u8] = b"\x1b[200~/clear\x1b[201~\x15";
 /// Long enough for each step of a busy computer.
 const LONG: Duration = Duration::from_secs(20);
 /// For a result that comes only at the end of a wait.
 const SHORT: Duration = Duration::from_millis(600);
 
 struct Agent {
+    kind: AgentKind,
     terminal: Terminal,
     writes: Arc<Mutex<Vec<u8>>>,
     stop: Arc<AtomicBool>,
@@ -44,6 +50,10 @@ struct Agent {
 
 impl Agent {
     fn new(screen: &str) -> Self {
+        Self::of(AgentKind::Claude, screen)
+    }
+
+    fn of(kind: AgentKind, screen: &str) -> Self {
         let mut terminal = Terminal::spawn(TerminalSpawnOptions {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), "stty -echo raw; printf READY; exec sleep 600".into()],
@@ -65,6 +75,7 @@ impl Agent {
         terminal.ignore_event_loop_wakes();
         terminal.feed_test_bytes(b"\x1b[?2004h");
         let agent = Self {
+            kind,
             terminal,
             writes: Arc::default(),
             stop: Arc::default(),
@@ -93,7 +104,7 @@ impl Agent {
                 writes.lock().expect("writes").extend_from_slice(bytes);
             }));
         ClearContextJob {
-            kind: AgentKind::Claude,
+            kind: self.kind,
             terminal,
             is_alone: Box::new(|| true),
             stop: Arc::clone(&self.stop),
@@ -172,6 +183,35 @@ fn clear_context_submits_the_command_that_the_menu_of_the_agent_selects() {
 }
 
 #[test]
+fn clear_context_of_codex_submits_the_command_that_the_menu_above_the_line_selects() {
+    for (name, screen) in [("wide", CODEX_COMMAND_LIST), ("narrow", CODEX_COMMAND_LIST_NARROW)] {
+        let agent = Agent::of(AgentKind::Codex, CODEX_EMPTY);
+        let end = agent.typed(LONG);
+        agent.show(screen);
+        assert_eq!(end.recv_timeout(LONG), Ok(ClearContextEnd::Sent), "{name}");
+        assert_eq!(agent.writes(), PASTE_AND_ENTER, "{name}");
+    }
+}
+
+/// The agent can draw its menu after the text of the field.
+#[test]
+fn clear_context_of_codex_sends_no_enter_without_its_menu() {
+    let rows: Vec<&str> = CODEX_COMMAND_LIST.lines().collect();
+    let menu = rows
+        .iter()
+        .position(|row| row.contains("clear the terminal"))
+        .expect("menu");
+    let without_menu = [&rows[..menu], &rows[menu + 1..]].concat().join("\n");
+    let agent = Agent::of(AgentKind::Codex, CODEX_EMPTY);
+    let end = agent.typed(SHORT);
+    agent.show(&without_menu);
+    wait_until("the command stays", || agent.writes() == PASTE_AND_TAKE_BACK);
+    agent.show(CODEX_EMPTY);
+    assert_eq!(end.recv_timeout(LONG), Ok(ClearContextEnd::TakenBack));
+    assert_eq!(agent.writes(), PASTE_AND_TAKE_BACK);
+}
+
+#[test]
 fn clear_context_types_nothing_unless_the_agent_waits_with_an_empty_line() {
     for (name, screen, reason) in [
         ("a draft", DRAFT, ModelSwitchRefusal::TerminalInputNotEmpty),
@@ -246,12 +286,12 @@ fn clear_context_types_nothing_after_a_stop_or_for_an_agent_without_a_proved_com
         agent.job().run_within(LONG, LONG),
         ClearContextEnd::Refused(ClearContextRefusal::Stopped)
     );
-    let codex = ClearContextJob {
-        kind: AgentKind::Codex,
+    let grok = ClearContextJob {
+        kind: AgentKind::Grok,
         ..agent.job()
     };
     assert_eq!(
-        codex.run_within(LONG, LONG),
+        grok.run_within(LONG, LONG),
         ClearContextEnd::Refused(ClearContextRefusal::UnsupportedAgent)
     );
     assert!(agent.writes().is_empty());
@@ -279,18 +319,13 @@ fn clear_context_enter_never_answers_a_prompt_that_opened_after_the_command() {
 }
 
 #[test]
-fn clear_context_enter_stays_out_after_another_input_a_stop_or_the_end_of_the_agent() {
+fn clear_context_enter_stays_out_after_another_input_or_the_end_of_the_agent() {
     type Change = fn(&mut Agent);
-    let changes: [(&str, Change, ClearContextUnsent); 3] = [
+    let changes: [(&str, Change, ClearContextUnsent); 2] = [
         (
             "another input",
             |agent| assert!(agent.terminal.sync_handle().write_input(b"x")),
             ClearContextUnsent::SomebodyTyped,
-        ),
-        (
-            "a stop",
-            |agent| agent.stop.store(true, Ordering::Release),
-            ClearContextUnsent::Stopped,
         ),
         (
             "the end of the agent",
@@ -311,14 +346,13 @@ fn clear_context_enter_stays_out_after_another_input_a_stop_or_the_end_of_the_ag
 }
 
 #[test]
-fn clear_context_enter_stays_out_when_the_line_shows_more_than_the_command_or_the_agent_works() {
+fn clear_context_leaves_the_line_alone_when_it_does_not_show_the_command_alone() {
     let joined = COMMAND_LIST.replace("m/clear\\x1b[0m", "mhalf a text /clear\\x1b[0m");
     assert_ne!(joined, COMMAND_LIST);
     for (name, screen) in [
         ("a joined text", joined.as_str()),
         ("a turn", WORKS),
         ("no text", EMPTY),
-        ("another command in the menu", other_command_selected().as_str()),
     ] {
         let agent = Agent::new(EMPTY);
         let end = agent.typed(SHORT);
@@ -330,6 +364,63 @@ fn clear_context_enter_stays_out_when_the_line_shows_more_than_the_command_or_th
         );
         assert_eq!(agent.writes(), PASTE, "{name}");
     }
+}
+
+#[test]
+fn clear_context_takes_its_command_back_when_it_gets_no_enter() {
+    let works = WORKS.replacen("❯\u{a0}", "❯\u{a0}/clear", 1);
+    let works = if works == WORKS {
+        WORKS.replacen("❯ ", "❯ /clear", 1)
+    } else {
+        works
+    };
+    assert_ne!(works, WORKS);
+    for (name, screen, is_stopped) in [
+        ("another command in the menu", other_command_selected().as_str(), false),
+        ("a turn", works.as_str(), false),
+        ("a stop", COMMAND_LIST, true),
+    ] {
+        let agent = Agent::new(EMPTY);
+        let end = agent.typed(if is_stopped { LONG } else { SHORT });
+        agent.stop.store(is_stopped, Ordering::Release);
+        agent.show(screen);
+        wait_until(name, || agent.writes() == PASTE_AND_TAKE_BACK);
+        assert!(end.try_recv().is_err(), "{name}: the line still shows the command");
+        agent.show(EMPTY);
+        assert_eq!(end.recv_timeout(LONG), Ok(ClearContextEnd::TakenBack), "{name}");
+        assert_eq!(agent.writes(), PASTE_AND_TAKE_BACK, "{name}: one key and no Enter");
+    }
+}
+
+#[test]
+fn clear_context_says_that_the_command_can_stand_there_when_the_line_does_not_get_empty() {
+    let agent = Agent::new(EMPTY);
+    let end = agent.typed(SHORT);
+    agent.show(&other_command_selected());
+    let end = end.recv_timeout(LONG).expect("the job ends");
+    assert_eq!(end, ClearContextEnd::Unsent(ClearContextUnsent::NotShown));
+    assert!(
+        end.message()
+            .is_some_and(|text| text.contains("can stand in the terminal input"))
+    );
+    assert_eq!(agent.writes(), PASTE_AND_TAKE_BACK, "one key");
+}
+
+/// The line of the person now has the command and a letter of theirs.
+#[test]
+fn clear_context_leaves_the_line_of_a_person_who_typed_behind_the_command() {
+    let agent = Agent::new(EMPTY);
+    let end = agent.typed(LONG);
+    agent.show(&other_command_selected());
+    assert!(agent.terminal.sync_handle().write_input(b"s"));
+    agent.stop.store(true, Ordering::Release);
+    let end = end.recv_timeout(LONG).expect("the job ends");
+    assert!(matches!(end, ClearContextEnd::Unsent(_)), "{end:?}");
+    assert!(
+        end.message().is_some_and(|text| text.contains("can stand in")),
+        "{end:?}"
+    );
+    assert_eq!(agent.writes(), PASTE);
 }
 
 /// The texts of the model change name the model. A person who clears the context must not read them.

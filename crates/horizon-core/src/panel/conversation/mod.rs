@@ -34,6 +34,7 @@ mod scroll_tracker;
 mod source;
 pub mod stop_guard;
 pub mod stop_recovery;
+pub(crate) mod take_back;
 mod text_size;
 mod why_summaries;
 mod worker;
