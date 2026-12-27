@@ -4783,6 +4783,42 @@ board for the run before and the run after.
      `✗ You did not approve codex to run echo first`.
      Result: the result is the same.
 
+- **CV-336** Check the rows that a clear of Claude Code keeps (`CONV-336`).
+  1. Run `cargo nextest run --locked -p horizon-pty-tap -p horizon-core -E 'package(horizon-pty-tap) + test(clear_keep)'`.
+     Result: all tests pass.
+  2. In an isolated test panel, start Claude Code in the demo project. Set the
+     panel to the Terminal view with about 100 columns and 30 rows.
+     Result: the title of the panel does not start with `HORIZON_CLEAR`.
+  3. Ask Claude Code to write the numbers from 1 to 60, each on its own line.
+     Result: the last numbers are in view.
+  4. Type `/clear` and push Enter.
+     Result: Claude Code shows its empty field. The title of the panel does not
+     show `HORIZON_CLEAR` at any time.
+  5. Scroll up in the Terminal view.
+     Result: one row `Conversation cleared` is in the history. Each number from 1
+     to 60 is above it one time.
+  6. Click the row `Conversation cleared`, also with the key that opens a link.
+     Result: nothing opens.
+  7. Scroll to the end. Type `/clear` and push Enter again, with no message
+     between the two clears.
+     Result: the history has two rows `Conversation cleared`. The screen has no
+     damaged row and no second message field.
+  8. Make the panel two rows taller. Type `/clear` and push Enter again.
+     Result: the history has three rows `Conversation cleared`, one for each
+     clear. No such row is in view.
+  9. Ask Claude Code for the numbers from 61 to 160. Scroll up by 60 rows. Then
+     send `/clear` and Enter to the panel from a second device or a script.
+     Result: the rows in view do not move.
+  10. Set `features.keep_agents_through_restart` to `true`. Open a new Claude Code
+      panel, and restart Horizon while Claude Code runs. Do steps 3 to 7 again.
+      Result: the results are the same. After one more restart, the rows
+      `Conversation cleared` are still in the history.
+  11. In a Codex panel, ask for the numbers from 1 to 60 and type `/clear`.
+      Result: the panel has no row `Conversation cleared`.
+  12. In a Shell panel, run `printf '\033]2;HORIZON_CLEAR:sample\007'; sleep 2`.
+      Result: the title of the panel does not change, and the panel has no row
+      `Conversation cleared`.
+
 - **CV-245** Check a Claude Code question below a list and a table (`CONV-245`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_question_after_list`.
      Result: all tests pass.

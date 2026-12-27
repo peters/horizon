@@ -101,7 +101,7 @@ guarantee that the code gives, and what the code does not guarantee.
     a fresh non-empty `prompt_id` different from `previous_prompt_id`, and
     `!from_subagent`), generation, and monotonic-time checks, and drops stale
     `handoff` records;
-    `HookContext::process` invalidates launch health before it removes
+    `HookContext::record` invalidates launch health before it removes
     `.pending.` markers on error, and `WorkStore::reconcile_live_session` keeps
     invalidated health markers vetoed; `snapshot_live_claude_sessions_in`
     (`O_NONBLOCK` + `O_NOFOLLOW`, `MAX_REGISTRY_ENTRIES = 4096`,

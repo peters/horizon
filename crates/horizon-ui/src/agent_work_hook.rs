@@ -56,7 +56,19 @@ pub(crate) fn run_if_requested() -> bool {
         .unwrap_or_default()
         .as_millis();
     let now = i64::try_from(now).unwrap_or(i64::MAX);
-    let result = context.process(io::stdin().lock(), now);
+    let HookAnswer {
+        terminal_sequence,
+        result,
+    } = context.answer(io::stdin().lock(), now);
+    if let Some(sequence) = terminal_sequence {
+        // Claude Code reads the answer only from a hook that succeeds, and the panel needs it also when the ledger
+        // could not take the event. The ledger keeps its own veto of such an event.
+        if matches!(result, Err(HookError::Save(_) | HookError::Invalidation)) {
+            eprintln!("agent work hook could not save evidence of a clear");
+        }
+        println!("{}", serde_json::json!({"terminalSequence": sequence}));
+        return true;
+    }
     if context.kind == PanelKind::Agy {
         // Agy reads a JSON object from every hook, also when nothing changes.
         let notice = result.as_ref().ok().and_then(Option::as_ref);
@@ -90,6 +102,13 @@ pub(crate) fn run_if_requested() -> bool {
 struct HookOutput {
     event: String,
     context: String,
+}
+
+/// What one run of the hook gives to its program.
+struct HookAnswer {
+    /// The bytes that Claude Code prints to its terminal.
+    terminal_sequence: Option<String>,
+    result: Result<Option<HookOutput>, HookError>,
 }
 
 /// A hook input after the ledger took it.
@@ -145,12 +164,36 @@ impl HookContext {
         }
     }
 
-    fn process(&self, input: impl Read, now: i64) -> Result<Option<HookOutput>, HookError> {
-        let token = self
-            .store
-            .begin_hook(&self.panel, &self.owner)
-            .map_err(|error| self.fail(error))?;
-        let applied = match self.read_and_apply(input, now) {
+    fn answer(&self, input: impl Read, now: i64) -> HookAnswer {
+        // The ledger knows of this hook before the hook waits for its input.
+        let begun = self.store.begin_hook(&self.panel, &self.owner);
+        let input = HookInput::read_bytes(self.kind, input);
+        HookAnswer {
+            terminal_sequence: input.as_ref().ok().and_then(|input| self.clear_sequence(input)),
+            result: self.record(begun, input, now),
+        }
+    }
+
+    /// The marker of a clear, which Claude Code prints before it erases the screen. Horizon then keeps the rows in view.
+    fn clear_sequence(&self, input: &[u8]) -> Option<String> {
+        if self.kind != PanelKind::Claude {
+            return None;
+        }
+        let input: serde_json::Value = serde_json::from_slice(input).ok()?;
+        if input["hook_event_name"] != "SessionEnd" || input["reason"] != "clear" {
+            return None;
+        }
+        horizon_core::clear_marker(&self.owner)
+    }
+
+    fn record(
+        &self,
+        begun: io::Result<String>,
+        input: io::Result<Vec<u8>>,
+        now: i64,
+    ) -> Result<Option<HookOutput>, HookError> {
+        let token = begun.map_err(|error| self.fail(error))?;
+        let applied = match input.and_then(|input| self.apply(&input, now)) {
             Ok(applied) => applied,
             Err(error) => {
                 // Invalidate launch health before removing the in-flight marker so
@@ -236,8 +279,7 @@ impl HookContext {
             })
     }
 
-    fn read_and_apply(&self, input: impl Read, now: i64) -> io::Result<Applied> {
-        let bytes = HookInput::read_bytes(self.kind, input)?;
+    fn apply(&self, bytes: &[u8], now: i64) -> io::Result<Applied> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid lifecycle input");
         if self.kind == PanelKind::Agy {
             let record = self.store.read_report(&self.panel)?;
@@ -245,20 +287,20 @@ impl HookContext {
                 .as_ref()
                 .filter(|record| record.owner_token == self.owner)
                 .map(|record| &record.ledger);
-            let call = agy::translate(&bytes, ledger, now).ok_or_else(invalid)?;
+            let call = agy::translate(bytes, ledger, now).ok_or_else(invalid)?;
             if let Some(input) = &call.lifecycle {
                 self.store.apply_hook(&self.panel, self.kind, &self.owner, input, now)?;
             }
             return Ok(Applied::Agy(call));
         }
         let mut input: HookInput = if self.kind == PanelKind::Codex {
-            let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
             if !codex_input(&mut value) {
                 return Ok(Applied::Subagent);
             }
             serde_json::from_value(value).map_err(|_| invalid())?
         } else {
-            serde_json::from_slice(&bytes).map_err(|_| invalid())?
+            serde_json::from_slice(bytes).map_err(|_| invalid())?
         };
         if matches!(
             input.event.hook_event_name.as_str(),
@@ -320,6 +362,12 @@ fn codex_input(value: &mut serde_json::Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl HookContext {
+        fn process(&self, input: impl Read, now: i64) -> Result<Option<HookOutput>, HookError> {
+            self.answer(input, now).result
+        }
+    }
 
     fn pending_markers(root: &std::path::Path) -> Vec<String> {
         let mut found = Vec::new();
