@@ -3,7 +3,7 @@
 ## Self-review and PR review
 
 - Follow [Self-review and PR review](https://github.com/fintermobilityas/company/blob/main/AGENTS.md#self-review-and-pr-review) in the company instructions: one self-review before the first push, then the shared PR review with at most ten `claude-review` label rounds. The stricter merge rules of this repository are under [Pull Request Review and Merge Strategy](docs/agents/pull-requests.md#pull-request-review-and-merge-strategy).
-- Put repository instructions in this file; it is the only instruction file (no `CLAUDE.md`).
+- The instructions of this repository are this file and the pages that [Read before you start](#read-before-you-start) names; there is no `CLAUDE.md`. Put a rule that every task needs, or a stop rule, in this file. Put a rule or procedure for one kind of task in its page under `docs/agents/`. Keep this file at 24 KB or less, because Codex reads only the first 32 KiB of project instructions by default.
 
 > **Source of truth** for all contributors and AI agents working on this project.
 

@@ -17,7 +17,7 @@ or changed document of these types:
 - Reference and architecture documents.
 - Plans in `docs/plans/` and the body of an epic issue.
 - The procedure part of a pull request body.
-- Procedure sections and new rules in `AGENTS.md`.
+- Procedure sections and new rules in `AGENTS.md` and `docs/agents/`.
 
 `README.md` is not in the scope. Write it in plain, friendly language for users,
 and link to the STE documents for procedures and reference text. Code comments,
