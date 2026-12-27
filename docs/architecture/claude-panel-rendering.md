@@ -119,13 +119,16 @@ all other programs keep their behavior.
 - A lost event does not stop the marker. The hook answers also when the work
   ledger cannot take the event, and the ledger keeps its own rules for that.
 - A slow disk does not stop the marker. Claude Code stops a hook that is late, and
-  the clear comes all the same. Its documentation gives the hooks of a plugin
-  1.5 s at the end of a session. So the hook of this event gives the ledger work
-  to a second process of the same command. It waits at most 1 s for that process,
-  and then it answers. A thread is not sufficient, because a process cannot end
-  while one of its threads waits for the disk. The hook stops a late second
-  process, because that process holds the lock of the record, and because the
-  same session can be open again before a late event.
+  the clear comes all the same. The measured limit for the hooks of a plugin at
+  the end of a session is 1.5 s with Claude Code 2.1.358. The `timeout` of the
+  hook in the plugin does not increase it. So the hook of this event gives the
+  ledger work to a second process of the same command. It waits at most 1 s for
+  that process, and then it answers. A thread is not sufficient, because a
+  process cannot end while one of its threads waits for the disk. The hook stops
+  a late second process, because that process holds the lock of the record, and
+  because the same session can be open again before a late event.
+- Horizon does not set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`, which increases
+  this limit. A clear would then also wait longer for a hook that does not end.
 - The marker is not a secret of high value. The launch owner stops an accidental
   match with other text. A program in the panel can print the marker itself, and
   then it gets a copy of its own rows and one line.
@@ -206,9 +209,10 @@ all other programs keep their behavior.
 
 ### Limits
 
-- When Claude Code stops the hook before the answer, there is no marker. This can
-  occur on a very busy computer. The clear then loses the rows as before, and
-  there is no line.
+- When the hook has no answer after 1.5 s, there is no marker. This can occur on a
+  very busy computer. The clear then loses the rows in view as before, and there
+  is no line. The last message and its answer also go out of the Conversation
+  view.
 - A marker of another launch is a usual title. The panel shows it until the next
   title of the program.
 - The history gets the screen as it is. The `/clear` command, the empty field and

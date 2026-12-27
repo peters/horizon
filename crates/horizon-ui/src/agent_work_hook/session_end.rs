@@ -9,8 +9,8 @@ use horizon_core::agent_work::HookInput;
 
 use super::{HookContext, print_terminal_sequence};
 
-/// Claude Code gives the hooks of a plugin 1.5 s at the end of a session. After that it reads no answer, and it clears
-/// all the same.
+/// Claude Code gives the hooks of a plugin 1.5 s at the end of a session, measured with version 2.1.358. After that it
+/// reads no answer, and it clears all the same. The `timeout` of the plugin does not change this.
 const LEDGER_LIMIT: Duration = Duration::from_secs(1);
 
 /// Gives the event to the ledger in a second process, and the marker of a clear to Claude Code at the latest after
