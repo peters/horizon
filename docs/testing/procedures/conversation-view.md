@@ -5537,7 +5537,7 @@ board for the run before and the run after.
      Result: field `39` is not in the catalog. This is the known limit.
 
 - **CV-335** Clear the context of an agent from the composer (`CONV-335`).
-  1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -- clear_context sync_clear_command command_menu only_an_agent_with_a_proved_command`.
+  1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -- clear_context clear_command command_menu sync_stop only_an_agent_with_a_proved_command`.
      Result: all tests pass.
 
   > **CAUTION:** USE A NEW TEST PANEL. THE AGENT FORGETS THE CONVERSATION OF THE
@@ -5565,9 +5565,9 @@ board for the run before and the run after.
      Result: the button is off. The tooltip gives a different reason each time.
      After the answer, the button is on again.
   8. Change to the terminal view and type `terminal draft` without Enter. Change to
-     the Conversation view, click **Clear context** and confirm.
-     Result: a notice says that the terminal input has unsent text. `terminal draft`
-     stays in the terminal, and the conversation is not cleared. Remove the text.
+     the Conversation view and hold the pointer on **Clear context**.
+     Result: the button is off. The tooltip says that the terminal input has unsent
+     text. `terminal draft` stays in the terminal. Remove the text.
   9. Make the panel narrow in steps.
      Result: the label becomes an icon with the tooltip `Clear context`, and then the
      button goes away. **Send**, **Stop** and the count of files stay complete.
@@ -5577,10 +5577,20 @@ board for the run before and the run after.
   11. On the second device, disconnect the network and hold the pointer on
       **Clear context**.
       Result: the button is off and says that the home is not connected.
-  12. Open a panel of each other agent kind.
+  12. Do steps 2 to 6 with a Codex panel.
+      Result: the results are the same, but the card says
+      `The messages also disappear here.` After step 5, the old messages are gone.
+  13. Open a panel of each other agent kind.
       Result: the composer has no **Clear context**.
-  13. Do steps 2, 3 and 9 with the light theme and with the dark theme.
+  14. Do steps 2, 3 and 9 with the light theme and with the dark theme.
       Result: the button and the card are easy to read in both themes.
+  15. Give the isolated Claude Code of the test a `SessionEnd` hook that runs `sleep 3`.
+      Start a new panel, send one message, and wait for the answer. Click
+      **Clear context** and confirm. Press `Escape` in the composer two times in the
+      next two seconds.
+      Result: the agent clears its context one time. The input line of the terminal is
+      empty after that. Send a message. Only that message goes to the agent. Remove the
+      hook.
 
 ## 7. Pass criteria
 

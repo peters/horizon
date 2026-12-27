@@ -5484,56 +5484,78 @@ in the composer had to go away first.
 **Send**. It types the command of the agent itself, after a confirm.
 
 - **One table decides which agent has the button.**
-  `horizon_conversation::clear_command_for_agent` gives the command. Claude Code has
-  `/clear`. An agent without a command that a recording of the real program proves has
-  no button.
+  `horizon_conversation::clear_command_for_agent` gives the command. Claude Code and
+  Codex have `/clear`. An agent without a command that a recording of the real program
+  proves has no button.
 - **The button is as quiet as the controls beside it.** When the row has no room for
   the label, the button is an icon with a tooltip. When it has no room for the icon, the
   button does not show. Only the widths decide this. **Send**, **Stop**, the model and
   the count of files keep their space.
-- **A card asks first.** It opens above the composer and tells that the agent forgets
-  the conversation and that the person can still read it. The keyboard starts on
+- **A card asks first and tells what the person loses.** `clear_context_effect` beside
+  the command table gives the text for each surface. The conversation of Claude Code
+  stays readable. Codex erases its screen and its scrollback, so the card says that the
+  messages also disappear. A Claude Code panel that Horizon knows to run without its
+  hooks gets the text of Codex, because the hooks prove the clear to the conversation.
+  An away device does not know the hooks of the home and shows the usual text of Claude
+  Code.
+- **The card keeps the keyboard.** It opens above the composer. The keyboard starts on
   **Cancel**, so `Enter` alone never clears the context. `Tab` goes between the two
   buttons, and `Escape` cancels. The focus then goes back to the message field. The
   card closes when the agent leaves its waiting state.
 - **The rule of the model picker decides when the button is on.** The agent must wait
   for a message, with no prompt, question, card or menu open. In each other state the
-  button is off, and its tooltip gives the reason. A model change, a message on its way
-  and a clear that runs also refuse it. Horizon examines the state at the click, at the
-  confirm and directly before each write.
+  button is off, and its tooltip gives the reason. A text in the input line of the
+  terminal, a model change, a message on its way and a clear that runs also refuse it.
+  Horizon examines the state at the click, at the confirm and directly before each write.
 - **The command never joins another text.** It is an action of its own
   (`ComposerAction::ClearContext`), not a message. It does not read or change the draft
-  or its files, and Stop recovery does not know it. Horizon does not remove a text from
-  the input line of the terminal. It refuses the clear with a reason.
+  or its files, and Stop recovery does not know it. Horizon does not remove the text of
+  a person from the input line of the terminal. It refuses the clear with a reason.
 - **On this computer, one worker thread does the clear** (`ClearContextJob`). The input
   of away devices waits during this time and then goes to the new conversation. The
   worker types the command only into an empty input line that it reads at that moment.
   It writes the Enter only when the line shows the command alone, the agent still waits
   and the terminal got no other input. The input counter and the write are one step.
-- **The menu of the agent must select the same command** (`CommandMenu`). Claude Code
-  opens a menu below its input field when a command stands there, and an Enter runs the
-  selected row of that menu. A person can have a command of their own with a similar
-  name. So the Enter goes out only when no menu is open, or when the row with the marker
-  `❯` has exactly the command as its name. A color or a fixed time does not prove the
-  selected row. A menu without one marked row gets no Enter. The home of an away device
-  uses the same rule.
+- **The menu of the agent must select the same command** (`CommandMenu`). The agent
+  opens a menu when a command stands in its input field, and an Enter runs the selected
+  row of that menu. Claude Code draws the menu below the field with the marker `❯`.
+  Codex draws it above the field with the marker `›`. A person can have a command of
+  their own with a similar name. So the Enter goes out only when exactly one row has the
+  marker and that row has exactly the command as its name. A color or a fixed time does
+  not prove the selected row. A screen without a menu gets no Enter, because the agent
+  can still draw the menu. The home of an away device uses the same rule.
 - **On an away device, the command is one input with its Enter** (`SYNC-183`,
   `SYNC-204`). The home examines its live input field. There is no way with two inputs,
   because a text of another person could come between them. An older home or a home that
   cannot prove its field refuses the clear, and the device shows a notice.
 - **One confirm types the command one time.** Horizon never sends it again by itself.
-  When the Enter cannot go out, the command can stand in the input line of the
-  terminal, and the notice says so. When no result comes, the notice asks the person to
-  look at the terminal.
+  When no result comes, the notice asks the person to look at the terminal.
+- **A command without its Enter goes out of the line again** (`TakeBack`). A command
+  that stays joins the next message, or an Enter of a person runs it later. The writer
+  sends `Ctrl+U` one time, and only when the line shows exactly the command that it
+  typed and the terminal got no other input. `Escape` closes only the menu, so Horizon
+  does not use it. Then the line must be empty. When nothing proves that, the notice
+  says that the command can still stand there. A prompt, a question or an input of a
+  person also ends the take back. The text of an ordinary message stays in the line, as
+  before, because the person can read it there and send it.
 - **A message waits for the end of a clear.** **Send** and a model change are refused
-  during that time, and the draft stays. **Stop** and the answer to a prompt still go
-  out. **Stop** ends a clear on this computer before its next write. An input that left
-  an away device cannot come back.
+  during that time, and the draft stays. The answer to a prompt still goes out. A
+  command that stands in the line for another reason also refuses the next message.
+- **A stop does not reach an agent that clears its context** (`clear_holds_interrupt`).
+  Claude Code can wait some seconds for its `SessionEnd` hook after the Enter. An
+  `Escape` or a `Ctrl+C` in that time does not stop the clear, and it puts the command
+  back into the input line. So **Stop** and its keys write nothing while a clear is on
+  its way, for one second after its Enter, and while the status names that hook. A clear
+  on this computer that has no Enter yet ends and takes its command back. In each other
+  case, a notice says that a stop has no effect. The home applies the same rule to the
+  keys of away devices. A key that answers a prompt, and a key in the Terminal view, go
+  to the terminal as before.
 
-**Limits.** A clear on this computer can take 7 seconds when the terminal does not show
+**Limits.** A clear on this computer can take 9 seconds when the terminal does not show
 the command. A prompt that opens after the last look and before the agent reads the
 Enter is the remaining gap, as in `SYNC-183`. For one second after an input to its
-terminal, a home refuses the command of an away device.
+terminal, a home refuses the command of an away device. In a narrow terminal, the agent
+can cut the status that names its hook. Then only the first second holds a stop.
 
 ### 7. Embeds are the extension point
 
@@ -7974,7 +7996,7 @@ keyboard focus, presses `Space` and `Enter`, and checks that only the pointer
 click answers.
 
 For `CONV-335`, run
-`cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- clear_context sync_clear_command command_menu only_an_agent_with_a_proved_command`
+`cargo nextest run -p horizon-conversation -p horizon-core -p horizon-ui -- clear_context clear_command command_menu sync_stop only_an_agent_with_a_proved_command`
 and [CV-335](../testing/procedures/conversation-view.md). Normal case:
 `clear_context_types_the_command_one_time_and_the_draft_stays` clicks the button and
 the card. The program in the terminal gets the command one time, and its Enter only after
@@ -7984,11 +8006,24 @@ from an away device with one input. Failure cases: a text in the input line, a p
 question, a turn that runs, another clear, a model change and a message on its way each
 give a reason, and the program gets nothing. After a prompt that opens behind the
 command, the input of another person or **Stop**, the program gets no Enter.
+`clear_context_takes_its_command_back_when_it_gets_no_enter` and
+`sync_clear_command_without_its_enter_leaves_the_field_again` examine the one `Ctrl+U`, and
+`clear_context_leaves_the_line_of_a_person_who_typed_behind_the_command` examines a line
+that Horizon does not touch. `clear_context_lets_no_stop_out_until_the_agent_ended_its_session`,
+`sync_clear_context_on_its_way_lets_no_stop_out` and
+`sync_stop_does_not_reach_an_agent_that_clears_its_context` press **Stop** and its keys
+during a clear, with the recorded screen of the hook.
+`clear_command_that_stands_in_the_terminal_joins_no_message` and
+`sync_message_never_joins_a_clear_command_that_stands_in_the_field` use the recorded
+screen of a command that stayed in the line.
 `clear_context_enter_stays_out_when_the_line_shows_more_than_the_command_or_the_agent_works`
 and `sync_clear_command_keeps_its_enter_back_when_the_state_changed` also select another
 command in the menu. Boundary cases:
 `clear_context_submits_the_command_that_the_menu_of_the_agent_selects` uses the recorded
 menu of a narrow terminal and a menu with own commands.
+`clear_context_of_codex_submits_the_command_that_the_menu_above_the_line_selects` does the
+same with the recorded menus of Codex.
+`clear_context_card_and_button_say_what_happens_to_the_messages` compares the two texts.
 `clear_context_enter_alone_cancels_and_a_held_enter_does_not_send_the_draft`
 holds the key on **Cancel**, and
 `clear_context_button_never_takes_the_space_of_the_other_controls` examines each width

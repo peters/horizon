@@ -2803,9 +2803,19 @@ Enter:
   command that clears the context (`CONV-335`). The home types it only when the agent
   waits for a message, the field is empty and the terminal got no other input in the
   second before. A busy agent can keep a command for later, so its Enter also goes out
-  only while the agent waits. An Enter runs the marked row of an open command menu. So
-  that row must have exactly this command as its name. When the Enter does not go out,
-  the text stays in the field, and `NotSubmitted` tells the device so.
+  only while the agent waits. An Enter runs the marked row of the command menu. So the
+  menu must be open, and its one marked row must have exactly this command as its name.
+  This command would join the next message, so it does not stay in the field without its
+  Enter. The home sends one `Ctrl+U` when the field shows exactly this command and the
+  terminal got no other input. `Refused` tells the device that the field is empty again.
+  In each other case, `NotSubmitted` tells it that the command can still stand there. A
+  text of a person always stays in the field.
+- After the Enter of this command, Claude Code can wait some seconds for its
+  `SessionEnd` hook. An `Escape` or a `Ctrl+C` in that time does not stop the clear, and
+  it puts the command back into the field. So the home refuses these keys for one second
+  after the Enter and while the status names that hook. A key that waited behind the
+  command gets the same check when it is free. A key that answers a prompt, and direct
+  terminal input, go to the terminal.
 - The home types the text and looks at the live terminal until the input field
   shows it. Then the home writes the Enter, at the earliest after the settle time
   of 250 ms (`PROMPT_SUBMIT_ENTER_DELAY`).
@@ -2833,7 +2843,7 @@ Enter:
 | `NotSubmitted` (`7`) | The text can stand in the input field without its Enter. `detail` gives the reason. |
 | `SubmitUnavailable` (`8`) | The home typed nothing, because it cannot prove the field for this text or at this moment. The device sends the text and the Enter of this message as two inputs. |
 | `SubmitUnsupported` (`9`) | The home typed nothing, because it can never prove the field of this panel. The device sends two inputs for each message of the panel. It asks again only after its next connection. |
-| `Refused`, `Expired`, `TargetMissing` | Nothing was typed, as for each other input. |
+| `Refused`, `Expired`, `TargetMissing` | Nothing was typed, as for each other input. For the command that clears the context, `Refused` can also mean that the home removed it from the field again. |
 
 - The Enter of a message and the Enter of a prompt reply wait in one list of at
   most 64 entries (`panel_input/delayed_enter.rs`). A full list refuses the next
@@ -4063,7 +4073,7 @@ itself and gives one result. The away desktop does one thing for each result:
 | Result | Proof | Action |
 |---|---|---|
 | `Delivered` | The home wrote the text and the Enter. | Show **Sent to terminal**. |
-| `Refused`, `TargetMissing`, `RoleDenied` | Nothing was typed. | Give the draft back with the reason. |
+| `Refused`, `TargetMissing`, `RoleDenied` | Nothing of the message stands in the field. | Give the draft back with the reason. |
 | `SubmitUnavailable`, `SubmitUnsupported` | Nothing was typed. | Send this message one time as two inputs. |
 | `NotSubmitted` | The text can stand in the input field. | Show the reason. Give no draft back. |
 | `Expired`, a lost result, a changed store, each other result | None. | Tell the person to look at the terminal. Give no draft back. |
@@ -4097,7 +4107,8 @@ itself and gives one result. The away desktop does one thing for each result:
 - **The clear of a context has no second way.** **Clear context** (`CONV-335`) sends
   its command as this one input. After `SubmitUnavailable` or `SubmitUnsupported`, and
   for an older hub or home, the device shows a notice and types nothing. The Enter of a
-  second input could go to a different text.
+  second input could go to a different text. Until the result comes, **Stop** and its
+  keys send nothing.
 
 The wire format does not change.
 
