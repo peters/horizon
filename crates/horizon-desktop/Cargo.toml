@@ -1,0 +1,18 @@
+[package]
+name = "horizon-desktop"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Demand-driven read-only capture of an explicitly selected desktop output"
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["event", "time"] }
+thiserror.workspace = true
+wayland-client.workspace = true
+wayland-protocols-wlr = { workspace = true, features = ["client"] }

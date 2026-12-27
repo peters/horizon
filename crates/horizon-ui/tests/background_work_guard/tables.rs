@@ -277,8 +277,8 @@ pub(crate) const G1_ALLOWLIST: &[SiteEntry<'static>] = &[
     ),
 ];
 
-pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 87;
-pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 153;
+pub(crate) const G2_CLASSIFIED_EXPECTED_LEN: usize = 88;
+pub(crate) const G2_CLASSIFIED_EXPECTED_HITS: usize = 155;
 pub(crate) const G2_TICKETED_EXPECTED_LEN: usize = 28;
 
 /// Raw thread starts in all other workspace files:
@@ -752,6 +752,13 @@ pub(crate) const G2_CLASSIFIED: &[ClassifiedEntry<'static>] = &[
         2,
         SpawnClass::NotWindow,
         "collects the exit status of a URL opener; delivers nothing to the window",
+    ),
+    (
+        "crates/horizon-desktop/src/stream.rs",
+        "impl Stream / fn start",
+        2,
+        SpawnClass::NotWindow,
+        "demand-driven capture for a headless publisher or local probe, with no window or repaint",
     ),
     (
         "crates/horizon-hub/src/server.rs",

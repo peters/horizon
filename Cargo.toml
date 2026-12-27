@@ -4,6 +4,7 @@ members = [
     "crates/horizon-browser-routines",
     "crates/horizon-conversation",
     "crates/horizon-core",
+    "crates/horizon-desktop",
     "crates/horizon-hub",
     "crates/horizon-netsim",
     "crates/horizon-pty-tap",
@@ -112,6 +113,7 @@ wl-clipboard-rs = "0.9.4"
 # The pinch bridge adopts winit's `wl_display`, which needs libwayland itself:
 # the pure-Rust backend cannot adopt a foreign display. `dlopen` matches winit.
 wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
+wayland-protocols-wlr = "0.3.12"
 wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
 # Test-only in-process compositor that drives the pinch bridge over a real
 # Wayland socket.

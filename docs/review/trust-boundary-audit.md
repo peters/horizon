@@ -238,6 +238,12 @@ guarantee that the code gives, and what the code does not guarantee.
     `<home>/.claude/sessions/` or on remote hosts, truthfulness of same-UID
     registry `name`/`status` values within length bounds, or non-Linux dead-PID
     filtering inside `live_claude_session_ids`.
+- [`desktop-capture`](trust-boundaries/desktop-capture.md) (added after this audit)
+  - Check the output name and the frame layout from the compositor.
+    `WaylandCapture` requires one match. `Layout` bounds the shared buffer.
+    `CaptureLease` identifies frames that a pause invalidated.
+  - The caller controls the display and permission to share it.
+    The caller must discard private frames after a pause.
 - [`desktop-notifications`](trust-boundaries/desktop-notifications.md)
   - Untrusted: agent-controlled terminal titles and user-supplied panel or
     workspace names passed into desktop notifications.
