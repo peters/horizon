@@ -1,12 +1,10 @@
 //! A foreground home can add a read-only Device to its catalog without changing the saved board.
 
-use horizon_core::sync::{SyncNodeCatalog, validate_sync_id};
+use horizon_core::sync::{DESKTOP_STREAM_PANEL_ID as PANEL_ID, SyncNodeCatalog, validate_sync_id};
 use horizon_core::{Board, DEFAULT_PANEL_SIZE, DesktopSource, WorkspaceId};
 
 use crate::app::HorizonApp;
 use crate::home_cli::desktop::foreground_terminal;
-
-const PANEL_ID: &str = "desktop-stream-screen";
 
 pub(super) struct DesktopShare {
     source: DesktopSource,

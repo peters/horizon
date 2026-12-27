@@ -223,7 +223,19 @@ impl Callback for UpgradeCallback<'_> {
         let verified = {
             let mut st = self.shared.lock();
             let now_ms = unix_now_ms();
-            let verified = if req.headers().contains_key(recovery::HEADER) {
+            // The one-time viewer code must never provision a second publisher.
+            let verified = if st.config.desktop_node.is_some()
+                && (req.headers().get(NODE_ID_HEADER).is_some_and(|id| !id.is_empty())
+                    || req.headers().contains_key(recovery::HEADER)
+                    || (req.headers().contains_key(PAIRING_CODE_HEADER)
+                        && req
+                            .headers()
+                            .get(DEVICE_ID_HEADER)
+                            .and_then(|v| v.to_str().ok())
+                            .is_some_and(crate::is_internal_home_publisher)))
+            {
+                Err(HubError::Auth("desktop session accepts viewers only"))
+            } else if req.headers().contains_key(recovery::HEADER) {
                 let result = recover(&mut st, self.shared, req, &mut response, now_ms);
                 if result.is_err() && st.limiter.record_failure_is_limited(self.peer_ip, now_ms) {
                     Err(HubError::RateLimited)

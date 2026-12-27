@@ -86,6 +86,7 @@ impl DesktopSource {
             // A watcher can request the first frame while the worker is idle.
             connected: matches!(*state, State::Ready(_)),
             desktop_name: String::new(),
+            desktop_control: false,
             view_only: true,
         };
         SyncPanelRegistration::new_device(id, workspace, title, meta, self.handle())

@@ -90,7 +90,15 @@ pub fn aggregate_device_watch_demand<'a>(
     }
 }
 
-pub(crate) fn sanitize_device_panel_meta(mut meta: DevicePanelMeta) -> DevicePanelMeta {
+/// Shared identifier for the foreground, non-persistent desktop source.
+pub const DESKTOP_STREAM_PANEL_ID: &str = "desktop-stream-screen";
+
+pub(crate) fn sanitize_device_panel_meta(mut meta: DevicePanelMeta, panel_id: &str) -> DevicePanelMeta {
+    let desktop = panel_id == DESKTOP_STREAM_PANEL_ID;
+    meta.desktop_control &= desktop && meta.connected && !meta.view_only;
+    if desktop && !meta.desktop_control {
+        meta.view_only = true;
+    }
     meta.desktop_name = sanitize_device_desktop_name(&meta.desktop_name);
     meta.framebuffer_width = meta.framebuffer_width.min(MAX_DEVICE_FRAMEBUFFER_WIDTH);
     meta.framebuffer_height = meta.framebuffer_height.min(MAX_DEVICE_FRAMEBUFFER_HEIGHT);

@@ -117,6 +117,8 @@ pub struct HubConfig {
     pub bind_addrs: Vec<SocketAddr>,
     pub db_path: PathBuf,
     pub home_name: String,
+    /// Restrict remote sessions to a single desktop on this local publisher.
+    pub desktop_node: Option<String>,
     pub ping_interval: Duration,
     pub silence_timeout: Duration,
     /// Ends a session whose peer still sends, but whose socket accepts no byte.
@@ -150,6 +152,7 @@ impl HubConfig {
             bind_addrs: Vec::new(),
             db_path,
             home_name: String::new(),
+            desktop_node: None,
             ping_interval: Duration::from_millis(PING_INTERVAL_MS),
             silence_timeout: Duration::from_millis(SILENCE_TIMEOUT_MS),
             write_stall_timeout: Duration::from_millis(DEFAULT_WRITE_STALL_TIMEOUT_MS),

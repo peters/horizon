@@ -557,6 +557,17 @@ code candidate on the home listeners is untrusted input.
   show the old deadline before its first publish. The column is added by
   the schema migration, and an older database gets it on the first start.
 
+## Temporary desktop Home
+
+`desktop_node` selects a local publisher in an isolated Home. Reject a
+publisher request, a recovery attempt or a reserved device ID before code
+redemption. Check the authenticated publisher ID and node again at Hello.
+For a viewer, check every envelope before dispatch. Advertising fewer
+capabilities alone does not prevent a peer from sending other messages.
+Permit only session messages and Device operations on the selected node and
+panel. Do not install settings or push handlers. Use an empty database
+and a catalog that contains only the selected desktop.
+
 ## Panel file transfer
 
 The hub confirms its transfer capability when an away device connects. For each new transfer it checks that the device has Full access and the connected target node declares the capability. The hub binds the transfer to both connections and to the panel. It replaces the request identifier on the node side. It accepts one upload chunk per acknowledgement, shares the per-device rate and concurrency limits with previews, and expires idle transfers. It keeps file bytes out of the store. A disconnect or revocation removes the route.
