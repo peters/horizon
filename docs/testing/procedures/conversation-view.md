@@ -5680,8 +5680,8 @@ board for the run before and the run after.
 
   2. In an isolated test window, open a Claude Code panel in Conversation view.
      Send `Remember the word harbour` and wait for the answer.
-     Result: **Clear context** shows directly to the left of **Send**. It has no
-     fill and no frame, as the controls beside it.
+     Result: **Clear context** shows directly to the left of **Send**. It has the same
+     thin frame and the same fill as `+`, `/` and the model name.
   3. Type `next draft` in the composer and attach one picture. Click
      **Clear context**.
      Result: a card opens above the composer. Its text is `Clear context?`,
@@ -5703,9 +5703,9 @@ board for the run before and the run after.
      the Conversation view and hold the pointer on **Clear context**.
      Result: the button is off. The tooltip says that the terminal input has unsent
      text. `terminal draft` stays in the terminal. Remove the text.
-  9. Make the panel narrow in steps.
-     Result: the label becomes an icon with the tooltip `Clear context`, and then the
-     button goes away. **Send**, **Stop** and the count of files stay complete.
+  9. Make the panel narrow in steps, down to its smallest size (320 x 220).
+     Result: the label becomes an icon with the tooltip `Clear context`. The icon stays
+     in the smallest panel. **Send**, **Stop** and the count of files stay complete.
   10. Pair a second isolated device. Do steps 3 to 5 on its copy of the panel.
       Result: the agent at the home clears its context one time. The draft of the
       second device stays.

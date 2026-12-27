@@ -29,7 +29,8 @@ fn claude_field_is_free(lines: &TerminalLines, screen_start: usize) -> bool {
     borders == 2 && !above.take_while(|row| !starts_transcript_row(row)).any(is_menu_row)
 }
 
-fn is_rule(row: &str) -> bool {
+/// A row that starts with a horizontal line, as the border of a field.
+pub(super) fn is_rule(row: &str) -> bool {
     row.starts_with("───")
 }
 

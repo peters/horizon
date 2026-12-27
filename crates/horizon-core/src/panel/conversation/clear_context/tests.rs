@@ -27,6 +27,9 @@ const CODEX_EMPTY: &str = screen!("codex-0-180-0-field-empty");
 /// `/clear` in the input line, with the menu that Codex opens above it.
 const CODEX_COMMAND_LIST: &str = screen!("codex-0-180-0-clear-menu-100-columns");
 const CODEX_COMMAND_LIST_NARROW: &str = screen!("codex-0-180-0-clear-menu-50-columns");
+/// Codex draws its field between two lines when the terminal answered its question for the colors late.
+const CODEX_RULED_EMPTY: &str = screen!("codex-0-180-0-ruled-field-empty");
+const CODEX_RULED_COMMAND_LIST: &str = screen!("codex-0-180-0-ruled-clear-menu");
 const DRAFT: &str = screen!("draft-chrome/claude-05-after-escape");
 const WORKS: &str = screen!("draft-chrome/claude-04a-working-empty-draft");
 const PERMISSION: &str = screen!("claude-2-1-355-command-60-columns");
@@ -184,8 +187,12 @@ fn clear_context_submits_the_command_that_the_menu_of_the_agent_selects() {
 
 #[test]
 fn clear_context_of_codex_submits_the_command_that_the_menu_above_the_line_selects() {
-    for (name, screen) in [("wide", CODEX_COMMAND_LIST), ("narrow", CODEX_COMMAND_LIST_NARROW)] {
-        let agent = Agent::of(AgentKind::Codex, CODEX_EMPTY);
+    for (name, empty, screen) in [
+        ("wide", CODEX_EMPTY, CODEX_COMMAND_LIST),
+        ("narrow", CODEX_EMPTY, CODEX_COMMAND_LIST_NARROW),
+        ("between two lines", CODEX_RULED_EMPTY, CODEX_RULED_COMMAND_LIST),
+    ] {
+        let agent = Agent::of(AgentKind::Codex, empty);
         let end = agent.typed(LONG);
         agent.show(screen);
         assert_eq!(end.recv_timeout(LONG), Ok(ClearContextEnd::Sent), "{name}");
@@ -196,19 +203,38 @@ fn clear_context_of_codex_submits_the_command_that_the_menu_above_the_line_selec
 /// The agent can draw its menu after the text of the field.
 #[test]
 fn clear_context_of_codex_sends_no_enter_without_its_menu() {
-    let rows: Vec<&str> = CODEX_COMMAND_LIST.lines().collect();
-    let menu = rows
-        .iter()
-        .position(|row| row.contains("clear the terminal"))
-        .expect("menu");
-    let without_menu = [&rows[..menu], &rows[menu + 1..]].concat().join("\n");
-    let agent = Agent::of(AgentKind::Codex, CODEX_EMPTY);
-    let end = agent.typed(SHORT);
-    agent.show(&without_menu);
-    wait_until("the command stays", || agent.writes() == PASTE_AND_TAKE_BACK);
-    agent.show(CODEX_EMPTY);
-    assert_eq!(end.recv_timeout(LONG), Ok(ClearContextEnd::TakenBack));
-    assert_eq!(agent.writes(), PASTE_AND_TAKE_BACK);
+    for (empty, list) in [
+        (CODEX_EMPTY, CODEX_COMMAND_LIST),
+        (CODEX_RULED_EMPTY, CODEX_RULED_COMMAND_LIST),
+    ] {
+        let rows: Vec<&str> = list.lines().collect();
+        let menu = rows
+            .iter()
+            .position(|row| row.contains("clear the terminal"))
+            .expect("menu");
+        let without_menu = [&rows[..menu], &rows[menu + 1..]].concat().join("\n");
+        let agent = Agent::of(AgentKind::Codex, empty);
+        let end = agent.typed(SHORT);
+        agent.show(&without_menu);
+        wait_until("the command stays", || agent.writes() == PASTE_AND_TAKE_BACK);
+        agent.show(empty);
+        assert_eq!(end.recv_timeout(LONG), Ok(ClearContextEnd::TakenBack));
+        assert_eq!(agent.writes(), PASTE_AND_TAKE_BACK);
+    }
+}
+
+#[test]
+fn clear_context_of_codex_types_nothing_behind_a_draft_between_two_lines() {
+    for draft in ["half a text", "/clear"] {
+        let screen = CODEX_RULED_COMMAND_LIST.replace("\\x1b[0m /clear\n", &format!("\\x1b[0m {draft}\n"));
+        let agent = Agent::of(AgentKind::Codex, &screen);
+        assert_eq!(
+            agent.job().run_within(LONG, LONG),
+            not_waiting(ModelSwitchRefusal::TerminalInputNotEmpty),
+            "{draft}"
+        );
+        assert!(agent.writes().is_empty(), "{draft}");
+    }
 }
 
 #[test]
