@@ -1,0 +1,15 @@
+\x1b[48;2;55;55;55m❯ Measure the pool\x1b[0m
+
+\x1b[0;38;2;255;255;255m● \x1b[0mThe probe runs in the background.
+
+\x1b[0;38;2;168;168;168m✻ Waiting for \x1b[0;1;38;2;168;168;168m1 \x1b[0;38;2;168;168;168mbackground agent to finish\x1b[0m
+
+\x1b[0;38;2;78;186;101m● \x1b[0mBackground command
+  "PROBE=/srv/tide-pool/checkouts/north/basin/probe
+  for depth in 1 2 3; do "$PROBE" $depth; done |
+  head" completed (exit code 0)
+
+\x1b[0;38;2;255;255;255m● \x1b[0mThe pool is 3 m deep.
+
+\x1b[0;38;2;168;168;168m✻ Worked for 12s\x1b[0m
+

@@ -226,6 +226,62 @@ fn a_long_reply_with_the_words_of_a_notice_stays_a_reply() {
     assert!(texts.concat().contains("Background command"), "{texts:?}");
 }
 
+/// The first word of the command does not fit after `Background command`, so
+/// the program puts it on the next row together with the opening quote.
+const QUOTE_ON_NEXT_ROW: &str = "claude-background-notice-quote-on-next-row.txt";
+
+#[test]
+fn a_notice_with_its_quote_on_the_next_row_is_one_tool_event() {
+    let (texts, notices) = agent_texts_and_notices(&load_fixture(QUOTE_ON_NEXT_ROW));
+    assert_eq!(texts, ["The probe runs in the background.", "The pool is 3 m deep."]);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let (label, outcome) = &notices[0];
+    assert!(
+        label.starts_with("PROBE=/srv/tide-pool") && label.ends_with("| head"),
+        "{label}"
+    );
+    assert_eq!(outcome, "completed (exit code 0)");
+}
+
+fn notice_after_prompt(rows: &[&str]) -> TerminalLines {
+    let mut lines = vec![
+        TerminalLine::from_raw("\u{1b}[48;2;55;55;55m❯ Check the pool\u{1b}[0m"),
+        TerminalLine::from_raw(""),
+    ];
+    lines.extend(rows.iter().map(|row| TerminalLine::from_raw(row)));
+    TerminalLines { base_line: 0, lines }
+}
+
+#[test]
+fn each_notice_name_can_stand_alone_on_the_first_row() {
+    for name in ["Background command", "Agent", "Monitor", "Task"] {
+        let first = format!("\u{1b}[38;2;78;186;101m● \u{1b}[39m{name}");
+        let (texts, notices) = agent_texts_and_notices(&notice_after_prompt(&[&first, "  \"tide\" completed"]));
+        assert!(texts.is_empty(), "{name}: {texts:?}");
+        assert_eq!(notices, [("tide".to_owned(), "completed".to_owned())], "{name}");
+    }
+}
+
+#[test]
+fn a_notice_name_without_the_program_marker_or_quote_stays_a_reply() {
+    let quoted = "  \"tide\" completed";
+    for (first, next) in [
+        // The marker has the color of text.
+        ("\u{1b}[38;2;255;255;255m● \u{1b}[39mBackground command", quoted),
+        // No styles, so nothing proves that the program wrote the row.
+        ("● Background command", quoted),
+        // The next row does not open the quote.
+        (
+            "\u{1b}[38;2;78;186;101m● \u{1b}[39mBackground command",
+            "  the \"tide\" completed",
+        ),
+    ] {
+        let (texts, notices) = agent_texts_and_notices(&notice_after_prompt(&[first, next]));
+        assert!(notices.is_empty(), "{first:?}: {notices:?}");
+        assert!(texts.concat().contains("Background command"), "{first:?}: {texts:?}");
+    }
+}
+
 #[test]
 fn background_notice_adjacent_to_tool_group_joins_group_count() {
     let lines = vec![
@@ -465,6 +521,7 @@ fn paged_and_incremental_parity_on_all_program_notice_fixtures() {
         (AgentKind::Claude, "claude-background-commands-and-agent.txt"),
         (AgentKind::Claude, "claude-long-background-notice-48.txt"),
         (AgentKind::Claude, "claude-long-background-notice-56.txt"),
+        (AgentKind::Claude, "claude-background-notice-quote-on-next-row.txt"),
         (AgentKind::Claude, "claude-thinking-summaries.txt"),
         (AgentKind::Claude, "claude-task-still-running.txt"),
         (AgentKind::Claude, "claude-agent-reports.txt"),
