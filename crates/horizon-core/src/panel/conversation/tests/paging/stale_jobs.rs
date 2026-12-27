@@ -25,10 +25,9 @@ fn apply_stale_invalidation(
                 terminal,
                 &[
                     "",
+                    &terminal.clear_row_for_test(),
                     " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
                     " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
-                    "",
-                    "\x1b[38;5;250m❯ /clear\x1b[0m",
                     "",
                     "❯ After clear prompt",
                     "",
@@ -41,13 +40,13 @@ fn apply_stale_invalidation(
             settle(source, worker);
             // A clear keeps the line numbers, so the page that was on its way
             // is still the right page.
-            let oldest = source.oldest_loaded_line().expect("loaded pages stay at /clear");
+            let oldest = source.oldest_loaded_line().expect("loaded pages stay at a clear");
             assert!(
                 oldest < oldest_before,
                 "the page above {oldest_before} must load, the oldest line is {oldest}"
             );
             assert_contiguous_matches_one_shot("page_job_over_clear", AgentKind::Claude, terminal, source);
-            let view = source.history_view().expect("view after /clear");
+            let view = source.history_view().expect("view after a clear");
             assert!(
                 view.document
                     .blocks

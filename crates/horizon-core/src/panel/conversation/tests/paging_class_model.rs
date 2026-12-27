@@ -105,10 +105,9 @@ fn feed_compact_clear(terminal: &Terminal, kind: AgentKind) {
         AgentKind::Claude => feed_lines(
             terminal,
             &[
+                &terminal.clear_row_for_test(),
                 " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
                 " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
-                "",
-                "\x1b[38;5;250m❯ /clear\x1b[0m",
                 "",
             ],
         ),

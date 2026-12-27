@@ -26,13 +26,15 @@ fn sync_conversation_divider_renders_on_a_mirrored_panel() {
         .expect("column");
     assert!((answer.pos.x - column.left()).abs() < 1.0);
 
-    // The colored banner and muted command identify a real clear in the middle of a transcript.
+    // Horizon writes this row at a real clear. The same words of the agent have no mark.
+    fx.src_term
+        .write_input(format!("{}\r\n", fx.src_term.clear_row_for_test()).as_bytes());
     fx.src_term.write_input(
         concat!(
             "\x1b[38;5;209m ▐▛███▛█   Claude Code v2.1.99\r\n",
             "▝▜██████▀  Opus 5.5 · Claude Max\r\n",
             " ▝▝   ▝▝   Orchard\x1b[0m\r\n\r\n",
-            "\x1b[38;5;250m❯ /clear\x1b[0m\r\n\r\n❯ Check\r\n\r\n● Ready\r\n",
+            "❯ Check\r\n\r\n● Ready\r\n",
         )
         .as_bytes(),
     );

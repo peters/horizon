@@ -124,7 +124,8 @@ pub(super) fn extract_full_terminal_lines_oracle(terminal: &Terminal, live_end_l
         flat.into_rows_chronological()
     });
 
-    let (lines, _) = convert_history_rows_to_lines(&cached_rows, 0);
+    let (mut lines, _) = convert_history_rows_to_lines(&cached_rows, 0);
+    terminal.clear_mark.mark_lines(&mut lines);
     let base_line = live_end_line.saturating_sub(lines.len() as u64);
     TerminalLines { base_line, lines }
 }

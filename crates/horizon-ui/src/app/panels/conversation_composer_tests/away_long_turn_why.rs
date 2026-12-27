@@ -26,7 +26,6 @@ const BANNER: &str = concat!(
     "▝▜██████▀  Opus 5.5 · Claude Max\r\n",
     " ▝▝   ▝▝   Orchard\x1b[0m\r\n\r\n",
 );
-const CLEAR: &str = "\x1b[38;5;250m❯ /clear\x1b[0m\r\n\r\n";
 const COMPACTED: &str = "\x1b[2m∷ \x1b[3mConversation compacted\x1b[0m\r\n\r\n";
 
 fn remote_panel(pair: &SyncedAway) -> String {
@@ -334,12 +333,18 @@ fn sync_away_why_strip_does_not_show_an_old_message_in_a_new_session() {
     assert_eq!(strip(&pair), None, "the strip shows a message of the old session");
 }
 
-/// The rows above a `/clear` stay in the terminal, but the home does not offer them.
+/// The row that Horizon writes at a clear, and the screen of the new session.
+fn clear_at_home(pair: &SyncedAway) -> String {
+    format!("{}\r\n{BANNER}", pair.home_terminal().clear_row_for_test())
+}
+
+/// The rows above a clear stay in the terminal, but the home does not offer them.
 #[test]
 fn sync_away_why_strip_does_not_show_an_old_message_after_a_clear_in_a_long_terminal() {
     let mut pair = away_with_the_page_of_the_message();
     let old_board = board(&pair);
-    answer_after(&mut pair, &format!("{BANNER}{CLEAR}"));
+    let clear = clear_at_home(&pair);
+    answer_after(&mut pair, &clear);
     run_until(&mut pair, "the clear", |pair| {
         tail(pair).is_some_and(|document| document.has_clear_divider())
     });
@@ -352,7 +357,7 @@ fn sync_away_why_strip_does_not_show_an_old_message_after_a_clear_in_a_long_term
 fn sync_away_why_strip_does_not_show_an_old_message_when_only_a_page_has_the_clear() {
     let mut pair = away_in_a_long_turn();
     let old_board = board(&pair);
-    pair.show_at_home(format!("{BANNER}{CLEAR}").as_bytes(), "/clear");
+    pair.show_at_home(clear_at_home(&pair).as_bytes(), "Conversation cleared");
     work(&mut pair, "gauge");
     answer_after(&mut pair, "");
     let page_has_clear = |pair: &SyncedAway| {

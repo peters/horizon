@@ -350,10 +350,10 @@ fn sync_conversation_history_above_a_clear_loads_to_the_first_turn() {
         let stream_epoch = link.away.stream_epoch();
         let before_line = link.away.oldest_loaded_line().expect("loaded lines");
 
-        let mut clear = String::from(
-            "\r\n \x1b[38;5;209m\u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{259b}\u{2588}\x1b[0m   Claude Code v2.1.99\r\n \
-             \x1b[38;5;209m\u{259d}\u{259c}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{259b}\x1b[0m  Opus 5.5 \u{b7} Claude Max\r\n\r\n\
-             \x1b[38;5;250m\u{276f} /clear\x1b[0m\r\n\r\n",
+        let mut clear = format!("\r\n{}\r\n", term.clear_row_for_test());
+        clear.push_str(
+            " \x1b[38;5;209m\u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{259b}\u{2588}\x1b[0m   Claude Code v2.1.99\r\n \
+             \x1b[38;5;209m\u{259d}\u{259c}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{259b}\x1b[0m  Opus 5.5 \u{b7} Claude Max\r\n\r\n",
         );
         clear.push_str(&claude_turns(301..=302));
         term.write_input(clear.as_bytes());

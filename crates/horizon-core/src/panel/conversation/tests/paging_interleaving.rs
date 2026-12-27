@@ -589,7 +589,7 @@ fn unpolled_commit_interleavings_resync_atomically_and_bump_generation() {
 }
 
 #[test]
-fn clear_split_between_banner_and_command_keeps_one_line_and_the_turns_above() {
+fn clear_that_moves_from_the_tail_to_a_page_keeps_one_line_and_the_turns_above() {
     let mut harness = ConversationWorker::new_stepped();
     let terminal = make_mirror_terminal(16, 80, 200);
     let mut source = ConversationSource::new(PanelId(433), PanelKind::Claude);
@@ -601,17 +601,14 @@ fn clear_split_between_banner_and_command_keeps_one_line_and_the_turns_above() {
     feed_lines(
         &terminal,
         &[
+            &terminal.clear_row_for_test(),
             " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
             " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
             "",
-            "\x1b[38;5;250m❯ /clear\x1b[0m",
-            "",
         ],
     );
-    // Feed enough post-clear turns so the initial tail sees `/clear`, then
-    // stream more turns so the tail slides strictly past `/clear` by an exact
-    // multiple of `page_lines` (10), making the first older-page load land
-    // right on `❯ /clear` below its banner.
+    // Feed enough post-clear turns so the initial tail sees the mark, then
+    // stream more turns so the tail slides past it and an older page loads it.
     feed_synthetic_claude_turns(&terminal, "post_clear", 0, 3);
     clock += CONVERSATION_MIN_BUILD_INTERVAL;
     source.update_at(&terminal, harness.worker(), true, true, clock);
@@ -633,7 +630,7 @@ fn clear_split_between_banner_and_command_keeps_one_line_and_the_turns_above() {
         harness.drain_all();
         source.poll();
         loads += 1;
-        assert!(loads <= 20, "paging across /clear must terminate");
+        assert!(loads <= 20, "paging across a clear must terminate");
         assert_contiguous_matches_one_shot(&format!("clear_split_{loads}"), AgentKind::Claude, &terminal, &source);
     }
 

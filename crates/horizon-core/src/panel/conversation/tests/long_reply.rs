@@ -194,13 +194,13 @@ fn older_history_loads_again_after_the_cut_reply_leaves_the_reader_input() {
 fn clear_keeps_the_continued_reply_above_the_line() {
     let mut cut = CutReply::stream(8_235);
     cut.terminal.feed_test_bytes(b"\r\n");
+    let clear_row = cut.terminal.clear_row_for_test();
     feed_lines(
         &cut.terminal,
         &[
+            &clear_row,
             " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
             " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
-            "",
-            "\x1b[38;5;250m❯ /clear\x1b[0m",
             "",
             "❯ Start a new report",
             "",

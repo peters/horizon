@@ -1,4 +1,4 @@
-//! Deterministic model tests, exhaustive `/clear` placement tests, and
+//! Deterministic model tests, exhaustive clear placement tests, and
 //! recorded-fixture page-by-page replay tests for `ConversationSource` paging.
 //! Zero sleeps: all tests use stepped `Instant` clocks and condvar settlement.
 
@@ -133,10 +133,9 @@ fn feed_clear_banner(terminal: &Terminal, kind: AgentKind) {
             feed_lines(
                 terminal,
                 &[
+                    &terminal.clear_row_for_test(),
                     " \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99",
                     " \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max",
-                    "",
-                    "\x1b[38;5;250m❯ /clear\x1b[0m",
                     "",
                 ],
             );
@@ -375,10 +374,9 @@ fn check_single_clear_distance(worker: &ConversationWorker, post_lines_target: u
     for i in 0..10 {
         push_claude_turn_lines(&mut raw, "pre", i);
     }
+    raw.push(terminal.clear_row_for_test());
     raw.push(" \x1b[38;5;209m▐▛███▛█\x1b[0m   Claude Code v2.1.99".to_owned());
     raw.push(" \x1b[38;5;209m▝▜█████▛\x1b[0m  Opus 5.5 · Claude Max".to_owned());
-    raw.push(String::new());
-    raw.push("\x1b[38;5;250m❯ /clear\x1b[0m".to_owned());
     raw.push(String::new());
 
     let after_clear_start = raw.len();
