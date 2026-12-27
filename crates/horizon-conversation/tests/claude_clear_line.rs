@@ -252,6 +252,48 @@ fn a_banner_without_a_clear_row_gives_no_clear_line() {
     }
 }
 
+/// The rows that the stand-in script of the procedure CV-334 prints.
+#[test]
+fn the_stand_in_of_the_procedure_gives_both_lines() {
+    let banner = || {
+        [
+            "\x1b[38;5;209m ▐▛███▛█   Claude Code v2.1.99\x1b[0m",
+            "\x1b[38;5;209m▝▜██████▀  Opus 5.5 · Claude Max\x1b[0m",
+            "\x1b[38;5;209m ▝▝   ▝▝   Orchard\x1b[0m",
+            "",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    };
+    let row = |row: &str| vec![row.to_owned(), String::new()];
+    let before = join(&[
+        banner(),
+        turn("Old question 1", "Old answer 1"),
+        turn("Old question 2", "Old answer 2"),
+    ]);
+    let cleared = join(&[
+        before.clone(),
+        banner(),
+        row("\x1b[38;5;250m❯ /clear\x1b[0m"),
+        turn("New question", "New answer"),
+    ]);
+    let compacted = join(&[
+        cleared.clone(),
+        banner(),
+        row("\x1b[38;5;246m∷ \x1b[3mConversation compacted\x1b[0m"),
+        turn("Last question", "Last answer"),
+    ]);
+    let words = ["1", "2", "New", "Last"];
+    let old = ["P 1", "A 1", "P 2", "A 2"];
+    let new = ["P New", "A New"];
+    assert_eq!(outline(&read(&before), &words), old);
+    assert_eq!(outline(&read(&cleared), &words), [&old[..], &[CLEARED], &new].concat());
+    assert_eq!(
+        outline(&read(&compacted), &words),
+        [&old[..], &[CLEARED], &new, &[COMPACTED, "P Last", "A Last"]].concat()
+    );
+}
+
 #[test]
 fn an_incremental_build_equals_one_build_while_the_clear_leaves_the_window() {
     let mut rows = join(&[

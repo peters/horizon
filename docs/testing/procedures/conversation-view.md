@@ -2025,13 +2025,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      #!/bin/sh
      stty -echo
      banner() {
-       printf '\033[38;5;209m ▐▛███▛█   Claude Code v2.1.99\n'
-       printf '▝▜██████▀  Opus 5.5 · Claude Max\n ▝▝   ▝▝   Orchard\033[0m\n\n'
+       printf '\033[38;5;209m ▐▛███▛█   Claude Code v2.1.99\033[0m\n'
+       printf '\033[38;5;209m▝▜██████▀  Opus 5.5 · Claude Max\033[0m\n'
+       printf '\033[38;5;209m ▝▝   ▝▝   Orchard\033[0m\n\n'
      }
      banner
      i=1
      while [ $i -le 900 ]; do
-       printf '❯ Old question %s\n\n● Old answer %s with [a link](https://example.com/%s)\n\n' $i $i $i
+       printf '❯ Old question %s\n\n● Old answer %s\n\n' $i $i
        i=$((i + 1))
      done
      read -r next
@@ -2055,7 +2056,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      have full contrast.
   4. Select the text of `Old answer 900` and copy it. Paste it into the composer.
      Result: The text is complete. Remove it from the composer again.
-  5. Press `Home` and wait until the top status does not change.
+  5. Press `Home` again each time that an older page loads, until the top does
+     not change.
      Result: `Old question 1` is the first message. All messages above the line
      are dimmed, also in the pages that loaded now.
   6. Open Find and search for `Old answer 450`.
@@ -2068,8 +2070,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      clear line stay dimmed.
   9. Open the same panel on the away desktop. Select **Conversation**.
      Result: The two lines look as on the home.
-  10. Press `Home` on the away desktop and wait until the top status does not
-      change.
+  10. Do step 5 on the away desktop.
       Result: The pages above the clear line load, up to `Old question 1`. They
       are dimmed.
   11. Close the network of the away desktop for 10 seconds, then open it.
@@ -2080,7 +2081,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   13. Do steps 3 and 8 in the dark theme and in the light theme.
       Result: You can read the dimmed text in the two themes. The clear line is
       easy to see, and the compact line is quiet.
-  14. Start a stand-in that prints `● Conversation cleared` as its answer.
+  14. Start a second test Claude panel with a stand-in that prints `● Conversation cleared` as its answer.
       Result: The words are an agent reply. There is no line, and no message is
       dimmed.
 
