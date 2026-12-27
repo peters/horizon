@@ -5024,6 +5024,14 @@ board for the run before and the run after.
   3. Wait for the command to end. Look at Conversation.
      Result: the notice is one quiet row or a part of a tool group. No reply of
      the agent contains the text `Background command`.
+  4. Ask Claude Code to run a background command that starts with a path of 40
+     characters or more without a space. Wait for the command to end.
+     Result: Terminal shows `Background command` alone on the first row of the
+     notice. Conversation shows one quiet row, as in step 3.
+  5. Ask for a background agent that runs `sleep 30`, and let the turn end.
+     Result: Terminal shows `Waiting for 1 background agent to finish`. No
+     reply in Conversation contains this text, and the message field accepts a
+     message.
 
 - **CV-230** Check a reply that starts with a call (`CONV-230`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_marker_paint`.

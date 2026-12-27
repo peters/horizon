@@ -68,7 +68,10 @@ pub(crate) const fn background_notice_tool_name() -> &'static str {
 ///   never the neutral white/default foreground used for ordinary agent prose.
 /// - Starts with `"Background command \""`, `"Agent \""`, `"Monitor \""`, or
 ///   `"Task \""`, followed by a quoted label (which may wrap onto contiguous
-///   2-space-indented continuation rows) and a known outcome phrase
+///   2-space-indented continuation rows). When the first word of the label is
+///   too long for the first row, the program puts it on the next row together
+///   with its opening quote; only a styled row can start such a notice.
+/// - Has a known outcome phrase after the closing quote
 ///   (`completed`, `failed`, `finished`, `was stopped`, `stopped`, `exited`,
 ///   `killed`).
 #[must_use]
@@ -84,15 +87,15 @@ pub(crate) fn parse_claude_background_notice(
     }
     let first_plain = &plain_slice[idx];
     let first_rest = strip_claude_bullet(first_plain)?;
-    if !has_background_prefix(first_rest) {
+    let first_term = &terminal_slice[idx];
+    if !can_start_background_notice(first_rest, first_term) {
         return None;
     }
-    let first_term = &terminal_slice[idx];
     if first_term.has_ansi() && !has_chromatic_bullet_glyph(first_term) {
         return None;
     }
 
-    let mut joined = first_rest.to_owned();
+    let mut joined = first_rest.trim_end().to_owned();
     let max_end = body_end.min(idx + max_background_notice_lines(first_term));
     let mut end_idx = idx + 1;
     while end_idx < max_end {
@@ -102,6 +105,9 @@ pub(crate) fn parse_claude_background_notice(
         joined.push(' ');
         joined.push_str(trim_spaces(cont));
         end_idx += 1;
+    }
+    if !has_background_prefix(&joined) {
+        return None;
     }
 
     // The outcome can wrap too, and a command can hold the words of an outcome.
@@ -150,10 +156,27 @@ pub(crate) fn is_claude_background_notice_pending_at_tail(
     let Some(rest) = strip_claude_bullet(&plain_slice[idx]) else {
         return false;
     };
-    if !has_background_prefix(rest) {
+    let term = &terminal_slice[idx];
+    if !can_start_background_notice(rest, term) {
         return false;
     }
-    let term = &terminal_slice[idx];
+    if !has_background_prefix(rest) {
+        // Only the name is on this row. The next row must bring the quote.
+        let mut start = rest.trim_end().to_owned();
+        for row in &plain_slice[idx + 1..body_end] {
+            let Some(cont) = background_notice_continuation(row) else {
+                return false;
+            };
+            start.push(' ');
+            start.push_str(trim_spaces(cont));
+            if has_background_prefix(&start) {
+                break;
+            }
+            if !is_cut_background_prefix(&start) {
+                return false;
+            }
+        }
+    }
     !term.has_ansi() || has_chromatic_bullet_glyph(term)
 }
 
@@ -406,6 +429,19 @@ pub(crate) fn strip_claude_bullet(plain: &str) -> Option<&str> {
 
 fn has_background_prefix(rest: &str) -> bool {
     BACKGROUND_PREFIXES.iter().any(|prefix| rest.starts_with(prefix))
+}
+
+/// Whether `rest` is the start of a notice prefix, cut between two words.
+fn is_cut_background_prefix(rest: &str) -> bool {
+    BACKGROUND_PREFIXES
+        .iter()
+        .any(|prefix| prefix.strip_prefix(rest).is_some_and(|tail| tail.starts_with(' ')))
+}
+
+/// Whether the text after the marker can start a notice. Without styles, only
+/// the complete prefix tells a notice from agent prose.
+fn can_start_background_notice(rest: &str, line: &TerminalLine) -> bool {
+    has_background_prefix(rest) || (line.has_ansi() && is_cut_background_prefix(rest.trim_end()))
 }
 
 pub(crate) fn has_chromatic_bullet_glyph(line: &TerminalLine) -> bool {

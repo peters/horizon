@@ -1,15 +1,17 @@
 //! Claude Code program notice spans in the conversation body.
 //!
 //! A program notice span is a group of rows that the program writes between
-//! the messages: a hook result, an unknown command status, or a collapsed
-//! message notification. No speaker wrote these rows, so they must not reach
-//! a person block or an agent block (`CONV-108`).
+//! the messages: a hook result, an unknown command status, a collapsed
+//! message notification, or the wait for background work. No speaker wrote
+//! these rows, so they must not reach a person block or an agent block
+//! (`CONV-108`).
 //!
 //! A recap needs a complete, styled span between blank rows (`CONV-115`).
 //! The other notices use these position and style rules:
 //! - It starts at column 0 with `∷ ` where the glyph cell has a foreground
-//!   color and each visible cell of the text is italic, or with a fully muted
-//!   `› Message from ` row.
+//!   color and each visible cell of the text is italic, with a fully muted
+//!   `› Message from ` row, or with a fully muted `✻ Waiting for ` row that
+//!   names background work.
 //! - It continues on each subsequent row that is indented by two or more
 //!   spaces and has no visible cell in the default upright text style.
 //! - It ends at the first empty row or the first row that is not such a
@@ -23,6 +25,7 @@ use crate::reader::live_status::is_completed_summary_text;
 const NOTICE_GLYPH_PREFIX: &str = "∷ ";
 const COMPACTED_NOTICE_PREFIX: &str = "∷ Conversation compacted";
 const MESSAGE_NOTICE_PREFIX: &str = "› Message from ";
+const WAITING_NOTICE_PREFIX: &str = "✻ Waiting for ";
 const RECAP_SYMBOL: &str = "※ ";
 const RECAP_PREFIX: &str = "※ recap: ";
 const RECAP_INDENT: &str = "  ";
@@ -61,7 +64,10 @@ impl ClaudeNoticeSpan {
         if ctx.colors.wrap.is_wrapped(idx) {
             return None;
         }
-        if is_glyph_notice_start(plain, line) || is_message_notice_start(plain, line) {
+        if is_glyph_notice_start(plain, line)
+            || is_message_notice_start(plain, line)
+            || is_waiting_notice_start(plain, line)
+        {
             self.open = true;
             return Some(idx + 1);
         }
@@ -134,10 +140,26 @@ fn is_glyph_notice_start(plain: &str, terminal_line: &TerminalLine) -> bool {
 
 /// Column-0 `› Message from ` row whose visible cells are all muted.
 fn is_message_notice_start(plain: &str, terminal_line: &TerminalLine) -> bool {
-    plain.starts_with(MESSAGE_NOTICE_PREFIX)
-        && all_visible_runs_match(terminal_line, 0, plain.len(), |run| {
-            run.bg == TerminalColor::DefaultBackground && is_muted_fg(run.fg, run.attributes)
-        })
+    plain.starts_with(MESSAGE_NOTICE_PREFIX) && is_muted_row(plain, terminal_line)
+}
+
+/// Column-0 row that takes the place of the time summary while background work
+/// still runs, for example `✻ Waiting for 1 background agent to finish`.
+///
+/// It is not a status of the turn: the agent accepts a new message. A row with
+/// an ellipsis is the live status of a running turn, so it is not this row.
+fn is_waiting_notice_start(plain: &str, terminal_line: &TerminalLine) -> bool {
+    plain
+        .strip_prefix(WAITING_NOTICE_PREFIX)
+        .is_some_and(|rest| rest.split_whitespace().any(|word| word == "background") && !rest.contains('…'))
+        && is_muted_row(plain, terminal_line)
+}
+
+/// Each visible cell is muted on the default background.
+fn is_muted_row(plain: &str, terminal_line: &TerminalLine) -> bool {
+    all_visible_runs_match(terminal_line, 0, plain.len(), |run| {
+        run.bg == TerminalColor::DefaultBackground && is_muted_fg(run.fg, run.attributes)
+    })
 }
 
 /// Indented row with no visible cell in the default upright text style.

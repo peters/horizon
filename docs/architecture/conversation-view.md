@@ -3231,7 +3231,24 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   reads all rows of the block, and then takes the last closing quote that has
   an outcome after it. The limits: a notice with a colored marker has at most
   256 rows. A notice without cell styles has at most five rows, because only
-  its words tell it from a reply.
+  its words tell it from a reply. A command can also start with a word that is
+  too long for the first row, for example a long path. Claude Code then writes
+  only `Background command` on the first row, and the quote and the command
+  start on the next row. The reader looked for the quote on the first row, so
+  the full command showed as a reply. It now looks for the name and the quote in
+  the joined rows. This applies only to a row with cell styles and a colored
+  marker. While only the name is on the screen, the notice is not complete, and
+  the incremental reader reads it again.
+- **The wait for background work is not text of the agent
+  (`reader/claude/notice_span.rs`, `CONV-108`).** When a turn ends while
+  background work still runs, Claude Code writes
+  `✻ Waiting for 1 background agent to finish` in the place of the time summary.
+  The row has no duration, so the reader did not know it as a summary and added
+  it to the reply. The row is now a program notice span, and it stays in
+  Terminal. It does not become a status: the agent accepts a new message, and the
+  turn has no time to show. The limits: the row must be fully muted, start at
+  column 0 and contain the word `background` on its first row. A row with an
+  ellipsis stays the live status of a turn.
 - **The paint of the marker decides the kind of a Claude Code row
   (`reader/claude/tool_paint.rs`, `CONV-149`).** The marker of a reply has the
   color of reply text. The marker of a tool is muted while the tool waits or
@@ -6360,11 +6377,24 @@ For `CONV-185`, run
 Claude Code 2.1.357 with a synthetic command. The outcome wraps at a different
 place in each screen, and the notice is one tool event with the full command
 and the full outcome. `an_outcome_word_inside_the_command_does_not_end_the_notice`
-checks a notice of 40 rows. Boundary case:
+checks a notice of 40 rows.
+`a_notice_with_its_quote_on_the_next_row_is_one_tool_event` reads a synthetic
+screen with the cell styles of Claude Code, where the command starts on
+the second row. `each_notice_name_can_stand_alone_on_the_first_row` checks the
+same wrap for each kind of notice. Boundary cases:
+`a_notice_name_without_the_program_marker_or_quote_stays_a_reply` checks the
+marker color of a reply, a row without styles and a second row without a quote.
 `a_long_reply_with_the_words_of_a_notice_stays_a_reply` checks the same rows
 with the marker color of a reply.
 `paged_and_incremental_parity_on_all_program_notice_fixtures` compares the full,
 the incremental and the paged build.
+
+For the wait for background work (`CONV-108`), run
+`cargo nextest run -p horizon-conversation --test claude_notice_spans`.
+`wait_for_background_work_is_not_part_of_the_reply` checks one agent, other
+background work and a wrapped row. Boundary case:
+`words_about_background_work_in_a_reply_stay` checks the same words without
+styles and in a code block.
 
 For `CONV-183`, run
 `cargo nextest run -p horizon-conversation --test claude_answered_plan`. The

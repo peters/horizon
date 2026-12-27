@@ -157,6 +157,52 @@ fn wrapped_message_notification_is_not_part_of_the_reply() {
 }
 
 #[test]
+fn wait_for_background_work_is_not_part_of_the_reply() {
+    for wait in [
+        vec![format!(
+            "{MUTED}✻ Waiting for \x1b[1m1 \x1b[22mbackground agent to finish\x1b[39m"
+        )],
+        vec![muted_row(0, "✻ Waiting for background work to finish")],
+        // A narrow terminal wraps the row.
+        vec![
+            muted_row(0, "✻ Waiting for 2 background agents"),
+            muted_row(2, "to finish"),
+        ],
+    ] {
+        let mut lines = vec![prompt("Check the pool"), String::new(), reply("The check runs.")];
+        lines.push(String::new());
+        lines.extend(wait);
+        lines.extend([String::new(), reply("The pool is full.")]);
+        assert_eq!(
+            read(&lines),
+            ["P:Check the pool", "A:The check runs.", "A:The pool is full."]
+        );
+    }
+}
+
+#[test]
+fn words_about_background_work_in_a_reply_stay() {
+    let words = "Waiting for 1 background agent to finish";
+    let row = format!("✻ {words}");
+    let unstyled = read(&[
+        prompt("Check"),
+        String::new(),
+        reply("Wait."),
+        String::new(),
+        row.clone(),
+    ]);
+    assert!(unstyled.concat().contains(words), "{unstyled:?}");
+    let quoted = read(&[
+        prompt("Check"),
+        String::new(),
+        reply("```"),
+        muted_row(2, &row),
+        "  ```".to_owned(),
+    ]);
+    assert!(quoted.concat().contains(words), "{quoted:?}");
+}
+
+#[test]
 fn rows_without_the_program_style_stay_conversation_text() {
     // An upright `∷` row in the default text style is not a program notice.
     let upright = vec![
