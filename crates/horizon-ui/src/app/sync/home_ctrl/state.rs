@@ -144,6 +144,14 @@ impl ActiveHomeCode {
     }
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+enum TestHealthOverride {
+    #[default]
+    Live,
+    Fixed(Option<horizon_core::sync::HomeHealth>),
+}
+
 #[derive(Default)]
 pub(in crate::app::sync) struct HomeUiState {
     bits: u8,
@@ -174,6 +182,8 @@ pub(in crate::app::sync) struct HomeUiState {
     pub(super) probe_gen: Option<u64>,
     pub(super) recover_gen: Option<u64>,
     pub start_overrides: HomeStartOverrides,
+    #[cfg(test)]
+    health_override: TestHealthOverride,
 }
 
 impl HomeUiState {
@@ -259,6 +269,25 @@ impl HomeUiState {
             && let Some(probed) = &self.probed_tailscale_status
         {
             status.tailscale_status = probed.clone();
+        }
+        #[cfg(test)]
+        if let TestHealthOverride::Fixed(health_override) = self.health_override {
+            status.health = health_override;
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::app::sync) fn set_test_health(&mut self, health: Option<horizon_core::sync::HomeHealth>) {
+        self.health_override = TestHealthOverride::Fixed(health);
+    }
+
+    pub(super) fn update_live_health(&mut self, live: Option<horizon_core::sync::HomeHealth>) {
+        #[cfg(test)]
+        if matches!(self.health_override, TestHealthOverride::Fixed(_)) {
+            return;
+        }
+        if let Some(snap) = &mut self.snapshot {
+            snap.health = live;
         }
     }
 
@@ -347,9 +376,13 @@ impl HomeUiState {
 
     pub(super) fn reset_after_stop(&mut self) {
         let start_overrides = self.start_overrides.clone();
+        #[cfg(test)]
+        let health_override = self.health_override;
         *self = Self {
             selected_role: SyncDeviceRole::Full,
             start_overrides,
+            #[cfg(test)]
+            health_override,
             ..Self::default()
         };
     }

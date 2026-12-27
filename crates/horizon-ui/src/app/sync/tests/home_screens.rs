@@ -18,6 +18,21 @@ use crate::app::sync::ui::popover::{
 };
 use crate::app::test_support::{raw_input, test_app};
 
+fn calm_test_health() -> horizon_core::sync::HomeHealth {
+    use horizon_core::sync::GIB_BYTES;
+    horizon_core::sync::HomeHealth {
+        cpu_percent: 18,
+        cpu_cores: 8,
+        load_avg_1m_x100: 120,
+        memory_used_bytes: 8 * GIB_BYTES,
+        memory_total_bytes: 32 * GIB_BYTES,
+        disk_avail_bytes: 120 * GIB_BYTES,
+        disk_total_bytes: 512 * GIB_BYTES,
+        uptime_secs: 86_400,
+        sampled_at_ms: 1_700_000_000_000,
+    }
+}
+
 fn simulated_tailnet_ip() -> IpAddr {
     if TcpListener::bind("127.0.0.2:0").is_ok() {
         IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2))
@@ -217,6 +232,7 @@ fn h2_h3_make_home_role_switch_pairing_redemption_revoke_and_stop_home_e2e() {
     let tail_ip = simulated_tailnet_ip();
     app.template_config.sync.guided_setup = true;
     app.sync.flags[3] = true;
+    app.sync.home.set_test_health(Some(calm_test_health()));
     app.sync.home.start_overrides = HomeStartOverrides {
         port: 0,
         tailnet_ips: Some(vec![tail_ip]),
@@ -619,6 +635,7 @@ fn contended_home_mutex_offloads_board_action_completion_without_blocking_ui() {
     let tail_ip = simulated_tailnet_ip();
     app.template_config.sync.guided_setup = true;
     app.sync.flags[3] = true;
+    app.sync.home.set_test_health(Some(calm_test_health()));
     app.sync.home.start_overrides = HomeStartOverrides {
         port: 0,
         tailnet_ips: Some(vec![tail_ip]),
@@ -744,6 +761,7 @@ fn pairing_qr_caches_texture_renders_at_least_180px_and_drops_when_code_clears()
     let tail_ip = simulated_tailnet_ip();
     app.template_config.sync.guided_setup = true;
     app.sync.flags[3] = true;
+    app.sync.home.set_test_health(Some(calm_test_health()));
     app.sync.home.start_overrides = HomeStartOverrides {
         port: 0,
         tailnet_ips: Some(vec![tail_ip]),

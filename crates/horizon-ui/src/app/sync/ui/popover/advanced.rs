@@ -59,6 +59,7 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
                         .as_ref()
                         .filter(|_| !app.sync.is_home_mode_active(&app.template_config))
                         .map(|sub| (sub.hub_latency(), sub.input_latency()));
+                    let has_health = app.has_advanced_home_health();
                     let mut details = |ui: &mut Ui| {
                         if let Some(status) = simulated_link
                             && render_simulated_link_banner(ui, status)
@@ -70,6 +71,7 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
                         {
                             actions.retry = true;
                         }
+                        app.render_advanced_home_health(ui);
                         if let Some((history, input_latency)) = &latency_data {
                             latency::show(ui, history, input_latency);
                         }
@@ -87,7 +89,7 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
                         ui.separator();
                         app.render_pairing_form(ui, &mut actions.connect, &mut actions.unpair);
                     };
-                    if latency_data.is_some() {
+                    if latency_data.is_some() || has_health {
                         scroll_popover_body(ui, details);
                     } else {
                         details(ui);

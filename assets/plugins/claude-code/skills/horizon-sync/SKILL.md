@@ -884,6 +884,7 @@ Run these commands on the home machine (or over SSH to a headless home):
 | Goal | Command |
 |---|---|
 | Start home service and print a **Full access** code | `horizon home` (optional `--port <port>`, `--no-service`) |
+| Show read-only home status, listen addresses, device counts, pending restart, and home health (without creating or canceling a pairing code) | `horizon home status` |
 | Create a new **Full access** pairing code (with link and terminal QR blocks) | `horizon home code` |
 | Create a **View & approve** pairing code (with link and terminal QR blocks) | `horizon home code --view-and-approve` |
 | List paired devices, roles, and online state | `horizon home devices` |
@@ -1696,6 +1697,15 @@ Open the Device Sync popover to see **CONNECTION TO `<HOME>`** (or **Hub latency
 A cross means the hub did not answer a ping in time. A hatched band shows time offline.
 The percentage counts unanswered application pings. TCP retransmissions can also increase latency.
 Switching homes or restarting Horizon starts a new history.
+
+## Home health
+
+A home samples its own host CPU, 1-minute load average, physical memory (respecting active finite Linux cgroup limits), free disk space on the Horizon home filesystem, and uptime every 5 seconds in the background without scanning processes or writing metrics to SQLite.
+
+- **Device Sync popover:** On a desktop home, on a connected away desktop (directly above **CONNECTION TO `<HOME>`**), and in **Advanced setup**, the **HOME HEALTH** card shows a state pill (**Healthy**, **High load**, **Memory high**, **Disk low**, **Overloaded**, or **Disk full**), quiet uptime (`Up 14d 6h`), and **CPU**, **Memory**, and **Disk** progress rows.
+- **Toolbar chip:** While the home is **Healthy**, the toolbar chip stays calm and unchanged, and hovering the chip appends a one-line health summary (`Home health: Healthy · CPU … · Memory … · Disk … free`). When CPU, memory, or disk crosses into a warning or critical tier (and no pending restart or missed/disconnected heartbeat takes priority), the toolbar chip surfaces the warning dot or alert mark with the short badge (**High load**, **Memory high**, **Disk low**, **Overloaded**, or **Disk full**) so strained resources are visible without opening the popover.
+- **Headless CLI (`horizon home status`):** On a machine running `horizon home`, run `horizon home status` to inspect the home name, listen addresses, Tailscale state, paired and online device counts, any pending restart, and the four-line home health summary over the local control socket. Unlike bare `horizon home`, `horizon home status` is strictly read-only and never creates a pairing code or cancels an active pairing code.
+- **Older homes and offline state:** When an away desktop is offline, reconnecting, or paired with an older home or separate hub that does not publish home health, Horizon omits **HOME HEALTH** cleanly with no error.
 
 ## Troubleshoot Device Sync
 

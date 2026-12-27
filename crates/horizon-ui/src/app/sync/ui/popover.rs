@@ -11,6 +11,7 @@ mod widgets;
 pub(in crate::app::sync) use self::home::qr::PairingQrCache;
 #[cfg(test)]
 pub(in crate::app::sync) use self::home::qr::{MIN_PAIRING_QR_PX, qr_display_px};
+pub(in crate::app::sync) use self::widgets::elevated_card_frame;
 
 use egui::{
     Align, Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Layout, Margin, Order, Painter,

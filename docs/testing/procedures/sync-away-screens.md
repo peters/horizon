@@ -24,6 +24,7 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
 
 - Candidate: builds that change `crates/horizon-ui/src/app/sync/away_ctrl.rs`,
   `crates/horizon-ui/src/app/sync/ui.rs`,
+  `crates/horizon-ui/src/app/sync/ui/health.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/connect_home.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/connected_away.rs`,
   `crates/horizon-ui/src/app/actions/interaction.rs`,
@@ -107,7 +108,8 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    screen `A3` shows **SHOW IN THIS WINDOW** and the state pill on the first
    row, with no `Device Sync` title and no close button. Below it are the row of
    the active home (workspace and panel count, hub latency, selection mark), the
-   **Local** row, **Add a home**, **Use this computer as a home**, the compact
+   **Local** row, **Add a home**, **Use this computer as a home**, **HOME
+   HEALTH** (when the online home publishes home health), the compact
    **CONNECTION TO `<HOME>`** section with its sparkline and **2m** / **15m**
    switch, the row of this device, and **Unpair**. The toolbar shows no separate
    board switch, and the frame-rate reading stands at the left, after the

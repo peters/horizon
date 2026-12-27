@@ -142,6 +142,11 @@ the process group of the recorder `script`, but the program has its own group.
   `ctl.sock` that it sees has the mode `0600`. Boundary cases: a `ctl.new` that
   a crash left does not stop a start, and of four homes that start at the same
   time, one answers and the others get `AlreadyRunning`.
+- `home_status_formats_health_and_read_only_ipc_preserves_active_pairing_code`
+  and `status_response_round_trips_optional_health_and_preserves_legacy_compatibility`
+  cover `horizon home status` over `ctl.sock`, optional `HomeStatusView.health`
+  wire compatibility, and preservation of an active pairing code across status
+  reads.
 
 ## The `horizon home` command and user service
 
@@ -156,9 +161,12 @@ the process group of the recorder `script`, but the program has its own group.
   `SIGTERM`, `SIGINT`, or a `stop` control request.
 - **Local control socket.** `home_cli/ipc.rs` listens on
   `<horizon_root>/home-ctl/ctl.sock` (`0700` folder, `0600` socket) so
-  `horizon home`, `horizon home code [--view-and-approve]`,
-  `horizon home devices`, `horizon home revoke <device>`, and
-  `horizon home stop` talk to the live home process.
+  `horizon home`, `horizon home status`,
+  `horizon home code [--view-and-approve]`, `horizon home devices`,
+  `horizon home revoke <device>`, and `horizon home stop` talk to the live home
+  process. `horizon home status` reads `ControlRequest::Status` only, prints
+  listen addresses, Tailscale state, paired and online device counts, any
+  pending restart, and home health, and never issues or cancels a pairing code.
   The name `ctl.sock` appears only when the mode of the socket is `0600`. A
   client refuses a wider mode, so a socket with the mode of the umask would
   stop a client that looks during the start of a home. The home binds the

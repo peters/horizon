@@ -206,6 +206,26 @@ impl SyncSubscriber {
     pub fn set_live_health_wake(&self, wake: Option<HomeHealthWake>) {
         self.0.lock().node_health.set_live_wake(wake);
     }
+
+    /// Ensure the level-transition wake is installed and the live-tick wake matches `live_open`,
+    /// constructing a callback at most once when a slot transitions from `None` to `Some`.
+    pub fn sync_health_wakes(&self, live_open: bool, make_wake: impl FnOnce() -> HomeHealthWake) {
+        let mut st = self.0.lock();
+        let need_level = st.node_health.level_wake.is_none();
+        let need_live = live_open && st.node_health.live_wake.is_none();
+        if need_level || need_live {
+            let wake = make_wake();
+            if need_level {
+                st.node_health.set_level_wake(Some(Arc::clone(&wake)));
+            }
+            if need_live {
+                st.node_health.set_live_wake(Some(wake));
+            }
+        }
+        if !live_open && st.node_health.live_wake.is_some() {
+            st.node_health.set_live_wake(None);
+        }
+    }
 }
 
 #[cfg(test)]

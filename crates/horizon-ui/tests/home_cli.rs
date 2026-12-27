@@ -95,6 +95,18 @@ fn horizon_home_cli_binary_starts_detached_daemon_issues_codes_lists_devices_and
         "expected terminal QR blocks after pairing link: {va_stdout}"
     );
 
+    let status_out = run_horizon_cli(&user_home, &horizon_home, &service_dir, &["home", "status"]);
+    assert!(
+        status_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&status_out.stderr)
+    );
+    let status_stdout = String::from_utf8_lossy(&status_out.stdout);
+    assert!(status_stdout.contains("Horizon home is running on "), "{status_stdout}");
+    assert!(status_stdout.contains("  Listen: "), "{status_stdout}");
+    assert!(status_stdout.contains("  Devices: "), "{status_stdout}");
+    assert!(status_stdout.contains("  Health: "), "{status_stdout}");
+
     let dev_out = run_horizon_cli(&user_home, &horizon_home, &service_dir, &["home", "devices"]);
     assert!(dev_out.status.success());
     assert!(String::from_utf8_lossy(&dev_out.stdout).contains("none yet"));

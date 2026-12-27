@@ -22,6 +22,7 @@ use super::widgets::{
 };
 use crate::app::HorizonApp;
 use crate::app::sync::home_ctrl::{ActiveHomeCode, HomeUiState, display_home_address};
+use crate::app::sync::ui::{health, scroll_popover_body_with_bottom_reserve};
 use crate::home_cli::format::HomeStatusView;
 use crate::theme;
 
@@ -69,24 +70,31 @@ pub(super) fn show_home_popover(app: &mut HorizonApp, ctx: &Context) {
     show_guided_popover_frame(ctx, "sync_popover_home", |ui| {
         ui.spacing_mut().item_spacing.y = 10.0;
         actions.close_popover = render_guided_header(ui, &pill_text, pill_tone);
-        if let Some(err) = active_err.as_deref() {
-            render_status_banner(ui, theme::PALETTE_RED(), "Home service error", err);
-        }
-        render_home_identity_card(ui, app.sync.home.snapshot.as_ref(), &fallback_name);
-        chosen_board = super::board_rows::node_board_rows(app, ui);
+        let footer_reserve = if app.sync.home.confirm_stop() { 96.0 } else { 32.0 };
+        scroll_popover_body_with_bottom_reserve(ui, footer_reserve, |ui| {
+            ui.spacing_mut().item_spacing.y = 10.0;
+            if let Some(err) = active_err.as_deref() {
+                render_status_banner(ui, theme::PALETTE_RED(), "Home service error", err);
+            }
+            render_home_identity_card(ui, app.sync.home.snapshot.as_ref(), &fallback_name);
+            chosen_board = super::board_rows::node_board_rows(app, ui);
 
-        let has_devices = app.sync.home.snapshot.as_ref().is_some_and(|s| !s.devices.is_empty());
-        let show_add =
-            invitation_ready && (app.sync.home.show_add_device() || (!has_devices && app.sync.home.is_starting()));
-        if tailnet_unavailable {
-            app.sync.home.pairing_qr.clear();
-            render_tailscale_guidance_card(ui, &app.sync.home, &mut actions);
-        } else if show_add {
-            render_add_device_section(ui, ctx, &mut app.sync.home, has_devices, now, &mut actions);
-        } else {
-            app.sync.home.prune_expired_qr(now);
-        }
-        render_devices_section(ui, &app.sync.home, show_add || !invitation_ready, &mut actions);
+            let has_devices = app.sync.home.snapshot.as_ref().is_some_and(|s| !s.devices.is_empty());
+            let show_add =
+                invitation_ready && (app.sync.home.show_add_device() || (!has_devices && app.sync.home.is_starting()));
+            if tailnet_unavailable {
+                app.sync.home.pairing_qr.clear();
+                render_tailscale_guidance_card(ui, &app.sync.home, &mut actions);
+            } else if show_add {
+                render_add_device_section(ui, ctx, &mut app.sync.home, has_devices, now, &mut actions);
+            } else {
+                app.sync.home.prune_expired_qr(now);
+            }
+            if let Some(home_health) = app.sync.home.snapshot.as_ref().and_then(|s| s.health.as_ref()) {
+                health::show_section(ui, home_health);
+            }
+            render_devices_section(ui, &app.sync.home, show_add || !invitation_ready, &mut actions);
+        });
         render_stop_home_footer(ui, app.sync.home.confirm_stop(), online_count, &mut actions);
     });
 

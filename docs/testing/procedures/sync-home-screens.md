@@ -34,6 +34,7 @@ switches, device revocation, stop home, and relaunch persistence.
   `crates/horizon-ui/src/app/sync/ui/popover/home/devices.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/home/qr.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/widgets.rs`,
+  `crates/horizon-ui/src/app/sync/ui/health.rs`,
   `crates/horizon-ui/src/app/sync/ui/toolbar.rs`, or
   `crates/horizon-ui/src/home_cli/format.rs`.
 - Platforms: Linux and macOS.
@@ -142,8 +143,9 @@ switches, device revocation, stop home, and relaunch persistence.
    the `H2` popover shows the home identity card, **Full access** / **View &
    approve**, **Scan with Horizon on iPhone** above a dark-on-light pairing QR
    code (at least 180 px with a 4-module quiet zone), **Copy link**, **New
-   code**, an eight-character pairing code in eight cells, **No devices yet**,
-   and **Stop being home**.
+   code**, an eight-character pairing code in eight cells, **HOME HEALTH**
+   (once the first host sample arrives), **No devices yet**, and a pinned
+   **Stop being home** footer.
 
 2. Record the active eight-character pairing code, close the popover, and click
    **Use this computer as a home** again on the **Welcome** start page.

@@ -4,9 +4,9 @@ use std::net::{IpAddr, SocketAddr};
 
 use horizon_core::restart_drain::{MAX_DRAIN, MAX_REASON_CHARS, RestartNotice};
 use horizon_core::sync::{
-    BrowserPictureFormat, HomeJpegReason, HomePairedDevice, HomePairingCode, HomePanelPicture, HomeTailscaleStatus,
-    MAX_LABEL_CHARS, NetworkProxyStatus, NetworkShareStatus, SyncDeviceRole, sanitize_label,
-    sanitize_tailscale_auth_url,
+    BrowserPictureFormat, HomeHealth, HomeJpegReason, HomePairedDevice, HomePairingCode, HomePanelPicture,
+    HomeTailscaleStatus, MAX_LABEL_CHARS, NetworkProxyStatus, NetworkShareStatus, SyncDeviceRole, sanitize_home_health,
+    sanitize_label, sanitize_tailscale_auth_url,
 };
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -293,8 +293,46 @@ fn decode_notice(value: &Value) -> Result<RestartNotice, ControlIpcError> {
         .ok_or_else(|| ControlIpcError::Transport("invalid restart notice".into()))
 }
 
-fn encode_status(status: &HomeStatusView) -> Value {
+fn encode_home_health(health: HomeHealth) -> Value {
     json!({
+        "cpu_percent": health.cpu_percent,
+        "cpu_cores": health.cpu_cores,
+        "load_avg_1m_x100": health.load_avg_1m_x100,
+        "memory_used_bytes": health.memory_used_bytes,
+        "memory_total_bytes": health.memory_total_bytes,
+        "disk_avail_bytes": health.disk_avail_bytes,
+        "disk_total_bytes": health.disk_total_bytes,
+        "uptime_secs": health.uptime_secs,
+        "sampled_at_ms": health.sampled_at_ms,
+    })
+}
+
+fn decode_home_health(raw: &Value, now_ms: u64) -> Option<HomeHealth> {
+    let obj = raw.as_object()?;
+    let u32_field = |key: &str| {
+        obj.get(key)
+            .and_then(Value::as_u64)
+            .map_or(0, |v| u32::try_from(v).unwrap_or(u32::MAX))
+    };
+    let u64_field = |key: &str| obj.get(key).and_then(Value::as_u64).unwrap_or(0);
+    sanitize_home_health(
+        Some(HomeHealth {
+            cpu_percent: u32_field("cpu_percent"),
+            cpu_cores: u32_field("cpu_cores"),
+            load_avg_1m_x100: u32_field("load_avg_1m_x100"),
+            memory_used_bytes: u64_field("memory_used_bytes"),
+            memory_total_bytes: u64_field("memory_total_bytes"),
+            disk_avail_bytes: u64_field("disk_avail_bytes"),
+            disk_total_bytes: u64_field("disk_total_bytes"),
+            uptime_secs: u64_field("uptime_secs"),
+            sampled_at_ms: u64_field("sampled_at_ms"),
+        }),
+        now_ms,
+    )
+}
+
+fn encode_status(status: &HomeStatusView) -> Value {
+    let mut val = json!({
         "home_name": status.home_name,
         "node_id": status.node_id,
         "listen_port": status.listen_port,
@@ -305,7 +343,28 @@ fn encode_status(status: &HomeStatusView) -> Value {
         "tailnet_ips": status.tailnet_ips.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "devices": status.devices.iter().map(encode_device).collect::<Vec<_>>(),
         "now_ms": status.now_ms,
-    })
+    });
+    if let Some(map) = val.as_object_mut() {
+        if !status.listen_addrs.is_empty() {
+            map.insert(
+                "listen_addrs".into(),
+                Value::Array(
+                    status
+                        .listen_addrs
+                        .iter()
+                        .map(|addr| Value::String(addr.to_string()))
+                        .collect(),
+                ),
+            );
+        }
+        if let Some(notice) = &status.pending_restart {
+            map.insert("pending_restart".into(), json!(notice));
+        }
+        if let Some(health) = status.health {
+            map.insert("health".into(), encode_home_health(health));
+        }
+    }
+    val
 }
 
 fn encode_tailscale_status(status: &HomeTailscaleStatus) -> Value {
@@ -380,17 +439,37 @@ fn decode_status(value: &Value) -> Result<HomeStatusView, ControlIpcError> {
         .and_then(Value::as_bool)
         .unwrap_or(tailscale_online && !tailnet_ips.is_empty());
     let tailscale_status = decode_tailscale_status(obj.get("tailscale_status"), tailscale_online, tailnet_reachable)?;
+    let now_ms = req_u64(obj, "now_ms")?;
+    let mut listen_addrs = Vec::new();
+    if let Some(arr) = obj.get("listen_addrs").and_then(Value::as_array) {
+        for entry in arr.iter().take(32) {
+            if let Some(addr) = entry.as_str().and_then(|s| s.parse::<SocketAddr>().ok()) {
+                listen_addrs.push(addr);
+            }
+        }
+    }
+    let pending_restart = match obj.get("pending_restart") {
+        None | Some(Value::Null) => None,
+        Some(raw) => decode_notice(raw).ok(),
+    };
+    let health = match obj.get("health") {
+        None | Some(Value::Null) => None,
+        Some(raw) => decode_home_health(raw, now_ms),
+    };
     Ok(HomeStatusView {
         home_name: req_str(obj, "home_name")?,
         node_id: req_str(obj, "node_id")?,
         listen_port,
+        listen_addrs,
         tailscale_online,
         tailscale_status,
         tailnet_reachable,
         dns_name,
         tailnet_ips,
         devices: decode_devices(obj.get("devices"))?,
-        now_ms: req_u64(obj, "now_ms")?,
+        pending_restart,
+        health,
+        now_ms,
     })
 }
 
@@ -898,6 +977,86 @@ mod tests {
                 assert_eq!(device_pictures, vec![HomeDevicePicture::h264("dev-good", "Lab PC", 1)]);
             }
             other => panic!("expected Devices response, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn status_response_round_trips_optional_health_and_preserves_legacy_compatibility() {
+        use horizon_core::sync::GIB_BYTES;
+
+        let base_status = HomeStatusView {
+            home_name: "cloud-node".into(),
+            node_id: "cloud-node".into(),
+            listen_port: 8787,
+            listen_addrs: Vec::new(),
+            tailscale_online: true,
+            tailscale_status: HomeTailscaleStatus::Ready,
+            tailnet_reachable: true,
+            dns_name: Some("cloud-node.example.ts.net".into()),
+            tailnet_ips: vec!["100.64.0.42".parse().expect("ip")],
+            devices: Vec::new(),
+            pending_restart: None,
+            health: None,
+            now_ms: 1_700_000_000_000,
+        };
+
+        // 1. When health, listen_addrs, and pending_restart are empty/None, wire JSON omits all three.
+        let none_wire = encode_response(&ControlResponse::Status(base_status.clone()));
+        let none_json: Value = serde_json::from_str(&none_wire).expect("valid json");
+        let status_obj = none_json
+            .get("status")
+            .and_then(Value::as_object)
+            .expect("status object");
+        assert!(status_obj.get("health").is_none());
+        assert!(status_obj.get("listen_addrs").is_none());
+        assert!(status_obj.get("pending_restart").is_none());
+        let decoded_none = decode_response(&none_wire).expect("decode none");
+        match decoded_none {
+            ControlResponse::Status(s) => assert_eq!(s, base_status),
+            other => panic!("expected Status, got {other:?}"),
+        }
+
+        // 2. Populated health round-trips and clamps out-of-range values through sanitize_home_health.
+        let mut with_health = base_status;
+        with_health.listen_addrs = vec!["127.0.0.1:8787".parse().expect("addr")];
+        with_health.health = Some(HomeHealth {
+            cpu_percent: 24,
+            cpu_cores: 16,
+            load_avg_1m_x100: 185,
+            memory_used_bytes: 18 * GIB_BYTES,
+            memory_total_bytes: 64 * GIB_BYTES,
+            disk_avail_bytes: 721 * GIB_BYTES,
+            disk_total_bytes: 3 * 1_024 * GIB_BYTES,
+            uptime_secs: 86_400,
+            sampled_at_ms: 1_700_000_000_000,
+        });
+        let health_wire = encode_response(&ControlResponse::Status(with_health.clone()));
+        match decode_response(&health_wire).expect("decode with health") {
+            ControlResponse::Status(s) => assert_eq!(s, with_health),
+            other => panic!("expected Status, got {other:?}"),
+        }
+
+        // 3. Legacy daemon status JSON without `health` decodes cleanly with `health: None`.
+        let legacy_wire = json!({
+            "ok": true,
+            "kind": "status",
+            "status": {
+                "home_name": "legacy-home",
+                "node_id": "legacy-home",
+                "listen_port": 8787,
+                "tailscale_online": false,
+                "tailnet_ips": [],
+                "devices": [],
+                "now_ms": 5000
+            }
+        })
+        .to_string();
+        match decode_response(&legacy_wire).expect("decode legacy status") {
+            ControlResponse::Status(s) => {
+                assert_eq!(s.home_name, "legacy-home");
+                assert_eq!(s.health, None);
+            }
+            other => panic!("expected Status, got {other:?}"),
         }
     }
 }

@@ -14,15 +14,16 @@ owner: peters
 
 This procedure proves that a home samples its own home health off the UI
 thread and publishes bounded values to paired away devices. It also proves
-that the hub and each away device keep home health in memory only and clear it
-on disconnect.
+that the hub and each away device keep home health in memory only, clear it on
+disconnect, show **HOME HEALTH** and strained toolbar states cleanly in desktop
+**Device Sync**, and report read-only health through `horizon home status`.
 
 ## 2. Applicability
 
-- Candidate: a source build or release build that includes `SYNC-208`.
+- Candidate: a source build or release build that includes `SYNC-208` and
+  `SYNC-209`.
 - Platforms: Linux and macOS.
-- This procedure does not test: alert banners or custom thresholds on an away
-  device.
+- This procedure does not test: custom resource thresholds or historical charts.
 
 ## 3. Safety
 
@@ -80,12 +81,55 @@ compute, changes no tailnet, sends no secret and deletes no user data.
    live home health, writes none to its SQLite cache and clears it on
    disconnect.
 
+### 6.3 HHEALTH-03 — Read-only `horizon home status` CLI and wire compatibility
+
+1. Run the `horizon-ui` unit and CLI integration tests for `horizon home status`:
+
+   ```bash
+   cargo nextest run -p horizon-ui home_status status_response horizon_home_cli_binary
+   ```
+
+   Result: all matched tests pass. `horizon home status` prints the home name,
+   listen addresses, Tailscale state, paired and online device counts, any
+   pending restart and the four-line home health block. Optional wire fields
+   stay compatible with older peers, `horizon home devices` stays unchanged, and
+   `horizon home status` does not cancel an active pairing code.
+
+### 6.4 HHEALTH-04 — Desktop Home and Away `HOME HEALTH` card and toolbar states
+
+1. Run the desktop UI layout, theme contrast and wake tests for home health:
+
+   ```bash
+   cargo nextest run -p horizon-ui home_health healthy_home_health_stays_calm
+   ```
+
+   Result: all matched tests pass. **HOME HEALTH** fits within `364` pt in dark
+   and light themes with at least `4.5:1` pill contrast. The Home popover pins
+   **Stop being home** inside short windows, Connected Away shows **HOME
+   HEALTH** above **CONNECTION TO `<HOME>`**, absent health omits the section,
+   and `Healthy` leaves the toolbar chip calm while `Busy` and `Overloaded`
+   show the badge.
+
+> **CAUTION:** USE A PRIVATE `HORIZON_HOME` AND AN ISOLATED DESKTOP ONLY. If a
+> test uses `~/.horizon` or the developer desktop, it can change saved operator
+> settings or interrupt open windows.
+
+2. On Linux or macOS, start a home candidate and a paired away candidate on an
+   isolated desktop with private homes, open **Device Sync** on each window,
+   and capture a screenshot.
+
+   Result: Both windows show a calm toolbar chip while `Healthy`, show the
+   one-line health summary on toolbar hover, and show **HOME HEALTH** with
+   **CPU**, **Memory** and **Disk** rows without clipping.
+
 ## 7. Pass criteria
 
 - `home_health_v2` passes with zero failures.
 - `home_health_relay` passes with zero failures.
 - The `horizon-core` `home_health` and `node_health` unit and loopback tests
   pass with zero failures.
+- The `horizon-ui` `home_health`, `chip`, and `horizon home status` CLI tests
+  pass with zero failures, and isolated-desktop frames show zero clipping.
 
 ## 8. Cleanup
 

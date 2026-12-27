@@ -150,7 +150,7 @@ impl SyncController {
                 let HomeStartedPayload {
                     service,
                     model_reader,
-                    status,
+                    mut status,
                     initial_code: code,
                 } = *payload;
                 self.status_error = None;
@@ -159,6 +159,7 @@ impl SyncController {
                 self.home.pending_away_rollback = false;
                 self.home.probed_tailscale_status = None;
                 self.home.pending_tailnet_rebind = false;
+                self.home.preserve_probed_status(&mut status);
                 if status.tailnet_reachable {
                     self.home.prev_away_config = None;
                     self.home.last_rebind_ips = None;
@@ -599,6 +600,7 @@ impl HorizonApp {
             }
             self.sync.home.set(FLAG_SERVICE_ONLINE, svc.is_online());
             self.sync.home.last_service_error = svc.last_error();
+            self.sync.home.update_live_health(svc.home_health());
             if let Some(cat) = self.sync.home.pending_catalog.take() {
                 svc.set_catalog(cat);
                 self.sync.home.set(FLAG_PENDING_OUTPUT, false);

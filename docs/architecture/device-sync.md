@@ -4306,6 +4306,57 @@ hub and away devices keep home health in memory only.
 quotas or billing. An older home or an older separate hub omits the additive
 fields, and away devices then report `None` with no error.
 
+### 54. Home health in Device Sync and `horizon home status` (`SYNC-209`)
+
+A person on a desktop home, on an away device, or in an SSH session to a
+headless home needs to see CPU load, memory pressure, free disk space and
+uptime before host exhaustion slows builds or stops writes. Polling host files
+on the UI thread or redrawing idle windows on every heartbeat would waste frames,
+and running bare `horizon home` over SSH to check status mints a new pairing code
+that cancels any active pairing code.
+
+**Decision.** Horizon shows live in-memory home health in the **Device Sync**
+popover, surfaces a toolbar badge only when resources are strained, and adds a
+read-only `horizon home status` command over `ctl.sock`.
+
+- **Zero UI-thread I/O (`crates/horizon-ui/src/app/sync/ui/health.rs`).** The UI
+  thread reads `HomeStatusView.health` (refreshed on `horizon-sync-ctrl` from
+  `SyncHomeService::home_health`), `SyncPublisher::home_health` on a
+  publish-only separate-hub node, and `SyncSubscriber::node_health` on an away
+  device. It performs no file, socket or process call on the UI thread.
+- **`HOME HEALTH` card and pinned Home footer.** The Home popover (`H2` and
+  `H3`), the Connected Away popover (`A3`, directly above **CONNECTION TO
+  `<HOME>`**), and the **Advanced setup** popover render **HOME HEALTH** with a
+  state dot pill (**Healthy**, **High load**, **Memory high**, **Disk low**,
+  **Overloaded**, or **Disk full**), uptime (`Up <duration>`), and three rows
+  (**CPU**, **Memory**, **Disk**) above 4 pt progress bars. Pill text darkens
+  toward `FG` in the light theme so every state meets at least 4.5:1 contrast.
+  The Home popover scrolls its body above a pinned **Stop being home** footer so
+  short windows never clip the stop control. When `health` is `None` (while
+  connecting, while offline, or with an older home), Horizon omits **HOME
+  HEALTH** with no placeholder.
+- **Calm toolbar `SyncChip` and wake gating.** When `HomeHealthLevel` is
+  `Healthy` or `health` is `None`, `SyncChip` keeps its normal text and builds
+  its one-line health tooltip only while hovered. When `Busy` or `Overloaded`
+  (and no pending restart or missed or disconnected heartbeat takes precedence),
+  `SyncChip` shows the warning dot or alert mark and `HomeHealthEvaluation.badge`
+  within `MAX_TOOLBAR_SYNC_WIDTH` (`220` pt). `SyncSubscriber::sync_health_wakes`
+  keeps `level_wake` armed while the popover is closed and sets `live_wake` only
+  while the popover is open, so steady `Healthy` heartbeats cause zero idle
+  repaints.
+- **Read-only `horizon home status` CLI.** `HomeStatusView` adds optional
+  `health`, `listen_addrs`, and `pending_restart` fields that `encode_status`
+  omits when absent and `decode_status` sanitizes with `sanitize_home_health`,
+  keeping older and newer CLIs and daemons compatible. `horizon home status`
+  sends `ControlRequest::Status` and prints the home name, listen addresses,
+  Tailscale state, paired and online device counts, any pending restart, and the
+  four-line home health block without issuing or canceling a pairing code.
+  `horizon home devices` output stays unchanged (`SYNC-128`).
+
+**Limits.** `horizon home status` queries `ctl.sock` of a `horizon home` daemon
+only; a desktop window in Home mode has no control socket and shows home health
+in **Device Sync**.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
@@ -5567,13 +5618,14 @@ Sway session. It uses a private home and a loopback hub. A device with
 The mirror must refuse **Interact**. After a stop, the saved board must
 contain only the original command panel.
 
-### Home health telemetry and RAM-only relay (`SYNC-208`)
+### Home health telemetry, Device Sync UI and `horizon home status` (`SYNC-208`, `SYNC-209`)
 
 Run `cargo nextest run -p horizon-sync-protocol --test home_health_v2`,
-`cargo nextest run -p horizon-hub --test home_health_relay`, and
-`cargo nextest run -p horizon-core --lib home_health node_health`, and follow
+`cargo nextest run -p horizon-hub --test home_health_relay`,
+`cargo nextest run -p horizon-core --lib home_health node_health`, and
+`cargo nextest run -p horizon-ui home_health home_cli`, and follow
 [the home health procedure](../testing/procedures/sync-home-health.md)
-(`HHEALTH-01`, `HHEALTH-02`).
+(`HHEALTH-01` through `HHEALTH-04`).
 
 - Normal cases:
   `home_health_roundtrips_across_ping_pong_node_publish_and_board_summary`
@@ -5588,6 +5640,14 @@ Run `cargo nextest run -p horizon-sync-protocol --test home_health_v2`,
   `end_to_end_home_service_publishes_and_subscriber_receives_and_clears_live_health`
   check live host reads, threshold rules, format helpers, and end-to-end
   `SyncHomeService` to `SyncSubscriber` delivery.
+  `home_health_card_renders_all_rows_without_clipping_in_dark_and_light_themes`,
+  `healthy_home_health_stays_calm_while_busy_and_overloaded_surface_warnings`,
+  `home_popover_shows_home_health_omits_when_absent_and_pins_stop_footer_on_short_windows`,
+  `away_and_advanced_popovers_display_live_home_health_toggle_wakes_and_omit_when_older_or_offline`,
+  and `home_status_formats_health_and_read_only_ipc_preserves_active_pairing_code`
+  check dark and light contrast, 364 pt card fit, short-window Home footer
+  pinning, calm versus strained toolbar chips, popover wake toggling, and
+  read-only `horizon home status` CLI output.
 - Boundary and failure cases:
   `sanitize_home_health_clamps_bounds_future_timestamps_and_drops_empty_snapshots`,
   `pong_node_health_drops_invalid_ids_deduplicates_and_caps_at_max_sync_nodes`,
@@ -5601,11 +5661,14 @@ Run `cargo nextest run -p horizon-sync-protocol --test home_health_v2`,
   `evaluate_home_health_disk_thresholds_and_precedence`,
   `cgroup_memory_and_float_clamping_handle_edge_values`,
   `unchanged_catalog_republish_after_reconnect_broadcasts_initial_node_health`,
-  `pong_ignores_unknown_nodes_and_never_exceeds_max_sync_nodes`, and
-  `level_wake_ignores_steady_healthy_ticks_and_fires_on_transitions_while_sqlite_strips_health`
+  `pong_ignores_unknown_nodes_and_never_exceeds_max_sync_nodes`,
+  `level_wake_ignores_steady_healthy_ticks_and_fires_on_transitions_while_sqlite_strips_health`,
+  and `status_response_round_trips_optional_health_and_preserves_legacy_compatibility`
   check overload precedence, spoof refusal, reconnect initial broadcast,
-  subscriber node-count bounds, disconnect clearing, SQLite cache clearing, and
-  zero idle wakeups on steady `Healthy` heartbeats.
+  subscriber node-count bounds, disconnect clearing, SQLite cache clearing, zero
+  idle wakeups on steady `Healthy` heartbeats, graceful UI omission when `health`
+  is `None`, legacy `ctl.sock` status compatibility, and active pairing-code
+  preservation across `horizon home status`.
 
 ### Device relay wakeups, shared framebuffer dims, JPEG pacing, and VNC input translation
 
