@@ -36,6 +36,13 @@ fn clear(pair: &mut SyncedAway) {
         .execute_composer_actions(&pair.away_ctx, panel, vec![ComposerAction::ClearContext], waits);
 }
 
+fn interrupt(pair: &mut SyncedAway) {
+    let works = PanelAgentState::Working;
+    let panel = pair.away_panel_id;
+    pair.away_app
+        .execute_composer_actions(&pair.away_ctx, panel, vec![ComposerAction::Interrupt], works);
+}
+
 fn is_clearing(pair: &SyncedAway) -> bool {
     pair.away_app.is_clearing_context(pair.away_panel_id)
 }
@@ -69,6 +76,27 @@ fn sync_clear_context_goes_as_one_input_with_its_enter_and_the_draft_stays() {
     assert_eq!(typed.matches('\r').count(), 1);
     let recoveries = &pair.away_app.stop_prompt_recoveries;
     assert!(!recoveries.contains_key(&pair.away_panel_id));
+}
+
+/// The home would write Escape directly after its Enter, and the command would come back into the field.
+#[test]
+fn sync_clear_context_on_its_way_lets_no_stop_out() {
+    let mut pair = ready_pair();
+    clear(&mut pair);
+    run_until(&mut pair, "the command at the home", |pair| {
+        pair.typed_at_home().contains("/clear")
+    });
+    let sent = sent_inputs(&pair);
+    interrupt(&mut pair);
+    assert_eq!(sent_inputs(&pair), sent);
+    let error = composer(&pair).submit_error().expect("a reason").to_owned();
+    assert!(error.contains("Stop has no effect now"), "{error}");
+    pair.show_at_home(&command_list(), "/clear");
+    run_until_ended(&mut pair);
+    interrupt(&mut pair);
+    assert_eq!(sent_inputs(&pair), sent, "directly after the Enter");
+    let typed = pair.typed_at_home();
+    assert!(typed.ends_with('\r'), "{typed:?}");
 }
 
 #[test]

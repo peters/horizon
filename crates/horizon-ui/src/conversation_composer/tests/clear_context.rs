@@ -123,8 +123,12 @@ fn button(pos: Pos2, pressed: bool) -> Event {
 }
 
 fn claude() -> ComposerProps<'static> {
+    agent(AgentKind::Claude)
+}
+
+fn agent(kind: AgentKind) -> ComposerProps<'static> {
     let mut props = ComposerProps::new("clear");
-    props.agent_kind = Some(AgentKind::Claude);
+    props.agent_kind = Some(kind);
     props.agent_state = AgentState::Idle;
     props.active = true;
     props
@@ -132,17 +136,14 @@ fn claude() -> ComposerProps<'static> {
 
 #[test]
 fn clear_context_button_shows_only_for_an_agent_with_a_known_command() {
-    let mut bench = Bench::new();
-    bench.settle(&claude());
-    assert!(bench.screen().button.is_some());
-    assert!(bench.accesskit.iter().any(|label| label == "Clear context"));
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        let mut bench = Bench::new();
+        bench.settle(&agent(kind));
+        assert!(bench.screen().button.is_some(), "{kind:?}");
+        assert!(bench.accesskit.iter().any(|label| label == "Clear context"));
+    }
 
-    for kind in [
-        Some(AgentKind::Codex),
-        Some(AgentKind::Agy),
-        Some(AgentKind::Grok),
-        None,
-    ] {
+    for kind in [Some(AgentKind::Agy), Some(AgentKind::Grok), None] {
         let mut bench = Bench::new();
         let mut props = claude();
         props.agent_kind = kind;
@@ -178,6 +179,29 @@ fn clear_context_button_is_directly_left_of_send_and_the_card_is_on_the_right_ed
         "Cancel",
     ] {
         assert!(bench.accesskit.iter().any(|label| label == text), "{text}");
+    }
+}
+
+/// Codex erases the messages, and without its hooks Horizon cannot keep those of Claude Code.
+#[test]
+fn clear_context_card_and_button_say_what_happens_to_the_messages() {
+    const KEPT: &str = "You can still read it here.";
+    const LOST: &str = "The messages also disappear here.";
+    let mut without_hooks = claude();
+    without_hooks.clear_facts.runs_no_hooks = true;
+    for (props, shown, other) in [
+        (claude(), KEPT, LOST),
+        (agent(AgentKind::Codex), LOST, KEPT),
+        (without_hooks, LOST, KEPT),
+    ] {
+        let kind = props.agent_kind;
+        let mut bench = Bench::new();
+        bench.open(&props);
+        let has = |text: &str| bench.accesskit.iter().any(|label| label.contains(text));
+        assert!(has("The agent forgets this conversation."), "{kind:?}");
+        assert!(has(shown) && !has(other), "{kind:?}: {:?}", bench.accesskit);
+        let tooltip = super::super::clear_context::clear_effect(&props);
+        assert_eq!(tooltip, format!("The agent forgets this conversation. {shown}"));
     }
 }
 
@@ -341,6 +365,9 @@ fn clear_context_button_is_off_with_a_reason_in_every_other_state() {
     let mut read_only = claude();
     read_only.model_read_only = true;
     cases.push(("read only", read_only));
+    let mut terminal_text = claude();
+    terminal_text.clear_facts.terminal_has_text = true;
+    cases.push(("text in the terminal", terminal_text));
     let mut ended = claude();
     ended.process_life = AgentProcessLife::Ended;
     cases.push(("ended", ended));

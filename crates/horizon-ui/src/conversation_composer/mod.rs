@@ -76,6 +76,7 @@ pub use horizon_core::{ModelChipState, ModelSelection};
 pub use self::attachments::AttachmentTileCacheState;
 #[cfg(test)]
 pub(crate) use self::attachments::{AttachmentTileVisual, attachment_remove_rect, cover_uv, tile_visual_for};
+pub use self::clear_context::ClearFacts;
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
 use self::fallback_dock::FallbackDock;
@@ -696,6 +697,8 @@ pub struct ComposerProps<'a> {
     pub model_change_pending: bool,
     /// Whether this panel is a read-only away mirror that cannot change models.
     pub model_read_only: bool,
+    /// What the button **Clear context** needs to know of the agent.
+    pub clear_facts: ClearFacts,
     /// Active question card shown above the composer when [`Self::agent_state`] is [`AgentState::Asking`].
     pub question: Option<&'a Question>,
     /// Active permission or approval prompt shown above the composer when present.
@@ -754,6 +757,7 @@ impl<'a> ComposerProps<'a> {
             model_selection: None,
             model_change_pending: false,
             model_read_only: false,
+            clear_facts: ClearFacts::NONE,
             question: None,
             permission_prompt: None,
             pasted_image: None,

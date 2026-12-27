@@ -14,7 +14,7 @@ use super::card_space::{CardFrame, CardSpace, alone_card_note, card_key, keep_hi
 use super::card_text::{most_title_rows, set_card_scale};
 use super::choice_confirm::{keep_readable_answers, note_or_hint};
 use super::clear_button::ClearButton;
-use super::clear_context::{agent_can_clear, clear_refusal, process_clear_card_keys, show_clear_card};
+use super::clear_context::{agent_can_clear, clear_effect, clear_refusal, process_clear_card_keys, show_clear_card};
 use super::focus_height::{AttachmentTrayLayout, ComposerFrameLayout, show_multiline_field};
 use super::input::{
     collect_clipboard_image_pastes, lock_composer_focus, panel_agent_state, pointer_in_rect, return_focus_to_composer,
@@ -783,6 +783,7 @@ fn build_action_row_props<'a>(
         clear: agent_can_clear(props).then(|| ClearButton {
             enabled: enabled && clear_refusal.is_none(),
             reason: clear_refusal.map(ClearContextRefusal::message),
+            effect: clear_effect(props),
         }),
     }
 }

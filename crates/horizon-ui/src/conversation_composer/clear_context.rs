@@ -4,9 +4,11 @@
 //! while it is open. The focus starts on Cancel, so Enter alone never clears the context. The card closes by itself
 //! when the reason to allow the clear ends. The host checks again before it writes something.
 
+use std::time::Instant;
+
 use egui::{Align2, Area, CornerRadius, Event, EventFilter, Frame, Id, Key, Margin, Order, Rect, RichText, Stroke, Ui};
-use horizon_conversation::{ComposerAction, clear_command_for_agent};
-use horizon_core::{ClearContextRefusal, clear_context_state_refusal};
+use horizon_conversation::{AgentKind, ComposerAction, clear_command_for_agent, clear_context_effect};
+use horizon_core::{ClearContextRefusal, ModelSwitchRefusal, clear_context_state_refusal};
 
 use super::input::{consume_key_event, panel_agent_state, return_focus_to_composer};
 use super::popup_place::{POPUP_ANCHOR_GAP, POPUP_WINDOW_MARGIN};
@@ -17,9 +19,24 @@ use crate::theme;
 
 pub(super) const CLEAR_CONTEXT: &str = "Clear context";
 const TITLE: &str = "Clear context?";
-const EFFECT: &str = "The agent forgets this conversation.";
-const KEPT: &str = "You can still read it here.";
 const CANCEL: &str = "Cancel";
+
+/// What the last look at the terminal says to **Clear context**. The host looks again before it writes.
+#[derive(Clone, Copy, Debug)]
+pub struct ClearFacts {
+    /// Horizon knows that the agent runs without its hooks.
+    pub runs_no_hooks: bool,
+    /// The input line of the terminal has a text.
+    pub terminal_has_text: bool,
+}
+
+impl ClearFacts {
+    /// Nothing is known that stops the clear or that changes its text.
+    pub const NONE: Self = Self {
+        runs_no_hooks: false,
+        terminal_has_text: false,
+    };
+}
 
 /// The button of the card that has the keyboard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,6 +51,8 @@ pub(super) struct ClearContextState {
     open: bool,
     /// The command of an earlier click is still on its way.
     running: bool,
+    /// When this device learned that the last command and its Enter went out.
+    sent_at: Option<Instant>,
     target: Target,
     /// The card had the keyboard at the end of the last frame.
     holds_focus: bool,
@@ -63,6 +82,7 @@ impl ClearContextState {
         Self {
             open: false,
             running: false,
+            sent_at: None,
             target: Target::Cancel,
             holds_focus: false,
             tab_pressed: false,
@@ -101,6 +121,14 @@ impl ComposerWidgetState {
 
     pub(crate) const fn clear_running(&self) -> bool {
         self.clear_context.running
+    }
+
+    pub(crate) fn note_clear_sent(&mut self, now: Instant) {
+        self.clear_context.sent_at = Some(now);
+    }
+
+    pub(crate) const fn clear_sent_at(&self) -> Option<Instant> {
+        self.clear_context.sent_at
     }
 
     /// The button **Clear context** of the last frame, in the coordinates of the panel.
@@ -156,6 +184,12 @@ pub(super) fn agent_can_clear(props: &ComposerProps<'_>) -> bool {
     props.agent_kind.and_then(clear_command_for_agent).is_some()
 }
 
+/// What the clear does to the conversation of this agent.
+pub(super) fn clear_effect(props: &ComposerProps<'_>) -> &'static str {
+    let kind = props.agent_kind.unwrap_or(AgentKind::Claude);
+    clear_context_effect(kind, props.clear_facts.runs_no_hooks)
+}
+
 /// Why the button is off, or `None` when the person may clear the context now.
 pub(super) fn clear_refusal(state: &ComposerWidgetState, props: &ComposerProps<'_>) -> Option<ClearContextRefusal> {
     if state.home_offline() {
@@ -170,7 +204,9 @@ pub(super) fn clear_refusal(state: &ComposerWidgetState, props: &ComposerProps<'
     if props.model_change_pending {
         return Some(ClearContextRefusal::ModelChangeRunning);
     }
+    let unsent_text = ClearContextRefusal::NotWaiting(ModelSwitchRefusal::TerminalInputNotEmpty);
     clear_context_state_refusal(panel_agent_state(props), props.card_open())
+        .or(props.clear_facts.terminal_has_text.then_some(unsent_text))
 }
 
 /// Close the card when its reason to be open ended, and take its keys. Returns whether the card had the keyboard at
@@ -268,7 +304,7 @@ pub(super) fn show_clear_card(
         .fixed_pos(composer.right_top() - egui::vec2(0.0, POPUP_ANCHOR_GAP))
         .constrain_to(ctx.content_rect().shrink(POPUP_WINDOW_MARGIN))
         .interactable(true)
-        .show(ctx, paint_card);
+        .show(ctx, |ui| paint_card(ui, clear_effect(props)));
     let card = shown.response.rect;
     let buttons = shown.inner;
     #[cfg(test)]
@@ -302,7 +338,7 @@ struct CardButtons {
     clear: egui::Response,
 }
 
-fn paint_card(ui: &mut Ui) -> CardButtons {
+fn paint_card(ui: &mut Ui, effect: &str) -> CardButtons {
     Frame::new()
         .fill(theme::PANEL_BG())
         .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
@@ -311,8 +347,10 @@ fn paint_card(ui: &mut Ui) -> CardButtons {
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(RichText::new(TITLE).size(13.0).color(theme::FG()));
-            ui.label(RichText::new(EFFECT).size(12.5).color(theme::FG_SOFT()));
-            ui.label(RichText::new(KEPT).size(12.5).color(theme::FG_SOFT()));
+            for sentence in effect.split_inclusive(". ") {
+                let sentence = RichText::new(sentence.trim_end());
+                ui.label(sentence.size(12.5).color(theme::FG_SOFT()));
+            }
             ui.add_space(6.0);
             ui.horizontal(|ui| CardButtons {
                 cancel: ui.add(chrome_button(CANCEL)),

@@ -10,7 +10,6 @@ const LABEL_SIZE: f32 = 12.0;
 const LABEL_PADDING: f32 = 10.0;
 /// The label shows only when Model keeps this width.
 const MODEL_WIDTH_BESIDE_LABEL: f32 = 160.0;
-const EFFECT_TOOLTIP: &str = "The agent forgets this conversation. You can still read it here.";
 
 /// The button for one frame. No value: the agent has no clear command that Horizon knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +17,7 @@ pub(super) struct ClearButton {
     pub(super) enabled: bool,
     /// Why the button is off.
     pub(super) reason: Option<&'static str>,
+    pub(super) effect: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,7 +100,7 @@ pub(super) fn paint_clear_button(ui: &mut Ui, button: ClearButton, form: ClearBu
     let tooltip = match button.reason {
         Some(reason) => reason,
         None if is_icon => CLEAR_CONTEXT,
-        None => EFFECT_TOOLTIP,
+        None => button.effect,
     };
     response.on_hover_text(tooltip);
     Some((clicked, rect))

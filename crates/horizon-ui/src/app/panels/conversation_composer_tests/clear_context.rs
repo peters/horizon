@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers};
 use horizon_conversation::{AgentInputField, AssetRef, ComposerAction, ComposerAttachment};
 use horizon_core::{
-    ClearContextRefusal, ClearContextUnsent, ModelSwitchRefusal, Panel, PanelAgentState, PanelContent, PanelId,
-    PanelKind, Terminal, TerminalSpawnOptions,
+    ClearContextEnd, ClearContextRefusal, ClearContextUnsent, ModelSwitchRefusal, Panel, PanelAgentState, PanelContent,
+    PanelId, PanelKind, Terminal, TerminalSpawnOptions,
 };
 
 use super::stop_recovery::{
@@ -40,6 +40,12 @@ fn recording_program(tmp: &tempfile::TempDir) -> TerminalSpawnOptions {
 
 const DRAFT: &str = "Keep this tide note.";
 const COMMAND: &[u8] = b"\x1b[200~/clear\x1b[201~";
+/// The key that takes the command out of the line again.
+const TAKE_BACK: &[u8] = b"\x15";
+const WAITS_FOR_HOOK: &str =
+    include_str!("../../../../../horizon-conversation/tests/fixtures/claude-2-1-358-clear-waits-for-hook.txt");
+const LEFT_IN_FIELD: &str =
+    include_str!("../../../../../horizon-conversation/tests/fixtures/claude-2-1-358-clear-left-in-field.txt");
 /// The terminal text of the program that this test never sees as a draft.
 const TERMINAL_TEXT: &str = "Unsent in the terminal";
 const HANG_LIMIT: Duration = Duration::from_secs(30);
@@ -192,6 +198,9 @@ impl Desk {
         let _ = click_at(&self.ctx, &mut self.app, button.center());
         let _ = self.paint();
         self.assert_no_input("the card asks first");
+        // This panel started without its hooks, so the card does not promise the old messages.
+        let shown = self.paint();
+        assert!(find_text_rect(&shown, "The messages also disappear here.").is_some());
         let clear = self.composer().clear_card_screen().clear.expect("the card");
         let _ = click_at(&self.ctx, &mut self.app, clear.center());
     }
@@ -219,6 +228,21 @@ impl Desk {
             let _ = self.paint();
             typed.extend(self.take_input());
         }
+    }
+
+    fn paint_until_state(&mut self, state: PanelAgentState) {
+        let until = Instant::now() + HANG_LIMIT;
+        while self.app.live_panel_agent_state(self.panel_id, Instant::now()) != Some(state) {
+            assert!(Instant::now() < until, "the agent never was {state:?}");
+            let _ = self.paint();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn shows_status(&self, text: &str) -> bool {
+        let panel = self.app.board.panel(self.panel_id).expect("panel");
+        let document = panel.conversation().current();
+        horizon_core::active_status_text(document.as_deref()).is_some_and(|status| status.contains(text))
     }
 
     fn paint_until_ended(&mut self) {
@@ -401,18 +425,94 @@ fn clear_context_ends_with_the_input_of_another_device_or_a_stop() {
     let mut desk = Desk::new(PanelKind::Claude);
     desk.clear_late();
     desk.paint_until_typed(COMMAND);
-    desk.app.stop_clear_context(desk.panel_id);
+    desk.act(ComposerAction::Interrupt, PanelAgentState::Working);
+    desk.assert_no_input("Stop writes no key");
     desk.show(&command_list(), "/clear");
+    desk.paint_until_typed(TAKE_BACK);
+    desk.show(empty_claude_screen(), "Previous reply");
     desk.paint_until_ended();
-    desk.assert_no_input("nothing goes out");
-    let message = ClearContextUnsent::Stopped.message();
+    desk.assert_no_input("no Enter and no second key");
+    let message = ClearContextEnd::TakenBack.message().expect("a text");
     assert_eq!(desk.composer().submit_error(), Some(message));
     assert!(find_text_rect(&desk.paint(), message).is_some());
     assert_draft(desk.composer());
 }
 
+/// Escape in that time puts the command back into the line, and the next message joins it.
 #[test]
-fn clear_context_of_a_panel_that_closes_or_starts_again_types_nothing_more() {
+fn clear_context_lets_no_stop_out_until_the_agent_ended_its_session() {
+    let mut desk = Desk::new(PanelKind::Claude);
+    desk.clear_late();
+    desk.paint_until_typed(COMMAND);
+    desk.show(&command_list(), "/clear");
+    desk.paint_until_typed(b"\r");
+    desk.paint_until_ended();
+    for painted in [PanelAgentState::Working, PanelAgentState::WaitingForInput] {
+        desk.act(ComposerAction::Interrupt, painted);
+        desk.assert_no_input("directly after the Enter");
+    }
+    assert!(!desk.app.stop_prompt_recoveries.contains_key(&desk.panel_id));
+
+    desk.show(&restored_fixture_bytes(WAITS_FOR_HOOK), "SessionEnd");
+    std::thread::sleep(Duration::from_millis(1_100));
+    desk.paint_until_state(PanelAgentState::Working);
+    desk.composer_mut().clear_submit_error();
+    desk.act(ComposerAction::Interrupt, PanelAgentState::Working);
+    desk.assert_no_input("while the hook runs");
+    let error = desk.composer().submit_error().expect("a reason").to_owned();
+    assert!(error.contains("Stop has no effect now"), "{error}");
+    assert_draft(desk.composer());
+
+    // An ordinary turn stops as before.
+    desk.show(working_claude_screen(), "esc to interrupt");
+    let until = Instant::now() + HANG_LIMIT;
+    while desk.shows_status("SessionEnd") {
+        assert!(Instant::now() < until, "the hook never left");
+        let _ = desk.paint();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    desk.act(ComposerAction::Interrupt, PanelAgentState::Working);
+    assert_eq!(desk.take_input(), b"\x1b");
+}
+
+/// The agent would read `/clear` and the message as one line, clear again and lose the message.
+#[test]
+fn clear_command_that_stands_in_the_terminal_joins_no_message() {
+    let mut desk = Desk::new(PanelKind::Claude);
+    desk.show(&restored_fixture_bytes(LEFT_IN_FIELD), "[name]");
+    let until = Instant::now() + HANG_LIMIT;
+    while desk.waits_for_input() {
+        assert!(Instant::now() < until, "the line never showed the command");
+        let _ = desk.paint();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    desk.composer_mut().request_focus();
+    let _ = frame(&desk.ctx, &mut desk.app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    for _ in 0..20 {
+        let _ = desk.paint();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    desk.assert_no_input("the message stays");
+    assert!(desk.composer().submit_error().is_some());
+    assert_draft(desk.composer());
+
+    // The command of somebody else is a text too: no second one, and no key that removes it.
+    let _ = desk.paint();
+    let button = desk.composer().clear_card_screen().button.expect("the button");
+    let _ = click_at(&desk.ctx, &mut desk.app, button.center());
+    let _ = desk.paint();
+    assert!(
+        desk.composer().clear_card_screen().card.is_none(),
+        "the click asks nothing"
+    );
+    desk.clear_late();
+    desk.assert_refused(ClearContextRefusal::NotWaiting(
+        ModelSwitchRefusal::TerminalInputNotEmpty,
+    ));
+}
+
+#[test]
+fn clear_context_of_a_panel_that_closes_or_starts_again_sends_no_enter() {
     let mut desk = Desk::new(PanelKind::Claude);
     desk.clear_late();
     desk.paint_until_typed(COMMAND);
@@ -420,7 +520,7 @@ fn clear_context_of_a_panel_that_closes_or_starts_again_types_nothing_more() {
     assert!(!desk.composer().clear_running());
     desk.show(&command_list(), "/clear");
     std::thread::sleep(Duration::from_millis(600));
-    desk.assert_no_input("nothing goes out");
+    assert_eq!(desk.take_input(), TAKE_BACK);
 
     let mut desk = Desk::new(PanelKind::Claude);
     desk.clear_late();
@@ -431,7 +531,7 @@ fn clear_context_of_a_panel_that_closes_or_starts_again_types_nothing_more() {
 
 #[test]
 fn clear_context_of_an_agent_without_a_proved_command_types_nothing() {
-    for kind in [PanelKind::Codex, PanelKind::Grok, PanelKind::OpenCode] {
+    for kind in [PanelKind::Grok, PanelKind::OpenCode] {
         let mut desk = Desk::new(kind);
         let _ = desk.paint();
         assert_eq!(desk.composer().clear_card_screen().button, None, "{kind:?}");
