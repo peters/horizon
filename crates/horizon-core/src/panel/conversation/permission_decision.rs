@@ -11,6 +11,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use horizon_conversation::reader::input_field::{AgentInputField, extract_agent_controls};
 use horizon_conversation::{AgentKind, ConversationDocument, PermissionPrompt, PermissionPromptKind, QuestionCardForm};
 
+use super::command_menu::CommandMenu;
 use super::free_field::shows_free_field;
 use super::live_menu::{menu_is_above_screen, state_on_live_screen};
 use super::{AgentProcessLife, ConversationScrollTracker, PanelAgentState, active_permission, derive_agent_state};
@@ -58,6 +59,7 @@ pub(crate) struct LiveAgentScreen {
     pub(crate) field: AgentInputField,
     /// The agent waits for a message, with no open menu.
     pub(super) field_is_free: bool,
+    pub(crate) command_menu: CommandMenu,
     /// The message field below the open prompt has the keyboard.
     draft_has_keys: bool,
 }
@@ -70,16 +72,17 @@ impl LiveAgentScreen {
     pub(super) fn of_program(kind: AgentKind, terminal: &SyncTerminalHandle, life: AgentProcessLife) -> Self {
         let snapshot = terminal.extract_conversation_snapshot(&mut ConversationScrollTracker::default());
         let is_alternate_screen = snapshot.is_alternate_screen();
-        let (document, field, field_is_free, is_above) = if is_alternate_screen {
-            (None, AgentInputField::Unavailable, false, false)
+        let (document, field, field_is_free, command_menu, is_above) = if is_alternate_screen {
+            (None, AgentInputField::Unavailable, false, CommandMenu::Unknown, false)
         } else {
             let extracted = snapshot.into_terminal_lines_with_hrows();
             let screen_start = extracted.line_start_hrows.partition_point(Option::is_some);
             let field = extract_agent_controls(kind, &extracted.lines, screen_start).input_field;
             let is_free = shows_free_field(kind, &extracted.lines, screen_start, &field);
+            let command_menu = CommandMenu::read(kind, &extracted.lines, screen_start);
             let document = horizon_conversation::document::build(kind, &extracted.lines, None);
             let is_above = menu_is_above_screen(&document, &extracted.lines, screen_start);
-            (Some(document), field, is_free, is_above)
+            (Some(document), field, is_free, command_menu, is_above)
         };
         let state = state_on_live_screen(
             derive_agent_state(document.as_ref(), life, is_alternate_screen),
@@ -94,6 +97,7 @@ impl LiveAgentScreen {
             state,
             field,
             field_is_free,
+            command_menu,
             draft_has_keys,
         }
     }

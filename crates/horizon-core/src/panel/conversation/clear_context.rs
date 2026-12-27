@@ -261,6 +261,7 @@ impl ClearContextJob {
             let shown = screen.field.text().filter(|_| screen.field_is_free);
             let shows_command = shown.is_some_and(|shown| field_text_matches_sent(command, shown));
             let is_ready = shows_command
+                && screen.command_menu.runs(command)
                 && start.elapsed() >= PROMPT_SUBMIT_ENTER_DELAY
                 && (self.is_alone)()
                 && self.terminal.output_wake.generation() == output;

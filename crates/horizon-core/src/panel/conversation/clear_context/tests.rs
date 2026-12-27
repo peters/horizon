@@ -18,8 +18,11 @@ macro_rules! screen {
 }
 
 const EMPTY: &str = screen!("claude-2-1-357-field-empty");
-/// `/status` in the input line, with the list of commands that the real program opens below it.
-const COMMAND_LIST: &str = screen!("draft-chrome/claude-03-slash-popup-new-session");
+/// `/clear` in the input line, with the menu that the real program opens below it.
+const COMMAND_LIST: &str = screen!("claude-2-1-358-clear-menu-100-columns");
+const COMMAND_LIST_NARROW: &str = screen!("claude-2-1-358-clear-menu-50-columns");
+/// The person has two commands of their own with `clear` in the name.
+const COMMAND_LIST_OWN: &str = screen!("claude-2-1-358-clear-menu-own-commands");
 const DRAFT: &str = screen!("draft-chrome/claude-05-after-escape");
 const WORKS: &str = screen!("draft-chrome/claude-04a-working-empty-draft");
 const PERMISSION: &str = screen!("claude-2-1-355-command-60-columns");
@@ -129,8 +132,13 @@ fn wait_until(what: &str, mut is_true: impl FnMut() -> bool) {
     }
 }
 
-fn command_list() -> String {
-    COMMAND_LIST.replace("status", "clear")
+/// The menu with the first of the two own commands as its selected row.
+fn other_command_selected() -> String {
+    let (screen, menu) = COMMAND_LIST_OWN.rsplit_once("❯ /").expect("selected row");
+    let (own, rest) = menu
+        .split_once("\\x1b[38;2;168;168;168m \\x1b[0m")
+        .expect("first own command");
+    format!("{screen}  /{own}❯{rest}")
 }
 
 fn not_waiting(reason: ModelSwitchRefusal) -> ClearContextEnd {
@@ -144,9 +152,23 @@ fn clear_context_submits_the_command_when_the_line_shows_it_alone() {
     sleep(PROMPT_SUBMIT_ENTER_DELAY * 2);
     assert_eq!(agent.writes(), PASTE, "no Enter before the line shows the command");
 
-    agent.show(&command_list());
+    agent.show(COMMAND_LIST);
     assert_eq!(end.recv_timeout(LONG), Ok(ClearContextEnd::Sent));
     assert_eq!(agent.writes(), PASTE_AND_ENTER);
+}
+
+#[test]
+fn clear_context_submits_the_command_that_the_menu_of_the_agent_selects() {
+    for (name, screen) in [
+        ("a narrow terminal", COMMAND_LIST_NARROW),
+        ("own commands with a similar name", COMMAND_LIST_OWN),
+    ] {
+        let agent = Agent::new(EMPTY);
+        let end = agent.typed(LONG);
+        agent.show(screen);
+        assert_eq!(end.recv_timeout(LONG), Ok(ClearContextEnd::Sent), "{name}");
+        assert_eq!(agent.writes(), PASTE_AND_ENTER, "{name}");
+    }
 }
 
 #[test]
@@ -250,7 +272,7 @@ fn clear_context_enter_never_answers_a_prompt_that_opened_after_the_command() {
             Ok(ClearContextEnd::Unsent(ClearContextUnsent::PromptOpened)),
             "{name}"
         );
-        agent.show(&command_list());
+        agent.show(COMMAND_LIST);
         sleep(PROMPT_SUBMIT_ENTER_DELAY * 2);
         assert_eq!(agent.writes(), PASTE, "{name}");
     }
@@ -282,7 +304,7 @@ fn clear_context_enter_stays_out_after_another_input_a_stop_or_the_end_of_the_ag
         let mut agent = Agent::new(EMPTY);
         let end = agent.typed(LONG);
         change(&mut agent);
-        agent.show(&command_list());
+        agent.show(COMMAND_LIST);
         assert_eq!(end.recv_timeout(LONG), Ok(ClearContextEnd::Unsent(reason)), "{name}");
         assert_eq!(agent.writes(), PASTE, "{name}");
     }
@@ -290,12 +312,13 @@ fn clear_context_enter_stays_out_after_another_input_a_stop_or_the_end_of_the_ag
 
 #[test]
 fn clear_context_enter_stays_out_when_the_line_shows_more_than_the_command_or_the_agent_works() {
-    let joined = COMMAND_LIST.replace("/status\\x1b[0;7m", "half a text /clear\\x1b[0;7m");
+    let joined = COMMAND_LIST.replace("m/clear\\x1b[0m", "mhalf a text /clear\\x1b[0m");
     assert_ne!(joined, COMMAND_LIST);
     for (name, screen) in [
         ("a joined text", joined.as_str()),
         ("a turn", WORKS),
         ("no text", EMPTY),
+        ("another command in the menu", other_command_selected().as_str()),
     ] {
         let agent = Agent::new(EMPTY);
         let end = agent.typed(SHORT);

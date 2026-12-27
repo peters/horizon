@@ -45,10 +45,9 @@ const TERMINAL_TEXT: &str = "Unsent in the terminal";
 const HANG_LIMIT: Duration = Duration::from_secs(30);
 
 fn command_list() -> Vec<u8> {
-    let screen = include_str!(
-        "../../../../../horizon-conversation/tests/fixtures/draft-chrome/claude-03-slash-popup-new-session.txt"
-    );
-    restored_fixture_bytes(&screen.replace("status", "clear"))
+    let screen =
+        include_str!("../../../../../horizon-conversation/tests/fixtures/claude-2-1-358-clear-menu-100-columns.txt");
+    restored_fixture_bytes(screen)
 }
 
 fn screen_with_line(text: &str) -> Vec<u8> {

@@ -6,12 +6,12 @@ use super::submit::{
 use super::*;
 
 const CLEAR: &str = "/clear";
-/// `/status` in the field, with the list of commands that the real program opens below it.
-const COMMAND_LIST: &str = screen!("draft-chrome/claude-03-slash-popup-new-session");
+/// `/clear` in the field, with the menu that the real program opens below it.
+const COMMAND_LIST: &str = screen!("claude-2-1-358-clear-menu-100-columns");
 const WORKS: &str = screen!("draft-chrome/claude-04a-working-empty-draft");
 
 fn command_list() -> String {
-    recorded(COMMAND_LIST).replace("status", "clear")
+    recorded(COMMAND_LIST)
 }
 
 /// Claude Code that received the command and did not paint it yet.
@@ -75,7 +75,7 @@ fn sync_clear_command_is_not_typed_unless_the_agent_waits_with_an_empty_field() 
 #[test]
 fn sync_clear_command_keeps_its_enter_back_when_the_state_changed() {
     type Change = fn(&mut Home);
-    let changes: [(&str, Change, &str); 4] = [
+    let changes: [(&str, Change, &str); 5] = [
         ("a prompt", |home| home.show(CLAUDE_COMMAND), PROMPT_OPENED),
         (
             "a key of somebody",
@@ -89,6 +89,11 @@ fn sync_clear_command_keeps_its_enter_back_when_the_state_changed() {
         (
             "a joined text",
             |home| home.show(&field(PanelKind::Claude, "half a text /clear")),
+            NOT_SHOWN,
+        ),
+        (
+            "another command in the menu",
+            |home| home.show(&command_list().replace("  \x1b[38;2;177;185;249m❯ /", "  \x1b[38;2;177;185;249m❯ /a-")),
             NOT_SHOWN,
         ),
     ];

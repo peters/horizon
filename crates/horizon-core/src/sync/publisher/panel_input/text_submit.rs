@@ -257,17 +257,19 @@ impl TypedMessage {
         if self.seen == Some(output) {
             return self.look_again(now + LOOK_INTERVAL);
         }
-        let Some((kind, state, field)) = message_guard::live_screen(panel, &self.terminal) else {
+        let Some((kind, screen)) = message_guard::live_agent(panel, &self.terminal) else {
             return without_enter(AGENT_ENDED);
         };
+        let state = screen.state;
         if kind != self.kind || state == PanelAgentState::Exited {
             return without_enter(AGENT_ENDED);
         }
         if self.is_prompt_after_text(state) {
             return without_enter(PROMPT_OPENED);
         }
-        let takes_text = takes_message(kind, state) && (!self.clears_context || is_idle(state));
-        if !takes_text || !self.stands_in(&field) {
+        let runs_clear = || is_idle(state) && screen.command_menu.runs(&self.text);
+        let takes_text = takes_message(kind, state) && (!self.clears_context || runs_clear());
+        if !takes_text || !self.stands_in(&screen.field) {
             self.seen = Some(output);
             return self.look_again(now + LOOK_INTERVAL);
         }

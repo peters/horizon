@@ -8,6 +8,7 @@
 
 mod anchors;
 mod clear_context;
+pub(crate) mod command_menu;
 pub mod composer;
 pub mod composer_keys;
 pub mod composer_messages;

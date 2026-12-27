@@ -549,9 +549,16 @@ pub(super) fn live_screen(
     panel: &SyncPanelRegistration,
     terminal: &crate::SyncTerminalHandle,
 ) -> Option<(AgentKind, PanelAgentState, AgentInputField)> {
-    let kind = crate::sync::conversation::agent_kind_from_sync_panel(panel.summary.kind)?;
-    let screen = LiveAgentScreen::read(kind, terminal);
+    let (kind, screen) = live_agent(panel, terminal)?;
     Some((kind, screen.state, screen.field))
+}
+
+pub(super) fn live_agent(
+    panel: &SyncPanelRegistration,
+    terminal: &crate::SyncTerminalHandle,
+) -> Option<(AgentKind, LiveAgentScreen)> {
+    let kind = crate::sync::conversation::agent_kind_from_sync_panel(panel.summary.kind)?;
+    Some((kind, LiveAgentScreen::read(kind, terminal)))
 }
 
 #[cfg(test)]

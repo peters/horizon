@@ -184,6 +184,16 @@ synthetic and have the length of the recorded names. See `SYNC-183`.
   picture. The pasted text was the quoted paths of the pictures. Codex got one
   paste for each path.
 
+## Claude Code 2.1.358 clear command in the input field
+
+The `claude-2-1-358-clear-menu-*.txt` files are screens with colors. The text
+`/clear` stands in the input field, and no Enter was sent. The folder name is
+synthetic. See `CONV-335`.
+
+- `100-columns` and `50-columns` have the menu of the program below the field.
+- `own-commands` has two more rows for the commands `/clear-notes` and
+  `/a-clear` of the person.
+
 ## Claude Code 2.1.357 long forms
 
 The `claude-2-1-357-*.txt` files are screens of Claude Code 2.1.357 at 120
