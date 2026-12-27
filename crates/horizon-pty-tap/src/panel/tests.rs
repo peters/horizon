@@ -1,8 +1,8 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::frames::{self, Frame};
-use crate::stop::OutputMarker;
+use crate::stop::{OpenMarkers, OutputMarker};
 
 const MARKER: &[u8] = b"\x1b]2;HORIZON_CLEAR:0f\x07";
 
@@ -16,9 +16,9 @@ fn a_program_that_ends_before_the_action_of_its_marker_gets_it_and_loses_no_outp
         cell_height: 16,
     };
     let mut panel = PanelPty::attached(link, size).expect("a panel attaches");
-    let parsed = Arc::new(AtomicBool::new(false));
+    let open = OpenMarkers::default();
     let actions = Arc::new(AtomicUsize::new(0));
-    let stop = OutputStop::new(OutputMarker::new(MARKER).expect("a marker"), Arc::clone(&parsed), {
+    let stop = OutputStop::new(OutputMarker::new(MARKER).expect("a marker"), open.clone(), {
         let actions = Arc::clone(&actions);
         move || {
             actions.fetch_add(1, Ordering::AcqRel);
@@ -37,7 +37,7 @@ fn a_program_that_ends_before_the_action_of_its_marker_gets_it_and_loses_no_outp
     };
 
     assert_eq!(read(&mut panel), [b"before", MARKER].concat());
-    parsed.store(true, Ordering::Release);
+    assert!(open.take(), "the parser takes the marker");
     // The event loop sees the end now, reads one time more and then ends.
     assert!(
         panel.next_child_event().is_some(),

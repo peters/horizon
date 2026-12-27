@@ -18,7 +18,7 @@
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A sequence of bytes to find in the output of a program, also when its reads split it.
 #[derive(Clone, Debug)]
@@ -64,10 +64,43 @@ impl OutputMarker {
     }
 }
 
+/// The markers that are on their way through the parser. The reader of the output and the owner of the grid share them.
+///
+/// A parser can report two different sequences with one event. Only the reader sees the bytes, so the owner of the grid
+/// asks here whether a title came from a marker.
+#[derive(Clone, Debug, Default)]
+pub struct OpenMarkers(Arc<AtomicUsize>);
+
+impl OpenMarkers {
+    /// The next bytes for the parser end with a marker.
+    pub fn add(&self) {
+        self.0.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The parser reported the content of a marker. Returns whether a marker was open, and closes it.
+    #[must_use]
+    pub fn take(&self) -> bool {
+        self.0
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |open| open.checked_sub(1))
+            .is_ok()
+    }
+
+    /// Whether the parser took all markers.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 0
+    }
+
+    /// Forget the markers that a parser held back when it ended.
+    pub fn clear(&self) {
+        self.0.store(0, Ordering::Release);
+    }
+}
+
 /// What a panel does at a marker in the output of its program.
 pub struct OutputStop {
     marker: OutputMarker,
-    parsed: Arc<AtomicBool>,
+    open: OpenMarkers,
     action: Box<dyn FnMut() + Send>,
 }
 
@@ -75,12 +108,12 @@ impl OutputStop {
     /// Run `action` after each `marker`. It runs on the thread of the event loop, which holds the lease of the lock of
     /// the grid then, so it must take that lock without a lease.
     ///
-    /// The owner of the grid sets `parsed` when its parser takes the marker. Without that, the marker was not a sequence
-    /// of its own, for example in a synchronized update, and the action does not run.
-    pub fn new(marker: OutputMarker, parsed: Arc<AtomicBool>, action: impl FnMut() + Send + 'static) -> Self {
+    /// The reader adds each marker to `open`, and the owner of the grid takes it when its parser reports it. A marker that
+    /// stays open was not a sequence of its own, for example in a synchronized update, and the action does not run.
+    pub fn new(marker: OutputMarker, open: OpenMarkers, action: impl FnMut() + Send + 'static) -> Self {
         Self {
             marker,
-            parsed,
+            open,
             action: Box::new(action),
         }
     }
@@ -156,6 +189,8 @@ impl StoppedReader {
             return Ok(got);
         };
         if !self.wake.raise() {
+            self.stop.open.add();
+            self.pass(&buffer[end..got]);
             return Ok(got);
         }
         if is_kept {
@@ -163,7 +198,7 @@ impl StoppedReader {
         } else {
             self.kept.extend_from_slice(&buffer[end..got]);
         }
-        self.stop.parsed.store(false, Ordering::Release);
+        self.stop.open.add();
         self.phase = Phase::Given {
             free: buffer.len() - end,
         };
@@ -188,21 +223,31 @@ impl StoppedReader {
     fn read_last(&mut self, buffer: &mut [u8], output: &mut impl Read) -> io::Result<usize> {
         let mut got = self.take_kept(buffer);
         if got == 0 {
-            return output.read(buffer);
-        }
-        while got < buffer.len() {
-            match output.read(&mut buffer[got..]) {
-                Ok(0) => break,
-                Ok(more) => got += more,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break,
+            got = output.read(buffer)?;
+        } else {
+            while got < buffer.len() {
+                match output.read(&mut buffer[got..]) {
+                    Ok(0) => break,
+                    Ok(more) => got += more,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
             }
         }
+        self.pass(&buffer[..got]);
         Ok(got)
     }
 
+    /// Give `output` to the parser without a stop. Its markers are still markers.
+    fn pass(&mut self, mut output: &[u8]) {
+        while let Some(end) = self.stop.marker.end_in(output) {
+            self.stop.open.add();
+            output = &output[end..];
+        }
+    }
+
     fn marker_is_parsed(&self) -> bool {
-        self.stop.parsed.load(Ordering::Acquire)
+        self.stop.open.is_empty()
     }
 
     fn act(&mut self) {

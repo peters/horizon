@@ -4816,8 +4816,11 @@ board for the run before and the run after.
   11. In a Codex panel, ask for the numbers from 1 to 60 and type `/clear`.
       Result: the panel has no row `Conversation cleared`.
   12. In a Shell panel, run `printf '\033]2;HORIZON_CLEAR:sample\007'; sleep 2`.
-      Result: the title of the panel does not change, and the panel has no row
+      Result: Horizon uses the text as a usual title, and the panel has no row
       `Conversation cleared`.
+  13. In the Claude Code panel, type `/rename HORIZON_CLEAR:test` and push Enter.
+      Result: Horizon does not hide this name in the title of the panel. The
+      history gets no new row `Conversation cleared`.
 
 - **CV-245** Check a Claude Code question below a list and a table (`CONV-245`).
   1. Run `cargo nextest run --locked -p horizon-conversation --test claude_question_after_list`.

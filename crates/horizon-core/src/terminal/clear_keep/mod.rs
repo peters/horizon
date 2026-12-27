@@ -9,8 +9,8 @@ mod mark;
 mod marker;
 
 pub(crate) use self::mark::ClearMark;
+pub(super) use self::marker::ClearMarker;
 pub use self::marker::clear_marker;
-pub(super) use self::marker::{ClearMarker, is_clear_title};
 
 #[cfg(test)]
 mod tests;

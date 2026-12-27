@@ -3,12 +3,12 @@
 
 use std::collections::VecDeque;
 use std::io::{self, ErrorKind, Read};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rustix::net::{RecvFlags, recv};
 
-use super::{OutputMarker, OutputStop, StoppedReader};
+use super::{OpenMarkers, OutputMarker, OutputStop, StoppedReader};
 
 const MARKER: &[u8] = b"\x1b]2;HORIZON_CLEAR:0f\x07";
 /// The length of the buffer of the model, and the length that it parses with one lock.
@@ -45,13 +45,15 @@ struct Grid {
     acted_at: Vec<usize>,
     /// The event loop has the lock now.
     locked: bool,
-    /// The parser holds the titles back, as in a synchronized update.
-    holds_back: bool,
+    /// The titles of the markers that the parser did not report yet.
+    titles: usize,
+    /// How many of the last titles the parser holds back, as in a synchronized update.
+    holds_back: usize,
 }
 
 struct Panel {
     grid: Arc<Mutex<Grid>>,
-    parsed: Arc<AtomicBool>,
+    open: OpenMarkers,
     reader: StoppedReader,
     buffer: usize,
 }
@@ -59,10 +61,10 @@ struct Panel {
 impl Panel {
     fn new() -> Self {
         let grid = Arc::new(Mutex::new(Grid::default()));
-        let parsed = Arc::new(AtomicBool::new(false));
+        let open = OpenMarkers::default();
         let acted = Arc::clone(&grid);
         let marker = OutputMarker::new(MARKER).expect("a marker with one escape byte");
-        let stop = OutputStop::new(marker, Arc::clone(&parsed), move || {
+        let stop = OutputStop::new(marker, open.clone(), move || {
             let mut grid = acted.lock().unwrap_or_else(PoisonError::into_inner);
             assert!(!grid.locked, "the action takes the lock that the event loop holds");
             let at = grid.output.len();
@@ -70,7 +72,7 @@ impl Panel {
         });
         Self {
             grid,
-            parsed,
+            open,
             reader: StoppedReader::new(stop).expect("a wake"),
             buffer: BUFFER,
         }
@@ -84,9 +86,13 @@ impl Panel {
         let mut grid = self.grid();
         let before = grid.output.len();
         grid.output.extend_from_slice(bytes);
-        let titles = positions(&grid.output).into_iter().filter(|end| *end > before).count();
-        if titles > 0 && !grid.holds_back {
-            self.parsed.store(true, Ordering::Release);
+        grid.titles += positions(&grid.output).into_iter().filter(|end| *end > before).count();
+        while grid.titles > grid.holds_back {
+            grid.titles -= 1;
+            assert!(
+                self.open.take(),
+                "the reader told of the marker before the parser got it"
+            );
         }
     }
 
@@ -140,6 +146,7 @@ impl Panel {
         let grid = self.grid();
         assert_eq!(grid.output, output, "all bytes, in order");
         assert_eq!(grid.acted_at, positions(output), "the action runs between two bytes");
+        assert!(self.open.is_empty(), "the parser took each marker");
     }
 }
 
@@ -236,7 +243,7 @@ fn an_action_does_not_wait_for_more_output() {
 #[test]
 fn a_marker_that_the_parser_holds_back_stops_nothing() {
     let mut panel = Panel::new();
-    panel.grid().holds_back = true;
+    panel.grid().holds_back = usize::MAX;
     let output = joined([b"before", MARKER, b"after"]);
 
     panel.run(Program::of([&output, b"more"]), || true);
@@ -249,14 +256,33 @@ fn a_marker_that_the_parser_holds_back_stops_nothing() {
 #[test]
 fn a_title_that_the_parser_held_back_does_not_count_for_the_next_marker() {
     let mut panel = Panel::new();
-    panel.grid().holds_back = true;
+    panel.grid().holds_back = usize::MAX;
     panel.run(Program::of([MARKER]), || true);
-    // The end of the synchronized update gives the title of the first marker.
-    panel.parsed.store(true, Ordering::Release);
 
+    // The first synchronized update ends in the same read in which a second one holds the next marker.
+    panel.grid().holds_back = 1;
     panel.run(Program::of([MARKER, b"after"]), || true);
-
     assert!(panel.grid().acted_at.is_empty());
+
+    // The parser reports the second title and the third one before the output goes on.
+    panel.grid().holds_back = 0;
+    panel.run(Program::of([MARKER, b"after"]), || true);
+    assert_eq!(panel.grid().acted_at, [3 * MARKER.len() + 5]);
+    assert!(panel.open.is_empty());
+}
+
+#[test]
+fn a_marker_that_cannot_stop_the_output_is_still_a_marker() {
+    let mut panel = Panel::new();
+    let (no_reader, _) = UnixStream::pair().expect("a socket pair");
+    let _signal = std::mem::replace(&mut panel.reader.wake.signal, no_reader);
+    let output = joined([b"before", MARKER, b"between", MARKER, b"after"]);
+
+    panel.run(Program::of([&output]), || true);
+
+    assert_eq!(panel.grid().output, output);
+    assert!(panel.grid().acted_at.is_empty(), "an action needs a wake");
+    assert!(panel.open.is_empty(), "the parser took both markers");
 }
 
 #[test]
@@ -277,6 +303,7 @@ fn output_that_is_almost_a_marker_goes_through() {
 
     assert_eq!(panel.grid().output, output);
     assert!(panel.grid().acted_at.is_empty());
+    assert!(!panel.open.take(), "no title is the title of a marker");
     assert_eq!(panel.reader.kept.capacity(), 0, "no bytes are kept");
 }
 
@@ -310,6 +337,7 @@ fn the_end_of_the_program_leaves_no_byte_and_no_action_behind() {
         assert_eq!(grid.output, output, "after {calls} calls");
         assert!(positions(&output).starts_with(&grid.acted_at), "after {calls} calls");
         assert_eq!(grid.acted_at.is_empty(), calls == 0, "after {calls} calls");
+        assert!(panel.open.is_empty(), "after {calls} calls");
     }
 }
 
