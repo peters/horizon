@@ -1,6 +1,10 @@
 //! End-to-end integration tests for `horizon home` daemon, `SyncSubscriber` pairing,
 //! live terminal sync, device listing, and revocation.
 
+// This live test needs the Linux Wayland capture worker.
+#[cfg(target_os = "linux")]
+mod desktop;
+
 use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -163,6 +167,7 @@ fn home_daemon_pairs_subscribers_streams_live_board_and_revokes_and_stops_cleanl
                 tailnet_ips: Some(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
                 device_name: Some("cloud-node".into()),
                 dns_name: None,
+                share_desktop: None,
                 install_signal_handlers: false,
                 ready_tx: Some(ready_tx),
             },

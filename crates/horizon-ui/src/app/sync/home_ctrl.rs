@@ -1,5 +1,7 @@
 //! `SyncController` / `HorizonApp` Home mode orchestration, Tailscale probe/recovery dispatch, and polling (`W10`).
 
+#[cfg(target_os = "linux")]
+mod desktop;
 mod state;
 mod worker;
 
@@ -51,6 +53,10 @@ impl SyncController {
 
     pub(in crate::app::sync) fn take_home_service(&mut self) -> Option<Arc<Mutex<SyncHomeService>>> {
         self.home_agent_models = None;
+        #[cfg(target_os = "linux")]
+        if self.home.desktop.take().is_some() {
+            self.home.pending_catalog = None;
+        }
         self.home_service.take()
     }
 
@@ -568,7 +574,7 @@ impl HorizonApp {
         }
         let mut changed = self.poll_inbound_board_actions(ctx);
         if self.sync.home_service.is_some() && self.startup_receiver.is_none() {
-            if let Some(cat) = self.next_sync_catalog() {
+            if let Some(cat) = self.next_home_catalog() {
                 self.sync.home.pending_catalog = Some(cat);
                 changed = true;
             } else if had_panel_output {

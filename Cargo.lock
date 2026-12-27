@@ -2503,6 +2503,7 @@ dependencies = [
  "git2",
  "horizon-browser-routines",
  "horizon-conversation",
+ "horizon-desktop",
  "horizon-hub",
  "horizon-netsim",
  "horizon-pty-tap",

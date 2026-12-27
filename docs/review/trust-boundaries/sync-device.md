@@ -1,8 +1,8 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
+applyTo: "crates/horizon-desktop/src/**,crates/horizon-core/src/device/desktop.rs,crates/horizon-ui/src/home_cli/desktop.rs,crates/horizon-ui/src/home_cli/mod.rs,crates/horizon-ui/src/home_cli/daemon.rs,crates/horizon-ui/src/app/sync/home_ctrl/desktop.rs,crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
-# Trust boundary of synced VNC device panels
+# Trust boundary of synced Device panels
 
 The Sync v2 device frame path streams native VNC panel frames and interactive
 actions between a home node, a sync hub, and paired away devices. The wire
@@ -17,6 +17,30 @@ The H.264 scaler checks the packed source length before it uses the
 output buffer. It rejects empty dimensions and enlargement. Keep the
 output, row and byte offsets private to each stream. A change between
 RGB and RGBA must invalidate the byte offsets.
+
+## Local consent for one Wayland output
+
+A process in a foreground Linux terminal can select an output with
+`horizon home run --share-desktop OUTPUT`. The home checks the foreground
+process group of the terminal and requires a terminal for diagnostics.
+It excludes this option from a restart. A saved board, a service start and
+a Device watch request cannot enable the share. A process with shell access
+can start its own home. This option does not isolate a shell from its owner.
+
+Every paired device can watch the entire selected output. The share includes
+all visible windows, notifications and the pointer. The home uses the ID
+`desktop-stream-screen` and the title **Shared desktop**. The registration
+contains no display path or output name. The home refuses an ID conflict.
+The registration and the local handle both specify **View only**. The
+source has no input dispatcher. The other panels keep their usual access
+rules.
+
+The [native source](../../architecture/native-desktop.md) uses the explicit
+Wayland display and refuses an inherited socket. It checks the output name,
+pixel format, dimensions and stride before it accepts an image. A request
+to watch the Device can start capture only for that output. Zero demand
+cancels the copy. A capture error ends the share. A closed source cannot
+start again through an old handle. There is no automatic switch to VNC.
 
 ## Untrusted: device frames, watch demands, desktop names, and device actions
 

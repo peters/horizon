@@ -20,6 +20,7 @@ pub(crate) struct HomeDaemonOptions {
     pub tailnet_ips: Option<Vec<IpAddr>>,
     pub device_name: Option<String>,
     pub dns_name: Option<String>,
+    pub share_desktop: Option<String>,
     pub install_signal_handlers: bool,
     pub ready_tx: Option<SyncSender<Result<(), String>>>,
 }
@@ -31,6 +32,7 @@ impl Default for HomeDaemonOptions {
             tailnet_ips: None,
             device_name: None,
             dns_name: None,
+            share_desktop: None,
             install_signal_handlers: false,
             ready_tx: None,
         }
@@ -62,6 +64,19 @@ pub(crate) fn run_home_daemon(
     result
 }
 
+fn check_control_socket(horizon_home: &HorizonHome) -> Result<(), String> {
+    match send_control_request(horizon_home, &ControlRequest::Status) {
+        Ok(_) => Err(ControlIpcError::AlreadyRunning.to_string()),
+        Err(ControlIpcError::UnsafePath(reason)) => Err(format!("unsafe control socket path: {reason}")),
+        Err(
+            ControlIpcError::NotRunning
+            | ControlIpcError::AlreadyRunning
+            | ControlIpcError::Remote(_)
+            | ControlIpcError::Transport(_),
+        ) => Ok(()),
+    }
+}
+
 fn start_and_drive_home_daemon(
     horizon_home: &HorizonHome,
     config_path: PathBuf,
@@ -69,16 +84,7 @@ fn start_and_drive_home_daemon(
     options: HomeDaemonOptions,
     ready_tx: Option<&SyncSender<Result<(), String>>>,
 ) -> Result<HomeDaemonExit, String> {
-    match send_control_request(horizon_home, &ControlRequest::Status) {
-        Ok(_) => return Err(ControlIpcError::AlreadyRunning.to_string()),
-        Err(ControlIpcError::UnsafePath(reason)) => return Err(format!("unsafe control socket path: {reason}")),
-        Err(
-            ControlIpcError::NotRunning
-            | ControlIpcError::AlreadyRunning
-            | ControlIpcError::Remote(_)
-            | ControlIpcError::Transport(_),
-        ) => {}
-    }
+    check_control_socket(horizon_home)?;
 
     SyncConfig::warm_machine_id_cache();
     let (node_id, _device_id, display_name) = config.sync.effective_identity();
@@ -126,6 +132,11 @@ fn start_and_drive_home_daemon(
         SyncHomeService::start(home_cfg).map_err(|error| error.to_string())?,
     ));
     runner.app_mut().attach_sync_home_service(Arc::clone(&home_service));
+    let stop_on_hangup = options.share_desktop.is_some();
+    #[cfg(target_os = "linux")]
+    if let Some(output) = options.share_desktop {
+        runner.app_mut().share_desktop(output)?;
+    }
 
     let drain = RestartDrain::new();
     let mut ipc_server = ControlServer::bind(
@@ -144,7 +155,7 @@ fn start_and_drive_home_daemon(
 
     let _ = runner.step_tick();
     let signal_guard = if options.install_signal_handlers {
-        Some(spawn_signal_watcher(runner.stop_handle())?)
+        Some(spawn_signal_watcher(runner.stop_handle(), stop_on_hangup)?)
     } else {
         None
     };
@@ -219,7 +230,7 @@ impl Drop for SignalWatcherGuard {
     }
 }
 
-fn spawn_signal_watcher(stop_handle: HeadlessStopHandle) -> Result<SignalWatcherGuard, String> {
+fn spawn_signal_watcher(stop_handle: HeadlessStopHandle, stop_on_hangup: bool) -> Result<SignalWatcherGuard, String> {
     let (cancel_tx, cancel_rx) = oneshot::channel();
     let handle = std::thread::Builder::new()
         .name("horizon-home-signals".into())
@@ -227,7 +238,7 @@ fn spawn_signal_watcher(stop_handle: HeadlessStopHandle) -> Result<SignalWatcher
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_io().build() else {
                 return;
             };
-            rt.block_on(wait_for_termination_signal(stop_handle, cancel_rx));
+            rt.block_on(wait_for_termination_signal(stop_handle, cancel_rx, stop_on_hangup));
         })
         .map_err(|error| format!("failed to spawn signal watcher: {error}"))?;
     Ok(SignalWatcherGuard {
@@ -236,7 +247,11 @@ fn spawn_signal_watcher(stop_handle: HeadlessStopHandle) -> Result<SignalWatcher
     })
 }
 
-async fn wait_for_termination_signal(stop_handle: HeadlessStopHandle, mut cancel_rx: oneshot::Receiver<()>) {
+async fn wait_for_termination_signal(
+    stop_handle: HeadlessStopHandle,
+    mut cancel_rx: oneshot::Receiver<()>,
+    stop_on_hangup: bool,
+) {
     use tokio::signal::unix::{SignalKind, signal};
 
     let Ok(mut sigterm) = signal(SignalKind::terminate()) else {
@@ -245,7 +260,7 @@ async fn wait_for_termination_signal(stop_handle: HeadlessStopHandle, mut cancel
     let Ok(mut sigint) = signal(SignalKind::interrupt()) else {
         return;
     };
-    // Ignore SIGHUP so detached headless homes stay running when an SSH login shell closes.
+    // A detached home survives logout. A foreground desktop share ends with its terminal.
     let mut sighup = signal(SignalKind::hangup()).ok();
 
     loop {
@@ -267,6 +282,10 @@ async fn wait_for_termination_signal(stop_handle: HeadlessStopHandle, mut cancel
                     None => std::future::pending().await,
                 }
             } => {
+                if stop_on_hangup {
+                    stop_handle.stop();
+                    break;
+                }
                 tracing::debug!("ignoring SIGHUP in Horizon home daemon");
             }
         }

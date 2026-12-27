@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod desktop;
 mod frame_slot;
 mod sync_mirror;
 
@@ -8,6 +10,8 @@ use crate::browser::manifest::device::DeviceIdentity;
 use crate::ssh::SshConnection;
 use crate::{Error, Result};
 
+#[cfg(target_os = "linux")]
+pub use desktop::DesktopSource;
 pub use frame_slot::{
     DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInputCommand, DeviceInputDispatcher,
     DeviceLiveFn, DeviceSessionBridge,

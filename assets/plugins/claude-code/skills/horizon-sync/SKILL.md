@@ -574,6 +574,35 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
    Include the explicit result lines in the setup report even if the person
    deliberately skips both products.
 
+## Share one Linux desktop for this run
+
+Use this option only when the person explicitly wants to share the entire
+output with all paired devices. It needs a Linux terminal in the foreground
+and a compatible Wayland compositor such as Sway. The home must have an
+active local workspace. A home that already runs cannot add the option
+through a remote command. Do not stop a home to enable it without permission.
+
+> **CAUTION:** All paired devices can see every visible window, notification
+> and pointer on the output. Check the devices and the output first.
+
+In the selected Wayland session, start the home with the exact output name.
+For example, use the following command for `HEADLESS-1`.
+
+```sh
+horizon home run --share-desktop HEADLESS-1
+```
+
+The home requires `WAYLAND_DISPLAY` and refuses an inherited `WAYLAND_SOCKET`.
+The **Shared desktop** Device stays in the initial local workspace.
+The first watcher starts capture. Even **Full access** permits only a view
+of this Device. The usual Device codec setting applies. In automatic mode,
+the home can download the verified OpenH264 library.
+
+Ctrl+C stops the home and the share. A restart does not restore the share.
+An invalid output, a capture error or a panel ID conflict disables the share.
+Use a separate VNC Device if the compositor does not support capture or
+the person needs remote input. There is no automatic switch to VNC.
+
 ## Pair an away device from a shell
 
 Use `horizon home join` on the away device when nobody can click **Pair &

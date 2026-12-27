@@ -72,6 +72,7 @@ apple-native-keyring-store.workspace = true
 security-framework.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+horizon-desktop.workspace = true
 zbus-secret-service-keyring-store.workspace = true
 secret-service.workspace = true
 

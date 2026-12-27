@@ -166,6 +166,8 @@ pub(in crate::app::sync) struct HomeUiState {
     pub(super) last_refresh: Option<Instant>,
     pub(super) last_service_error: Option<String>,
     pub(in crate::app::sync) pending_catalog: Option<SyncNodeCatalog>,
+    #[cfg(target_os = "linux")]
+    pub(super) desktop: Option<super::desktop::DesktopShare>,
     pub(super) start_gen: Option<u64>,
     pub(super) code_gen: Option<u64>,
     pub(super) refresh_gen: Option<u64>,
