@@ -122,6 +122,20 @@ pub fn active_status_text(doc: Option<&ConversationDocument>) -> Option<&str> {
         .map(|status| status.text.as_str())
 }
 
+/// How long an interrupt-like key stays out after the Enter of a clear command. The agent shows its hook later.
+const CLEAR_HOLD: Duration = Duration::from_secs(1);
+
+/// Whether an interrupt-like key must stay out because the agent clears its context (CONV-335). Claude Code waits for
+/// its `SessionEnd` hook then. An Escape in that time does not stop the clear, and it puts the command back into the
+/// input field, where it joins the next message.
+///
+/// `sent_at`: when the Enter of the last clear command went out.
+#[must_use]
+pub fn clear_holds_interrupt(doc: Option<&ConversationDocument>, sent_at: Option<Instant>, now: Instant) -> bool {
+    sent_at.is_some_and(|at| now.saturating_duration_since(at) < CLEAR_HOLD)
+        || active_status_text(doc).is_some_and(|text| text.contains("running SessionEnd hook"))
+}
+
 /// What to do with one interrupt-like key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterruptDecision {

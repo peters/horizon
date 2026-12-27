@@ -20,12 +20,15 @@ use horizon_core::sync::{
 use horizon_core::{
     BackgroundWork, ClearContextEnd, ClearContextJob, ClearContextRefusal, ClearContextUnsent, ModelSwitchRefusal,
     PanelAgentState, PanelId, WorkSource, active_permission, active_question, clear_context_state_refusal,
+    clear_holds_interrupt,
 };
 
 use super::super::HorizonApp;
+use super::ComposerPtyWrite;
 use crate::conversation_composer::ComposerWidgetState;
 use crate::conversation_composer::delivery::refusal_text;
 
+const STOP_WITHOUT_EFFECT: &str = "The agent clears its context. Stop has no effect now.";
 const UNKNOWN: &str = "Delivery unknown. Check the terminal before clearing the context again.";
 
 /// A command that is on its way. The end of this record stops the job before its next write.
@@ -242,11 +245,32 @@ impl HorizonApp {
                 composer.set_clear_running(false);
                 match error.0 {
                     Some(error) => composer.set_submit_error(error),
-                    None => composer.clear_submit_error(),
+                    None => {
+                        composer.note_clear_sent(now);
+                        composer.clear_submit_error();
+                    }
                 }
             }
             ctx.request_repaint();
         }
+    }
+
+    /// Whether Stop and its keys must write nothing, because the agent clears its context or soon does. A job on this
+    /// computer ends and takes its command back. Everything else runs to its end.
+    pub(super) fn clear_keeps_interrupt_out(&mut self, write: &ComposerPtyWrite<'_>) -> bool {
+        self.stop_clear_context(write.panel_id);
+        let pending = self.pending_clears.get(&write.panel_id);
+        let is_local = matches!(pending, Some(PendingClear::Local(_)));
+        let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&write.panel_id) else {
+            return pending.is_some();
+        };
+        if pending.is_none() && !clear_holds_interrupt(write.current_doc, composer.clear_sent_at(), write.now) {
+            return false;
+        }
+        if !is_local {
+            composer.set_state_submit_error(STOP_WITHOUT_EFFECT, write.agent_state);
+        }
+        true
     }
 
     /// The person pressed Stop. The job ends before its next write, and its result still shows. An input that left
@@ -351,5 +375,5 @@ fn not_cleared(reason: &str) -> String {
 }
 
 fn not_submitted(reason: &str) -> String {
-    format!("{} The command can stand in the terminal input.", not_cleared(reason))
+    format!("{} Check the terminal input.", not_cleared(reason))
 }
