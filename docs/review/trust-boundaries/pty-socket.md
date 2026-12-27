@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-pty-tap/src/frames.rs,crates/horizon-pty-tap/src/socket.rs,crates/horizon-pty-tap/src/panel.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/terminal/content.rs"
+applyTo: "crates/horizon-pty-tap/src/frames.rs,crates/horizon-pty-tap/src/socket.rs,crates/horizon-pty-tap/src/panel.rs,crates/horizon-pty-tap/src/stop.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/terminal/content.rs,crates/horizon-core/src/terminal/clear_keep/**"
 ---
 
 # Trust boundary of the PTY socket transport
@@ -21,6 +21,12 @@ panel holder over a framed Unix socket.
   `LinkReader` surfaces `Frame::Exit(status)` or EOF cleanly to `EventedPty` so
   the terminal event loop stops without panicking.
 
+- **A Claude Code program can ask for a stop of its own output.** `stop.rs`
+  compares the output with one fixed marker, a title with the launch token of the
+  panel. Each program in the panel has that token in its environment, so each one
+  can print the marker. Then Horizon copies the rows in view of this terminal into its
+  history and adds one row (`terminal/clear_keep/`).
+
 ## The guarantees
 
 - **A screen check has a separate bound.** For an unhooked permission
@@ -38,6 +44,15 @@ panel holder over a framed Unix socket.
 - **Serialized close framing.** `HolderClose::close` shares a mutex with
   `LinkWriter` so `Frame::Close` flushes any in-progress `Input`/`Resize` frame
   first and never interleaves bytes inside another frame.
+- **A stop loses no output.** The reader gives each byte to the parser one time
+  and in its order, with the marker and also at the end of the program. It keeps
+  at most the bytes of one read. A marker that the parser does not report, for
+  example in a synchronized update, stops nothing.
+- **Only Horizon writes the row that proves a clear.** Each cell of the row has a
+  link with a random value of this terminal, and Horizon gives that value to no
+  program. The same text in the output of a program is not that row. A program
+  that prints the marker gets a copy of its own rows and one line, and nothing
+  else.
 - **No unsafe code outside `EventedReadWrite::register`.** `horizon-pty-tap` uses
   `#![deny(unsafe_code)]` and restricts `#[allow(unsafe_code)]` to forwarding
   `EventedReadWrite::register` on sources owned by `PanelPty`.

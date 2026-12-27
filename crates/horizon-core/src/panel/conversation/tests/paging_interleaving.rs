@@ -224,6 +224,30 @@ fn sync_page_copy_distinguishes_empty_history_from_a_missing_or_evicted_anchor()
     assert!(result.rows_read() <= conversation_lock_row_budget(80));
 }
 
+#[test]
+fn a_loaded_page_knows_the_row_that_proves_a_clear() {
+    let terminal = make_mirror_terminal(4, 80, 128);
+    let text = crate::terminal::ClearMark::TEXT;
+    let own = format!("\x1b]8;;{}\x1b\\{text}\x1b]8;;\x1b\\", terminal.clear_mark.link());
+    let mut rows: Vec<_> = (0..68).map(|row| row.to_string()).collect();
+    rows[38] = own;
+    rows[39] = text.to_owned();
+    feed_lines(&terminal, &rows.iter().map(String::as_str).collect::<Vec<_>>());
+
+    let OlderPageCopyResult::Copied(page) =
+        extract_older_history_page_raw(&terminal, page_before_output(&terminal, 40))
+    else {
+        panic!("the tracked row is still in the grid");
+    };
+
+    let (lines, _, _) = page.into_lines_and_hrows();
+    let read: Vec<_> = lines
+        .iter()
+        .map(|line| (line.text.as_str(), line.is_clear_mark()))
+        .collect();
+    assert_eq!(read, [(text, true), (text, false)]);
+}
+
 #[derive(Clone, Copy, Debug)]
 enum KeepReleaseKind {
     ReleaseOutside,

@@ -1,0 +1,444 @@
+7[r8[?25h[?25l[?2004h[?2031h[?1004h]0;Claude Code[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[12G[39m[49m[1mClaude[19GCode[24G[22m[38;2;168;168;168mv2.1.358[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[12G[38;2;168;168;168mOpus[17G5.6[21G·[23GAPI[27GUsage[33GBilling[39m
+[38;2;215;119;87m ▝▝[7G▝▝[12G[38;2;168;168;168m~/tide-pool[39m
+
+[38;2;215;119;87m▎[3G[39m[1mAuto[8Gmode[13Gis[16Gnow[20GClaude[27GCode's[34Gdefault[42Gpermission[53Gmode.[22m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mAuto[8Gmode[13Glets[18GClaude[25Ghandle[32Gpermission[43Gprompts[51Gautomatically.[66GClaude[73Gchecks[80Geach[85Gtool[90Gcall[95Gfor[39m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mrisky[9Gactions[17Gand[21Gprompt[28Ginjection[38Gbefore[45Gexecuting,[56Gruns[61Gthe[65Gones[70Git[73Gassesses[82Gas[85Glower-risk,[97Gand[39m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mblocks[10Gthe[14Grest.[39m
+[38;2;215;119;87m▎[3G]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes[38;2;168;168;168mhttps://code.claude.com/docs/en/permission-modes[39m]8;;
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[81G[38;2;168;168;168m◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A]0;✳ Claude Code[2D[3B[17C[1A[38;2;168;168;168m (shift+tab to cycle) · ← for agents[39m
+[2C[3A[>0q[?u]7501;?[c[<u[>5u[>4;2m[2D[3B[2C[3Atell[8Gme[11Gnote[16Gone[7m [38C[2B[27m               
+[18C[3A[18D[3B[4A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255mtell me note one[39m                                                                                  [1B[49m[K[1B[38;2;215;119;87m✢[39m [38;2;215;119;87mSpelunkin[38;2;235;159;127mg…[38;2;215;119;87m [38;2;168;168;168m(running UserPromptSubmit hook · 0s)[39m[K[2C[1B[K
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;168;168;168m❯ [39m[7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A]0;◐ Claude Code[2D[3B[14C[6A[K
+
+
+
+
+
+[2C[3A]0;◐ Sample[2D[3B[6A[38;2;255;255;255m●[3G[39mHere is note[16Gone.[21GThe[25Gtide[30Gpool[35Gis[38Gcalm.[2B[38;2;215;119;87m✢[39m [38;2;235;159;127mSpelunking…[38;2;215;119;87m [38;2;168;168;168m(running Stop hook · 0s)[39m[K[1B[K[2B[38;2;168;168;168m❯ [39m[7m [27m[K
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A[2D[3B[6A[38;2;168;168;168m✻[3GChurned for 0s · done 10:44 AM[39m[K[3B❯ [41C[2B[38;2;168;168;168m← for agents[39m                   
+[2C[3A]0;✳ Sample[2D[3B[2C[3Atell[8Gme[11Gnote[16Gtwo[7m [38C[2B[27m               
+[18C[3A[18D[3B[4A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255mtell me note two[39m                                                                                  [1B[49m[K[1B[38;2;215;119;87m·[39m [38;2;235;159;127mGa[38;2;215;119;87mlloping… [38;2;168;168;168m(running UserPromptSubmit hook · 0s)[39m[K[1B[38;2;168;168;168m  ⎿  Tip: Start small, ask Claude for a plan, and check its edits[81G[39m[K
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;168;168;168m❯ [39m[7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A]0;◐ Sample[2D[3B[13C[7A[K
+
+
+
+
+
+
+[2C[3A[2D[3B[7A[38;2;255;255;255m●[3G[39mHere is note[16Gtwo.[21GThe[25Gtide[30Gpool[35Gis[38Gcalm.[1B[K[1B[38;2;215;119;87m·[3G[38;2;230;149;117mGalloping…[38;2;215;119;87m [38;2;168;168;168m(running Stop hook · 0s)[1B[39m[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[1B[38;2;168;168;168m❯ [39m[7m [27m[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A[2D[3B[6A[38;2;168;168;168m✻[3GSautéed for 0s · done 10:44 AM[39m[K[3B❯ [41C[2B[38;2;168;168;168m← for agents[39m                   
+[2C[3A]0;✳ Sample[2D[3B[2C[3AROWS[8G320[12Gplease[7m [38C[2B[27m               
+[17C[3A[17D[3B[4A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255mROWS 320 please[39m                                                                                   [1B[49m[K[1B[38;2;215;119;87m·[39m [38;2;215;119;87mStewing… [38;2;168;168;168m(running UserPromptSubmit hook · 0s)[39m[K[1B[38;2;168;168;168m  ⎿  Tip: Use plan mode to prepare for a complex request before making changes · shift+tab[92Gto cycle [39m
+[6G[38;2;168;168;168mto[9Gplan[14Gmode[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;168;168;168m❯ [39m[7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A]0;◐ Sample[2D[3B[11C[8A[K
+
+
+
+
+
+
+
+[2C[3A[2D[3B[8A[38;2;255;255;255m●[3G[39m- row 001[13Gof[16Gthe[20Glong[25Gnote[1B  - row 002 of the long note[K[2C[1B-[5Grow 003 of the[20Glong[25Gnote[2C[1B-[5Grow[9G004[13Gof[16Gthe[20Glong[25Gnote[1B  - row 005 of the long note[K[1B  -[5Grow[9G006[13Gof[16Gthe[20Glong[25Gnote[1B  - row 007 of the long note[K[2C[1B- row 008 of the long note[K
+[3G-[5Grow[9G009[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G010[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G011[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G012[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G013[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G014[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G015[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G016[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G017[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G018[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G019[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G020[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G021[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G022[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G023[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G024[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G025[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G026[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G027[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G028[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G029[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G030[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G031[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G032[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G033[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G034[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G035[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G036[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G037[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G038[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G039[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G040[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G041[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G042[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G043[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G044[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G045[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G046[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G047[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G048[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G049[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G050[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G051[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G052[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G053[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G054[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G055[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G056[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G057[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G058[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G059[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G060[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G061[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G062[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G063[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G064[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G065[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G066[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G067[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G068[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G069[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G070[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G071[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G072[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G073[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G074[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G075[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G076[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G077[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G078[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G079[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G080[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G081[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G082[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G083[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G084[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G085[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G086[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G087[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G088[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G089[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G090[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G091[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G092[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G093[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G094[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G095[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G096[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G097[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G098[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G099[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G100[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G101[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G102[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G103[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G104[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G105[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G106[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G107[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G108[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G109[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G110[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G111[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G112[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G113[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G114[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G115[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G116[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G117[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G118[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G119[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G120[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G121[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G122[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G123[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G124[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G125[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G126[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G127[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G128[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G129[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G130[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G131[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G132[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G133[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G134[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G135[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G136[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G137[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G138[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G139[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G140[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G141[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G142[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G143[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G144[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G145[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G146[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G147[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G148[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G149[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G150[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G151[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G152[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G153[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G154[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G155[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G156[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G157[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G158[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G159[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G160[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G161[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G162[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G163[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G164[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G165[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G166[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G167[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G168[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G169[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G170[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G171[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G172[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G173[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G174[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G175[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G176[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G177[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G178[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G179[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G180[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G181[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G182[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G183[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G184[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G185[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G186[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G187[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G188[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G189[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G190[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G191[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G192[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G193[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G194[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G195[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G196[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G197[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G198[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G199[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G200[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G201[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G202[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G203[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G204[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G205[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G206[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G207[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G208[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G209[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G210[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G211[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G212[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G213[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G214[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G215[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G216[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G217[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G218[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G219[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G220[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G221[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G222[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G223[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G224[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G225[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G226[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G227[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G228[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G229[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G230[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G231[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G232[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G233[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G234[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G235[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G236[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G237[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G238[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G239[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G240[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G241[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G242[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G243[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G244[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G245[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G246[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G247[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G248[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G249[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G250[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G251[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G252[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G253[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G254[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G255[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G256[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G257[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G258[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G259[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G260[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G261[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G262[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G263[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G264[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G265[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G266[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G267[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G268[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G269[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G270[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G271[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G272[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G273[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G274[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G275[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G276[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G277[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G278[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G279[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G280[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G281[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G282[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G283[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G284[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G285[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G286[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G287[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G288[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G289[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G290[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G291[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G292[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G293[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G294[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G295[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G296[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G297[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G298[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G299[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G300[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G301[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G302[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G303[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G304[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G305[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G306[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G307[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G308[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G309[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G310[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G311[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G312[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G313[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G314[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G315[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G316[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G317[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G318[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G319[13Gof[16Gthe[20Glong[25Gnote
+[3G-[5Grow[9G320[13Gof[16Gthe[20Glong[25Gnote
+
+[38;2;215;119;87m·[3G[38;2;228;144;112mStewing…[38;2;215;119;87m [38;2;168;168;168m(running[21GStop[26Ghook[31G·[33G0s)[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;168;168;168m❯ [39m[7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[59G·[61G←[63Gfor[67Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A[2D[3B[6A[38;2;168;168;168m✻[3GCogitated for 0s · d[24Gne 10:44[33GAM[39m[K[3B❯ [41C[2B[38;2;168;168;168m← for agents[39m                   
+[2C[3A]0;✳ Sample[2D[3B[2C[3A[38;2;177;185;249m/clear[39m[7m [2C[2B[27m[38;2;177;185;249m❯ /[1mclear[22m                      Start a new session with empty context; loops carry over, and the[39m[K
+[33G[38;2;177;185;249mold[37Gone[41Gstays[47Gin[50G/resume[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+[8C[17A]0;◐ Sample[8D[17B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[1A[9A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255m/clear[39m                                                                                            [1B[49m[K[1B[38;2;215;119;87m·[39m [38;2;215;119;87mLe[38;2;235;159;127mvit[38;2;215;119;87mating… [38;2;168;168;168m(running SessionEnd hook · 0s)[39m[K[1B[38;2;168;168;168m  ⎿  Tip: Use /memory to view and manage Claude memory[39m[K[32C[1B[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[1B[38;2;168;168;168m❯ [39m[7m [1B[27m[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;255;193;7m⏵⏵ auto mode on[38;2;168;168;168m (shift+tab to cycle) · esc to interrupt · ← for agents[81G◐ medium · /effort[1B[39m[K[1B[K[1B[K[1B[K[1B[K[1B[K[1B[K[1B[K[1B[K[8A[2C[3A]2;HORIZON_CLEAR:test]0;◐ Claude Code[2D[3B[H[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[2K[1B[H[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[12G[39m[49m[1mClaude[19GCode[24G[22m[38;2;168;168;168mv2.1.358[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[12G[38;2;168;168;168mOpus[17G5.6[21G·[23GAPI[27GUsage[33GBilling[39m
+[38;2;215;119;87m ▝▝[7G▝▝[12G[38;2;168;168;168m~/tide-pool[39m
+
+[38;2;215;119;87m▎[3G[39m[1mAuto[8Gmode[13Gis[16Gnow[20GClaude[27GCode's[34Gdefault[42Gpermission[53Gmode.[22m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mAuto[8Gmode[13Glets[18GClaude[25Ghandle[32Gpermission[43Gprompts[51Gautomatically.[66GClaude[73Gchecks[80Geach[85Gtool[90Gcall[95Gfor[39m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mrisky[9Gactions[17Gand[21Gprompt[28Ginjection[38Gbefore[45Gexecuting,[56Gruns[61Gthe[65Gones[70Git[73Gassesses[82Gas[85Glower-risk,[97Gand[39m
+[38;2;215;119;87m▎[3G[38;2;168;168;168mblocks[10Gthe[14Grest.[39m
+[38;2;215;119;87m▎[3G]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes[38;2;168;168;168mhttps://code.claude.com/docs/en/permission-modes[39m]8;;
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+❯ [7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42G←[44Gfor[48Gagents[81G◐[83Gmedium[90G·[92G/effort[39m
+[2C[3A]0;✳ Claude Code[2D[3B[80C[1A[K
+[2C[3A[2D[3B[38C[1A[K
+[2C[3A[2D[3B[2C[3Atell[8Gme[11Gnote[16Gthree[7m [27m
+
+
+[20C[3A[20D[3B[4A[48;2;50;50;50m[38;2;168;168;168m❯ [38;2;255;255;255mtell me note three[39m                                                                                [1B[49m[K[1B[38;2;215;119;87m✢[39m [38;2;215;119;87mBoogieing… [38;2;168;168;168m(running UserPromptSubmit hook · 0s)[39m[K[1B[38;2;168;168;168m  ⎿  Tip: Use /theme to ch[28Gnge the color theme[39m
+
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[38;2;168;168;168m❯ [39m[7m [27m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[39m
+[2C[3A]0;◐ Claude Code[2D[3B[13C[7A[K
+
+
+
+
+
+
+[2C[3A]0;◐ Sample[2D[3B[7A[38;2;255;255;255m●[3G[39mHere is note[16Gthree.[23GThe[27Gtide[32Gpool[37Gis[40Gcalm.[1B[K[1B[38;2;215;119;87m✢[3G[38;2;218;124;92mBoogieing…[38;2;215;119;87m [1B[39m[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[1B[38;2;168;168;168m❯ [39m[7m [27m[K[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────[39m
+[3G[38;2;255;193;7m⏵⏵[6Gauto[11Gmode[16Gon[38;2;168;168;168m (shift+tab[30Gto[33Gcycle)[40G·[42Gesc[46Gto[49Ginterrupt[39m
+[2C[3A[2D[3B[6A[38;2;215;119;87m·[3G[38;2;220;129;97mBoogieing…[14G[38;2;168;168;168m(running Stop hook · 0s · ↓[42G2 tokens)[39m
+
+
+
+
+
+[2C[3A[2D[3B[6A[38;2;168;168;168m✻[3GChurned for 0s · done 10:44 AM[39m[K[3B❯ [38C[2B[K
+[2C[3A]0;✳ Sample[2D[3B[?1004l[>4m[<u[?2031l[?2004l(B[0m[?1016l[?1006l[?1003l[?1002l[?1000l[?7h[?25h7[r8]0;
+Resume this session with:
+claude --resume 00000000-0000-4000-8000-000000000000

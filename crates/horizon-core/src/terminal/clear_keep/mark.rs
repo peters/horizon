@@ -13,7 +13,8 @@ const LINK_SCHEME: &str = "horizon-clear:";
 /// no program. The same text without that link, or with the link of another terminal, is output of a program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClearMark {
-    link: Arc<str>,
+    /// A thin pointer, so that `Terminal` stays small.
+    link: Arc<Box<str>>,
 }
 
 impl ClearMark {
@@ -22,7 +23,7 @@ impl ClearMark {
 
     pub(crate) fn new() -> Self {
         Self {
-            link: format!("{LINK_SCHEME}{}", uuid::Uuid::new_v4().simple()).into(),
+            link: Arc::new(format!("{LINK_SCHEME}{}", uuid::Uuid::new_v4().simple()).into_boxed_str()),
         }
     }
 

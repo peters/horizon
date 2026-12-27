@@ -88,3 +88,130 @@ an inline Claude panel, and Horizon does not report the override. This is the
 intended default, because a fullscreen panel loses the panel history, the
 scrollbar and the board search. Keep the override in mind when a person asks why
 the setting has no effect.
+
+## Context: a clear erases the messages in view
+
+At `/clear`, Claude Code erases the screen and draws a new one. It writes no
+row to the history first. So the messages that are in view at that time are in
+no history. The person loses up to one screen of text, and the newest text is
+the text that goes. The history also has no sign of the clear.
+
+Claude Code has two forms of this erase. The first form erases from the top of
+the screen and draws the logo again. The second form erases from the message
+field down, and the rows above the field stay on the screen.
+
+Claude Code runs the `SessionEnd` hooks before the erase. A hook can answer with
+`terminalSequence`, and Claude Code prints this text to its terminal. The erase
+comes after it, usually in the next read of the terminal.
+
+## Decision
+
+Horizon keeps the rows in view at a clear of Claude Code, and writes one row
+that proves the clear. All rules below are for Claude Code panels only. Codex and
+all other programs keep their behavior.
+
+### The marker
+
+- The `SessionEnd` hook of Horizon answers with a marker when the reason is
+  exactly `clear`. No other event and no other reason gives a marker. The marker
+  is the title `HORIZON_CLEAR:` with the launch owner of the program, as
+  `ESC ]2; ... BEL`.
+- A lost event does not stop the marker. The hook answers also when the work
+  ledger cannot take the event, and the ledger keeps its own rules for that.
+- The marker is not a secret of high value. The launch owner stops an accidental
+  match with other text. A program in the panel can print the marker itself, and
+  then it gets a copy of its own rows and one line.
+- A terminal title that starts with `HORIZON_CLEAR:` is never the title of a
+  panel, for all programs and launch owners.
+- After Horizon attaches to a program that still runs, the work ledger gives the
+  launch owner. A launch writes its owner there before the program starts, and a
+  new launch replaces it. Horizon does not read the environment of a running
+  program from the system. Without that record, a clear keeps no rows.
+
+### The copy
+
+- Horizon moves the filled rows of the screen into the history. It adds one row
+  with the text `Conversation cleared` below them. Then it puts a copy of the rows
+  back on the screen. The blank rows below the text do not move.
+- The program sees no difference. The cells, the cursor, the saved cursor, the
+  modes and the scroll region are the same before and after. For this reason,
+  Horizon does not scroll the screen with bytes. Such a scroll gives a wrong
+  screen when the program erases only from its field down.
+- One row has no copy on the screen. When the terminal got more rows after a
+  clear, the line of that clear can be in view again. The program did not write
+  that line, and one clear has one line. So Horizon moves the line back into the
+  history, and its place on the screen is blank. A line with other text of the
+  program in it is a row of the program, and it stays.
+- The original rows go into the history and the copy stays on the screen. So a
+  line that started in the history stays one line, and each line keeps its ID. The
+  marks of the person, a selection and a view that is scrolled up stay on their
+  rows.
+- The row that proves the clear has a link on each cell, `horizon-clear:` with a
+  random value of this terminal. Horizon gives that value to no program. The
+  text without that link, or with another link, is output of a program. Horizon
+  opens no such link, so a click on the row does nothing.
+- The alternate screen has no history. A marker there changes nothing.
+
+### The place in the output
+
+- The copy runs exactly between the last byte of the marker and the next byte.
+  One read of the terminal can have bytes on both sides, and two reads can split
+  the marker.
+- The event loop of `alacritty_terminal` parses all bytes of a read together.
+  So the reader of the panel stops the output at the end of the marker. It keeps
+  the bytes after the marker until the copy is done. A socket pair wakes the event
+  loop, because the program can be silent after the marker.
+  [The pin record](alacritty-terminal-pin.md) names the properties of the event
+  loop that this needs.
+- The copy runs only when the parser reported the title of the marker. In a
+  synchronized update the parser holds the title back. Then all bytes go through
+  and there is no copy. No timer is necessary.
+- The copy runs on the thread of the event loop. The UI thread does not wait for
+  it. A program without a marker costs one search for the escape byte, and no
+  memory.
+- The saved output of a panel holder goes through the same steps, so a restored
+  panel has the same grid as before.
+
+### Limits
+
+- The hook has a time limit in Claude Code. When the hook is too slow, there is
+  no marker. The clear then loses the rows as before, and there is no line.
+- The history gets the screen as it is. The `/clear` command, the empty field and
+  the rows below it are above the line.
+- A message that waits in the queue at the clear shows two times, because Claude
+  Code draws it again.
+- When the terminal gets more rows, `alacritty_terminal` moves the newest rows of
+  the history back to the screen. A wider terminal can do the same when a line in
+  view wraps. The program can then erase these rows, and also the line. This is
+  the same as for all other history.
+- A panel without a holder that opens again after a restart replays its text
+  only. It keeps no rows at the markers in that text.
+- When a restored panel gets the first part of a marker from the holder and the
+  rest as new output, it finds no marker.
+- An older Horizon that shows a program with this marker has the marker as its
+  title until the next title.
+
+## Verification
+
+Run the commands on Linux and macOS. `CV-336` in
+[the conversation procedure](../testing/procedures/conversation-view.md) checks a
+real Claude Code.
+
+| Rule | Normal case | Failure or boundary case |
+|---|---|---|
+| The program sees no difference | `the_history_gets_the_filled_rows_and_the_mark_and_the_screen_stays`: the history grows by the filled rows and one row, and the screen is equal cell by cell. | `a_program_sees_no_difference` gives random output before and after the copy. `the_screen_after_each_recording_is_the_screen_without_the_marks` uses output of Claude Code with a second clear, an empty session and a narrow terminal. |
+| The rows stay | `each_clear_has_one_mark_below_the_screen_that_it_cleared` and `an_answer_that_is_longer_than_the_screen_stays_whole`: all 320 numbered rows are there one time. | `a_history_with_less_room_drops_its_oldest_rows` and `a_clear_on_the_alternate_screen_keeps_nothing`. |
+| The rows of the history keep their identity | `each_line_keeps_its_id_when_its_row_goes_into_the_history`, `a_mark_of_the_person_stays_on_the_line_that_it_marks`, `a_person_who_scrolled_up_keeps_the_same_rows` and `a_selection_keeps_its_text`. | `the_mark_is_a_line_of_its_own_below_a_row_that_wrapped` and `the_mark_stays_one_row_through_each_width_and_height`. |
+| One clear has one line | `each_clear_has_one_mark_below_the_screen_that_it_cleared`. | `each_clear_has_one_mark_when_the_terminal_grew_between_them` and `a_row_that_the_program_wrote_over_a_mark_stays_in_view`. |
+| Only Horizon writes the proof | `only_the_row_with_the_link_of_this_terminal_is_a_clear` and `a_loaded_page_knows_the_row_that_proves_a_clear`. | The same test has the text without a link, with the link of another terminal and with more text: no clear. `a_click_on_the_row_that_proves_a_clear_does_nothing`. |
+| The exact place | `bytes_on_both_sides_of_the_marker_in_one_read_go_to_both_sides_of_the_clear`. | `a_marker_that_is_split_at_any_byte_is_found`, `a_lock_that_the_loop_does_not_get_at_once_changes_nothing` and `many_readers_of_the_grid_lose_no_byte_and_no_clear`. |
+| All output goes through | `a_long_output_arrives_whole_with_markers_in_it`. | `the_end_of_the_program_leaves_no_byte_and_no_action_behind`, `the_last_read_gives_the_kept_bytes_and_the_output_after_them`, `a_program_that_ends_before_the_action_of_its_marker_gets_it_and_loses_no_output`, `a_marker_in_a_synchronized_update_goes_through_without_a_clear` and `an_update_that_the_program_never_ends_still_shows_its_text`. |
+| Only this program | `only_a_clear_of_claude_code_gives_its_terminal_a_marker`. | `output_without_the_marker_of_this_launch_gives_no_clear`, `a_program_of_another_kind_gets_no_clear` and `the_panel_shows_no_title_of_a_marker`. |
+| A program that still runs | `a_reattached_claude_code_panel_keeps_the_rows_of_each_clear` and `the_saved_output_of_a_program_gives_the_grid_of_its_live_output`. | `only_a_reattached_claude_code_panel_gets_the_launch_of_its_program`: Codex and a panel without a record get no launch owner. |
+| An away device | `sync_an_away_device_gets_the_kept_rows_and_the_mark`: only the new rows go out, and the epoch stays. | The away device refuses a click on the row with the same rule: `a_click_on_the_row_that_proves_a_clear_does_nothing`. |
+
+```sh
+cargo nextest run -p horizon-pty-tap
+cargo nextest run -p horizon-core -E 'test(clear_keep) + test(paging_interleaving) + test(spawn::holder)'
+cargo nextest run -p horizon-ui -E 'binary(agent_work_hook) + test(open_target)'
+```

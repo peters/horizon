@@ -1,0 +1,136 @@
+//! Real output of Claude Code with a marker at each clear. `recordings/README.md` tells how it was made.
+
+use super::{
+    Grid, OWNER, assert_same_grid, assert_same_screen, is_mark, launch_of, marker, options, plain, text, texts,
+};
+use crate::terminal::Terminal;
+
+struct Recording {
+    name: &'static str,
+    cols: u16,
+    bytes: &'static [u8],
+}
+
+const ROWS: u16 = 30;
+const RECORDINGS: [Recording; 5] = [
+    Recording {
+        name: "a clear that draws the whole screen again",
+        cols: 100,
+        bytes: include_bytes!("recordings/typed-100.pty"),
+    },
+    Recording {
+        name: "three clears on one screen, the later ones from the field down",
+        cols: 100,
+        bytes: include_bytes!("recordings/second-100.pty"),
+    },
+    Recording {
+        name: "three clears on one narrow screen",
+        cols: 60,
+        bytes: include_bytes!("recordings/second-60.pty"),
+    },
+    Recording {
+        name: "a clear of an empty conversation",
+        cols: 100,
+        bytes: include_bytes!("recordings/empty-100.pty"),
+    },
+    Recording {
+        name: "a clear below an answer that is longer than the screen",
+        cols: 100,
+        bytes: LONG,
+    },
+];
+const LONG: &[u8] = include_bytes!("recordings/long-100.pty");
+
+impl Recording {
+    /// The screen that the program had at each of its markers.
+    fn screens_at_markers(&self) -> Vec<Grid> {
+        let marker = marker();
+        let terminal = plain(ROWS, self.cols);
+        let mut fed = 0;
+        let mut screens = Vec::new();
+        for (at, _) in self
+            .bytes
+            .windows(marker.len())
+            .enumerate()
+            .filter(|(_, part)| *part == marker.as_bytes())
+        {
+            terminal.feed_static_bytes(&self.bytes[fed..at]);
+            fed = at;
+            screens.push(Grid::of(&terminal));
+        }
+        screens
+    }
+
+    fn with_marks(&self) -> Terminal {
+        self.replay(launch_of(OWNER))
+    }
+
+    fn replay(&self, env: std::collections::HashMap<String, String>) -> Terminal {
+        super::Program::attach(options(ROWS, self.cols, env), self.bytes).1
+    }
+}
+
+#[test]
+fn the_screen_after_each_recording_is_the_screen_without_the_marks() {
+    for recording in &RECORDINGS {
+        let with = Grid::of(&recording.with_marks());
+        let without = Grid::of(&recording.replay(std::collections::HashMap::new()));
+
+        assert_same_screen(&with, &without, recording.name);
+        assert_eq!(without.marks(), 0, "{}", recording.name);
+    }
+}
+
+#[test]
+fn each_clear_has_one_mark_below_the_screen_that_it_cleared() {
+    for recording in &RECORDINGS {
+        let screens = recording.screens_at_markers();
+        assert!(!screens.is_empty(), "{}", recording.name);
+
+        let history = Grid::of(&recording.with_marks()).history;
+
+        let marks: Vec<usize> = (0..history.len()).filter(|row| is_mark(&history[*row])).collect();
+        assert_eq!(marks.len(), screens.len(), "{}", recording.name);
+        for (mark, screen) in marks.into_iter().zip(screens) {
+            let mut rows = texts(&screen.screen);
+            while rows.last().is_some_and(String::is_empty) {
+                rows.pop();
+            }
+            assert_eq!(texts(&history[mark - rows.len()..mark]), rows, "{}", recording.name);
+        }
+    }
+}
+
+#[test]
+fn an_answer_that_is_longer_than_the_screen_stays_whole() {
+    let recording = RECORDINGS
+        .iter()
+        .find(|recording| recording.bytes == LONG)
+        .expect("the long answer");
+
+    let history = Grid::of(&recording.with_marks()).history;
+
+    let mark = history.iter().position(is_mark).expect("the clear");
+    let numbers: Vec<u32> = history[..mark]
+        .iter()
+        .filter_map(|row| text(row).split_once("- row ")?.1.split(' ').next()?.parse().ok())
+        .collect();
+    assert_eq!(numbers, (1..=320).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_recording_gives_the_same_grid_live_and_from_the_holder() {
+    for recording in &RECORDINGS {
+        let mut wanted = recording.bytes.to_vec();
+        wanted.extend_from_slice(b"\x1b[?1049l\r\nafter all");
+        let replayed = super::Program::attach(options(ROWS, recording.cols, launch_of(OWNER)), &wanted).1;
+
+        let (mut program, live) = super::Program::attach(options(ROWS, recording.cols, launch_of(OWNER)), b"");
+        for part in wanted.chunks(701) {
+            program.print(part);
+        }
+        super::wait_for_text(&live, "after all");
+
+        assert_same_grid(&Grid::of(&live), &Grid::of(&replayed), recording.name);
+    }
+}
