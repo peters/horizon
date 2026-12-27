@@ -28,6 +28,7 @@ use crate::device::{
     sanitize_device_watch, sanitize_device_watch_demand,
 };
 use crate::folder_list::{sanitize_folder_list_reply, sanitize_folder_list_request};
+use crate::home_health::{sanitize_home_health, sanitize_pong_node_health};
 use crate::network_share::{
     sanitize_network_share_offer, sanitize_network_stream_close, sanitize_network_stream_data,
     sanitize_network_stream_open, sanitize_network_stream_result, sanitize_network_stream_window,
@@ -251,10 +252,15 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
             m.role = DeviceRole::try_from(m.role).map_or(0, |v| v as i32);
             EnvelopePayload::Welcome(m)
         }
-        p @ (EnvelopePayload::Ping(_)
-        | EnvelopePayload::Pong(_)
-        | EnvelopePayload::DeviceSelfRevoke(_)
-        | EnvelopePayload::DeviceSelfRevokeResult(_)) => p,
+        EnvelopePayload::Ping(mut p) => {
+            p.node_health = sanitize_home_health(p.node_health.take(), current_unix_ms());
+            EnvelopePayload::Ping(p)
+        }
+        EnvelopePayload::Pong(mut p) => {
+            p.node_health = sanitize_pong_node_health(std::mem::take(&mut p.node_health), current_unix_ms());
+            EnvelopePayload::Pong(p)
+        }
+        p @ (EnvelopePayload::DeviceSelfRevoke(_) | EnvelopePayload::DeviceSelfRevokeResult(_)) => p,
         EnvelopePayload::HomeSettingsRequest(m) => {
             m.validate()?;
             EnvelopePayload::HomeSettingsRequest(m)
@@ -275,6 +281,7 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
             sanitize_machines(&mut m.machines, Some(m.node_id.as_str()))?;
             sanitize_agent_model_catalogs(&mut m.agent_models, Some(m.node_id.as_str()))?;
             sanitize_pending_restart(&mut m.pending_restart);
+            m.health = sanitize_home_health(m.health.take(), current_unix_ms());
             EnvelopePayload::NodePublish(m)
         }
         EnvelopePayload::SetSubscription(m) => {
@@ -476,12 +483,18 @@ pub fn validate_and_sanitize_hello(mut hello: Hello) -> Result<Hello, ProtocolVa
 fn sanitize_board_summary(mut summary: BoardSummary) -> VResult<BoardSummary> {
     validate_sync_id(&summary.store_id, "board_summary.store_id")?;
     check_count(summary.nodes.len(), MAX_SYNC_NODES, "board_summary.nodes")?;
+    let now_ms = current_unix_ms();
     let mut seen_nodes = HashSet::with_capacity(summary.nodes.len());
     for node in &mut summary.nodes {
         validate_sync_id(&node.node_id, "node.node_id")?;
         ensure(seen_nodes.insert(node.node_id.clone()), VErr::IdentityConflict("nodes"))?;
         node.display_name = fallback_label(&node.display_name, &node.node_id);
         sanitize_pending_restart(&mut node.pending_restart);
+        node.health = if node.online {
+            sanitize_home_health(node.health.take(), now_ms)
+        } else {
+            None
+        };
     }
     sanitize_catalog(&mut summary.workspaces, &mut summary.panels, None)?;
     sanitize_machines(&mut summary.machines, None)?;

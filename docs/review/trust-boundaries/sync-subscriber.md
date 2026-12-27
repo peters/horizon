@@ -32,6 +32,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/subscriber/connection.rs`,
 `crates/horizon-core/src/sync/subscriber/dead_link.rs`,
 `crates/horizon-core/src/sync/subscriber/folder_list.rs`,
+`crates/horizon-core/src/sync/subscriber/node_health.rs`,
 `crates/horizon-core/src/sync/subscriber/panel_files.rs`,
 `crates/horizon-core/src/sync/subscriber/question_answer.rs`,
 `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
@@ -94,6 +95,19 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   over 60 seconds, drops expired or rejected probes, and clears pending entries
   on disconnect and reconnect. It performs no disk I/O and has no control over
   protocol timeouts, retry policy, or device permissions.
+- **Received home health stays in RAM only, clears on disconnect, and avoids steady-state UI wakeups (`SYNC-208`).**
+  `NodeHealthSubState` (`crates/horizon-core/src/sync/subscriber/node_health.rs`)
+  stores sanitized `HomeHealth` snapshots per online `node_id` in memory from
+  live `BoardSummary` and `Pong` frames (`SyncSubscriber::node_health`), capped
+  at `MAX_SYNC_NODES` (`32`) and restricted to nodes that `BoardSummary`
+  reported online. The worker sets `node.health = None` on the `BoardSummary`
+  copy that it writes to `SyncSubscriberCache` SQLite, so the offline cache
+  stores zero live CPU or memory numbers. All entries clear on session disconnect or `store_id` change,
+  and `load_snapshot` and offline `board_summary` also clear `node.health`.
+  `set_health_level_wake` runs outside the subscriber lock only when a node's
+  evaluated `HomeHealthLevel` or badge changes. Steady `Healthy` `Pong` frames
+  cause zero idle window wakeups unless `set_live_health_wake` is set. Home
+  health numbers are untrusted display hints and give no authority.
 - **Event-driven wakeups read local queue state only and preserve all bounds (`SYNC-109`).**
   `horizon-sync-sub` polls its WebSocket and a per-session `mio::Waker` through
   `crates/horizon-core/src/sync/ws_poll.rs` and `crates/horizon-core/src/sync/subscriber/connection.rs`.

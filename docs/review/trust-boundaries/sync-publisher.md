@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/browser/handoff.rs,crates/horizon-core/src/browser/mod.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/agent_why.rs,crates/horizon-core/src/agent_work/sync_why.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/encoder/**,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/home_health.rs,crates/horizon-core/src/sync/home_health/**,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/pull_requests_node.rs,crates/horizon-core/src/sync/pull_requests_node/**,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/browser/handoff.rs,crates/horizon-core/src/browser/mod.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/agent_why.rs,crates/horizon-core/src/agent_work/sync_why.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -68,6 +68,21 @@ input.
   to a frame that is not complete. A byte counts one time, when
   `WsPoll::read` takes it from the socket. An error or the end of the connection
   does not count.
+- **Home health runs off the UI thread with zero process scans (`SYNC-208`).**
+  `HomeHealthSampler` (`crates/horizon-core/src/sync/home_health.rs` and
+  `crates/horizon-core/src/sync/home_health/sampler.rs`) runs on the
+  `horizon-sync-pub` thread at startup, after one CPU warm-up step, and every
+  `HOME_HEALTH_SAMPLE_INTERVAL` (`5` s). It also samples during offline backoff
+  and spawns zero threads. It never calls `sysinfo::System::new_all` or
+  `refresh_all` and reads no per-process path, argument, or environment
+  variable. It reads `System::new`, `refresh_cpu_usage`, `refresh_memory`,
+  `System::load_average`, `System::uptime`, active finite Linux `cgroup_limits`,
+  and `rustix::fs::statvfs` on the Horizon home folder. It sanitizes the
+  snapshot with `sanitize_home_health` and stores it in `HomeHealthSlot`
+  (`SyncPublisher::home_health`, `SyncHomeService::home_health`). Outgoing
+  `NodePublish.health` and `Ping.node_health` carry the latest snapshot, while
+  `PublishSignature` omits `health` and no peer field sets the sample path or
+  interval.
 - **The home constructs OSC 8 links from cells in its terminal grid.** The
   URI in a cell comes from untrusted terminal output. The exporter removes
   control characters and requires an absolute URI of at most 2,048 input bytes.

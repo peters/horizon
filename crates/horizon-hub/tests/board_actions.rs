@@ -43,6 +43,7 @@ fn recv_matching<T>(ws: &mut ClientWs, mut pred: impl FnMut(EnvelopePayload) -> 
                             EnvelopePayload::Pong(Pong {
                                 seq: ping.seq,
                                 sent_at_ms: ping.sent_at_ms,
+                                node_health: Vec::new(),
                             }),
                         );
                     }
@@ -137,6 +138,7 @@ fn sample_node_publish_with_machine() -> NodePublish {
         }],
         agent_models: Vec::new(),
         pending_restart: None,
+        health: None,
     }
 }
 
@@ -272,6 +274,7 @@ fn publish_machines(ws_home: &mut ClientWs, catalog_rev: u64, machines: Vec<Mach
             machines,
             agent_models: Vec::new(),
             pending_restart: None,
+            health: None,
         }),
     );
 }

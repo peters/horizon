@@ -196,6 +196,7 @@ pub(super) fn run_connected(
                     (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
                     m.input_generation = Arc::default();
                     m.outbox.2.clear();
+                    m.node_health.clear_entries();
                     (m.mirrors, m.outbox.1, m.dismissed, m.dismissed_ops) = Default::default();
                     shared.clear_input_pending();
                     m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()
@@ -230,7 +231,7 @@ pub(super) fn run_connected(
 }
 
 pub(super) fn on_session_disconnected(shared: &SharedSub) {
-    let (disconnect_browser_handles, fl_wakes, rc_wakes) = {
+    let (disconnect_browser_handles, fl_wakes, rc_wakes, health_wakes) = {
         let mut m = shared.lock();
         if m.core.0 {
             m.hub_pings.disconnected(Instant::now());
@@ -242,6 +243,7 @@ pub(super) fn on_session_disconnected(shared: &SharedSub) {
         m.settings = super::home_settings::Client::default();
         let fl_wakes = m.folder_list.disconnected();
         let rc_wakes = m.repo_clone.disconnected();
+        let health_wakes = m.node_health.on_disconnected();
         m.conversation.disconnected();
         m.invalidate_offline_history_on_failure();
         (
@@ -251,10 +253,12 @@ pub(super) fn on_session_disconnected(shared: &SharedSub) {
                 .collect(),
             fl_wakes,
             rc_wakes,
+            health_wakes,
         )
     };
     crate::sync::folder_list_client::fire_wakes(fl_wakes);
     crate::sync::repo_clone_client::fire_wakes(rc_wakes);
+    super::node_health::fire_health_wakes(health_wakes);
     super::browser_video::clear_browser_pictures(disconnect_browser_handles);
 }
 
@@ -401,7 +405,12 @@ fn send_ping(ws: &mut Ws, shared: &SharedSub, seq: &mut u64) -> Option<Instant> 
     *seq = seq.saturating_add(1);
     let sent = Instant::now();
     let sent_at_ms = now_ms();
-    send_payload(ws, EnvelopePayload::Ping(Ping { seq: *seq, sent_at_ms })).ok()?;
+    let ping = Ping {
+        seq: *seq,
+        sent_at_ms,
+        node_health: None,
+    };
+    send_payload(ws, EnvelopePayload::Ping(ping)).ok()?;
     shared.lock().hub_pings.sent(*seq, sent_at_ms, sent);
     Some(sent)
 }
@@ -531,49 +540,7 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                     return (false, false);
                 };
                 ctx.3.dead_link.record_inbound_frame();
-                let ok = match env.payload {
-                    Some(EnvelopePayload::Ping(p)) => {
-                        let (seq, sent_at_ms) = (p.seq, p.sent_at_ms);
-                        send_payload(ctx.0, EnvelopePayload::Pong(Pong { seq, sent_at_ms })).is_ok()
-                    }
-                    Some(EnvelopePayload::Pong(p)) => {
-                        ctx.2.lock().hub_pings.received(&p, *rx);
-                        true
-                    }
-                    Some(EnvelopePayload::BoardSummary(b)) => apply_board_summary(ctx.1, ctx.2, &b),
-                    Some(EnvelopePayload::InputAck(a)) => {
-                        if a.device_id == ctx.2.0.0 {
-                            ctx.3.dead_link.record_input_acked_through(a.acked_input_seq);
-                        }
-                        ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2)
-                    }
-                    Some(EnvelopePayload::InputStatus(s)) => apply_status(ctx, &s),
-                    Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, video_rt, &frame),
-                    Some(EnvelopePayload::DeviceFrame(frame)) => apply_device_frame(ctx, &frame),
-                    Some(EnvelopePayload::PanelFileChunk(chunk)) => panel_files::apply_chunk(ctx, &chunk),
-                    Some(EnvelopePayload::PanelFileUploadReply(r)) => panel_files::apply_upload_reply(ctx, &r),
-                    Some(EnvelopePayload::FolderListReply(r)) => folder_list::apply_reply(ctx, &r),
-                    Some(EnvelopePayload::HomeSettingsReply(reply)) => ctx.2.lock().settings.receive(reply),
-                    Some(EnvelopePayload::HomeSettingsRequest(_)) => false,
-                    Some(EnvelopePayload::RepoSearchReply(r)) => repo_clone::apply_search_reply(ctx, &r),
-                    Some(EnvelopePayload::RepoCloneProbeReply(r)) => repo_clone::apply_probe_reply(ctx, &r),
-                    Some(EnvelopePayload::RepoCloneEvent(ev)) => repo_clone::apply_clone_event(ctx, &ev),
-                    Some(EnvelopePayload::ConversationFull(msg)) => apply_conversation_full(ctx, msg),
-                    Some(EnvelopePayload::ConversationDelta(msg)) => apply_conversation_delta(ctx, msg),
-                    Some(EnvelopePayload::ConversationFallback(msg)) => apply_conversation_fallback(ctx, &msg),
-                    Some(EnvelopePayload::ConversationPictureChunk(msg)) => apply_conversation_picture_chunk(ctx, &msg),
-                    Some(EnvelopePayload::ConversationFileChunk(msg)) => apply_conversation_file_chunk(ctx, msg),
-                    Some(EnvelopePayload::ConversationHistoryPage(msg)) => apply_conversation_history_page(ctx, msg),
-                    Some(EnvelopePayload::Error(err)) => {
-                        let mut m = ctx.2.lock();
-                        m.last_failure = Some(classify_protocol_error(&err.code, &err.message));
-                        m.last_error = Some(format!("{}: {}", err.code, err.message));
-                        !err.fatal
-                    }
-                    Some(ref p) => update_panel(ctx, p),
-                    None => true,
-                };
-                if !ok {
+                if !handle_sub_inbound_payload(ctx, video_rt, *rx, env.payload) {
                     return (false, false);
                 }
                 if ctx.2.is_input_pending() {
@@ -611,6 +578,65 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
         }
     }
     (true, false)
+}
+
+fn handle_sub_inbound_payload(
+    ctx: &mut SubRun<'_>,
+    video_rt: &BrowserVideoRuntime,
+    rx: Instant,
+    payload: Option<EnvelopePayload>,
+) -> bool {
+    match payload {
+        Some(EnvelopePayload::Ping(p)) => {
+            let pong = Pong {
+                seq: p.seq,
+                sent_at_ms: p.sent_at_ms,
+                node_health: Vec::new(),
+            };
+            send_payload(ctx.0, EnvelopePayload::Pong(pong)).is_ok()
+        }
+        Some(EnvelopePayload::Pong(p)) => {
+            let health_wakes = {
+                let mut m = ctx.2.lock();
+                m.hub_pings.received(&p, rx);
+                m.node_health.apply_pong(&p.node_health)
+            };
+            super::node_health::fire_health_wakes(health_wakes);
+            true
+        }
+        Some(EnvelopePayload::BoardSummary(b)) => apply_board_summary(ctx.1, ctx.2, &b),
+        Some(EnvelopePayload::InputAck(a)) => {
+            if a.device_id == ctx.2.0.0 {
+                ctx.3.dead_link.record_input_acked_through(a.acked_input_seq);
+            }
+            ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2)
+        }
+        Some(EnvelopePayload::InputStatus(s)) => apply_status(ctx, &s),
+        Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, video_rt, &frame),
+        Some(EnvelopePayload::DeviceFrame(frame)) => apply_device_frame(ctx, &frame),
+        Some(EnvelopePayload::PanelFileChunk(chunk)) => panel_files::apply_chunk(ctx, &chunk),
+        Some(EnvelopePayload::PanelFileUploadReply(r)) => panel_files::apply_upload_reply(ctx, &r),
+        Some(EnvelopePayload::FolderListReply(r)) => folder_list::apply_reply(ctx, &r),
+        Some(EnvelopePayload::HomeSettingsReply(reply)) => ctx.2.lock().settings.receive(reply),
+        Some(EnvelopePayload::HomeSettingsRequest(_)) => false,
+        Some(EnvelopePayload::RepoSearchReply(r)) => repo_clone::apply_search_reply(ctx, &r),
+        Some(EnvelopePayload::RepoCloneProbeReply(r)) => repo_clone::apply_probe_reply(ctx, &r),
+        Some(EnvelopePayload::RepoCloneEvent(ev)) => repo_clone::apply_clone_event(ctx, &ev),
+        Some(EnvelopePayload::ConversationFull(msg)) => apply_conversation_full(ctx, msg),
+        Some(EnvelopePayload::ConversationDelta(msg)) => apply_conversation_delta(ctx, msg),
+        Some(EnvelopePayload::ConversationFallback(msg)) => apply_conversation_fallback(ctx, &msg),
+        Some(EnvelopePayload::ConversationPictureChunk(msg)) => apply_conversation_picture_chunk(ctx, &msg),
+        Some(EnvelopePayload::ConversationFileChunk(msg)) => apply_conversation_file_chunk(ctx, msg),
+        Some(EnvelopePayload::ConversationHistoryPage(msg)) => apply_conversation_history_page(ctx, msg),
+        Some(EnvelopePayload::Error(err)) => {
+            let mut m = ctx.2.lock();
+            m.last_failure = Some(classify_protocol_error(&err.code, &err.message));
+            m.last_error = Some(format!("{}: {}", err.code, err.message));
+            !err.fatal
+        }
+        Some(ref p) => update_panel(ctx, p),
+        None => true,
+    }
 }
 
 fn clone_panel_mirror_for_fallback(shared: &SharedSub, key: &PanelKey) -> Option<PanelMirrorState> {
@@ -893,7 +919,11 @@ mod tests {
             send_and_wait_readable(
                 &mut hub,
                 &client,
-                [EnvelopePayload::Ping(Ping { seq: 1, sent_at_ms: 1 })],
+                [EnvelopePayload::Ping(Ping {
+                    seq: 1,
+                    sent_at_ms: 1,
+                    node_health: None,
+                })],
             );
             let mut rx = Instant::now();
             let mut ctx = (&mut client, &mut cache, shared.as_ref(), session);
@@ -926,7 +956,11 @@ mod tests {
         let (mut client, mut hub) = loopback_ws_pair();
         let (mut cache, shared, video, session) = test_sub_ctx(dir.path());
         let mut ctx = (&mut client, &mut cache, shared.as_ref(), session);
-        let frame = hub_frame(EnvelopePayload::Ping(Ping { seq: 7, sent_at_ms: 9 }));
+        let frame = hub_frame(EnvelopePayload::Ping(Ping {
+            seq: 7,
+            sent_at_ms: 9,
+            node_health: None,
+        }));
         let (first, rest) = frame.split_at(4);
         let now = Instant::now();
         let long_ago = now.checked_sub(LIMIT * 2).expect("uptime");
@@ -1273,6 +1307,7 @@ mod tests {
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     ),
                     _ => {}
@@ -1294,6 +1329,7 @@ mod tests {
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     ),
                     _ => {}

@@ -10,7 +10,7 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
 `crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/auth/upgrade.rs`,
 `crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/frame_relay.rs`, `crates/horizon-hub/src/network_share/mod.rs`,
-`crates/horizon-hub/src/network_share/stream.rs`, `crates/horizon-hub/src/panel_file.rs`,
+`crates/horizon-hub/src/network_share/stream.rs`, `crates/horizon-hub/src/node_health.rs`, `crates/horizon-hub/src/panel_file.rs`,
 `crates/horizon-hub/src/probe.rs`,
 `crates/horizon-hub/src/repo_clone/mod.rs`,
 `crates/horizon-hub/src/repo_clone/outbound.rs`,
@@ -245,6 +245,19 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   sanitization as a home-side display hint. It relays
   `PanelSummary.agent_context_tokens` (field `37`) and
   `agent_cache_expires_at_ms` (field `38`, `SYNC-151`) in the same way.
+- **Home health stays RAM-only, bound to the active node owner, and clears on disconnect (`SYNC-208`).**
+  `HubState::node_health` (`crates/horizon-hub/src/node_health.rs`) keeps at
+  most `MAX_SYNC_NODES` (`32`) sanitized `HomeHealth` snapshots in RAM. The hub
+  writes zero health columns or rows to SQLite. Only the active authenticated
+  session of `node_id` updates `node_health` through `NodePublish.health` or
+  `Ping.node_health`. When an away subscriber (`owned.is_none()`) sends
+  `Ping.node_health`, the hub ignores it, so an away device cannot spoof home
+  health. `board_summary_with_health` attaches `NodeSummary.health` only for
+  online nodes with an active session and leaves offline nodes at `None`.
+  `handle_ping` attaches sorted `Pong.node_health` entries only for away
+  subscribers (`Full` and `ViewAndApprove`) and leaves node `Pong` replies
+  empty. `on_node_disconnect` removes the entry at once on node disconnect,
+  session replacement, or device revocation.
 - **Browser and device frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
   `BrowserFrameCache` and `DeviceFrameCache` (backed by `FrameCache` in
   `crates/horizon-hub/src/frame_relay.rs`) store either the newest latest-slot

@@ -58,6 +58,7 @@ impl Fixture {
         let pong = Pong {
             seq: receipt.seq,
             sent_at_ms: receipt.sent_at_ms,
+            node_health: Vec::new(),
         };
         self.state(|st| {
             let slot = st.sessions.get_mut(&CLIENT).expect("client");

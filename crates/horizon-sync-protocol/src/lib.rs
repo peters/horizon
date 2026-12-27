@@ -6,7 +6,9 @@
 //! ```
 //! use horizon_sync_protocol::{EnvelopePayload, Ping, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope};
 //!
-//! let env = SyncEnvelope { payload: Some(EnvelopePayload::Ping(Ping { seq: 7, sent_at_ms: 42 })) };
+//! let env = SyncEnvelope {
+//!     payload: Some(EnvelopePayload::Ping(Ping { seq: 7, sent_at_ms: 42, node_health: None })),
+//! };
 //! let bytes = encode_envelope(&env)?;
 //! assert_eq!(decode_and_sanitize_envelope(&bytes)?, env);
 //! # Ok::<(), horizon_sync_protocol::WireCodecError>(())
@@ -23,6 +25,7 @@ mod client_info;
 mod conversation;
 mod device;
 mod folder_list;
+mod home_health;
 mod home_settings;
 mod input_modes;
 mod network_share;
@@ -59,6 +62,7 @@ pub use self::client_info::*;
 pub use self::conversation::*;
 pub use self::device::*;
 pub use self::folder_list::*;
+pub use self::home_health::*;
 pub use self::home_settings::*;
 pub use self::input_modes::*;
 pub use self::network_share::*;

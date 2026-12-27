@@ -94,6 +94,7 @@ fn empty_home_summary(node_id: &str, name: &str, online: bool) -> SyncBoardSumma
             online,
             last_seen_ms: 1_000,
             pending_restart: None,
+            health: None,
         }],
         workspaces: Vec::new(),
         panels: Vec::new(),

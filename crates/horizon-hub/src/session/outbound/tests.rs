@@ -328,7 +328,11 @@ fn video_data(key_frame: bool) -> Vec<u8> {
 }
 
 fn pong(seq: u64) -> EnvelopePayload {
-    EnvelopePayload::Pong(Pong { seq, sent_at_ms: 1 })
+    EnvelopePayload::Pong(Pong {
+        seq,
+        sent_at_ms: 1,
+        node_health: Vec::new(),
+    })
 }
 
 fn screen(panel: &str, epoch: u64, screen_rev: u64, tail_line_no: u64) -> ScreenSnapshot {

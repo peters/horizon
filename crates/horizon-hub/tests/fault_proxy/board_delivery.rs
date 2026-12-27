@@ -12,7 +12,14 @@ const READ_WITHIN: Duration = Duration::from_secs(20);
 /// The boards that arrive before the answer to a ping, which the hub puts after them.
 fn boards_before_pong(ws: &mut WebSocket<TcpStream>, seq: u64) -> Vec<BoardSummary> {
     let sent_at_ms = unix_now_ms();
-    send_payload(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms }));
+    send_payload(
+        ws,
+        EnvelopePayload::Ping(Ping {
+            seq,
+            sent_at_ms,
+            node_health: None,
+        }),
+    );
     let mut boards = Vec::new();
     let pong = recv_until(ws, READ_WITHIN, |payload| match payload {
         EnvelopePayload::BoardSummary(board) => {

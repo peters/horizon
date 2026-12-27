@@ -80,7 +80,14 @@ fn connect_peer(
 }
 
 fn ping_pong_barrier(ws: &mut ClientWs, seq: u64, mut inspect: impl FnMut(&EnvelopePayload)) {
-    send_env(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: 0 }));
+    send_env(
+        ws,
+        EnvelopePayload::Ping(Ping {
+            seq,
+            sent_at_ms: 0,
+            node_health: None,
+        }),
+    );
     wait_for(ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::Pong(pong) if pong.seq == seq => Some(()),
         other => {

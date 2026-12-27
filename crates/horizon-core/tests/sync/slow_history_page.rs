@@ -121,7 +121,11 @@ impl Home {
         while !stop.load(Ordering::Acquire) {
             if last_ping.elapsed() > Duration::from_secs(5) {
                 last_ping = Instant::now();
-                self.send(EnvelopePayload::Ping(Ping { seq: 1, sent_at_ms: 0 }));
+                self.send(EnvelopePayload::Ping(Ping {
+                    seq: 1,
+                    sent_at_ms: 0,
+                    node_health: None,
+                }));
             }
             // The read timeout gives the next look at `stop`.
             if let Ok(Message::Binary(bytes)) = self.ws.read()
@@ -134,8 +138,12 @@ impl Home {
 
     fn answer(&mut self, payload: EnvelopePayload) {
         match payload {
-            EnvelopePayload::Ping(Ping { seq, sent_at_ms }) => {
-                self.send(EnvelopePayload::Pong(Pong { seq, sent_at_ms }));
+            EnvelopePayload::Ping(Ping { seq, sent_at_ms, .. }) => {
+                self.send(EnvelopePayload::Pong(Pong {
+                    seq,
+                    sent_at_ms,
+                    node_health: Vec::new(),
+                }));
             }
             EnvelopePayload::ConversationSubscribe(sub) => {
                 let doc = ConversationDocument::from_parts(true, vec![block(TAIL_LINE, 64)], None, 1, Vec::new());

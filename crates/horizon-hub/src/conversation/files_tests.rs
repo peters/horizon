@@ -115,6 +115,7 @@ fn make_hub_state() -> (tempfile::TempDir, HubState, mio::Poll, mio::Poll) {
         repo_clones: crate::repo_clone::RepoCloneRelayState::default(),
         network_share: NetworkShareState::default(),
         conversations: ConversationRelayState::default(),
+        node_health: HashMap::new(),
     };
     assert!(handle_conversation_subscribe(
         &mut st,

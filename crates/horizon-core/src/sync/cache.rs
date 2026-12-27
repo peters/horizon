@@ -221,7 +221,10 @@ impl SyncSubscriberCache {
         if let Some(b) = raw
             && let Some(EnvelopePayload::BoardSummary(mut s)) = decode_and_sanitize_envelope(&b)?.payload
         {
-            s.nodes.iter_mut().for_each(|n| n.online = false);
+            s.nodes.iter_mut().for_each(|n| {
+                n.online = false;
+                n.health = None;
+            });
             board = Some(s);
         }
         let mut p_st = self.0.prepare(SQL_PANELS)?;

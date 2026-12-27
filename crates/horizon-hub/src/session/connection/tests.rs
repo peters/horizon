@@ -278,7 +278,11 @@ fn a_newer_board_takes_the_place_of_the_one_that_waits() {
         board_rev,
         ..Default::default()
     };
-    let pong = EnvelopePayload::Pong(Pong { seq: 1, sent_at_ms: 1 });
+    let pong = EnvelopePayload::Pong(Pong {
+        seq: 1,
+        sent_at_ms: 1,
+        node_health: Vec::new(),
+    });
 
     slot.push_control(pong.clone());
     slot.push_board(board(1));

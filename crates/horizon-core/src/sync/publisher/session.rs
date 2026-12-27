@@ -44,10 +44,16 @@ pub(super) fn run_session(
     let grace = Instant::now() + cfg.hello_timeout.min(Duration::from_millis(250));
     let mut reconnect_now = false;
     while !slot.is_stopped() && last_rx.elapsed() < cfg.silence_timeout {
+        if let Some(sampler) = &mut ctx.rt.health_sampler {
+            sampler.sample_if_due(&ctx.slot.home_health, Instant::now(), now_ms());
+        }
         if last_ping.elapsed() >= cfg.ping_interval {
             (seq, last_ping) = (seq.saturating_add(1), Instant::now());
-            let mut ping = Ping::default();
-            (ping.seq, ping.sent_at_ms) = (seq, now_ms());
+            let ping = Ping {
+                seq,
+                sent_at_ms: now_ms(),
+                node_health: ctx.slot.home_health.snapshot(),
+            };
             if send_payload(ctx.ws, EnvelopePayload::Ping(ping)).is_err() {
                 break;
             }
@@ -120,6 +126,9 @@ fn next_poll_timeout(
     }
     if let Some(due) = ctx.rt.repo_clones.next_wake(now) {
         wait = wait.min(due.saturating_duration_since(now));
+    }
+    if let Some(health_wait) = ctx.rt.health_sampler.as_ref().and_then(|s| s.next_wait(now)) {
+        wait = wait.min(health_wait);
     }
     if ctx.rt.browser_exporter.has_active_watchers()
         || ctx.rt.device_exporter.has_active_watchers()

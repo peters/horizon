@@ -179,6 +179,7 @@ impl ConnCtx<'_> {
             self.writer.queue(&env_of(EnvelopePayload::Ping(Ping {
                 seq: self.ping_seq,
                 sent_at_ms: unix_now_ms(),
+                node_health: None,
             })))?;
         }
         for env in collect_outbound_step(self.shared, self.conn_id)? {

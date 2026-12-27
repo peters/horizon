@@ -433,6 +433,7 @@ fn device_panel_meta_and_backward_compat_with_older_peers() {
         machines: Vec::new(),
         agent_models: Vec::new(),
         pending_restart: None,
+        health: None,
     });
     let EnvelopePayload::NodePublish(clean) = roundtrip(env).expect("publish") else {
         panic!("expected NodePublish");

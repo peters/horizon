@@ -85,8 +85,12 @@ impl SlowHub {
     /// Answers the first ping, so the client knows the usual time of an answer.
     fn answer_first_ping(&mut self) {
         let ping = self.wait_for(|payload| matches!(payload, EnvelopePayload::Ping(_)));
-        if let EnvelopePayload::Ping(Ping { seq, sent_at_ms }) = ping {
-            self.send(EnvelopePayload::Pong(Pong { seq, sent_at_ms }));
+        if let EnvelopePayload::Ping(Ping { seq, sent_at_ms, .. }) = ping {
+            self.send(EnvelopePayload::Pong(Pong {
+                seq,
+                sent_at_ms,
+                node_health: Vec::new(),
+            }));
         }
     }
 
@@ -126,6 +130,7 @@ fn slow_message() -> Vec<u8> {
     let ping = EnvelopePayload::Ping(Ping {
         seq: SLOW_SEQ,
         sent_at_ms: u64::MAX,
+        node_health: None,
     });
     let bytes = encode_envelope(&SyncEnvelope { payload: Some(ping) }).expect("encode");
     let len = u8::try_from(bytes.len()).expect("a short message");

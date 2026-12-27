@@ -258,7 +258,11 @@ fn sync_part_of_a_message_is_a_sign_of_life_of_the_hub_one_time() {
         rt: &mut rt,
         sync_wake: &sync_wake,
     };
-    let frame = hub_frame(EnvelopePayload::Ping(Ping { seq: 7, sent_at_ms: 9 }));
+    let frame = hub_frame(EnvelopePayload::Ping(Ping {
+        seq: 7,
+        sent_at_ms: 9,
+        node_health: None,
+    }));
     let (first, rest) = frame.split_at(4);
     let long_ago = Instant::now().checked_sub(STEP_DEADLINE).expect("uptime");
     let mut last_rx = long_ago;

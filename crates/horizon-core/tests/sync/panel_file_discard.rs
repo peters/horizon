@@ -752,7 +752,14 @@ fn sync_discard_final_chunk_node_offline() {
     // The limit is longer than the read timeout of the sockets, so it cannot give the outcome.
     let mut discard = UnansweredDiscard::start(Duration::from_secs(30));
     // The hub reads a connection in order, so its answer to a ping shows that it has the discard.
-    send_frame(&mut discard.away, EnvelopePayload::Ping(Ping { seq: 1, sent_at_ms: 1 }));
+    send_frame(
+        &mut discard.away,
+        EnvelopePayload::Ping(Ping {
+            seq: 1,
+            sent_at_ms: 1,
+            node_health: None,
+        }),
+    );
     let _ = read_matching(&mut discard.away, |p| matches!(p, EnvelopePayload::Pong(_)));
     assert_no_matching_within(&mut discard.node, Duration::from_millis(60), |p| {
         matches!(p, EnvelopePayload::PanelFileDiscard(_))

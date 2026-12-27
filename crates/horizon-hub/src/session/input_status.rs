@@ -79,6 +79,7 @@ impl InputStatusDelivery {
         let ping = Ping {
             seq: Uuid::new_v4().as_u64_pair().0 | (1 << 63),
             sent_at_ms: unix_now_ms(),
+            node_health: None,
         };
         out.extend(statuses.into_iter().map(|s| env_of(EnvelopePayload::InputStatus(s))));
         out.push(env_of(EnvelopePayload::Ping(ping)));
@@ -161,6 +162,7 @@ mod tests {
         Pong {
             seq: ping.seq,
             sent_at_ms: ping.sent_at_ms,
+            node_health: Vec::new(),
         }
     }
 
@@ -198,7 +200,7 @@ mod tests {
             .expect("other connection");
         let wrong_time = Pong {
             sent_at_ms: first.sent_at_ms + 1,
-            ..first
+            ..first.clone()
         };
         delivery
             .confirm(&mut store, "away", &wrong_time)

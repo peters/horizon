@@ -48,6 +48,7 @@ mio.workspace = true
 socket2.workspace = true
 tungstenite.workspace = true
 libc.workspace = true
+sysinfo.workspace = true
 uuid.workspace = true
 git2.workspace = true
 sha2.workspace = true

@@ -137,16 +137,48 @@ message Welcome {
   uint64 acked_input_seq = 6;
 }
 
+// Host resource health snapshot of a home node. Display only; carries no paths, names, or secrets.
+message HomeHealth {
+  // Whole-host CPU utilization percentage (0..=100).
+  uint32 cpu_percent = 1;
+  // Logical CPU core count reported by the host (0 when unknown, capped to 4096).
+  uint32 cpu_cores = 2;
+  // One-minute system load average multiplied by 100 (for example 245 for 2.45, capped to 1000000).
+  uint32 load_avg_1m_x100 = 3;
+  // Used physical memory in bytes, capped to `memory_total_bytes`.
+  uint64 memory_used_bytes = 4;
+  // Total physical memory (or active container limit when lower) in bytes.
+  uint64 memory_total_bytes = 5;
+  // Unprivileged available space on the Horizon home filesystem in bytes, capped to `disk_total_bytes`.
+  uint64 disk_avail_bytes = 6;
+  // Total capacity of the Horizon home filesystem in bytes.
+  uint64 disk_total_bytes = 7;
+  // Host uptime in seconds.
+  uint64 uptime_secs = 8;
+  // Unix time in milliseconds when the home sampled these metrics (0 when unknown).
+  uint64 sampled_at_ms = 9;
+}
+
+// Latest RAM-only health snapshot for one online node, attached to `Pong` replies for away devices.
+message NodeHealth {
+  string node_id = 1;
+  HomeHealth health = 2;
+}
+
 // Bidirectional liveness probe.
 message Ping {
   uint64 seq = 1;
   uint64 sent_at_ms = 2;
+  // Latest host resource health snapshot of a publishing home node. Ignored when sent by a non-node peer.
+  HomeHealth node_health = 3;
 }
 
 // Bidirectional liveness reply echoing `seq` and `sent_at_ms`.
 message Pong {
   uint64 seq = 1;
   uint64 sent_at_ms = 2;
+  // Latest RAM-only health snapshots for online home nodes, sent by the hub to away devices.
+  repeated NodeHealth node_health = 3;
 }
 
 // Structured protocol error reported before closing or rejecting a frame.
@@ -180,6 +212,8 @@ message NodeSummary {
   uint64 last_seen_ms = 5;
   // The pending planned restart of the node, from its last `NodePublish`. Unset when none is pending.
   PendingRestart pending_restart = 6;
+  // Latest RAM-only host resource health snapshot of the online node. Unset when offline or unreported.
+  HomeHealth health = 7;
 }
 
 // Workspace layout preset published in `WorkspaceSummary` and requested via `ArrangeWorkspaceAction`.
@@ -466,6 +500,8 @@ message NodePublish {
   repeated AgentModelCatalog agent_models = 6;
   // The pending planned restart of this node. Unset when none is pending.
   PendingRestart pending_restart = 7;
+  // Latest host resource health snapshot of this node. Stored in hub RAM only.
+  HomeHealth health = 8;
 }
 
 // One model that an agent kind offers on a home, with the effort levels that the agent accepts for it.

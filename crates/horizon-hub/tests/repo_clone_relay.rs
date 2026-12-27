@@ -36,6 +36,7 @@ where
                     let pong = Pong {
                         seq: ping.seq,
                         sent_at_ms: ping.sent_at_ms,
+                        node_health: Vec::new(),
                     };
                     send(ws, EnvelopePayload::Pong(pong));
                     continue;
@@ -84,7 +85,14 @@ fn connect(addr: SocketAddr, tok: &str, dev: &str, node: &str, role: DeviceRole,
 }
 
 fn barrier(ws: &mut ClientWs, seq: u64, mut inspect: impl FnMut(&EnvelopePayload)) {
-    send(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: 0 }));
+    send(
+        ws,
+        EnvelopePayload::Ping(Ping {
+            seq,
+            sent_at_ms: 0,
+            node_health: None,
+        }),
+    );
     let ok = recv_until(ws, WAIT, |p| match p {
         EnvelopePayload::Pong(pong) if pong.seq == seq => true,
         other => {

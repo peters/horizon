@@ -102,6 +102,7 @@ fn recv_until(
                         EnvelopePayload::Pong(Pong {
                             seq: p.seq,
                             sent_at_ms: p.sent_at_ms,
+                            node_health: Vec::new(),
                         }),
                     );
                 }
@@ -242,6 +243,7 @@ fn publish_prompt_panel(ws_node: &mut WebSocket<TcpStream>) {
         machines: Vec::new(),
         agent_models: Vec::new(),
         pending_restart: None,
+        health: None,
     };
     send_payload(ws_node, EnvelopePayload::NodePublish(msg));
 }
@@ -460,6 +462,7 @@ fn assert_cursor_bounds_enforced(
         machines: Vec::new(),
         agent_models: Vec::new(),
         pending_restart: None,
+        health: None,
     };
     send_payload(ws_node, EnvelopePayload::NodePublish(pub_many));
     assert_recv(
@@ -486,7 +489,14 @@ fn assert_cursor_bounds_enforced(
         }
     }
     assert_eq!((seen.len(), hub.tracked_cursor_count()), (total, total + 1));
-    send_payload(ws_apr, EnvelopePayload::Ping(Ping { seq: 77, sent_at_ms: 1 }));
+    send_payload(
+        ws_apr,
+        EnvelopePayload::Ping(Ping {
+            seq: 77,
+            sent_at_ms: 1,
+            node_health: None,
+        }),
+    );
     assert_recv(ws_apr, |p| matches!(p, EnvelopePayload::Pong(pong) if pong.seq == 77));
 }
 
@@ -582,6 +592,7 @@ fn pairing_code_binds_requested_node_id_and_allows_dual_sessions_with_isolation(
         machines: Vec::new(),
         agent_models: Vec::new(),
         pending_restart: None,
+        health: None,
     };
     send_payload(&mut publisher_ws, EnvelopePayload::NodePublish(pub_msg));
     assert_recv(
@@ -789,6 +800,7 @@ fn sync_probe_answers_without_leaking_secrets_or_penalizing_auth_limiter() {
             machines: Vec::new(),
             agent_models: Vec::new(),
             pending_restart: None,
+            health: None,
         }),
     );
     std::thread::sleep(Duration::from_millis(40));
@@ -896,6 +908,7 @@ fn multi_address_binding_device_presence_and_atomic_pairing_code_cancellation() 
         EnvelopePayload::Ping(Ping {
             seq: 1,
             sent_at_ms: unix_now_ms(),
+            node_health: None,
         }),
     );
     assert_recv(&mut ws_away, |p| matches!(p, EnvelopePayload::Pong(_)));
@@ -960,7 +973,14 @@ fn nonblocking_listeners_serve_probe_and_websocket_and_stop_within_timeout_budge
 
     let tok = issue(&hub, "dev-nb", DeviceRole::ViewAndApprove, "");
     let mut ws = connect_peer(second_addr, &tok, "dev-nb", DeviceRole::ViewAndApprove, "");
-    send_payload(&mut ws, EnvelopePayload::Ping(Ping { seq: 9, sent_at_ms: 1 }));
+    send_payload(
+        &mut ws,
+        EnvelopePayload::Ping(Ping {
+            seq: 9,
+            sent_at_ms: 1,
+            node_health: None,
+        }),
+    );
     assert_recv(&mut ws, |p| matches!(p, EnvelopePayload::Pong(pong) if pong.seq == 9));
 
     let stop_started = Instant::now();

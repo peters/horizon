@@ -737,7 +737,11 @@ fn sync_hub_session_drains_buffered_frames_waker_and_peer_close() {
     let count = 24u64;
     for seq in 1..=count {
         let frame = encode_envelope(&SyncEnvelope {
-            payload: Some(EnvelopePayload::Ping(Ping { seq, sent_at_ms: seq })),
+            payload: Some(EnvelopePayload::Ping(Ping {
+                seq,
+                sent_at_ms: seq,
+                node_health: None,
+            })),
         })
         .expect("encode");
         dev_ws.write(Message::Binary(frame.into())).expect("write");
@@ -767,6 +771,7 @@ fn sync_hub_session_drains_buffered_frames_waker_and_peer_close() {
         EnvelopePayload::Ping(Ping {
             seq: 99,
             sent_at_ms: 99,
+            node_health: None,
         }),
     );
     let mut saw_summary = false;

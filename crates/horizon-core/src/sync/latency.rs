@@ -181,7 +181,11 @@ mod tests {
     const INTERVAL: Duration = Duration::from_secs(10);
 
     fn pong(seq: u64, sent_at_ms: u64) -> Pong {
-        Pong { seq, sent_at_ms }
+        Pong {
+            seq,
+            sent_at_ms,
+            node_health: Vec::new(),
+        }
     }
 
     #[test]

@@ -811,6 +811,7 @@ mod tests {
             repo_clones: crate::repo_clone::RepoCloneRelayState::default(),
             network_share: NetworkShareState::default(),
             conversations: ConversationRelayState::default(),
+            node_health: HashMap::new(),
         };
         assert!(handle_conversation_subscribe(
             &mut st,
@@ -868,7 +869,11 @@ mod tests {
 
         // Fill home's control_queue so the cancel cannot fit immediately.
         let node = st.sessions.get_mut(&1).expect("node");
-        while node.try_push_control(EnvelopePayload::Ping(Ping { seq: 1, sent_at_ms: 1 })) {}
+        while node.try_push_control(EnvelopePayload::Ping(Ping {
+            seq: 1,
+            sent_at_ms: 1,
+            node_health: None,
+        })) {}
 
         assert!(handle_conversation_picture_cancel(
             &mut st,

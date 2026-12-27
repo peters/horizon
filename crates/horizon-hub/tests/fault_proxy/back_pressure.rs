@@ -157,6 +157,7 @@ impl BusyLink {
         let ping = EnvelopePayload::Ping(Ping {
             seq: self.pings,
             sent_at_ms: unix_now_ms(),
+            node_health: None,
         });
         let bytes = encode_envelope(&SyncEnvelope { payload: Some(ping) }).expect("encode");
         self.before_last_ping = Instant::now();
