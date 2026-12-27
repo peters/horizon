@@ -472,11 +472,17 @@ workstation. The receiver examines the block again.
   equal text quoted on unfenced continuation lines or inside a closed fenced
   code block of an agent reply stays intact, and an oversized generic notice
   block (> 8 non-empty lines) is left untouched. The reader gives a clear line
-  only when standalone column-0 `❯ /clear` immediately follows a proved Claude
-  Code startup banner and its stripped notices (a bounded `BlockBody::Divider`
-  capped at `DocumentLimits::MAX_STATUS_BYTES`). The earlier turns stay in the
-  view, dimmed. A program can print the full pattern to dim older messages and
-  to end the **Why** strip. It cannot remove a message with it. A `Conversation compacted` divider fires only on column-0
+  only at a row for which `TerminalLine::is_clear_mark` is true (a bounded
+  `BlockBody::Divider` capped at `DocumentLimits::MAX_STATUS_BYTES`). The core
+  sets that value only when each cell of the row has the link with the random
+  value of this terminal. No program gets the value, so no text can give a
+  line, also not a `❯ /clear` row below a banner. A program in the panel can
+  print the marker of Claude Code with its own launch token. Horizon then writes
+  the row, which dims older messages and ends the **Why** strip. No message goes
+  away. The earlier turns stay in the view, dimmed. The reader removes the controls of the copied screen directly
+  above the row, with fixed limits for the number of rows. A program can draw
+  text that looks like these controls before a clear, and that text then does
+  not show in Conversation. The **Terminal** view keeps it. A `Conversation compacted` divider fires only on column-0
   `∷ Conversation compacted` with muted `∷` and muted italic body cells
   immediately after a redrawn banner while no prose block is active (skipping
   only an immediately following muted `Earlier messages are saved in ...` line),
@@ -1750,7 +1756,7 @@ or from tool output.
   and checks them before mutating `PanelPagedState` (both before parsing and
   again immediately before committing), so stale jobs never mutate worker state.
   Every change of the loaded page set bumps `history_generation`. A page
-  boundary that lands between a startup banner and `❯ /clear` stays reachable.
+  boundary that lands next to the marked row of a clear stays reachable.
 - **Composite view key and generation rule.** `history_view()` returns
   `HistoryViewKey { tail_revision, history_generation }` and never invents a
   synthetic `ConversationDocument::revision`. Every older-page load, release,

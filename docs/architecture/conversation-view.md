@@ -680,12 +680,11 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   and no closing fence within 24 lines before the next non-`/clear`
   conversation marker) also breaks out of an unclosed code fence from an
   earlier session, while a banner quoted inside a closed fenced block of an
-  answer stays content. When column-0 `❯ /clear` immediately follows a redrawn
-  Claude Code banner and its stripped notices, the reader keeps the earlier
-  turns, emits a `Conversation cleared` divider (`BlockBody::Divider`) below
-  them, restarts fence state for the new session, and keeps the model name from
-  that redrawn banner. [The clear line](#the-clear-line-conv-334) gives the
-  rules for the turns above it.
+  answer stays content. At the marked row of a clear, the reader keeps the
+  earlier turns, emits a `Conversation cleared` divider (`BlockBody::Divider`)
+  below them, restarts fence state for the new session, and keeps the model
+  name. [The clear line](#the-clear-line-conv-334) gives the rules for the row
+  and for the turns above it.
   When `∷ Conversation compacted` appears at column 0 with muted `∷` and muted
   italic body cells immediately after a redrawn banner while no prose block is
   active, the reader emits a quiet `Conversation compacted` divider, skips the
@@ -1665,32 +1664,38 @@ then lost text that they could still need, with no sign of the reason.
 - **The same words from the agent are text.** Only `BlockBody::Divider` with the
   label `Conversation cleared` is a clear line. A reply with these words dims
   nothing.
-- **One place decides.** `find_clears` in
-  `reader/claude/history/session_parts.rs` is the only function that decides
-  that a row is a clear. A new proof goes there. A `/clear` in quoted or indented
-  text, or with no redrawn banner above it, is not a clear.
+- **One marked row is the proof.** At a clear, Horizon writes one row into the
+  history of the terminal. The core compares the link of that row with the value
+  of the terminal and tells the reader only the answer
+  (`TerminalLine::is_clear_mark`). Text is never a proof. A `/clear` that waits
+  in the queue of Claude Code shows the same `❯ /clear` row while nothing is
+  cleared, and a real clear can leave no such row.
+- **One place decides.** `take_clears` in
+  `reader/claude/history/clear_mark.rs` is the only function that decides
+  that a row is a clear.
+- **The copied screen above the row.** The rows directly above the marked row are
+  a copy of the screen at the clear. Its last rows are controls: the command,
+  the live status with its tip, the input field and the footer. The reader
+  removes them, so that the last answer is the last text above the line. It also
+  removes a prompt that waited in the queue, because the new session sends that
+  prompt again below the line. Without colors, only the row directly above the
+  queue notice is sure to wait.
 - **The parts do not mix.** The reader looks for redrawn copies only between two
   clears. A prompt that the person writes again after a clear thus stays at both
   places. Two clears give two lines. Two clears with no turn between them give
   one line.
-- **A clear that is printed again.** After a change of width, Claude Code can
-  print the new session a second time, with its `/clear` row. The reader removes
-  the first copy only when each of its turns is in the second copy, in the same
-  order, and one turn proves the copy: an equal turn footer, or a last reply that
-  the second copy continues. Without the proof, two lines show and no text is
-  lost.
 - **The limit of blocks removes the oldest.** A document above
   `ReaderLimits::MAX_BLOCKS` loses its oldest blocks. The newest text always
   stays.
 - **What stops at the line.** The **Why** strip, the lane plan and the open
   question use only the blocks after the newest divider. The status of the old
   session and an open code fence end there too.
-- **Limits.** The reader needs the `❯ /clear` row below the redrawn banner.
-  Claude Code 2.1.358 removes this row after a `/clear` without a name. The view
-  then shows no line and dims nothing. Claude Code can also erase the rows that
-  were on the screen before the clear, and Horizon cannot show an erased row.
-  Codex gets no line. When a copy is longer than `ReaderLimits::MAX_PARSED_LINES`,
-  the reader can miss that a clear was printed again, and two lines show.
+- **Limits.** Without the marked row, the view shows no line and dims nothing.
+  This is so for a clear in a terminal of an older Horizon. The row `❯ /clear` in
+  such a terminal is a message of the person. Codex gets no line. When the older
+  page is not loaded and the part above the line is only the end of an answer,
+  the reader can take a maximum of four of its rows for a wrapped footer. The
+  rows show when the page loads.
 
 #### ConversationSource paging (`horizon-core`)
 
@@ -2354,9 +2359,9 @@ Long jumps in Conversation view use one bounded state machine in
   - **Upward input in the wait.** An upward wheel movement can show a part of the
     empty space. The view then loads the next page, as for all other input.
   - **Why each page loads.** The first page alone is not sufficient. The reader
-    finds a `/clear` from the banner above it, and a wrapped row can
-    continue over a page boundary. The reader finds both only when it reads the
-    pages in order, 512 lines at a time.
+    removes the copied input field above a clear with the marked row below it,
+    and a wrapped row can continue over a page boundary. The reader finds both
+    only when it reads the pages in order, 512 lines at a time.
   - **Cost.** The reader works on its own thread and keeps a maximum of 16 older
     pages. In a release build, a history of 10,000 rows took 0.10 seconds and
     100,000 rows took 1.06 seconds. The longest frame was 1.6 ms for both, in
@@ -3056,8 +3061,8 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
   - The reader of the model name already finds the start of a session. It now
     also gives the line of that start: a start banner, a start of the agent
     below a shell prompt, `/clear` or a resume notice. The summary ends at that
-    line, also for rows that are still in the reader input: Claude Code draws
-    only its banner after `/clear`, with no row for the command. The document
+    line, also for rows that are still in the reader input: a clear can have
+    no marked row, and Claude Code then draws only its banner. The document
     itself still shows the older rows.
   - Claude Code draws its banner again when it compacts a session. The notice
     of the compaction then shows that the session goes on, and the memory
@@ -3127,8 +3132,8 @@ panel title bar whenever the session summary (`WhySummary`) is non-empty.
     message that leaves the tail in that time shows only after the next value.
     A home that restarts into a long tail can show its old value for that time.
     The same is true for a new session that has older rows above its tail and
-    no divider in its document: a new start of an agent, or a version of Claude
-    Code that draws only its banner after `/clear`. Only the home sees the
+    no divider in its document: a new start of an agent, or a clear without the
+    marked row of Horizon. Only the home sees the
     banner. It is also true when the divider has left the tail and no loaded
     page has it. During a break of the link, the old value stays until the next
     value arrives after the break.
@@ -7099,10 +7104,15 @@ For `CONV-334`, run
   opacity. `loaded_pages_and_their_blocks_stay_at_a_new_clear` keeps the pages
   that the person reads.
 - Boundary cases: `nothing_collapses_across_a_clear`,
-  `a_session_that_is_printed_again_after_a_resize_has_one_clear_line`,
-  `clear_at_every_distance_from_tail_matches_one_shot_and_loads_the_older_turns`
-  and `clear_split_between_banner_and_command_keeps_one_line_and_the_turns_above`.
-- No false line: `a_banner_without_a_clear_row_gives_no_clear_line`,
+  `equal_sessions_keep_their_own_clear_lines`,
+  `clear_at_every_distance_from_tail_matches_one_shot_and_loads_the_older_turns`,
+  `clear_that_moves_from_the_tail_to_a_page_keeps_one_line_and_the_turns_above`
+  and `the_line_stays_when_a_resize_brings_the_mark_back_on_the_screen`.
+- The copied screen: `cargo nextest run -p horizon-conversation -E 'binary(claude_clear_copy) + test(clear_mark)'`
+  examines the command, the queue, the status, the field and the footer at each
+  start of the window.
+- No false line: `text_gives_no_clear_line`,
+  `a_mark_in_a_codex_terminal_gives_no_line`,
   `a_compact_line_is_thin_and_dims_nothing` and
   `an_agent_that_writes_the_words_dims_nothing`.
 - Cost: `an_idle_frame_does_not_look_for_the_line_again` counts the searches.

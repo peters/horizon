@@ -146,9 +146,10 @@ person.
    Result: the strip shows `Draw a map`. The sheet has **Go to the message** for
    it when the message is out of view.
 
-8. Let the program print 2,400 lines of tool calls. Then let it print the
-   start banner, a muted `❯ /clear` row and 60 short replies. Do not clear the
-   terminal.
+8. Let the program print 2,400 lines of tool calls. Then let it do the clear of
+   the stand-in in [CV-122](conversation-view.md): the marker, the erase of the
+   screen and the start banner. Let it print 60 short replies. Do not clear the
+   scrollback.
 
    Result: the conversation shows **Conversation cleared**. From the first frame
    with that divider, the strip does not show `Draw a map` or `Compare the tide

@@ -299,7 +299,7 @@ that names the design.
   tail stays loaded. Named interleaving regressions prove that a release or
   window enforcement keeping an in-flight load, a mid-parse invalidation before
   worker commit, post-commit unpolled interleavings, and a page edge split
-  between a startup banner and `/clear` keep status and `history_view()` atomic
+  next to the row that proves a clear keep status and `history_view()` atomic
   and bump `history_generation`. A deterministic 2,400-sequence class model test
   (14 interleaved operations per sequence across all job kinds and completion
   orders) verifies after every step that status and `history_view()` describe
@@ -2036,13 +2036,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
        i=$((i + 1))
      done
      read -r next
+     printf '\033]2;HORIZON_CLEAR:%s\007\033[H\033[J' "$HORIZON_WORK_OWNER"
      banner
-     printf '\033[38;5;250m❯ /clear\033[0m\n\n❯ New question\n\n● New answer\n\n'
+     printf '❯ New question\n\n● New answer\n\n'
      read -r next
      banner
      printf '\033[38;5;246m∷ \033[3mConversation compacted\033[0m\n\n❯ Last question\n\n● Last answer\n'
      exec cat
      ```
+
+     At a clear, the stand-in prints the marker of Claude Code (`CV-336`) and
+     erases the screen.
 
      Result: The view shows `Old answer 900`. No message is dimmed.
   2. Scroll up until `Old question 700` is near the top of the view. Select
@@ -2082,8 +2086,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
       Result: You can read the dimmed text in the two themes. The clear line is
       easy to see, and the compact line is quiet.
   14. Start a second test Claude panel with a stand-in that prints `● Conversation cleared` as its answer.
+      Below it, let the stand-in print the banner and `❯ /clear`, but no marker.
       Result: The words are an agent reply. There is no line, and no message is
       dimmed.
+  15. In an isolated test panel, start Claude Code. Send a short question. When
+      the answer is complete, type `/clear` and push Enter.
+      Result: The clear line shows directly below the answer. The command, the
+      input field and the footer do not show above the line.
+  16. Ask for a long answer. While Claude Code writes it, type `/clear` and push
+      Enter. Look at the view while the command waits in the queue.
+      Result: No new line shows while the command waits. After the clear, one new
+      line shows.
 
 ### 6.4 Composer
 
@@ -3956,7 +3969,7 @@ board for the run before and the run after.
   the live tail, and the oldest kept turn is in view at the end. On the away
   mirror panel of a Claude conversation, load one older page and stay at the
   top while `"Loading earlier messages…"` shows, then let the stand-in of
-  `CV-122` print its banner and its `/clear` row on the home. Result: the older
+  `CV-122` do its clear on the home. Result: the older
   page stays and the text in view does not move. The next page loads. The line
   `"Conversation cleared"` shows in the live tail, and the messages above it are
   dimmed.
@@ -3972,9 +3985,10 @@ board for the run before and the run after.
      stty -echo
      printf '❯ Repeat the label\n\n● Conversation cleared\n\n'
      read -r next
+     printf '\033]2;HORIZON_CLEAR:%s\007\033[H\033[J' "$HORIZON_WORK_OWNER"
      printf '\033[38;5;209m ▐▛███▛█   Claude Code v2.1.99\n'
      printf '▝▜██████▀  Opus 5.5 · Claude Max\n ▝▝   ▝▝   Orchard\033[0m\n\n'
-     printf '\033[38;5;250m❯ /clear\033[0m\n\n❯ Check\n\n● Ready\n'
+     printf '❯ Check\n\n● Ready\n'
      exec cat
      ```
 
@@ -3984,7 +3998,8 @@ board for the run before and the run after.
   3. Select **Terminal**.
      Result: The terminal shows the first message and answer.
   4. Press Enter in the terminal.
-     Result: The stand-in prints the banner, `/clear`, `Check` and `Ready`.
+     Result: The history has one row `Conversation cleared`. The screen shows the
+     banner, `Check` and `Ready`.
   5. Select **Conversation**.
      Result: One centered `Conversation cleared` label shows between two rules in
      the accent color. `The agent no longer sees the messages above` is below it.
