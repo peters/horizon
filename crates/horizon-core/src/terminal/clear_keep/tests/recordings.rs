@@ -12,7 +12,7 @@ struct Recording {
 }
 
 const ROWS: u16 = 30;
-const RECORDINGS: [Recording; 5] = [
+const RECORDINGS: [Recording; 7] = [
     Recording {
         name: "a clear that draws the whole screen again",
         cols: 100,
@@ -37,6 +37,16 @@ const RECORDINGS: [Recording; 5] = [
         name: "a clear below an answer that is longer than the screen",
         cols: 100,
         bytes: LONG,
+    },
+    Recording {
+        name: "a clear that waited in the queue of the program",
+        cols: 100,
+        bytes: include_bytes!("recordings/queue-100.pty"),
+    },
+    Recording {
+        name: "a clear that a person stopped while its hook ran",
+        cols: 100,
+        bytes: include_bytes!("recordings/stopped-100.pty"),
     },
 ];
 const LONG: &[u8] = include_bytes!("recordings/long-100.pty");

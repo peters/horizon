@@ -286,6 +286,26 @@ fn each_clear_has_one_mark_when_the_terminal_grew_between_them() {
 }
 
 #[test]
+fn a_mark_that_came_into_view_goes_back_to_the_history_once() {
+    for rows in [1, 3, 6] {
+        let terminal = grown_after_a_clear(rows);
+        let grown = lines(&terminal);
+        assert_eq!(grown.iter().filter(|line| line.starts_with("row ")).count(), 12);
+
+        // The program draws its own rows again. They start below the mark.
+        let top = rows + 1;
+        terminal.feed_static_bytes(format!("\x1b[{top};1H\x1b[Jnew talk\r\nnew prompt").as_bytes());
+        assert_eq!(lines(&terminal), grown, "{rows} more rows");
+        terminal.resize_grid_locked(COLS, ROWS, COLS);
+
+        let grid = Grid::of(&terminal);
+        assert_eq!(grid.marks(), 1, "{rows} more rows");
+        assert_eq!(lines(&terminal), grown, "{rows} more rows");
+        assert!(!grid.history.is_empty(), "{rows} more rows");
+    }
+}
+
+#[test]
 fn a_row_that_the_program_wrote_over_a_mark_stays_in_view() {
     let terminal = grown_after_a_clear(1);
     terminal.feed_static_bytes(b"\x1b[1;14Htext\x1b[3;5H");
