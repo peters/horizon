@@ -14,7 +14,8 @@ the base branch of a pull request. It never reads them from the pull request.
   match a changed file states the trust boundary of that file's subsystem.
   Review the subsystem against its boundary. Do not widen the boundary to find
   new attack surfaces.
-- The `AGENTS.md` sections that apply to the change.
+- The `AGENTS.md` sections that apply to the change, and the pages in
+  [`docs/agents/`](../agents/) that its routing table names for the change.
 
 ## The routing key
 

@@ -107,7 +107,7 @@ And some more to discover:
 
 ### Build from source
 
-You need Git LFS, CMake and Rust 1.95 or later. An x86_64 computer also needs NASM 2.15 or later, and Linux needs some system packages. The [prerequisites](AGENTS.md#prerequisites) have the commands for each platform.
+You need Git LFS, CMake and Rust 1.95 or later. An x86_64 computer also needs NASM 2.15 or later, and Linux needs some system packages. The [prerequisites](docs/agents/build.md#prerequisites) have the commands for each platform.
 
 ```bash
 git clone https://github.com/peters/horizon.git
