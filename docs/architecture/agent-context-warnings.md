@@ -11,6 +11,10 @@ compaction costs tokens and drops detail. A session that starts almost full
 after a compaction compacts again after a few requests. The person sees a
 slow and expensive agent, but not the reason.
 
+Codex reads the project instructions (`AGENTS.md`) up to a limit, which is
+32 KiB by default, and drops the rest without a message. An agent then breaks
+a rule that it never saw, and the person does not know why.
+
 Horizon showed the context size for Claude Code only. A person could not
 compare a Codex panel with it.
 
@@ -42,12 +46,30 @@ compare a Codex panel with it.
    stays longest, because it is the only item that asks for an action. The
    readout and the session id also leave when the title would have less than
    140 px, so a warning does not shorten the title to a few letters.
-7. **The warning changes no behavior.** Horizon does not change a limit, stop
-   an agent or type a command.
+7. **The instructions are cut only when the files prove it.** The transcript of
+   Codex holds the project text that the model got. Horizon compares it with
+   the instruction files from the Git root to the folder of the session. In
+   each folder, `AGENTS.override.md` comes before `AGENTS.md`. The head shows
+   `rules cut` when the recorded text is the start of the files, the files have
+   more text, and no file changed after the record. Without the last condition,
+   a section that somebody adds at the end of the file later looks the same as
+   a cut. The comparison runs once for each record, on the worker thread that
+   reads the transcript.
+8. **An uncertain result shows nothing.** This applies when a file changed or
+   is larger than 1 MiB, when Codex uses other file names or another root, and
+   when the record is longer than the 64 KiB line limit of the scan. Such a
+   record also removes the result of an older record. The
+   transcript of Claude Code does not hold this text, so a Claude Code panel
+   never shows how much it read.
+9. **`rules cut` comes before `compacts often` in the head.** Only one warning
+   has room there. An agent without its rules can do wrong work; an agent that
+   compacts often is only slower. Details explains both.
+10. **The warnings change no behavior.** Horizon does not change a limit, stop
+    an agent or type a command.
 
 A mirrored panel shows the context size of a Codex panel through the existing
-fields of [`SYNC-151`](sync-contract.md). It does not show the pace or the
-warning: that needs a change of the sync protocol.
+fields of [`SYNC-151`](sync-contract.md). It does not show the pace,
+the instructions or a warning: that needs a change of the sync protocol.
 
 ## Verification
 
@@ -59,4 +81,9 @@ warning: that needs a change of the sync protocol.
 | Fewer than three full cycles, or a manual compaction | No pace. | `three_full_cycles_give_the_median_and_the_newest_sizes`, `a_compaction_that_the_person_asked_for_ends_and_starts_no_counted_cycle` |
 | A session with 20 requests or more in a cycle | Details shows the pace. The head shows no warning. | `a_session_with_room_does_not_compact_often_and_old_cycles_leave`, `a_healthy_session_shows_its_pace_without_a_warning_and_an_unknown_one_shows_nothing` |
 | A head that becomes narrower | The readout leaves first, then the session id, then the warning. The title keeps 140 px while the session id shows. | `the_context_leaves_first_then_the_session_id_and_the_warning_stays_longest` |
-| The full flow in a real window | The head and the drawer agree in both themes. | [`PTB-09` and `PTB-11`](../testing/procedures/panel-title-bar.md) |
+| Recorded text that is only the start of an unchanged file | The two sizes and the first three unread sections. A `#` line in a code block is no section. | `a_cut_file_gives_its_sizes_and_the_names_of_the_unread_sections`, `a_cut_inside_a_character_or_a_code_block_is_still_a_cut` |
+| Text added after the session started, other text, no file, a file above the limit | No result. | `a_file_that_changed_after_the_session_started_gives_no_answer`, `a_large_file_or_a_pipe_gives_no_answer` |
+| A newer record, also one above the line limit | The newest record decides. A record above the limit removes the result. | `the_scan_uses_the_newest_record_and_a_record_above_the_line_limit_removes_the_result` |
+| Files in more than one folder, and an override | They count in the order of Codex. | `the_files_from_the_root_to_the_folder_count_and_an_override_wins` |
+| Both warnings apply | The head shows `rules cut`. Details shows both notes after all pairs. | `cut_rules_win_the_head_and_details_name_the_unread_sections_after_all_pairs` |
+| The full flow in a real window | The head and the drawer agree in both themes. | [`PTB-09`, `PTB-11` and `PTB-12`](../testing/procedures/panel-title-bar.md) |

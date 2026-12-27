@@ -866,7 +866,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   cache lifetime of that request ended; the readout drops before the session
   id when the two do not fit), at most one warning word group of an agent panel
   in the same type and in `PALETTE_YELLOW` after one more 10 px gap (for example
-  `compacts often`; it drops last of the three, and the other two also drop
+  `rules cut` or `compacts often`; it drops last of the three, and the other two also drop
   when the title would have less than 140 px), one unified attention or SSH status element, and a 28 x 28 close button (`FG_DIM` 9 x 9 cross, `BTN_CLOSE`
   with a `blend(PANEL_BG_ALT, FG, 0.08)` radius 6 fill on hover). When row 2
   exists, a single 1 px pixel-snapped `BORDER_SUBTLE` hairline separates row 1
