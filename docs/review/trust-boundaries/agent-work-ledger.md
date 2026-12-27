@@ -12,6 +12,11 @@ thread:
   `--plugin-dir` (`crates/horizon-core/src/agent_work/lifecycle.rs`). Each hook
   event arrives as one JSON document on the standard input of
   `<candidate> --agent-work-hook` (`crates/horizon-ui/src/agent_work_hook.rs`).
+  The event of a session end goes to `<candidate> --agent-work-hook session-end`.
+  That process gives the unchanged document to a second process,
+  `<candidate> --agent-work-hook`, and stops it after 1 s
+  (`crates/horizon-ui/src/agent_work_hook/session_end.rs`). So a slow disk loses
+  that one event. The panel then has no record of the end.
 - A **Pi** panel that Horizon starts with its own `pi` command receives the
   Horizon Pi extension with `pi -e <plugin>/pi/horizon-work.ts`, directly after
   `pi` (`WorkIntegration` in `crates/horizon-core/src/agent_work/lifecycle.rs`).

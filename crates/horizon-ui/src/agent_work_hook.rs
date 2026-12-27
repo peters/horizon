@@ -5,13 +5,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_core::PanelKind;
 use horizon_core::agent_work::{
-    ForeignSession, HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_RESTORED_SESSION_ENV, WORK_ROOT_ENV,
-    WORK_SESSION_ENV, WorkStore, codex_hook_is_from_its_panel, codex_permission_reviewed_by_agent,
-    codex_session_is_interactive,
+    ForeignSession, HookInput, SESSION_END_ARGUMENT, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV,
+    WORK_RESTORED_SESSION_ENV, WORK_ROOT_ENV, WORK_SESSION_ENV, WorkStore, codex_hook_is_from_its_panel,
+    codex_permission_reviewed_by_agent, codex_session_is_interactive,
 };
 use horizon_core::restart_drain::{NoticeStore, RESTART_CONTEXT};
 
 mod agy;
+mod session_end;
 
 #[derive(Debug)]
 enum HookError {
@@ -51,6 +52,14 @@ pub(crate) fn run_if_requested() -> bool {
         eprintln!("agent work hook dropped an event: its Codex process is not in the terminal session of the panel");
         return true;
     }
+    if std::env::args().nth(2).as_deref() == Some(SESSION_END_ARGUMENT)
+        && let Some(status) = session_end::run(&context)
+    {
+        if status != 0 {
+            std::process::exit(status);
+        }
+        return true;
+    }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -66,7 +75,7 @@ pub(crate) fn run_if_requested() -> bool {
         if matches!(result, Err(HookError::Save(_) | HookError::Invalidation)) {
             eprintln!("agent work hook could not save evidence of a clear");
         }
-        println!("{}", serde_json::json!({"terminalSequence": sequence}));
+        print_terminal_sequence(&sequence);
         return true;
     }
     if context.kind == PanelKind::Agy {
@@ -95,6 +104,11 @@ pub(crate) fn run_if_requested() -> bool {
         }
     }
     true
+}
+
+/// Asks Claude Code to print `sequence` to its terminal.
+fn print_terminal_sequence(sequence: &str) {
+    println!("{}", serde_json::json!({"terminalSequence": sequence}));
 }
 
 /// Text that the hook adds to the context of the agent for one event.

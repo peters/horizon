@@ -118,6 +118,14 @@ all other programs keep their behavior.
   `ESC ]2; ... BEL`.
 - A lost event does not stop the marker. The hook answers also when the work
   ledger cannot take the event, and the ledger keeps its own rules for that.
+- A slow disk does not stop the marker. Claude Code stops a hook that is late, and
+  the clear comes all the same. Its documentation gives the hooks of a plugin
+  1.5 s at the end of a session. So the hook of this event gives the ledger work
+  to a second process of the same command. It waits at most 1 s for that process,
+  and then it answers. A thread is not sufficient, because a process cannot end
+  while one of its threads waits for the disk. The hook stops a late second
+  process, because that process holds the lock of the record, and because the
+  same session can be open again before a late event.
 - The marker is not a secret of high value. The launch owner stops an accidental
   match with other text. A program in the panel can print the marker itself, and
   then it gets a copy of its own rows and one line.
@@ -179,8 +187,9 @@ all other programs keep their behavior.
 
 ### Limits
 
-- The hook has a time limit in Claude Code. When the hook is too slow, there is
-  no marker. The clear then loses the rows as before, and there is no line.
+- When Claude Code stops the hook before the answer, there is no marker. This can
+  occur on a very busy computer. The clear then loses the rows as before, and
+  there is no line.
 - A marker of another launch is a usual title. The panel shows it until the next
   title of the program.
 - The history gets the screen as it is. The `/clear` command, the empty field and
@@ -213,6 +222,7 @@ real Claude Code.
 | Only Horizon writes the proof | `only_the_row_with_the_link_of_this_terminal_is_a_clear` and `a_loaded_page_knows_the_row_that_proves_a_clear`. | The same test has the text without a link, with the link of another terminal and with more text: no clear. `a_click_on_the_row_that_proves_a_clear_does_nothing`. |
 | The exact place | `bytes_on_both_sides_of_the_marker_in_one_read_go_to_both_sides_of_the_clear`. | `a_marker_that_is_split_at_any_byte_is_found`, `a_lock_that_the_loop_does_not_get_at_once_changes_nothing` and `many_readers_of_the_grid_lose_no_byte_and_no_clear`. |
 | All output goes through | `a_long_output_arrives_whole_with_markers_in_it`. | `the_end_of_the_program_leaves_no_byte_and_no_action_behind`, `the_last_read_gives_the_kept_bytes_and_the_output_after_them`, `a_program_that_ends_before_the_action_of_its_marker_gets_it_and_loses_no_output`, `a_marker_in_a_synchronized_update_goes_through_without_a_clear` and `an_update_that_the_program_never_ends_still_shows_its_text`. |
+| The marker comes in time | `only_a_clear_of_claude_code_gives_its_terminal_a_marker`. | `a_clear_gives_the_marker_when_the_ledger_takes_no_event` and `a_clear_gives_the_marker_in_time_when_the_ledger_does_not_answer`: no process of the hook stays. |
 | Only the marker is no title | `the_panel_shows_no_title_of_a_marker`. | `a_title_with_the_words_of_a_marker_is_a_title`, `a_program_of_another_kind_keeps_each_title`, `a_replay_that_ends_in_an_update_leaves_no_marker_open` and `a_marker_that_cannot_stop_the_output_is_still_a_marker`. |
 | Only this program | `only_a_clear_of_claude_code_gives_its_terminal_a_marker`. | `output_without_the_marker_of_this_launch_gives_no_clear` and `a_program_of_another_kind_gets_no_clear`. |
 | A program that still runs | `a_reattached_claude_code_panel_keeps_the_rows_of_each_clear` and `the_saved_output_of_a_program_gives_the_grid_of_its_live_output`. | `only_a_reattached_claude_code_panel_gets_the_launch_of_its_program`: Codex and a panel without a record get no launch owner. |

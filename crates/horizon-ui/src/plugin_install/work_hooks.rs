@@ -1,7 +1,7 @@
 use std::io;
 use std::path::Path;
 
-use horizon_core::agent_work::{HOOK_COMMAND, HOOK_SHELL, PI_EXTENSION_FILE};
+use horizon_core::agent_work::{HOOK_COMMAND, HOOK_SHELL, PI_EXTENSION_FILE, SESSION_END_ARGUMENT};
 use serde_json::json;
 
 const PI_EXTENSION: &str = include_str!(concat!(env!("OUT_DIR"), "/assets/plugins/pi/horizon-work.ts"));
@@ -38,6 +38,9 @@ pub(super) fn install(directory: &Path) -> io::Result<()> {
         if event == "Notification" {
             entry["matcher"] = WAIT_NOTIFICATIONS.into();
         }
+        if event == "SessionEnd" {
+            entry["hooks"][0]["command"] = format!("{HOOK_COMMAND} {SESSION_END_ARGUMENT}").into();
+        }
         hooks.insert(event.into(), json!([entry]));
     }
     super::sync_file_if_changed(
@@ -66,6 +69,14 @@ mod tests {
         assert!(value["hooks"]["PermissionRequest"][0].get("matcher").is_none());
         assert!(value["hooks"].get("PostToolUseFailure").is_some());
         assert_eq!(value["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 3);
+        for (event, entries) in value["hooks"].as_object().expect("events") {
+            let command = entries[0]["hooks"][0]["command"].as_str().expect("command");
+            let argument = if event == "SessionEnd" { " session-end" } else { "" };
+            assert_eq!(
+                command,
+                format!("\"${{HORIZON_WORK_EXECUTABLE}}\" --agent-work-hook{argument}")
+            );
+        }
         assert!(!text.contains(directory.path().to_str().expect("path")));
         let extension = std::fs::read_to_string(directory.path().join(PI_EXTENSION_FILE)).expect("pi extension");
         assert!(extension.contains("--agent-work-hook"));
