@@ -181,7 +181,7 @@ impl HorizonApp {
         }
     }
 
-    fn show_submit_error(&mut self, panel_id: PanelId, text: &str) {
+    pub(super) fn show_submit_error(&mut self, panel_id: PanelId, text: &str) {
         if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
             composer.set_submit_error(text);
         }

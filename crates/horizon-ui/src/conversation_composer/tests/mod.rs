@@ -2,6 +2,7 @@ mod answer_sign;
 mod attachment_thumbnails;
 mod card_space;
 mod choice_confirm;
+mod clear_context;
 mod drops;
 mod field_text;
 mod focus_height;

@@ -689,6 +689,7 @@ pub fn plan_composer_action_with_gate(
             | ComposerAction::SkipQuestion
             | ComposerAction::SwitchQuestionTab { .. }
             | ComposerAction::OpenModelPicker
+            | ComposerAction::ClearContext
             | ComposerAction::SwitchToTerminal
             | ComposerAction::InsertNewline
             | ComposerAction::AttachImage(_)
@@ -802,7 +803,9 @@ pub fn plan_composer_action_with_context(
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
         ComposerAction::SelectModel { .. } => plan_select_model_outcome(state),
-        ComposerAction::OpenModelPicker
+        // Its own operation types the command, and only after it read the live input line.
+        ComposerAction::ClearContext
+        | ComposerAction::OpenModelPicker
         | ComposerAction::SwitchToTerminal
         | ComposerAction::InsertNewline
         | ComposerAction::AttachImage(_)

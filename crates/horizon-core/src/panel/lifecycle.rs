@@ -27,6 +27,16 @@ impl Panel {
             .map(crate::agent_work::WorkOwner::token)
     }
 
+    /// Whether this is a Claude panel of this computer that Horizon started without its hooks: the integration is off,
+    /// or the panel has an own command that Horizon cannot extend. Unknown for the panel of another home, so `false`.
+    #[must_use]
+    pub fn is_claude_without_hooks(&self) -> bool {
+        self.kind == PanelKind::Claude
+            && self
+                .terminal()
+                .is_some_and(|terminal| !terminal.is_synced_mirror() && terminal.work_owner.is_none())
+    }
+
     pub(crate) fn live_claude_probe(&self) -> Option<crate::runtime_state::LiveClaudePanelProbe> {
         if self.kind != PanelKind::Claude || self.child_exited() {
             return None;
@@ -329,12 +339,14 @@ mod tests {
         store
             .register_owner(&local_id, PanelKind::Claude, "owner-1", Some("s1"), temp.path())
             .expect("register");
+        assert!(board.panel(first).expect("panel").is_claude_without_hooks());
         board
             .panel_mut(first)
             .expect("panel")
             .terminal_mut()
             .expect("terminal")
             .work_owner = Some(WorkOwner::for_test(store.clone(), &local_id, "owner-1"));
+        assert!(!board.panel(first).expect("panel").is_claude_without_hooks());
 
         let ledger = apply_clear_start(&store, &local_id, temp.path(), "s2", 20);
         assert!(!board.sync_observed_work_session(first, "wrong-owner", &ledger));

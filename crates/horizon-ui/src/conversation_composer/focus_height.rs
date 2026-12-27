@@ -658,7 +658,7 @@ impl ComposerWidgetState {
         let flags = FrameFocusFlags {
             has_focus: raw_focused,
             primary_pressed_in_action_row: press_in_row,
-            picker_open: self.model_picker.is_open(),
+            picker_open: self.popup_has_keys(),
             enabled: focus.enabled,
         };
         if latch {

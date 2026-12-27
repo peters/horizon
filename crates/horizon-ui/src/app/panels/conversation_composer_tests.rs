@@ -16,6 +16,7 @@ mod attachment_thumbnails;
 mod away_long_turn_why;
 mod background_shell;
 mod card_click;
+mod clear_context;
 mod codex_queue;
 mod composer_column;
 mod copy_selection;

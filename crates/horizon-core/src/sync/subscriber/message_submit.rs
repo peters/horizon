@@ -39,7 +39,7 @@ pub enum SyncSubmitResult {
     Pending,
     /// The home wrote the text and the Enter.
     Delivered,
-    /// Nothing was typed, for this reason. The person can send the message again.
+    /// Nothing of the message stands in the field, for this reason. The person can send it again.
     NotTyped(String),
     /// Nothing was typed. The same message goes as two inputs, one time.
     TwoInputs,

@@ -492,7 +492,7 @@ pub(super) fn handle_find_shortcuts(
     find_worker: &ConversationFindWorker,
 ) -> bool {
     let ids = FindBarIds::for_panel(panel_id.0);
-    let composer_popup_open = composer.slash_popup_open() || composer.model_picker_open();
+    let composer_popup_open = composer.slash_popup_open() || composer.popup_has_keys();
     let why_strip_open = conversation_view.why_strip().is_open();
 
     let ctrl_f_pressed = consume_find_open_chord(ui.ctx());

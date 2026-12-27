@@ -88,6 +88,7 @@ fn assert_composer_action_classification() {
             model_id: "claude-sonnet-5-5".to_owned(),
             effort: "medium".to_owned(),
         },
+        ComposerAction::ClearContext,
         ComposerAction::SubmitQuestion,
         ComposerAction::SkipQuestion,
         ComposerAction::SwitchQuestionTab { tab: 0 },

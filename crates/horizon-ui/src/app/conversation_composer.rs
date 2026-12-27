@@ -1,6 +1,7 @@
 //! Panel-level execution of conversation composer actions, delayed Enter writes,
 //! off-UI-thread attachment validation, and the in-app composer file picker.
 
+mod clear_context;
 mod dispatch;
 mod offline;
 mod one_input;
@@ -37,9 +38,11 @@ pub(in crate::app) use super::conversation_attachment_stager::ComposerAttachment
 #[cfg(test)]
 pub(in crate::app) use super::conversation_attachment_stager::stage_ready_attachment;
 use super::panels::conversation_body::{
-    current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
+    ConversationInput, current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
     queued_questions_are_current,
 };
+use clear_context::ClearRequest;
+pub(in crate::app) use clear_context::PendingClear;
 pub(in crate::app) use dispatch::native_paste_pending;
 use dispatch::{Dispatched, OutgoingMessage};
 
@@ -264,6 +267,22 @@ impl HorizonApp {
                     .is_some_and(ComposerWidgetState::card_is_answered))
     }
 
+    /// The agent, whether its program takes a paste, its conversation now and its input field.
+    fn composer_write_target(
+        &self,
+        panel_id: PanelId,
+    ) -> Option<(AgentKind, bool, ConversationInput, AgentInputField)> {
+        let panel = self.board.panel(panel_id)?;
+        let kind = panel.kind.conversation_agent_kind()?;
+        let takes_paste = |terminal: &horizon_core::Terminal| terminal.mode().contains(TermMode::BRACKETED_PASTE);
+        Some((
+            kind,
+            panel.terminal().is_some_and(takes_paste),
+            current_conversation_input(panel, &self.sync, panel_id),
+            panel.conversation().input_field().clone(),
+        ))
+    }
+
     fn execute_pty_composer_action(
         &mut self,
         ctx: &Context,
@@ -272,18 +291,7 @@ impl HorizonApp {
         agent_state: PanelAgentState,
         now: Instant,
     ) {
-        let Some((kind, bracketed_paste, input, input_field)) = self.board.panel(panel_id).and_then(|panel| {
-            let kind = panel.kind.conversation_agent_kind()?;
-            let bp = panel
-                .terminal()
-                .is_some_and(|t| t.mode().contains(TermMode::BRACKETED_PASTE));
-            Some((
-                kind,
-                bp,
-                current_conversation_input(panel, &self.sync, panel_id),
-                panel.conversation().input_field().clone(),
-            ))
-        }) else {
+        let Some((kind, bracketed_paste, input, input_field)) = self.composer_write_target(panel_id) else {
             return;
         };
 
@@ -298,6 +306,18 @@ impl HorizonApp {
         // The link can drop after the paint of the card, the field or the model picker but before this action.
         if self.sync.composer_offline(panel_id) {
             self.drop_offline_composer_action(ctx, panel_id, action, agent_state, now);
+            return;
+        }
+        let clear_request = ClearRequest {
+            panel_id,
+            kind,
+            bracketed_paste,
+            state: agent_state,
+            document: current_doc.as_deref(),
+            clearing_stopped,
+            now,
+        };
+        if self.take_clear_context_action(ctx, action, &clear_request) {
             return;
         }
 
@@ -470,6 +490,7 @@ impl HorizonApp {
             self.delayed_composer_writes.cancel_panel(panel_id);
             self.forget_older_input(panel_id);
             self.cancel_model_switch_for_panel(panel_id, now);
+            self.stop_clear_context(panel_id);
             let recovery = self.stop_prompt_recoveries.entry(panel_id).or_default();
             recovery.note_interrupt_in_state(agent_state, now);
             if recovery.is_active() {
@@ -674,6 +695,7 @@ impl HorizonApp {
     pub(in crate::app) fn poll_delayed_composer_writes_at(&mut self, ctx: &Context, now: Instant) {
         self.poll_stop_recoveries_at(ctx, now);
         self.settle_one_input_messages(ctx, now);
+        self.settle_clear_contexts(ctx, now);
         if self.delayed_composer_writes.is_empty() {
             return;
         }

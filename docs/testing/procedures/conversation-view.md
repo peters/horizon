@@ -5627,6 +5627,62 @@ board for the run before and the run after.
   6. Do steps 2 to 4 again with one panel and 200 rows each second.
      Result: field `39` is not in the catalog. This is the known limit.
 
+- **CV-335** Clear the context of an agent from the composer (`CONV-335`).
+  1. Run `cargo nextest run --locked -p horizon-conversation -p horizon-core -p horizon-ui -- clear_context clear_command command_menu sync_stop only_an_agent_with_a_proved_command`.
+     Result: all tests pass.
+
+  > **CAUTION:** USE A NEW TEST PANEL. THE AGENT FORGETS THE CONVERSATION OF THE
+  > PANEL IN THIS TASK.
+
+  2. In an isolated test window, open a Claude Code panel in Conversation view.
+     Send `Remember the word harbour` and wait for the answer.
+     Result: **Clear context** shows directly to the left of **Send**. It has no
+     fill and no frame, as the controls beside it.
+  3. Type `next draft` in the composer and attach one picture. Click
+     **Clear context**.
+     Result: a card opens above the composer. Its text is `Clear context?`,
+     `The agent forgets this conversation.` and `You can still read it here.`
+  4. Press `Escape`. Open the card again and press `Enter`.
+     Result: the card closes each time. The message field has the focus. The agent
+     gets no command, and the draft stays.
+  5. Open the card again. Press `Tab` and then `Enter`.
+     Result: Claude Code clears its context one time. The text and the picture stay
+     in the composer, and no message goes out.
+  6. Send the draft. Then send `Which word did I ask you to remember?`
+     Result: the agent does not know the word.
+  7. Send a prompt that runs for some seconds. Hold the pointer on
+     **Clear context** during the turn. Then let the agent ask for a permission and
+     hold the pointer there again.
+     Result: the button is off. The tooltip gives a different reason each time.
+     After the answer, the button is on again.
+  8. Change to the terminal view and type `terminal draft` without Enter. Change to
+     the Conversation view and hold the pointer on **Clear context**.
+     Result: the button is off. The tooltip says that the terminal input has unsent
+     text. `terminal draft` stays in the terminal. Remove the text.
+  9. Make the panel narrow in steps.
+     Result: the label becomes an icon with the tooltip `Clear context`, and then the
+     button goes away. **Send**, **Stop** and the count of files stay complete.
+  10. Pair a second isolated device. Do steps 3 to 5 on its copy of the panel.
+      Result: the agent at the home clears its context one time. The draft of the
+      second device stays.
+  11. On the second device, disconnect the network and hold the pointer on
+      **Clear context**.
+      Result: the button is off and says that the home is not connected.
+  12. Do steps 2 to 6 with a Codex panel.
+      Result: the results are the same, but the card says
+      `The messages also disappear here.` After step 5, the old messages are gone.
+  13. Open a panel of each other agent kind.
+      Result: the composer has no **Clear context**.
+  14. Do steps 2, 3 and 9 with the light theme and with the dark theme.
+      Result: the button and the card are easy to read in both themes.
+  15. Give the isolated Claude Code of the test a `SessionEnd` hook that runs `sleep 3`.
+      Start a new panel, send one message, and wait for the answer. Click
+      **Clear context** and confirm. Press `Escape` in the composer two times in the
+      next two seconds.
+      Result: the agent clears its context one time. The input line of the terminal is
+      empty after that. Send a message. Only that message goes to the agent. Remove the
+      hook.
+
 ## 7. Pass criteria
 
 - Each task has the result that it names, for each agent kind that is

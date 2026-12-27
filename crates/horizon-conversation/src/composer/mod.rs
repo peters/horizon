@@ -19,7 +19,8 @@ pub use bytes::{
     TerminalWritePlan, format_attachment_ref, plan_submit_bytes, sanitize_for_paste,
 };
 pub use commands::{
-    SlashCommand, filter_slash_commands, is_slash_command, model_command_for_agent, slash_commands_for_agent,
+    SlashCommand, clear_command_for_agent, clear_context_effect, filter_slash_commands, is_slash_command,
+    model_command_for_agent, slash_commands_for_agent,
 };
 pub use history::{HistoryStep, PromptHistory};
 
@@ -746,6 +747,8 @@ pub enum ComposerAction {
     OpenModelPicker,
     /// Choose a model and optional effort level from the home-driven model catalog.
     SelectModel { model_id: String, effort: String },
+    /// Make the agent forget its conversation with its own command. The draft has no part in it.
+    ClearContext,
     /// Submit the current multi-select question card selections.
     SubmitQuestion,
     /// Skip or cancel the current multi-select question card.

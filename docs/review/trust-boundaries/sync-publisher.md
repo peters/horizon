@@ -929,7 +929,18 @@ home`) only when `features.conversation_view` is enabled.
   input field that it cannot read now, a long paste without such a number, a
   text with a meaning of its own for the agent, a character that a terminal can
   change, or a text that is too high for the terminal. The device then gets
-  `SubmitUnavailable`. For a panel whose input field the home can never read,
+  `SubmitUnavailable`. The one command of the agent that the home types is the one that
+  clears its context (`CONV-335`). It goes only into an empty field of an agent that
+  waits, and the compared text is the command itself. The command menu must be open with the
+  same command on its one marked row, so an Enter cannot run another command. Without its
+  Enter, the home removes this command with one `Ctrl+U`. It does so only when the field
+  shows exactly the command and the terminal got no other input, so a device cannot use
+  it to remove the text of a person. After the Enter, the home refuses an `Escape` or a
+  `Ctrl+C` of a device for one second and while the agent shows that it runs its
+  `SessionEnd` hook. A program that forges this status only keeps a stop of the
+  composer out. Direct terminal input still goes to it. A device with **Full access** can
+  type the same command in the Terminal view, so this gives it no new right. For a panel
+  whose input field the home can never read,
   the device gets `SubmitUnsupported`. The kind of the panel alone decides this
   result. While a text waits for its Enter, the later inputs of the panel wait
   in the queue of the model hold, with the same limit and the same check for

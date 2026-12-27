@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
@@ -19,6 +20,9 @@ use horizon_core::{
 
 use super::{AgentReadiness, Failure, Origin, TICK, panel_missing, state_failure};
 use crate::app::HorizonApp;
+use crate::app::sync::SyncController;
+
+pub(in crate::app) type AwayInputHold = Box<dyn FnOnce() -> Option<PanelInputHold> + Send>;
 
 /// How often the home looks at an agent whose change waits, when no output of the agent wakes it.
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
@@ -314,6 +318,7 @@ impl HorizonApp {
             || active_permission(document.as_deref()).is_some()
             || active_question(document.as_deref()).is_some()
             || self.is_clearing_stopped_prompt(panel_id)
+            || self.is_clearing_context(panel_id)
             || self.delayed_composer_writes.has_pending_for_panel(panel_id)
             || self.panel_attention_of(panel) == Attention::Working;
         Some(if is_open { AgentTurn::Open } else { AgentTurn::Idle })
@@ -351,6 +356,26 @@ impl HorizonApp {
             Some(home) => home.try_lock().ok()?.hold_panel_input(local_id),
             None => Some(self.sync.pub_sub.0.as_ref()?.hold_panel_input(local_id)),
         }
+    }
+}
+
+impl SyncController {
+    /// How a worker holds the input of away devices to `local_id` back. The call can wait for the lock of the home. It
+    /// gives `None` when no away device can type.
+    pub(in crate::app) fn away_input_hold(&self, local_id: String) -> AwayInputHold {
+        if let Some(home) = &self.home_service {
+            let home = Arc::clone(home);
+            return Box::new(move || {
+                let home = home.lock().unwrap_or_else(PoisonError::into_inner);
+                home.hold_panel_input(&local_id)
+            });
+        }
+        let hold = self
+            .pub_sub
+            .0
+            .as_ref()
+            .map(|publisher| publisher.hold_panel_input(&local_id));
+        Box::new(move || hold)
     }
 }
 

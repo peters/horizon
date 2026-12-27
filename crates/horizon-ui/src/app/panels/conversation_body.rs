@@ -64,7 +64,7 @@ use kept_draft::terminal_can_show_a_prompt;
 pub(super) use kept_draft::{DockedComposerFrame, FallbackComposer, FallbackComposerInput, show_fallback_composer};
 use live_state::panel_process_life_and_alt_screen;
 pub(in crate::app) use live_state::{
-    current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
+    ConversationInput, current_conversation_doc, current_conversation_input, live_panel_agent_state_from_board,
     queued_questions_are_current,
 };
 
@@ -344,15 +344,13 @@ pub(super) fn show_conversation_body(
         if composer.has_focus(ui.ctx()) || composer.wants_terminal_keys() {
             composer.release_focus(ui.ctx());
         }
-        if composer.model_picker_open() {
-            composer.close_model_picker();
-        }
+        composer.close_popups();
     }
     if (!composer_enabled || model_catalog.is_none()) && composer.model_picker_open() {
         composer.close_model_picker();
     }
 
-    let picker_open = composer.model_picker_open();
+    let picker_open = composer.popup_has_keys();
     let action_button_press_without_focus = !composer.has_focus(ui.ctx())
         && (composer
             .last_stop_button_rect()
@@ -362,6 +360,9 @@ pub(super) fn show_conversation_body(
                 .is_some_and(|rect| primary_press_inside(ui, rect))
             || composer
                 .last_model_chip_rect()
+                .is_some_and(|rect| primary_press_inside(ui, rect))
+            || composer
+                .last_clear_button_rect()
                 .is_some_and(|rect| primary_press_inside(ui, rect)));
     let clicked_composer_body = composer_active
         && pointer_interactive

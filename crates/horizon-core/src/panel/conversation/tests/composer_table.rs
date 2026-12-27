@@ -964,6 +964,11 @@ fn assert_model_control_rule(
                 ComposerWriteOutcome::NoWrite,
                 "OpenModelPicker({kind:?}, bp={bp}) must never write to the PTY in {label}"
             );
+            assert_eq!(
+                plan_composer_action_with_prompt(&ComposerAction::ClearContext, kind, state, active_prompt, bp),
+                ComposerWriteOutcome::NoWrite,
+                "ClearContext({kind:?}, bp={bp}) must never write through the composer plan in {label}"
+            );
             let select_outcome = plan_composer_action_with_prompt(
                 &ComposerAction::SelectModel {
                     model_id: "claude-sonnet-5-5".into(),

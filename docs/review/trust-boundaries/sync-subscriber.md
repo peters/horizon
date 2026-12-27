@@ -1176,11 +1176,13 @@ enabled.
 - **The result of a message with its Enter (SYNC-204).** The result and its `detail`
   are untrusted text of the home. The desktop shows `detail` as plain text and
   starts nothing from it. Only `Refused`, `TargetMissing`, `RoleDenied`,
-  `SubmitUnavailable` and `SubmitUnsupported` are a claim that nothing was typed. The
+  `SubmitUnavailable` and `SubmitUnsupported` are a claim that nothing of the text stands
+  in the field: the home typed nothing, or it removed its clear command again. The
   hub makes the claim `RoleDenied` before a relay, and it keeps no result of a home for
   that input. A result can make the
   desktop send a message again one time at most: the two last ones start the way
-  with two inputs, and a message on that way asks for no `submit`. Each other
+  with two inputs, and a message on that way asks for no `submit`. The command of
+  **Clear context** (`CONV-335`) never starts that way. Each other
   result, a lost result and a changed store never send it again. A home that lies
   can thus get the same text two times, but not more, and it already controls the
   terminal that gets it. The role, the online state and the limits of the outbox

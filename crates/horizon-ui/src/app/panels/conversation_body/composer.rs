@@ -11,8 +11,8 @@ use horizon_core::{
 };
 
 use crate::conversation_composer::{
-    self, AttachmentTileCacheState, ComposerFrameLayout, ComposerOutput, ComposerProps, ComposerWidgetState, FieldText,
-    PromptSuggestion,
+    self, AttachmentTileCacheState, ClearFacts, ComposerFrameLayout, ComposerOutput, ComposerProps,
+    ComposerWidgetState, FieldText, PromptSuggestion,
 };
 use crate::conversation_view::{selection::has_selected_text, style::ViewColumns};
 
@@ -196,6 +196,10 @@ pub(super) fn show_conversation_composer(
         model_selection: model_selection.as_ref(),
         model_change_pending,
         model_read_only: input.model_read_only,
+        clear_facts: ClearFacts {
+            runs_no_hooks: panel.is_claude_without_hooks(),
+            terminal_has_text: panel.conversation().input_field().is_non_empty(),
+        },
         question: input.question,
         permission_prompt: input.permission_prompt,
         pasted_image: None,

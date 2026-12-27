@@ -184,6 +184,24 @@ synthetic and have the length of the recorded names. See `SYNC-183`.
   picture. The pasted text was the quoted paths of the pictures. Codex got one
   paste for each path.
 
+## Claude Code 2.1.358 clear command in the input field
+
+The `claude-2-1-358-clear-menu-*.txt` files are screens with colors. The text
+`/clear` stands in the input field, and no Enter was sent. The folder name is
+synthetic. See `CONV-335`.
+
+- `100-columns` and `50-columns` have the menu of the program below the field.
+- `own-commands` has two more rows for the commands `/clear-notes` and
+  `/a-clear` of the person.
+
+Two more screens show the command after its Enter, with a slow `SessionEnd` hook:
+
+- `claude-2-1-358-clear-waits-for-hook.txt` shows the program while it waits for
+  the hook. The field is empty.
+- `claude-2-1-358-clear-left-in-field.txt` is the screen after an Escape in that
+  time. The context is clear, and `/clear` stands in the field again with a hint
+  for a name.
+
 ## Claude Code 2.1.357 long forms
 
 The `claude-2-1-357-*.txt` files are screens of Claude Code 2.1.357 at 120
@@ -196,6 +214,13 @@ synthetic requests. See `CONV-182`.
 - `create-long` is a new file that is longer than 80 rows.
 - `command-unnumbered` is the prompt with **No** and **Yes** without numbers.
 - `auto-check-notice` is the notice that auto mode cannot check actions.
+
+## Codex 0.180.0 menu of a command
+
+The `codex-0-180-0-clear-menu-*.txt` files are screens with colors, at 100 and 50
+columns. The text `/clear` stands in the input field, and no Enter was sent. The
+menu of the program is above the field. The folder name and the model name are
+synthetic. See `CONV-335`.
 
 ## Codex 0.180.0 wrapped status line
 

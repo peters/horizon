@@ -286,6 +286,7 @@ fn a_prompt_of_an_agent_that_ended_is_closed() {
         state,
         field: AgentInputField::Unavailable,
         field_is_free: false,
+        command_menu: CommandMenu::default(),
         draft_has_keys: false,
     };
     for decision in [PermissionDecision::Allow, PermissionDecision::Deny] {
